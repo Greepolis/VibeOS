@@ -38,6 +38,7 @@ change.
 | [implementation-phases.md](implementation-phases.md) | Sequenced work, dependencies, tests and phase exit criteria |
 | [inventory.md](inventory.md) | F0: every path in use today against the hierarchy, with its rule and phase (2026-11-17) |
 | [f2.md](f2.md) | F2: the mount manifest and its policy - the plan, step by step, and its status |
+| [f3.md](f3.md) | F3: the production root - persistence across boots, faults reported, repair and power cuts on the real machine |
 | [ext4.md](../ext4/design.md) | The native root format (decided 2026-11-03) and the steps to a writable, journalled ext4 |
 
 ## Normative language
