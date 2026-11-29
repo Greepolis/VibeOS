@@ -1,6 +1,6 @@
 # The user's shell
 
-Item 1 of [next-steps.md](../next-steps.md). Designed before written, and
+Formerly item 1 of [next-steps.md](../next-steps.md), done 2026-11-28 (S1-S7). Designed before written, and
 decided with the project's owner on 2026-11-19.
 
 | File | What |
