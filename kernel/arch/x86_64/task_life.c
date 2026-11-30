@@ -2749,3 +2749,11 @@ void hw_sched_starvation_check(uint64_t now) {
 int hw_task_asleep(int slot) {
     return slot >= 0 && slot < VIBEOS_HW_MAX_TASKS && g_tasks[slot].id.sleeping;
 }
+
+/* A kernel task's own wait says so, as ks_block_point does for a system call's
+ * (userland.c's wait for the user tasks). */
+void hw_task_set_asleep(int slot, int asleep) {
+    if (slot >= 0 && slot < VIBEOS_HW_MAX_TASKS) {
+        g_tasks[slot].id.sleeping = asleep ? 1 : 0;
+    }
+}

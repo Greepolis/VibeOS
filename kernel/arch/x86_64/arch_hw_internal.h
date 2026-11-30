@@ -229,6 +229,7 @@ int hw_current_task(void);
 int hw_task_holds_mount_lock(int slot);
 void hw_sched_starvation_check(uint64_t now);   /* WO-116, task_life.c */
 int hw_task_asleep(int slot);                     /* WO-116, task_life.c */
+void hw_task_set_asleep(int slot, int asleep);   /* WO-116, task_life.c */
 
 void hw_spin_lock(hw_lock_t *l);
 void hw_spin_unlock(hw_lock_t *l);

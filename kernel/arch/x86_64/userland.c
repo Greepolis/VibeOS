@@ -522,9 +522,18 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
             break;
         }
         /* The memory clobber forces the task states to be re-read after each
-         * idle period: they are updated by interrupt/syscall context. */
+         * idle period: they are updated by interrupt/syscall context.
+         *
+         * Asleep while it waits, as a system call's wait says it is: without
+         * it this hlt was charged as work, the kernel task built the largest
+         * history on the machine, and the STARVED instrument (WO-116) found it
+         * READY five seconds at a time on every boot. Nothing clears the mark
+         * for a kernel task - there is no system call to return from - so the
+         * loop does it itself. */
+        hw_task_set_asleep(hw_current_task(), 1);
         __asm__ __volatile__("hlt" ::: "memory");
     }
+    hw_task_set_asleep(hw_current_task(), 0);
     vibeos_x86_64_serial_puts("[SCHED] all user tasks retired; kernel task continues\n");
     /* Every user slot that is not free, and its state, in one line (M-068). A
      * boot announced this while svc-reclaim was still running; the wait counts
