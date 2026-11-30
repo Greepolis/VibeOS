@@ -251,6 +251,10 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
                                    * e2fsck has judged the volume. */
                                   "cat /etc/vibeos/root\n"
                                   "echo ROOT_WRITE_OK > /var/tmp/written-by-the-guest\n"
+                                  /* F3 step 1: what the gate's second boot
+                                   * on this disk reads back - and the
+                                   * manifest that makes it a short one. */
+                                  "/bin/sh /usr/lib/vibeos/test/persist.sh\n"
                                   /* Case (hierarchy.md, E4-030): /home is
                                    * casefolded, so a file written under one
                                    * spelling reads back under another; /etc is

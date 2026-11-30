@@ -88,4 +88,7 @@ qemu-cli-esp-*.img
 qemu-cli-disk.img
 qemu-cli-disk-*.img
 qemu-cli-esp*.img.root
+# The same after the second boot on the disk (hierarchy F3 step 1).
+qemu-cli-esp*.img.2
+qemu-cli-esp*.img.root.2
 qemu-cli-*.prev.*

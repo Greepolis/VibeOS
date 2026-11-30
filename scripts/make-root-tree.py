@@ -73,6 +73,45 @@ SYSTEM_PROGRAMS = {
 }
 TEST_DIR = "usr/lib/vibeos/test"
 
+# F3 step 1 (docs/filesystems/hierarchy/f3.md): what one boot writes and the
+# next boot on the same disk reads back. The self-test runs it once, with no
+# state, and it writes; the manifest it leaves makes init run it again on the
+# second boot, which finds the state and checks it. Each kind of change a root
+# lives by - a rename over a file, a symbolic link, a removal, a directory -
+# in each place that is meant to persist.
+PERSIST_SCRIPT = """# Written by make-root-tree.py: F3 step 1, docs/filesystems/hierarchy/f3.md
+P=/var/lib/persist
+if [ ! -e $P/state ]; then
+    mkdir -p $P /usr/local/persist /home/persist /etc/vibeos
+    echo first > /etc/persist.conf
+    echo second > /etc/persist.conf.new
+    mv /etc/persist.conf.new /etc/persist.conf
+    echo state-$((6*7)) > $P/state
+    ln -s state $P/link
+    echo doomed > $P/gone
+    rm $P/gone
+    mkdir $P/dir
+    echo local > /usr/local/persist/file
+    echo home > /home/persist/doc
+    # Named sh: init gives a service its name as argv[0], and BusyBox is
+    # whichever applet argv[0] names - "persist" was none, exit 127.
+    echo "sh /bin/sh 0 1 /usr/lib/vibeos/test/persist.sh" > /etc/vibeos/services
+    sync
+    echo PERSIST_WRITTEN_$((1+1))
+    exit 0
+fi
+bad=
+[ "$(cat /etc/persist.conf)" = second ] || bad="$bad,rename"
+[ ! -e /etc/persist.conf.new ] || bad="$bad,rename_source"
+[ "$(cat $P/state)" = state-42 ] || bad="$bad,state"
+[ "$(readlink $P/link)" = state ] && [ "$(cat $P/link)" = state-42 ] || bad="$bad,symlink"
+[ ! -e $P/gone ] || bad="$bad,removal"
+[ -d $P/dir ] || bad="$bad,directory"
+[ "$(cat /usr/local/persist/file)" = local ] || bad="$bad,usr_local"
+[ "$(cat /home/persist/doc)" = home ] || bad="$bad,home"
+echo PERSIST_CHECK bad=${bad:-none}
+"""
+
 # BusyBox's applets that are not BusyBox's to answer for here: login is ours,
 # and init is what the kernel starts.
 NOT_APPLETS = ("login", "init", "linuxrc", "busybox")
@@ -177,6 +216,8 @@ def make(efi_root, out, marker, production):
     if marker:
         with open(os.path.join(out, "etc", "vibeos", "root"), "w") as f:
             f.write("VIBEOS_ROOT_MARKER\n")
+        with open(os.path.join(out, TEST_DIR, "persist.sh"), "w", newline="\n") as f:
+            f.write(PERSIST_SCRIPT)
     if production:
         with open(os.path.join(out, "etc", "vibeos", "services"), "w") as f:
             f.write(PRODUCTION_SERVICES)

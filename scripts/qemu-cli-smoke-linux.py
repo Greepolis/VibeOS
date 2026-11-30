@@ -1184,6 +1184,66 @@ def root_volume_problems(root_img, serial=""):
     return out
 
 
+def second_boot(cmd, sock_path, log_path, timeout_s=150):
+    """Boot the same disk again (hierarchy F3 step 1) and return what the
+    serial line said. The first boot left /etc/vibeos/services, so init runs
+    persist.sh alone and the boot ends when it has: a short boot, not a
+    second self-test. It ends at userland_finished, a panic, the self-test
+    starting (the manifest did not survive), or the timeout."""
+    text = ""
+    qemu = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
+    try:
+        serial = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        end = time.monotonic() + 10
+        while True:
+            try:
+                serial.connect(sock_path)
+                break
+            except OSError:
+                if time.monotonic() >= end or qemu.poll() is not None:
+                    return "SECOND_BOOT_NO_SERIAL"
+                time.sleep(0.05)
+        serial.settimeout(0.5)
+        end = time.monotonic() + timeout_s
+        while time.monotonic() < end and qemu.poll() is None:
+            try:
+                chunk = serial.recv(65536)
+            except socket.timeout:
+                continue
+            if not chunk:
+                break
+            text += chunk.decode("utf-8", errors="replace")
+            if ("[LOG][INFO] userland_finished" in text or "NATIVE_INIT_MANIFEST builtin" in text or
+                    "MACHINE_STOPPED" in text):
+                time.sleep(1)
+                break
+        serial.close()
+    finally:
+        qemu.terminate()
+        try:
+            qemu.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            qemu.kill()
+            qemu.wait(timeout=5)
+        write(log_path, text)
+    return text
+
+
+def second_boot_problems(text):
+    """What the second boot on the same disk says about the first's writes."""
+    if text == "SECOND_BOOT_NO_SERIAL":
+        return ["second_boot_did_not_start"]
+    if "NATIVE_INIT_MANIFEST builtin" in text:
+        # The manifest the first boot wrote is not there: the self-test began.
+        return ["second_boot_lost_the_manifest"]
+    m = re.search(r"PERSIST_CHECK bad=(\S+)", text)
+    if m is None:
+        return ["second_boot_did_not_check"]
+    if m.group(1) != "none":
+        return ["second_boot_lost:" + m.group(1).strip(",")]
+    return []
+
+
 def boot_volume_problems(esp_img):
     """What is wrong with the FAT volume the guest left behind, as reasons.
 
@@ -4047,6 +4107,31 @@ def main():
                         problems.append("boot_disk_unreadable")
                     else:
                         problems += root_volume_problems(root_img, text)
+                    # A second boot on the disk the first one left, not on
+                    # the copy the checks above repaired (F3 step 1). The
+                    # first boot ends as a cut does - QEMU is stopped - but
+                    # persist.sh syncs, and a sync empties the journal, so
+                    # what it wrote is home before the cut: replay at boot is
+                    # step 5's, and a mount that skips it went NOT RED here.
+                    if "PERSIST_WRITTEN_2" not in text:
+                        problems.append("persist_not_written")
+                    elif not problems:
+                        text2 = second_boot(cmd, sock_path,
+                                            serial_log_path.replace("qemu-cli-serial", "qemu-cli-serial-second"))
+                        problems += second_boot_problems(text2)
+                        if not problems:
+                            r = subprocess.run([sys.executable,  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
+                                                os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                             "make-boot-disk.py"),
+                                                "extract", disk_img, esp_img + ".2", root_img + ".2"],
+                                               capture_output=True, text=True)
+                            # The same judgement as after the first boot: what
+                            # the second left must be as clean, and still
+                            # hold what the first wrote.
+                            if r.returncode != 0:
+                                problems.append("boot_disk_unreadable")
+                            else:
+                                problems += root_volume_problems(root_img + ".2", text2)
                 problems += boot_volume_problems(esp_img)
                 if problems:
                     reason = "invariant_failed:" + ",".join(problems)
