@@ -125,6 +125,13 @@ typedef struct vibeos_task {
      * wait here keeps the task runnable, so its state cannot say. */
     volatile uint8_t sleeping;
 
+    /* The call it is in and its arguments, for /proc/<tid>/syscall: which
+     * wait a parked thread is in, when a wake never comes (fcmd's F7 job). Set
+     * by the dispatcher before the handler runs; read only while `sleeping`,
+     * since nothing clears it on the paths that do not return through it. */
+    uint64_t sys_nr;
+    uint64_t sys_args[6];
+
     /* The tick it was created on, for /proc's start time. */
     uint64_t start_tick;
 

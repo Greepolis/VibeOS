@@ -64,6 +64,8 @@ typedef struct {
     uint64_t rss;                 /* pages */
     uint64_t rss_limit;           /* bytes */
     uint64_t sig_pending, sig_blocked, sig_ignored, sig_caught;
+    int64_t syscall_nr;           /* the call it waits in, -1 when it is not */
+    uint64_t syscall_args[6];
 } vibeos_procfs_proc_t;
 
 /* One region of a process's address space, for maps. */

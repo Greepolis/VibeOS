@@ -392,6 +392,24 @@ static void pf_p_stat(const vibeos_procfs_t *pf, const vibeos_procfs_proc_t *p, 
     pf_char(o, '\n');
 }
 
+/* Linux's form: the number, the six arguments, and the stack and instruction
+ * pointers - zero here - or "running" when it is in no call. */
+static void pf_p_syscall(const vibeos_procfs_t *pf, const vibeos_procfs_proc_t *p, pf_out_t *o) {
+    uint32_t i;
+
+    (void)pf;
+    if (p->syscall_nr < 0) {
+        pf_str(o, "running\n");
+        return;
+    }
+    pf_u(o, (uint64_t)p->syscall_nr);
+    for (i = 0; i < 6u; i++) {
+        pf_str(o, " 0x");
+        pf_x(o, p->syscall_args[i], 1);
+    }
+    pf_str(o, " 0x0 0x0\n");
+}
+
 static void pf_p_statm(const vibeos_procfs_t *pf, const vibeos_procfs_proc_t *p, pf_out_t *o) {
     (void)pf;
     pf_u(o, p->vsize / 4096u);
@@ -558,6 +576,7 @@ static const pf_pid_entry_t g_pid_files[] = {
     {"stat", PF_E_FILE, 0444u, 0, pf_p_stat, 0},
     {"statm", PF_E_FILE, 0444u, 0, pf_p_statm, 0},
     {"status", PF_E_FILE, 0444u, 0, pf_p_status, 0},
+    {"syscall", PF_E_FILE, 0400u, 0, pf_p_syscall, 1},
     {"task", PF_E_TASKS, 0555u, 0, 0, 0},
 };
 #define PF_PID_FILES ((uint32_t)(sizeof(g_pid_files) / sizeof(g_pid_files[0])))

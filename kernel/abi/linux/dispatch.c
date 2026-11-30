@@ -180,6 +180,12 @@ long linux_syscall(struct ks_regs *frame, uint64_t nr, const uint64_t a[6]) {
                 return refused;
             }
         }
+        if (cur >= 0) {
+            ks_id(cur)->sys_nr = nr;
+            for (i = 0; i < 6u; i++) {
+                ks_id(cur)->sys_args[i] = a[i];
+            }
+        }
         {
             long r = row->handler(&call);
 

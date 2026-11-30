@@ -160,6 +160,13 @@ static int src_proc(uint32_t pid, vibeos_procfs_proc_t *out) {
      * three (docs/abi/ L7). */
     running = vibeos_task_state((uint32_t)ts) != VIBEOS_TASK_ZOMBIE &&
               (!th->sleeping || (th->sig_pending & ~th->sig_blocked) != 0u);
+    out->syscall_nr = -1;
+    if (th->sleeping) {
+        out->syscall_nr = (int64_t)th->sys_nr;
+        for (i = 0; i < 6u; i++) {
+            out->syscall_args[i] = th->sys_args[i];
+        }
+    }
     out->threads = threads;
     if (threads == 0u) {
         out->state = 'Z';

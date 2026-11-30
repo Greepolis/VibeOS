@@ -2600,6 +2600,17 @@ static void t_procdev(void) {
         expect(read_whole("/proc/170/stat", text, sizeof(text)) > 0 && strncmp(text, "170 (prog) S ", 13) == 0,
                "and with that signal blocked it is still S");
         ks_id(slot)->sig_pending = ks_id(slot)->sig_blocked = 0;
+        /* Which call a waiter is in, for the thread nobody woke (fcmd's F7
+         * job, 2026-11-30): Linux's line, number first, and "running" for a
+         * thread in none. */
+        ks_id(slot)->sys_nr = 202;
+        ks_id(slot)->sys_args[0] = 0x1234;
+        expect(read_whole("/proc/170/task/170/syscall", text, sizeof(text)) > 0 &&
+                   strncmp(text, "202 0x1234 0x", 13) == 0,
+               "/proc/<tid>/syscall names the call a waiting thread is in");
+        expect(read_whole("/proc/170/task/175/syscall", text, sizeof(text)) > 0 &&
+                   strcmp(text, "running\n") == 0,
+               "and says running for a thread in none");
         expect(read_whole("/proc/170/task/175/stat", text, sizeof(text)) > 0 && strncmp(text, "175 (", 5) == 0 &&
                strstr(text, ") R ") && read_whole("/proc/170/task/170/stat", text, sizeof(text)) > 0 &&
                strncmp(text, "170 (prog) S ", 13) == 0,

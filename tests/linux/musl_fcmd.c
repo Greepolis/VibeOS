@@ -108,6 +108,16 @@ static void fail(const char *what) {
                 if (f) {
                     fclose(f);
                 }
+                /* And the call it waits in: which wake never came. */
+                snprintf(path, sizeof(path), "/proc/%d/task/%s/syscall", (int)g_child, e->d_name);
+                f = fopen(path, "r");
+                if (f && fgets(line, sizeof(line), f)) {
+                    line[strcspn(line, "\n")] = 0;
+                    printf("FCMD_SYSCALL %s %s\n", e->d_name, line);
+                }
+                if (f) {
+                    fclose(f);
+                }
             }
             if (d) {
                 closedir(d);
