@@ -854,6 +854,14 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
      * current task's stack, which is never the parked one. */
     hw_drain_dead_kstack();
 
+    /* A holder of a mount's lock keeps its core until it lets go: a waiter
+     * spins with interrupts off and would never give the core back (M-146,
+     * hw_task_holds_mount_lock). */
+    if (cpu->current_task >= 0 && cpu->current_task < VIBEOS_HW_MAX_TASKS &&
+        hw_task_holds_mount_lock(cpu->current_task)) {
+        return;
+    }
+
     /* The quantum, finally consulted.
      *
      * Preemption used to happen on every timer tick, so the time slice was

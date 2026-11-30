@@ -226,6 +226,7 @@ extern volatile uint64_t g_timer_ticks;
  * sake of one integer. A file that has been lifted out has no business knowing
  * how this kernel finds the current core. */
 int hw_current_task(void);
+int hw_task_holds_mount_lock(int slot);
 
 void hw_spin_lock(hw_lock_t *l);
 void hw_spin_unlock(hw_lock_t *l);

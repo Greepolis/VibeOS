@@ -1741,6 +1741,23 @@ static void hw_vfs_mount_unlock(volatile uint32_t *word) {
     __sync_lock_release(word);
 }
 
+/* Whether a task holds a mount's lock, for the scheduler: it does not take the
+ * core from one that does (M-146). The lock spins with interrupts as they are,
+ * so its holder can be preempted - at a slice's end, or asleep in a driver's
+ * wait since WO-116 - and a waiter inside a system call spins with interrupts
+ * off, so a waiter on the holder's own core never gives it back: the wedge of
+ * 2026-11-30, `holder_state=ready holder_cpu=0` beside a waiter on core 0. */
+int hw_task_holds_mount_lock(int slot) {
+    uint32_t i;
+
+    for (i = 0; i < HW_MNT_HOLDERS; i++) {
+        if (g_mnt_holders[i].word != 0 && g_mnt_holders[i].slot == slot) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* One line per mounted volume, bracketed: six console calls are six critical
  * sections otherwise. */
 /* Where the boot volume starts on its disk: the first FAT mounted, which is
