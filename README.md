@@ -50,14 +50,18 @@ copy-on-write fork · filesystems · TCP/IP · QEMU
   dynamically linked binaries all run - the last of those has its interpreter
   mapped alongside it and entered first, which is what lets ordinary Linux
   software run rather than only specially built software.
-- **Storage**: virtio-blk under a block cache, with five filesystems behind one
-  VFS - FAT (read/write), ext2, ISO9660, exFAT and NTFS (read) - plus MBR and
-  GPT partition tables. Programs are loaded from the boot volume. A write-ahead
-  journal is built and swept against power loss: a fake drive with its own
-  volatile cache is stopped after every write a transaction makes, and the
-  volume must come back holding either the old contents or the new ones. No
-  filesystem routes its metadata through the journal yet, so FAT writes are not
-  crash-safe today.
+- **Storage, with a native root**: the system's root is an ext4 volume on its
+  own partition - every program runs from `/usr/bin`, the ESP is mounted at
+  `/boot/efi`, `/run` and `/tmp` are tmpfs, and volumes are named by UUID in
+  `/etc/vibeos/mounts`. ext4 is read with every checksum checked and written
+  through its own journal (group commit, `fsync` durable, replay at mount),
+  proved by a power cut at every write and a nightly torture against the
+  host's Linux; the host's `e2fsck` must call the volume clean after every
+  boot. A second boot on the same disk must find what the first wrote, and a
+  halted machine leaves the volume clean while a cut does not, as `dumpe2fs`
+  reads it. FAT is read and written on the ESP; ext2, ISO9660, exFAT and NTFS
+  are read, each gated on images the host's own tools built; MBR and GPT
+  partition tables.
 - **Networking**: a portable TCP/IP stack over virtio-net - ARP, IPv4, ICMP,
   UDP, TCP, DHCP and DNS - verified end to end against a host echo server in
   CI on every push.
@@ -75,13 +79,21 @@ copy-on-write fork · filesystems · TCP/IP · QEMU
   corpus of eighteen workloads - SQLite and Lua among them, built against musl
   and against glibc - is compared line for line with what the same BusyBox
   prints on Linux.
-- **A Windows personality**: an NT system-call layer with our own `ntdll`;
-  Wine's conformance tests for the implemented areas run on VibeOS (W1-W3:
-  objects and handles, files, synchronisation, virtual memory and sections).
+- **A Windows personality**: an NT system-call layer with our own `ntdll`,
+  `kernel32`, `msvcrt` and `advapi32`; Wine's own conformance tests run on
+  VibeOS for every implemented area (W1-W8: objects and handles,
+  synchronisation, virtual memory and sections, files, threads and APCs and
+  exceptions, processes, another process's memory, the registry with hives on
+  the volume). user32 and gdi32 have their objects but no window system yet.
+  A kernel built without the personality holds none of it.
 - **Storage drivers**: virtio-blk and AHCI (SATA), so the importable
   VirtualBox and VMware images read their disk too.
-- **A serial shell** with line editing and file commands, and `Ctrl-C` that
-  becomes a real `SIGINT`.
+- **Shells and a terminal**: pseudo-terminals and job control, a login, and
+  three shells - `vsh`, VibeOS's own with its line editor, bash built against
+  musl, and Wine's `cmd` through the NT personality - with scripts run by their
+  type. FinalCommander, a two-panel file manager, is driven at a
+  pseudo-terminal at every boot in both its Linux and its Windows build.
+  `Ctrl-C` on the console becomes a real `SIGINT`.
 - **A screen**: a PS/2 mouse on IRQ12 and a framebuffer desktop with a pointer
   and a window that mirrors the console. The boot gate checks that characters
   reached the on-screen terminal; the pixels themselves are checked by hand
@@ -93,12 +105,18 @@ than asserted.
 
 ## Current Focus
 
-- **Windows compatibility, W4**: the next phase of the NT personality
-- **A desktop from Linux**: rather than a GUI of our own, expose `/dev/fb0` and
-  evdev input to user space and run an existing Linux compositor on them; the
-  shell stays ours
-- **A performance phase** after W4: the issues labelled `perf-phase` on GitHub,
-  each taken with a benchmark that says whether it is worth its risk
+The live order is [docs/next-steps.md](docs/next-steps.md); everything still
+open is gathered in [docs/open-items.md](docs/open-items.md).
+
+- **The production root (F3)**: the writable ext4 root made fit to keep - a
+  second boot on the same disk and a clean shutdown are done; faults reported
+  and acted on, `e2fsck` inside the guest, power cuts during boot and the
+  root's identity are next ([f3.md](docs/filesystems/hierarchy/f3.md))
+- **The installer**: F3's root put on a disk - partitions, the ESP, the root
+  by UUID
+- **A desktop from Linux**: an existing Wayland compositor on a minimal
+  DRM/KMS and evdev, rather than a GUI of our own; the desktop and the shell
+  stay ours. Then Windows' window system, user32 as a client of it
 
 ## Build and Test
 
@@ -196,8 +214,15 @@ and stay so for whoever took them. The vendored dependency under
 
 Implementation progress is tracked by macro area:
 
-- [docs/filesystems/overview.md](docs/filesystems/overview.md) - the storage stack and the five
+- [docs/next-steps.md](docs/next-steps.md) - what comes next, in order
+- [docs/open-items.md](docs/open-items.md) - every open item, from every
+  register
+- [docs/filesystems/overview.md](docs/filesystems/overview.md) - the storage stack and the
   filesystems behind it
+- [docs/filesystems/hierarchy/](docs/filesystems/hierarchy/README.md) - the
+  directory hierarchy and the native root, phase by phase
+- [docs/shell/](docs/shell/README.md) - the shells, the terminal and the
+  programs at it
 - [docs/graphics.md](docs/graphics.md) - the framebuffer path, and what no gate
   would catch if it broke
 - [docs/process_semantics.md](docs/process_semantics.md) - fork, exec, signals
