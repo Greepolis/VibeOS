@@ -735,11 +735,7 @@ hw_perf_t g_perf_syscall;
 hw_perf_t g_perf_fault;
 hw_perf_t g_perf_switch;
 
-static inline uint64_t hw_tsc(void) {
-    uint32_t lo, hi;
-    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
-    return ((uint64_t)hi << 32) | lo;
-}
+/* hw_tsc is in arch_hw_internal.h: the disk drivers bound their waits by it. */
 
 /* Atomic because all four cores take syscalls and faults. A lost increment here
  * would be the same defect the copy-on-write refcounts had, with a much smaller

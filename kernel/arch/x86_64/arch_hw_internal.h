@@ -87,6 +87,21 @@
  */
 /* The tick rate the network timeout is expressed in, and the timeout itself. */
 #define VIBEOS_HW_TIMER_HZ 100u
+
+static inline uint64_t hw_tsc(void) {
+    uint32_t lo, hi;
+    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((uint64_t)hi << 32) | lo;
+}
+
+/* A device wait's bound that does not depend on the clock (2026-11-30). A
+ * driver waits inside a system call with interrupts off, and core 0 alone
+ * advances g_timer_ticks: a request that never completed on core 0 stopped the
+ * machine's clock with it, so a deadline counted in ticks never came, and the
+ * other bound - a hundred million pauses - is minutes under TCG. About five
+ * seconds of TSC on any machine this runs on, as the mount lock's patience
+ * is a second (HW_MNT_WAIT_TSC). */
+#define HW_DEV_WAIT_TSC 10000000000ull
 #define VIBEOS_HW_NET_TIMEOUT_TICKS (VIBEOS_HW_TIMER_HZ * 10u)   /* 10 seconds */
 
 /* Kernel + user processes + one idle task per CPU. 64 since docs/abi/ L6

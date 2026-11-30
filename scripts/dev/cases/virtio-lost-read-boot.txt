@@ -1,0 +1,43 @@
+# A virtio-blk read that never completes, waited for by core 0 inside a
+# system call (2026-11-30, .boot-evidence/f3s2-wedge). Interrupts are off
+# there, and core 0 alone advances g_timer_ticks, so the deadline in ticks
+# never came: the machine's clock stopped with the waiting core and every
+# timed wait on the others stopped too. The wait is bounded by the TSC now
+# (HW_DEV_WAIT_TSC), which does not depend on the core it stops.
+#
+#  1. reads by core 0 with interrupts off, after the first thirty seconds,
+#     are never seen to complete. Expect io_blk_timeouts=<n> and
+#     "[VIRTIO] read timeout" in the log - a red boot that is still talking,
+#     not guest_wedged.
+#  2. the same, without the TSC bound. Expect guest_wedged: the signature of
+#     the wedge this bound exists for.
+#
+# Both score HUNG under sabotage.py, and that is not the verdict: each lost
+# read now costs five seconds, so case 1's boot outlives verify-boot.sh's
+# budget while still talking. Run by hand on 2026-11-30, the gate itself said
+# what each is - case 1: missing:CLI_READY verdict=guest_still_talking, 31
+# "[VIRTIO] read timeout" lines; case 2: verdict=guest_wedged, no timeout,
+# core 0 in virtio_blk_rw_n - the field failure's own signature. Read the
+# gate's verdict, not sabotage.py's, for these two.
+#
+# Target source: kernel/arch/x86_64/virtio_blk.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/virtio_blk.c scripts/dev/cases/virtio-lost-read-boot.txt
+
+### a late read on core 0 with interrupts off never completes
+--- old
+        while (g_used->idx == g_last_used) {
+            if (++spins > 100000000ull || g_timer_ticks - t0 > VBLK_REQ_TICKS ||
++++ new
+        while (g_used->idx == g_last_used ||
+               (!write && g_timer_ticks > 3000u && vibeos_x86_64_cpu_id() == 0u && !blk_may_halt(2048u))) {
+            if (++spins > 100000000ull || g_timer_ticks - t0 > VBLK_REQ_TICKS ||
+
+### the same, without the bound in TSC
+--- old
+        while (g_used->idx == g_last_used) {
+            if (++spins > 100000000ull || g_timer_ticks - t0 > VBLK_REQ_TICKS ||
+                hw_tsc() - tsc0 > HW_DEV_WAIT_TSC) {
++++ new
+        while (g_used->idx == g_last_used ||
+               (!write && g_timer_ticks > 3000u && vibeos_x86_64_cpu_id() == 0u && !blk_may_halt(2048u))) {
+            if (++spins > 100000000ull || g_timer_ticks - t0 > VBLK_REQ_TICKS) {

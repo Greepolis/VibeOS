@@ -527,7 +527,7 @@ static int ahci_cmd(uint8_t command, uint64_t lba, uint32_t sectors,
     hba_cmd_table_t *tbl = &g_cmd_table;
     uint8_t *fis = tbl->cfis;
     uint32_t i, spin;
-    uint64_t t0;
+    uint64_t t0, tsc0;
 
     if (g_ahci_outstanding) {
         if ((port_read(PxCI) & 1u) != 0u) {
@@ -588,6 +588,7 @@ static int ahci_cmd(uint8_t command, uint64_t lba, uint32_t sectors,
 
     spin = 0;
     t0 = g_timer_ticks;
+    tsc0 = hw_tsc();
     for (;;) {
         if ((port_read(PxCI) & 1u) == 0u) {
             break;
@@ -598,7 +599,7 @@ static int ahci_cmd(uint8_t command, uint64_t lba, uint32_t sectors,
         if ((port_read(PxTFD) & 0x01u) != 0u) {
             return -1;
         }
-        if (++spin > 20000000u || g_timer_ticks - t0 > AHCI_CMD_TICKS) {
+        if (++spin > 20000000u || g_timer_ticks - t0 > AHCI_CMD_TICKS || hw_tsc() - tsc0 > HW_DEV_WAIT_TSC) {
             ahci_report_timeout(command, lba, g_timer_ticks - t0);
             g_timeouts++;
             g_ahci_outstanding = 1;

@@ -616,7 +616,7 @@ static int virtio_blk_rw_n(uint64_t sector, void *buf, uint32_t sectors, int wri
     /* Poll for completion. */
     {
         uint64_t spins = 0;
-        uint64_t t0 = g_timer_ticks;
+        uint64_t t0 = g_timer_ticks, tsc0 = hw_tsc();
         uint32_t irq_before = g_irq_count;
 
         /* Waits rather than spins.
@@ -635,7 +635,8 @@ static int virtio_blk_rw_n(uint64_t sector, void *buf, uint32_t sectors, int wri
          * not a hang. The bound stays exactly as it was: a wait that can end
          * for two reasons still needs one that ends it for certain. */
         while (g_used->idx == g_last_used) {
-            if (++spins > 100000000ull || g_timer_ticks - t0 > VBLK_REQ_TICKS) {
+            if (++spins > 100000000ull || g_timer_ticks - t0 > VBLK_REQ_TICKS ||
+                hw_tsc() - tsc0 > HW_DEV_WAIT_TSC) {
                 /* Counted, not only printed. The bound existing is half of
                  * P7's latency property; the other half is a number a gate can
                  * assert, and a serial line is not one - this project has a
@@ -745,7 +746,7 @@ static int vblk_dev_write_many(uint64_t sector, const void *buf,
 static int vblk_dev_barrier(void) {
     uint16_t head;
     uint64_t spins = 0;
-    uint64_t t0;
+    uint64_t t0, tsc0;
 
     if (!g_ready) {
         return -1;
@@ -777,8 +778,10 @@ static int vblk_dev_barrier(void) {
     vb_outw(g_io_base + VIRTIO_QUEUE_NOTIFY, 0);
 
     t0 = g_timer_ticks;
+    tsc0 = hw_tsc();
     while (g_used->idx == g_last_used) {
-        if (++spins > 100000000ull || g_timer_ticks - t0 > VBLK_REQ_TICKS) {
+        if (++spins > 100000000ull || g_timer_ticks - t0 > VBLK_REQ_TICKS ||
+            hw_tsc() - tsc0 > HW_DEV_WAIT_TSC) {
             /* Bounded like every other wait here, and counted in the same
              * place: a barrier that hung would stop the machine at exactly the
              * moment somebody was trying to make data durable. In time, for
