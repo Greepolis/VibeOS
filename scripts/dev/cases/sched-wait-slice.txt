@@ -5,10 +5,11 @@
 #
 #  1. asleep no longer ends a slice. Expect sched_slice_never_ended_asleep.
 #
-#  2. a mount lock's holder no longer keeps its core (M-146, 27e122fd).
-#     Expect sched_mount_lock_holder_never_kept. The wedge it prevents came
-#     about once in eighteen boots; that the guard decides something comes
-#     five to twelve times on every boot, which is what is asserted.
+# Not a case: M-146's guard (27e122fd), a mount lock's holder keeping its
+# core. kept_for_mount_lock moved five to twelve times on each of six local
+# boots three at a time, and a case asserting it went red as expected - but CI
+# boots one at a time, and there it was zero on every boot, so the assertion
+# was withdrawn the same day. Unverifiable in a boot's budget.
 #
 # Target source: kernel/arch/x86_64/task_switch.c
 # Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/task_switch.c scripts/dev/cases/sched-wait-slice.txt
@@ -18,13 +19,3 @@
         if (keep && !asleep) {
 +++ new
         if (keep) {
-
-### a mount lock's holder no longer keeps its core
---- old
-        hw_task_holds_mount_lock(cpu->current_task)) {
-        vibeos_task_stats()->kept_for_mount_lock++;
-        return;
-+++ new
-        hw_task_holds_mount_lock(cpu->current_task) && 0) {
-        vibeos_task_stats()->kept_for_mount_lock++;
-        return;

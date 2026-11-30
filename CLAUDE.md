@@ -54,6 +54,12 @@ runs once validated a KVM-accelerated setup while CI ran pure TCG. Forcing
 `-accel tcg` reproduced the failure in two runs out of three. Every dev script
 here forces TCG for that reason.
 
+`boots.sh` runs three at a time and CI runs one, and that is a configuration
+too. A counter that moved five to twelve times on every local boot - M-146's
+guard, a tick landing while a mount's lock is held - was zero on every CI boot,
+because the contention came from the neighbours. Asserting it turned three CI
+runs red. Before requiring a counter to move, ask whether it needs load.
+
 **One clean boot proves nothing.** A lost TLS base, two CPUs on one task, and a
 console deadlock each reproduced about one boot in three. Use `repeat-boot.sh`.
 
