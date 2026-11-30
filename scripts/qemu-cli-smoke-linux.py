@@ -3641,10 +3641,20 @@ def main():
                     m = re.search(r"VSHJOBS_FAIL: ([^\r\n]*)", text)
                     problems.append("vsh_jobs_failed" + (":" + m.group(1).replace(" ", "_") if m else ""))
 
+            # Read off its own run, as the Windows build's below is: searched
+            # in the whole log, the Windows build's FCMD_OK answered for this
+            # one too, and the Linux build's F7 job hung in two boots of six
+            # with every boot green (2026-11-30).
             if disk_img and os.path.exists(os.path.join(efi_root, "EFI", "BOOT", "FCMD.ELF")):
-                if not re.search(r"write\(ring3\): FCMD_OK: ", text):
-                    m = re.search(r"FCMD_FAIL: ([^\r\n]*)", text)
-                    problems.append("fcmd_failed" + (":" + m.group(1).replace(" ", "_") if m else ""))
+                start = text.find("FCMDT.ELF /usr/bin/fcmd")
+                if start < 0:
+                    problems.append("fcmd_failed:did_not_start")
+                else:
+                    after = text.find("write(ring3): $ ", start + 1)
+                    run = text[start:after if after > 0 else len(text)]
+                    if not re.search(r"write\(ring3\): FCMD_OK: ", run):
+                        m = re.search(r"FCMD_FAIL: ([^\r\n]*)", run)
+                        problems.append("fcmd_failed" + (":" + m.group(1).replace(" ", "_") if m else ""))
             elif disk_img and CORPUS_MODE == "require":
                 problems.append("corpus_program_absent:fcmd")
             # Its Windows build, through the NT personality (docs/shell/s7.md

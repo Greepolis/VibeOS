@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-67 open in 2 registers.
+68 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 4
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 5
 
 | ID | What | Status |
 |---|---|---|
@@ -16,6 +16,7 @@ is [next-steps.md](next-steps.md).
 | M-070 | One boot in 24 with the reclaim load: svc-reclaim - single-threaded, no fork - killed by a not-present read in a block it had not yet checked, with ... | open (internal) |
 | M-118 | (internal) The corpus workload bb-ps saw its parent - the shell, blocked in wait4 for `ps` - as `R` where Linux and every other boot say `S`: ... | open |
 | M-146 | One boot of 3d735038 wedged on 2026-11-21 in `userland_running`, right after `svc-press` stopped, with a game loading the host: CPU 0 spinning in ... | open, instrumented (2026-11-27): a mount's lock records its holder - task slot, ... |
+| M-162 | FinalCommander's Linux build, under boots three at a time (2026-11-30): an asynchronous job of the program never finished in two boots of six - the panel still ... | open |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 63
 
