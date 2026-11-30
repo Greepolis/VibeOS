@@ -2383,6 +2383,19 @@ def main():
             # The scheduling policy is charged, which is what it picks by. It
             # was neither initialised nor charged for a month and nothing said
             # so: the picker fell back to round robin on every tick (L2 step 4).
+            # A task asleep in a wait ends its slice (WO-116): the Windows
+            # build's waiting threads held every core in hlt while FCMDT
+            # waited, and nothing else on a boot says the branch ran.
+            msa = re.search(r"slice_ended_asleep=0x([0-9a-f]{16})", text)
+            if msa is None or int(msa.group(1), 16) == 0:
+                problems.append("sched_slice_never_ended_asleep")
+            # A mount lock's holder keeps its core (M-146): a waiter spins with
+            # interrupts off and would never give back a core the holder was
+            # preempted from. Five to twelve ticks a boot in the six that
+            # decided to assert it, so zero means the guard is gone.
+            mkm = re.search(r"kept_for_mount_lock=0x([0-9a-f]{16})", text)
+            if mkm is None or int(mkm.group(1), 16) == 0:
+                problems.append("sched_mount_lock_holder_never_kept")
             mpc = re.search(r"policy_charged=0x([0-9a-f]{16})", text)
             if mpc is None or int(mpc.group(1), 16) == 0:
                 problems.append("sched_policy_never_charged")

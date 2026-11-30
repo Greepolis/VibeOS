@@ -36,6 +36,11 @@ typedef struct vibeos_task_stats {
      * on any boot that exited a task, because a deferred free that silently
      * never happens is a leak that looks exactly like a fix. */
     uint64_t dead_kstacks_freed;
+    /* Slices ended because the task was asleep in a wait (WO-116), and ticks
+     * a mount lock's holder kept its core (M-146). Not must-be-zero: each says
+     * its mechanism ran, and the gate asserts the first moved. */
+    uint64_t slice_ended_asleep;
+    uint64_t kept_for_mount_lock;
     /* Exits that finished on another core than they began on: preempted in
      * one of the windows exit runs with interrupts open, and resumed
      * elsewhere. Legal, and why exit asks which core it is on again before it

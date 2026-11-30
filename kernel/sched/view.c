@@ -124,6 +124,10 @@ void vibeos_task_print_stats(void) {
      * asserts it is not zero on a boot that exited anything. */
     vibeos_x86_64_serial_puts(" dead_kstacks_freed=0x");
     view_hex(s->dead_kstacks_freed);
+    vibeos_x86_64_serial_puts(" slice_ended_asleep=0x");
+    view_hex(s->slice_ended_asleep);
+    vibeos_x86_64_serial_puts(" kept_for_mount_lock=0x");
+    view_hex(s->kept_for_mount_lock);
     vibeos_x86_64_serial_puts(" exit_migrated=0x");
     view_hex(s->exit_migrated);
     vibeos_x86_64_serial_puts(" pid_dead_thread_skipped=0x");

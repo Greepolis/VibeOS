@@ -860,6 +860,7 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
      * hw_task_holds_mount_lock). */
     if (cpu->current_task >= 0 && cpu->current_task < VIBEOS_HW_MAX_TASKS &&
         hw_task_holds_mount_lock(cpu->current_task)) {
+        vibeos_task_stats()->kept_for_mount_lock++;
         return;
     }
 
@@ -900,12 +901,19 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
          * it is asleep - so it held its core in hlt for the rest of its
          * slice, and the Windows build's ten waiting threads kept FCMDT off
          * every core (WO-116). Asleep ends the slice like blocked does. */
-        if (c >= 0 && c < VIBEOS_HW_MAX_TASKS && !g_tasks[c].id.is_idle && !asleep &&
-            vibeos_task_state((uint32_t)c) == VIBEOS_TASK_RUNNING &&
-            !hw_higher_class_runnable(cpu, c) &&
-            (aff == 0u || (aff & (1u << (uint32_t)cpu->index)))) {
+        int keep = c >= 0 && c < VIBEOS_HW_MAX_TASKS && !g_tasks[c].id.is_idle &&
+                   vibeos_task_state((uint32_t)c) == VIBEOS_TASK_RUNNING &&
+                   !hw_higher_class_runnable(cpu, c) &&
+                   (aff == 0u || (aff & (1u << (uint32_t)cpu->index)));
+
+        if (keep && !asleep) {
             cpu->slice_left--;
             return;
+        }
+        /* Counted only where being asleep is the whole reason, so the gate's
+         * slice_ended_asleep says this branch decided something. */
+        if (keep) {
+            vibeos_task_stats()->slice_ended_asleep++;
         }
         cpu->slice_left = 0;   /* the slice is over, whatever is left of it */
     }
