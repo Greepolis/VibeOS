@@ -1,0 +1,46 @@
+# A waiter rejoining the runnable set (WO-116): vibeos_sched_policy_rejoin in
+# kernel/sched/sched_policy.c. Host test: test_sched_policy
+# (tests/kernel/sched_policy_tests.c), "a waiter rejoins near the others".
+#
+#  1. the waiter keeps its history. Expect "rejoining, it is the lowest of its
+#     class plus the allowance".
+#  2. another class is counted as the lowest. Expect the same line: the IDLE
+#     task in slot 3 has never run, so it is lower than anything NORMAL.
+#
+# The boot cannot be asked for this one: the parallel-boot wedge it removes
+# came about one boot in six. What the boot does show is FCMDT's
+# FCMD_WAITING lines and [SCHED] STARVED, which this changes.
+#
+# Target source: kernel/sched/sched_policy.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/sched/sched_policy.c scripts/dev/cases/sched-rejoin.txt
+
+### the waiter keeps its history
+--- old
+    if (__atomic_load_n(&g_task[slot].vruntime, __ATOMIC_RELAXED) > cap) {
+        __atomic_store_n(&g_task[slot].vruntime, cap, __ATOMIC_RELAXED);
++++ new
+    if (__atomic_load_n(&g_task[slot].vruntime, __ATOMIC_RELAXED) > cap && 0) {
+        __atomic_store_n(&g_task[slot].vruntime, cap, __ATOMIC_RELAXED);
+
+### another class is counted as the lowest
+--- old
+        if (i == slot || (runnable & (1ull << i)) == 0ull || !g_task[i].present ||
+            g_task[i].cls != g_task[slot].cls) {
+            continue;
+        }
+        if (!found || g_task[i].vruntime < lowest) {
+            lowest = g_task[i].vruntime;
+            found = 1;
+        }
+    }
+    if (!found) {
++++ new
+        if (i == slot || (runnable & (1ull << i)) == 0ull || !g_task[i].present) {
+            continue;
+        }
+        if (!found || g_task[i].vruntime < lowest) {
+            lowest = g_task[i].vruntime;
+            found = 1;
+        }
+    }
+    if (!found) {

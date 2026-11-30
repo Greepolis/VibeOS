@@ -315,5 +315,32 @@ int test_sched_policy(void) {
                "and a placement never raises a task's time");
     }
 
+    /* ---- a waiter rejoins near the others, not behind its own history ----- */
+    if (!expect(vibeos_sched_policy_init(SLOTS) == 0, "re-init for rejoin")) { return -1; }
+    (void)vibeos_sched_policy_admit(0, VIBEOS_SCHED_NORMAL, 0, 0);
+    (void)vibeos_sched_policy_admit(1, VIBEOS_SCHED_NORMAL, 0, 0);
+    (void)vibeos_sched_policy_admit(2, VIBEOS_SCHED_NORMAL, 0, 0);
+    (void)vibeos_sched_policy_admit(3, VIBEOS_SCHED_IDLE, 19, 0);
+    vibeos_sched_policy_charge(0, 1363ull);   /* FCMDT's history in WO-116 */
+    vibeos_sched_policy_charge(1, 10ull);
+    vibeos_sched_policy_charge(2, 20ull);
+    expect(vibeos_sched_policy_pick(0, 0x7ull) == 1, "with its history, the waiter is picked last");
+    vibeos_sched_policy_rejoin(0, 0xFull, 5ull);
+    expect(vibeos_sched_policy_vruntime(0) == vibeos_sched_policy_vruntime(1) + 5ull * 1024ull,
+           "rejoining, it is the lowest of its class plus the allowance - another class is not counted");
+    vibeos_sched_policy_charge(1, 10ull);
+    vibeos_sched_policy_charge(2, 10ull);
+    expect(vibeos_sched_policy_pick(0, 0x7ull) == 0,
+           "and once the others have run their allowance, it is picked");
+    {
+        uint64_t before = vibeos_sched_policy_vruntime(1);
+
+        vibeos_sched_policy_rejoin(1, 0x7ull, 5ull);
+        expect(vibeos_sched_policy_vruntime(1) == before, "a rejoin never raises a task's time");
+        vibeos_sched_policy_rejoin(1, 0x2ull, 0ull);
+        expect(vibeos_sched_policy_vruntime(1) == before,
+               "with nobody else runnable, nothing to rejoin against: unchanged");
+    }
+
     return g_fail ? -1 : 0;
 }

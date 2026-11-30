@@ -91,6 +91,17 @@ int vibeos_sched_policy_set_affinity(uint32_t slot, uint32_t cpu_mask);
  * three seconds later, on a loaded host. Called by the arch only when the task
  * is not already on an allowed core, so calling it in a loop gains nothing. */
 void vibeos_sched_policy_place(uint32_t slot, uint32_t cpu_mask, uint64_t runnable);
+
+/* A task that was waiting rejoins the runnable set no further ahead than
+ * `allowance_ticks` of a nice-0 task above the lowest runnable of its class -
+ * never raised. Linux places a waking task the same way. This machine charges
+ * a task for every tick it holds a core, asleep in a wait's hlt included, so a
+ * process that mostly waits builds a history of "running", and new threads
+ * enter at the minimum: FCMDT, polling every 100 ms, waited behind nine of the
+ * Windows build's idle threads for 38 seconds of a healthy boot and past the
+ * gate's 45 in about one parallel boot in six (WO-116). A task that never
+ * waits is never moved, so weighting between busy tasks is untouched. */
+void vibeos_sched_policy_rejoin(uint32_t slot, uint64_t runnable, uint64_t allowance_ticks);
 uint32_t vibeos_sched_policy_affinity(uint32_t slot);
 
 /* Move an admitted slot to another class, with a priority inside it (0 for

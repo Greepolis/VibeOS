@@ -843,6 +843,7 @@ void hw_ctx_check(int slot, const char *where) {
 void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
     hw_cpu_t *cpu = hw_this_cpu();
     int cur, next;
+    int asleep;
 
     if (!g_sched_running) {
         return;
@@ -883,6 +884,9 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
      * Checked before taking the scheduler lock, because the common case is
      * "keep running" and taking a lock to decide not to switch is the cost
      * this whole path is trying to avoid. */
+    /* Asleep in a wait (ks_block_point): it ends a slice, and the task rejoins
+     * the runnable set as a waiter, not with its history (WO-116). */
+    asleep = hw_task_asleep(cpu->current_task);
     if (cpu->slice_left > 0u) {
         int c = cpu->current_task;
 
@@ -896,7 +900,7 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
          * it is asleep - so it held its core in hlt for the rest of its
          * slice, and the Windows build's ten waiting threads kept FCMDT off
          * every core (WO-116). Asleep ends the slice like blocked does. */
-        if (c >= 0 && c < VIBEOS_HW_MAX_TASKS && !g_tasks[c].id.is_idle && !g_tasks[c].id.sleeping &&
+        if (c >= 0 && c < VIBEOS_HW_MAX_TASKS && !g_tasks[c].id.is_idle && !asleep &&
             vibeos_task_state((uint32_t)c) == VIBEOS_TASK_RUNNING &&
             !hw_higher_class_runnable(cpu, c) &&
             (aff == 0u || (aff & (1u << (uint32_t)cpu->index)))) {
@@ -926,6 +930,19 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
         /* Only now is it safe for another core to take it: its context is
          * saved and this core is about to stop touching it. */
         g_tasks[cur].on_cpu = 0;
+        /* A waiter, taken off its core in hlt: back among the runnable no
+         * further ahead than one slice (vibeos_sched_policy_rejoin, WO-116). */
+        if (asleep) {
+            uint64_t runnable = 0;
+            uint32_t i;
+
+            for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
+                if (hw_task_runnable(0, i, 0)) {
+                    runnable |= 1ull << i;
+                }
+            }
+            vibeos_sched_policy_rejoin((uint32_t)cur, runnable, hw_slice_for(cur));
+        }
         vibeos_task_touch();
     }
     cpu->current_task = next;

@@ -11,6 +11,8 @@
 #include "vibeos/crash.h"
 #include "vibeos/path.h"
 #include "vibeos/vfs.h"
+#include "vibeos/sched_policy.h"
+#include "vibeos/task.h"
 
 #define VIBEOS_HW_KERNEL_DS 0x10u
 
@@ -2650,3 +2652,100 @@ void hw_task_set_service(int slot, uint32_t service_id) {
     g_tasks[slot].id.service_id = service_id;
 }
 
+
+/* A task left READY for seconds with no core (WO-116).
+ *
+ * The parallel-boot wedge at fcmd.exe's start leaves four cores in hlt inside
+ * one process's waits and FCMDT, which polls every 100 ms, silent - and the
+ * wedge report can say where each core is but not whether FCMDT was ready and
+ * passed over, or waiting for something. This says which, at the moment it
+ * happens: once per task and wait, the whole table, one bracketed block.
+ * Called by the clock owner once a second; reads without the scheduler's lock
+ * on purpose, since it prints and a snapshot a tick old is good enough. */
+#define HW_STARVED_TICKS 500u   /* five seconds of the clock owner's ticks */
+uint32_t g_sched_starved;
+
+void hw_sched_starvation_check(uint64_t now) {
+    static uint64_t said_at[VIBEOS_HW_MAX_TASKS];
+    static uint64_t ready_since[VIBEOS_HW_MAX_TASKS];
+    static uint32_t ready_gen[VIBEOS_HW_MAX_TASKS];
+    int victim = -1;
+    uint32_t i;
+
+    for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
+        uint64_t at = vibeos_task_ready_at(i);
+
+        if (!hw_task_runnable(0, i, 0)) {
+            ready_since[i] = 0;
+            continue;
+        }
+        /* ready_at is in the accounting's units; time the wait in the clock's
+         * own, from the first check that saw this wait. */
+        if (ready_since[i] == 0u || ready_gen[i] != (uint32_t)at) {
+            ready_since[i] = now;
+            ready_gen[i] = (uint32_t)at;
+            continue;
+        }
+        if (now - ready_since[i] >= HW_STARVED_TICKS && said_at[i] != ready_since[i] && victim < 0) {
+            said_at[i] = ready_since[i];
+            victim = (int)i;
+        }
+    }
+    if (victim < 0) {
+        return;
+    }
+    __atomic_add_fetch(&g_sched_starved, 1u, __ATOMIC_RELAXED);
+    vibeos_x86_64_serial_lock();
+    vibeos_x86_64_serial_puts("[SCHED] STARVED slot=0x");
+    vibeos_x86_64_serial_print_hex((uint64_t)victim);
+    vibeos_x86_64_serial_puts(" pid=0x");
+    vibeos_x86_64_serial_print_hex(hw_task_pid_of(&g_tasks[victim]));
+    vibeos_x86_64_serial_puts(" ready_ticks=0x");
+    vibeos_x86_64_serial_print_hex(now - ready_since[victim]);
+    vibeos_x86_64_serial_puts("\n");
+    for (i = 0; i < g_cpu_online_count && i < VIBEOS_HW_MAX_CPUS; i++) {
+        vibeos_x86_64_serial_puts("[SCHED] STARVED cpu=0x");
+        vibeos_x86_64_serial_print_hex(i);
+        vibeos_x86_64_serial_puts(" current=0x");
+        vibeos_x86_64_serial_print_hex((uint64_t)(int64_t)g_cpus[i].current_task);
+        vibeos_x86_64_serial_puts(" slice_left=0x");
+        vibeos_x86_64_serial_print_hex(g_cpus[i].slice_left);
+        vibeos_x86_64_serial_puts("\n");
+    }
+    for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
+        vibeos_task_state_t st = vibeos_task_state(i);
+
+        if (st == VIBEOS_TASK_FREE) {
+            continue;
+        }
+        vibeos_x86_64_serial_puts("[SCHED] STARVED task=0x");
+        vibeos_x86_64_serial_print_hex(i);
+        vibeos_x86_64_serial_puts(" pid=0x");
+        vibeos_x86_64_serial_print_hex(hw_task_pid_of(&g_tasks[i]));
+        vibeos_x86_64_serial_puts(" state=");
+        vibeos_x86_64_serial_puts(vibeos_task_state_name(st));
+        vibeos_x86_64_serial_puts(" on_cpu=0x");
+        vibeos_x86_64_serial_print_hex(g_tasks[i].on_cpu);
+        vibeos_x86_64_serial_puts(" sleeping=0x");
+        vibeos_x86_64_serial_print_hex(g_tasks[i].id.sleeping);
+        vibeos_x86_64_serial_puts(" idle=0x");
+        vibeos_x86_64_serial_print_hex(g_tasks[i].id.is_idle);
+        vibeos_x86_64_serial_puts(" cls=0x");
+        vibeos_x86_64_serial_print_hex((uint64_t)vibeos_sched_policy_class(i));
+        vibeos_x86_64_serial_puts(" aff=0x");
+        vibeos_x86_64_serial_print_hex(vibeos_sched_policy_affinity(i));
+        vibeos_x86_64_serial_puts(" vrt=0x");
+        vibeos_x86_64_serial_print_hex(vibeos_sched_policy_vruntime(i));
+        vibeos_x86_64_serial_puts(" mntlock=0x");
+        vibeos_x86_64_serial_print_hex((uint64_t)hw_task_holds_mount_lock((int)i));
+        vibeos_x86_64_serial_puts("\n");
+    }
+    vibeos_x86_64_serial_unlock();
+}
+
+
+/* Whether a task is asleep in a wait (ks_block_point): the scheduler ends its
+ * slice and rejoins it as a waiter (WO-116). */
+int hw_task_asleep(int slot) {
+    return slot >= 0 && slot < VIBEOS_HW_MAX_TASKS && g_tasks[slot].id.sleeping;
+}

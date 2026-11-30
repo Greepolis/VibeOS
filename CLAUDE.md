@@ -221,6 +221,15 @@ the memory-diagnostic walk, the panic summary, the crash dumper and the whole
 Linux syscall table - 915 lines, of which the signal code is 185. Measure a
 section by its functions before planning around its size.
 
+**A wedge can be a starvation the gate's patience does not cover.** WO-116
+looked like a machine that stopped - every core in hlt, FCMDT silent for 45 s.
+An instrument that printed the task table when anything sat READY for five
+seconds fired on every *healthy* boot too: FCMDT silent for 38 s there, behind
+nine idle threads of the Windows build, because a wait's hlt was charged as
+running and new threads enter at the minimum. The failing boots were the same
+event on a slower host. When a failure is intermittent, look at what the
+passing boots are doing just short of it.
+
 ## Sharp edges in the code
 
 **A syscall handler reaches the kernel through `vibeos/ksvc.h` and nothing

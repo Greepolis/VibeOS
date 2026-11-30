@@ -268,6 +268,35 @@ void vibeos_sched_policy_place(uint32_t slot, uint32_t cpu_mask, uint64_t runnab
     }
 }
 
+void vibeos_sched_policy_rejoin(uint32_t slot, uint64_t runnable, uint64_t allowance_ticks) {
+    uint64_t lowest = 0, cap;
+    uint32_t i;
+    int found = 0;
+
+    if (!slot_ok(slot)) {
+        return;
+    }
+    for (i = 0; i < g_slots; i++) {
+        if (i == slot || (runnable & (1ull << i)) == 0ull || !g_task[i].present ||
+            g_task[i].cls != g_task[slot].cls) {
+            continue;
+        }
+        if (!found || g_task[i].vruntime < lowest) {
+            lowest = g_task[i].vruntime;
+            found = 1;
+        }
+    }
+    if (!found) {
+        return;
+    }
+    /* In a nice-0 task's ticks: what a waiter may stay ahead by is a bound on
+     * how long it waits to look again, not a share of the machine. */
+    cap = lowest + allowance_ticks * VRUNTIME_SCALE;
+    if (__atomic_load_n(&g_task[slot].vruntime, __ATOMIC_RELAXED) > cap) {
+        __atomic_store_n(&g_task[slot].vruntime, cap, __ATOMIC_RELAXED);
+    }
+}
+
 uint32_t vibeos_sched_policy_affinity(uint32_t slot) {
     return slot_ok(slot) ? g_task[slot].cpu_mask : 0u;
 }
