@@ -1001,5 +1001,20 @@ int vibeos_kmain(vibeos_kernel_t *kernel, const vibeos_boot_info_t *boot_info) {
         vibeos_x86_64_serial_puts("[BOOT] CLI_READY\n");
         kernel_cli_run(kernel);
     }
+    /* The machine is stopping: every volume let go of cleanly, so the next
+     * boot - or the host's e2fsck - finds it clean rather than cut (hierarchy
+     * F3 step 2). One line, after which nothing writes. */
+    {
+        uint32_t asked = 0, clean = 0;
+
+        vibeos_fs_shutdown_all(&asked, &clean);
+        vibeos_x86_64_serial_lock();
+        vibeos_x86_64_serial_puts("[FS] SHUTDOWN volumes=0x");
+        kernel_log_u64_hex(asked);
+        vibeos_x86_64_serial_puts(" clean=0x");
+        kernel_log_u64_hex(clean);
+        vibeos_x86_64_serial_puts("\n");
+        vibeos_x86_64_serial_unlock();
+    }
     return 0;
 }

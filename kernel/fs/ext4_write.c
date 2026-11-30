@@ -3353,6 +3353,8 @@ static int inode_release(vibeos_ext2_t *fs, uint32_t ino, uint8_t *inode) {
  * name, and taken off it in the one that frees the inode. A mount frees
  * whatever is still on it, as Linux and e2fsck do. */
 #define SB_LAST_ORPHAN 0xE8u
+#define SB_STATE 0x3Au          /* s_state */
+#define SB_STATE_VALID 0x0001u  /* EXT4_VALID_FS: unmounted cleanly */
 #define ORPHAN_MAX ((uint32_t)(sizeof(((vibeos_ext2_t *)0)->orphan) / sizeof(uint32_t)))
 
 /* The last name of a regular file or a symlink has gone (its links are being
@@ -3438,6 +3440,9 @@ static void mount_count(vibeos_ext2_t *fs) {
         return;
     }
     st16(fs->sb + 0x34u, (uint16_t)(le16(fs->sb + 0x34u) + 1u));
+    /* In use, as Linux marks it: VALID_FS comes back only with a clean
+     * shutdown (w_shutdown), so a volume found without it was cut. */
+    st16(fs->sb + SB_STATE, (uint16_t)(le16(fs->sb + SB_STATE) & ~SB_STATE_VALID));
     if (now != 0u) {
         st32(fs->sb + 0x2Cu, (uint32_t)now);
     }
@@ -3682,6 +3687,37 @@ static int w_settle(void *fsv) {
         return -VIBEOS_EIO;
     }
     return vibeos_blockcache_flush(fs->cache) == 0 ? 0 : -VIBEOS_EIO;
+}
+
+/* Clean, and said so: VALID_FS back in the superblock through the journal,
+ * then the log emptied - so what the host finds is a volume that needs
+ * neither replay nor a check (hierarchy F3 step 2). Read-only after: the
+ * machine is stopping and nothing may write past the mark. */
+static int w_shutdown(void *fsv) {
+    vibeos_ext2_t *fs = (vibeos_ext2_t *)fsv;
+    int rc = 0;
+
+    if (!fs->writable) {
+        return 0;
+    }
+    if (ext4_j_begin(fs) != 0) {
+        return -VIBEOS_EIO;
+    }
+    st16(fs->sb + SB_STATE, (uint16_t)(le16(fs->sb + SB_STATE) | SB_STATE_VALID));
+    if (sb_store(fs) != 0) {
+        rc = -VIBEOS_EIO;
+    }
+    if (ext4_j_end(fs) != 0) {
+        rc = -VIBEOS_EIO;
+    }
+    if (rc == 0) {
+        rc = w_settle(fsv);
+    }
+    /* Read-only from here: every write begins a transaction, and a stopped
+     * journal answers that with EROFS. */
+    fs->writable = 0;
+    fs->j.dead = 1;
+    return rc;
 }
 
 static int w_tick(void *fsv) {
@@ -4659,6 +4695,7 @@ static const vibeos_fs_ops_t g_ext4_rw = {
     .sync = w_sync,
     .settle = w_settle,
     .tick = w_tick,
+    .shutdown = w_shutdown,
     .release_node = w_release_node,
     .serialize = 1,
 };

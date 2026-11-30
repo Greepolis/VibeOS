@@ -124,6 +124,11 @@ do_tests() {
     rs="$(bash scripts/dev/verify-ext4-reserved.sh "$d" | tail -1)"
     echo "$rs"
     case "$rs" in ext4_reserved=ok*|ext4_reserved=skip*) ;; *) t=1 ;; esac
+    # A clean shutdown against a cut, as dumpe2fs reads them (F3 step 2).
+    local sd
+    sd="$(bash scripts/dev/verify-ext4-shutdown.sh "$d" | tail -1)"
+    echo "$sd"
+    case "$sd" in ext4_shutdown=ok*|ext4_shutdown=skip*) ;; *) t=1 ;; esac
     # Random operations against Linux (ext4.md step 5): sixty seeds and twelve
     # with power cuts here, thousands in the nightly.
     local et

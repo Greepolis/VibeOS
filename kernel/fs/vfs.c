@@ -805,6 +805,41 @@ void vibeos_fs_settle_all(void) {
     }
 }
 
+int vibeos_fs_shutdown(vibeos_fsmount_t *mnt) {
+    int r;
+
+    if (!vibeos_fs_is_mounted(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
+    if (!mnt->ops->shutdown) {
+        return vibeos_fs_settle(mnt);
+    }
+    fs_enter(mnt);
+    r = mnt->ops->shutdown(mnt->fs);
+    fs_leave(mnt);
+    return r;
+}
+
+void vibeos_fs_shutdown_all(uint32_t *asked, uint32_t *clean) {
+    uint32_t i, n = 0, ok = 0;
+
+    for (i = 0; i < vibeos_fs_mount_count(); i++) {
+        vibeos_fsmount_t *m = vibeos_fs_mount_at(i);
+
+        if (!vibeos_fs_is_mounted(m)) {
+            continue;
+        }
+        n++;
+        ok += vibeos_fs_shutdown(m) == 0 ? 1u : 0u;
+    }
+    if (asked) {
+        *asked = n;
+    }
+    if (clean) {
+        *clean = ok;
+    }
+}
+
 int vibeos_fs_tick(vibeos_fsmount_t *mnt) {
     int r;
 

@@ -237,6 +237,12 @@ typedef struct {
      * so from an idle core to commit what has waited long enough. Optional. */
     int (*settle)(void *fs);
     int (*tick)(void *fs);
+    /* The machine is stopping (hierarchy F3 step 2): settle, and say on the
+     * volume that it was let go of cleanly - ext4's VALID_FS, which a
+     * writable mount clears - so the next mount, or the host's e2fsck, can
+     * tell a clean stop from a cut. Nothing is written after it. Optional:
+     * settle is asked instead. */
+    int (*shutdown)(void *fs);
     int (*setflags)(void *fs, const vibeos_fs_node_t *node, uint32_t flags);
 
     /* Set by a driver that wants the VFS to serialise it: every call into it
@@ -340,6 +346,10 @@ int vibeos_fs_sync(vibeos_fsmount_t *mnt);
 int vibeos_fs_settle(vibeos_fsmount_t *mnt);
 /* Every mount: settle, at the end of userland; tick, from an idle core. */
 void vibeos_fs_settle_all(void);
+/* Every mount, as the machine stops: its shutdown, or its settle. How many
+ * mounts were asked and how many answered 0. */
+void vibeos_fs_shutdown_all(uint32_t *asked, uint32_t *clean);
+int vibeos_fs_shutdown(vibeos_fsmount_t *mnt);
 void vibeos_fs_tick_all(void);
 int vibeos_fs_tick(vibeos_fsmount_t *mnt);
 

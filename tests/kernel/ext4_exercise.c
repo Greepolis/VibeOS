@@ -1076,7 +1076,8 @@ int main(int argc, char **argv) {
      * that opened a path from its arguments is a path-injection finding for
      * code scanning, and a test has no reason to take one. */
     g_writable_dev = argc >= 2 && (strcmp(argv[1], "apply") == 0 || strcmp(argv[1], "powercut") == 0 ||
-                                   strcmp(argv[1], "recover") == 0 || strcmp(argv[1], "states") == 0);
+                                   strcmp(argv[1], "recover") == 0 || strcmp(argv[1], "states") == 0 ||
+                     strcmp(argv[1], "shutdown") == 0 || strcmp(argv[1], "cut") == 0);
     if (argc == 3 && strcmp(argv[1], "powercut") == 0) {
         g_cut = strtoull(argv[2], NULL, 10);
     }
@@ -1116,6 +1117,36 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "powercut") == 0 && argc == 3) {
         int r = script(0);   /* which settles the volume last, counted */
         return r != 0 ? r : save_image();
+    }
+    /* The two ways a machine stops (hierarchy F3 step 2): a shutdown, after
+     * which the volume says it is clean and takes no more writes, and a cut -
+     * everything committed and the log emptied, as at the end of userland,
+     * and still not clean, because nobody let go of it. dumpe2fs judges. */
+    if (strcmp(argv[1], "shutdown") == 0 && argc == 2) {
+        vibeos_fs_node_t n;
+
+        if (vibeos_fs_create(&g_mnt, "/before-shutdown", 0644, &n) != 0) {
+            fprintf(stderr, "FAIL:ext4_exercise create before the shutdown\n");
+            return 1;
+        }
+        if (vibeos_fs_shutdown(&g_mnt) != 0) {
+            fprintf(stderr, "FAIL:ext4_exercise the shutdown failed\n");
+            return 1;
+        }
+        if (vibeos_fs_create(&g_mnt, "/after-shutdown", 0644, &n) == 0) {
+            fprintf(stderr, "FAIL:ext4_exercise a create after the shutdown was taken\n");
+            return 1;
+        }
+        return save_image();
+    }
+    if (strcmp(argv[1], "cut") == 0 && argc == 2) {
+        vibeos_fs_node_t n;
+
+        if (vibeos_fs_create(&g_mnt, "/before-cut", 0644, &n) != 0 || vibeos_fs_settle(&g_mnt) != 0) {
+            fprintf(stderr, "FAIL:ext4_exercise create and settle before the cut\n");
+            return 1;
+        }
+        return save_image();
     }
     if (strcmp(argv[1], "recover") == 0 && argc == 2) {
         vibeos_ext4_journal_stats_t js;

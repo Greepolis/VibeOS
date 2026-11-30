@@ -1,0 +1,30 @@
+# A clean shutdown against a cut (docs/filesystems/hierarchy/f3.md step 2):
+# w_shutdown and mount_count in kernel/fs/ext4_write.c. Verified by
+# scripts/dev/verify-ext4-shutdown.sh, which asks dumpe2fs.
+#
+#  1. the shutdown does not mark the volume valid. Expect shutdown_not_clean.
+#  2. a writable mount does not clear the mark. Expect cut_reads_clean.
+#  3. the volume takes writes after its shutdown. Expect
+#     shutdown_exercise_failed ("a create after the shutdown was taken").
+#
+# Target source: kernel/fs/ext4_write.c
+# Run: SABOTAGE_VERIFY="cmake --build build-gcc-Release --target vibeos_ext4_exercise > /dev/null && bash scripts/dev/verify-ext4-shutdown.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/ext4_write.c scripts/dev/cases/fs-ext4-shutdown.txt
+
+### the shutdown does not mark the volume valid
+--- old
+    st16(fs->sb + SB_STATE, (uint16_t)(le16(fs->sb + SB_STATE) | SB_STATE_VALID));
++++ new
+    st16(fs->sb + SB_STATE, (uint16_t)(le16(fs->sb + SB_STATE)));
+
+### a writable mount does not clear the mark
+--- old
+    st16(fs->sb + SB_STATE, (uint16_t)(le16(fs->sb + SB_STATE) & ~SB_STATE_VALID));
++++ new
+    st16(fs->sb + SB_STATE, (uint16_t)(le16(fs->sb + SB_STATE)));
+
+### the volume takes writes after its shutdown
+--- old
+    fs->writable = 0;
+    fs->j.dead = 1;
++++ new
+    fs->writable = 0;
