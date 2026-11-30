@@ -1,0 +1,15 @@
+# The volumes let go of at halt (docs/filesystems/hierarchy/f3.md step 2),
+# at boot: vibeos_fs_shutdown_all in kernel/fs/vfs.c. The ext4 half is
+# fs-ext4-shutdown.txt on the host, and fs-ext4-shutdown-boot.txt at boot.
+#
+#  1. a volume that did not shut down is counted as clean. Expect
+#     volumes_not_shut_down.
+#
+# Target source: kernel/fs/vfs.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/fs/vfs.c scripts/dev/cases/fs-shutdown-boot.txt
+
+### a volume that did not shut down is counted as clean
+--- old
+        ok += vibeos_fs_shutdown(m) == 0 ? 1u : 0u;
++++ new
+        (void)m;

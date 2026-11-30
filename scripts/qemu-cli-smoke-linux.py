@@ -1120,6 +1120,25 @@ def corpus_problems(serial_text):
     return problems, absent
 
 
+def root_state_problems(root_img, want, tag):
+    """What dumpe2fs - not ours - says of how the guest let the root go
+    (hierarchy F3 step 2): "clean" after a halt, "not clean" after a cut,
+    and no log to replay after either, since the end of userland settles.
+    Read before e2fsck -fy, which would make every volume clean."""
+    dumpe2fs = shutil.which("dumpe2fs") or "/usr/sbin/dumpe2fs"
+    if not os.path.exists(dumpe2fs):
+        return []
+    r = subprocess.run([dumpe2fs, "-h", root_img], capture_output=True, text=True)
+    state = re.search(r"^Filesystem state:\s*(.*?)\s*$", r.stdout, re.M)
+    feats = re.search(r"^Filesystem features:\s*(.*)$", r.stdout, re.M)
+    out = []
+    if state is None or state.group(1) != want:
+        out.append("root_state_%s:%s" % (tag, (state.group(1) if state else "?").replace(" ", "_")))
+    if feats is not None and "needs_recovery" in feats.group(1):
+        out.append("root_needs_recovery_%s" % tag)
+    return out
+
+
 def root_volume_problems(root_img, serial=""):
     """What is wrong with the native root the guest left behind
     (docs/filesystems/ext4/design.md step 4, E4-015): e2fsck -fn must call it
@@ -1631,6 +1650,9 @@ def main():
                 ("^C", b"echo vibeos\r"),
                 ("\nvibeos\nvibeos> ", b"halt\r"),
                 ("Halt requested", None),
+                # The volumes let go of before QEMU is stopped (F3 step 2):
+                # without the wait the host would read a disk mid-shutdown.
+                ("[FS] SHUTDOWN", None),
             ]
 
             for expected, command in checks:
@@ -4129,6 +4151,12 @@ def main():
                     if r.returncode != 0:
                         problems.append("boot_disk_unreadable")
                     else:
+                        # Halted, so let go of cleanly - and the guest says
+                        # so too, before the host is asked.
+                        m = re.search(r"\[FS\] SHUTDOWN volumes=0x([0-9a-f]+) clean=0x([0-9a-f]+)", text)
+                        if m is None or int(m.group(1), 16) == 0 or m.group(1) != m.group(2):
+                            problems.append("volumes_not_shut_down")
+                        problems += root_state_problems(root_img, "clean", "after_halt")
                         problems += root_volume_problems(root_img, text)
                     # A second boot on the disk the first one left, not on
                     # the copy the checks above repaired (F3 step 1). The
@@ -4154,6 +4182,10 @@ def main():
                             if r.returncode != 0:
                                 problems.append("boot_disk_unreadable")
                             else:
+                                # Stopped at the end of userland, as a cut:
+                                # settled, so nothing to replay, and not
+                                # clean, because nobody let it go.
+                                problems += root_state_problems(root_img + ".2", "not clean", "after_cut")
                                 problems += root_volume_problems(root_img + ".2", text2)
                 problems += boot_volume_problems(esp_img)
                 if problems:

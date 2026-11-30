@@ -1,0 +1,16 @@
+# A halted guest leaves its root clean, as dumpe2fs reads it
+# (docs/filesystems/hierarchy/f3.md step 2): w_shutdown in
+# kernel/fs/ext4_write.c, at boot. The host-side cases are
+# fs-ext4-shutdown.txt.
+#
+#  1. the shutdown does not mark the volume valid. Expect
+#     root_state_after_halt:not_clean.
+#
+# Target source: kernel/fs/ext4_write.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/fs/ext4_write.c scripts/dev/cases/fs-ext4-shutdown-boot.txt
+
+### the shutdown does not mark the volume valid
+--- old
+    st16(fs->sb + SB_STATE, (uint16_t)(le16(fs->sb + SB_STATE) | SB_STATE_VALID));
++++ new
+    st16(fs->sb + SB_STATE, (uint16_t)(le16(fs->sb + SB_STATE)));
