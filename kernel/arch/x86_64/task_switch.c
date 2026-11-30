@@ -884,7 +884,11 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
          * pins a thread to core 1 and waits for it there). */
         uint32_t aff = c >= 0 && c < VIBEOS_HW_MAX_TASKS ? vibeos_sched_policy_affinity((uint32_t)c) : 0u;
 
-        if (c >= 0 && c < VIBEOS_HW_MAX_TASKS && !g_tasks[c].id.is_idle &&
+        /* A task waiting in ks_block_point is still RUNNING - it only says
+         * it is asleep - so it held its core in hlt for the rest of its
+         * slice, and the Windows build's ten waiting threads kept FCMDT off
+         * every core (WO-116). Asleep ends the slice like blocked does. */
+        if (c >= 0 && c < VIBEOS_HW_MAX_TASKS && !g_tasks[c].id.is_idle && !g_tasks[c].id.sleeping &&
             vibeos_task_state((uint32_t)c) == VIBEOS_TASK_RUNNING &&
             !hw_higher_class_runnable(cpu, c) &&
             (aff == 0u || (aff & (1u << (uint32_t)cpu->index)))) {
