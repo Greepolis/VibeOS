@@ -1652,7 +1652,9 @@ static void hw_fat_unlock(void) {
  * the tick it was taken at, and a waiter past a second says so, once, in one
  * line. A few slots, by the word's address; one beyond them goes unnamed and
  * is counted. */
-#define HW_MNT_HOLDERS 16u
+/* One for every mount the table can hold: sixteen left the seventeenth
+ * mount's lock unnamed and so unguarded by the scheduler (M-167). */
+#define HW_MNT_HOLDERS VIBEOS_FS_MOUNTS_MAX
 typedef struct {
     volatile uint32_t *word;
     int32_t slot;
@@ -1697,7 +1699,23 @@ static void hw_vfs_mount_lock(volatile uint32_t *word) {
     int said = 0;
     hw_mnt_holder_t *h;
 
-    while (__sync_lock_test_and_set(word, 1u)) {
+    /* Taken and named in one step with interrupts off, and waited for with
+     * them as they were. The holder was named a few instructions after the
+     * lock was taken, so a tick between the two found a holder the scheduler
+     * did not know of, and could take its core from it (M-167). */
+    for (;;) {
+        uint64_t flags = vibeos_x86_64_irq_save();
+
+        if (!__sync_lock_test_and_set(word, 1u)) {
+            if ((h = hw_mnt_holder(word, 1)) != 0) {
+                h->slot = hw_current_task();
+                h->cpu = vibeos_x86_64_cpu_id();
+                h->since = g_timer_ticks;
+            }
+            vibeos_x86_64_irq_restore(flags);
+            return;
+        }
+        vibeos_x86_64_irq_restore(flags);
         while (*word) {
             __asm__ __volatile__("pause" ::: "memory");
             if (!said && hw_tsc() - start > HW_MNT_WAIT_TSC) {
@@ -1724,20 +1742,17 @@ static void hw_vfs_mount_lock(volatile uint32_t *word) {
             }
         }
     }
-    if ((h = hw_mnt_holder(word, 1)) != 0) {
-        h->slot = hw_current_task();
-        h->cpu = vibeos_x86_64_cpu_id();
-        h->since = g_timer_ticks;
-    }
 }
 
 static void hw_vfs_mount_unlock(volatile uint32_t *word) {
     hw_mnt_holder_t *h = hw_mnt_holder(word, 0);
+    uint64_t flags = vibeos_x86_64_irq_save();   /* unnamed and released in one step (M-167) */
 
     if (h) {
         h->slot = -1;
     }
     __sync_lock_release(word);
+    vibeos_x86_64_irq_restore(flags);
 }
 
 /* Whether a task holds a mount's lock, for the scheduler: it does not take the
