@@ -19,9 +19,11 @@
 ### futex wait sleeps without checking the value first
 --- old
         if (cur != words[i].expected) {
+            flog('A', words[i].addr, cur);
             ks_unlock(&g_futex_lock);
 +++ new
         if (0) {
+            flog('A', words[i].addr, cur);
             ks_unlock(&g_futex_lock);
 
 ### mprotect leaves a reserved page unreachable from ring 3

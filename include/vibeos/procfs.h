@@ -79,6 +79,19 @@ typedef struct {
     char name[16];                /* "[heap]", "[stack]", or empty */
 } vibeos_procfs_map_t;
 
+/* One futex event, for /proc/<pid>/futexlog (M-162): a wait queued (W, `val`
+ * the value it waits on), refused because the word had moved (A, `val` what
+ * it held), a wake (K, `val` how many it woke), a wait ended (R, `val` the
+ * call's answer, low byte). */
+typedef struct {
+    uint64_t tick;
+    uint64_t addr;
+    uint64_t frame;   /* the word's frame as the thread's own tables had it, 0 if none */
+    uint32_t tid;
+    uint32_t val;
+    char op;
+} vibeos_procfs_futex_t;
+
 /* The links a process directory has besides its descriptors. */
 #define VIBEOS_PROCFS_LINK_EXE  0u
 #define VIBEOS_PROCFS_LINK_CWD  1u
@@ -134,6 +147,8 @@ typedef struct {
     uint32_t (*next_tid)(uint32_t pid, uint32_t after);
     /* Its arguments, each ended by a NUL; bytes. */
     long (*cmdline)(uint32_t pid, char *buf, uint32_t cap);
+    /* Its latest futex events, oldest first, up to `max`: how many. */
+    uint32_t (*futexes)(uint32_t pid, vibeos_procfs_futex_t *out, uint32_t max);
     /* Where one of its links points (VIBEOS_PROCFS_LINK_*, `fd` for the
      * descriptor's); bytes, or a negated errno. */
     long (*link)(uint32_t pid, uint32_t which, uint32_t fd, char *buf, uint32_t cap);

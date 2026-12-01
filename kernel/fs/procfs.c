@@ -496,6 +496,29 @@ static void pf_p_cmdline(const vibeos_procfs_t *pf, const vibeos_procfs_proc_t *
     }
 }
 
+/* What its threads did with futexes lately, a line each: tick, thread, the
+ * event, the word's address, the value (vibeos_procfs_futex_t). Made for the
+ * thread nobody woke (M-162): whether a wake came to its word, and woke whom. */
+static void pf_p_futexlog(const vibeos_procfs_t *pf, const vibeos_procfs_proc_t *p, pf_out_t *o) {
+    vibeos_procfs_futex_t ev[48];
+    uint32_t n = pf->futexes ? pf->futexes(p->tgid ? p->tgid : p->pid, ev, 48u) : 0u, i;
+
+    for (i = 0; i < n; i++) {
+        pf_u(o, ev[i].tick);
+        pf_char(o, ' ');
+        pf_u(o, ev[i].tid);
+        pf_char(o, ' ');
+        pf_char(o, ev[i].op);
+        pf_str(o, " 0x");
+        pf_x(o, ev[i].addr, 1);
+        pf_str(o, " 0x");
+        pf_x(o, ev[i].val, 1);
+        pf_str(o, " f=0x");
+        pf_x(o, ev[i].frame, 1);
+        pf_char(o, 10);
+    }
+}
+
 static void pf_p_comm(const vibeos_procfs_t *pf, const vibeos_procfs_proc_t *p, pf_out_t *o) {
     (void)pf;
     pf_str(o, p->comm);
@@ -570,6 +593,7 @@ static const pf_pid_entry_t g_pid_files[] = {
     {"cwd", PF_E_LINK, 0777u, VIBEOS_PROCFS_LINK_CWD, 0, 1},
     {"exe", PF_E_LINK, 0777u, VIBEOS_PROCFS_LINK_EXE, 0, 1},
     {"fd", PF_E_DIR, 0500u, 0, 0, 0},
+    {"futexlog", PF_E_FILE, 0400u, 0, pf_p_futexlog, 1},
     {"maps", PF_E_FILE, 0444u, 0, pf_p_maps, 1},
     {"mounts", PF_E_FILE, 0444u, 0, pf_p_mounts, 0},
     {"root", PF_E_LINK, 0777u, VIBEOS_PROCFS_LINK_ROOT, 0, 1},

@@ -534,6 +534,7 @@ void linux_procfs_bind(vibeos_procfs_t *pf) {
     pf->next_pid = src_next_pid;
     pf->next_tid = src_next_tid;
     pf->cmdline = src_cmdline;
+    pf->futexes = linux_futex_events;
     pf->link = src_link;
     pf->next_fd = src_next_fd;
     pf->maps = src_maps;

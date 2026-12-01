@@ -122,6 +122,20 @@ static void fail(const char *what) {
             if (d) {
                 closedir(d);
             }
+            /* And what its futexes did last (M-162): whether a wake came to
+             * the word a parked thread waits on, and whom it woke. */
+            snprintf(path, sizeof(path), "/proc/%d/futexlog", (int)g_child);
+            {
+                FILE *fl = fopen(path, "r");
+
+                while (fl && fgets(line, sizeof(line), fl)) {
+                    line[strcspn(line, "\n")] = 0;
+                    printf("FCMD_FUTEX %s\n", line);
+                }
+                if (fl) {
+                    fclose(fl);
+                }
+            }
         }
     }
     printf("FCMD_FAIL: %s\n", what);

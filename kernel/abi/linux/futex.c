@@ -145,6 +145,61 @@ static long futex_wake_locked(const void *ps, uint64_t key, uint32_t count,
 /* Wake up to `count` waiters on `addr`. Returns how many were woken, which is
  * what the caller is told: a library uses it to decide whether it needs to
  * wake anybody else. */
+/* The last futex events, every process's, for /proc/<pid>/futexlog (M-162).
+ * Under g_futex_lock, written where the events happen. */
+#define FLOG_SLOTS 512u
+/* quota: none - a ring: the oldest event goes, nothing is held. */
+static vibeos_procfs_futex_t g_flog[FLOG_SLOTS];
+static uint32_t g_flog_tgid[FLOG_SLOTS];
+static uint32_t g_flog_next;
+
+static void flog(char op, uint64_t addr, uint32_t val) {
+    int me = ks_current();
+    uint32_t at = g_flog_next++ % FLOG_SLOTS;
+
+    g_flog[at].tick = ks_ticks();
+    g_flog[at].addr = addr;
+    g_flog[at].val = val;
+    g_flog[at].op = op;
+    g_flog[at].tid = me >= 0 ? ks_id(me)->pid : 0u;
+    /* The frame this thread's tables give the word: two threads of one
+     * process naming different frames for it is memory they stopped sharing,
+     * which a wake that never came would look like (M-162). */
+    g_flog[at].frame = 0;
+    if (me >= 0) {
+        vibeos_pageinfo_t pi;
+
+        ks_pageinfo(me, addr & ~0xFFFull, &pi);
+        g_flog[at].frame = (pi.flags & VIBEOS_PAGE_PRESENT) ? pi.frame : 0u;
+    }
+    g_flog_tgid[at] = me >= 0 ? ks_id(me)->tgid : 0u;
+}
+
+uint32_t linux_futex_events(uint32_t tgid, vibeos_procfs_futex_t *out, uint32_t max) {
+    uint32_t n = 0, have = 0, i, start, total;
+
+    ks_lock(&g_futex_lock, __func__);
+    total = g_flog_next < FLOG_SLOTS ? g_flog_next : FLOG_SLOTS;
+    start = g_flog_next - total;
+    for (i = 0; i < total; i++) {
+        have += g_flog_tgid[(start + i) % FLOG_SLOTS] == tgid;
+    }
+    for (i = 0; i < total && n < max; i++) {
+        uint32_t at = (start + i) % FLOG_SLOTS;
+
+        if (g_flog_tgid[at] != tgid) {
+            continue;
+        }
+        if (have > max) {   /* the newest `max` of them */
+            have--;
+            continue;
+        }
+        out[n++] = g_flog[at];
+    }
+    ks_unlock(&g_futex_lock);
+    return n;
+}
+
 static long futex_wake_mask(const void *ps, uint64_t addr, uint32_t count,
                             uint32_t mask) {
     long woke;
@@ -154,6 +209,7 @@ static long futex_wake_mask(const void *ps, uint64_t addr, uint32_t count,
     }
     ks_lock(&g_futex_lock, __func__);
     woke = futex_wake_locked(ps, addr, count, mask);
+    flog('K', addr, (uint32_t)woke);
     ks_unlock(&g_futex_lock);
     ks_log(VIBEOS_LOG_DEBUG, 20u, addr, (uint64_t)woke, "futex wake");
     return woke;
@@ -250,6 +306,7 @@ static long futex_enqueue(const futex_word_t *words, uint32_t n, uint32_t bitset
             return -VIBEOS_EFAULT;
         }
         if (cur != words[i].expected) {
+            flog('A', words[i].addr, cur);
             ks_unlock(&g_futex_lock);
             ks_log(VIBEOS_LOG_DEBUG, 21u, words[i].addr, (uint64_t)words[i].expected,
                    "futex wait: value already moved");
@@ -305,6 +362,7 @@ static long futex_enqueue(const futex_word_t *words, uint32_t n, uint32_t bitset
         k++;
     }
 
+    flog('W', words[0].addr, words[0].expected);
     /* A wait with a timeout stays runnable and looks at the clock each tick,
      * as a pipe's wait does: BLOCKED is left only by a wake or a signal, and
      * nothing would come to say the time was up. */
@@ -359,6 +417,7 @@ static long futex_sleep(uint32_t leader, uint64_t deadline, uint64_t addr) {
      * call returns and the signal is delivered on the way out all the same. */
     ks_lock(&g_futex_lock, __func__);
     r = g_futex_waiters[leader].woken ? (long)g_futex_waiters[leader].woken_by : -1;
+    flog('R', addr, (uint32_t)r);
     for (i = 0; i < g_futex_hi; i++) {
         linux_futex_waiter_t *w = &g_futex_waiters[i];
 

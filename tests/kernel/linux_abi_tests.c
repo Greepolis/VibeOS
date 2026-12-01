@@ -2611,6 +2611,17 @@ static void t_procdev(void) {
         expect(read_whole("/proc/170/task/175/syscall", text, sizeof(text)) > 0 &&
                    strcmp(text, "running\n") == 0,
                "and says running for a thread in none");
+        /* And what its futexes did (M-162): a wake is a K line on its word. */
+        {
+            uint64_t word = kf_ualloc(8);
+            char want[40];
+
+            *(uint32_t *)kf_uptr(word) = 0;
+            (void)sys(202, word, 1 | 128 /* FUTEX_WAKE_PRIVATE */, 1, 0, 0, 0, 0);
+            snprintf(want, sizeof(want), " K 0x%llx 0x0", (unsigned long long)word);
+            expect(read_whole("/proc/170/futexlog", text, sizeof(text)) > 0 && strstr(text, want) != 0,
+                   "/proc/<pid>/futexlog shows a wake on its word, and whom it woke");
+        }
         expect(read_whole("/proc/170/task/175/stat", text, sizeof(text)) > 0 && strncmp(text, "175 (", 5) == 0 &&
                strstr(text, ") R ") && read_whole("/proc/170/task/170/stat", text, sizeof(text)) > 0 &&
                strncmp(text, "170 (prog) S ", 13) == 0,

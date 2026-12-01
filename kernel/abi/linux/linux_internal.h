@@ -16,6 +16,7 @@
 #include "vibeos/linux_exports.h"
 #include "vibeos/abi_linux.h"
 #include "vibeos/abi_rows.h"
+#include "vibeos/procfs.h"
 #include "vibeos/procstate.h"
 #include "vibeos/fdtable.h"
 #include "vibeos/fileops.h"
@@ -131,6 +132,8 @@ void linux_exec_cache_drop(void);
  * (the caller puts it), a description installed at the lowest free number at or
  * above min (the reference is taken over, or released on failure), and a close. */
 vibeos_file_t *linux_file_get(uint64_t fd);
+/* A process's latest futex events, oldest first (futex.c, M-162). */
+uint32_t linux_futex_events(uint32_t tgid, vibeos_procfs_futex_t *out, uint32_t max);
 long linux_fd_install(vibeos_file_t *f, uint32_t fdflags, uint32_t min);
 long linux_fd_close(uint64_t fd);
 /* A descriptor taken back if it still names `f` in tenancy `gen` (M-099). */
