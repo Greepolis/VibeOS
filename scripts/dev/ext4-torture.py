@@ -174,6 +174,11 @@ class Gen:
         per = (block - 12) // 12
         self.max_writes = min((4 * per * per - 8) // 2, 3000)
         self.writes = {}   # st_ino -> writes made into it
+        # st_ino -> every name the file has had while alive. A cut can leave a
+        # rename uncommitted and a later write over the file's bytes on the
+        # disk (ordered mode writes those in place): the bytes then show under
+        # the name before the rename (nightly seed 1000020335, 2026-11-30).
+        self.aliases = {}
         self.inodes = inodes   # names the tree may hold: more and Linux, unbounded, would disagree
         self.root = root
         self.budget = budget   # bytes the files may hold at once: the volume is small
@@ -261,12 +266,22 @@ class Gen:
         live = {os.lstat(self.host(q)).st_ino for q, k in self.entries() if k != "l"}
         self.owners = {i: o for i, o in self.owners.items() if i in live}
         self.writes = {i: c for i, c in self.writes.items() if i in live}
+        self.aliases = {i: a for i, a in self.aliases.items() if i in live}
+        for q, k in self.entries():
+            if k == "f":
+                self.aliases.setdefault(os.lstat(self.host(q)).st_ino, set()).add(q)
         if self.keep_states:
             self.states.append(listing(self.root, self.owners))
 
     def pins(self):
         """The paths whose mtime utimes set and nothing has changed since."""
         return {q for q, k in self.entries() if k == "f" and is_pinned(os.lstat(self.host(q)))}
+
+    def names_of(self, hp):
+        """Every name torn_write may find the file's bytes under: its names
+        now, and the names it had before a rename a cut can leave uncommitted."""
+        names = [q for q, k in self.entries() if k == "f" and os.path.samefile(self.host(q), hp)]
+        return names + sorted(self.aliases.get(os.lstat(hp).st_ino, set()) - set(names))
 
     def write(self, p, off, n, seed, word="write"):
         ino = os.lstat(self.host(p)).st_ino
@@ -275,7 +290,7 @@ class Gen:
         self.writes[ino] = self.writes.get(ino, 0) + 1
         with open(self.host(p), "rb") as f:
             before = f.read()
-        names = [q for q, k in self.entries() if k == "f" and os.path.samefile(self.host(q), self.host(p))]
+        names = self.names_of(self.host(p))
 
         def w():
             fd = os.open(self.host(p), os.O_WRONLY)
@@ -354,7 +369,7 @@ class Gen:
             # (nightly seed 1000019193, 2026-11-24).
             with open(self.host(p), "rb") as f:
                 before = f.read()
-            names = [q for q, k in self.entries() if k == "f" and os.path.samefile(self.host(q), self.host(p))]
+            names = self.names_of(self.host(p))
             at = len(self.lines)
             self.emit(["truncate", p, to], lambda: os.truncate(self.host(p), to))
             if to < size and len(self.lines) > at:
@@ -472,7 +487,7 @@ class Gen:
             if punch:
                 with open(hp, "rb") as f:
                     before = f.read()
-                names = [q for q, k in self.entries() if k == "f" and os.path.samefile(self.host(q), hp)]
+                names = self.names_of(hp)
             at = len(self.lines)
             self.emit(["fallocate", p, mode, off, n], lambda: host_fallocate(hp, mode, off, n))
             if punch and len(self.lines) > at:

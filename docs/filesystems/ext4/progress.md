@@ -221,6 +221,14 @@ writes an `ext4` volume it can keep true (the table below the step), and
   whose free space came in many pieces after a long run of sparse writes was
   replaced by its first 114 KiB of 145 (seed 132903). It goes on from where the write stopped now;
   `fs-ext4-write-file-short.txt` puts the single call back and goes red.
+- **The oracle's own limits again, 2026-11-30** (nightly seed 1000020335,
+  `not_a_state`): a cut left a rename uncommitted and a later write over the
+  file's bytes on the disk, as ordered mode allows - the bytes were the
+  write's own (`pat(148, 71569)`), under the name before the rename. The
+  judge took only the names the file had when it was written; it now takes
+  every name the file has had while alive (`names_of`). The driver was right.
+  The journal's sabotage cases stay red, the one that writes data in place
+  over a logged block among them.
 - **The oracle's own limits, 2026-11-20.** A cut that leaves a write over a
   file with several names, one of them unlinked by a commit the cut has not
   reached, shows the written bytes under that name too; the judge took only
