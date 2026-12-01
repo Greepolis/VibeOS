@@ -289,9 +289,12 @@ void vibeos_sched_policy_rejoin(uint32_t slot, uint64_t runnable, uint64_t allow
     if (!found) {
         return;
     }
-    /* In a nice-0 task's ticks: what a waiter may stay ahead by is a bound on
-     * how long it waits to look again, not a share of the machine. */
-    cap = lowest + allowance_ticks * VRUNTIME_SCALE;
+    /* In the task's own ticks, weighted as its charge is: what a waiter may
+     * stay ahead by is a bound on how long it waits to look again, and a nice
+     * 19 task's tick counts for more than a nice 0 one's. Counted in nice-0
+     * ticks, a nice 19 hog that slept one tick came back level with everybody
+     * at every rejoin, and nice stopped meaning anything for it (M-168). */
+    cap = lowest + (allowance_ticks * (uint64_t)WEIGHT_BASE * VRUNTIME_SCALE) / (uint64_t)g_task[slot].weight;
     if (__atomic_load_n(&g_task[slot].vruntime, __ATOMIC_RELAXED) > cap) {
         __atomic_store_n(&g_task[slot].vruntime, cap, __ATOMIC_RELAXED);
     }

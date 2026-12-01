@@ -7,6 +7,10 @@
 #  2. another class is counted as the lowest. Expect the same line: the IDLE
 #     task in slot 3 has never run, so it is lower than anything NORMAL.
 #
+#  3. the allowance in nice-0 ticks, whatever the task's weight (M-168).
+#     Expect "a nice 19 waiter rejoins behind a nice 0 one, and is picked
+#     after it".
+#
 # The boot cannot be asked for this one: the parallel-boot wedge it removes
 # came about one boot in six. What the boot does show is FCMDT's
 # FCMD_WAITING lines and [SCHED] STARVED, which this changes.
@@ -44,3 +48,9 @@
         }
     }
     if (!found) {
+
+### the allowance in nice-0 ticks, whatever the task's weight
+--- old
+    cap = lowest + (allowance_ticks * (uint64_t)WEIGHT_BASE * VRUNTIME_SCALE) / (uint64_t)g_task[slot].weight;
++++ new
+    cap = lowest + allowance_ticks * VRUNTIME_SCALE;

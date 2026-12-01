@@ -341,6 +341,19 @@ int test_sched_policy(void) {
         expect(vibeos_sched_policy_vruntime(1) == before,
                "with nobody else runnable, nothing to rejoin against: unchanged");
     }
+    /* At its own weight (M-168): a nice 19 waiter rejoins further ahead than a
+     * nice 0 one, so a hog that sleeps a tick does not come back level. */
+    if (!expect(vibeos_sched_policy_init(SLOTS) == 0, "re-init for a weighted rejoin")) { return -1; }
+    (void)vibeos_sched_policy_admit(0, VIBEOS_SCHED_NORMAL, 0, 0);
+    (void)vibeos_sched_policy_admit(1, VIBEOS_SCHED_NORMAL, 19, 0);
+    (void)vibeos_sched_policy_admit(2, VIBEOS_SCHED_NORMAL, 0, 0);
+    vibeos_sched_policy_charge(0, 5000ull);
+    vibeos_sched_policy_charge(1, 5000ull);
+    vibeos_sched_policy_rejoin(0, 0x7ull, 5ull);
+    vibeos_sched_policy_rejoin(1, 0x7ull, 5ull);
+    expect(vibeos_sched_policy_vruntime(1) > vibeos_sched_policy_vruntime(0) &&
+               vibeos_sched_policy_pick(0, 0x3ull) == 0,
+           "a nice 19 waiter rejoins behind a nice 0 one, and is picked after it");
 
     return g_fail ? -1 : 0;
 }
