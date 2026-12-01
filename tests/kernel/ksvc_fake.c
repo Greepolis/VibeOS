@@ -1590,6 +1590,20 @@ void ks_thread_regs(int child, int parent, const ks_regs_t *frame, uint64_t stac
 
 static uint8_t g_exec_buf[4096];
 uint8_t *ks_exec_buffer(uint32_t *cap) { *cap = sizeof(g_exec_buf); return g_exec_buf; }
+/* What the check recorded for the loader (M-163), for the tests to read. */
+char kf_exec_interp_path[256];
+uint64_t kf_exec_interp_id;
+int kf_exec_interp_set;
+void ks_exec_interp_resolved(const char *path, uint64_t node_id, const void *mnt) {
+    (void)mnt;
+    kf_exec_interp_set = path != 0;
+    kf_exec_interp_path[0] = 0;
+    if (path) {
+        strncpy(kf_exec_interp_path, path, sizeof(kf_exec_interp_path) - 1u);
+        kf_exec_interp_path[sizeof(kf_exec_interp_path) - 1u] = 0;
+    }
+    kf_exec_interp_id = node_id;
+}
 long ks_read_file_cached(const char *path, void *buf, uint32_t cap, uint32_t *out_id) {
     vibeos_fs_node_t n;
     vibeos_fsmount_t *mnt = 0;

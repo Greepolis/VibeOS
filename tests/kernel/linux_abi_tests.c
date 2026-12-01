@@ -8020,6 +8020,36 @@ static void t_credentials(void) {
         kf_set_current(root);
         expect(sys(188, ustr("/tmp/c/dyn"), ustr("security.selinux"), uelf, 4, 0, 0, 0) != -VIBEOS_EPERM,
                "the superuser is asked nothing more");
+
+        /* The same name must not have two answers (M-163). A relative
+         * PT_INTERP was checked from the caller's working directory - where
+         * an executable decoy stood - and then read by the loader from "/".
+         * The check now hands the loader the file it asked about: the
+         * decoy's own path, which the loader reads and re-checks there. */
+        {
+            extern char kf_exec_interp_path[256];
+            extern int kf_exec_interp_set;
+
+            elf[96] = 3; elf[104] = 3;    /* PT_INTERP's sizes: "ld" */
+            memcpy(elf + 176, "ld", 3);
+            memcpy(kf_uptr(uelf), elf, sizeof(elf));
+            kf_set_current(root);
+            (void)SYS2(83, ustr("/tmp/d"), 0755);
+            fd = tmp_open("/tmp/d/dyn", 0x241, 0755);
+            expect(fd >= 0 && SYS3(1, (uint64_t)fd, uelf, sizeof(elf)) == (long)sizeof(elf),
+                   "a program with a relative interpreter written");
+            (void)SYS1(3, (uint64_t)fd);
+            (void)SYS2(90, ustr("/tmp/d/dyn"), 0755);
+            tmp_put("/tmp/d/ld", "a decoy anybody may run");
+            (void)SYS2(90, ustr("/tmp/d/ld"), 0755);
+            user = become_child();
+            kf_exec_interp_set = 0;
+            expect(SYS3(117, 1000, 1000, 1000) == 0 && SYS1(80, ustr("/tmp/d")) == 0, "a user in /tmp/d");
+            (void)SYS3(59, ustr("/tmp/d/dyn"), 0, 0);
+            expect(kf_exec_interp_set && strcmp(kf_exec_interp_path, "/tmp/d/ld") == 0,
+                   "a relative interpreter is handed to the loader as the file the check found");
+            kf_set_current(root);
+        }
     }
 
     /* Borrowed privileges: real 1000, effective root, and the way back kept. */

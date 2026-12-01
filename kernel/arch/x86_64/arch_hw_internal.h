@@ -26,6 +26,7 @@
 #include "vibeos/boot.h"
 #include "vibeos/mm.h"
 #include "vibeos/elf.h"
+#include "vibeos/path.h"
 #include "vibeos/services.h"
 #include "vibeos/exec_stats.h"
 #include "vibeos/siginfo.h"
@@ -827,6 +828,15 @@ void hw_crash_init(void);
 extern uint64_t g_pml4[512] __attribute__((aligned(4096)));
 extern uint8_t *g_interp_elf;
 extern uint32_t g_interp_elf_cap;
+/* ks_exec_interp_resolved's record (M-163): under g_exec_lock, as
+ * g_interp_elf is. */
+typedef struct {
+    int set;
+    char path[VIBEOS_PATH_MAX];
+    uint64_t node_id;
+    const void *mnt;
+} hw_exec_interp_t;
+extern hw_exec_interp_t g_exec_interp;
 extern hw_cached_file_t g_cached_files[VIBEOS_HW_CACHE_FILES];
 extern uint32_t g_cached_file_count;
 int hw_elf_read_cached(void *ctx, uint64_t off, uint32_t len, void *buf);

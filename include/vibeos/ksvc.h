@@ -269,6 +269,13 @@ int ks_task_start_win64(int slot, uint64_t ip, uint64_t sp, uint64_t a0, uint64_
 /* execve's halves: the staging buffer and its reader, the loader, and the
  * switch to the new image once it is committed. */
 uint8_t *ks_exec_buffer(uint32_t *cap);
+/* The interpreter execve's check found, as the caller (M-163): its path from
+ * the system's root and the node it named. The loader reads that path and
+ * refuses unless the same node is still there, so the file asked about is the
+ * file mapped - a second walk from "/" with the kernel's authority found
+ * another for a relative PT_INTERP or a chroot. Under g_exec_lock; a null path
+ * forgets it. */
+void ks_exec_interp_resolved(const char *path, uint64_t node_id, const void *mnt);
 long ks_read_file_cached(const char *path, void *buf, uint32_t cap, uint32_t *out_id);
 int ks_exec_refuse(vibeos_exec_fail_t why, const char *path, const char *detail);
 int ks_image_create(vibeos_image_t *img, vibeos_procstate_t *ps,

@@ -678,6 +678,26 @@ uint8_t *ks_exec_buffer(uint32_t *cap) {
     *cap = g_exec_elf_cap;
     return g_exec_elf;
 }
+hw_exec_interp_t g_exec_interp;
+void ks_exec_interp_resolved(const char *path, uint64_t node_id, const void *mnt) {
+    uint32_t i = 0;
+
+    g_exec_interp.set = 0;
+    if (!path) {
+        return;
+    }
+    while (path[i] && i + 1u < sizeof(g_exec_interp.path)) {
+        g_exec_interp.path[i] = path[i];
+        i++;
+    }
+    if (path[i]) {
+        return;   /* longer than a path may be: nothing recorded, so refused */
+    }
+    g_exec_interp.path[i] = 0;
+    g_exec_interp.node_id = node_id;
+    g_exec_interp.mnt = mnt;
+    g_exec_interp.set = 1;
+}
 long ks_read_file_cached(const char *path, void *buf, uint32_t cap, uint32_t *out_id) {
     return hw_read_file_cached(path, buf, cap, out_id);
 }

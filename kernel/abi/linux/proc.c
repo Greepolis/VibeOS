@@ -1135,6 +1135,7 @@ static long linux_exec_script(char *path, const char *name, const char *const **
         uint32_t cap = 0;
         uint64_t ext = 0;
 
+        ks_exec_interp_resolved(0, 0, 0);   /* nothing from an earlier exec */
         /* `n` is the file's size, and only the staging buffer's worth of it
          * is here: the headers must lie inside that, and the interpreter's
          * path is read through a reader that refuses past it. */
@@ -1158,6 +1159,8 @@ static long linux_exec_script(char *path, const char *name, const char *const **
             if (linux_may(&w.node, VIBEOS_MAY_EXEC) != 0 || (vibeos_fs_flags(w.mnt) & VIBEOS_MNT_NOEXEC)) {
                 return -VIBEOS_EACCES;
             }
+            /* The file asked about is the file the loader maps (M-163). */
+            ks_exec_interp_resolved(w.path, w.node.id, w.mnt);
         }
         return 0;
     }

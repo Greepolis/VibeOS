@@ -655,16 +655,43 @@ int hw_proc_create(hw_proc_t *p, hw_procstate_t *ps,
          * written, which follow no links. Static, because a walk result is a
          * path's worth of bytes and this runs deep in exec's stack (E4-014);
          * g_exec_lock makes it this exec's, as it does g_interp_elf. */
+        /* And the node execve's check asked about, not a second answer to
+         * the name (M-163). The check walked as the caller - from its root
+         * and its working directory - and the walk here, from "/" with the
+         * kernel's authority, found another file for a relative PT_INTERP,
+         * an executable decoy in the cwd passing for a root 0700 one. So the
+         * check's path is read, and the node at it must be the one it found,
+         * before the read and after: a rename in between is refused, not
+         * mapped. With nothing recorded - an exec the kernel started for
+         * itself - only an absolute name is taken. */
         {
             static vibeos_path_t interp_walk;
+            int want = g_exec_interp.set;
 
+            if (want) {
+                interp_path = g_exec_interp.path;
+            } else if (interp_path[0] != '/') {
+                rc = hw_exec_refuse(VIBEOS_EXEC_NO_INTERP, img.interp, "interp_relative");
+                goto fail;
+            }
             if (vibeos_path_walk("/", "/", interp_path, 0u, &interp_walk) == 0 &&
                 interp_walk.exists && !interp_walk.node.is_dir) {
                 interp_path = interp_walk.path;
             }
+            if (want && (!interp_walk.exists || interp_walk.node.id != g_exec_interp.node_id ||
+                         (const void *)interp_walk.mnt != g_exec_interp.mnt)) {
+                g_exec_interp.set = 0;
+                rc = hw_exec_refuse(VIBEOS_EXEC_NO_INTERP, img.interp, "interp_changed");
+                goto fail;
+            }
+            n = hw_read_file_cached(interp_path, g_interp_elf, g_interp_elf_cap, &interp_id);
+            if (want && n > 0 &&
+                (vibeos_path_walk("/", "/", g_exec_interp.path, 0u, &interp_walk) != 0 || !interp_walk.exists ||
+                 interp_walk.node.id != g_exec_interp.node_id || (const void *)interp_walk.mnt != g_exec_interp.mnt)) {
+                n = -1;   /* moved while it was read: what was read is not the file asked about */
+            }
+            g_exec_interp.set = 0;
         }
-        n = hw_read_file_cached(interp_path, g_interp_elf, g_interp_elf_cap,
-                                &interp_id);
         if (n <= 0) {
             { rc = hw_exec_refuse(VIBEOS_EXEC_NO_INTERP, img.interp, "read"); goto fail; }
         }
