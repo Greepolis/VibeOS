@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-73 open in 2 registers.
+70 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 10
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 7
 
 | ID | What | Status |
 |---|---|---|
@@ -17,9 +17,6 @@ is [next-steps.md](next-steps.md).
 | M-118 | (internal) The corpus workload bb-ps saw its parent - the shell, blocked in wait4 for `ps` - as `R` where Linux and every other boot say `S`: ... | open |
 | M-146 | One boot of 3d735038 wedged on 2026-11-21 in `userland_running`, right after `svc-press` stopped, with a game loading the host: CPU 0 spinning in ... | open, instrumented (2026-11-27): a mount's lock records its holder - task slot, ... |
 | M-162 | FinalCommander's Linux build, under boots three at a time (2026-11-30): an asynchronous job of the program never finished in two boots of six - the panel still ... | open |
-| M-167 | M-146's pin leaves a few instructions uncovered (`h->slot` written after the lock is taken) and covers no more than 16 mounts: M-146 narrowed, not closed. ... | open |
-| M-168 | The waiter's rejoin (WO-116) ignores nice: a nice 19 hog with a one-tick nanosleep comes back at the minimum plus one slice. Nice only, no priority stolen | open |
-| M-169 | The STARVED dump runs in the clock's ISR with IF off and the serial lock: about 70 lines a task every 5 s | open |
 | M-171 | `HW_DEV_WAIT_TSC` is not calibrated (about 2 s at 5 GHz, 10 s at 1 GHz); a TSC offset between cores after a migration in `hlt` might give an instant timeout ... | open |
 | M-172 | Proposed gates (B): `check-path-authority.py` failing on a kernel-authority walk outside a written list, as `check-user-access.py` does; a host test "same ... | open |
 

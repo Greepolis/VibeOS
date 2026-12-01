@@ -2722,6 +2722,18 @@ void hw_sched_starvation_check(uint64_t now) {
         return;
     }
     __atomic_add_fetch(&g_sched_starved, 1u, __ATOMIC_RELAXED);
+    /* One table a minute at most: it is printed from the clock's interrupt,
+     * with interrupts off and the console held - some seventy lines, which is
+     * a stall of its own if it comes every five seconds (M-169). Every
+     * starvation is still counted. */
+    {
+        static uint64_t printed_at;
+
+        if (printed_at != 0u && now - printed_at < 60u * VIBEOS_HW_TIMER_HZ) {
+            return;
+        }
+        printed_at = now;
+    }
     vibeos_x86_64_serial_lock();
     vibeos_x86_64_serial_puts("[SCHED] STARVED slot=0x");
     vibeos_x86_64_serial_print_hex((uint64_t)victim);
