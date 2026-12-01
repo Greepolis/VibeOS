@@ -158,7 +158,12 @@ static int src_proc(uint32_t pid, vibeos_procfs_proc_t *out) {
      * and LTP's shmctl01, which signals twenty children in pause() and waits
      * for each to show S again before it counts their attachments, counted
      * three (docs/abi/ L7). */
+    /* And a BLOCKED task is waiting whatever `sleeping` says: wait4 makes
+     * itself BLOCKED under the scheduler's lock and marks itself sleeping a
+     * few instructions later, at its block point. A shell that had just forked
+     * `ps` was read in between as R, where Linux says S (M-118). */
     running = vibeos_task_state((uint32_t)ts) != VIBEOS_TASK_ZOMBIE &&
+              vibeos_task_state((uint32_t)ts) != VIBEOS_TASK_BLOCKED &&
               (!th->sleeping || (th->sig_pending & ~th->sig_blocked) != 0u);
     out->syscall_nr = -1;
     if (th->sleeping) {

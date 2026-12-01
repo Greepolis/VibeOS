@@ -2600,6 +2600,19 @@ static void t_procdev(void) {
         expect(read_whole("/proc/170/stat", text, sizeof(text)) > 0 && strncmp(text, "170 (prog) S ", 13) == 0,
                "and with that signal blocked it is still S");
         ks_id(slot)->sig_pending = ks_id(slot)->sig_blocked = 0;
+        /* BLOCKED is S before the block point marks it sleeping (M-118):
+         * wait4 blocks itself first, and a shell that had just forked `ps`
+         * was read as R in between. */
+        {
+            vibeos_task_state_t was = vibeos_task_state((uint32_t)slot);
+
+            ks_id(slot)->sleeping = 0;
+            (void)ks_set_state(slot, VIBEOS_TASK_BLOCKED, __func__);
+            expect(read_whole("/proc/170/stat", text, sizeof(text)) > 0 && strncmp(text, "170 (prog) S ", 13) == 0,
+                   "a task blocked in a wait is S before its block point marks it sleeping");
+            (void)ks_set_state(slot, was, __func__);
+            ks_id(slot)->sleeping = 1;
+        }
         /* Which call a waiter is in, for the thread nobody woke (fcmd's F7
          * job, 2026-11-30): Linux's line, number first, and "running" for a
          * thread in none. */
