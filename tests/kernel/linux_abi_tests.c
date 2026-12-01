@@ -6304,6 +6304,27 @@ static void t_tty_jobs(void) {
                    SYS3(16, (uint64_t)mine, LINUX_TCGETS, kf_ualloc(64)) == -VIBEOS_EIO,
                "its end revokes what it opened: end of file, EIO to a write and an ioctl");
         expect(SYS3(1, 1, ustr("y"), 1) == 1, "and leaves the description the kernel opened at boot alone");
+        /* M-164: the same answer through every other way in. poll asked the
+         * live terminal and reported the next user's keys; the terminal a
+         * description is - what NT's console class asks - was the live one. */
+        {
+            extern vibeos_file_t *linux_file_get(uint64_t fd);   /* linux_internal.h */
+            uint64_t pfd = kf_ualloc(8);
+            uint8_t *p = (uint8_t *)kf_uptr(pfd);
+            vibeos_file_t *f;
+
+            memset(p, 0, 8);
+            p[0] = (uint8_t)mine;
+            p[4] = 1;   /* POLLIN */
+            expect(SYS3(7, pfd, 1, 0) == 1 && (p[6] & 0x10u) != 0u, "a revoked console polls as hung up");
+            f = linux_file_get((uint64_t)mine);
+            expect(f && vibeos_file_term(f) == 0 && vibeos_file_term(linux_file_get(1)) != 0,
+                   "and has no terminal to give any personality; the kernel's own still does");
+            if (f) {
+                vibeos_file_put(f);
+            }
+            vibeos_file_put(linux_file_get(1));
+        }
         (void)SYS1(3, (uint64_t)mine);
         (void)t_took(me, VIBEOS_SIGHUP);
         (void)t_took(me, VIBEOS_SIGCONT);

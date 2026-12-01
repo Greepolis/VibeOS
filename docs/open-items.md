@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-77 open in 2 registers.
+76 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 14
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 13
 
 | ID | What | Status |
 |---|---|---|
@@ -17,7 +17,6 @@ is [next-steps.md](next-steps.md).
 | M-118 | (internal) The corpus workload bb-ps saw its parent - the shell, blocked in wait4 for `ps` - as `R` where Linux and every other boot say `S`: ... | open |
 | M-146 | One boot of 3d735038 wedged on 2026-11-21 in `userland_running`, right after `svc-press` stopped, with a game loading the host: CPU 0 spinning in ... | open, instrumented (2026-11-27): a mount's lock records its holder - task slot, ... |
 | M-162 | FinalCommander's Linux build, under boots three at a time (2026-11-30): an asynchronous job of the program never finished in two boots of six - the panel still ... | open |
-| M-164 | The NT console class 0xF001 bypasses revocation and job control (agent; lines read by the reviewer). `nt_term_of` (`nt/file.c` ~892) returns the live console ... | open |
 | M-165 | An IOCP slot can be released twice (agent, not re-read): in `nt_create_io_completion` (`nt/iocp.c` ~146) a failure after init runs `iocp_release` (`used = 0`) ... | open |
 | M-166 | `NtAlertThreadByThreadId` resolves any tid, another user's included (`nt/sync.c` ~730) | open |
 | M-167 | M-146's pin leaves a few instructions uncovered (`h->slot` written after the lock is taken) and covers no more than 16 mounts: M-146 narrowed, not closed. ... | open |

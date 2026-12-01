@@ -169,6 +169,12 @@ vibeos_term_t *vibeos_tty_console(void);
  * instance is, or -1 for one that is not a pseudo-terminal. */
 struct vibeos_file;
 vibeos_term_t *vibeos_pty_term(const struct vibeos_file *f);
+/* The terminal a description is - the console or either end of a
+ * pseudo-terminal - or null: for any other file, and for a console
+ * description its session's end revoked (H-045). One question for every
+ * personality, so a revoked description reaches the next session's terminal
+ * through none of them: NT's console class asked its own and did (M-164). */
+vibeos_term_t *vibeos_file_term(const struct vibeos_file *f);
 int vibeos_pty_slave_of(const vibeos_term_t *t);
 
 /* A control character as it is typed (docs/shell/s1.md step 2), from the

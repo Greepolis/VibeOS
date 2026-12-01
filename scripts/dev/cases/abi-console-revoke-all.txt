@@ -1,0 +1,31 @@
+# A revoked console description reaches the next session's terminal through
+# no way in (M-164, H-045's other half): kernel/abi/files/console.c. Host test:
+# the H-045 block in tests/kernel/linux_abi_tests.c.
+#
+#  1. poll asks the live terminal. Expect "a revoked console polls as hung up".
+#  2. the terminal a description is ignores revocation - what NT's console
+#     class asks (nt_term_of). Expect "and has no terminal to give any
+#     personality; the kernel's own still does".
+#
+# Not a case: NT's console set without the SIGTTOU job check. The host tests
+# drive the NT class through no background job; the check is the same call
+# TCSETS makes, whose own case is in the Linux tests.
+#
+# Target source: kernel/abi/files/console.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/files/console.c scripts/dev/cases/abi-console-revoke-all.txt
+
+### poll asks the live terminal
+--- old
+    if (console_revoked(f)) {
+        return VIBEOS_READY_IN | VIBEOS_READY_OUT | VIBEOS_READY_HUP | VIBEOS_READY_ERR;
+    }
++++ new
+    if (0 && console_revoked(f)) {
+        return VIBEOS_READY_IN | VIBEOS_READY_OUT | VIBEOS_READY_HUP | VIBEOS_READY_ERR;
+    }
+
+### the terminal a description is ignores revocation
+--- old
+        return console_revoked(f) ? 0 : &g_console;
++++ new
+        return &g_console;

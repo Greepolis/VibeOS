@@ -890,13 +890,11 @@ static uint32_t nt_may_remove_path(const char *path, const vibeos_cred_t *who) {
 /* The terminal a description is, or null: the console, or either end of a
  * pseudo-terminal - the ones Linux's terminal ioctls answer for. */
 static vibeos_term_t *nt_term_of(const vibeos_file_t *f) {
-    if (f->ops == &vibeos_fops_console) {
-        return vibeos_tty_console();
-    }
-    if (f->ops == &vibeos_fops_pts || f->ops == &vibeos_fops_ptmx) {
-        return vibeos_pty_term(f);
-    }
-    return 0;
+    /* The file layer's answer, which knows revocation: this one returned the
+     * live console for a description the last session's end had revoked, so
+     * a program left behind read the next Password:'s length and could turn
+     * its echo on (M-164). */
+    return vibeos_file_term(f);
 }
 
 static uint32_t nt_console_query(vibeos_file_t *f, uint8_t *b) {
@@ -937,6 +935,11 @@ static uint32_t nt_console_set(vibeos_file_t *f, uint32_t mode) {
 
     if (!t) {
         return VIBEOS_STATUS_INVALID_HANDLE;
+    }
+    /* A background job does not change the terminal, as TCSETS asks on the
+     * Linux side (S1 step 2): the job is stopped, or refused (M-164). */
+    if (vibeos_term_job_check(t, VIBEOS_SIGTTOU) != 0) {
+        return VIBEOS_STATUS_ACCESS_DENIED;
     }
     vibeos_term_get(t, &m);
     m.lflag &= ~ours;

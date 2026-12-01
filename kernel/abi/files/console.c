@@ -225,9 +225,28 @@ static long console_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
     return vibeos_term_read(&g_console, buf, len, (f->flags & VIBEOS_O_NONBLOCK) != 0u);
 }
 
+/* A revoked description is a hung-up terminal to poll, as Linux's is:
+ * readable (a read is end of file), writable (a write fails), hung up. Asking
+ * the live terminal reported the next user's keys to whatever the last session
+ * left waiting on it (M-164). */
 static uint32_t console_ready(vibeos_file_t *f) {
-    (void)f;
+    if (console_revoked(f)) {
+        return VIBEOS_READY_IN | VIBEOS_READY_OUT | VIBEOS_READY_HUP | VIBEOS_READY_ERR;
+    }
     return vibeos_term_ready(&g_console);
+}
+
+vibeos_term_t *vibeos_file_term(const vibeos_file_t *f) {
+    if (!f) {
+        return 0;
+    }
+    if (f->ops == &vibeos_fops_console) {
+        return console_revoked(f) ? 0 : &g_console;
+    }
+    if (f->ops == &vibeos_fops_pts || f->ops == &vibeos_fops_ptmx) {
+        return vibeos_pty_term(f);   /* which indexes by f->pty: only for a pty */
+    }
+    return 0;
 }
 
 /* A character device, as a terminal is. */
