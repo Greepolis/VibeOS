@@ -1,0 +1,15 @@
+# Every walk with the kernel's authority is a listed decision (M-172):
+# scripts/dev/check-path-authority.py, run by static-checks.sh.
+#
+#  1. the caller's walk becomes the kernel's. Expect the check to name
+#     linux_walk_as_caller in kernel/abi/linux/fs.c.
+#
+# Target source: kernel/abi/linux/fs.c
+# Run: SABOTAGE_VERIFY="python3 scripts/dev/check-path-authority.py" python3 scripts/dev/sabotage.py kernel/abi/linux/fs.c scripts/dev/cases/check-path-authority.txt
+
+### the caller's walk becomes the kernel's
+--- old
+    return vibeos_path_walk_as(root, base, path, 0u, &c, w);
++++ new
+    (void)c;
+    return vibeos_path_walk(root, base, path, 0u, w);

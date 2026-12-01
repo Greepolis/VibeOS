@@ -72,6 +72,8 @@ run blast-radius           python3 scripts/dev/check-blast-radius.py
 run task-identity          python3 scripts/dev/check-task-identity.py
 # User memory only through the fault-safe copy (M-050..M-052).
 run user-access            python3 scripts/dev/check-user-access.py
+# A walk with the kernel's authority only where it is decided (M-163, M-172).
+run path-authority         python3 scripts/dev/check-path-authority.py
 # The NT personality: every copy judged, every change to a directory asked (v7 review).
 run nt-user-copy           python3 scripts/dev/check-nt-user-copy.py
 run nt-fs-permission       python3 scripts/dev/check-nt-fs-permission.py
