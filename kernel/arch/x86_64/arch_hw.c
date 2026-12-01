@@ -737,6 +737,32 @@ hw_perf_t g_perf_switch;
 
 /* hw_tsc is in arch_hw_internal.h: the disk drivers bound their waits by it. */
 
+volatile uint64_t g_tsc_hz = 2000000000ull;
+
+/* By the clock owner on its ticks: the TSC across a hundred of them, from the
+ * hundredth on, is a second's worth of cycles (M-171). Once; a measurement
+ * far from anything a machine runs at is refused and the default kept. */
+void hw_tsc_calibrate(uint64_t ticks) {
+    static uint64_t from;
+
+    if (ticks == VIBEOS_HW_TIMER_HZ) {
+        from = hw_tsc();
+    } else if (ticks == 2u * VIBEOS_HW_TIMER_HZ && from != 0u) {
+        uint64_t hz = hw_tsc() - from;
+
+        if (hz >= 100000000ull && hz <= 20000000000ull) {
+            g_tsc_hz = hz;
+        }
+        vibeos_x86_64_serial_lock();
+        vibeos_x86_64_serial_puts("[HW] TSC_HZ measured=0x");
+        vibeos_x86_64_serial_print_hex(hz);
+        vibeos_x86_64_serial_puts(" used=0x");
+        vibeos_x86_64_serial_print_hex(g_tsc_hz);
+        vibeos_x86_64_serial_puts("\n");
+        vibeos_x86_64_serial_unlock();
+    }
+}
+
 /* Atomic because all four cores take syscalls and faults. A lost increment here
  * would be the same defect the copy-on-write refcounts had, with a much smaller
  * blast radius - but a counter that is wrong is worse than no counter, because
@@ -835,6 +861,7 @@ void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
                 hw_tlbq_drain_tick();
                 if (g_timer_ticks % VIBEOS_HW_TIMER_HZ == 0u) {
                     hw_sched_starvation_check(g_timer_ticks);   /* WO-116 */
+                    hw_tsc_calibrate(g_timer_ticks);             /* M-171 */
                 }
             }
             /* Accounting is charged by *every* core, unlike the clock above.
@@ -1692,7 +1719,7 @@ static hw_mnt_holder_t *hw_mnt_holder(volatile uint32_t *word, int take) {
  * with interrupts off stops the tick, so the line never came in exactly the
  * case it is for (found by holding the lock on purpose: the boot went silent
  * with nothing printed). */
-#define HW_MNT_WAIT_TSC 2000000000ull
+#define HW_MNT_WAIT_TSC g_tsc_hz
 
 static void hw_vfs_mount_lock(volatile uint32_t *word) {
     uint64_t start = hw_tsc();

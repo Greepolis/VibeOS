@@ -2417,6 +2417,11 @@ def main():
             # landing while a mount's lock is held needs the contention three
             # parallel boots give. A mechanism that fires only under load
             # cannot be required of a boot that has none.
+            # The TSC measured against the timer and used (M-171): the disk
+            # waits' and the mount lock's bounds are in seconds through it.
+            mts = re.search(r"\[HW\] TSC_HZ measured=0x([0-9a-f]+) used=0x([0-9a-f]+)", text)
+            if mts is None or mts.group(1) != mts.group(2):
+                problems.append("tsc_not_calibrated")
             mpc = re.search(r"policy_charged=0x([0-9a-f]{16})", text)
             if mpc is None or int(mpc.group(1), 16) == 0:
                 problems.append("sched_policy_never_charged")
