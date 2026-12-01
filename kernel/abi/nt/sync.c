@@ -728,9 +728,12 @@ static nt_alert_t g_alert[NT_ALERT_SLOTS];   /* under the object lock */
 
 /* NtAlertThreadByThreadId(ThreadId). */
 static long nt_alert_thread_by_id(uint64_t tid) {
-    int slot = ks_task_by_tid((uint32_t)tid);
+    int slot = ks_task_by_tid((uint32_t)tid), me = ks_current();
 
-    if (slot < 0 || (uint32_t)slot >= NT_ALERT_SLOTS) {
+    /* A thread of the caller's own process, as Windows has it - this is what
+     * WaitOnAddress wakes, never another process's thread. Any tid used to
+     * do, another user's included: a wake it could not refuse (M-166). */
+    if (slot < 0 || (uint32_t)slot >= NT_ALERT_SLOTS || me < 0 || ks_id(slot)->tgid != ks_id(me)->tgid) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_CID);
     }
     nt_ob_lock();

@@ -3584,6 +3584,9 @@ static void t_alert_by_thread_id(void) {
            "and is taken by it: the next wait has none");
     expect(nt(VIBEOS_NT_NR_NtAlertThreadByThreadId, 9999, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_CID),
            "a thread that does not exist is refused");
+    (void)kf_spawn(64, 64);   /* a thread of another process */
+    expect(nt(VIBEOS_NT_NR_NtAlertThreadByThreadId, 64, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_CID),
+           "and so is another process's thread (M-166)");
 }
 
 /* S7 step 3: an I/O completion port - posted to, removed from, in order, a
