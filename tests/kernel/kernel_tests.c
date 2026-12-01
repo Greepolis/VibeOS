@@ -6845,6 +6845,34 @@ static int test_partition_mbr(void) {
     if (tbl.count != 0u || protective != 1) {
         return -1;
     }
+
+    /* A table is checked against the disk it is on (M-170): inside it, past
+     * sector 0, and no range named twice - by either parser. Each refusal is
+     * counted as a bad table. */
+    uint64_t bad_before = vibeos_mbz_count(VIBEOS_MBZ_PARTITION_BAD_TABLE);
+    memset(g_pt_sector + 446, 0, 64);
+    pt_mbr_entry(0, 0x83u, 2048u, 1000u);
+    pt_mbr_entry(1, 0x83u, 3048u, 1000u);   /* right after: apart */
+    if (vibeos_partition_parse_mbr(g_pt_sector, &tbl, &protective) != 0 ||
+        vibeos_partition_check(&tbl, 4048u) != 0) {
+        return -1;   /* two partitions side by side, ending at the disk's end */
+    }
+    if (vibeos_partition_check(&tbl, 4047u) == 0) {
+        return -1;   /* one sector past the end */
+    }
+    pt_mbr_entry(1, 0x83u, 3000u, 1000u);   /* its first 48 sectors are the first one's */
+    if (vibeos_partition_parse_mbr(g_pt_sector, &tbl, &protective) != 0 ||
+        vibeos_partition_check(&tbl, 0u) == 0) {
+        return -1;
+    }
+    pt_mbr_entry(1, 0x83u, 0u, 10u);         /* over the table itself */
+    if (vibeos_partition_parse_mbr(g_pt_sector, &tbl, &protective) != 0 ||
+        vibeos_partition_check(&tbl, 0u) == 0) {
+        return -1;
+    }
+    if (vibeos_mbz_count(VIBEOS_MBZ_PARTITION_BAD_TABLE) != bad_before + 3u) {
+        return -1;
+    }
     return 0;
 }
 

@@ -128,6 +128,33 @@ int vibeos_partition_parse_mbr(const void *sector0, vibeos_parttable_t *out,
     return 0;
 }
 
+int vibeos_partition_check(const vibeos_parttable_t *t, uint64_t disk_sectors) {
+    uint32_t i, j;
+
+    if (!t) {
+        return -1;
+    }
+    for (i = 0; i < t->count && i < VIBEOS_PART_MAX; i++) {
+        const vibeos_partition_t *a = &t->entry[i];
+        uint64_t end = a->first_lba + a->sector_count;
+
+        if (a->first_lba == 0u || a->sector_count == 0u || end < a->first_lba ||
+            (disk_sectors != 0u && end > disk_sectors)) {
+            vibeos_mbz_hit(VIBEOS_MBZ_PARTITION_BAD_TABLE, a->first_lba);
+            return -1;
+        }
+        for (j = 0; j < i; j++) {
+            const vibeos_partition_t *b = &t->entry[j];
+
+            if (a->first_lba < b->first_lba + b->sector_count && b->first_lba < end) {
+                vibeos_mbz_hit(VIBEOS_MBZ_PARTITION_BAD_TABLE, a->first_lba);
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
 /* The two type GUIDs worth recognising, in on-disk byte order. GPT stores the
  * first three fields little-endian and the rest big-endian, which is why these
  * are written as bytes rather than as a readable GUID: transcribing the text

@@ -121,6 +121,12 @@ static int storage_read_table(vibeos_storage_t *st, uint64_t disk_sectors)
         return 0;
     }
     if (!protective) {
+        /* Inside the disk and apart (M-170): a table that names one range
+         * twice, or a range past the end, is read as no table, as a GPT that
+         * fails its checksum is. */
+        if (vibeos_partition_check(&st->table, disk_sectors) != 0) {
+            st->table.count = 0;
+        }
         return 0;
     }
 
@@ -140,7 +146,8 @@ static int storage_read_table(vibeos_storage_t *st, uint64_t disk_sectors)
         }
     }
     if (vibeos_partition_parse_gpt(header, entries, sizeof(entries),
-                                   disk_sectors, &st->table) != 0) {
+                                   disk_sectors, &st->table) != 0 ||
+        vibeos_partition_check(&st->table, disk_sectors) != 0) {
         /* A table that fails its own checksum says where other people's data
          * begins and is wrong about it. Treating the disk as unpartitioned is
          * the conservative reading, and the volume at LBA 0 will simply fail

@@ -71,6 +71,13 @@ int vibeos_partition_parse_gpt(const void *header, const void *entries,
                                uint32_t entries_len, uint64_t disk_sectors,
                                vibeos_parttable_t *out);
 
+/* Whether a table read by either parser describes a disk it could be on: no
+ * partition starting at sector 0 (the table itself), none ending past
+ * `disk_sectors` (0: not known, not asked), no two sharing a sector. 0 or -1.
+ * The MBR parser asked none of it and GPT's only the end, so two partitions
+ * could name one range and a write to either corrupt the other (M-170). */
+int vibeos_partition_check(const vibeos_parttable_t *t, uint64_t disk_sectors);
+
 /* CRC-32 as GPT specifies it. Exposed because a caller building a table needs
  * the same function, and two implementations of one checksum is one too many. */
 /* Running and one-shot. The running form exists because a GPT entry array is
