@@ -3642,6 +3642,28 @@ static void t_io_completion(void) {
         made += nt(VIBEOS_NT_NR_NtCreateIoCompletion, hp, 0x001F0003u, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS);
     }
     expect(made == 4u, "and one process holds four at most");
+    /* And a user, sixteen for all its processes (M-165): four processes of
+     * one user held the machine's sixteen, and nobody else had a port. */
+    {
+        int root = ks_current(), p, k, users = 0;
+
+        for (p = 0; p < 5; p++) {
+            int s = kf_spawn(70 + p, 70 + p);
+
+            if (ks_ps(s)) {
+                ks_ps(s)->cred.euid = 1000;
+            }
+            kf_set_current(s);
+            for (k = 0; k < 4; k++) {
+                users += nt(VIBEOS_NT_NR_NtCreateIoCompletion, hp, 0x001F0003u, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS);
+            }
+        }
+        expect(users == 16, "one user holds sixteen ports across its processes, and no more");
+        kf_set_current(kf_spawn(80, 80));   /* another user's process: root's */
+        expect(nt(VIBEOS_NT_NR_NtCreateIoCompletion, hp, 0x001F0003u, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+               "and the machine still has ports for others");
+        kf_set_current(root);
+    }
 }
 
 static void t_data_sections(void) {

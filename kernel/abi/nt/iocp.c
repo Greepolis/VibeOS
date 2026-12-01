@@ -16,8 +16,12 @@
 
 #include "nt_internal.h"
 
-#define NT_IOCP_MAX 16u
+#define NT_IOCP_MAX 64u
 #define NT_IOCP_PER_PROCESS 4u
+/* And a user's, for all its processes: four processes of one user took the
+ * machine's sixteen and every other program's NtCreateIoCompletion was refused
+ * (M-165, M-110's family). Root is not counted, as for pseudo-terminals. */
+#define NT_IOCP_PER_USER 16u
 #define NT_IOCP_DEPTH 256u   /* Windows' queue is unbounded; a post past this is refused */
 
 typedef struct {
@@ -31,18 +35,22 @@ typedef struct {
 typedef struct {
     uint32_t used;
     uint32_t tgid;   /* the process it counts against */
+    uint32_t uid;    /* and the user */
+    uint32_t gen;    /* moved at every claim: who claimed it last (M-165) */
+    uint32_t attached;   /* an object holds it: its release gives it back */
     uint32_t head;
     uint32_t count;
     nt_iocp_entry_t e[NT_IOCP_DEPTH];
 } nt_iocp_t;
 
-/* quota: NT_IOCP_PER_PROCESS ports a process, enforced in iocp_claim; a port
- * is given back when its object's last reference goes (iocp_release). */
+/* quota: NT_IOCP_PER_PROCESS ports a process and NT_IOCP_PER_USER a user
+ * but root, enforced in iocp_claim; a port is given back when its object's
+ * last reference goes (iocp_release). */
 static nt_iocp_t g_iocp[NT_IOCP_MAX];   /* under the object lock */
 
 /* Called with the object lock held. */
-static int iocp_claim(uint32_t tgid) {
-    uint32_t i, mine = 0;
+static int iocp_claim(uint32_t tgid, uint32_t uid) {
+    uint32_t i, mine = 0, users = 0;
     int slot = -1;
 
     for (i = 0; i < NT_IOCP_MAX; i++) {
@@ -50,11 +58,15 @@ static int iocp_claim(uint32_t tgid) {
             slot = (int)i;
         }
         mine += g_iocp[i].used && g_iocp[i].tgid == tgid;
+        users += g_iocp[i].used && g_iocp[i].uid == uid;
     }
-    if (slot < 0 || (tgid != 0u && mine >= NT_IOCP_PER_PROCESS)) {
+    if (slot < 0 || (tgid != 0u && mine >= NT_IOCP_PER_PROCESS) || (uid != 0u && users >= NT_IOCP_PER_USER)) {
         return -1;
     }
     g_iocp[slot].used = 1;
+    g_iocp[slot].gen++;
+    g_iocp[slot].attached = 0;
+    g_iocp[slot].uid = uid;
     g_iocp[slot].tgid = tgid;
     g_iocp[slot].head = 0;
     g_iocp[slot].count = 0;
@@ -99,6 +111,7 @@ static void iocp_release(vibeos_file_t *f) {
     o = nt_ob_of(f);
     if (o && o->u.io.port >= 0 && o->u.io.port < (int)NT_IOCP_MAX) {
         g_iocp[o->u.io.port].used = 0;
+        g_iocp[o->u.io.port].attached = 0;
         o->u.io.port = -1;
     }
     nt_ob_unlock();
@@ -112,7 +125,12 @@ const vibeos_file_ops_t g_nt_iocp_ops = {
 };
 
 static void iocp_init(nt_ob_t *o, const void *ctx) {
-    o->u.io.port = *(const int *)ctx;
+    int p = *(const int *)ctx;
+
+    o->u.io.port = p;
+    if (p >= 0 && p < (int)NT_IOCP_MAX) {
+        g_iocp[p].attached = 1;   /* the object's release gives it back now */
+    }
 }
 
 void nt_iocp_reset(void) {
@@ -129,11 +147,16 @@ void nt_iocp_reset(void) {
  * threads may remove. */
 static long nt_create_io_completion(uint64_t out, uint64_t want, uint64_t oa, uint64_t threads) {
     int me = ks_current(), slot;
+    vibeos_procstate_t *ps = me >= 0 ? ks_ps(me) : 0;
+    uint32_t gen = 0;
     long st;
 
     (void)threads;
     nt_ob_lock();
-    slot = iocp_claim(me >= 0 ? ks_id(me)->tgid : 0u);
+    slot = iocp_claim(me >= 0 ? ks_id(me)->tgid : 0u, ps ? ps->cred.euid : 0u);
+    if (slot >= 0) {
+        gen = g_iocp[slot].gen;
+    }
     nt_ob_unlock();
     if (slot < 0) {
         return NT_STATUS(VIBEOS_STATUS_INSUFFICIENT_RESOURCES);
@@ -141,9 +164,14 @@ static long nt_create_io_completion(uint64_t out, uint64_t want, uint64_t oa, ui
     st = nt_create_common(&g_nt_iocp_ops, out, (uint32_t)want, oa, 0, iocp_init, &slot);
     if (st != NT_STATUS(VIBEOS_STATUS_SUCCESS)) {
         /* Not attached to an object - or attached to one that existed by that
-         * name and kept its own: the claimed queue is nobody's. */
+         * name and kept its own: the claimed queue is nobody's. Given back
+         * only if it is still this claim's and no object took it: an object
+         * that did gave it back at its release, and another thread may have
+         * claimed it since - freeing it again took that one's (M-165). */
         nt_ob_lock();
-        g_iocp[slot].used = 0;
+        if (g_iocp[slot].used && g_iocp[slot].gen == gen && !g_iocp[slot].attached) {
+            g_iocp[slot].used = 0;
+        }
         nt_ob_unlock();
     }
     return st;
