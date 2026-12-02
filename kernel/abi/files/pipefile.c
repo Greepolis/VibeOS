@@ -101,6 +101,10 @@ static int pipe_stat(vibeos_file_t *f, vibeos_file_stat_t *out) {
  * it - end of file is an answer, and a reader waiting for one must be told. A
  * write end is ready while there is room, and "ready" with nobody left to read:
  * the write will not wait, it will fail, which the caller has to find out. */
+static uint32_t pipe_arrivals(vibeos_file_t *f) {
+    return f->pipe_write ? 0u : vibeos_pipe_arrivals(f->pipe);
+}
+
 static uint32_t pipe_ready(vibeos_file_t *f) {
     uint32_t pending = vibeos_pipe_pending(f->pipe);
 
@@ -135,6 +139,7 @@ const vibeos_file_ops_t vibeos_fops_pipe = {
     .stat = pipe_stat,
     .release = pipe_release,
     .ready = pipe_ready,
+    .arrivals = pipe_arrivals,
 };
 
 int vibeos_open_pipe(uint32_t flags, uint32_t owner, vibeos_file_t **rd, vibeos_file_t **wr) {

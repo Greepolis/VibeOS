@@ -47,6 +47,7 @@ typedef struct {
     uint32_t heard;         /* the description's `happened` at the last look */
     uint32_t gen;          /* moves on every change, so a look's update is refused */
     uint8_t armed;          /* 0 once a one-shot entry has fired, until EPOLL_CTL_MOD */
+    uint32_t noted;         /* the `heard` a suppressed edge was last logged at (M-162) */
 } linux_ep_entry_t;
 
 static linux_ep_entry_t g_ep[EP_MAX];
@@ -118,7 +119,8 @@ static uint32_t ep_snapshot(vibeos_file_t *ep, uint32_t from, linux_ep_snap_t *o
  * The count is read before the state, so an arrival between the two is heard
  * at the next look rather than lost. */
 static uint32_t ep_judge(const linux_ep_snap_t *s, uint32_t *now, uint32_t *heard) {
-    uint32_t h = __atomic_load_n(&s->file->happened, __ATOMIC_ACQUIRE);
+    uint32_t h = __atomic_load_n(&s->file->happened, __ATOMIC_ACQUIRE) +
+                 (s->file->ops->arrivals ? s->file->ops->arrivals(s->file) : 0u);
     uint32_t got = linux_revents(s->file, s->events & ~(uint32_t)EP_FLAGS);
     uint32_t rep;
 
@@ -430,8 +432,22 @@ static long ep_look(void *ctx) {
              * edge-triggered entry marked seen would not report it again
              * (#27). Nothing to report still records the state, as before. */
             if (judged && (fired || (rep == 0u && (s[i].events & LINUX_EPOLLET)))) {
+                int suppressed = 0;
+                int32_t sfd = 0;
+
                 ks_lock(&g_ep_lock, __func__);
                 if (g_ep[s[i].at].gen == s[i].gen) {
+                    /* Readable, edge-triggered, and not reported: an edge
+                     * this look judged already seen. Logged once per arrival
+                     * count, beside the futex events (M-162): the Linux
+                     * fcmd's F7 key was never read, with its input thread in
+                     * epoll_wait for good. */
+                    if (!fired && (now & (LINUX_POLLIN | LINUX_POLLRDNORM)) != 0u &&
+                        g_ep[s[i].at].noted != heard) {
+                        g_ep[s[i].at].noted = heard;
+                        suppressed = 1;
+                        sfd = g_ep[s[i].at].fd;
+                    }
                     if (s[i].events & LINUX_EPOLLET) {
                         g_ep[s[i].at].seen = now;
                         g_ep[s[i].at].heard = heard;
@@ -441,6 +457,9 @@ static long ep_look(void *ctx) {
                     }
                 }
                 ks_unlock(&g_ep_lock);
+                if (suppressed) {
+                    linux_futex_note('S', ((uint64_t)(uint32_t)sfd << 32) | heard, now);
+                }
             }
             vibeos_file_put(s[i].file);
         }

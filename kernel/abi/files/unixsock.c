@@ -979,6 +979,20 @@ static int ux_stat(vibeos_file_t *f, vibeos_file_stat_t *out) {
 
 /* What poll may say: data or the end to read, a connection to accept, room at
  * the peer to write into; the peer's going is a hangup, its shutdown RDHUP. */
+/* Bytes ever queued for this end, free-running (epoll.c's edge, M-162); a
+ * listener's waiting connections are not counted. */
+static uint32_t ux_arrivals(vibeos_file_t *f) {
+    uint32_t n = 0;
+    ux_t *u;
+
+    ks_lock(&g_ux_lock, __func__);
+    if ((u = ux_of(f)) != 0) {
+        n = u->wr;
+    }
+    ks_unlock(&g_ux_lock);
+    return n;
+}
+
 static uint32_t ux_ready(vibeos_file_t *f) {
     uint32_t r = 0;
     ux_t *u, *p;
@@ -1179,6 +1193,7 @@ const vibeos_file_ops_t vibeos_fops_unix = {
     .write = ux_write,
     .stat = ux_stat,
     .ready = ux_ready,
+    .arrivals = ux_arrivals,
     .release = ux_release,
     .sockops = &g_unix_sockops,
 };

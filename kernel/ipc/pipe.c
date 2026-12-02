@@ -21,6 +21,7 @@ typedef struct {
     uint32_t head;      /* next byte to read  */
     uint32_t tail;      /* next byte to write */
     uint32_t count;     /* bytes currently held */
+    uint32_t arrived;   /* bytes ever written, free-running: an edge (epoll.c) */
     uint32_t owner;     /* the process that made it, for its share; 0: the kernel */
     uint8_t *page[VIBEOS_PIPE_PAGES];
 } pipe_t;
@@ -372,6 +373,7 @@ long vibeos_pipe_write(int slot, const void *src, uint64_t len, vibeos_pipe_copy
         written += run;
         p->tail = (uint32_t)((p->tail + run) % p->cap);
         p->count += (uint32_t)run;
+        p->arrived += (uint32_t)run;
     }
     if (st == VIBEOS_PIPE_OK && written == 0u && len > 0u) {
         st = VIBEOS_PIPE_FULL;
@@ -541,6 +543,17 @@ uint32_t vibeos_pipe_readers(int slot) {
     lock();
     if (slot >= 0 && (uint32_t)slot < VIBEOS_PIPE_MAX && g_pipes[slot].used) {
         n = g_pipes[slot].readers;
+    }
+    unlock();
+    return n;
+}
+
+uint32_t vibeos_pipe_arrivals(int slot) {
+    uint32_t n = 0;
+
+    lock();
+    if (slot >= 0 && (uint32_t)slot < VIBEOS_PIPE_MAX && g_pipes[slot].used) {
+        n = g_pipes[slot].arrived;
     }
     unlock();
     return n;

@@ -101,6 +101,8 @@ long vibeos_pipe_resize(int slot, uint64_t bytes);
 uint32_t vibeos_pipe_in_use(void);
 /* Bytes waiting to be read, for whoever asks whether a read would wait. */
 uint32_t vibeos_pipe_pending(int slot);
+/* Bytes ever written, free-running: what an edge-triggered epoll compares. */
+uint32_t vibeos_pipe_arrivals(int slot);
 /* Room for more, the size less what it holds, read under one hold of the lock:
  * the two read apart could be from either side of an F_SETPIPE_SZ that shrank
  * the pipe, and their difference then wrapped (M-111). */

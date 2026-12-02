@@ -3081,6 +3081,13 @@ static void t_epoll(void) {
     expect(SYS4(232, (uint64_t)ep, evu, 8, 0) == 0, "emptied: nothing");
     (void)SYS3(1, (uint64_t)f[1], ustr("y"), 1);
     expect(SYS4(232, (uint64_t)ep, evu, 8, 0) == 1, "and a new byte is a new edge");
+    /* Drained with no look between, then written again: the entry last saw
+     * it readable, so only the pipe's own count of arrivals tells the edge
+     * (`arrivals`, M-162). A rise alone was the only edge there was. */
+    (void)SYS3(0, (uint64_t)f[0], kf_ualloc(8), 8);
+    (void)SYS3(1, (uint64_t)f[1], ustr("z"), 1);
+    expect(SYS4(232, (uint64_t)ep, evu, 8, 0) == 1,
+           "a byte written after a drain nobody looked between is a new edge too");
     expect(CTL(3, f[0], 1u | 0x40000000u /* EPOLLONESHOT */, 2) == 0 && SYS4(232, (uint64_t)ep, evu, 8, 0) == 1 &&
            SYS4(232, (uint64_t)ep, evu, 8, 0) == 0,
            "one-shot: reported once although still readable");

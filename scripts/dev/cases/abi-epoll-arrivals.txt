@@ -1,0 +1,16 @@
+# An edge-triggered epoll entry hears an arrival after a drain nobody looked
+# between (M-162's suspect): ep_judge in kernel/abi/linux/epoll.c adds the
+# watched object's `arrivals` to the description's `happened`. Host test in
+# tests/kernel/linux_abi_tests.c, on a pipe.
+#
+#  1. arrivals are not asked. Expect "a byte written after a drain nobody
+#     looked between is a new edge too".
+#
+# Target source: kernel/abi/linux/epoll.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/linux/epoll.c scripts/dev/cases/abi-epoll-arrivals.txt
+
+### arrivals are not asked
+--- old
+                 (s->file->ops->arrivals ? s->file->ops->arrivals(s->file) : 0u);
++++ new
+                 0u;

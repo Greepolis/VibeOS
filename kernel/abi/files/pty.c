@@ -262,6 +262,16 @@ static long master_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
     return (long)done;
 }
 
+/* What has ever arrived to be read, from the ring each end reads: the
+ * producer's index is free-running (epoll.c's edge, M-162). */
+static uint32_t master_arrivals(vibeos_file_t *f) {
+    return __atomic_load_n(&pty_of(f)->out.head, __ATOMIC_ACQUIRE);
+}
+
+static uint32_t slave_arrivals(vibeos_file_t *f) {
+    return __atomic_load_n(&pty_of(f)->in.head, __ATOMIC_ACQUIRE);
+}
+
 static uint32_t master_ready(vibeos_file_t *f) {
     pty_t *p = pty_of(f);
     uint32_t r = 0;
@@ -323,6 +333,7 @@ const vibeos_file_ops_t vibeos_fops_ptmx = {
     .stat = master_stat,
     .ioctl = master_ioctl,
     .ready = master_ready,
+    .arrivals = master_arrivals,
     .release = master_release,
 };
 
@@ -436,6 +447,7 @@ const vibeos_file_ops_t vibeos_fops_pts = {
     .stat = slave_stat,
     .ioctl = slave_ioctl,
     .ready = slave_ready,
+    .arrivals = slave_arrivals,
     .release = slave_release,
 };
 

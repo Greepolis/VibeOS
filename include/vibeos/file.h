@@ -134,6 +134,16 @@ typedef struct vibeos_file_ops {
      * entry is always ready for both, which is true of a file on a
      * filesystem and is what Linux assumes of a file that cannot say. */
     uint32_t (*ready)(vibeos_file_t *f);
+    /* A count that moves each time something arrives for this description's
+     * reader, kept on the object both ends share - the writer of a pipe, a
+     * socket or a terminal holds another description, so it cannot move
+     * `happened` on this one. Read beside `happened` by an edge-triggered
+     * epoll entry: data that arrives after the reader drained to EAGAIN, and
+     * before the next epoll_wait, finds the entry already readable, and a
+     * rise alone never reported it - FinalCommander's F10, typed at a
+     * terminal whose readiness mio had seen, was never read (M-162).
+     * Optional; compared for change only. */
+    uint32_t (*arrivals)(vibeos_file_t *f);
     /* What this description wrote is on the medium. */
     int (*sync)(vibeos_file_t *f);
     /* The file's own page at `off`, held, for a shared mapping; see

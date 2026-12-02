@@ -175,6 +175,14 @@ static void flog(char op, uint64_t addr, uint32_t val) {
     g_flog_tgid[at] = me >= 0 ? ks_id(me)->tgid : 0u;
 }
 
+/* An event of another layer into the same ring, for the same reader (M-162):
+ * epoll's suppressed edges (S). */
+void linux_futex_note(char op, uint64_t addr, uint32_t val) {
+    ks_lock(&g_futex_lock, __func__);
+    flog(op, addr, val);
+    ks_unlock(&g_futex_lock);
+}
+
 uint32_t linux_futex_events(uint32_t tgid, vibeos_procfs_futex_t *out, uint32_t max) {
     uint32_t n = 0, have = 0, i, start, total;
 
