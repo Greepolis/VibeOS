@@ -180,11 +180,22 @@ def api(method, path, token, body=None):
 
 
 def find_collector(repo, token):
-    issues = api("GET", f"/repos/{repo}/issues?state=all&per_page=100", token)
-    for issue in issues or []:
-        if issue.get("title") == COLLECTOR_TITLE:
-            return issue["number"]
-    return None
+    """The collector: the oldest open issue with its title, else the oldest.
+
+    Every page is read. The first version read the newest hundred only, and
+    once #11 had slipped past them it opened a second collector, #215 - the
+    "one issue, never more" above, broken by a page size."""
+    found = []
+    page = 1
+    while True:
+        issues = api("GET", f"/repos/{repo}/issues?state=all&per_page=100&page={page}", token)
+        if not issues:
+            break
+        for issue in issues:
+            if issue.get("title") == COLLECTOR_TITLE and "pull_request" not in issue:
+                found.append((issue.get("state") != "open", issue["number"]))
+        page += 1
+    return min(found)[1] if found else None
 
 
 def render(crash, sig, count, first_seen, now):
