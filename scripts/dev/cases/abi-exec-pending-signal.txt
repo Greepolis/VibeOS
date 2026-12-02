@@ -1,0 +1,19 @@
+# A pending signal survives an exec, as on Linux (2026-12-01): execve in
+# kernel/abi/linux/proc.c. Proved in the guest by SIGNAL.ELF's
+# exec_pending_check: a child blocks SIGTERM, raises it, execs itself, and the
+# new image asks sigpending(). The bash corpus's `kill -TERM $p; wait $p`
+# answered 0 instead of 143 in about one boot in six before.
+#
+#  1. exec clears the pending set again. Expect signal_delivery_broken, with
+#     "SIG_FAIL: a pending signal did not survive an exec (status=300)" - seen
+#     so on 2026-12-01 before the fix.
+#
+# Target source: kernel/abi/linux/proc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/abi/linux/proc.c scripts/dev/cases/abi-exec-pending-signal.txt
+
+### exec clears the pending set again
+--- old
+    ks_exec_regs(ks_current(), frame, np.entry, np.user_sp);
++++ new
+    ks_exec_regs(ks_current(), frame, np.entry, np.user_sp);
+    t->sig_pending = 0;

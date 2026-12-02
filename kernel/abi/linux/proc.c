@@ -1742,9 +1742,32 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
      * so the registers are rewritten here: every one cleared, the entry and the
      * stack set, the TLS base zero. The dispositions were derived into the new
      * process before the commit, while the outgoing one still existed. Pending
-     * signals do not survive an exec: they were raised against the old image. */
+     * signals survive it, as on Linux, and meet the new image's dispositions -
+     * handlers back to the default, ignored ones still ignored. They used to be
+     * cleared here: a SIGTERM sent while bash's child was execing `sleep` was
+     * dropped, and `kill -TERM $p; wait $p` answered 0 thirty seconds later
+     * instead of 143 (2026-12-01). */
     ks_exec_regs(ks_current(), frame, np.entry, np.user_sp);
-    t->sig_pending = 0;
+    /* But not one the new image ignores - SIG_IGN kept, or a default that is
+     * to ignore (Linux's sig_kernel_ignore: SIGCONT, SIGCHLD, SIGWINCH,
+     * SIGURG). Linux would throw it away on the way back to user space; an NT
+     * program has no Linux delivery to do that, and the SIGWINCH FCMDT's
+     * terminal sent its child just before the exec stayed pending for good:
+     * every interruptible wait of the Windows build ended at once, and its
+     * run took a minute longer (2026-12-02). */
+    {
+        vibeos_procstate_t *cur = ks_ps(ks_current());
+        uint64_t drop = (1ull << VIBEOS_SIGCHLD) | (1ull << VIBEOS_SIGCONT) | (1ull << VIBEOS_SIGWINCH) |
+                        (1ull << 23u);   /* SIGURG */
+        uint32_t sg;
+
+        for (sg = 1; cur && sg < VIBEOS_NSIG && sg < 64u; sg++) {
+            if (cur->sig_handler[sg] == SIG_IGN_ADDR) {
+                drop |= 1ull << sg;
+            }
+        }
+        __sync_fetch_and_and(&t->sig_pending, ~drop);
+    }
     /* The new program does not inherit the old one's POSIX timers; its
      * interval timers it does, alarm() included (L2 step 3). */
     vibeos_ptimer_exec(t->tgid);

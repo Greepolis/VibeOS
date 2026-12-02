@@ -1395,11 +1395,45 @@ static int pty_checks(void) {
     return 1;
 }
 
-int main(void) {
+/* A pending signal survives an exec, as on Linux: a SIGTERM sent while a
+ * child of bash was execing `sleep` was dropped with the old image, and
+ * `kill -TERM $p; wait $p` answered 0 thirty seconds later instead of 143
+ * (2026-12-01). A child blocks SIGTERM, raises it and execs this program
+ * again, which asks sigpending() whether it is still there. */
+static int exec_pending_check(void) {
+    pid_t c = fork();
+    int st = 0;
+
+    if (c == 0) {
+        sigset_t b;
+        char *const args[] = {"sig", "pending-check", 0};
+
+        sigemptyset(&b);
+        sigaddset(&b, SIGTERM);
+        sigprocmask(SIG_BLOCK, &b, 0);
+        kill(getpid(), SIGTERM);
+        execv("/proc/self/exe", args);
+        _exit(4);
+    }
+    if (c < 0 || waitpid(c, &st, 0) != c || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        printf("SIG_FAIL: a pending signal did not survive an exec (status=%x)\n", st);
+        return 0;
+    }
+    return 1;
+}
+
+int main(int argc, char **argv) {
     struct sigaction sa;
     sigset_t block, old;
     volatile long witness = 0x5A5A5A5A;
     int ok = 1;
+
+    if (argc > 1 && strcmp(argv[1], "pending-check") == 0) {
+        sigset_t p;
+
+        sigemptyset(&p);
+        return sigpending(&p) == 0 && sigismember(&p, SIGTERM) ? 0 : 3;
+    }
 
     /* H-017: the kernel must refuse a handler that is not a canonical user
      * address. At delivery the handler becomes the return rip, and iretq to a
@@ -1578,6 +1612,7 @@ int main(void) {
     ok &= job_checks();
     /* ---- S1 step 4: a pseudo-terminal -------------------------------------- */
     ok &= pty_checks();
+    ok &= exec_pending_check();
 
     printf(ok ? "SIG_OK: handlers, masking, ignoring and default actions\n"
               : "SIG_FAIL: see above\n");
