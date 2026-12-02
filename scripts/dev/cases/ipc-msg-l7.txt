@@ -25,7 +25,7 @@
 
 ### a negative type takes the first message at or below it, not the lowest
 --- old
-        } else if (t <= below && (best < 0 || t < q->rec[best].type)) {
+        } else if (t <= below && (best < 0 || t < msg_rec(q, (uint32_t)best)->type)) {
 +++ new
         } else if (t <= below && best < 0) {
 

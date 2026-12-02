@@ -1,0 +1,22 @@
+# A System V message queue taken from its head (#113): msg_room and msgrcv's
+# removal in kernel/abi/linux/ipc.c. Host test in tests/kernel/linux_abi_tests.c:
+# "a queue taken from its head over many trips gives every message back in
+# order".
+#
+#  1. the text's move down forgets the bytes. Expect that test.
+#  2. the records' move down forgets them. Expect that test.
+#
+# Target source: kernel/abi/linux/ipc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/linux/ipc.c scripts/dev/cases/ipc-msg-head.txt
+
+### the text's move down forgets the bytes
+--- old
+            q->text[i] = q->text[q->thead + i];
++++ new
+            q->text[i] = 0;
+
+### the records' move down forgets them
+--- old
+            q->rec[i] = q->rec[q->rhead + i];
++++ new
+            q->rec[i].len = 0;

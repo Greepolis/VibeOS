@@ -4412,6 +4412,40 @@ static void t_ipc_msg(void) {
            "MSG_NOERROR cuts it and takes it");
     expect(SYS5(70, (uint64_t)q, rb, 64, 0, LINUX_IPC_NOWAIT) == -VIBEOS_ENOMSG,
            "nothing there and IPC_NOWAIT: ENOMSG");
+    /* A queue taken from its head (#113): eight at a time in and out, for far
+     * more than the text and the record arrays hold, so both run off their
+     * end and move down - every message still out in order and intact, and a
+     * typed take from the middle on the way closes its gap. */
+    {
+        int good = 1;
+        uint32_t k, sent = 0, got = 0;
+
+        while (got < 600u && good) {
+            while (sent < got + 12u) {   /* four always queued: the heads never reset */
+                char t[48];
+
+                memset(t, 'a' + (int)(sent % 26u), sizeof(t));
+                t[47] = 0;
+                good &= SYS4(69, (uint64_t)q, msg_of(1 + (int64_t)(sent % 3u), t), 47, 0) == 0;
+                sent++;
+            }
+            for (k = 0; k < 8u && good; k++, got++) {
+                good &= SYS5(70, (uint64_t)q, rb, 64, 0, LINUX_IPC_NOWAIT) == 47 &&
+                        rtext[0] == 'a' + (int)(got % 26u) && rtext[46] == 'a' + (int)(got % 26u);
+            }
+        }
+        for (; got < sent && good; got++) {
+            good &= SYS5(70, (uint64_t)q, rb, 64, 0, LINUX_IPC_NOWAIT) == 47 && rtext[0] == 'a' + (int)(got % 26u);
+        }
+        expect(good, "a queue taken from its head over many trips gives every message back in order");
+        good = SYS4(69, (uint64_t)q, msg_of(1, "first"), 5, 0) == 0 &&
+               SYS4(69, (uint64_t)q, msg_of(2, "middle"), 6, 0) == 0 &&
+               SYS4(69, (uint64_t)q, msg_of(1, "last"), 4, 0) == 0 &&
+               SYS5(70, (uint64_t)q, rb, 64, 2, LINUX_IPC_NOWAIT) == 6 && memcmp(rtext, "middle", 6) == 0 &&
+               SYS5(70, (uint64_t)q, rb, 64, 0, LINUX_IPC_NOWAIT) == 5 && memcmp(rtext, "first", 5) == 0 &&
+               SYS5(70, (uint64_t)q, rb, 64, 0, LINUX_IPC_NOWAIT) == 4 && memcmp(rtext, "last", 4) == 0;
+        expect(good, "one taken from the middle leaves the others in order");
+    }
 
     /* MSG_COPY: by position, without taking it, and only without waiting. */
     (void)SYS4(69, (uint64_t)q, msg_of(9, "one"), 3, 0);

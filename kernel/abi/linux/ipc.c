@@ -257,6 +257,10 @@ typedef struct {
     uint32_t lspid, lrpid;
     linux_msg_rec_t rec[LINUX_MSG_RECORDS];
     uint8_t text[LINUX_MSGMNB];
+    /* Where the queue starts in each array (#113): the first message is taken
+     * by moving these, not by shifting everything behind it; a send that would
+     * run off the end moves the queue down once (msg_room). */
+    uint32_t thead, rhead;
 } linux_msgq_t;
 
 /* quota: none - System V IPC is machine-wide by Linux's own definition (SHMMNI,
@@ -294,6 +298,7 @@ static long linux_sys_msgget(uint64_t key, uint64_t flg) {
             q->qbytes = LINUX_MSGMNB;
             q->cbytes = 0;
             q->qnum = 0;
+            q->thead = q->rhead = 0;
             q->stime = q->rtime = 0;
             q->lspid = q->lrpid = 0;
             r = (long)g_msg_obj[r].id;
@@ -363,14 +368,38 @@ static void msg_from_queue(linux_msg_bounce_t *b, const uint8_t *src, uint32_t l
     }
 }
 
-/* Where message `k`'s text starts. */
+/* Message `k` of the queue, counting from its head. */
+static linux_msg_rec_t *msg_rec(linux_msgq_t *q, uint32_t k) {
+    return &q->rec[q->rhead + k];
+}
+
+/* Where message `k`'s text starts, in the array. */
 static uint32_t msg_offset(const linux_msgq_t *q, uint32_t k) {
-    uint32_t i, off = 0;
+    uint32_t i, off = q->thead;
 
     for (i = 0; i < k; i++) {
-        off += q->rec[i].len;
+        off += q->rec[q->rhead + i].len;
     }
     return off;
+}
+
+/* Room for one more message of `len` past the end of both arrays: what is
+ * queued moves down to the start, once, when it would not fit. */
+static void msg_room(linux_msgq_t *q, uint32_t len) {
+    uint32_t i;
+
+    if (q->thead != 0u && q->thead + q->cbytes + len > LINUX_MSGMNB) {
+        for (i = 0; i < q->cbytes; i++) {
+            q->text[i] = q->text[q->thead + i];
+        }
+        q->thead = 0;
+    }
+    if (q->rhead != 0u && q->rhead + q->qnum >= LINUX_MSG_RECORDS) {
+        for (i = 0; i < q->qnum; i++) {
+            q->rec[i] = q->rec[q->rhead + i];
+        }
+        q->rhead = 0;
+    }
 }
 
 typedef struct {
@@ -406,9 +435,10 @@ static long msg_send_look(void *ctx) {
 
         if (q->cbytes + m->len <= q->qbytes && q->qnum + 1u <= q->qbytes &&
             q->qnum < LINUX_MSG_RECORDS) {
-            msg_to_queue(&q->text[q->cbytes], m->b, m->len);
-            q->rec[q->qnum].type = m->type;
-            q->rec[q->qnum].len = m->len;
+            msg_room(q, (uint32_t)m->len);
+            msg_to_queue(&q->text[q->thead + q->cbytes], m->b, m->len);
+            msg_rec(q, q->qnum)->type = m->type;
+            msg_rec(q, q->qnum)->len = m->len;
             q->qnum++;
             q->cbytes += m->len;
             q->lspid = ks_id(ks_current())->tgid;
@@ -480,7 +510,7 @@ typedef struct {
 } msg_recv_t;
 
 /* Which message a receive with this type and these flags takes: -1 for none. */
-static int msg_pick(const linux_msgq_t *q, int64_t type, uint64_t flg) {
+static int msg_pick(linux_msgq_t *q, int64_t type, uint64_t flg) {
     uint32_t k;
     int best = -1;
     /* The bound of a negative type, as Linux's convert_mode makes it: the
@@ -492,7 +522,7 @@ static int msg_pick(const linux_msgq_t *q, int64_t type, uint64_t flg) {
         return (type >= 0 && (uint64_t)type < q->qnum) ? (int)type : -1;
     }
     for (k = 0; k < q->qnum; k++) {
-        int64_t t = q->rec[k].type;
+        int64_t t = msg_rec(q, k)->type;
 
         if (type == 0) {
             return 0;
@@ -501,7 +531,7 @@ static int msg_pick(const linux_msgq_t *q, int64_t type, uint64_t flg) {
             if ((flg & LINUX_MSG_EXCEPT) ? t != type : t == type) {
                 return (int)k;
             }
-        } else if (t <= below && (best < 0 || t < q->rec[best].type)) {
+        } else if (t <= below && (best < 0 || t < msg_rec(q, (uint32_t)best)->type)) {
             best = (int)k;   /* the lowest type, and the first of it */
         }
     }
@@ -531,7 +561,7 @@ static long msg_recv_look(void *ctx) {
         linux_ipc_unlock();
         return (m->flg & (LINUX_IPC_NOWAIT | LINUX_MSG_COPY)) ? -VIBEOS_ENOMSG : 0;
     }
-    len = q->rec[k].len;
+    len = msg_rec(q, (uint32_t)k)->len;
     if (len > m->room) {
         if (!(m->flg & LINUX_MSG_NOERROR)) {
             linux_ipc_unlock();
@@ -541,19 +571,29 @@ static long msg_recv_look(void *ctx) {
     }
     off = msg_offset(q, (uint32_t)k);
     msg_from_queue(m->b, &q->text[off], len);
-    m->got_type = q->rec[k].type;
+    m->got_type = msg_rec(q, (uint32_t)k)->type;
     m->got_len = len;
     if (!(m->flg & LINUX_MSG_COPY)) {
-        uint32_t whole = q->rec[k].len, i;
+        uint32_t whole = msg_rec(q, (uint32_t)k)->len, i;
 
-        for (i = off; i + whole < q->cbytes; i++) {
-            q->text[i] = q->text[i + whole];
-        }
-        for (i = (uint32_t)k; i + 1u < q->qnum; i++) {
-            q->rec[i] = q->rec[i + 1u];
+        if (k == 0) {
+            /* The first: the heads move past it (#113). */
+            q->thead += whole;
+            q->rhead++;
+        } else {
+            /* One from the middle closes its gap, within the queue only. */
+            for (i = off; i + whole < q->thead + q->cbytes; i++) {
+                q->text[i] = q->text[i + whole];
+            }
+            for (i = q->rhead + (uint32_t)k; i + 1u < q->rhead + q->qnum; i++) {
+                q->rec[i] = q->rec[i + 1u];
+            }
         }
         q->qnum--;
         q->cbytes -= whole;
+        if (q->qnum == 0u) {
+            q->thead = q->rhead = 0;
+        }
         q->lrpid = ks_id(ks_current())->tgid;
         q->rtime = linux_ipc_now();
     }
