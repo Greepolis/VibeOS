@@ -3713,6 +3713,49 @@ static void t_loopback(void) {
     *len = 16;
     expect(SYS3(51, (uint64_t)c, out, lenp) == 0 && o[4] == 127 && o[7] == 1,
            "the client's own name is 127.0.0.1, where its packets leave from");
+    /* A stream: written in pieces faster than it is read, so the transmit
+     * buffer is acknowledged part by part and appended to past its end, and
+     * the receive buffer read in pieces (#81, #140) - every byte across, in
+     * order. Neither side blocks: MSG_DONTWAIT both ways. */
+    {
+        uint64_t wb = kf_ualloc(1500), rb = kf_ualloc(700);
+        uint32_t sent = 0, got = 0, rounds = 0, k;
+        int good = 1;
+
+        while (got < 12000u && rounds++ < 2000u && good) {
+            if (sent < 12000u) {
+                uint32_t want = 12000u - sent < 1500u ? 12000u - sent : 1500u;
+                long w;
+
+                for (k = 0; k < want; k++) {
+                    ((uint8_t *)kf_uptr(wb))[k] = (uint8_t)((sent + k) * 7u);
+                }
+                w = SYS6(44, (uint64_t)c, wb, want, 0x40, 0, 0);
+                if (w > 0) {
+                    sent += (uint32_t)w;
+                }
+            }
+            {
+                long r = SYS6(45, (uint64_t)a, rb, 700, 0x40, 0, 0);
+
+                for (k = 0; r > 0 && k < (uint32_t)r; k++) {
+                    good &= ((uint8_t *)kf_uptr(rb))[k] == (uint8_t)((got + k) * 7u);
+                }
+                if (r > 0) {
+                    got += (uint32_t)r;
+                } else {
+                    /* A loopback packet waits for the timer's poll: let the
+                     * clock move, as a blocking read would. */
+                    uint64_t ts = kf_ualloc(16);
+
+                    ((int64_t *)kf_uptr(ts))[0] = 0;
+                    ((int64_t *)kf_uptr(ts))[1] = 10000000;
+                    (void)SYS2(35, ts, 0);
+                }
+            }
+        }
+        expect(good && got == 12000u, "a stream written faster than read crosses in order, every byte");
+    }
     put_sin(sa, 0x7F000001u, 6001);
     {
         /* At once, not after the SYN's retries ran out - which also ends as

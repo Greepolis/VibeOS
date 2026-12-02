@@ -123,6 +123,10 @@ typedef struct vibeos_inet_socket {
     uint32_t rx_head;
     uint8_t tx[VIBEOS_INET_TXBUF];
     uint32_t tx_len;         /* bytes queued but not yet acknowledged        */
+    /* Where the first unacknowledged byte is: tx[tx_head .. tx_head + tx_len).
+     * An acknowledgement moves it, instead of shifting what is still in flight
+     * (#81); a send that would run off the end moves the rest down once. */
+    uint32_t tx_head;
 
     /* Out-of-order TCP segments, held until the gap ahead of them is filled.
      * Without this a single reordered or lost segment forces the peer to

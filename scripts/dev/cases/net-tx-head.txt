@@ -1,0 +1,21 @@
+# A TCP socket's transmit buffer acknowledged from its head (#81):
+# vibeos_inet_send's move down and tcp_ack_data in kernel/net/inet.c.
+#
+#  1. the move down forgets the bytes still in flight. Expect "a stream
+#     written faster than read crosses in order, every byte" (t_loopback).
+#  2. an acknowledgement does not move the head. Expect the same.
+#
+# Target source: kernel/net/inet.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/net/inet.c scripts/dev/cases/net-tx-head.txt
+
+### the move down forgets the bytes still in flight
+--- old
+            s->tx[i] = s->tx[s->tx_head + i];
++++ new
+            s->tx[i] = 0;
+
+### an acknowledgement does not move the head
+--- old
+    s->tx_head += acked;   /* past what is acknowledged, nothing copied (#81) */
++++ new
+    (void)0;

@@ -1646,7 +1646,7 @@ static void tcp_flush(vibeos_inet_t *net, vibeos_inet_socket_t *s) {
             n = s->snd_wnd ? s->snd_wnd : 1u;
         }
         off = s->snd_nxt - s->snd_una;
-        if (tcp_send_seg(net, s, TCP_ACK | TCP_PSH, s->snd_nxt, s->tx + off, n) != 0) {
+        if (tcp_send_seg(net, s, TCP_ACK | TCP_PSH, s->snd_nxt, s->tx + s->tx_head + off, n) != 0) {
             return;   /* ARP pending: the retransmit timer will try again */
         }
         s->snd_nxt += n;
@@ -1765,8 +1765,14 @@ long vibeos_inet_send(vibeos_inet_t *net, int sock, const void *buf, uint32_t le
         return -VIBEOS_INET_EAGAIN;
     }
     n = (len > room) ? room : len;
+    if (s->tx_head != 0u && s->tx_head + s->tx_len + n > VIBEOS_INET_TXBUF) {
+        for (i = 0; i < s->tx_len; i++) {
+            s->tx[i] = s->tx[s->tx_head + i];
+        }
+        s->tx_head = 0;
+    }
     for (i = 0; i < n; i++) {
-        s->tx[s->tx_len + i] = ((const uint8_t *)buf)[i];
+        s->tx[s->tx_head + s->tx_len + i] = ((const uint8_t *)buf)[i];
     }
     s->tx_len += n;
     tcp_flush(net, s);
@@ -2072,7 +2078,6 @@ static void tcp_drain_ooo(vibeos_inet_socket_t *s) {
 /* Drop acknowledged bytes off the front of the send buffer. */
 static void tcp_ack_data(vibeos_inet_t *net, vibeos_inet_socket_t *s, uint32_t ack) {
     uint32_t acked = ack - s->snd_una;
-    uint32_t i;
 
     /* Beyond anything sent is snd_nxt, which counts a SYN and a FIN when
      * they have been sent and not otherwise: "the data plus two" let an ACK
@@ -2083,10 +2088,11 @@ static void tcp_ack_data(vibeos_inet_t *net, vibeos_inet_socket_t *s, uint32_t a
     if (acked > s->tx_len) {
         acked = s->tx_len;   /* the rest acknowledged a SYN or FIN */
     }
-    for (i = acked; i < s->tx_len; i++) {
-        s->tx[i - acked] = s->tx[i];
-    }
+    s->tx_head += acked;   /* past what is acknowledged, nothing copied (#81) */
     s->tx_len -= acked;
+    if (s->tx_len == 0u) {
+        s->tx_head = 0;
+    }
     s->snd_una = ack;
     s->retries = 0;
     s->rto_ms = TCP_RTO_MIN;
@@ -2575,7 +2581,7 @@ void vibeos_inet_poll(vibeos_inet_t *net, uint64_t now_ms) {
             (void)tcp_send_seg(net, s, TCP_SYN | TCP_ACK, s->snd_una, 0, 0);
         } else if (s->tx_len > 0u) {
             uint32_t n = (s->tx_len > TCP_MSS) ? TCP_MSS : s->tx_len;
-            (void)tcp_send_seg(net, s, TCP_ACK | TCP_PSH, s->snd_una, s->tx, n);
+            (void)tcp_send_seg(net, s, TCP_ACK | TCP_PSH, s->snd_una, s->tx + s->tx_head, n);
         } else if (s->fin_sent) {
             (void)tcp_send_seg(net, s, TCP_ACK | TCP_FIN, s->snd_nxt - 1u, 0, 0);
         } else {
