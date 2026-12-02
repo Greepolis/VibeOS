@@ -122,6 +122,28 @@ static void fail(const char *what) {
             if (d) {
                 closedir(d);
             }
+            /* Its descriptors, so an S line's fd is a name (M-162). */
+            snprintf(path, sizeof(path), "/proc/%d/fd", (int)g_child);
+            {
+                DIR *fdd = opendir(path);
+                struct dirent *fe;
+
+                while (fdd && (fe = readdir(fdd)) != 0) {
+                    char link[320], to[128];
+                    ssize_t k;
+
+                    if (fe->d_name[0] == '.') {
+                        continue;
+                    }
+                    snprintf(link, sizeof(link), "/proc/%d/fd/%s", (int)g_child, fe->d_name);
+                    k = readlink(link, to, sizeof(to) - 1u);
+                    to[k > 0 ? k : 0] = 0;
+                    printf("FCMD_FD %s %s\n", fe->d_name, to);
+                }
+                if (fdd) {
+                    closedir(fdd);
+                }
+            }
             /* And what its futexes did last (M-162): whether a wake came to
              * the word a parked thread waits on, and whom it woke. */
             snprintf(path, sizeof(path), "/proc/%d/futexlog", (int)g_child);
