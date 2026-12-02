@@ -1,0 +1,18 @@
+# A socket's receive buffer read from its head (#140, #83): rx_at, rx_take and
+# rx_room_at_end in kernel/net/inet.c. Host test in
+# tests/kernel/linux_abi_tests.c: "a queue read from its head and moved down
+# when full gives every datagram back in order".
+#
+#  1. the move down forgets the bytes. Expect that test.
+#
+# Not a case: taking the move away altogether. The append would then run past
+# the array, a write outside the socket rather than a wrong answer from it.
+#
+# Target source: kernel/net/inet.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/net/inet.c scripts/dev/cases/net-rx-head.txt
+
+### the move down forgets the bytes
+--- old
+            s->rx[i] = s->rx[s->rx_head + i];
++++ new
+            s->rx[i] = 0;

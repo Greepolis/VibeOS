@@ -584,7 +584,7 @@ static long in_getopt(vibeos_file_t *f, int opt, void *val, uint32_t *len) {
         if (opt == VIBEOS_SO_ACCEPTCONN) {
             v = s->type == VIBEOS_INET_SOCK_TCP && s->state == VIBEOS_TCP_LISTEN;
         } else if (opt == VIBEOS_SO_NREAD) {
-            v = s->type == VIBEOS_INET_SOCK_UDP ? (s->rx_len >= 8u ? (int32_t)(((uint32_t)s->rx[0] << 8) | s->rx[1]) : 0)
+            v = s->type == VIBEOS_INET_SOCK_UDP ? (s->rx_len >= 8u ? (int32_t)(((uint32_t)s->rx[s->rx_head] << 8) | s->rx[s->rx_head + 1u]) : 0)
                                                 : (int32_t)s->rx_len;
         } else {
             /* A connection that failed is the error a non-blocking connect is

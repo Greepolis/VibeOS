@@ -31,10 +31,10 @@
 ### MSG_PEEK consumes the datagram it looked at
 --- old
         if (!(flags & VIBEOS_INET_PEEK)) {
-            for (i = total; i < s->rx_len; i++) {
+            rx_take(s, total);
 +++ new
         if (1) {
-            for (i = total; i < s->rx_len; i++) {
+            rx_take(s, total);
 
 ### a datagram's whole length is the part that was copied
 --- old

@@ -3541,6 +3541,32 @@ static void t_sock_bsd(void) {
            SYS6(45, (uint64_t)u1, buf, 4, 0x20 /* MSG_TRUNC */, 0, 0) == 9 &&
            SYS6(45, (uint64_t)u1, buf, 4, 0x40, 0, 0) == -VIBEOS_EAGAIN,
            "MSG_PEEK reads and leaves; MSG_TRUNC says the whole length; then it is gone");
+    /* The queue read from its head (#83): thirty datagrams, twenty read, fifteen
+     * more - which no longer fit past the end, so what is left moves down -
+     * and every one of the twenty-five left comes out in order, intact. */
+    {
+        char d[100];
+        int k, good = 1;
+
+        for (k = 0; k < 45; k++) {
+            if (k == 30) {
+                int r;
+
+                for (r = 0; r < 20; r++) {
+                    good &= SYS6(45, (uint64_t)u1, buf, 100, 0, 0, 0) == 100 &&
+                            ((uint8_t *)kf_uptr(buf))[0] == (uint8_t)r && ((uint8_t *)kf_uptr(buf))[99] == (uint8_t)r;
+                }
+            }
+            memset(d, k, sizeof(d));
+            kf_net_deliver_udp(0x0A000202u, 9999, 5000, d, sizeof(d));
+        }
+        for (k = 20; k < 45; k++) {
+            good &= SYS6(45, (uint64_t)u1, buf, 100, 0, 0, 0) == 100 &&
+                    ((uint8_t *)kf_uptr(buf))[0] == (uint8_t)k && ((uint8_t *)kf_uptr(buf))[99] == (uint8_t)k;
+        }
+        expect(good && SYS6(45, (uint64_t)u1, buf, 100, 0x40, 0, 0) == -VIBEOS_EAGAIN,
+               "a queue read from its head and moved down when full gives every datagram back in order");
+    }
     kf_net_deliver_udp(0x0A000202u, 9999, 5000, "two parts", 9);
     {
         linux_msghdr_t *h = (linux_msghdr_t *)kf_uptr(mh);

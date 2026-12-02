@@ -19,6 +19,34 @@ static uint16_t rd16(const uint8_t *p) {
     return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
 }
 
+/* The receive buffer as a window, not a queue shifted on every read (#140,
+ * #83): a read moves the head past what it took, and an append that would
+ * run off the end moves what is left down to the start, once. The bytes are
+ * copied once per trip through the buffer instead of once per read. */
+static uint8_t *rx_at(vibeos_inet_socket_t *s) {
+    return s->rx + s->rx_head;
+}
+
+static void rx_take(vibeos_inet_socket_t *s, uint32_t n) {
+    s->rx_head += n;
+    s->rx_len -= n;
+    if (s->rx_len == 0u) {
+        s->rx_head = 0;
+    }
+}
+
+static void rx_room_at_end(vibeos_inet_socket_t *s, uint32_t need) {
+    uint32_t i;
+
+    if (s->rx_head != 0u && s->rx_head + s->rx_len + need > VIBEOS_INET_RXBUF) {
+        for (i = 0; i < s->rx_len; i++) {
+            s->rx[i] = s->rx[s->rx_head + i];
+        }
+        s->rx_head = 0;
+    }
+}
+
+
 static uint32_t rd32(const uint8_t *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
            ((uint32_t)p[2] << 8) | (uint32_t)p[3];
@@ -852,31 +880,29 @@ long vibeos_inet_recvfrom_ex(vibeos_inet_t *net, int sock, void *buf, uint32_t l
     }
     /* One call drains exactly one queued datagram, header and all. */
     {
-        uint32_t dlen = rd16(s->rx);
-        uint32_t src_ip = rd32(s->rx + 2);
-        uint16_t src_port = rd16(s->rx + 6);
+        uint32_t dlen = rd16(rx_at(s));
+        uint32_t src_ip = rd32(rx_at(s) + 2);
+        uint16_t src_port = rd16(rx_at(s) + 6);
         uint32_t total = UDP_FRAME_HDR + dlen;
         uint32_t copied;
 
         if (total > s->rx_len) {
             s->rx_len = 0;             /* corrupt framing: drop the queue */
+            s->rx_head = 0;
             return -VIBEOS_INET_EAGAIN;
         }
         /* A datagram larger than the caller's buffer is truncated, and the
          * remainder discarded - datagram semantics, not stream semantics. */
         copied = (dlen < len) ? dlen : len;
         for (i = 0; i < copied; i++) {
-            ((uint8_t *)buf)[i] = s->rx[UDP_FRAME_HDR + i];
+            ((uint8_t *)buf)[i] = rx_at(s)[UDP_FRAME_HDR + i];
         }
         if (full_len) {
             *full_len = dlen;
         }
         /* MSG_PEEK: the same datagram is there for the next call. */
         if (!(flags & VIBEOS_INET_PEEK)) {
-            for (i = total; i < s->rx_len; i++) {
-                s->rx[i - total] = s->rx[i];
-            }
-            s->rx_len -= total;
+            rx_take(s, total);
         }
         s->last_src_ip = src_ip;
         s->last_src_port = src_port;
@@ -1541,11 +1567,12 @@ static void udp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
                 net->rx_dropped++;
                 return;
             }
-            wr16(s->rx + s->rx_len, (uint16_t)dlen);
-            wr32(s->rx + s->rx_len + 2u, src);
-            wr16(s->rx + s->rx_len + 6u, sport);
+            rx_room_at_end(s, UDP_FRAME_HDR + dlen);
+            wr16(rx_at(s) + s->rx_len, (uint16_t)dlen);
+            wr32(rx_at(s) + s->rx_len + 2u, src);
+            wr16(rx_at(s) + s->rx_len + 6u, sport);
             for (k = 0; k < dlen; k++) {
-                s->rx[s->rx_len + UDP_FRAME_HDR + k] = data[k];
+                rx_at(s)[s->rx_len + UDP_FRAME_HDR + k] = data[k];
             }
             s->rx_len += UDP_FRAME_HDR + dlen;
             s->last_src_ip = src;
@@ -1768,13 +1795,10 @@ long vibeos_inet_recv_ex(vibeos_inet_t *net, int sock, void *buf, uint32_t len, 
     }
     n = (s->rx_len < len) ? s->rx_len : len;
     for (i = 0; i < n; i++) {
-        ((uint8_t *)buf)[i] = s->rx[i];
+        ((uint8_t *)buf)[i] = rx_at(s)[i];
     }
     if (!(flags & VIBEOS_INET_PEEK)) {
-        for (i = n; i < s->rx_len; i++) {
-            s->rx[i - n] = s->rx[i];
-        }
-        s->rx_len -= n;
+        rx_take(s, n);
     }
     return (long)n;
 }
@@ -1946,8 +1970,9 @@ static void tcp_deliver(vibeos_inet_socket_t *s, const uint8_t *data, uint32_t d
     uint32_t room = VIBEOS_INET_RXBUF - s->rx_len;
     uint32_t n = (dlen > room) ? room : dlen;
     uint32_t i;
+    rx_room_at_end(s, n);
     for (i = 0; i < n; i++) {
-        s->rx[s->rx_len + i] = data[i];
+        rx_at(s)[s->rx_len + i] = data[i];
     }
     s->rx_len += n;
     s->rcv_nxt += n;

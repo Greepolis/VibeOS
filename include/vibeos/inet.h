@@ -117,6 +117,10 @@ typedef struct vibeos_inet_socket {
 
     uint8_t rx[VIBEOS_INET_RXBUF];
     uint32_t rx_len;
+    /* Where the unread bytes start: rx[rx_head .. rx_head + rx_len). A read
+     * moves it instead of shifting every byte left behind (#140, #83); an
+     * append that would run off the end moves them down once (inet.c). */
+    uint32_t rx_head;
     uint8_t tx[VIBEOS_INET_TXBUF];
     uint32_t tx_len;         /* bytes queued but not yet acknowledged        */
 
