@@ -1939,7 +1939,9 @@ void vibeos_x86_64_hw_early_init(const vibeos_boot_info_t *boot_info) {
          * intact while argv still reads white, the desktop is writing to an
          * address it computed rather than past the end of one it owns - and
          * those need completely different fixes. */
-        void *back = hw_alloc_pages_contig((uint32_t)pages + 1u);
+        /* Not zeroed (#164): the GUI paints the whole surface and writes the
+         * canary over the whole extra page before the buffer is published. */
+        void *back = hw_alloc_pages_contig_unzeroed((uint32_t)pages + 1u);
 
         /* Handed to the display's probe (C7). The extra page holds the GUI's
          * canary, which it writes itself directly after the pixels. The

@@ -1,0 +1,24 @@
+# The unzeroed contiguous allocation (#164): kernel/mm/frame.c. Host test in
+# tests/kernel/frame_tests.c, "unzeroed contiguous allocation".
+#
+#  1. the flag is left set after the unzeroed call. Expect "an ordinary
+#     allocation after an unzeroed one was not zeroed".
+#  2. the unzeroed call zeroes anyway. Expect "an unzeroed allocation was
+#     zeroed, or not handed the poison".
+#
+# Target source: kernel/mm/frame.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/mm/frame.c scripts/dev/cases/mm-frame-unzeroed.txt
+
+### the flag is left set after the unzeroed call
+--- old
+    g_take_unzeroed = 0;
++++ new
+    (void)0;
+
+### the unzeroed call zeroes anyway
+--- old
+    if (!g_take_unzeroed) {
+        frame_fill(index, 0ull);      /* handed out zeroed (I4) */
++++ new
+    if (1) {
+        frame_fill(index, 0ull);      /* handed out zeroed (I4) */

@@ -1065,6 +1065,14 @@ void *hw_alloc_user_page(void) {
     return hw_alloc_page_admitted(0);
 }
 
+/* For a caller that writes every byte first (#164). */
+void *hw_alloc_pages_contig_unzeroed(uint32_t count) {
+    if (!g_frame_layer_ready) {
+        return 0;
+    }
+    return (void *)(uintptr_t)vibeos_frame_alloc_contig_unzeroed(count, VIBEOS_FRAME_ALLOCATED);
+}
+
 void *hw_alloc_pages_contig(uint32_t count) {
     uint64_t phys;
 

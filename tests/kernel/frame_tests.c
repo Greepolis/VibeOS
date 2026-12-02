@@ -228,6 +228,31 @@ int test_frame(void) {
      * which is the half of "changes nothing" that a partial scan breaks. */
     if (vibeos_frame_alloc(VIBEOS_FRAME_ALLOCATED) == 0ull) { goto fail; }
 
+    /* ---- unzeroed contiguous allocation (#164) -------------------------
+     * The one caller that writes every byte first is handed the freed pages as
+     * they are - the poison, never another owner's data - and every other
+     * allocation still zeroes. Asked both ways, so a flag left set after the
+     * unzeroed call would be seen in the next ordinary one. */
+    if (setup() != 0) { goto fail; }
+    {
+        uint64_t r = vibeos_frame_alloc_contig(2u, VIBEOS_FRAME_ALLOCATED), u, z;
+
+        if (r == 0ull) { goto fail; }
+        ((uint64_t *)test_map(r))[7] = 0x1111u;
+        if (vibeos_frame_put(r) != 1 || vibeos_frame_put(r + 4096ull) != 1) { goto fail; }
+        u = vibeos_frame_alloc_contig_unzeroed(2u, VIBEOS_FRAME_ALLOCATED);
+        if (u != r || ((const uint64_t *)test_map(u))[7] != 0xDEAD0000DEAD0000ull) {
+            printf("FAIL:an unzeroed allocation was zeroed, or not handed the poison\n");
+            goto fail;
+        }
+        if (vibeos_frame_put(u) != 1 || vibeos_frame_put(u + 4096ull) != 1) { goto fail; }
+        z = vibeos_frame_alloc_contig(2u, VIBEOS_FRAME_ALLOCATED);
+        if (z != r || ((const uint64_t *)test_map(z))[7] != 0u) {
+            printf("FAIL:an ordinary allocation after an unzeroed one was not zeroed\n");
+            goto fail;
+        }
+    }
+
     /* ---- try_get: a reference only to a frame somebody already owns (M-038) -
      * pageinfo found a frame through a page-table entry it did not own and read
      * it after a sibling had unmapped it. Pinning has to refuse a frame nobody

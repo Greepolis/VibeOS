@@ -129,6 +129,11 @@ uint64_t vibeos_frame_alloc(vibeos_frame_state_t state);
  * Returns 0 when no run that long is free, having changed nothing (I5).
  */
 uint64_t vibeos_frame_alloc_contig(uint32_t count, vibeos_frame_state_t state);
+/* The same, the frames not zeroed: I4's one exception, for a caller that writes
+ * every byte before anything reads one - the desktop's back buffer and its
+ * canary page (#164). What a freed frame holds is the free-page poison, so
+ * nothing of another owner's shows through, and the poison is still checked. */
+uint64_t vibeos_frame_alloc_contig_unzeroed(uint32_t count, vibeos_frame_state_t state);
 
 /* One more address space maps this frame. Silently ignores a frame the table
  * does not describe: not knowing about a frame is not a reason to miscount a

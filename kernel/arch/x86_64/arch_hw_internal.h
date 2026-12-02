@@ -922,6 +922,7 @@ int hw_handle_cow_fault(uint64_t fault_va, uint64_t error_code, uint64_t rip);
 #define hw_free_page(p) hw_free_page_why((p), __func__)
 #define VIBEOS_HW_LOCK_SPIN_LIMIT 400000000ull
 void *hw_alloc_pages_contig(uint32_t count);
+void *hw_alloc_pages_contig_unzeroed(uint32_t count);   /* every byte written first (#164) */
 void hw_enable_paging(void);
 void hw_pmm_bringup(const vibeos_boot_info_t *boot_info);
 void hw_tlbq_help_quiesce(void);

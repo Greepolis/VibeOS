@@ -297,14 +297,21 @@ int vibeos_frame_reserve(uint64_t base, uint64_t len) {
  *
  * Counted rather than refused: this layer is host-tested and has no console,
  * and the boot gate asserts the count is zero. */
+/* Set, under the frame lock, by the one caller that overwrites every byte it is
+ * handed (vibeos_frame_alloc_contig_unzeroed): the zeroing below is then a
+ * full pass over memory immediately written again (#164). */
+static int g_take_unzeroed;
+
 static void frame_take(uint32_t index, vibeos_frame_state_t state) {
     if (g_table[index].state != (uint8_t)VIBEOS_FRAME_FREE ||
         g_table[index].owners != 0u) {
         vibeos_mm_stats()->double_allocs++;
     }
     g_allocated_yet = 1;
-    frame_check_poison(index);
-    frame_fill(index, 0ull);          /* handed out zeroed (I4) */
+    frame_check_poison(index);   /* still checked: a write to a freed page is found here */
+    if (!g_take_unzeroed) {
+        frame_fill(index, 0ull);      /* handed out zeroed (I4) */
+    }
     g_table[index].owners = 1;
     g_table[index].state = (uint8_t)state;
     g_table[index].flags = 0;
@@ -542,6 +549,16 @@ uint64_t vibeos_frame_alloc_contig(uint32_t count, vibeos_frame_state_t state) {
     uint64_t r;
     frame_lock();
     r = vibeos_frame_alloc_contig_locked(count, state);
+    frame_unlock();
+    return r;
+}
+
+uint64_t vibeos_frame_alloc_contig_unzeroed(uint32_t count, vibeos_frame_state_t state) {
+    uint64_t r;
+    frame_lock();
+    g_take_unzeroed = 1;
+    r = vibeos_frame_alloc_contig_locked(count, state);
+    g_take_unzeroed = 0;
     frame_unlock();
     return r;
 }
