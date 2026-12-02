@@ -213,22 +213,17 @@ static void port_write(uint32_t off, uint32_t value) {
 
 /* Find an AHCI controller by class code and return its ABAR, or 0. */
 static uint64_t ahci_find(void) {
-    uint16_t bus, dev;
-    uint8_t fn;
+    uint32_t k;
 
-    for (bus = 0; bus < 256u; bus++) {
-        for (dev = 0; dev < 32u; dev++) {
-            for (fn = 0; fn < 8u; fn++) {
-                uint32_t id = pci_read32((uint8_t)bus, (uint8_t)dev, fn, 0x00);
-                uint32_t cls, cmd, bar5;
+    /* Through the machine's table, read once (#163): every function of every
+     * device, as this scan read them. */
+    for (k = 0; k < hw_pci_count(); k++) {
+        {
+            {
+                const hw_pci_fn_t *pf = hw_pci_at(k);
+                uint8_t bus = pf->bus, dev = pf->dev, fn = pf->fn;
+                uint32_t cls = pf->cls, cmd, bar5;
 
-                if ((id & 0xFFFFu) == 0xFFFFu) {
-                    if (fn == 0) {
-                        break;   /* no device here at all */
-                    }
-                    continue;
-                }
-                cls = pci_read32((uint8_t)bus, (uint8_t)dev, fn, 0x08);
                 /* class 0x01 mass storage, subclass 0x06 SATA, prog-if 0x01
                  * AHCI 1.0. Matching this rather than a vendor/device pair is
                  * what makes the same driver work on QEMU, VirtualBox and

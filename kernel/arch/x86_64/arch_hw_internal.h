@@ -922,6 +922,16 @@ int hw_handle_cow_fault(uint64_t fault_va, uint64_t error_code, uint64_t rip);
 #define hw_free_page(p) hw_free_page_why((p), __func__)
 #define VIBEOS_HW_LOCK_SPIN_LIMIT 400000000ull
 void *hw_alloc_pages_contig(uint32_t count);
+/* The PCI functions on the machine, read once by the first driver to ask
+ * (pci.c, #163): where each is, its vendor and device (`id`, offset 0) and
+ * its class word (offset 8). */
+#define HW_PCI_MAX 64u
+typedef struct {
+    uint8_t bus, dev, fn;
+    uint32_t id, cls;
+} hw_pci_fn_t;
+uint32_t hw_pci_count(void);
+const hw_pci_fn_t *hw_pci_at(uint32_t i);
 void *hw_alloc_pages_contig_unzeroed(uint32_t count);   /* every byte written first (#164) */
 void hw_enable_paging(void);
 void hw_pmm_bringup(const vibeos_boot_info_t *boot_info);

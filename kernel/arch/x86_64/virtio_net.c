@@ -16,6 +16,7 @@
 
 #include "vibeos/arch_x86_64.h"
 #include "vibeos/device.h"
+#include "arch_hw_internal.h"   /* hw_pci_count, hw_pci_at (#163) */
 
 /* ---- port I/O ------------------------------------------------------------ */
 
@@ -118,11 +119,17 @@ static uint64_t g_rx_frames;
 static uint64_t vn_align_up(uint64_t v, uint64_t a) { return (v + a - 1u) & ~(a - 1u); }
 
 static uint16_t virtio_net_find(void) {
-    uint16_t bus, dev;
-    for (bus = 0; bus < 256u; bus++) {
-        for (dev = 0; dev < 32u; dev++) {
-            uint32_t id = vn_pci_read32((uint8_t)bus, (uint8_t)dev, 0, 0x00);
+    uint32_t k;
+    /* Through the machine's table, read once (#163), not a scan of its own. */
+    for (k = 0; k < hw_pci_count(); k++) {
+        {
+            const hw_pci_fn_t *pf = hw_pci_at(k);
+            uint8_t bus = pf->bus, dev = pf->dev;
+            uint32_t id = pf->id;
             uint32_t bar0, cmd;
+            if (pf->fn != 0u) {
+                continue;   /* function 0, as the scan this replaces looked */
+            }
             if ((id & 0xFFFFu) != 0x1AF4u || (id >> 16) != 0x1000u) {
                 continue;   /* transitional virtio-net only */
             }

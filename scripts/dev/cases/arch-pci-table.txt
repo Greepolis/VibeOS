@@ -1,0 +1,22 @@
+# The PCI functions read once for every driver (#163): pci.c.
+#
+#  1. the table is never filled. Expect a boot that finds no disk: every
+#     driver looks through the table and nothing else.
+#
+# Not a case: reading function 0 only. Written and run first, it went NOT RED
+# with VIBEOS_SMOKE_DISK=ahci - correctly: the gate adds its AHCI controller
+# as a device of its own, function 0 of its slot, not the chipset's 00:1f.2.
+# The multi-function read is right and this environment cannot tell.
+#
+# Target source: kernel/arch/x86_64/pci.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/pci.c scripts/dev/cases/arch-pci-table.txt
+
+### the table is never filled
+--- old
+    if (!g_pci_read) {
+        pci_scan();
+    }
++++ new
+    if (!g_pci_read) {
+        g_pci_read = 1;
+    }

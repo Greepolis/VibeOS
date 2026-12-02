@@ -272,11 +272,17 @@ static void blk_unlock(void) {
 
 /* Find the transitional virtio-blk device and return its BAR0 I/O base. */
 static uint16_t virtio_blk_find(void) {
-    uint16_t bus, dev;
-    for (bus = 0; bus < 256u; bus++) {
-        for (dev = 0; dev < 32u; dev++) {
-            uint32_t id = pci_read32((uint8_t)bus, (uint8_t)dev, 0, 0x00);
+    uint32_t k;
+    /* Through the machine's table, read once (#163), not a scan of its own. */
+    for (k = 0; k < hw_pci_count(); k++) {
+        {
+            const hw_pci_fn_t *pf = hw_pci_at(k);
+            uint8_t bus = pf->bus, dev = pf->dev;
+            uint32_t id = pf->id;
             uint32_t bar0, cmd;
+            if (pf->fn != 0u) {
+                continue;   /* function 0, as the scan this replaces looked */
+            }
             if ((id & 0xFFFFu) != 0x1AF4u) {
                 continue;
             }
