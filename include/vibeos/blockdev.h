@@ -44,12 +44,17 @@ typedef int (*vibeos_blockdev_flush_fn)(void *ctx);
  * or not at all. One sector at a time, it was atomic only if the device chose
  * to treat the run as one. */
 typedef int (*vibeos_blockdev_write_many_fn)(void *ctx, uint64_t lba, const void *buf, uint32_t sectors);
+/* `sectors` consecutive sectors from `lba` into `buf` in one command (#89): a
+ * 4 KiB filesystem block was eight commands, each a polled round trip on a
+ * cold cache. */
+typedef int (*vibeos_blockdev_read_many_fn)(void *ctx, uint64_t lba, void *buf, uint32_t sectors);
 
 typedef struct {
     vibeos_blockdev_read_fn read;
     vibeos_blockdev_write_fn write;   /* may be NULL: a read-only device */
     vibeos_blockdev_flush_fn flush;   /* may be NULL: no volatile cache */
     vibeos_blockdev_write_many_fn write_many;   /* may be NULL: one sector a command */
+    vibeos_blockdev_read_many_fn read_many;     /* may be NULL: one sector a command */
     void *ctx;
     uint64_t sectors;                 /* 0 when the size is unknown */
 } vibeos_blockdev_t;
@@ -89,6 +94,8 @@ typedef struct {
     uint64_t evict_failed;
     /* Flushes' runs given to write_many, one command each (E4-017). */
     uint64_t runs;
+    /* Misses given to read_many as one run, one command each (#89). */
+    uint64_t read_runs;
     /* The valid slots by LBA, a chain a bucket (slot index plus one, 0 for
      * none): a hit looks at its bucket instead of every slot (#79). */
     uint32_t bucket[VIBEOS_BLOCKCACHE_BUCKETS];
@@ -123,6 +130,12 @@ int vibeos_blockcache_init(vibeos_blockcache_t *bc, const vibeos_blockdev_t *dev
 
 /* Copy one block into `buf`. */
 int vibeos_blockcache_read(vibeos_blockcache_t *bc, uint64_t lba, void *buf);
+
+/* Copy `n` consecutive blocks into `buf`: each from the cache if it is there,
+ * and every run of consecutive misses from the device in one read_many where
+ * the device has one (#89). A block the cache holds dirty is the cache's, never
+ * the device's older copy. */
+int vibeos_blockcache_read_many(vibeos_blockcache_t *bc, uint64_t lba, void *buf, uint32_t n);
 
 /* Replace one block. The device is not touched until the block is evicted or
  * flushed - which is the whole point, and also the whole risk. */

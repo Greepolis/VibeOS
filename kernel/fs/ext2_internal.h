@@ -91,6 +91,7 @@ int ext2_inode_is_fast_symlink(const vibeos_ext2_t *fs, const uint8_t *inode);
  * there on the disk may still be metadata the last commit names, and the data
  * is logged instead. */
 int ext2_sec_read(vibeos_ext2_t *fs, uint64_t lba, void *buf);
+int ext2_block_read(vibeos_ext2_t *fs, uint64_t block, void *buf);
 int ext4_j_meta_write(vibeos_ext2_t *fs, uint64_t lba, const void *buf);
 int ext4_j_data_write(vibeos_ext2_t *fs, uint64_t block, const uint8_t *buf);
 int ext4_j_low(const vibeos_ext2_t *fs);

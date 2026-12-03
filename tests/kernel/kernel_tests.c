@@ -6720,6 +6720,62 @@ static int test_blockcache_runs(void) {
     return 0;
 }
 
+/* read_many (#89): every run of misses one device command, a block the cache
+ * holds - dirty here, so newer than the disk - taken from the cache and
+ * cutting the run, and what was read kept for the next read. */
+static uint32_t g_bct_rruns, g_bct_rrun_lba[4], g_bct_rrun_n[4];
+
+static int bct_read_many(void *ctx, uint64_t lba, void *buf, uint32_t n) {
+    bct_disk_t *d = (bct_disk_t *)ctx;
+    if (lba >= BCT_SECTORS || n > BCT_SECTORS - lba) {
+        return -1;
+    }
+    memcpy(buf, d->disk[lba], (size_t)n * VIBEOS_BLOCK_SIZE);
+    if (g_bct_rruns < 4u) {
+        g_bct_rrun_lba[g_bct_rruns] = (uint32_t)lba;
+        g_bct_rrun_n[g_bct_rruns] = n;
+    }
+    g_bct_rruns++;
+    return 0;
+}
+
+static int test_blockcache_read_many(void) {
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    uint8_t d5[VIBEOS_BLOCK_SIZE], got[6 * VIBEOS_BLOCK_SIZE];
+    uint32_t i;
+
+    bct_setup(&bc, &dev, 1);
+    dev.read_many = bct_read_many;
+    g_bct_rruns = 0;
+    memset(d5, 0xD5, sizeof(d5));
+    if (vibeos_blockcache_write(&bc, 5, d5) != 0 || vibeos_blockcache_read_many(&bc, 2, got, 6) != 0) {
+        printf("FAIL: test_blockcache_read_many setup\n");
+        return 1;
+    }
+    if (g_bct_rruns != 2u || g_bct_rrun_lba[0] != 2u || g_bct_rrun_n[0] != 3u || g_bct_rrun_lba[1] != 6u ||
+        g_bct_rrun_n[1] != 2u || g_bct.reads != 0u || bc.read_runs != 2u) {
+        printf("FAIL: test_blockcache_read_many: %u commands, first at %u of %u - wanted 2+3 and 6+2\n",
+               g_bct_rruns, g_bct_rrun_lba[0], g_bct_rrun_n[0]);
+        return 1;
+    }
+    for (i = 0; i < 6u; i++) {
+        const uint8_t *want = (i == 3u) ? d5 : g_bct.disk[2u + i];
+        if (memcmp(got + i * VIBEOS_BLOCK_SIZE, want, VIBEOS_BLOCK_SIZE) != 0) {
+            printf("FAIL: test_blockcache_read_many: sector %u is not %s\n", 2u + i,
+                   i == 3u ? "the cache's dirty copy" : "the disk's");
+            return 1;
+        }
+    }
+    /* The last two read are cached: reading them again asks the device nothing. */
+    if (vibeos_blockcache_read_many(&bc, 6, got, 2) != 0 || g_bct_rruns != 2u || g_bct.reads != 0u ||
+        memcmp(got, g_bct.disk[6], VIBEOS_BLOCK_SIZE) != 0) {
+        printf("FAIL: test_blockcache_read_many: a block just read was not kept\n");
+        return 1;
+    }
+    return 0;
+}
+
 static int test_blockcache_failures(void) {
     vibeos_blockcache_t bc;
     vibeos_blockdev_t dev;
@@ -10893,6 +10949,7 @@ int main(void) {
     RUN_TEST(test_blockcache_eviction);
     RUN_TEST(test_blockcache_failures);
     RUN_TEST(test_blockcache_runs);
+    RUN_TEST(test_blockcache_read_many);
     RUN_TEST(test_partition_mbr);
     RUN_TEST(test_partition_gpt);
     RUN_TEST(test_partition_gpt_refusals);

@@ -27,7 +27,6 @@ static uint32_t rd32(const uint8_t *p) {
  * caller supplies the buffer; this file has no allocator. */
 int ext2_read_block(vibeos_ext2_t *fs, uint64_t block, uint8_t *out) {
     uint32_t sectors = fs->block_size / VIBEOS_BLOCK_SIZE;
-    uint32_t i;
 
     /* A block this volume has, or nothing (H-013). Every read goes through here -
      * direct and indirect pointers from an inode, the inode table from a group
@@ -39,13 +38,9 @@ int ext2_read_block(vibeos_ext2_t *fs, uint64_t block, uint8_t *out) {
         vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, block);   /* a pointer off the volume */
         return -1;
     }
-    for (i = 0; i < sectors; i++) {
-        uint64_t lba = fs->part_lba + block * sectors + i;
-        if (ext2_sec_read(fs, lba, out + i * VIBEOS_BLOCK_SIZE) != 0) {
-            return -1;
-        }
-    }
-    return 0;
+    /* In one read of the cache, which gives the device the misses as one run
+     * (#89); it was a cache call and, cold, a device command per sector. */
+    return ext2_block_read(fs, block, out);
 }
 
 /* What this driver reads. Everything else in the incompat word changes where

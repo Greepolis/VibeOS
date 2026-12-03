@@ -74,6 +74,7 @@ int vibeos_blockcache_init(vibeos_blockcache_t *bc, const vibeos_blockdev_t *dev
     bc->writebacks = 0;
     bc->evict_failed = 0;
     bc->runs = 0;
+    bc->read_runs = 0;
     return 0;
 }
 
@@ -224,6 +225,76 @@ int vibeos_blockcache_read(vibeos_blockcache_t *bc, uint64_t lba, void *buf) {
      * outside it is the page cache's old defect wearing different clothes: a
      * lookup that hit and handed back somebody else's bytes. */
     block_copy((uint8_t *)buf, s->data);
+    bc_unlock();
+    return 0;
+}
+
+/* The longest run of misses given to the device at once. */
+#define READ_RUN_MAX 64u
+
+int vibeos_blockcache_read_many(vibeos_blockcache_t *bc, uint64_t lba, void *buf, uint32_t n) {
+    uint8_t *out = (uint8_t *)buf;
+    uint32_t i = 0;
+
+    if (!bc || !bc->dev || !buf) {
+        return -1;
+    }
+    if (bc->dev->sectors != 0u && (lba >= bc->dev->sectors || n > bc->dev->sectors - lba)) {
+        return -1;
+    }
+    bc_lock();
+    while (i < n) {
+        vibeos_block_slot_t *s = find(bc, lba + i);
+        uint32_t run = 0, k;
+
+        if (s) {
+            bc->hits++;
+            s->stamp = ++bc->clock;
+            block_copy(out + (uint64_t)i * VIBEOS_BLOCK_SIZE, s->data);
+            i++;
+            continue;
+        }
+        /* The misses from here on, up to the next block the cache holds -
+         * which may be dirty, and is then newer than the device's copy. */
+        while (i + run < n && run < READ_RUN_MAX && (run == 0u || !find(bc, lba + i + run))) {
+            run++;
+        }
+        if (bc->dev->read_many && run > 1u) {
+            if (bc->dev->read_many(bc->dev->ctx, lba + i, out + (uint64_t)i * VIBEOS_BLOCK_SIZE, run) != 0) {
+                bc_unlock();
+                return -1;
+            }
+            bc->read_runs++;
+        } else {
+            for (k = 0; k < run; k++) {
+                if (bc->dev->read(bc->dev->ctx, lba + i + k, out + (uint64_t)(i + k) * VIBEOS_BLOCK_SIZE) != 0) {
+                    bc_unlock();
+                    return -1;
+                }
+            }
+        }
+        /* Kept, as a miss read one at a time would have been. A slot that
+         * cannot be had (evict_failed, counted there) leaves the block
+         * uncached: the caller's copy is already right. */
+        for (k = 0; k < run; k++) {
+            bc->misses++;
+            s = evict(bc);
+            if (!s) {
+                continue;
+            }
+            if (s->valid) {
+                bucket_drop(bc, s);
+                s->valid = 0;
+            }
+            block_copy(s->data, out + (uint64_t)(i + k) * VIBEOS_BLOCK_SIZE);
+            s->lba = lba + i + k;
+            s->valid = 1;
+            s->dirty = 0;
+            s->stamp = ++bc->clock;
+            bucket_add(bc, s);
+        }
+        i += run;
+    }
     bc_unlock();
     return 0;
 }
