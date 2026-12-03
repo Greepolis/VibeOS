@@ -21,19 +21,16 @@ static uint32_t rd32le(const uint8_t *p) {
 
 /* One 2048-byte logical sector, assembled from the 512-byte sectors under it. */
 static int iso_read_sector(vibeos_iso9660_t *fs, uint32_t lb, uint8_t *out) {
-    uint32_t i;
-    for (i = 0; i < VIBEOS_ISO_SECTOR / VIBEOS_BLOCK_SIZE; i++) {
-        uint64_t rel = (uint64_t)lb * (VIBEOS_ISO_SECTOR / VIBEOS_BLOCK_SIZE) + i;
-        /* Bounded by the partition, not just the device (H-029): an extent from
-         * the image must not read past the volume into a neighbour. */
-        if (fs->part_sectors != 0u && rel >= fs->part_sectors) {
-            return -1;
-        }
-        if (vibeos_blockcache_read(fs->cache, fs->part_lba + rel, out + i * VIBEOS_BLOCK_SIZE) != 0) {
-            return -1;
-        }
+    const uint32_t per = VIBEOS_ISO_SECTOR / VIBEOS_BLOCK_SIZE;
+    uint64_t rel = (uint64_t)lb * per;
+
+    /* Bounded by the partition, not just the device (H-029): an extent from
+     * the image must not read past the volume into a neighbour. */
+    if (fs->part_sectors != 0u && (rel >= fs->part_sectors || per > fs->part_sectors - rel)) {
+        return -1;
     }
-    return 0;
+    /* One read of the cache, the misses one device command (#89). */
+    return vibeos_blockcache_read_many(fs->cache, fs->part_lba + rel, out, per);
 }
 
 int vibeos_iso9660_mount(vibeos_iso9660_t *fs, vibeos_blockcache_t *cache,

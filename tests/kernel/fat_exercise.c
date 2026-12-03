@@ -228,6 +228,37 @@ static void x_adopt(const char *path) {
     if (r != (long)n.size) {
         die("a file mtools wrote does not read", path, r);
     }
+    /* And what it read is what mcopy was given: seed.txt, beside the image.
+     * Without this the expectation was whatever the driver returned, so a
+     * read that put the wrong sectors in the buffer agreed with itself, and
+     * the multi-sector read's sabotage (#89, fs-fat-read-many.txt) went
+     * NOT RED. */
+    {
+        FILE *f = fopen("seed.txt", "rb");
+        long got;
+        char *seed = malloc(n.size + 1u);
+
+        if (!f || !seed) {
+            die("the seed mcopy was given is not beside the image", path, -1);
+        }
+        got = (long)fread(seed, 1, (size_t)n.size + 1u, f);
+        fclose(f);
+        if (got != (long)n.size || memcmp(seed, w->data, (size_t)n.size) != 0) {
+            die("a file mtools wrote reads back different bytes", path, got);
+        }
+        /* A read that ends inside a cluster, after two whole sectors and in a
+         * third: the whole ones go as one run and the tail through the
+         * sector buffer, which must be the sector after the run. */
+        if (n.size > 1100u) {
+            char part[1100];
+
+            r = vibeos_fs_read_at(&g_m, &n, 0, part, sizeof(part));
+            if (r != (long)sizeof(part) || memcmp(seed, part, sizeof(part)) != 0) {
+                die("a read ending inside a cluster reads back different bytes", path, r);
+            }
+        }
+        free(seed);
+    }
 }
 
 /* The image and everything written beside it have fixed names in the working

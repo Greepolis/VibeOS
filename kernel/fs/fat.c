@@ -270,6 +270,27 @@ static int fat_sector_read(uint64_t lba, void *buf) {
     return vibeos_blockcache_read(bc, lba, buf);
 }
 
+/* `n` consecutive sectors straight into `buf`, the cache's misses one device
+ * command (#89). */
+static int fat_sectors_read(uint64_t lba, void *buf, uint32_t n) {
+    vibeos_blockcache_t *bc = fat_cache();
+    uint32_t i;
+
+    if (n == 0u || !fat_sector_ok(lba) || !fat_sector_ok(lba + n - 1u)) {
+        g_fat_out_of_volume++;
+        return -1;
+    }
+    if (bc) {
+        return vibeos_blockcache_read_many(bc, lba, buf, n);
+    }
+    for (i = 0; i < n; i++) {
+        if (boot_read(lba + i, (uint8_t *)buf + (uint64_t)i * VIBEOS_BLOCK_SIZE) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static int fat_sector_write(uint64_t lba, const void *buf) {
     vibeos_blockcache_t *bc = fat_cache();
     if (!fat_sector_ok(lba)) {
@@ -868,6 +889,25 @@ static long fat_read_at_locked(uint32_t first_cluster, uint32_t size, uint32_t o
             uint32_t n = SECTOR_SIZE - in_sec;
             uint32_t i;
             uint32_t clba = fat_cluster_lba(cluster);
+            /* Whole sectors of this cluster the read still wants go straight
+             * into the caller's buffer in one read (#89); a partial one at
+             * either end through g_secbuf, as before. */
+            if (in_sec == 0u && clba != 0u) {
+                uint32_t whole = g_fat_cur->sectors_per_cluster - s;
+
+                if (whole > (len - done) / SECTOR_SIZE) {
+                    whole = (len - done) / SECTOR_SIZE;
+                }
+                if (whole > 1u) {
+                    if (fat_sectors_read(clba + s, out + done, whole) != 0) {
+                        return -1;
+                    }
+                    done += whole * SECTOR_SIZE;
+                    off += whole * SECTOR_SIZE;
+                    s += whole - 1u;
+                    continue;
+                }
+            }
             if (clba == 0u || fat_sector_read(clba + s, g_secbuf) != 0) {
                 return -1;
             }

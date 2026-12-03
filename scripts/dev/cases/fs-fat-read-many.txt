@@ -1,0 +1,25 @@
+# FAT's whole-sector reads in one call (#89): kernel/fs/fat.c, proved by
+# tests/kernel/fat_exercise.c on mformat's four-sector clusters. The host
+# tests' volume has one-sector clusters, where a run never forms, and both
+# cases went NOT RED there; so did both here until the exercise compared the
+# mtools file with the seed mcopy was given.
+#
+#  1. the run skips the sector after it. Expect "a read ending inside a cluster
+#     reads back different bytes".
+#  2. the run is read one sector short. Expect "a file mtools wrote reads back
+#     different bytes".
+#
+# Target source: kernel/fs/fat.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-fat-mtools.sh" python3 scripts/dev/sabotage.py kernel/fs/fat.c scripts/dev/cases/fs-fat-read-many.txt
+
+### the run skips the sector after it
+--- old
+                    s += whole - 1u;
++++ new
+                    s += whole;
+
+### the run is read one sector short
+--- old
+                    if (fat_sectors_read(clba + s, out + done, whole) != 0) {
++++ new
+                    if (fat_sectors_read(clba + s, out + done, whole - 1u) != 0) {

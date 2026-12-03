@@ -60,18 +60,22 @@ static uint64_t exfat_cluster_sector(vibeos_exfat_t *fs, uint32_t cluster) {
 }
 
 static int exfat_read_cluster(vibeos_exfat_t *fs, uint32_t cluster, uint8_t *out) {
-    uint32_t i;
     if (cluster < 2u || cluster - 2u >= fs->cluster_count) {
         vibeos_mbz_hit(VIBEOS_MBZ_EXFAT_BAD_METADATA, cluster);
         return -1;
     }
-    for (i = 0; i < fs->sectors_per_cluster; i++) {
-        if (exfat_read_sector(fs, exfat_cluster_sector(fs, cluster) + i,
-                              out + i * fs->bytes_per_sector) != 0) {
+    /* The whole cluster in one read of the cache (#89); mount refuses any
+     * sector but 512, so a cluster's sectors are the cache's blocks. Bounded
+     * by the partition as exfat_read_sector bounds one (H-029). */
+    {
+        uint64_t first = exfat_cluster_sector(fs, cluster);
+
+        if (fs->part_sectors != 0u &&
+            (first >= fs->part_sectors || fs->sectors_per_cluster > fs->part_sectors - first)) {
             return -1;
         }
+        return vibeos_blockcache_read_many(fs->cache, fs->part_lba + first, out, fs->sectors_per_cluster);
     }
-    return 0;
 }
 
 /* The next cluster in a chain, or 0 to stop. */

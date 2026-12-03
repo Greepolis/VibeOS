@@ -46,7 +46,6 @@ static uint64_t rd64(const uint8_t *p) {
 static int ntfs_read_sectors(vibeos_ntfs_t *fs, uint64_t sector, uint8_t *out,
                              uint32_t count) {
     uint64_t limit = fs->part_sectors;
-    uint32_t i;
 
     if (fs->vol_sectors != 0u && (limit == 0u || fs->vol_sectors < limit)) {
         limit = fs->vol_sectors;
@@ -55,13 +54,8 @@ static int ntfs_read_sectors(vibeos_ntfs_t *fs, uint64_t sector, uint8_t *out,
         vibeos_mbz_hit(VIBEOS_MBZ_NTFS_BAD_METADATA, sector);
         return -1;
     }
-    for (i = 0; i < count; i++) {
-        if (vibeos_blockcache_read(fs->cache, fs->part_lba + sector + i,
-                                   out + i * VIBEOS_BLOCK_SIZE) != 0) {
-            return -1;
-        }
-    }
-    return 0;
+    /* One read of the cache, the misses one device command (#89). */
+    return vibeos_blockcache_read_many(fs->cache, fs->part_lba + sector, out, count);
 }
 
 /* Undo the update sequence. Every sector of a record has its last two bytes
