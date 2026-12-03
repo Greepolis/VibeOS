@@ -16,6 +16,7 @@
 #include "vibeos/storage.h"
 #include "vibeos/vfs.h"
 #include "vibeos/mbz.h"
+#include "vibeos/abi_linux.h"   /* errno values: the write batch (#111) returns -EIO */
 
 /* The boot disk, as the architecture registered it. Absent - a host test that
  * mounts only images, a machine with no disk - every transfer fails, and the
@@ -291,6 +292,10 @@ static int fat_sectors_read(uint64_t lba, void *buf, uint32_t n) {
     return 0;
 }
 
+/* Set between fat_batch_begin and fat_batch_end, below (#111). */
+static int g_fat_batch;
+static uint64_t g_fat_batch_sectors;   /* sectors a batch held back; for the host test */
+
 static int fat_sector_write(uint64_t lba, const void *buf) {
     vibeos_blockcache_t *bc = fat_cache();
     if (!fat_sector_ok(lba)) {
@@ -301,11 +306,47 @@ static int fat_sector_write(uint64_t lba, const void *buf) {
         return boot_write(lba, buf);
     }
     /* Through the cache, so a subsequent read sees it, and then straight out.
-     * See the write-through note above. */
+     * See the write-through note above. Inside a batch, out once at its end
+     * instead (#111). */
     if (vibeos_blockcache_write(bc, lba, buf) != 0) {
         return -1;
     }
+    if (g_fat_batch) {
+        g_fat_batch_sectors++;
+        return 0;
+    }
     return vibeos_blockcache_flush(bc);
+}
+
+/* One flush for an operation, not one a sector (#111).
+ *
+ * A write of a file was a cache write, a scan of every slot and a device
+ * barrier for each 512 bytes of data and for each of the two FAT copies of
+ * every cluster it chained - a 64 KiB write some three hundred barriers. Inside
+ * a batch a sector goes to the cache only, and the batch's end flushes them
+ * all, with one barrier, before the operation returns and before fs_unlock.
+ * So what the write-through note above needs still holds whenever the lock is
+ * free - the bulk read runs under it, and finds the device authoritative - and
+ * a write is still on the medium when write returns (fsync contract, E4-011).
+ * What is given up is the order of sectors inside one operation, which a
+ * volume with no journal never had: a crash between two of them was as
+ * inconsistent before as after. */
+static void fat_batch_begin(void) {
+    g_fat_batch = 1;
+}
+
+static long fat_batch_end(long r) {
+    vibeos_blockcache_t *bc = fat_cache();
+
+    g_fat_batch = 0;
+    if (bc && vibeos_blockcache_flush(bc) != 0 && r >= 0) {
+        r = -VIBEOS_EIO;
+    }
+    return r;
+}
+
+uint64_t vibeos_fat_batched_sectors(void) {
+    return g_fat_batch_sectors;
 }
 
 /* The one cache, handed out so the volume scan reads through it rather than
@@ -2767,7 +2808,8 @@ long vibeos_fat_write_file_on(void *vol, const char *path, const void *buf, uint
     long r;
     fs_lock();
     fat_select(vol);
-    r = fat_write_whole(path, buf, len);
+    fat_batch_begin();
+    r = fat_batch_end(fat_write_whole(path, buf, len));
     fs_unlock();
     return r;
 }
@@ -2780,7 +2822,8 @@ int vibeos_fat_unlink_on(void *vol, const char *path) {
     int r;
     fs_lock();
     fat_select(vol);
-    r = g_fat_cur->mounted ? fat_remove(path, 0) : -VIBEOS_ENOENT;
+    fat_batch_begin();
+    r = (int)fat_batch_end(g_fat_cur->mounted ? fat_remove(path, 0) : -VIBEOS_ENOENT);
     fs_unlock();
     return r;
 }
@@ -2894,7 +2937,8 @@ static long fat_op_write_at(void *fs, const vibeos_fs_node_t *node, uint64_t off
         r = -VIBEOS_EISDIR;
     }
     if (r == 0) {
-        r = fat_write_at(&e, offset, buf, len);
+        fat_batch_begin();
+        r = fat_batch_end(fat_write_at(&e, offset, buf, len));
     }
     fs_unlock();
     return r;
@@ -2914,7 +2958,8 @@ static int fat_op_truncate(void *fs, const vibeos_fs_node_t *node, uint64_t size
         r = -VIBEOS_EISDIR;
     }
     if (r == 0) {
-        r = fat_resize(&e, (uint32_t)size);
+        fat_batch_begin();
+        r = (int)fat_batch_end(fat_resize(&e, (uint32_t)size));
     }
     fs_unlock();
     return r;

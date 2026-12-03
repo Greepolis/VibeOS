@@ -188,6 +188,24 @@ int test_fat(void) {
            vibeos_fs_symlink(&g_m, "notes.txt", "soft") == -VIBEOS_EPERM,
            "FAT has neither kind of link: EPERM");
 
+    /* ---- one flush a write, and still on the medium when it returns (#111) ---- */
+    {
+        uint64_t held = vibeos_fat_batched_sectors();
+        uint64_t s;
+        int found = 0;
+
+        expect(mk("batched") == 0 && wr("batched", 0, big, sizeof(big)) == (long)sizeof(big),
+               "a write of four sectors and a bit");
+        expect(vibeos_fat_batched_sectors() >= held + 4u,
+               "its sectors waited for the write's end instead of a barrier each");
+        /* On the image itself, not through the cache: the write returned. */
+        for (s = FIRST; s + 1u < g_img_sectors && !found; s++) {
+            found = memcmp(g_img + s * 512u, big, 512) == 0 &&
+                    memcmp(g_img + (s + 1u) * 512u, big + 512, 512) == 0;
+        }
+        expect(found, "and the bytes are on the medium when write returns, not only in the cache");
+    }
+
     /* ---- identity: where the entry is ---- */
     expect(mk("e1") == 0 && mk("e2") == 0 && node("e1", &n) == 0 && node("e2", &n2) == 0 &&
            n.id != n2.id && n.id != 0u,

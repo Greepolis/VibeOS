@@ -49,6 +49,8 @@ const vibeos_fs_driver_t *vibeos_fat_fs_driver(void);
 vibeos_blockcache_t *vibeos_fat_cache(void);
 void vibeos_fat_cache_stats(uint64_t *hits, uint64_t *misses,
                             uint64_t *evictions, uint64_t *evict_failed);
+/* Sectors an operation's batch held for its one flush at the end (#111). */
+uint64_t vibeos_fat_batched_sectors(void);
 
 /* Mount a second FAT volume, from a device the caller names. An opaque handle,
  * or null. `sectors` is the partition's length, 0 if unknown: a boot sector
