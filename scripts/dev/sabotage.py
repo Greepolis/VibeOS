@@ -115,7 +115,17 @@ def build_and_test(build_dir, verify=None):
             # Split as a shell would split it, and run without one: the
             # command is "bash scripts/dev/verify-host.sh <dir>" or the like,
             # and nothing in it needs a shell to interpret.
-            r = run_bounded(shlex.split(verify), 300)
+            # Nor may it: "cmake ... >/dev/null && bash verify.sh" handed
+            # ">/dev/null" and "&&" to cmake as arguments, cmake failed, and
+            # every case scored red with nothing to say - two FAT cases (#89)
+            # that a run by hand showed NOT RED. A shell operator is refused,
+            # not run. Wrap such a command in a script.
+            words = shlex.split(verify)
+            ops = [w for w in words if w in ('&&', '||', '|', ';', '&') or w[:1] in '<>' or w[:2] == '2>']
+            if ops:
+                return 'nobuild', ("SABOTAGE_VERIFY runs without a shell; it holds %s. "
+                                   "Put the command in a script." % ' '.join(ops))
+            r = run_bounded(words, 300)
             if r.returncode == 0:
                 return 'pass', r.stdout
             # A verifier that could not build has not scored the case. Without

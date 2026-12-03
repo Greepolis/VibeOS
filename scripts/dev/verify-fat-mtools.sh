@@ -40,6 +40,15 @@ for tool in mformat mmd mcopy mdir; do
         exit 0
     fi
 done
+# Built here, so that a sabotage run (fs-fat-read-many.txt) tests the source
+# as it stands and not the binary the last full build left; after check.sh's
+# build it is a no-op. BUILD_FAILED is what sabotage.py reads as "not scored".
+if [ -f "$B/build.ninja" ] || [ -f "$B/Makefile" ]; then
+    if ! cmake --build "$B" --target vibeos_fat_exercise > /dev/null 2>&1; then
+        echo "fat-mtools=FAIL reason=BUILD_FAILED"
+        exit 1
+    fi
+fi
 if [ ! -x "$B/vibeos_fat_exercise" ]; then
     echo "fat-mtools=FAIL reason=no_exercise_binary_in_$B"
     exit 1
