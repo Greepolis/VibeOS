@@ -1,0 +1,25 @@
+# The block cache's LBA index (#79): bucket_add and bucket_drop in
+# kernel/fs/blockcache.c. Host tests: the block cache group in
+# tests/kernel/kernel_tests.c.
+#
+#  1. a reused slot stays in its old block's bucket. Scored HUNG, not red:
+#     the chains close into a loop and a lookup walks it for ever - which is
+#     what the line is there to prevent.
+#  2. a block coming in is not put in its bucket: every access a miss.
+#     Expect FAIL:test_blockcache_hits.
+#
+# Target source: kernel/fs/blockcache.c
+# Run: SABOTAGE_VERIFY="timeout 300 bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/blockcache.c scripts/dev/cases/fs-blockcache-index.txt
+
+### a reused slot stays in its old block's bucket
+--- old
+        bucket_drop(bc, s);   /* the block it held is leaving the cache */
++++ new
+        (void)0;
+
+### a block coming in is not put in its bucket
+--- old
+    bucket_add(bc, s);
+    return s;
++++ new
+    return s;

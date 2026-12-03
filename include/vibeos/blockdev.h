@@ -54,6 +54,8 @@ typedef struct {
     uint64_t sectors;                 /* 0 when the size is unknown */
 } vibeos_blockdev_t;
 
+#define VIBEOS_BLOCKCACHE_BUCKETS 256u
+
 /* One cached block. The caller supplies the storage, so this header imposes no
  * allocator and no fixed cache size on the kernel. */
 typedef struct {
@@ -62,6 +64,7 @@ typedef struct {
     uint32_t stamp;     /* last use, for eviction */
     uint8_t valid;
     uint8_t dirty;
+    uint32_t next;      /* the next slot in its LBA's bucket, plus one; 0 ends it (#79) */
 } vibeos_block_slot_t;
 
 typedef struct {
@@ -86,6 +89,9 @@ typedef struct {
     uint64_t evict_failed;
     /* Flushes' runs given to write_many, one command each (E4-017). */
     uint64_t runs;
+    /* The valid slots by LBA, a chain a bucket (slot index plus one, 0 for
+     * none): a hit looks at its bucket instead of every slot (#79). */
+    uint32_t bucket[VIBEOS_BLOCKCACHE_BUCKETS];
 } vibeos_blockcache_t;
 
 /* Its own lock, by registration.

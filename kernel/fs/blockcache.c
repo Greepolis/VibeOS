@@ -59,6 +59,10 @@ int vibeos_blockcache_init(vibeos_blockcache_t *bc, const vibeos_blockdev_t *dev
         slots[i].stamp = 0;
         slots[i].valid = 0;
         slots[i].dirty = 0;
+        slots[i].next = 0;
+    }
+    for (i = 0; i < VIBEOS_BLOCKCACHE_BUCKETS; i++) {
+        bc->bucket[i] = 0;
     }
     bc->dev = dev;
     bc->slots = slots;
@@ -73,12 +77,44 @@ int vibeos_blockcache_init(vibeos_blockcache_t *bc, const vibeos_blockdev_t *dev
     return 0;
 }
 
-static vibeos_block_slot_t *find(vibeos_blockcache_t *bc, uint64_t lba) {
-    uint32_t i;
-    for (i = 0; i < bc->slot_count; i++) {
-        if (bc->slots[i].valid && bc->slots[i].lba == lba) {
-            return &bc->slots[i];
+static uint32_t bucket_of(uint64_t lba) {
+    return (uint32_t)((lba * 0x9E3779B97F4A7C15ull) >> 56) % VIBEOS_BLOCKCACHE_BUCKETS;
+}
+
+static void bucket_add(vibeos_blockcache_t *bc, vibeos_block_slot_t *s) {
+    uint32_t b = bucket_of(s->lba);
+
+    s->next = bc->bucket[b];
+    bc->bucket[b] = (uint32_t)(s - bc->slots) + 1u;
+}
+
+/* Out of its bucket, before the slot is given to another block. */
+static void bucket_drop(vibeos_blockcache_t *bc, vibeos_block_slot_t *s) {
+    uint32_t want = (uint32_t)(s - bc->slots) + 1u;
+    uint32_t *at = &bc->bucket[bucket_of(s->lba)];
+
+    while (*at != 0u) {
+        if (*at == want) {
+            *at = s->next;
+            s->next = 0;
+            return;
         }
+        at = &bc->slots[*at - 1u].next;
+    }
+}
+
+/* A hit, through the LBA's bucket: what used to be a walk of every slot,
+ * twice for a miss, under the cache's lock (#79). */
+static vibeos_block_slot_t *find(vibeos_blockcache_t *bc, uint64_t lba) {
+    uint32_t at = bc->bucket[bucket_of(lba)];
+
+    while (at != 0u) {
+        vibeos_block_slot_t *s = &bc->slots[at - 1u];
+
+        if (s->valid && s->lba == lba) {
+            return s;
+        }
+        at = s->next;
     }
     return 0;
 }
@@ -146,6 +182,10 @@ static vibeos_block_slot_t *fetch(vibeos_blockcache_t *bc, uint64_t lba, int for
     if (!s) {
         return 0;
     }
+    if (s->valid) {
+        bucket_drop(bc, s);   /* the block it held is leaving the cache */
+        s->valid = 0;
+    }
     /* A full-block write does not need the old contents, and reading them
      * first would cost a device round trip to fetch bytes about to be
      * overwritten. A partial write would be a different matter - this cache
@@ -160,6 +200,7 @@ static vibeos_block_slot_t *fetch(vibeos_blockcache_t *bc, uint64_t lba, int for
     s->valid = 1;
     s->dirty = 0;
     s->stamp = ++bc->clock;
+    bucket_add(bc, s);
     return s;
 }
 
@@ -311,6 +352,10 @@ void vibeos_blockcache_invalidate(vibeos_blockcache_t *bc) {
     for (i = 0; i < bc->slot_count; i++) {
         bc->slots[i].valid = 0;
         bc->slots[i].dirty = 0;
+        bc->slots[i].next = 0;
+    }
+    for (i = 0; i < VIBEOS_BLOCKCACHE_BUCKETS; i++) {
+        bc->bucket[i] = 0;
     }
     bc_unlock();
 }
