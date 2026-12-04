@@ -70,6 +70,19 @@ typedef struct {
     uint32_t ptr_seq;
     uint8_t cached_inode[256];    /* a whole inode: ext4's are 256 bytes, its checksum in both halves */
 
+    /* Where the last listing call found its entry (#88): getdents asks for
+     * entry 0, 1, 2, ... one call each, and every call walked the directory
+     * from its first block - a full listing was quadratic. The next index
+     * resumes here. Calls into one volume are serialised (.serialize), so
+     * there is no race on it; any metadata write bumps meta_gen, and a cursor
+     * taken under another generation is not used. list_dir 0 is "none". */
+    uint32_t meta_gen;
+    uint32_t list_dir;
+    uint32_t list_gen;
+    uint32_t list_index;
+    uint32_t list_bi;
+    uint32_t list_off;
+
     /* ---- the writer's (docs/filesystems/ext4/design.md step 2) ----
      * Kept here, in the volume's state, so the driver needs no allocator and
      * two volumes are written at once; the VFS serialises calls into one

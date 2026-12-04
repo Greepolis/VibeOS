@@ -439,3 +439,5 @@ writes an `ext4` volume it can keep true (the table below the step), and
 ## Speed, 2026-12-04
 
 A whole block is read into the caller's buffer in one block-cache call (`ext2_read_part`); it was eight calls of 512 bytes and two copies. Mapping glibc's 2 MiB libc took about 1.5 s of every dynamic glibc program under TCG: sqlite-glibc went from 6.1 s to 0.8 s, lua-glibc from 4.0 s to 0.6 s, and the kernel CLI is ready about 50 s sooner. `cases/ext2-whole-block-read.txt` goes red two ways under `verify-ext4.sh`; the host tests read no ext4 file and do not see it.
+
+A listing resumes where the previous call found its entry (#88): getdents asks for entry 0, 1, 2, ... one call each, and every call walked the directory from its first block. The cursor is the volume's - calls into one are serialised, the read-only ext2 table included now - and any metadata write moves `meta_gen`, which retires it. `cases/ext2-list-cursor.txt`: resuming one entry late hangs the suite; dropping the generation check is NOT RED, because no test changes a directory in the middle of listing it.

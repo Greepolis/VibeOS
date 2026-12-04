@@ -198,6 +198,7 @@ static int ext2_mount_once(vibeos_ext2_t *fs, vibeos_blockcache_t *cache, uint64
     fs->cached_ptr_block = 0;
     fs->ino_seq = 0;
     fs->ptr_seq = 0;
+    fs->list_dir = 0;   /* no listing cursor (#88) */
     fs->csum = 0;
     fs->writable = 0;
     __builtin_memset(&fs->j, 0, sizeof(fs->j));   /* no transaction: every read is of the volume */
@@ -1370,7 +1371,7 @@ int ext2_op_list(void *fsv, const char *path, uint32_t index, char *name,
                         uint32_t name_cap, uint64_t *out_size, int *out_is_dir) {
     vibeos_ext2_t *fs = (vibeos_ext2_t *)fsv;
     uint8_t dir[EXT2_MAX_INODE_SIZE];
-    uint32_t nblocks, bi, seen = 0, dir_ino;
+    uint32_t nblocks, bi, seen = 0, dir_ino, start_off = 0;
 
     if (!fs || !fs->mounted || name_cap == 0u || (dir_ino = ext2_resolve(fs, path, dir)) == 0u) {
         return -1;
@@ -1379,9 +1380,16 @@ int ext2_op_list(void *fsv, const char *path, uint32_t index, char *name,
         return -1;
     }
     nblocks = ext2_dir_blocks(fs, dir);
-    for (bi = 0; bi < nblocks; bi++) {
+    bi = 0;
+    if (fs->list_dir == dir_ino && fs->list_gen == fs->meta_gen && fs->list_index <= index &&
+        fs->list_bi < nblocks) {
+        bi = fs->list_bi;          /* resume at the entry the last call found */
+        seen = fs->list_index;
+        start_off = fs->list_off;
+    }
+    for (; bi < nblocks; bi++, start_off = 0) {
         uint64_t phys = 0;
-        uint32_t off = 0, ino, reclen, nlen;
+        uint32_t off = start_off, ino, reclen, nlen;
         int r;
 
         /* An unmappable block ends the listing with an error rather than a
@@ -1406,6 +1414,11 @@ int ext2_op_list(void *fsv, const char *path, uint32_t index, char *name,
                         return -1;
                     }
                     name[take] = 0;
+                    fs->list_dir = dir_ino;
+                    fs->list_gen = fs->meta_gen;
+                    fs->list_index = index;
+                    fs->list_bi = bi;
+                    fs->list_off = off;
                     if (out_size || out_is_dir) {
                         uint8_t child[EXT2_MAX_INODE_SIZE];
                         if (ext2_read_inode(fs, ino, child) == 0) {
@@ -1435,6 +1448,7 @@ static const vibeos_fs_ops_t g_ext2_ops = {
     .lookup = ext2_op_lookup,
     .read_at = ext2_op_read_at,
     .list = ext2_op_list,
+    .serialize = 1,   /* the listing cursor is the volume's (#88) */
 };
 
 const vibeos_fs_ops_t *vibeos_ext2_ops(void) {
