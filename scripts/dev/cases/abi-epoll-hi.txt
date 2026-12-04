@@ -18,6 +18,6 @@
 
 ### a free lowers the mark past an entry in use
 --- old
-    while (g_ep_hi > 0u && g_ep[g_ep_hi - 1u].owner == 0) {
+    while (g_ep_hi > 0u && g_ep_hi <= EP_MAX && g_ep[g_ep_hi - 1u].owner == 0) {
 +++ new
-    while (g_ep_hi > 0u) {
+    while (g_ep_hi > 0u && g_ep_hi <= EP_MAX) {
