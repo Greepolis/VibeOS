@@ -334,6 +334,14 @@ int ext2_read_part(vibeos_ext2_t *fs, uint64_t block, uint32_t off, uint8_t *out
         vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, block);
         return -1;
     }
+    if (off == 0u && n == fs->block_size) {
+        /* A whole block, which is every block of a file read from its start:
+         * straight into the caller's buffer in one cache call. Sector by
+         * sector through a buffer here was a cache call and two copies per
+         * 512 bytes, and mapping glibc's 2 MiB libc took a second and a half
+         * under TCG. */
+        return ext2_block_read(fs, block, out);
+    }
     while (done < n) {
         uint32_t at = off + done, in = at % VIBEOS_BLOCK_SIZE, take = VIBEOS_BLOCK_SIZE - in, i;
 
