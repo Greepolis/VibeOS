@@ -53,24 +53,6 @@ typedef struct {
 static linux_ep_entry_t g_ep[EP_MAX];
 static vibeos_lock_t g_ep_lock;
 
-/* One past the highest entry in use, under g_ep_lock (#80). Every walk of the
- * pool stops here instead of at EP_MAX: a program with three watches used to
- * have each look, each ready, each ctl and every description's release walk
- * all 512 entries. ADD takes the lowest free entry, so this stays near the
- * number in use; a free at the top lowers it past the free entries below. */
-static uint32_t g_ep_hi;
-/* Every walk names EP_MAX beside it, which changes nothing at run time: the mark
- * never passes EP_MAX. It is for the analyser. With the global alone as the
- * bound of an index into g_ep, CodeQL's two range queries (OverrunWriteProduct-
- * Flow, InvalidPointerDeref) went from seconds to past the job's forty minutes,
- * and every CodeQL run from dae9ee0e on was cancelled. */
-
-static void ep_lower(void) {
-    while (g_ep_hi > 0u && g_ep_hi <= EP_MAX && g_ep[g_ep_hi - 1u].owner == 0) {
-        g_ep_hi--;
-    }
-}
-
 #define EP_FLAGS (LINUX_EPOLLET | LINUX_EPOLLONESHOT | LINUX_EPOLLWAKEUP | LINUX_EPOLLEXCLUSIVE)
 /* What may go with EPOLLEXCLUSIVE - Linux's EPOLLEXCLUSIVE_OK_BITS; ONESHOT may not. */
 #define EP_EXCLUSIVE_OK ((uint32_t)(LINUX_EPOLLEXCLUSIVE | LINUX_EPOLLET | LINUX_EPOLLWAKEUP | LINUX_POLLIN | \
@@ -111,7 +93,7 @@ static uint32_t ep_snapshot(vibeos_file_t *ep, uint32_t from, linux_ep_snap_t *o
     uint32_t n = 0, i;
 
     ks_lock(&g_ep_lock, __func__);
-    for (i = from; i < EP_MAX && i < g_ep_hi && n < cap; i++) {
+    for (i = from; i < EP_MAX && n < cap; i++) {
         linux_ep_entry_t *e = &g_ep[i];
 
         if (e->owner != ep || !e->armed || !vibeos_file_try_get(e->file)) {
@@ -126,10 +108,8 @@ static uint32_t ep_snapshot(vibeos_file_t *ep, uint32_t from, linux_ep_snap_t *o
         out[n].heard = e->heard;
         n++;
     }
-    /* Past the last entry in use is the end of the pool, so a caller's
-     * `from < EP_MAX` loop ends rather than asking again from where it was. */
-    *next = i < EP_MAX && i < g_ep_hi ? i : EP_MAX;
     ks_unlock(&g_ep_lock);
+    *next = i;
     return n;
 }
 
@@ -201,7 +181,7 @@ static void ep_forget(vibeos_file_t *f) {
         return;
     }
     ks_lock(&g_ep_lock, __func__);
-    for (i = 0; i < EP_MAX && i < g_ep_hi; i++) {
+    for (i = 0; i < EP_MAX; i++) {
         if (g_ep[i].owner != 0 && (g_ep[i].file == f || g_ep[i].owner == f)) {
             g_ep[i].owner = 0;
             g_ep[i].file = 0;
@@ -209,7 +189,6 @@ static void ep_forget(vibeos_file_t *f) {
             __atomic_sub_fetch(&g_ep_used, 1u, __ATOMIC_ACQ_REL);
         }
     }
-    ep_lower();
     ks_unlock(&g_ep_lock);
 }
 
@@ -234,7 +213,6 @@ void linux_epoll_init(void) {
         g_ep[i].owner = 0;
         g_ep[i].file = 0;
     }
-    g_ep_hi = 0;
     __atomic_store_n(&g_ep_used, 0u, __ATOMIC_RELEASE);
     vibeos_file_on_release(ep_forget);
 }
@@ -263,7 +241,7 @@ static long linux_sys_epoll_create(uint64_t size) {
 static int ep_find(vibeos_file_t *ep, vibeos_file_t *f, int32_t fd) {
     uint32_t i;
 
-    for (i = 0; i < EP_MAX && i < g_ep_hi; i++) {
+    for (i = 0; i < EP_MAX; i++) {
         if (g_ep[i].owner == ep && g_ep[i].file == f && g_ep[i].fd == fd) {
             return (int)i;
         }
@@ -279,7 +257,7 @@ static uint32_t ep_down(vibeos_file_t *ep, vibeos_file_t *outer, uint32_t depth)
     if (ep == outer || depth > EP_DEPTH) {
         return EP_DEPTH + 1u;
     }
-    for (i = 0; i < EP_MAX && i < g_ep_hi; i++) {
+    for (i = 0; i < EP_MAX; i++) {
         if (g_ep[i].owner == ep && g_ep[i].file->ops == &linux_fops_epoll &&
             (d = 1u + ep_down(g_ep[i].file, outer, depth + 1u)) > best) {
             best = d;
@@ -295,7 +273,7 @@ static uint32_t ep_up(vibeos_file_t *ep, uint32_t depth) {
     if (depth > EP_DEPTH) {
         return EP_DEPTH + 1u;
     }
-    for (i = 0; i < EP_MAX && i < g_ep_hi; i++) {
+    for (i = 0; i < EP_MAX; i++) {
         if (g_ep[i].owner != 0 && g_ep[i].file == ep && (d = 1u + ep_up(g_ep[i].owner, depth + 1u)) > best) {
             best = d;
         }
@@ -340,9 +318,6 @@ static long ep_ctl_locked(vibeos_file_t *ep, uint64_t op, vibeos_file_t *f, int3
             g_ep[i].armed = 1;
             g_ep[i].gen++;
             g_ep[i].owner = ep;
-            if (i >= g_ep_hi) {
-                g_ep_hi = i + 1u;
-            }
             __atomic_add_fetch(&g_ep_used, 1u, __ATOMIC_ACQ_REL);
             return 0;
         case LINUX_EPOLL_CTL_MOD:
@@ -367,7 +342,6 @@ static long ep_ctl_locked(vibeos_file_t *ep, uint64_t op, vibeos_file_t *f, int3
             g_ep[at].file = 0;
             g_ep[at].gen++;
             __atomic_sub_fetch(&g_ep_used, 1u, __ATOMIC_ACQ_REL);
-            ep_lower();
             return 0;
         default:
             return -VIBEOS_EINVAL;
