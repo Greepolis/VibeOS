@@ -159,3 +159,12 @@ is what the hardware is for and costs nothing; `cases/serial-fifo.txt` shows the
 gate notices a FIFO assumed deeper than it is. What did cost time was the ext4
 reader taking a block eight sectors at a time, and every dynamic glibc program
 paying it for its 2 MiB libc.
+
+Teardown no longer visits every frame (#136): each holder is also on its
+address space's own list, found through a 256-slot table of roots, and
+`vibeos_rmap_forget_root` removes those and nothing else. A root that found the
+table full has its holders counted in `g_unindexed`, and while any are, the old
+walk over every frame runs as well (`forget_scans`). The node grew from 24 to
+40 bytes, and the pool is sized from `vibeos_rmap_node_bytes()` so a frame still
+gets two. `cases/mm-rmap-root-list.txt` goes red three ways; the second needed a
+test of its own (`test_forget_root_after_remove`) before it did.
