@@ -138,3 +138,24 @@ fault sends a TLB shootdown IPI and waits for the acknowledgements, so most of
 that is likely the round trip. Likely, not measured — under TCG the emulated cost
 of an IPI bears no fixed relation to a real one, and this project has a rule
 against reasoning about a number like that without a second source.
+
+## Startup time, measured (2026-12-04/05)
+
+Time to `kernel_cli_ready`, gcc Release, TCG, one boot at a time. Three boots
+in parallel (`boots.sh ... 3`) add about thirty seconds each and are not
+comparable with these.
+
+| What | Before | After | Where |
+|---|---|---|---|
+| ext4 read a whole block in one cache call | ~150 s | ~100 s | 402a37a3 |
+| on-screen copy of the log turned off (experiment) | ~100 s | 103.7 / 111.0 s | not kept |
+| COM1's 16-byte FIFO, one status read per 16 bytes (#131) | ~100 s | 104.7 / 103.8 s | kept |
+| teardown's `vibeos_rmap_forget_root` | 0.27 % of the boot's cycles | | #136 |
+
+The console is not where startup time goes under QEMU: removing the status
+read altogether loses bytes (two boots of two without BOOT_OK), and spending it
+once per sixteen bytes changes nothing measurable. The FIFO is kept because it
+is what the hardware is for and costs nothing; `cases/serial-fifo.txt` shows the
+gate notices a FIFO assumed deeper than it is. What did cost time was the ext4
+reader taking a block eight sectors at a time, and every dynamic glibc program
+paying it for its 2 MiB libc.

@@ -11,11 +11,17 @@
 /* UART register offsets (when DLAB=0) */
 #define UART_RBR 0x00  /* Receiver Buffer Register */
 #define UART_THR 0x00  /* Transmitter Holding Register */
+#define UART_IIR 0x02  /* Interrupt Identification Register (read) */
+#define UART_FCR 0x02  /* FIFO Control Register (write) */
 #define UART_LSR 0x05  /* Line Status Register */
 #define UART_LSR_DR 0x01  /* Data Ready */
 #define UART_LSR_THRE 0x20  /* Transmitter Holding Register Empty */
 
 static int g_serial_io_available = -1;
+/* Bytes an empty transmitter takes: 1 until serial_init finds a FIFO (#131). */
+static int g_tx_depth = 1;
+/* What is left of that since THRE was last seen; taken by compare-exchange. */
+static int g_tx_room;
 
 static int vibeos_x86_64_detect_io_privilege(void) {
     unsigned long cs = 0;
@@ -61,7 +67,17 @@ int vibeos_x86_64_serial_init(void) {
      * For M2, we assume bootloader has already initialized UART.
      * This is a placeholder for future hardware-specific init.
      */
-    (void)vibeos_x86_64_serial_can_io();
+    if (vibeos_x86_64_serial_can_io()) {
+        /* The 16550's FIFOs on, both cleared (#131). With them off the
+         * transmitter holds one byte, so every byte cost a read of the line
+         * status before its write; with them on, an empty transmitter takes
+         * sixteen. Kept only if the UART says it has them - an 8250 reads
+         * back zeros in IIR's top bits and stays at one byte a poll. */
+        vibeos_x86_64_outb(VIBEOS_X86_64_COM1_BASE + UART_FCR, 0x07u);
+        if ((vibeos_x86_64_inb(VIBEOS_X86_64_COM1_BASE + UART_IIR) & 0xC0u) == 0xC0u) {
+            __atomic_store_n(&g_tx_depth, 16, __ATOMIC_RELEASE);
+        }
+    }
     return 0;
 }
 
@@ -104,11 +120,34 @@ void vibeos_x86_64_serial_putc(char c) {
         return;
     }
 
-    /* Wait for Transmitter Holding Register to be empty */
-    while ((vibeos_x86_64_inb(VIBEOS_X86_64_COM1_BASE + UART_LSR) & UART_LSR_THRE) == 0) {
-        /* Spin: busy-wait for tx ready */
+    /* THRE says the transmitter is empty: one byte of room without a FIFO,
+     * sixteen with one (#131). The room is spent before the line status is
+     * read again, so a FIFO's worth of bytes costs one read, not sixteen.
+     *
+     * Compare-exchange, not the console lock: some writers hold no lock on
+     * purpose (hw_raw_puts, which must speak when the locks are what broke).
+     * A byte past the FIFO is a byte lost, and a lost byte splits a marker the
+     * gate reads. So room is taken one byte at a time, and a refill succeeds
+     * only from the empty value the refiller saw - two cores that both found
+     * THRE cannot both grant sixteen. */
+    for (;;) {
+        int room = __atomic_load_n(&g_tx_room, __ATOMIC_ACQUIRE);
+
+        if (room > 0) {
+            if (__atomic_compare_exchange_n(&g_tx_room, &room, room - 1, 0, __ATOMIC_ACQ_REL,
+                                            __ATOMIC_ACQUIRE)) {
+                break;
+            }
+            continue;
+        }
+        while ((vibeos_x86_64_inb(VIBEOS_X86_64_COM1_BASE + UART_LSR) & UART_LSR_THRE) == 0) {
+            /* Spin: busy-wait for tx ready */
+        }
+        if (__atomic_compare_exchange_n(&g_tx_room, &room, __atomic_load_n(&g_tx_depth, __ATOMIC_ACQUIRE) - 1,
+                                        0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            break;
+        }
     }
-    /* Send character */
     vibeos_x86_64_outb(VIBEOS_X86_64_COM1_BASE + UART_THR, c);
 }
 
