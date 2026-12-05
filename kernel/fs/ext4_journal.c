@@ -583,6 +583,7 @@ int ext4_j_meta_write(vibeos_ext2_t *fs, uint64_t lba, const void *buf) {
     uint64_t rel;
     int k;
 
+    fs->meta_gen++;   /* a directory listing's cursor may name a moved entry now (#88) */
     if (!fs->j.open) {
         return vibeos_blockcache_write(fs->cache, lba, buf) == 0 ? 0 : -VIBEOS_EIO;
     }

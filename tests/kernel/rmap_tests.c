@@ -156,6 +156,91 @@ static void test_forget_root(void) {
     }
 }
 
+/* A teardown removes its holders through its root's own list, not by visiting
+ * every frame (#136) - and only those: the removal is asserted by count
+ * (forget_indexed), the absence of the whole-table walk by forget_scans, and
+ * the other root's holders by identity, including one sharing a frame with the
+ * forgotten root at the head of that frame's chain and one behind it. */
+static void test_forget_root_indexed(void) {
+    rm_reset();
+    (void)vibeos_rmap_add(FRAME(3), 0x2000ull, 0x8000ull);
+    (void)vibeos_rmap_add(FRAME(3), 0x1000ull, 0x8000ull);   /* head of frame 3's chain */
+    (void)vibeos_rmap_add(FRAME(4), 0x1000ull, 0x9000ull);
+    (void)vibeos_rmap_add(FRAME(5), 0x1000ull, 0xA000ull);
+    (void)vibeos_rmap_add(FRAME(5), 0x2000ull, 0xA000ull);   /* ahead of root 1 on frame 5 */
+
+    vibeos_rmap_forget_root(0x1000ull);
+
+    CHECK(vibeos_rmap_stats()->forget_indexed == 3u, "three holders removed by the root's list");
+    CHECK(vibeos_rmap_stats()->forget_scans == 0u, "and no walk over every frame");
+    CHECK(vibeos_rmap_count(FRAME(4)) == 0u, "its sole frame forgotten");
+    CHECK(vibeos_rmap_count(FRAME(3)) == 1u && vibeos_rmap_count(FRAME(5)) == 1u,
+          "the shared frames keep the other root");
+    CHECK(vibeos_rmap_stats()->nodes_used == 2u, "the nodes went back to the pool");
+    {
+        vibeos_rmap_holder_t got[2];
+        CHECK(vibeos_rmap_holders(FRAME(3), got, 2u) == 1u && got[0].root_phys == 0x2000ull,
+              "frame 3 names the other root");
+        CHECK(vibeos_rmap_holders(FRAME(5), got, 2u) == 1u && got[0].root_phys == 0x2000ull,
+              "frame 5 names the other root");
+    }
+    /* A root whose slot was forgotten is found again past it, and a second
+     * teardown of the same root finds nothing to do. */
+    (void)vibeos_rmap_add(FRAME(6), 0x1000ull, 0xB000ull);
+    CHECK(vibeos_rmap_count(FRAME(6)) == 1u, "a recycled root records again");
+    vibeos_rmap_forget_root(0x1000ull);
+    CHECK(vibeos_rmap_count(FRAME(6)) == 0u, "and is forgotten again");
+    vibeos_rmap_forget_root(0x2000ull);
+    CHECK(vibeos_rmap_stats()->nodes_used == 0u, "every node back");
+}
+
+/* A holder removed one at a time (munmap) leaves its root's list as well as
+ * its frame's. If it stayed, the node - back on the free list and handed to
+ * the next add, here another root's - would be released by the first root's
+ * teardown, taking a live holder of somebody else with it. */
+static void test_forget_root_after_remove(void) {
+    rm_reset();
+    (void)vibeos_rmap_add(FRAME(7), 0x1000ull, 0x8000ull);
+    (void)vibeos_rmap_add(FRAME(8), 0x1000ull, 0x9000ull);
+    (void)vibeos_rmap_add(FRAME(9), 0x1000ull, 0xA000ull);
+    CHECK(vibeos_rmap_remove(FRAME(8), 0x1000ull, 0x9000ull) == 0, "remove the middle holder");
+    (void)vibeos_rmap_add(FRAME(11), 0x2000ull, 0xC000ull);   /* takes the node just freed */
+
+    vibeos_rmap_forget_root(0x1000ull);
+
+    CHECK(vibeos_rmap_count(FRAME(11)) == 1u, "the other root's holder survives the teardown");
+    CHECK(vibeos_rmap_stats()->forget_indexed == 2u, "exactly the two holders left were removed");
+    CHECK(vibeos_rmap_stats()->nodes_used == 1u, "one node in use");
+}
+
+/* More live roots than the table has slots: the ones that found none are
+ * recorded all the same, and their teardown falls back to the walk over every
+ * frame - slower, still exact. The pool here is its own, large enough for the
+ * roots, because the shared one is sized to run out. */
+static unsigned char g_big_pool[RM_FRAMES * sizeof(uint32_t) + 400u * 64u];
+
+static void test_forget_root_table_full(void) {
+    uint32_t i;
+    const uint32_t roots = 300u;   /* past the table's 256 */
+
+    memset(g_big_pool, 0, sizeof(g_big_pool));
+    vibeos_rmap_set_base(RM_BASE);
+    CHECK(vibeos_rmap_init(g_big_pool, (uint64_t)sizeof(g_big_pool), RM_FRAMES) == 0, "init big pool");
+    for (i = 0; i < roots; i++) {
+        CHECK(vibeos_rmap_add(FRAME(i % RM_FRAMES), 0x100000ull + (uint64_t)i * 0x1000ull,
+                              0x8000ull) == 0, "add one holder a root");
+    }
+    /* The last root added is certainly one without a slot. */
+    vibeos_rmap_forget_root(0x100000ull + (uint64_t)(roots - 1u) * 0x1000ull);
+    CHECK(vibeos_rmap_stats()->forget_scans == 1u, "an unindexed root walks every frame");
+    CHECK(vibeos_rmap_stats()->nodes_used == roots - 1u, "and removes exactly its holder");
+    for (i = 0; i + 1u < roots; i++) {
+        vibeos_rmap_forget_root(0x100000ull + (uint64_t)i * 0x1000ull);
+    }
+    CHECK(vibeos_rmap_stats()->nodes_used == 0u, "every root forgotten, indexed or not");
+    rm_reset();
+}
+
 /* Forgetting a frame returns its nodes to the pool. A layer that dropped the
  * list without freeing the nodes would work perfectly until the pool ran out,
  * which is the kind of leak that only appears on a long-lived machine. */
@@ -322,6 +407,9 @@ int test_rmap(void) {
     test_remove_middle();
     test_missing_remove_counted();
     test_forget_root();
+    test_forget_root_indexed();
+    test_forget_root_after_remove();
+    test_forget_root_table_full();
     test_nodes_returned();
     test_exhaustion_is_reported();
     test_out_of_range();

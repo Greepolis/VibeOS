@@ -138,3 +138,43 @@ fault sends a TLB shootdown IPI and waits for the acknowledgements, so most of
 that is likely the round trip. Likely, not measured — under TCG the emulated cost
 of an IPI bears no fixed relation to a real one, and this project has a rule
 against reasoning about a number like that without a second source.
+
+## Startup time, measured (2026-12-04/05)
+
+Time to `kernel_cli_ready`, gcc Release, TCG, one boot at a time. Three boots
+in parallel (`boots.sh ... 3`) add about thirty seconds each and are not
+comparable with these.
+
+| What | Before | After | Where |
+|---|---|---|---|
+| ext4 read a whole block in one cache call | ~150 s | ~100 s | 402a37a3 |
+| on-screen copy of the log turned off (experiment) | ~100 s | 103.7 / 111.0 s | not kept |
+| COM1's 16-byte FIFO, one status read per 16 bytes (#131) | ~100 s | 104.7 / 103.8 s | kept |
+| teardown's `vibeos_rmap_forget_root` | 0.27 % of the boot's cycles | | #136 |
+
+The console is not where startup time goes under QEMU: removing the status
+read altogether loses bytes (two boots of two without BOOT_OK), and spending it
+once per sixteen bytes changes nothing measurable. The FIFO is kept because it
+is what the hardware is for and costs nothing; `cases/serial-fifo.txt` shows the
+gate notices a FIFO assumed deeper than it is. What did cost time was the ext4
+reader taking a block eight sectors at a time, and every dynamic glibc program
+paying it for its 2 MiB libc.
+
+Teardown no longer visits every frame (#136): each holder is also on its
+address space's own list, found through a 256-slot table of roots, and
+`vibeos_rmap_forget_root` removes those and nothing else. A root that found the
+table full has its holders counted in `g_unindexed`, and while any are, the old
+walk over every frame runs as well (`forget_scans`). The node grew from 24 to
+40 bytes, and the pool is sized from `vibeos_rmap_node_bytes()` so a frame still
+gets two. `cases/mm-rmap-root-list.txt` goes red three ways; the second needed a
+test of its own (`test_forget_root_after_remove`) before it did.
+
+A disk wait halts only on the core the completion is routed to (2026-12-05).
+virtio-blk's interrupt goes to APIC id 0 alone, so a request from any other
+core that waited with `hlt` slept until that core's own timer tick - up to
+10 ms at 100 Hz - for a transfer QEMU had long finished. The swap load showed
+it: 4,105 page writes at about 5 M cycles (1.6 ms) each. With the others
+pausing instead, SVC_RECL went from 17.5 s to 12.2 s and the CLI from 112 s to
+101 s (one boot each). Not gated: a sabotage of it makes the boot slower, not
+wrong. Moving the disk images off /mnt/c onto WSL's own filesystem was tried
+the same day and changed nothing (106 s).

@@ -24,7 +24,29 @@ typedef struct rmap_node {
     uint64_t va;
     uint32_t frame;        /* frame index, so a node knows its own bucket    */
     uint32_t next;         /* next holder of the same frame                  */
+    uint32_t rslot;        /* its root's entry in g_roots, or RMAP_NONE      */
+    uint32_t rnext;        /* next holder of the same root                   */
+    uint32_t rprev;        /* and the one before it                          */
 } rmap_node_t;
+
+/* Every holder of one address space, as a list, so a teardown removes them
+ * without visiting every frame (#136). forget_root used to walk g_head from 0
+ * to g_frames and every chain on the way - work in proportion to the machine's
+ * memory and to everybody's mappings, to remove the few of one process.
+ *
+ * Open addressing on the root's frame number; 0 is a slot never used and
+ * RMAP_ROOT_GONE one whose root was forgotten, which a probe walks past. A root
+ * that finds no slot - the table full of live address spaces - has its holders
+ * recorded as before and counted in g_unindexed, and while any are, forget_root
+ * scans the whole table as it always did: slower, never wrong. */
+#define RMAP_ROOTS     256u
+#define RMAP_ROOT_GONE 1ull   /* never a root: roots are page aligned */
+
+static struct {
+    uint64_t root;
+    uint32_t head;
+} g_roots[RMAP_ROOTS];
+static uint32_t g_unindexed;   /* holders recorded with no root slot */
 
 static rmap_node_t *g_nodes;
 static uint32_t     g_node_count;
@@ -102,6 +124,10 @@ static uint32_t frame_index(uint64_t phys) {
     return (uint32_t)off;
 }
 
+uint64_t vibeos_rmap_node_bytes(void) {
+    return (uint64_t)sizeof(rmap_node_t);
+}
+
 int vibeos_rmap_init(void *pool, uint64_t bytes, uint32_t frames) {
     uint64_t heads_bytes;
     uint64_t node_bytes;
@@ -127,11 +153,19 @@ int vibeos_rmap_init(void *pool, uint64_t bytes, uint32_t frames) {
     }
     for (i = 0; i < g_node_count; i++) {
         g_nodes[i].next = (i + 1u < g_node_count) ? (i + 1u) : RMAP_NONE;
+        g_nodes[i].rslot = RMAP_NONE;
+        g_nodes[i].rnext = RMAP_NONE;
+        g_nodes[i].rprev = RMAP_NONE;
         g_nodes[i].frame = RMAP_NONE;
         g_nodes[i].root_phys = 0;
         g_nodes[i].va = 0;
     }
     g_free_head = (g_node_count != 0u) ? 0u : RMAP_NONE;
+    for (i = 0; i < RMAP_ROOTS; i++) {
+        g_roots[i].root = 0;
+        g_roots[i].head = RMAP_NONE;
+    }
+    g_unindexed = 0;
 
     /* The whole struct, not field by field: that list had already missed
      * `untracked`, and the claim counters would have been the next hole - the
@@ -144,6 +178,50 @@ int vibeos_rmap_init(void *pool, uint64_t bytes, uint32_t frames) {
     }
     g_ready = 1;
     return 0;
+}
+
+/* ---- the roots ----------------------------------------------------------- */
+
+static uint32_t root_hash(uint64_t root) {
+    return (uint32_t)(((root >> 12) * 0x9E3779B97F4A7C15ull) >> 56) & (RMAP_ROOTS - 1u);
+}
+
+/* The slot naming `root`, or RMAP_NONE. A never-used slot ends the probe; a
+ * forgotten one does not, since the root may have been placed past it. */
+static uint32_t root_find(uint64_t root) {
+    uint32_t h = root_hash(root), i;
+
+    for (i = 0; i < RMAP_ROOTS; i++) {
+        uint32_t s = (h + i) & (RMAP_ROOTS - 1u);
+
+        if (g_roots[s].root == root) {
+            return s;
+        }
+        if (g_roots[s].root == 0u) {
+            return RMAP_NONE;
+        }
+    }
+    return RMAP_NONE;
+}
+
+/* The slot naming `root`, made if there is none: the first free or forgotten
+ * slot on its probe. RMAP_NONE when the table is full. */
+static uint32_t root_slot(uint64_t root) {
+    uint32_t s = root_find(root), h, i;
+
+    if (s != RMAP_NONE) {
+        return s;
+    }
+    h = root_hash(root);
+    for (i = 0; i < RMAP_ROOTS; i++) {
+        s = (h + i) & (RMAP_ROOTS - 1u);
+        if (g_roots[s].root == 0u || g_roots[s].root == RMAP_ROOT_GONE) {
+            g_roots[s].root = root;
+            g_roots[s].head = RMAP_NONE;
+            return s;
+        }
+    }
+    return RMAP_NONE;
 }
 
 /* ---- the list ------------------------------------------------------------ */
@@ -196,6 +274,21 @@ static int add_locked(uint32_t idx, uint64_t root_phys, uint64_t va) {
     g_nodes[n].next = g_head[idx];
     g_head[idx] = n;
 
+    g_nodes[n].rslot = root_slot(root_phys);
+    g_nodes[n].rprev = RMAP_NONE;
+    if (g_nodes[n].rslot == RMAP_NONE) {
+        g_nodes[n].rnext = RMAP_NONE;
+        g_unindexed++;   /* forget_root scans the whole table while this is not 0 */
+    } else {
+        uint32_t s = g_nodes[n].rslot;
+
+        g_nodes[n].rnext = g_roots[s].head;
+        if (g_roots[s].head != RMAP_NONE) {
+            g_nodes[g_roots[s].head].rprev = n;
+        }
+        g_roots[s].head = n;
+    }
+
     g_stats.nodes_used++;
     if (g_stats.nodes_used > g_stats.nodes_peak) {
         g_stats.nodes_peak = g_stats.nodes_used;
@@ -204,6 +297,27 @@ static int add_locked(uint32_t idx, uint64_t root_phys, uint64_t va) {
 }
 
 static void release_node(uint32_t n) {
+    /* Off its root's list too: every path that releases a node - remove,
+     * forget_frame, forget_root - comes through here. */
+    if (g_nodes[n].rslot == RMAP_NONE) {
+        if (g_unindexed > 0u) {
+            g_unindexed--;
+        }
+    } else {
+        uint32_t p = g_nodes[n].rprev, q = g_nodes[n].rnext;
+
+        if (p == RMAP_NONE) {
+            g_roots[g_nodes[n].rslot].head = q;
+        } else {
+            g_nodes[p].rnext = q;
+        }
+        if (q != RMAP_NONE) {
+            g_nodes[q].rprev = p;
+        }
+    }
+    g_nodes[n].rslot = RMAP_NONE;
+    g_nodes[n].rnext = RMAP_NONE;
+    g_nodes[n].rprev = RMAP_NONE;
     g_nodes[n].frame = RMAP_NONE;
     g_nodes[n].root_phys = 0;
     g_nodes[n].va = 0;
@@ -409,9 +523,49 @@ void vibeos_rmap_forget_root(uint64_t root_phys) {
         rmap_unlock();
         return;
     }
-    for (i = 0; i < g_frames; i++) {
+    /* This root's own holders, by its list (#136): each is unlinked from its
+     * frame's chain - a few holders long - and released. */
+    {
+        uint32_t s = root_find(root_phys);
+
+        if (s != RMAP_NONE) {
+            uint32_t n = g_roots[s].head, steps = 0;
+
+            while (n != RMAP_NONE) {
+                uint32_t rn = g_nodes[n].rnext, f = g_nodes[n].frame, cur, prev = RMAP_NONE;
+
+                if (++steps > g_node_count) {
+                    g_stats.cycles++;   /* a root list that loops: stop, as the others do */
+                    break;
+                }
+                for (cur = (f < g_frames) ? g_head[f] : RMAP_NONE; cur != RMAP_NONE && cur != n;
+                     cur = g_nodes[cur].next) {
+                    prev = cur;
+                }
+                if (cur == n) {
+                    if (prev == RMAP_NONE) {
+                        g_head[f] = g_nodes[n].next;
+                    } else {
+                        g_nodes[prev].next = g_nodes[n].next;
+                    }
+                }
+                release_node(n);
+                g_stats.forget_indexed++;
+                n = rn;
+            }
+            g_roots[s].root = RMAP_ROOT_GONE;
+            g_roots[s].head = RMAP_NONE;
+        }
+    }
+    /* Holders recorded while the root table was full belong to no list, so
+     * only the old walk over every frame can find them. */
+    for (i = 0; g_unindexed != 0u && i < g_frames; i++) {
         uint32_t cur = g_head[i];
         uint32_t prev = RMAP_NONE;
+
+        if (i == 0u) {
+            g_stats.forget_scans++;
+        }
 
         while (cur != RMAP_NONE) {
             uint32_t next = g_nodes[cur].next;

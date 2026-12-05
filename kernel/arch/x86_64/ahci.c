@@ -92,10 +92,19 @@ static uint64_t ahci_dev_irqs(void) {
 /* May this core halt while it waits? The two conditions virtio-blk learned:
  * the line must be routed, and interrupts must actually be enabled - during
  * bring-up they are not, and halting there is a boot that never resumes. */
+/* The APIC id the interrupt is routed to (see the route at bring-up). */
+#define AHCI_IRQ_DEST 0u
+
 static int ahci_may_halt(uint32_t spin) {
     uint64_t flags;
 
     if (!g_irq_ready || spin < 1024u) {
+        return 0;
+    }
+    /* And only on the core the interrupt is routed to - the third thing
+     * virtio-blk learned (2026-12-05): any other core that halted here slept
+     * until its own timer tick, up to 10 ms, for a command long finished. */
+    if (vibeos_x86_64_cpu_id() != AHCI_IRQ_DEST) {
         return 0;
     }
     __asm__ __volatile__("pushfq; pop %0" : "=r"(flags));
@@ -360,7 +369,7 @@ static int ahci_dev_init(void) {
         port_start();
 
         if (g_vector != 0u && g_irq_line != 0u && g_irq_line < 24u &&
-            vibeos_x86_64_ioapic_route_pci(g_irq_line, (uint8_t)g_vector, 0u) == 0) {
+            vibeos_x86_64_ioapic_route_pci(g_irq_line, (uint8_t)g_vector, AHCI_IRQ_DEST) == 0) {
             g_irq_ready = 1u;
         }
         /* Which line, as virtio-blk says too: two PCI devices on one INTx line

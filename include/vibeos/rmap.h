@@ -57,6 +57,10 @@ typedef struct vibeos_rmap_holder {
  * ability to map one is not. */
 int vibeos_rmap_init(void *pool, uint64_t bytes, uint32_t frames);
 
+/* The bytes one holder takes in that pool, so a caller sizes it in nodes
+ * without knowing the node (#136 made it grow). */
+uint64_t vibeos_rmap_node_bytes(void);
+
 /* The physical address the frame table starts at, so this layer can turn an
  * address into an index without calling back into the frame layer while a
  * different lock is held. Set before init. */
@@ -162,6 +166,11 @@ typedef struct vibeos_rmap_stats {
                                * ZERO: a claim released twice would let a
                                * teardown through while a reclaimer is still
                                * inside its tables                            */
+    uint64_t forget_indexed;  /* holders a teardown removed through its root's
+                               * own list (#136)                              */
+    uint64_t forget_scans;    /* teardowns that walked every frame because some
+                               * holder had no root slot - the table full. Not
+                               * a MUST BE ZERO: slower, not wrong            */
 } vibeos_rmap_stats_t;
 
 

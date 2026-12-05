@@ -1555,8 +1555,10 @@ void hw_pmm_bringup(const vibeos_boot_info_t *boot_info) {
          * everything, which is what a fork produces - and running out is
          * reported rather than fatal, so an unusual workload degrades reclaim
          * instead of failing a mapping. nodes_peak says afterwards what it
-         * should have been. */
-        uint64_t rmap_bytes = frames * (sizeof(uint32_t) + 2ull * 24ull);
+         * should have been. The node's size is the layer's to say: it grew from
+         * 24 bytes to 40 with the per-root list (#136), and a constant here would
+         * have quietly cut the nodes a frame gets by almost half. */
+        uint64_t rmap_bytes = frames * (sizeof(uint32_t) + 2ull * vibeos_rmap_node_bytes());
         uint64_t rmap_pages = (rmap_bytes + 4095ull) / 4096ull;
         void *rmap_pool = frames ? vibeos_pmm_alloc_pages(&g_hw_pmm,
                                                           (size_t)rmap_pages) : 0;
