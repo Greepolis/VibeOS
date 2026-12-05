@@ -925,7 +925,10 @@ static long fat_read_at_locked(uint32_t first_cluster, uint32_t size, uint32_t o
 
     while (done < len && !fat_chain_end(cluster) && cluster >= 2u) {
         uint32_t s;
-        for (s = off / SECTOR_SIZE; s < g_fat_cur->sectors_per_cluster && done < len; s++) {
+        /* A while, not a for: a whole-sector read advances s by however many
+         * sectors it took, and that step belongs where it can be seen. */
+        s = off / SECTOR_SIZE;
+        while (s < g_fat_cur->sectors_per_cluster && done < len) {
             uint32_t in_sec = off % SECTOR_SIZE;
             uint32_t n = SECTOR_SIZE - in_sec;
             uint32_t i;
@@ -945,7 +948,7 @@ static long fat_read_at_locked(uint32_t first_cluster, uint32_t size, uint32_t o
                     }
                     done += whole * SECTOR_SIZE;
                     off += whole * SECTOR_SIZE;
-                    s += whole - 1u;
+                    s += whole;
                     continue;
                 }
             }
@@ -960,6 +963,7 @@ static long fat_read_at_locked(uint32_t first_cluster, uint32_t size, uint32_t o
             }
             done += n;
             off += n;
+            s++;
         }
         off = 0;
         cluster = fat_next_cluster(cluster);

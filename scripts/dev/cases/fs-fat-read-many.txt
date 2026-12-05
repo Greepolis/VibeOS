@@ -14,9 +14,9 @@
 
 ### the run skips the sector after it
 --- old
-                    s += whole - 1u;
-+++ new
                     s += whole;
++++ new
+                    s += whole + 1u;
 
 ### the run is read one sector short
 --- old
