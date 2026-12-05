@@ -18,9 +18,9 @@
 
 ### the line is routed to a vector nobody was given
 --- old
-            vibeos_x86_64_ioapic_route_pci(g_irq_line, (uint8_t)g_vector, 0u) == 0) {
+            vibeos_x86_64_ioapic_route_pci(g_irq_line, (uint8_t)g_vector, AHCI_IRQ_DEST) == 0) {
 +++ new
-            vibeos_x86_64_ioapic_route_pci(g_irq_line, (uint8_t)(VIBEOS_DEVICE_VECTOR_BASE + VIBEOS_DEVICE_VECTORS - 1u), 0u) == 0) {
+            vibeos_x86_64_ioapic_route_pci(g_irq_line, (uint8_t)(VIBEOS_DEVICE_VECTOR_BASE + VIBEOS_DEVICE_VECTORS - 1u), AHCI_IRQ_DEST) == 0) {
 
 ### the vector handed out is ignored
 --- old
