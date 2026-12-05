@@ -129,6 +129,11 @@ do_tests() {
     sd="$(bash scripts/dev/verify-ext4-shutdown.sh "$d" | tail -1)"
     echo "$sd"
     case "$sd" in ext4_shutdown=ok*|ext4_shutdown=skip*) ;; *) t=1 ;; esac
+    # A fault the host made on purpose, reported and stopped on (F3 step 3).
+    local ft
+    ft="$(bash scripts/dev/verify-ext4-fault.sh "$d" | tail -1)"
+    echo "$ft"
+    case "$ft" in ext4_fault=ok*|ext4_fault=skip*) ;; *) t=1 ;; esac
     # Random operations against Linux (ext4.md step 5): sixty seeds and twelve
     # with power cuts here, thousands in the nightly.
     local et

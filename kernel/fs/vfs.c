@@ -805,6 +805,13 @@ void vibeos_fs_settle_all(void) {
     }
 }
 
+uint32_t vibeos_fs_errors(const vibeos_fsmount_t *mnt) {
+    if (!vibeos_fs_is_mounted(mnt) || !mnt->ops->errors) {
+        return 0u;
+    }
+    return mnt->ops->errors(mnt->fs);
+}
+
 int vibeos_fs_shutdown(vibeos_fsmount_t *mnt) {
     int r;
 

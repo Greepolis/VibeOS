@@ -243,6 +243,9 @@ typedef struct {
      * tell a clean stop from a cut. Nothing is written after it. Optional:
      * settle is asked instead. */
     int (*shutdown)(void *fs);
+    /* Faults the driver met in what it read (hierarchy F3 step 3): the count,
+     * and bit 31 when the volume was stopped for them. Optional. */
+    uint32_t (*errors)(void *fs);
     int (*setflags)(void *fs, const vibeos_fs_node_t *node, uint32_t flags);
 
     /* Set by a driver that wants the VFS to serialise it: every call into it
@@ -350,6 +353,8 @@ void vibeos_fs_settle_all(void);
  * mounts were asked and how many answered 0. */
 void vibeos_fs_shutdown_all(uint32_t *asked, uint32_t *clean);
 int vibeos_fs_shutdown(vibeos_fsmount_t *mnt);
+/* The mount's faults, as the driver's errors operation says them; 0 if it has none. */
+uint32_t vibeos_fs_errors(const vibeos_fsmount_t *mnt);
 void vibeos_fs_tick_all(void);
 int vibeos_fs_tick(vibeos_fsmount_t *mnt);
 

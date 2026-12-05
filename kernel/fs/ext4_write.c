@@ -41,6 +41,7 @@
 
 #include "vibeos/storage.h"
 #include "vibeos/ext2.h"
+#include "vibeos/klog.h"
 #include "vibeos/mbz.h"
 #include "vibeos/abi_linux.h"
 #include "ext2_internal.h"
@@ -256,7 +257,7 @@ static int gd_read(vibeos_ext2_t *fs, uint32_t g, uint8_t *d) {
         return -VIBEOS_EIO;
     }
     if (gd_csum(fs, g, d) != le16(d + 0x1Eu)) {
-        ext2_csum_bad(g);
+        ext2_csum_bad(fs, g);
         return -VIBEOS_EIO;
     }
     return 0;
@@ -427,7 +428,7 @@ static int bb_load(vibeos_ext2_t *fs, uint32_t g, const uint8_t *d, uint8_t *buf
         got &= 0xFFFFu;
     }
     if (got != want) {
-        ext2_csum_bad(g);
+        ext2_csum_bad(fs, g);
         return -VIBEOS_EIO;
     }
     return 0;
@@ -457,7 +458,7 @@ static int ib_load(vibeos_ext2_t *fs, uint32_t g, const uint8_t *d, uint8_t *buf
         got &= 0xFFFFu;
     }
     if (got != want) {
-        ext2_csum_bad(g);
+        ext2_csum_bad(fs, g);
         return -VIBEOS_EIO;
     }
     return 0;
@@ -990,7 +991,7 @@ static int index_read(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *inode, uin
     }
     if (le16(b) != EXTENT_MAGIC || le16(b + 6u) != 1u || le16(b + 2u) == 0u || le16(b + 2u) > le16(b + 4u) ||
         12u + (uint32_t)le16(b + 4u) * 12u + 4u > fs->block_size || !leaf_csum_ok(fs, ino, inode, b)) {
-        ext2_csum_bad(blk);
+        ext2_csum_bad(fs, blk);
         return -VIBEOS_EIO;
     }
     return 0;
@@ -1062,7 +1063,7 @@ static int ext_load(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *inode, uint3
             cnt = le16(leaf + 2u);
             if (le16(leaf) != EXTENT_MAGIC || le16(leaf + 6u) != 0u || cnt > le16(leaf + 4u) ||
                 12u + (uint32_t)le16(leaf + 4u) * 12u + 4u > fs->block_size || !leaf_csum_ok(fs, ino, inode, leaf)) {
-                ext2_csum_bad(child);
+                ext2_csum_bad(fs, child);
                 return -VIBEOS_EIO;
             }
             for (i = 0; i < cnt; i++) {
@@ -3689,6 +3690,58 @@ static int w_settle(void *fsv) {
     return vibeos_blockcache_flush(fs->cache) == 0 ? 0 : -VIBEOS_EIO;
 }
 
+/* ---- faults (hierarchy F3 step 3) ----------------------------------------
+ * What the driver met and Linux records: s_state's ERROR_FS, the count, and
+ * the first and last error's time and block (the failing check's own number:
+ * an inode, a group, a block). Written through the journal by the next
+ * operation that would change the volume, after which the volume is stopped,
+ * as Linux's errors=remount-ro. "continue" is not honoured: mkfs writes it by
+ * default, and a checksum fault that does not end writing lets one bad block
+ * spread. A volume that already says ERROR_FS never mounts writable
+ * (ext4_w_mount), so the mark outlasts the boot until e2fsck clears it. */
+#define SB_ERROR_FS 0x0002u
+#define SB_ERROR_COUNT 0x194u
+#define SB_FIRST_ERR_TIME 0x198u
+#define SB_FIRST_ERR_BLOCK 0x1A0u
+#define SB_LAST_ERR_TIME 0x1CCu
+#define SB_LAST_ERR_BLOCK 0x1D8u
+
+void ext4_w_fault_apply(vibeos_ext2_t *fs) {
+    uint64_t now = vibeos_fs_now_ns() / NS;
+    uint32_t n = __atomic_load_n(&fs->fault_n, __ATOMIC_RELAXED);
+
+    if (!fs->writable || ext4_j_begin(fs) != 0) {
+        return;
+    }
+    st16(fs->sb + SB_STATE, (uint16_t)(le16(fs->sb + SB_STATE) | SB_ERROR_FS));
+    st32(fs->sb + SB_ERROR_COUNT, le32(fs->sb + SB_ERROR_COUNT) + n);
+    if (le32(fs->sb + SB_FIRST_ERR_TIME) == 0u) {
+        st32(fs->sb + SB_FIRST_ERR_TIME, (uint32_t)now);
+        st32(fs->sb + SB_FIRST_ERR_BLOCK, (uint32_t)fs->fault_first);
+        st32(fs->sb + SB_FIRST_ERR_BLOCK + 4u, (uint32_t)(fs->fault_first >> 32));
+    }
+    st32(fs->sb + SB_LAST_ERR_TIME, (uint32_t)now);
+    st32(fs->sb + SB_LAST_ERR_BLOCK, (uint32_t)fs->fault_last);
+    st32(fs->sb + SB_LAST_ERR_BLOCK + 4u, (uint32_t)(fs->fault_last >> 32));
+    (void)sb_store(fs);
+    (void)ext4_j_end(fs);
+    /* Settled, not only committed: the mark must be on the disk itself, not
+     * in a log a stopped volume will never replay or empty. */
+    (void)ext4_j_settle(fs);
+    (void)vibeos_blockcache_flush(fs->cache);
+    fs->writable = 0;
+    fs->j.dead = 1;
+    vibeos_klog(VIBEOS_LOG_WARN, 0x4559u, fs->fault_last, n, "ext4: errors recorded, volume is read-only");
+}
+
+/* The VFS's view: how many faults, and bit 31 when the volume was stopped for
+ * them. */
+static uint32_t w_errors(void *fsv) {
+    const vibeos_ext2_t *fs = (const vibeos_ext2_t *)fsv;
+
+    return (__atomic_load_n(&fs->fault_n, __ATOMIC_RELAXED) & 0x7FFFFFFFu) | (fs->j.dead ? 0x80000000u : 0u);
+}
+
 /* Clean, and said so: VALID_FS back in the superblock through the journal,
  * then the log emptied - so what the host finds is a volume that needs
  * neither replay nor a check (hierarchy F3 step 2). Read-only after: the
@@ -4696,6 +4749,7 @@ static const vibeos_fs_ops_t g_ext4_rw = {
     .settle = w_settle,
     .tick = w_tick,
     .shutdown = w_shutdown,
+    .errors = w_errors,
     .release_node = w_release_node,
     .serialize = 1,
 };
@@ -4715,6 +4769,7 @@ static const vibeos_fs_ops_t g_ext4_ro = {
     .getxattr = x_getxattr,
     .listxattr = x_listxattr,
     .getflags = x_getflags,
+    .errors = w_errors,
     .serialize = 1,
 };
 

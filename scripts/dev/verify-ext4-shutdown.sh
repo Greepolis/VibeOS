@@ -29,6 +29,7 @@ fail() {
 for tool in mkfs.ext4 e2fsck dumpe2fs; do
     command -v "$tool" > /dev/null 2>&1 || { echo "ext4_shutdown=skip reason=no_$tool"; exit 0; }
 done
+cmake --build "$B" --target vibeos_ext4_exercise > /dev/null 2>&1 || true
 [ -x "$EX" ] || fail "no exerciser at $EX" exercise_not_built
 
 T=$(mktemp -d)

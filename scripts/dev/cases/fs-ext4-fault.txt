@@ -1,0 +1,27 @@
+# A fault reported, not absorbed (docs/filesystems/hierarchy/f3.md step 3).
+#
+# Each case is a way for the driver to meet a broken checksum and carry on as
+# if it had not.
+#
+#  1. the next change does not apply the fault. Expect fault_exercise_failed
+#     ("a create after a fault was taken").
+#  2. the superblock is not marked. Expect state_not_marked.
+#
+# Target source: kernel/fs/ext4_write.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-ext4-fault.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/ext4_write.c scripts/dev/cases/fs-ext4-fault.txt
+
+### the volume is not stopped after a fault
+--- old
+    (void)vibeos_blockcache_flush(fs->cache);
+    fs->writable = 0;
+    fs->j.dead = 1;
+    vibeos_klog(
++++ new
+    (void)vibeos_blockcache_flush(fs->cache);
+    vibeos_klog(
+
+### the superblock is not marked with errors
+--- old
+    st16(fs->sb + SB_STATE, (uint16_t)(le16(fs->sb + SB_STATE) | SB_ERROR_FS));
++++ new
+    st16(fs->sb + SB_STATE, (uint16_t)(le16(fs->sb + SB_STATE)));

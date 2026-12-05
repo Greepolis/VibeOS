@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A fault reported, not absorbed (docs/filesystems/hierarchy/f3.md step 3).
+#
+#   scripts/dev/verify-ext4-fault.sh [build-dir]
+#
+# mkfs.ext4 makes a volume with a file in it; debugfs breaks the checksum of
+# that file's inode, which is a fault the host made on purpose. The driver
+# mounts it writable, reads the file (refused), tries to create another
+# (refused: the volume is stopped), and leaves the image. dumpe2fs must then
+# say the superblock carries errors, with a non-zero error count and a first
+# and last error time, and e2fsck -fn must agree that something is wrong -
+# the judge is not ours. A volume that says it has errors must then mount
+# read-only, though its device takes writes (the exerciser's "marked").
+#
+# Prints ext4_fault=ok, =skip reason=..., or =FAILED reason=...
+
+set -u
+B="${1:-build-gcc-Release}"
+cd "$(dirname "$0")/../.." || exit 2
+EX="$(cd "$B" && pwd)/vibeos_ext4_exercise"
+
+fail() {
+    echo "FAIL:ext4_fault $2 - $1"
+    echo "ext4_fault=FAILED reason=$2"
+    exit 1
+}
+for tool in mkfs.ext4 e2fsck dumpe2fs debugfs; do
+    command -v "$tool" > /dev/null 2>&1 || { echo "ext4_fault=skip reason=no_$tool"; exit 0; }
+done
+cmake --build "$B" --target vibeos_ext4_exercise > /dev/null 2>&1 || true
+[ -x "$EX" ] || fail "no exerciser at $EX" exercise_not_built
+
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+
+truncate -s 16M "$T/fs.img"
+mkfs.ext4 -q -F -b 4096 -O metadata_csum "$T/fs.img" > "$T/mkfs.log" 2>&1 || fail "$(head -1 "$T/mkfs.log")" mkfs_failed
+echo hello > "$T/hello"
+debugfs -w -R "write $T/hello /victim" "$T/fs.img" > "$T/debugfs.log" 2>&1 || fail "$(head -1 "$T/debugfs.log")" debugfs_write
+debugfs -w -R "set_inode_field /victim checksum 0x1234" "$T/fs.img" > "$T/debugfs.log" 2>&1 ||
+    fail "$(head -1 "$T/debugfs.log")" debugfs_corrupt
+
+(cd "$T" && "$EX" fault /victim) > "$T/ex.log" 2>&1 || fail "$(grep -m1 FAIL "$T/ex.log")" fault_exercise_failed
+
+h="$(dumpe2fs -h "$T/fs.img" 2> /dev/null)"
+case "$(printf '%s\n' "$h" | sed -n 's/^Filesystem state: *//p')" in
+    *error*) ;;
+    *) fail "the superblock does not say it has errors" state_not_marked ;;
+esac
+n="$(printf '%s\n' "$h" | sed -n 's/^FS Error count: *//p')"
+[ -n "$n" ] && [ "$n" -gt 0 ] 2> /dev/null || fail "no error count" error_count_missing
+printf '%s\n' "$h" | grep -q '^First error time:' || fail "no first error time" first_error_missing
+printf '%s\n' "$h" | grep -q '^Last error time:' || fail "no last error time" last_error_missing
+e2fsck -fn "$T/fs.img" > "$T/fsck.log" 2>&1 && fail "e2fsck found nothing wrong with a broken inode" fsck_clean
+
+# The mark outlasts the boot: the same volume, mounted again, is read-only.
+(cd "$T" && "$EX" marked) > "$T/marked.log" 2>&1 || fail "$(grep -m1 FAIL "$T/marked.log")" marked_volume_not_read_only
+
+echo "ext4_fault=ok"
