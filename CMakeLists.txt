@@ -181,6 +181,8 @@ if(VIBEOS_BUILD_FUZZERS)
         kernel/fs/blockcache.c
         kernel/fs/vfs.c
         kernel/core/mbz.c
+        kernel/diag/klog.c
+        kernel/core/log.c
     )
     target_compile_definitions(fuzz_ext2_image PRIVATE VIBEOS_EXT2_FUZZ_CANARY=1)
     # FAT, exFAT, NTFS, ISO9660 and the partition tables, one image at a time
