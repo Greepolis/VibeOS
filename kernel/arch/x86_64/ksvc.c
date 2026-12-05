@@ -324,6 +324,34 @@ int ks_map_anon(int slot, uint64_t va, vibeos_prot_t prot) {
     return r != 0 ? -1 : 0;
 }
 
+int ks_demand_fill(int slot, uint64_t va) {
+    hw_task_t *t = &g_tasks[slot];
+    const vibeos_vma_t *r;
+    uint32_t tries;
+
+    if (!t->ps) {
+        return -1;
+    }
+    r = vibeos_vma_find(&t->ps->mm->vmas, va);
+    if (!r || r->backing != VIBEOS_BACKING_FILE || r->state != VIBEOS_VMA_DEMAND) {
+        return -1;
+    }
+    /* "Fault again" is a record being built by another core: bounded, as a
+     * retried fault is not. */
+    for (tries = 0; tries < 1000u; tries++) {
+        vibeos_vmspace_t v = hw_vm(&t->proc.as);
+        const uint64_t *e = vibeos_vmspace_entry(&v, va & ~0xFFFull);
+
+        if (e && *e != 0u) {
+            return 0;
+        }
+        if (!hw_demand_file_fill(t, r, va & ~0xFFFull)) {
+            return -1;
+        }
+    }
+    return -1;
+}
+
 /* A page somebody else owns too. The kernel reaches memory by identity, so the
  * pointer a filesystem holds its page by is the frame's address. */
 int ks_map_page(int slot, uint64_t va, void *page, vibeos_prot_t prot) {

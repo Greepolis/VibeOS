@@ -226,6 +226,10 @@ int vibeos_umem_make(int me, vibeos_procstate_t *ps, uint64_t va) {
     if (!r || !vibeos_umem_untouched(me, ps, va)) {
         return 0;
     }
+    /* A program's image left to the fault holds the file, not zeros. */
+    if (r->backing == VIBEOS_BACKING_FILE) {
+        return ks_demand_fill(me, va & ~0xFFFull);
+    }
     return ks_map_anon(me, va & ~0xFFFull, r->prot) == 0 ? 0 : -1;
 }
 

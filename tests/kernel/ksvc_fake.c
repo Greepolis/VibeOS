@@ -1357,6 +1357,15 @@ vibeos_vmspace_t ks_vm(int slot) {
     memset(&v, 0, sizeof(v));
     return g_t[slot].has_as ? g_t[slot].as : v;
 }
+/* The fake kernel runs no program images, so it has no file a region could
+ * defer to the fault: a FILE region in the DEMAND state here gets the page
+ * ks_map_anon would make, which is what a host test can observe of it. */
+int ks_demand_fill(int slot, uint64_t va) {
+    const vibeos_vma_t *r = g_t[slot].ps ? vibeos_vma_find(&g_t[slot].ps->mm->vmas, va) : 0;
+
+    return r ? ks_map_anon(slot, va & ~0xFFFull, r->prot) : -1;
+}
+
 /* One fresh zeroed page at `va`, as the architecture maps one: the frame is
  * allocated, mapped - the mapping takes its own reference - and the
  * allocation's reference given back. */

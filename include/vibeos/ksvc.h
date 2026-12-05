@@ -188,6 +188,12 @@ void ks_mm_lock(vibeos_procstate_t *ps);
 void ks_mm_unlock(vibeos_procstate_t *ps);
 vibeos_vmspace_t ks_vm(int slot);
 int ks_map_anon(int slot, uint64_t va, vibeos_prot_t prot);
+/* Make the page at `va` of a region the fault would fill from a file - a
+ * program's image deferred at exec - as the fault would, with the address
+ * space held by the caller. 0 when it is mapped, -1 when it cannot be.
+ * ks_map_anon would give such a page zeros where the file has the program
+ * (mlock of an image found this, 2026-12-05). */
+int ks_demand_fill(int slot, uint64_t va);
 /* Map a page that already exists - one a filesystem handed out with
  * share_page - at `va`. The mapping takes its own reference; the caller still
  * has the one the page came with, and gives it back with ks_page_unhold. */
