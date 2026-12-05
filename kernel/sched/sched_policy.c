@@ -25,6 +25,19 @@ static policy_task_t g_task[VIBEOS_SCHED_MAX_SLOTS];
 static uint64_t g_charged;
 static uint32_t g_slots;
 
+/* Each class's floor: the virtual time of the last task picked in it, never
+ * moving back - Linux's min_vruntime (M-162).
+ *
+ * The floor used to be the smallest virtual time of any task *present*, and a
+ * task blocked for a minute is present with a minute-old time. So under a
+ * stream of forks every child was admitted at the shell's or init's ancient
+ * time, the waiters rejoining behind it (vibeos_sched_policy_rejoin) were
+ * pulled down to it, and a worker that had run was left above the whole pack
+ * for as long as the forks went on: the Windows build's tokio threads READY
+ * for five seconds at 0x10800 while four waiters cycled at 0xc000 (STARVED,
+ * .boot-evidence/par-group-mttcg). Present is not runnable; picked is. */
+static uint64_t g_floor[VIBEOS_SCHED_CLASS_COUNT];
+
 /* nice -> weight, as a table rather than a formula.
  *
  * A formula would have to be commented with an example anyway, and the property
@@ -114,6 +127,9 @@ int vibeos_sched_policy_init(uint32_t slots) {
         g_task[i].present = 0;
         g_task[i].nice = 0;
     }
+    for (i = 0; i < (uint32_t)VIBEOS_SCHED_CLASS_COUNT; i++) {
+        g_floor[i] = 0;
+    }
     g_slots = slots;
     return 0;
 }
@@ -137,6 +153,11 @@ static uint64_t class_floor(uint8_t cls) {
             lowest = g_task[i].vruntime;
             found = 1;
         }
+    }
+    /* Never below what has already been picked: a long-blocked task is
+     * present and holds the minimum, and is not where a new task belongs. */
+    if (cls < (uint8_t)VIBEOS_SCHED_CLASS_COUNT && lowest < g_floor[cls]) {
+        lowest = g_floor[cls];
     }
     return lowest;
 }
@@ -348,6 +369,20 @@ int vibeos_sched_policy_pick(uint32_t cpu, uint64_t runnable) {
         if (!g_task[i].present || !may_run_here(i, cpu)) {
             continue;
         }
+        /* Back from a long wait: no more than one quantum behind the floor.
+         * Without it a task that slept a minute owns the class for a minute
+         * when it wakes, which is the starvation the floor exists to stop,
+         * arriving from the other side (M-162). */
+        if (g_task[i].cls < (uint8_t)VIBEOS_SCHED_CLASS_COUNT) {
+            uint64_t lag = (uint64_t)vibeos_sched_policy_quantum((vibeos_sched_class_t)g_task[i].cls) *
+                           VRUNTIME_SCALE;
+            uint64_t fl = g_floor[g_task[i].cls];
+            uint64_t v = __atomic_load_n(&g_task[i].vruntime, __ATOMIC_RELAXED);
+
+            if (fl > lag && v < fl - lag) {
+                __atomic_store_n(&g_task[i].vruntime, fl - lag, __ATOMIC_RELAXED);
+            }
+        }
         if (best < 0) {
             best = (int)i;
             continue;
@@ -373,6 +408,10 @@ int vibeos_sched_policy_pick(uint32_t cpu, uint64_t runnable) {
         if (g_task[i].vruntime < g_task[best].vruntime) {
             best = (int)i;
         }
+    }
+    if (best >= 0 && g_task[best].cls < (uint8_t)VIBEOS_SCHED_CLASS_COUNT &&
+        g_task[best].vruntime > g_floor[g_task[best].cls]) {
+        g_floor[g_task[best].cls] = g_task[best].vruntime;
     }
     return best;
 }

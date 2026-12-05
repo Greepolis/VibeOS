@@ -15,7 +15,7 @@ is [next-steps.md](next-steps.md).
 | M-068 | The kernel announced "all user tasks retired" and sampled the frame accounting while svc-reclaim was still running - thrashing at the minimum with swap full, ... | open (internal) |
 | M-070 | One boot in 24 with the reclaim load: svc-reclaim - single-threaded, no fork - killed by a not-present read in a block it had not yet checked, with ... | open (internal) |
 | M-146 | One boot of 3d735038 wedged on 2026-11-21 in `userland_running`, right after `svc-press` stopped, with a game loading the host: CPU 0 spinning in ... | open, instrumented (2026-11-27): a mount's lock records its holder - task slot, ... |
-| M-162 | FinalCommander's Linux build, under boots three at a time (2026-11-30): an asynchronous job of the program never finished in two boots of six - the panel still ... | open |
+| M-162 | FinalCommander's Linux build, under boots three at a time (2026-11-30): an asynchronous job of the program never finished in two boots of six - the panel still ... | open (starvation fixed 2026-12-05; watch for the epoll shape) |
 | M-172 | Proposed gates (B): `check-path-authority.py` failing on a kernel-authority walk outside a written list, as `check-user-access.py` does; a host test "same ... | open |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 63

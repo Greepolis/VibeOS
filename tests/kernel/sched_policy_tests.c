@@ -355,5 +355,21 @@ int test_sched_policy(void) {
                vibeos_sched_policy_pick(0, 0x3ull) == 0,
            "a nice 19 waiter rejoins behind a nice 0 one, and is picked after it");
 
+    /* M-162: a task blocked since the start is present with virtual time 0.
+     * It must not be where a new task is admitted, nor own the class when it
+     * wakes. Slot 0 blocks (never runnable), slot 1 runs 200 ticks. */
+    if (!expect(vibeos_sched_policy_init(SLOTS) == 0, "re-init for the floor")) { return -1; }
+    (void)vibeos_sched_policy_admit(0, VIBEOS_SCHED_NORMAL, 0, 0);
+    (void)vibeos_sched_policy_admit(1, VIBEOS_SCHED_NORMAL, 0, 0);
+    run(0x2ull, 200u, 0u, runs);
+    (void)vibeos_sched_policy_admit(2, VIBEOS_SCHED_NORMAL, 0, 0);
+    expect(vibeos_sched_policy_vruntime(2) + 2ull * 1024ull >= vibeos_sched_policy_vruntime(1),
+           "a new task is admitted at the floor of what ran, not at a blocked task's time");
+    /* Slot 0 wakes: it may run first, but for no more than about a quantum
+     * before slot 1 gets the core again. */
+    run(0x7ull, 30u, 0u, runs);
+    expect(runs[1] >= 5u,
+           "a task back from a long block does not own the class until it catches up");
+
     return g_fail ? -1 : 0;
 }
