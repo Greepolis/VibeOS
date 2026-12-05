@@ -168,3 +168,13 @@ walk over every frame runs as well (`forget_scans`). The node grew from 24 to
 40 bytes, and the pool is sized from `vibeos_rmap_node_bytes()` so a frame still
 gets two. `cases/mm-rmap-root-list.txt` goes red three ways; the second needed a
 test of its own (`test_forget_root_after_remove`) before it did.
+
+A disk wait halts only on the core the completion is routed to (2026-12-05).
+virtio-blk's interrupt goes to APIC id 0 alone, so a request from any other
+core that waited with `hlt` slept until that core's own timer tick - up to
+10 ms at 100 Hz - for a transfer QEMU had long finished. The swap load showed
+it: 4,105 page writes at about 5 M cycles (1.6 ms) each. With the others
+pausing instead, SVC_RECL went from 17.5 s to 12.2 s and the CLI from 112 s to
+101 s (one boot each). Not gated: a sabotage of it makes the boot slower, not
+wrong. Moving the disk images off /mnt/c onto WSL's own filesystem was tried
+the same day and changed nothing (106 s).

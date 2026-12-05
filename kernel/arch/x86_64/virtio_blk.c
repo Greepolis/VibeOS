@@ -178,10 +178,22 @@ static uint64_t g_poll_completions;
  * immediately would add an interrupt round trip to the common case in order to
  * save nothing. The halt is for the rare slow transfer, which is also the only
  * case where a hundred million spins cost anything. */
+/* The APIC id the completion interrupt is routed to (see the route below). */
+#define VBLK_IRQ_DEST 0u
+
 static int blk_may_halt(uint64_t spins) {
     uint64_t flags;
 
     if (!g_irq_ready || spins < 1024ull) {
+        return 0;
+    }
+    /* Only the core the completion is routed to. The I/O APIC sends this
+     * device's interrupt to VBLK_IRQ_DEST alone, so any other core that
+     * halted here slept until its own timer tick - up to 10 ms at 100 Hz -
+     * for a transfer that had long finished. Measured on the boot's swap
+     * load: 4,105 page writes at about 1.6 ms each, 6.5 s of the boot, almost
+     * all of it the wait. The others keep pausing; the transfer is short. */
+    if (vibeos_x86_64_cpu_id() != VBLK_IRQ_DEST) {
         return 0;
     }
     __asm__ __volatile__("pushfq; pop %0" : "=r"(flags));
@@ -434,7 +446,7 @@ static int vblk_dev_init(void) {
      * the counters below say so out loud rather than leaving it to be noticed.
      */
     if (g_vector != 0u && g_irq_line != 0u && g_irq_line < 24u &&
-        vibeos_x86_64_ioapic_route_pci(g_irq_line, (uint8_t)g_vector, 0u) == 0) {
+        vibeos_x86_64_ioapic_route_pci(g_irq_line, (uint8_t)g_vector, VBLK_IRQ_DEST) == 0) {
         g_irq_ready = 1u;
     }
     /* The other side of the wire, now that the interrupt controller has been
