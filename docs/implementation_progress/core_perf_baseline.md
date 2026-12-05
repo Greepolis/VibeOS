@@ -198,3 +198,19 @@ rva, positional, so a split keeps it), filled by the personality's
 from the file when evicted (`pe_rec_rebuilt`). fcmd.exe's exec went from 2.1 s
 to 0.1 s and its whole run from 6.4 to 5.3 s. Gated by
 `exec_image_pages_not_deferred`; `exec-pe-lazy.txt` 2/2 red.
+
+**What an exec costs, and what the boot is doing (2026-12-05).** Measured with
+rdtsc wrappers (temporary, `.boot-evidence/exec-prof/prof_tmp.c`) over a whole
+boot: building an image 7.1 ms an exec (256 of them, 1.8 s), mapping it 5.1 ms,
+tearing an address space down 2.4 ms (1,111, 2.7 s), a fork's copy 1.2 ms
+(862, 1.0 s), page faults 1.8 s for 34,548. About 7 s of kernel time in a 96 s
+boot: the exec's fixed cost is not where the time goes. A BusyBox command
+averages 190 ms and the kernel spends about 15 of it.
+
+Every timer tick classified by what its core was running, between 15 s and
+94 s of the boot: idle 41.8 %, **asleep in a wait 52.4 %**, user 4.2 %,
+kernel 1.6 %. About 17 CPU-seconds of work in 79 seconds of wall time - the
+machine is latency-bound, not CPU-bound. The serial log's timestamps cannot
+show this below 50 ms (the gate reads every 0.05 s, so gaps cluster at 50-60 ms
+by construction). What the waits are waiting for - a wake that only comes on
+the next tick, a test's own sleep, the host - is the next measurement.
