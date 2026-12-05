@@ -1,0 +1,24 @@
+# A moved image's pages left to the fault (2026-12-05): hw_pe_fill_page in
+# kernel/arch/x86_64/pe_load.c, the mapper's branch and hw_demand_file_fill in
+# mm_bridge.c. Boot cases.
+#
+#  1. the page is filled and not relocated. Expect the Windows programs to fail
+#     (nt_program_did_not_run, fcmd_exe_failed): every absolute address in the
+#     image still points at 0x140000000.
+#  2. exec never publishes the record. Expect exec_image_pages_not_deferred:
+#     the image is filled at exec again, and nothing is left to the fault.
+#
+# Target source: kernel/arch/x86_64/pe_load.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/pe_load.c scripts/dev/cases/exec-pe-lazy.txt
+
+### the page is filled and not relocated
+--- old
+    vibeos_pe_relocate_page(&r->pe, r->relocs, r->len, hw_elf_read_cached, &cr, page_va, page);
++++ new
+    (void)0;
+
+### exec never publishes the record
+--- old
+        reloc.lazy = id != 0u && hw_pe_rec_publish(id, len, pe, relocs, size) == 0;
++++ new
+        reloc.lazy = 0;

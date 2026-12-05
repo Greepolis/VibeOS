@@ -31,6 +31,12 @@ void vibeos_exec_print_stats(void) {
     vibeos_x86_64_serial_print_hex(s->pages_file_faulted);
     vibeos_x86_64_serial_puts(" pages_file_stale=0x");
     vibeos_x86_64_serial_print_hex(s->pages_file_stale);
+    vibeos_x86_64_serial_puts(" pages_image_deferred=0x");
+    vibeos_x86_64_serial_print_hex(s->pages_image_deferred);
+    vibeos_x86_64_serial_puts(" pages_image_faulted=0x");
+    vibeos_x86_64_serial_print_hex(s->pages_image_faulted);
+    vibeos_x86_64_serial_puts(" pe_rec_rebuilt=0x");
+    vibeos_x86_64_serial_print_hex(s->pe_rec_rebuilt);
     vibeos_x86_64_serial_puts(" cache_audit_checked=0x");
     vibeos_x86_64_serial_print_hex(s->cache_audit_checked);
     /* MUSTBEZERO, and carrying the word on purpose.

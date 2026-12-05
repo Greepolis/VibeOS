@@ -2051,6 +2051,32 @@ int hw_map_elf_image(vibeos_hw_aspace_t *as, vibeos_vma_list_t *vmas,
             continue;
         }
 
+        /* A moved image's page, left to the fault (reloc->lazy): a private
+         * page filled from the file and relocated when first touched, as the
+         * personality's fill_image_page makes it. Writable ones too - a page
+         * nobody touched holds what the file holds, so a fork that copies the
+         * region and faults it later sees what the parent would have. */
+        if (moved && reloc->lazy && file_id != 0u && vmas && va >= VIBEOS_HW_IDENTITY_LIMIT) {
+            vibeos_vma_t like;
+            uint32_t tag = hw_file_id_tag(file_id);
+
+            if (tag != 0u) {
+                __builtin_memset(&like, 0, sizeof(like));
+                like.prot = (vibeos_prot_t)(VIBEOS_PROT_READ | VIBEOS_PROT_USER |
+                                            ((flags & VIBEOS_ELF_W) ? VIBEOS_PROT_WRITE : 0u) |
+                                            ((flags & VIBEOS_ELF_X) ? VIBEOS_PROT_EXEC : 0u));
+                like.backing = VIBEOS_BACKING_FILE;
+                like.backing_id = tag;
+                like.backing_offset = HW_IMAGE_RVA_TAG | (va - reloc->image_base);
+                like.state = VIBEOS_VMA_DEMAND;
+                if (vibeos_vma_insert_like(vmas, va, 4096ull, &like) != 0) {
+                    return -1;
+                }
+                vibeos_exec_stats()->pages_image_deferred++;
+                continue;
+            }
+        }
+
         page = (uint8_t *)hw_alloc_page();
         if (!page) {
             return -1;
@@ -2703,6 +2729,72 @@ static int hw_stack_may_reach(uint64_t va) {
  * does: the stack is memory the process was promised at exec, and refusing it
  * at the low watermark kills the process for using what it has. It is bounded
  * - two megabytes a process - which is what makes that affordable. */
+/* A page of a program's image deferred at exec, made now. The caller holds
+ * the address space (the fault's claim, or ks_mm_lock for mlock) and has found
+ * the page unmapped in a FILE region in the DEMAND state. 1 when mapped, or
+ * when the fault should simply be taken again; 0 when it cannot be made.
+ *
+ * Two kinds. An image where it asked to be maps the page cache's own page,
+ * read-only, as exec used to map it - only later (S7 step 2). A moved image's
+ * page (HW_IMAGE_RVA_TAG) is private: its personality fills it from the file
+ * and relocates it (2026-12-05). */
+int hw_demand_file_fill(hw_task_t *t, const vibeos_vma_t *region, uint64_t page_va) {
+    uint64_t phys = 0, leaf = PTE_PRESENT | PTE_USER;
+    uint32_t fid;
+    int done = 0;
+
+    if (!(region->prot & VIBEOS_PROT_EXEC)) {
+        leaf |= PTE_NX;
+    }
+    if (region->backing_offset & HW_IMAGE_RVA_TAG) {
+        uint64_t rva = (region->backing_offset & ~HW_IMAGE_RVA_TAG) + (page_va - region->base);
+        const hw_personality_t *pers = hw_personality_of_abi(t->proc.abi);
+        uint8_t *page;
+        int rc;
+
+        if (!pers || !pers->fill_image_page) {
+            return 0;
+        }
+        page = (uint8_t *)hw_alloc_page();
+        if (!page) {
+            return 0;
+        }
+        rc = pers->fill_image_page(region->backing_id, page_va - rva, page_va, page);
+        if (rc == 0) {
+            if (region->prot & VIBEOS_PROT_WRITE) {
+                leaf |= PTE_WRITE;
+            }
+            if (hw_map_page(&t->proc.as, page_va, (uint64_t)(uintptr_t)page, leaf) == 0) {
+                vibeos_exec_stats()->pages_image_faulted++;
+                done = 1;
+            }
+        } else if (rc > 0) {
+            done = 1;   /* fault again */
+        } else {
+            vibeos_exec_stats()->pages_file_stale++;
+        }
+        hw_page_put((uint64_t)(uintptr_t)page);   /* the mapping owns it, or nobody does */
+        return done;
+    }
+    /* The identity the region was given, if it still names that file
+     * (M-151): a reused or replaced one would map another file's page.
+     * Nothing is mapped otherwise, and the program is told as Linux tells
+     * one whose mapped file went away: a bus error. */
+    fid = hw_file_id_untag(region->backing_id);
+    if (fid == 0u) {
+        vibeos_exec_stats()->pages_file_stale++;
+    } else if (vibeos_cache_get_ref(fid, region->backing_offset + (page_va - region->base),
+                                    &phys) == 0) {
+        if (hw_map_page(&t->proc.as, page_va, phys, leaf) == 0) {
+            vibeos_exec_stats()->pages_file_faulted++;
+            vibeos_exec_stats()->pages_from_cache++;
+            done = 1;
+        }
+        (void)vibeos_frame_put(phys);   /* the mapping holds its own */
+    }
+    return done;
+}
+
 static int hw_stack_grow(hw_task_t *t, uint64_t fault_va) {
     const uint64_t page_va = fault_va & ~0xFFFull;
     vibeos_procstate_t *ps = t->ps;
@@ -2759,30 +2851,7 @@ static int hw_stack_grow(hw_task_t *t, uint64_t fault_va) {
         done = 1;   /* mapped while this waited for the lock */
     } else if (region && region->backing == VIBEOS_BACKING_FILE && region->state == VIBEOS_VMA_DEMAND &&
                (region->prot & VIBEOS_PROT_USER) && !stack) {
-        /* A page of a program's image deferred at exec: the page cache's own,
-         * read-only, as exec used to map it - only later (S7 step 2). */
-        uint64_t phys = 0, leaf = PTE_PRESENT | PTE_USER;
-
-        if (!(region->prot & VIBEOS_PROT_EXEC)) {
-            leaf |= PTE_NX;
-        }
-        /* The identity the region was given, if it still names that file
-         * (M-151): a reused or replaced one would map another file's page.
-         * Nothing is mapped otherwise, and the program is told as Linux tells
-         * one whose mapped file went away: a bus error. */
-        uint32_t fid = hw_file_id_untag(region->backing_id);
-
-        if (fid == 0u) {
-            vibeos_exec_stats()->pages_file_stale++;
-        } else if (vibeos_cache_get_ref(fid, region->backing_offset + (page_va - region->base),
-                                        &phys) == 0) {
-            if (hw_map_page(&t->proc.as, page_va, phys, leaf) == 0) {
-                vibeos_exec_stats()->pages_file_faulted++;
-                vibeos_exec_stats()->pages_from_cache++;
-                done = 1;
-            }
-            (void)vibeos_frame_put(phys);   /* the mapping holds its own */
-        }
+        done = hw_demand_file_fill(t, region, page_va);
     } else if (region && region->backing == VIBEOS_BACKING_ANON &&
                (region->prot & VIBEOS_PROT_USER) && region->state != VIBEOS_VMA_RESERVED &&
                (region->state == VIBEOS_VMA_DEMAND || (stack && (region->prot & VIBEOS_PROT_WRITE))) &&

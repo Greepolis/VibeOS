@@ -43,6 +43,198 @@ static void hw_pe_fix_page(const hw_reloc_t *r, vibeos_elf_read_fn read, void *r
  * stack (hw_kstack_check names it now). */
 static vibeos_pe_image_t g_pe_exe, g_pe_dll;
 
+/* What a moved image's pages need when they are faulted in rather than filled
+ * at exec: the image placed where it was put, and its relocation directory.
+ *
+ * Every Windows program is moved - the user window starts at 0x8000000000 and
+ * a PE32+ asks for 0x140000000 - and filling all of it at exec cost
+ * FinalCommander 3.6 s for 5,800 pages, most never touched (profiled
+ * 2026-12-05, .boot-evidence/profile-fcmd-corpus). So the pages are left to
+ * the fault like an ELF's, and the fault needs this.
+ *
+ * A cache keyed by file and placement, not a field of the address space: the
+ * page's contents are a function of those two alone, so a fork, an exec or a
+ * teardown has nothing here to carry, copy or free - the three writers a new
+ * per-process field would need (CLAUDE.md, "the third field"). A record that
+ * has been evicted is rebuilt from the file, through the cache, exactly as
+ * exec built it. Its own lock: the fault reads the disk while building, so it
+ * builds outside the lock in a slot it has claimed. */
+#define HW_PE_REC_SLOTS 8u   /* a program, ntdll and the DLLs it maps */
+typedef struct {
+    uint32_t tag;            /* hw_file_id_tag of the file; 0 = empty   */
+    uint64_t base;           /* where the image was put                 */
+    uint64_t file_len;
+    uint32_t refs;           /* faults using it now                     */
+    uint32_t ready;          /* 0 while its builder fills it            */
+    uint64_t used;
+    vibeos_pe_image_t pe;
+    uint32_t len;
+    uint8_t relocs[HW_PE_RELOC_MAX];
+} hw_pe_rec_t;
+static hw_pe_rec_t g_pe_rec[HW_PE_REC_SLOTS];
+static hw_lock_t g_pe_rec_lock;
+static uint64_t g_pe_rec_clock;
+
+/* A slot for (tag, base): the one already holding it, else the least recently
+ * used nobody is using, emptied. Under g_pe_rec_lock. */
+static hw_pe_rec_t *hw_pe_rec_slot(uint32_t tag, uint64_t base, int *found) {
+    hw_pe_rec_t *victim = 0;
+    uint32_t i;
+
+    *found = 0;
+    for (i = 0; i < HW_PE_REC_SLOTS; i++) {
+        hw_pe_rec_t *r = &g_pe_rec[i];
+
+        if (r->tag == tag && r->base == base) {
+            *found = 1;
+            return r;
+        }
+        if (r->refs != 0u) {
+            continue;
+        }
+        /* An empty slot first, then the least recently used. */
+        if (!victim || (victim->tag != 0u && (r->tag == 0u || r->used < victim->used))) {
+            victim = r;
+        }
+    }
+    if (victim) {
+        victim->tag = 0;
+        victim->ready = 0;
+    }
+    return victim;
+}
+
+/* Exec's record, published for the faults to come. 0, or -1 when every slot is
+ * in use - the caller then fills the image at exec as it always did. */
+static int hw_pe_rec_publish(uint32_t file_id, uint64_t file_len, const vibeos_pe_image_t *pe,
+                             const uint8_t *relocs, uint32_t len) {
+    uint32_t tag = hw_file_id_tag(file_id);
+    hw_pe_rec_t *r;
+    int found;
+
+    if (tag == 0u || len > HW_PE_RELOC_MAX) {
+        return -1;
+    }
+    hw_spin_lock_named(&g_pe_rec_lock, __func__);
+    r = hw_pe_rec_slot(tag, pe->image_base, &found);
+    if (r && found && r->ready && r->refs == 0u) {
+        /* The same file at the same place: what it holds is what exec read,
+         * unless the file was replaced - and then the tag would differ. */
+        r->used = ++g_pe_rec_clock;
+        hw_spin_unlock(&g_pe_rec_lock);
+        return 0;
+    }
+    if (!r || (found && r->refs != 0u)) {
+        hw_spin_unlock(&g_pe_rec_lock);
+        return found ? 0 : -1;   /* being used, so it is there */
+    }
+    r->pe = *pe;
+    r->len = len;
+    __builtin_memcpy(r->relocs, relocs, len);
+    r->file_len = file_len;
+    r->base = pe->image_base;
+    r->used = ++g_pe_rec_clock;
+    r->tag = tag;
+    r->ready = 1;
+    hw_spin_unlock(&g_pe_rec_lock);
+    return 0;
+}
+
+/* Build a record again from the file, for a fault that found it evicted: the
+ * headers out of the cache, placed at `base`, the directory read and checked
+ * as exec checked it. Outside the lock, in a slot claimed with ready = 0. */
+static int hw_pe_rec_build(hw_pe_rec_t *r, uint32_t tag, uint64_t base) {
+    uint32_t id = hw_file_id_untag(tag);
+    hw_elf_cache_reader_t cr;
+    uint8_t *hdr;
+    uint64_t ext;
+    uint32_t size;
+    int ok = 0;
+
+    if (id == 0u) {
+        return -1;
+    }
+    cr.file_id = id;
+    cr.file_len = g_cached_files[id - 1u].node.size;
+    hdr = (uint8_t *)hw_alloc_page();
+    if (!hdr) {
+        return -1;
+    }
+    /* Placed where exec placed it, which exec checked against the windows a
+     * program and a DLL may use; that `base` came from the region exec made.
+     * The DLLs ntdll maps later are placed by it, not by exec's windows, so
+     * no window is asked again here (the first version asked the program's
+     * and refused every DLL - and the program itself, ERANGE). */
+    if (hw_elf_read_cached(&cr, 0, cr.file_len < 4096u ? (uint32_t)cr.file_len : 4096u, hdr) == 0 &&
+        (ext = vibeos_pe_header_extent(hdr, 4096u)) != 0u && ext <= 4096u &&
+        vibeos_pe_parse_at(hdr, 4096u, cr.file_len, base, base, 0xFFFFFFFFFFFFF000ull, &r->pe) ==
+            VIBEOS_PE_OK &&
+        (size = r->pe.dir_size[VIBEOS_PE_DIR_BASERELOC]) <= HW_PE_RELOC_MAX) {
+        vibeos_pe_read_image(&r->pe, hw_elf_read_cached, &cr,
+                             r->pe.image_base + r->pe.dir_rva[VIBEOS_PE_DIR_BASERELOC], r->relocs, size);
+        if (vibeos_pe_check_relocs(&r->pe, r->relocs, size) == VIBEOS_PE_OK) {
+            r->len = size;
+            r->file_len = cr.file_len;
+            ok = 1;
+        }
+    }
+    hw_page_put((uint64_t)(uintptr_t)hdr);
+    if (ok) {
+        vibeos_exec_stats()->pe_rec_rebuilt++;
+    }
+    return ok ? 0 : -1;
+}
+
+int hw_pe_fill_page(uint32_t tag, uint64_t base, uint64_t page_va, uint8_t *page) {
+    hw_pe_rec_t *r;
+    hw_elf_cache_reader_t cr;
+    int found;
+
+    hw_spin_lock_named(&g_pe_rec_lock, __func__);
+    r = hw_pe_rec_slot(tag, base, &found);
+    if (!r) {
+        hw_spin_unlock(&g_pe_rec_lock);
+        return 1;   /* every slot in use by other faults: fault again */
+    }
+    if (found && !r->ready) {
+        hw_spin_unlock(&g_pe_rec_lock);
+        return 1;   /* somebody is building it */
+    }
+    r->refs++;
+    r->used = ++g_pe_rec_clock;
+    if (!found) {
+        r->tag = tag;
+        r->base = base;
+        r->ready = 0;
+    }
+    hw_spin_unlock(&g_pe_rec_lock);
+
+    if (!found && hw_pe_rec_build(r, tag, base) != 0) {
+        hw_spin_lock_named(&g_pe_rec_lock, __func__);
+        r->tag = 0;
+        r->refs--;
+        hw_spin_unlock(&g_pe_rec_lock);
+        return -1;
+    }
+    if (!found) {
+        __atomic_store_n(&r->ready, 1u, __ATOMIC_RELEASE);
+    }
+    cr.file_id = hw_file_id_untag(tag);
+    cr.file_len = r->file_len;
+    if (cr.file_id == 0u) {
+        hw_spin_lock_named(&g_pe_rec_lock, __func__);
+        r->refs--;
+        hw_spin_unlock(&g_pe_rec_lock);
+        return -1;
+    }
+    vibeos_elf_fill_page_via(&r->pe.layout, hw_elf_read_cached, &cr, page_va, page);
+    vibeos_pe_relocate_page(&r->pe, r->relocs, r->len, hw_elf_read_cached, &cr, page_va, page);
+    hw_spin_lock_named(&g_pe_rec_lock, __func__);
+    r->refs--;
+    hw_spin_unlock(&g_pe_rec_lock);
+    return 0;
+}
+
 /* Map one PE image from `buf` (its first `window` bytes staged) and the page
  * cache identity `id` for the rest: at its own base if that lies in [lo, hi),
  * else at `moved` (0: nowhere else) inside [moved, moved_hi). 0, or the
@@ -81,6 +273,8 @@ static int hw_pe_map_one(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *
     reloc.image = pe;
     reloc.relocs = relocs;
     reloc.len = 0;
+    reloc.lazy = 0;
+    reloc.image_base = pe->image_base;
     if (pe->delta != 0) {
         /* The directory, out of the image as the file supplies it - through
          * the cache, or the staged bytes - then checked once, so the per-page
@@ -103,6 +297,9 @@ static int hw_pe_map_one(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *
             return hw_exec_refuse(VIBEOS_EXEC_BAD_HEADER, path, "pe_relocs");
         }
         reloc.len = size;
+        /* Left to the fault when the file has an identity the fault can read
+         * it through, and the record is published for it. */
+        reloc.lazy = id != 0u && hw_pe_rec_publish(id, len, pe, relocs, size) == 0;
     }
     if (hw_map_elf_image(&p->as, &ps->mm->vmas, &pe->layout, buf, id, len, &reloc) != 0) {
         return hw_exec_refuse(VIBEOS_EXEC_NO_MEMORY, path, "pe_map");

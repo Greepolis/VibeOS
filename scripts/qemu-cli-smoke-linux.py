@@ -3346,6 +3346,14 @@ def main():
             if disk_img and os.path.exists(os.path.join(efi_root, "EFI", "BOOT", "FCMD.ELF")):
                 if fm is None or int(fm.group(1), 16) == 0 or int(fm.group(2), 16) == 0:
                     problems.append("exec_file_pages_not_deferred")
+            # A moved image's pages - every Windows program's - left to the
+            # fault and made by it (2026-12-05). Asked where a Windows program
+            # is staged, for the reason above.
+            im = re.search(r"pages_image_deferred=0x([0-9a-f]+) pages_image_faulted=0x([0-9a-f]+)", text)
+            if disk_img and os.path.exists(os.path.join(efi_root, "usr", "lib", "windows",
+                                                        "system32", "cmd.exe")):
+                if im is None or int(im.group(1), 16) == 0 or int(im.group(2), 16) == 0:
+                    problems.append("exec_image_pages_not_deferred")
 
             # Every resident cache page still holds what its file holds.
             #

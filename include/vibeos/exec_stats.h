@@ -76,6 +76,14 @@ typedef struct vibeos_exec_stats {
     /* Faults on a deferred page whose file identity had been given to
      * another file since (M-151): nothing mapped, the program stopped. */
     uint64_t pages_file_stale;
+    /* Pages of a moved image - every Windows program - left to the fault, and
+     * made by it: filled from the file and relocated when first touched
+     * (2026-12-05). Deferred and never faulted is the mechanism lost, as
+     * above. And records of a placement the fault had to rebuild from the
+     * file because exec's had been evicted. */
+    uint64_t pages_image_deferred;
+    uint64_t pages_image_faulted;
+    uint64_t pe_rec_rebuilt;
 
     /* Resident cache pages compared against the file they came from, and how
      * many no longer matched. Once image pages are shared rather than copied,

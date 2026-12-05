@@ -178,3 +178,23 @@ pausing instead, SVC_RECL went from 17.5 s to 12.2 s and the CLI from 112 s to
 101 s (one boot each). Not gated: a sabotage of it makes the boot slower, not
 wrong. Moving the disk images off /mnt/c onto WSL's own filesystem was tried
 the same day and changed nothing (106 s).
+
+**Profile of FinalCommander and the glibc corpus (2026-12-05).** Time from one
+program's exec to the next, summed by program (`.boot-evidence/profile-ab`,
+`profile-fcmd-corpus`). The 141 s boot that started this was the host: an A/B
+of the scheduler fix alternated with its parent measured 103 and 95 s against
+108 and 117 s, and Linux fcmd at 5.7 s against 13-22 s - M-162's starvation, in
+an ordinary boot. BusyBox is the largest bucket, 35 s over 181 runs; then
+SVC_RECL (12-18 s, by design), the two FinalCommanders, and the corpus at about
+12 s, where each glibc program costs 1-1.5 s more than its musl twin.
+
+**A moved image's pages are left to the fault.** Every Windows program is
+moved - the user window starts at 0x8000000000 and a PE32+ asks for
+0x140000000 - and the mapper filled and relocated every page of it at exec:
+2.1-3.6 s before fcmd.exe started, for 6,397 pages of which a boot touches
+1,073. They are DEMAND regions now (`backing_offset` = `HW_IMAGE_RVA_TAG` |
+rva, positional, so a split keeps it), filled by the personality's
+`fill_image_page` from a cache of placements keyed by file and base, rebuilt
+from the file when evicted (`pe_rec_rebuilt`). fcmd.exe's exec went from 2.1 s
+to 0.1 s and its whole run from 6.4 to 5.3 s. Gated by
+`exec_image_pages_not_deferred`; `exec-pe-lazy.txt` 2/2 red.

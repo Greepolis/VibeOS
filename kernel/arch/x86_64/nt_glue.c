@@ -36,6 +36,7 @@ static const hw_personality_t g_hw_nt = {
     hw_pe_map_images,
     hw_pe_start_blocks,
     vibeos_nt_thread_exit,
+    hw_pe_fill_page,
 };
 
 static hw_personality_t g_hw_nt_live;

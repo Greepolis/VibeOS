@@ -617,6 +617,11 @@ typedef struct hw_personality {
      * space is still loaded: what it owned is let go (an NT mutant is
      * abandoned, #147). May be null. */
     void (*exit)(int slot);
+    /* A page of one of this personality's images, left to the fault at exec
+     * (hw_reloc_t.lazy): fill `page` for `page_va` of the image of file `tag`
+     * placed at `base`. 0 when filled, 1 to fault again, -1 when it cannot be.
+     * May be null for a personality whose images are never left so. */
+    int (*fill_image_page)(uint32_t tag, uint64_t base, uint64_t page_va, uint8_t *page);
 } hw_personality_t;
 void hw_personality_register(const hw_personality_t *p);
 const hw_personality_t *hw_personality_of_abi(const vibeos_abi_t *abi);
@@ -655,6 +660,7 @@ long vibeos_x86_64_syscall_any(vibeos_x86_64_isr_frame_t *frame);
  * then the PEB, the parameters and the TEB built and mapped once the stack is
  * there. Each returns 0, or hw_exec_refuse's -1 having said why; the caller's
  * unwinding takes down whatever was mapped. */
+int hw_pe_fill_page(uint32_t tag, uint64_t base, uint64_t page_va, uint8_t *page);
 int hw_pe_map_images(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *hdr,
                      uint64_t len, uint64_t staged, const char *path, uint32_t file_id,
                      uint64_t *exe_base);
@@ -862,7 +868,15 @@ typedef struct hw_reloc {
     const void *image;
     const uint8_t *relocs;
     uint32_t len;
+    /* Pages left to the fault rather than filled here: the personality's
+     * fill_image_page makes them, from the file and the image's placement
+     * (2026-12-05). The region records the page's place in the image as
+     * HW_IMAGE_RVA_TAG | rva in backing_offset - positional, so a split or a
+     * merge of regions keeps it right - and image_base is what rva counts from. */
+    int lazy;
+    uint64_t image_base;
 } hw_reloc_t;
+#define HW_IMAGE_RVA_TAG (1ull << 62)
 int hw_map_elf_image(vibeos_hw_aspace_t *as, vibeos_vma_list_t *vmas,
                             const vibeos_elf_image_t *img, const void *elf,
                             uint32_t file_id, uint64_t file_len, const hw_reloc_t *reloc);
@@ -918,6 +932,7 @@ extern volatile uint32_t g_tlb_flush_live;
 extern uint64_t g_cow_copy_changed;
 extern uint64_t g_cow_resolved;
 int hw_handle_cow_fault(uint64_t fault_va, uint64_t error_code, uint64_t rip);
+int hw_demand_file_fill(hw_task_t *t, const vibeos_vma_t *region, uint64_t page_va);
 #define PTE_PS      0x080ull            /* 2 MiB page at PD level */
 #define hw_free_page(p) hw_free_page_why((p), __func__)
 #define VIBEOS_HW_LOCK_SPIN_LIMIT 400000000ull
