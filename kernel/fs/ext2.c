@@ -10,6 +10,7 @@
 
 #include "vibeos/storage.h"
 #include "vibeos/ext2.h"
+#include "vibeos/klog.h"
 #include "vibeos/mbz.h"
 #include "vibeos/utf8fold.h"
 #include "ext2_internal.h"
@@ -90,9 +91,21 @@ uint32_t ext2_le32_crc(uint32_t crc, uint32_t v) {
 /* A checksum that did not match: counted, and the caller refuses what it
  * covers. Never used anyway - a metadata block with a wrong checksum is the
  * moment a corruption is cheapest to stop. */
-int ext2_csum_bad(uint64_t what) {
+int ext2_csum_bad(vibeos_ext2_t *fs, uint64_t what) {
     __atomic_add_fetch(&g_ext2_csum_bad, 1ull, __ATOMIC_RELAXED);
     vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, what);
+    /* The volume is told, not only the counter (hierarchy F3 step 3): what
+     * this driver reads and finds wrong is recorded once per volume, and the
+     * next operation that changes the volume writes it down and stops
+     * (ext4_w_fault_apply). No I/O here - this is called from reads, under
+     * whatever lock the caller holds. */
+    if (fs != 0) {
+        if (__atomic_fetch_add(&fs->fault_n, 1u, __ATOMIC_RELAXED) == 0u) {
+            fs->fault_first = what;
+            vibeos_klog(VIBEOS_LOG_WARN, 0x4558u, what, 0u, "ext4: metadata checksum failed");
+        }
+        fs->fault_last = what;
+    }
     return -1;
 }
 
@@ -255,7 +268,7 @@ static int ext2_mount_once(vibeos_ext2_t *fs, vibeos_blockcache_t *cache, uint64
      * uuid can change without rewriting every piece of metadata. */
     if ((fs->ro_compat & RO_COMPAT_METADATA_CSUM) != 0u) {
         if (vibeos_ext2_crc32c(~0u, sb, 0x3FCu) != rd32(sb + 0x3FC)) {
-            return ext2_csum_bad(0);
+            return ext2_csum_bad(fs, 0);
         }
         fs->csum = 1;
         fs->csum_seed = (fs->incompat & INCOMPAT_CSUM_SEED) != 0u ? rd32(sb + 0x270)
@@ -382,7 +395,7 @@ int ext2_inode_table(vibeos_ext2_t *fs, uint32_t group, uint64_t *out) {
         c = vibeos_ext2_crc32c(c, zero, 2u);
         c = vibeos_ext2_crc32c(c, d + 0x20u, fs->desc_size - 0x20u);
         if ((c & 0xFFFFu) != rd16(d + 0x1Eu)) {
-            return ext2_csum_bad(group);
+            return ext2_csum_bad(fs, group);
         }
     }
     *out = rd32(d + 8u);
@@ -452,7 +465,7 @@ int ext2_read_inode(vibeos_ext2_t *fs, uint32_t ino, uint8_t *out) {
         out[i] = i < fs->inode_size ? raw[i] : 0u;
     }
     if (fs->csum && !ext2_inode_csum_ok(fs, ino, out)) {
-        return ext2_csum_bad(ino);
+        return ext2_csum_bad(fs, ino);
     }
     ext2_cache_put(&fs->ino_seq, &fs->cached_ino, ino, fs->cached_inode, out, EXT2_MAX_INODE_SIZE);
     return 0;
@@ -593,7 +606,7 @@ static int ext2_map_extent(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *inode
             uint32_t at = 12u + rd16(hdr + 4u) * 12u;
 
             if (at + 4u > fs->block_size || !extent_block_csum_ok(fs, ino, inode, child, at)) {
-                return ext2_csum_bad(child);
+                return ext2_csum_bad(fs, child);
             }
         }
     }
@@ -808,10 +821,10 @@ int ext2_dir_block(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *dir, uint64_t
         /* No tail. An htree node has none - but only an indexed directory
          * has htree nodes: in any other a leaf whose last entry covers the
          * tail's place is a block whose checksum was never asked (M-144). */
-        return (rd32(dir + 0x20u) & 0x1000u) ? 0 : ext2_csum_bad(phys);
+        return (rd32(dir + 0x20u) & 0x1000u) ? 0 : ext2_csum_bad(fs, phys);
     }
     if (vibeos_ext2_crc32c(ext2_inode_seed(fs, ino, dir), block, fs->block_size - 12u) != rd32(t + 8u)) {
-        return ext2_csum_bad(phys);
+        return ext2_csum_bad(fs, phys);
     }
     return 0;
 }
@@ -836,7 +849,7 @@ static int dir_block_ok(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *dir, uin
     if (!(rd32(tail) == 0u && rd16(tail + 4u) == 12u && tail[6] == 0u && tail[7] == 0xDEu)) {
         /* An htree node, whose checksum is elsewhere (ext2_dir_block) - in an
          * indexed directory. In any other, a leaf with no tail (M-144). */
-        return (rd32(dir + 0x20u) & 0x1000u) ? 0 : ext2_csum_bad(phys);
+        return (rd32(dir + 0x20u) & 0x1000u) ? 0 : ext2_csum_bad(fs, phys);
     }
     crc = ext2_inode_seed(fs, ino, dir);
     end = fs->block_size - 12u;
@@ -849,7 +862,7 @@ static int dir_block_ok(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *dir, uin
         crc = vibeos_ext2_crc32c(crc, piece, take);
         off += take;
     }
-    return crc == rd32(tail + 8u) ? 0 : ext2_csum_bad(phys);
+    return crc == rd32(tail + 8u) ? 0 : ext2_csum_bad(fs, phys);
 }
 
 /* The entry at `off`: its inode, record length and name length, judged as a

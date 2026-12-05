@@ -1077,7 +1077,8 @@ int main(int argc, char **argv) {
      * code scanning, and a test has no reason to take one. */
     g_writable_dev = argc >= 2 && (strcmp(argv[1], "apply") == 0 || strcmp(argv[1], "powercut") == 0 ||
                                    strcmp(argv[1], "recover") == 0 || strcmp(argv[1], "states") == 0 ||
-                     strcmp(argv[1], "shutdown") == 0 || strcmp(argv[1], "cut") == 0);
+                     strcmp(argv[1], "shutdown") == 0 || strcmp(argv[1], "cut") == 0 ||
+                     strcmp(argv[1], "fault") == 0 || strcmp(argv[1], "marked") == 0);
     if (argc == 3 && strcmp(argv[1], "powercut") == 0) {
         g_cut = strtoull(argv[2], NULL, 10);
     }
@@ -1147,6 +1148,48 @@ int main(int argc, char **argv) {
             return 1;
         }
         return save_image();
+    }
+    /* A fault met in what was read (hierarchy F3 step 3). The host has broken
+     * the checksum of the inode of argv[2]: the lookup must be refused, the
+     * volume must say so (bit 31 of its errors once it stopped), and the next
+     * change must be refused - after which the superblock carries ERROR_FS,
+     * which the host reads with dumpe2fs. */
+    if (strcmp(argv[1], "fault") == 0 && argc == 3) {
+        vibeos_fs_node_t n;
+        uint32_t errs;
+
+        if (!g_fs.writable) {
+            fprintf(stderr, "FAIL:ext4_exercise the volume did not mount writable\n");
+            return 1;
+        }
+        if (g_ops->lookup(&g_fs, argv[2], &n) == 0 || vibeos_ext2_csum_failures() == 0u) {
+            fprintf(stderr, "FAIL:ext4_exercise read %s through a checksum that does not match\n", argv[2]);
+            return 1;
+        }
+        if ((vibeos_fs_errors(&g_mnt) & 0x80000000u) != 0u) {
+            fprintf(stderr, "FAIL:ext4_exercise the volume stopped before anything tried to change it\n");
+            return 1;
+        }
+        if (vibeos_fs_create(&g_mnt, "/after-fault", 0644, &n) == 0) {
+            fprintf(stderr, "FAIL:ext4_exercise a create after a fault was taken\n");
+            return 1;
+        }
+        errs = vibeos_fs_errors(&g_mnt);
+        if ((errs & 0x80000000u) == 0u || (errs & 0x7FFFFFFFu) == 0u) {
+            fprintf(stderr, "FAIL:ext4_exercise the volume did not stop (errors=0x%x)\n", errs);
+            return 1;
+        }
+        printf("fault errors=0x%x\n", errs);
+        return save_image();
+    }
+    /* The mark outlasts the boot: a volume that says it has errors is mounted
+     * on a device that takes writes, and must still come up read-only. */
+    if (strcmp(argv[1], "marked") == 0 && argc == 2) {
+        if (g_fs.writable) {
+            fprintf(stderr, "FAIL:ext4_exercise a volume marked with errors mounted writable\n");
+            return 1;
+        }
+        return 0;
     }
     if (strcmp(argv[1], "recover") == 0 && argc == 2) {
         vibeos_ext4_journal_stats_t js;

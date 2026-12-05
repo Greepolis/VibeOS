@@ -267,7 +267,9 @@ static void pf_mounts(pf_out_t *o) {
         pf_str(o, path);
         pf_char(o, ' ');
         pf_str(o, type);
-        pf_str(o, vibeos_fs_writable(m) ? " rw" : " ro");
+        /* A volume stopped for faults it met (hierarchy F3 step 3) is read-only
+         * whatever the mount was made as, and says why, as Linux's does. */
+        pf_str(o, vibeos_fs_writable(m) && (vibeos_fs_errors(m) & 0x80000000u) == 0u ? " rw" : " ro");
         /* The options the mount was made with (hierarchy F2 step 4), in the
          * order Linux prints them. */
         if (vibeos_fs_flags(m) & VIBEOS_MNT_NOSUID) {
@@ -278,6 +280,9 @@ static void pf_mounts(pf_out_t *o) {
         }
         if (vibeos_fs_flags(m) & VIBEOS_MNT_NOEXEC) {
             pf_str(o, ",noexec");
+        }
+        if (vibeos_fs_errors(m) != 0u) {
+            pf_str(o, ",errors=remount-ro");
         }
         pf_str(o, " 0 0\n");
     }

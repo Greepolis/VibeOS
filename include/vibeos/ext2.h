@@ -148,6 +148,14 @@ typedef struct {
     uint8_t casefold_strict;
     uint32_t orphan_n;
     uint32_t orphan[32];
+    /* Faults the driver met (hierarchy F3 step 3): metadata it read and found
+     * wrong. fault_n counts them; first/last say what (an inode, a group, a
+     * block - whatever the failing check names). fault_marked: the superblock
+     * has been told. */
+    uint32_t fault_n;
+    uint32_t fault_marked;
+    uint64_t fault_first;
+    uint64_t fault_last;
     /* Bytes this mount has written, not yet added to s_kbytes_written: the
      * superblock takes them whenever it is next written (E4-013). */
     uint64_t written_pending;

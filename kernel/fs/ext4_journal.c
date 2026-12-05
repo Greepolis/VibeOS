@@ -439,7 +439,7 @@ static int j_geometry(vibeos_ext2_t *fs) {
         }
         put_be32(b + 0xFCu, 0u);
         if (vibeos_ext2_crc32c(~0u, b, 1024u) != want) {
-            return ext2_csum_bad(ino);
+            return ext2_csum_bad(fs, ino);
         }
         put_be32(b + 0xFCu, want);
     }
@@ -683,6 +683,13 @@ static int j_due(const vibeos_ext2_t *fs) {
 int ext4_j_begin(vibeos_ext2_t *fs) {
     if (fs->j.dead) {
         return -VIBEOS_EROFS;
+    }
+    if (__atomic_load_n(&fs->fault_n, __ATOMIC_RELAXED) != 0u && !fs->fault_marked) {
+        fs->fault_marked = 1u;   /* first, so the transaction below does not come back here */
+        ext4_w_fault_apply(fs);
+        if (fs->j.dead) {
+            return -VIBEOS_EROFS;
+        }
     }
     if (!fs->j.on) {
         return 0;

@@ -8,7 +8,7 @@
 #     shutdown_exercise_failed ("a create after the shutdown was taken").
 #
 # Target source: kernel/fs/ext4_write.c
-# Run: SABOTAGE_VERIFY="cmake --build build-gcc-Release --target vibeos_ext4_exercise > /dev/null && bash scripts/dev/verify-ext4-shutdown.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/ext4_write.c scripts/dev/cases/fs-ext4-shutdown.txt
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-ext4-shutdown.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/ext4_write.c scripts/dev/cases/fs-ext4-shutdown.txt
 
 ### the shutdown does not mark the volume valid
 --- old
@@ -26,5 +26,7 @@
 --- old
     fs->writable = 0;
     fs->j.dead = 1;
+    return rc;
 +++ new
     fs->writable = 0;
+    return rc;

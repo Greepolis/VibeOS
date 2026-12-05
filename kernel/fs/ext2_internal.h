@@ -71,7 +71,10 @@ uint32_t ext2_resolve(vibeos_ext2_t *fs, const char *path, uint8_t *inode);
 int ext2_name_match(const vibeos_ext2_t *fs, const uint8_t *dir, const uint8_t *stored, uint32_t slen,
                     const char *name, uint32_t nlen);
 uint32_t ext2_le32_crc(uint32_t crc, uint32_t v);
-int ext2_csum_bad(uint64_t what);
+int ext2_csum_bad(vibeos_ext2_t *fs, uint64_t what);
+/* A volume that met a fault is marked on disk and made read-only by the next
+ * operation that would change it (ext4_write.c, called from ext4_j_begin). */
+void ext4_w_fault_apply(vibeos_ext2_t *fs);
 int ext2_op_lookup(void *fsv, const char *path, vibeos_fs_node_t *out);
 long ext2_op_read_at(void *fsv, const vibeos_fs_node_t *node, uint64_t offset, void *buf, uint32_t len);
 int ext2_op_list(void *fsv, const char *path, uint32_t index, char *name, uint32_t name_cap,
