@@ -46,6 +46,9 @@ uint32_t linux_epoll_entries(void);
 
 static int g_fail;
 
+/* linux_internal.h, which this file does not include (M-164's case). */
+extern vibeos_file_t *linux_file_get(uint64_t fd);
+
 static void expect(int cond, const char *what) {
     if (!cond) {
         printf("FAIL:linux_abi %s\n", what);
@@ -2627,12 +2630,12 @@ static void t_procdev(void) {
         /* And what its futexes did (M-162): a wake is a K line on its word. */
         {
             uint64_t word = kf_ualloc(8);
-            char want[40];
+            char want_w[40];
 
             *(uint32_t *)kf_uptr(word) = 0;
             (void)sys(202, word, 1 | 128 /* FUTEX_WAKE_PRIVATE */, 1, 0, 0, 0, 0);
-            snprintf(want, sizeof(want), " K 0x%llx 0x0", (unsigned long long)word);
-            expect(read_whole("/proc/170/futexlog", text, sizeof(text)) > 0 && strstr(text, want) != 0,
+            snprintf(want_w, sizeof(want_w), " K 0x%llx 0x0", (unsigned long long)word);
+            expect(read_whole("/proc/170/futexlog", text, sizeof(text)) > 0 && strstr(text, want_w) != 0,
                    "/proc/<pid>/futexlog shows a wake on its word, and whom it woke");
         }
         expect(read_whole("/proc/170/task/175/stat", text, sizeof(text)) > 0 && strncmp(text, "175 (", 5) == 0 &&
@@ -3122,21 +3125,21 @@ static void t_epoll(void) {
          * runtime that wakes its workers this way and never reads the count -
          * tokio's, FinalCommander's - left them asleep for good, with the
          * panel on "reading" (docs/shell/s7.md). */
-        long efd = SYS2(290, 0, 0);
+        long efd_r = SYS2(290, 0, 0);
         uint64_t one = kf_ualloc(8);
         uint64_t add = 1;
 
         memcpy((void *)(uintptr_t)one, &add, sizeof(add));
-        expect(efd >= 0 && CTL(1, efd, 1u | 0x80000000u /* EPOLLET */, 7) == 0 &&
-                   SYS3(1, (uint64_t)efd, one, 8) == 8,
+        expect(efd_r >= 0 && CTL(1, efd_r, 1u | 0x80000000u /* EPOLLET */, 7) == 0 &&
+                   SYS3(1, (uint64_t)efd_r, one, 8) == 8,
                "an eventfd added edge-triggered, and written");
         expect(SYS4(232, (uint64_t)ep, evu, 8, 0) >= 1 && SYS4(232, (uint64_t)ep, evu, 8, 0) == 0,
                "eventfd: reported once, then not while nothing happens");
-        expect(SYS3(1, (uint64_t)efd, one, 8) == 8 && SYS4(232, (uint64_t)ep, evu, 8, 0) == 1 && ev[0].data == 7,
+        expect(SYS3(1, (uint64_t)efd_r, one, 8) == 8 && SYS4(232, (uint64_t)ep, evu, 8, 0) == 1 && ev[0].data == 7,
                "a second write into the readable eventfd is reported again");
         expect(SYS4(232, (uint64_t)ep, evu, 8, 0) == 0, "and only once");
-        (void)CTL(2, efd, 0, 0);
-        (void)SYS1(3, (uint64_t)efd);
+        (void)CTL(2, efd_r, 0, 0);
+        (void)SYS1(3, (uint64_t)efd_r);
     }
 
     /* Waiting. */
@@ -4461,7 +4464,7 @@ static void t_ipc_msg(void) {
      * typed take from the middle on the way closes its gap. */
     {
         int good = 1;
-        uint32_t k, sent = 0, got = 0;
+        uint32_t kk, sent = 0, got = 0;
 
         while (got < 600u && good) {
             while (sent < got + 12u) {   /* four always queued: the heads never reset */
@@ -4472,7 +4475,7 @@ static void t_ipc_msg(void) {
                 good &= SYS4(69, (uint64_t)q, msg_of(1 + (int64_t)(sent % 3u), t), 47, 0) == 0;
                 sent++;
             }
-            for (k = 0; k < 8u && good; k++, got++) {
+            for (kk = 0; kk < 8u && good; kk++, got++) {
                 good &= SYS5(70, (uint64_t)q, rb, 64, 0, LINUX_IPC_NOWAIT) == 47 &&
                         rtext[0] == 'a' + (int)(got % 26u) && rtext[46] == 'a' + (int)(got % 26u);
             }
@@ -6442,7 +6445,6 @@ static void t_tty_jobs(void) {
          * live terminal and reported the next user's keys; the terminal a
          * description is - what NT's console class asks - was the live one. */
         {
-            extern vibeos_file_t *linux_file_get(uint64_t fd);   /* linux_internal.h */
             uint64_t pfd = kf_ualloc(8);
             uint8_t *p = (uint8_t *)kf_uptr(pfd);
             vibeos_file_t *f;
@@ -8135,7 +8137,7 @@ static void t_credentials(void) {
     {
         uint8_t elf[200];
         uint64_t uelf = kf_ualloc(sizeof(elf));
-        long fd;
+        long fd_e;
 
         memset(elf, 0, sizeof(elf));
         elf[0] = 0x7f; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F';
@@ -8158,9 +8160,9 @@ static void t_credentials(void) {
         memcpy(elf + 176, "/tmp/c/ld", 10);
         memcpy(kf_uptr(uelf), elf, sizeof(elf));
         kf_set_current(root);
-        fd = tmp_open("/tmp/c/dyn", 0x241, 0755);
-        expect(fd >= 0 && SYS3(1, (uint64_t)fd, uelf, sizeof(elf)) == (long)sizeof(elf), "a dynamic program written");
-        (void)SYS1(3, (uint64_t)fd);
+        fd_e = tmp_open("/tmp/c/dyn", 0x241, 0755);
+        expect(fd_e >= 0 && SYS3(1, (uint64_t)fd_e, uelf, sizeof(elf)) == (long)sizeof(elf), "a dynamic program written");
+        (void)SYS1(3, (uint64_t)fd_e);
         (void)SYS2(90, ustr("/tmp/c/dyn"), 0755);
         tmp_put("/tmp/c/ld", "root's own loader");
         (void)SYS2(90, ustr("/tmp/c/ld"), 0700);
@@ -8190,10 +8192,10 @@ static void t_credentials(void) {
             memcpy(kf_uptr(uelf), elf, sizeof(elf));
             kf_set_current(root);
             (void)SYS2(83, ustr("/tmp/d"), 0755);
-            fd = tmp_open("/tmp/d/dyn", 0x241, 0755);
-            expect(fd >= 0 && SYS3(1, (uint64_t)fd, uelf, sizeof(elf)) == (long)sizeof(elf),
+            fd_e = tmp_open("/tmp/d/dyn", 0x241, 0755);
+            expect(fd_e >= 0 && SYS3(1, (uint64_t)fd_e, uelf, sizeof(elf)) == (long)sizeof(elf),
                    "a program with a relative interpreter written");
-            (void)SYS1(3, (uint64_t)fd);
+            (void)SYS1(3, (uint64_t)fd_e);
             (void)SYS2(90, ustr("/tmp/d/dyn"), 0755);
             tmp_put("/tmp/d/ld", "a decoy anybody may run");
             (void)SYS2(90, ustr("/tmp/d/ld"), 0755);
