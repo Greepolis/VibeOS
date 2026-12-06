@@ -71,7 +71,16 @@ uint32_t ext2_resolve(vibeos_ext2_t *fs, const char *path, uint8_t *inode);
 int ext2_name_match(const vibeos_ext2_t *fs, const uint8_t *dir, const uint8_t *stored, uint32_t slen,
                     const char *name, uint32_t nlen);
 uint32_t ext2_le32_crc(uint32_t crc, uint32_t v);
-int ext2_csum_bad(vibeos_ext2_t *fs, uint64_t what);
+/* Metadata the driver found wrong (hierarchy F3 step 3): counted on the
+ * volume with the check that found it, and on the must-be-zero registry
+ * (VIBEOS_MBZ_EXT2_BAD_METADATA). The next change writes it into the
+ * superblock before stopping the volume. Always -1, for the caller to return.
+ * ext2_csum_bad is the same for a checksum that did not match, and is also
+ * counted as one. */
+int ext2_fault_at(vibeos_ext2_t *fs, uint64_t what, const char *func, uint32_t line);
+int ext2_csum_bad_at(vibeos_ext2_t *fs, uint64_t what, const char *func, uint32_t line);
+#define ext2_fault(fs, what) ext2_fault_at((fs), (what), __func__, (uint32_t)__LINE__)
+#define ext2_csum_bad(fs, what) ext2_csum_bad_at((fs), (what), __func__, (uint32_t)__LINE__)
 /* A volume that met a fault is marked on disk and made read-only by the next
  * operation that would change it (ext4_write.c, called from ext4_j_begin). */
 void ext4_w_fault_apply(vibeos_ext2_t *fs);

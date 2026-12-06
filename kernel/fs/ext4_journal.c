@@ -1097,7 +1097,7 @@ static int j_pass(vibeos_ext2_t *fs, int pass, uint32_t start, uint32_t seq0, ui
                     if (fs->j.csum3 && (j_block_crc(fs, pos, ~0u, 1, seq, &got) != 0 || got != csum)) {
                         count(&g_bad_tags);   /* jbd2 skips the block too, and says so */
                     } else if (home < fs->first_data_block || home >= fs->blocks_count) {
-                        vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, home);
+                        (void)ext2_fault(fs, home);   /* must be zero, and the volume is told */
                         return -1;
                     } else {
                         for (i = 0; i < spb(fs); i++) {

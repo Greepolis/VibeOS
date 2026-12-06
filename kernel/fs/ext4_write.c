@@ -196,7 +196,7 @@ static int blk_write(vibeos_ext2_t *fs, uint64_t block, const uint8_t *buf) {
     uint32_t sectors = fs->block_size / VIBEOS_BLOCK_SIZE, i;
 
     if (block >= fs->blocks_count || block < fs->first_data_block) {
-        vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, block);
+        (void)ext2_fault(fs, block);
         return -VIBEOS_EIO;
     }
     fs->written_pending += fs->block_size;
@@ -224,7 +224,7 @@ void vibeos_ext4_fail_data_after(uint32_t n) {
 
 static int blk_data(vibeos_ext2_t *fs, uint64_t block, const uint8_t *buf) {
     if (block >= fs->blocks_count || block < fs->first_data_block) {
-        vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, block);
+        (void)ext2_fault(fs, block);
         return -VIBEOS_EIO;
     }
     if (g_data_fail_after != 0u && --g_data_fail_after == 0u) {
@@ -632,7 +632,7 @@ static int bfree(vibeos_ext2_t *fs, uint64_t start, uint64_t count) {
         uint32_t g, bit, nb, n, freed = 0, i;
 
         if (start < fs->first_data_block || start >= fs->blocks_count) {
-            vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, start);
+            (void)ext2_fault(fs, start);
             return -VIBEOS_EIO;
         }
         g = (uint32_t)((start - fs->first_data_block) / fs->blocks_per_group);
@@ -646,7 +646,7 @@ static int bfree(vibeos_ext2_t *fs, uint64_t start, uint64_t count) {
             /* Nothing was ever allocated in this group: a block named inside
              * it is a pointer from a corrupt tree, and freeing it would write
              * a bitmap the group was never meant to have. */
-            vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, start);
+            (void)ext2_fault(fs, start);
             return -VIBEOS_EIO;
         }
         if (bb_load(fs, g, d, bm) != 0) {
@@ -805,7 +805,7 @@ static int ifree(vibeos_ext2_t *fs, uint32_t ino, int is_dir) {
         return -VIBEOS_EIO;
     }
     if (!bit_get(bm, i)) {
-        vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, ino);   /* freeing an inode that was free */
+        (void)ext2_fault(fs, ino);   /* freeing an inode that was free: must be zero, and the volume is told */
         return -VIBEOS_EIO;
     }
     bit_clr(bm, i);
@@ -1094,7 +1094,7 @@ static int ext_load(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *inode, uint3
         for (i = 0; i < n; i++) {
             fs->win.data += (uint64_t)(fs->ext[i].len > 32768u ? fs->ext[i].len - 32768u : fs->ext[i].len);
             if (fs->ext[i].lblk < lo || (uint64_t)fs->ext[i].lblk + (fs->ext[i].len > 32768u ? fs->ext[i].len - 32768u : fs->ext[i].len) > next) {
-                vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, ino);
+                (void)ext2_fault(fs, ino);
                 return -VIBEOS_EIO;   /* an extent outside what its parent says the leaf holds */
             }
         }
@@ -1112,7 +1112,7 @@ static int ext_load(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *inode, uint3
     /* Sorted and not overlapping, or the list is not a file's. */
     for (i = 0; i < n; i++) {
         if (e_len(fs, i) == 0u || (i > 0u && fs->ext[i].lblk < fs->ext[i - 1u].lblk + e_len(fs, i - 1u))) {
-            vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, ino);
+            (void)ext2_fault(fs, ino);
             return -VIBEOS_EIO;
         }
     }
@@ -2233,7 +2233,7 @@ static int bm_put(vibeos_ext2_t *fs, bm_run_t *r, uint64_t b) {
         return 0;
     }
     if (b >= fs->blocks_count || b < fs->first_data_block) {
-        vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, b);
+        (void)ext2_fault(fs, b);
         return -VIBEOS_EIO;
     }
     if (r->len != 0u && r->start + r->len == b) {
@@ -2261,7 +2261,7 @@ static int bm_tree(vibeos_ext2_t *fs, uint64_t blk, uint32_t level, bm_run_t *r)
         return 0;
     }
     if (blk >= fs->blocks_count || blk < fs->first_data_block) {
-        vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, blk);
+        (void)ext2_fault(fs, blk);
         return -VIBEOS_EIO;
     }
     for (i = 0; i < ppb; i++) {
@@ -2398,7 +2398,7 @@ static int sink_add(vibeos_ext2_t *fs, bm_sink_t *k, uint64_t lblk, uint64_t phy
         return 0;
     }
     if (phys >= fs->blocks_count || phys < fs->first_data_block || lblk > 0xFFFFFFFFull) {
-        vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, phys);
+        (void)ext2_fault(fs, phys);
         return -VIBEOS_EIO;
     }
     if (k->len != 0u && k->len < 32768u && k->lblk + k->len == lblk && k->phys + k->len == phys) {
@@ -2430,7 +2430,7 @@ static int bm_walk(vibeos_ext2_t *fs, uint64_t blk, uint32_t level, uint64_t bas
         return 0;
     }
     if (blk >= fs->blocks_count || blk < fs->first_data_block) {
-        vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, blk);
+        (void)ext2_fault(fs, blk);
         return -VIBEOS_EIO;
     }
     if (sink) {
@@ -3705,6 +3705,23 @@ static int w_settle(void *fsv) {
 #define SB_FIRST_ERR_BLOCK 0x1A0u
 #define SB_LAST_ERR_TIME 0x1CCu
 #define SB_LAST_ERR_BLOCK 0x1D8u
+#define SB_FIRST_ERR_FUNC 0x1A8u
+#define SB_FIRST_ERR_LINE 0x1C8u
+#define SB_LAST_ERR_LINE 0x1D4u
+#define SB_LAST_ERR_FUNC 0x1E0u
+
+/* s_*_error_func: 32 bytes, as Linux's strncpy leaves them - zero-filled after
+ * the name, and no terminator when the name takes all 32. */
+static void sb_put_func(vibeos_ext2_t *fs, uint32_t at, const char *func) {
+    uint32_t i = 0;
+
+    for (; func != 0 && func[i] != '\0' && i < 32u; i++) {
+        fs->sb[at + i] = (uint8_t)func[i];
+    }
+    for (; i < 32u; i++) {
+        fs->sb[at + i] = 0;
+    }
+}
 
 void ext4_w_fault_apply(vibeos_ext2_t *fs) {
     uint64_t now = vibeos_fs_now_ns() / NS;
@@ -3719,10 +3736,14 @@ void ext4_w_fault_apply(vibeos_ext2_t *fs) {
         st32(fs->sb + SB_FIRST_ERR_TIME, (uint32_t)now);
         st32(fs->sb + SB_FIRST_ERR_BLOCK, (uint32_t)fs->fault_first);
         st32(fs->sb + SB_FIRST_ERR_BLOCK + 4u, (uint32_t)(fs->fault_first >> 32));
+        sb_put_func(fs, SB_FIRST_ERR_FUNC, fs->fault_first_func);
+        st32(fs->sb + SB_FIRST_ERR_LINE, fs->fault_first_line);
     }
     st32(fs->sb + SB_LAST_ERR_TIME, (uint32_t)now);
     st32(fs->sb + SB_LAST_ERR_BLOCK, (uint32_t)fs->fault_last);
     st32(fs->sb + SB_LAST_ERR_BLOCK + 4u, (uint32_t)(fs->fault_last >> 32));
+    sb_put_func(fs, SB_LAST_ERR_FUNC, fs->fault_last_func);
+    st32(fs->sb + SB_LAST_ERR_LINE, fs->fault_last_line);
     (void)sb_store(fs);
     (void)ext4_j_end(fs);
     /* Settled, not only committed: the mark must be on the disk itself, not
@@ -3986,7 +4007,7 @@ static long x_write_at(void *fsv, const vibeos_fs_node_t *node, uint64_t off, co
                         uint64_t p = ext_map(fs, (uint32_t)k, &un);
 
                         if (p != 0u && blk_data(fs, p, fs->wbuf) != 0) {
-                            vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, k);
+                            (void)ext2_fault(fs, k);
                         }
                     }
                 }

@@ -6,6 +6,10 @@
 #  1. the next change does not apply the fault. Expect fault_exercise_failed
 #     ("a create after a fault was taken").
 #  2. the superblock is not marked. Expect state_not_marked.
+#  3. an inode freed twice only hits the counter. Expect bitmap_exercise_failed
+#     ("a create after a bitmap fault was taken").
+#  4. the first error's function is not written. Expect
+#     first_error_function_missing.
 #
 # Target source: kernel/fs/ext4_write.c
 # Run: SABOTAGE_VERIFY="bash scripts/dev/verify-ext4-fault.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/ext4_write.c scripts/dev/cases/fs-ext4-fault.txt
@@ -25,3 +29,15 @@
     st16(fs->sb + SB_STATE, (uint16_t)(le16(fs->sb + SB_STATE) | SB_ERROR_FS));
 +++ new
     st16(fs->sb + SB_STATE, (uint16_t)(le16(fs->sb + SB_STATE)));
+
+### an inode freed twice is counted and not told to the volume
+--- old
+        (void)ext2_fault(fs, ino);   /* freeing an inode that was free: must be zero, and the volume is told */
++++ new
+        vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, ino);
+
+### the superblock is not told which check found the fault
+--- old
+        sb_put_func(fs, SB_FIRST_ERR_FUNC, fs->fault_first_func);
++++ new
+        (void)0;

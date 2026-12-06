@@ -36,7 +36,7 @@ int ext2_read_block(vibeos_ext2_t *fs, uint64_t block, uint8_t *out) {
      * past blocks_count but inside the device used to read another partition's
      * sectors. The mount keeps blocks_count for exactly this check. */
     if (fs->block_size == 0u || sectors == 0u || block >= fs->blocks_count) {
-        vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, block);   /* a pointer off the volume */
+        (void)ext2_fault(fs, block);   /* a pointer off the volume */
         return -1;
     }
     /* In one read of the cache, which gives the device the misses as one run
@@ -88,25 +88,33 @@ uint32_t ext2_le32_crc(uint32_t crc, uint32_t v) {
     return vibeos_ext2_crc32c(crc, b, 4u);
 }
 
-/* A checksum that did not match: counted, and the caller refuses what it
- * covers. Never used anyway - a metadata block with a wrong checksum is the
- * moment a corruption is cheapest to stop. */
-int ext2_csum_bad(vibeos_ext2_t *fs, uint64_t what) {
-    __atomic_add_fetch(&g_ext2_csum_bad, 1ull, __ATOMIC_RELAXED);
+/* Metadata found wrong, by any check: the volume is told, not only the
+ * must-be-zero counter (hierarchy F3 step 3). Recorded once per volume with
+ * the check that found it, and the next operation that changes the volume
+ * writes it down and stops (ext4_w_fault_apply). No I/O here - this is called
+ * from reads, under whatever lock the caller holds. */
+int ext2_fault_at(vibeos_ext2_t *fs, uint64_t what, const char *func, uint32_t line) {
     vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, what);
-    /* The volume is told, not only the counter (hierarchy F3 step 3): what
-     * this driver reads and finds wrong is recorded once per volume, and the
-     * next operation that changes the volume writes it down and stops
-     * (ext4_w_fault_apply). No I/O here - this is called from reads, under
-     * whatever lock the caller holds. */
     if (fs != 0) {
         if (__atomic_fetch_add(&fs->fault_n, 1u, __ATOMIC_RELAXED) == 0u) {
             fs->fault_first = what;
-            vibeos_klog(VIBEOS_LOG_WARN, 0x4558u, what, 0u, "ext4: metadata checksum failed");
+            fs->fault_first_func = func;
+            fs->fault_first_line = line;
+            vibeos_klog(VIBEOS_LOG_WARN, 0x4558u, what, line, "ext4: metadata found wrong (a1 = line)");
         }
         fs->fault_last = what;
+        fs->fault_last_func = func;
+        fs->fault_last_line = line;
     }
     return -1;
+}
+
+/* A checksum that did not match: counted as one, and a fault like any other.
+ * The caller refuses what it covers - a metadata block with a wrong checksum
+ * is the moment a corruption is cheapest to stop. */
+int ext2_csum_bad_at(vibeos_ext2_t *fs, uint64_t what, const char *func, uint32_t line) {
+    __atomic_add_fetch(&g_ext2_csum_bad, 1ull, __ATOMIC_RELAXED);
+    return ext2_fault_at(fs, what, func, line);
 }
 
 uint64_t vibeos_ext2_cache_hits(void) {
@@ -345,7 +353,7 @@ int ext2_read_part(vibeos_ext2_t *fs, uint64_t block, uint32_t off, uint8_t *out
 
     if (fs->block_size == 0u || sectors == 0u || block >= fs->blocks_count || off >= fs->block_size ||
         n > fs->block_size - off) {
-        vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, block);
+        (void)ext2_fault(fs, block);
         return -1;
     }
     if (off == 0u && n == fs->block_size) {
@@ -505,7 +513,7 @@ static int extent_header_ok(const uint8_t *node, uint32_t room, uint32_t *entrie
     *depth = rd16(node + 6u);
     if (rd16(node) != EXTENT_MAGIC || max == 0u || 12u + max * 12u > room || *entries > max ||
         *depth > EXTENT_MAX_DEPTH) {
-        vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, rd16(node));
+        vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, rd16(node));   /* no volume here: the caller refuses it */
         return -1;
     }
     return 0;
@@ -585,7 +593,7 @@ static int ext2_map_extent(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *inode
                  * (ext4_valid_extent_entries): a search over an index out of
                  * order finds the wrong child (M-144). */
                 if (rd32(e) <= prev) {
-                    vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, ino);
+                    (void)ext2_fault(fs, ino);
                     return -1;
                 }
                 prev = rd32(e);
@@ -624,7 +632,7 @@ static int ext2_map_extent(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *inode
         /* A leaf in order and without overlap (M-144): two extents claiming
          * the same file block answered whichever came first. */
         if ((uint64_t)first < prev_end) {
-            vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, ino);
+            (void)ext2_fault(fs, ino);
             return -1;
         }
         prev_end = (uint64_t)first + (len > 32768u ? len - 32768u : len);
@@ -654,7 +662,7 @@ int ext2_map_block(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *inode, uint32
 
     if ((rd32(inode + 32u) & INODE_FLAG_EXTENTS) != 0u) {
         if ((fs->incompat & INCOMPAT_EXTENTS) == 0u) {
-            vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, ino);
+            (void)ext2_fault(fs, ino);
             return -1;   /* an extent inode on a volume that says it has none */
         }
         return ext2_map_extent(fs, ino, inode, n, out);
@@ -887,13 +895,13 @@ static int dir_entry_at(vibeos_ext2_t *fs, uint64_t phys, uint32_t off, uint32_t
      * hang - which is the whole reason it lives here rather than being left to
      * the caller. */
     if (*reclen < 8u || (*reclen & 3u) != 0u || off + *reclen > fs->block_size) {
-        vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, *reclen);
+        (void)ext2_fault(fs, *reclen);
         return 0;
     }
     /* Bounded by the record, as readdir is (M-049): a name longer than its
      * record would run into the next records. */
     if (*nlen > *reclen - 8u) {
-        vibeos_mbz_hit(VIBEOS_MBZ_EXT2_BAD_METADATA, *nlen);
+        (void)ext2_fault(fs, *nlen);
         return 0;
     }
     return 1;

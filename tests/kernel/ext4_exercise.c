@@ -1078,7 +1078,8 @@ int main(int argc, char **argv) {
     g_writable_dev = argc >= 2 && (strcmp(argv[1], "apply") == 0 || strcmp(argv[1], "powercut") == 0 ||
                                    strcmp(argv[1], "recover") == 0 || strcmp(argv[1], "states") == 0 ||
                      strcmp(argv[1], "shutdown") == 0 || strcmp(argv[1], "cut") == 0 ||
-                     strcmp(argv[1], "fault") == 0 || strcmp(argv[1], "marked") == 0);
+                     strcmp(argv[1], "fault") == 0 || strcmp(argv[1], "marked") == 0 ||
+                     strcmp(argv[1], "bitmap") == 0);
     if (argc == 3 && strcmp(argv[1], "powercut") == 0) {
         g_cut = strtoull(argv[2], NULL, 10);
     }
@@ -1180,6 +1181,31 @@ int main(int argc, char **argv) {
             return 1;
         }
         printf("fault errors=0x%x\n", errs);
+        return save_image();
+    }
+    /* A bitmap that disagrees (F3 step 3): the host has marked the file's
+     * inode free in its bitmap while the file still names it. Removing it
+     * meets the disagreement, and the volume is told as for a checksum: the
+     * next change is refused and the superblock carries the error. */
+    if (strcmp(argv[1], "bitmap") == 0 && argc == 3) {
+        vibeos_fs_node_t n;
+        uint32_t errs;
+
+        if (!g_fs.writable) {
+            fprintf(stderr, "FAIL:ext4_exercise the volume did not mount writable\n");
+            return 1;
+        }
+        (void)vibeos_fs_unlink(&g_mnt, argv[2]);
+        if (vibeos_fs_create(&g_mnt, "/after-bitmap", 0644, &n) == 0) {
+            fprintf(stderr, "FAIL:ext4_exercise a create after a bitmap fault was taken\n");
+            return 1;
+        }
+        errs = vibeos_fs_errors(&g_mnt);
+        if ((errs & 0x80000000u) == 0u || (errs & 0x7FFFFFFFu) == 0u) {
+            fprintf(stderr, "FAIL:ext4_exercise the volume did not stop (errors=0x%x)\n", errs);
+            return 1;
+        }
+        printf("bitmap errors=0x%x\n", errs);
         return save_image();
     }
     /* The mark outlasts the boot: a volume that says it has errors is mounted

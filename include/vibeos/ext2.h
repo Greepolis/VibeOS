@@ -156,6 +156,12 @@ typedef struct {
     uint32_t fault_marked;
     uint64_t fault_first;
     uint64_t fault_last;
+    /* Which check in the driver found it, for s_first/last_error_func and
+     * _line - what dumpe2fs prints and e2fsck reports. */
+    const char *fault_first_func;
+    const char *fault_last_func;
+    uint32_t fault_first_line;
+    uint32_t fault_last_line;
     /* Bytes this mount has written, not yet added to s_kbytes_written: the
      * superblock takes them whenever it is next written (E4-013). */
     uint64_t written_pending;

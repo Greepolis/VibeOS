@@ -52,9 +52,38 @@ n="$(printf '%s\n' "$h" | sed -n 's/^FS Error count: *//p')"
 [ -n "$n" ] && [ "$n" -gt 0 ] 2> /dev/null || fail "no error count" error_count_missing
 printf '%s\n' "$h" | grep -q '^First error time:' || fail "no first error time" first_error_missing
 printf '%s\n' "$h" | grep -q '^Last error time:' || fail "no last error time" last_error_missing
+# And which check found it: the driver's function and line, as dumpe2fs reads
+# them out of s_first_error_func and _line. A name that is not one of the
+# driver's would be bytes from somewhere else.
+f="$(printf '%s\n' "$h" | sed -n 's/^First error function: *//p')"
+case "$f" in
+    ext2_*|ext4_*|inode_*|dir_*|j_*|gd_*|bb_*|ib_*|ifree|bfree) ;;
+    *) fail "first error function is '$f'" first_error_function_missing ;;
+esac
+l="$(printf '%s\n' "$h" | sed -n 's/^First error line #: *//p')"
+[ -n "$l" ] && [ "$l" -gt 0 ] 2> /dev/null || fail "no first error line" first_error_line_missing
+printf '%s\n' "$h" | grep -q '^Last error function: *[a-z]' || fail "no last error function" last_error_function_missing
 e2fsck -fn "$T/fs.img" > "$T/fsck.log" 2>&1 && fail "e2fsck found nothing wrong with a broken inode" fsck_clean
 
 # The mark outlasts the boot: the same volume, mounted again, is read-only.
 (cd "$T" && "$EX" marked) > "$T/marked.log" 2>&1 || fail "$(grep -m1 FAIL "$T/marked.log")" marked_volume_not_read_only
+
+# A bitmap that disagrees, on a fresh volume: the file's inode is marked free
+# in the inode bitmap while the directory still names it. Removing the file
+# meets the disagreement, and the volume must be marked and stopped as for a
+# checksum, with the function that found it named.
+rm -f "$T/fs.img"
+truncate -s 16M "$T/fs.img"
+mkfs.ext4 -q -F -b 4096 -O metadata_csum "$T/fs.img" > "$T/mkfs.log" 2>&1 || fail "$(head -1 "$T/mkfs.log")" mkfs_failed
+debugfs -w -R "write $T/hello /freed" "$T/fs.img" > "$T/debugfs.log" 2>&1 || fail "$(head -1 "$T/debugfs.log")" debugfs_write
+debugfs -w -R "freei /freed" "$T/fs.img" > "$T/debugfs.log" 2>&1 || fail "$(head -1 "$T/debugfs.log")" debugfs_freei
+(cd "$T" && "$EX" bitmap /freed) > "$T/ex.log" 2>&1 || fail "$(grep -m1 FAIL "$T/ex.log")" bitmap_exercise_failed
+h="$(dumpe2fs -h "$T/fs.img" 2> /dev/null)"
+case "$(printf '%s\n' "$h" | sed -n 's/^Filesystem state: *//p')" in
+    *error*) ;;
+    *) fail "a bitmap fault did not mark the superblock" bitmap_state_not_marked ;;
+esac
+printf '%s\n' "$h" | grep -q '^First error function: *ifree' ||
+    fail "first error function is '$(printf '%s\n' "$h" | sed -n 's/^First error function: *//p')'" bitmap_function_wrong
 
 echo "ext4_fault=ok"
