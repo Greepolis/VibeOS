@@ -11,7 +11,7 @@
 : > /tmp/tf.log
 tail -f /tmp/tf.log > /tmp/tf.out &
 T=$!
-sleep 1
+sleep 0.5
 echo "L4P_TAILF_$((40+2))" >> /tmp/tf.log
 sleep 2
 kill $T
@@ -27,7 +27,7 @@ mkdir -p /tmp/www
 echo "L4P_BODY_$((6*7))" > /tmp/www/index.html
 httpd -f -p 8080 -h /tmp/www 2> /tmp/httpd.err &
 H=$!
-sleep 1
+sleep 0.5
 echo "L4P_HTTPD_$((1+1))_READY"
 
 # nc out: to the host's echo server, which answers once and closes. Only the
@@ -39,14 +39,14 @@ echo "L4P_NCOUT_SAW $(cat /tmp/nco.out)"
 # so it shuts its side at once and prints what arrives until the host closes.
 timeout 20 nc -l -p 8081 > /tmp/nci.out 2> /tmp/nci.err &
 N=$!
-sleep 1
+sleep 0.5
 echo "L4P_NCIN_$((2+2))_READY"
 wait $N
 echo "L4P_NCIN_RC $? $(cat /tmp/nci.err)"
 echo "L4P_NCIN_SAW $(cat /tmp/nci.out)"
 
 # The page has been fetched by now, or never will be.
-sleep 1
+sleep 0.5
 kill $H
 wait $H 2>/dev/null
 echo "L4P_HTTPD_ERR $(cat /tmp/httpd.err)"

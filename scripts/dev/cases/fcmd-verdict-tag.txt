@@ -1,0 +1,18 @@
+# FinalCommander's two builds run side by side (2026-12-06,
+# tests/selftest/pty-group.sh), so FCMDT ends its verdict with the program it
+# drove and the gate reads each build's verdict by that tag
+# (fcmd_verdict in scripts/qemu-cli-smoke-linux.py). Boot case.
+#
+#  1. FCMDT names the Linux build whatever it drove. Expect
+#     fcmd_exe_failed:no_verdict - both FCMD_OK lines claim /usr/bin/fcmd, and
+#     a gate that read verdicts by position would have passed it. Red
+#     2026-12-06.
+#
+# Target source: tests/linux/musl_fcmd.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py tests/linux/musl_fcmd.c scripts/dev/cases/fcmd-verdict-tag.txt
+
+### FCMDT names the Linux build whatever it drove
+--- old
+    g_prog = argv[1];
++++ new
+    g_prog = "/usr/bin/fcmd";

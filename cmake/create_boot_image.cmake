@@ -347,6 +347,8 @@ if(EXISTS "${VSH_ELF}")
     file(COPY_FILE "${CMAKE_CURRENT_LIST_DIR}/../tests/vsh/exec.vsh" "${EFI_BOOT_DIR}/EXEC.VSH" ONLY_IF_DIFFERENT)
     message(STATUS "EFI media includes vsh: EFI/BOOT/VSH.ELF")
 endif()
+# The self-test's group of pseudo-terminal programs, started side by side.
+file(COPY_FILE "${CMAKE_CURRENT_LIST_DIR}/../tests/selftest/pty-group.sh" "${EFI_BOOT_DIR}/PTYGRP.SH" ONLY_IF_DIFFERENT)
 set(VSHJOBS_ELF "${CMAKE_BINARY_DIR}/musl_vshjobs")
 if(EXISTS "${VSHJOBS_ELF}")
     file(COPY_FILE "${VSHJOBS_ELF}" "${EFI_BOOT_DIR}/VSHJOBS.ELF" ONLY_IF_DIFFERENT)

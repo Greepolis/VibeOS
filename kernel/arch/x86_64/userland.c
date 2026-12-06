@@ -191,23 +191,17 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
                                   "/usr/lib/vibeos/test/DYN.ELF\n"
                                   "/usr/lib/vibeos/test/THREADS.ELF\n"
                                   "/usr/lib/vibeos/test/TFORK.ELF\n"
-                                  "/usr/lib/vibeos/test/SIGNAL.ELF\n"
                                   "/usr/lib/vibeos/test/EVENTS.ELF\n"
-                                  /* login, driven through a pseudo-terminal
-                                   * (docs/shell/s2.md). */
-                                  "/usr/lib/vibeos/test/LOGINT.ELF\n"
+                                  /* SIGNAL, login, vsh's job control
+                                   * and both builds of FinalCommander, side by
+                                   * side (2026-12-06): see
+                                   * tests/selftest/pty-group.sh. */
+                                  "/usr/bin/busybox sh /usr/lib/vibeos/test/PTYGRP.SH\n"
                                   /* vsh running a script whose every answer
                                    * the gate compares (docs/shell/s4.md). */
                                   "/usr/bin/vsh /usr/lib/vibeos/test/EXEC.VSH /usr/bin/vsh\n"
-                                  /* And its job control, at a pseudo-terminal. */
-                                  "/usr/lib/vibeos/test/VSHJOBS.ELF /usr/bin/vsh\n"
                                   /* A script's interpreter (docs/shell/s5.md). */
                                   "/usr/lib/vibeos/test/SCRIPTT.ELF\n"
-                                  /* FinalCommander at a pseudo-terminal (S7). */
-                                  "/usr/lib/vibeos/test/FCMDT.ELF /usr/bin/fcmd\n"
-                                  /* And its Windows build, through the NT
-                                   * personality (S7 step 3). */
-                                  "/usr/lib/vibeos/test/FCMDT.ELF /usr/lib/windows/system32/fcmd.exe\n"
                                   /* bash, if this image was built with it. */
                                   "/usr/bin/bash /usr/lib/vibeos/test/BASHT.SH\n"
                                   /* The NT personality's first program
@@ -307,7 +301,7 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
                                    * SIGTSTP back to its default it ignores it
                                    * as ash does, and a TSTP sent then is
                                    * discarded - on Linux too. */
-                                  "sleep 30 & sleep 1; kill -TSTP $!; sleep 1; jobs; kill -CONT %1; kill %1; wait; "
+                                  "sleep 30 & sleep 1; kill -TSTP $!; sleep 0.3; jobs; kill -CONT %1; kill %1; wait; "
                                   "echo JOBCTL_$((4*5))\n"
                                   /* The terminal's own signals (s1.md step
                                    * 2), typed: a foreground cat stopped by
@@ -315,7 +309,7 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
                                    * Ctrl+C; then a cat in the background,
                                    * which reading stops with SIGTTIN. */
                                   "cat\n" "\x1a" "jobs\n" "fg\n" "\x03"
-                                  "cat & sleep 1; jobs; kill -KILL %%; wait; echo TTYJOB_$((5*5))\n"
+                                  "cat & sleep 0.5; jobs; kill -KILL %%; wait; echo TTYJOB_$((5*5))\n"
                                   /* The names in /usr/bin (docs/shell/s3.md):
                                    * how many are a build's 8.3 name, and what
                                    * ls is. */
@@ -384,13 +378,17 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
                                    * both ways, the gate on the host's end of
                                    * the last three. Before the corpus, whose
                                    * LTP tests can take the rest of a boot. */
-                                  "sh /corpus/progs.sh\n"
                                   /* The sockets' programs (docs/abi/ L5
                                    * step 4): SOCKETS.ELF's checks, BusyBox
                                    * wget against the host, a DNS lookup
-                                   * through the C library. */
-                                  "sh /corpus/progs5.sh\n"
-                                  "sh /corpus/run.sh\n"
+                                   * through the C library.
+                                   *
+                                   * Both in the background while the corpus
+                                   * runs (2026-12-06): each mostly waits on the
+                                   * host or on its own sleeps, the gate reads
+                                   * every one by its own prefix (L4P_, L5P_,
+                                   * C:), and none of them reads the terminal. */
+                                  "sh /corpus/progs.sh & sh /corpus/progs5.sh & sh /corpus/run.sh; wait\n"
                                   /* The last thing the self-test says. The boot
                                    * harness waits for this before driving the
                                    * kernel CLI, so a slower build cannot have

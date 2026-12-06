@@ -235,3 +235,22 @@ session 38 s - of which the L4/L5 programs about 8 s, mostly their own
 4.6, cmdcheck 3.2, THREADS 2.9. Every one of those is a test that waits on a
 clock by design. Getting under 60 s is a question of what the tests wait for,
 not of how the kernel wakes.
+
+**What the tests wait for, side by side (2026-12-06).** The self-test now
+starts what only waits on its own clock together: SIGNAL, login, vsh's job
+control and both FinalCommanders from `tests/selftest/pty-group.sh` (FCMDT ends
+its verdict with the build it drove, and the gate reads it by that,
+`fcmd-verdict-tag.txt` red); L4's and L5's programs in the background while the
+corpus runs; and the corpus's thirty workloads six at a time, each in its own
+directory, answers printed afterwards in listed order - Linux's output is
+unchanged. Readiness sleeps went from 1 s to 0.5. Six boots, all green:
+CLI_READY at 64.6-73.0 s against about 100 s before.
+
+Three things that did not work, and why. All thirty workloads at once ran the
+guest out of its 64 task slots (`can't fork`, the corpus never finished, and
+224 frames were left in /tmp). Eight at a time measured 88 s with pauses of
+7-15 s inside the corpus, one boot, not explained. THREADS in the group took
+15 s instead of 3 - its race rounds are what contend - so it runs alone.
+
+What remains on the path, per boot: the BusyBox session 22-27 s (the corpus
+about 10 of it), SVC_RECL 14-16 s, the group 10-11 s, cmdcheck 3-4, THREADS 3.

@@ -1068,6 +1068,22 @@ def vsh_script_differs(serial_text):
     return "extra line: " + got[len(want)] if len(got) > len(want) else None
 
 
+def fcmd_verdict(serial_text, prog):
+    """None if FCMDT said FCMD_OK for `prog`, else a reason suffix.
+
+    FCMDT ends its verdict with the program it drove, in brackets, because the
+    boot runs both builds at once: a verdict found by position - the stretch
+    from one command to the next - would hold both builds' lines."""
+    tag = " [" + prog + "]"
+    if re.search(r"write\(ring3\): FCMD_OK: [^\r\n]*" + re.escape(tag), serial_text):
+        return None
+    m = re.search(r"FCMD_FAIL: ([^\r\n]*?)" + re.escape(tag), serial_text)
+    if m:
+        return ":" + m.group(1).replace(" ", "_")
+    # Started by tests/selftest/pty-group.sh, which is what the typed line names.
+    return ":did_not_start" if "PTYGRP.SH" not in serial_text else ":no_verdict"
+
+
 def bash_script_differs(serial_text):
     """The first line bash got wrong against what it printed on Linux, or None."""
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -3680,15 +3696,12 @@ def main():
             # one too, and the Linux build's F7 job hung in two boots of six
             # with every boot green (2026-11-30).
             if disk_img and os.path.exists(os.path.join(efi_root, "EFI", "BOOT", "FCMD.ELF")):
-                start = text.find("FCMDT.ELF /usr/bin/fcmd")
-                if start < 0:
-                    problems.append("fcmd_failed:did_not_start")
-                else:
-                    after = text.find("write(ring3): $ ", start + 1)
-                    run = text[start:after if after > 0 else len(text)]
-                    if not re.search(r"write\(ring3\): FCMD_OK: ", run):
-                        m = re.search(r"FCMD_FAIL: ([^\r\n]*)", run)
-                        problems.append("fcmd_failed" + (":" + m.group(1).replace(" ", "_") if m else ""))
+                # The two builds run side by side since 2026-12-06, so a
+                # verdict is read by the program it names, not by where it
+                # falls in the log.
+                verdict = fcmd_verdict(text, "/usr/bin/fcmd")
+                if verdict is not None:
+                    problems.append("fcmd_failed" + verdict)
             elif disk_img and CORPUS_MODE == "require":
                 problems.append("corpus_program_absent:fcmd")
             # Its Windows build, through the NT personality (docs/shell/s7.md
@@ -3699,15 +3712,11 @@ def main():
             # missing function.
             fcmd_exe = os.path.join(efi_root, "usr", "lib", "windows", "system32", "fcmd.exe")
             if disk_img and os.path.exists(fcmd_exe):
-                start = text.find("FCMDT.ELF /usr/lib/windows/system32/fcmd.exe")
-                if start < 0:
+                verdict = fcmd_verdict(text, "/usr/lib/windows/system32/fcmd.exe")
+                if verdict == ":did_not_start":
                     problems.append("fcmd_exe_did_not_start")
-                else:
-                    after = text.find("write(ring3): $ ", start + 1)
-                    run = text[start:after if after > 0 else len(text)]
-                    if not re.search(r"write\(ring3\): FCMD_OK: ", run):
-                        m = re.search(r"FCMD_FAIL: ([^\r\n]*)", run)
-                        problems.append("fcmd_exe_failed" + (":" + m.group(1).replace(" ", "_") if m else ""))
+                elif verdict is not None:
+                    problems.append("fcmd_exe_failed" + verdict)
             if disk_img and os.path.exists(os.path.join(efi_root, "EFI", "BOOT", "BASH.ELF")):
                 differs = bash_script_differs(text)
                 if differs:

@@ -8,5 +8,6 @@
 
 ### the self-test does not run the corpus
 --- old
-                                  "sh /corpus/run.sh\n"
+                                  "sh /corpus/progs.sh & sh /corpus/progs5.sh & sh /corpus/run.sh; wait\n"
 +++ new
+                                  "sh /corpus/progs.sh & sh /corpus/progs5.sh & wait\n"

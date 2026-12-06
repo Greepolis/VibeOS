@@ -27,6 +27,10 @@
 
 static int g_m = -1;
 static pid_t g_child = -1;
+/* Which build this run drives, at the end of its verdict: the boot starts the
+ * two FinalCommanders side by side, and the gate tells their verdicts apart by
+ * it rather than by where in the log they fall. */
+static const char *g_prog = "?";
 static char g_buf[1 << 20];
 static size_t g_len;
 static FILE *g_keep;
@@ -160,7 +164,7 @@ static void fail(const char *what) {
             }
         }
     }
-    printf("FCMD_FAIL: %s\n", what);
+    printf("FCMD_FAIL: %s [%s]\n", what, g_prog);
     fflush(stdout);
     if (g_child > 0) {
         kill(g_child, SIGKILL);
@@ -271,6 +275,7 @@ int main(int argc, char **argv) {
     if (argc < 2) {
         fail("usage: FCMDT.ELF path-of-fcmd [transcript]");
     }
+    g_prog = argv[1];
     if (argc > 2) {
         g_keep = fopen(argv[2], "w");
     }
@@ -370,6 +375,6 @@ int main(int argc, char **argv) {
     rmdir(made);
     unlink(marker);
     rmdir(dir);
-    printf("FCMD_OK: panel, F7, F10\n");
+    printf("FCMD_OK: panel, F7, F10 [%s]\n", g_prog);
     return 0;
 }

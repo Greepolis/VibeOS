@@ -44,13 +44,38 @@ fixture() {
 # in a file and then printed tagged - so nothing a workload prints goes to the
 # terminal, where ls would lay it out in columns and a C library would buffer
 # it by lines.
+#
+# Every workload starts at once and the answers are printed afterwards, in the
+# order they are listed (2026-12-06): one after another they took twenty
+# seconds of a boot, most of it each waiting on its own sleeps and timeouts,
+# and nothing one does is in another's directory. So a workload must keep to
+# its own directory - one that writes elsewhere races its neighbours.
+#
+# Six at a time: all of them at once was "can't fork: Resource temporarily
+# unavailable" on the guest's first try - a workload is two shells and its
+# programs, and the machine has 64 task slots for everything it runs.
+NAMES=
+LIVE=0
 run() {
-    mkdir "$W/$1" && cd "$W/$1" || { echo "C:$1: cannot enter its directory"; return; }
-    fixture
-    ( $2 ) > "$W/$1.out" 2>&1
-    echo "rc=$?" >> "$W/$1.out"
-    cd "$W"
-    sed "s/^/C:$1: /" "$W/$1.out"
+    if [ "$LIVE" -ge 6 ]; then
+        wait
+        LIVE=0
+    fi
+    LIVE=$((LIVE + 1))
+    NAMES="$NAMES $1"
+    (
+        mkdir "$W/$1" && cd "$W/$1" || { echo "cannot enter its directory" > "$W/$1.out"; exit 0; }
+        fixture
+        ( $2 ) > "$W/$1.out" 2>&1
+        echo "rc=$?" >> "$W/$1.out"
+    ) &
+}
+
+answers() {
+    wait
+    for n in $NAMES; do
+        sed "s/^/C:$n: /" "$W/$n.out"
+    done
 }
 
 # perms, name and link target of `ls -l` lines: not the owner, size of a
@@ -282,8 +307,8 @@ w_children() {
     wait $p
     echo "woken by the kill: $?"
     wait
-    sleep 1 &
-    sleep 1 &
+    sleep 0.5 &
+    sleep 0.5 &
     jobs | wc -l
     wait
     echo "waited for all: $?"
@@ -412,6 +437,7 @@ run bb-ps w_ps
 run bb-proc w_proc
 run bb-dev w_dev
 run bb-limits w_limits
+answers
 # Leave nothing behind: what stays in /tmp is memory the machine does not get
 # back, and the boot gate counts it.
 cd /
