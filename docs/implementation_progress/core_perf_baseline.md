@@ -214,3 +214,24 @@ machine is latency-bound, not CPU-bound. The serial log's timestamps cannot
 show this below 50 ms (the gate reads every 0.05 s, so gaps cluster at 50-60 ms
 by construction). What the waits are waiting for - a wake that only comes on
 the next tick, a test's own sleep, the host - is the next measurement.
+
+**The waits are long, not late (2026-12-06).** Per wait site, the asleep
+core-time is nanosleep 32.6 s, poll 25, the NT waits 13.7, futex 9.6, pipe
+reads 8.9, wait-for-child 5.9, the pty master 4.4. Calls are about equal to
+ticks there, which was first read as "every wait costs a tick because its wake
+is only seen on the next interrupt". It means the opposite: those are waits
+that last many ticks and look again once a tick. Tried anyway - an IPI (vector
+0xFD, a bare EOI) to every core parked in a wait or idle, sent from
+`ks_wake_waiters`, BLOCKED to READY, ZOMBIE and every signal: 91,000 kicks a
+boot and CLI_READY at 101.4 s, inside the 95-103 s of the boots before it. Not
+committed; the diff and both logs are in `.boot-evidence/wake-kick`. (Kicking
+on every READY, preemption included, was 163,000 kicks and 102.5 s.)
+
+What the 100 s is, by shell command (the timed log, one boot): the BusyBox
+session 38 s - of which the L4/L5 programs about 8 s, mostly their own
+`sleep 1`s, and the corpus 20 s, where `bb-timeout`, `bb-kill-wait` and
+`sysvipc` are each 2.3-2.8 s of mostly deliberate sleeping - then SVC_RECL
+19 s, the two FinalCommanders 5.9 and 5.3 s, VSHJOBS 5.9, SIGNAL 5.3, LOGINT
+4.6, cmdcheck 3.2, THREADS 2.9. Every one of those is a test that waits on a
+clock by design. Getting under 60 s is a question of what the tests wait for,
+not of how the kernel wakes.
