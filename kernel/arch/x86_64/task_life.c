@@ -485,6 +485,12 @@ int hw_proc_create(hw_proc_t *p, hw_procstate_t *ps,
         p->cmdline[p->cmdline_len++] = 0;
     }
 
+    /* Without a cache identity every page is filled from `elf`, which holds
+     * `staged` bytes: a longer image would be read past the buffer, and was -
+     * M-173 filled a program from the frame table that follows it. */
+    if (file_id == 0u && len > staged) {
+        return hw_exec_refuse(VIBEOS_EXEC_NO_STAGING, path, "unstaged_without_identity");
+    }
     if (hw_aspace_create(&p->as) != 0) {
         return hw_exec_refuse(VIBEOS_EXEC_NO_ASPACE, path, "aspace_create");
     }

@@ -1019,15 +1019,34 @@ static long linux_copy_user_argv(uint64_t uvec, linux_argv_t *out) {
     return (long)count;
 }
 
-/* The file at `path` in the shared staging buffer, or what the read said. */
-static long linux_exec_stage(const char *path, uint8_t *elf, uint32_t elf_cap) {
+/* The file at `path` in the shared staging buffer, or what the read said, and
+ * in `*out_id` the cache identity its pages come from (0: none).
+ *
+ * The identity is handed back, not left in g_exec_cached_id for the caller to
+ * read later (M-173). linux_exec_cache_drop runs on every file write-back,
+ * from any core and without the exec lock, and zeroes it. An exec that read
+ * the global after a write elsewhere passed identity 0 with the file's full
+ * length, and the loader then filled every page from the 64 KiB staging
+ * buffer at the file's offsets - past its end, into the frame table. A glibc
+ * program's .dynamic came out as free-frame descriptors and ld.so crashed on
+ * a null DT_STRTAB, about one boot in three under the parallel corpus. */
+static long linux_exec_stage(const char *path, uint8_t *elf, uint32_t elf_cap, uint32_t *out_id) {
     long n;
+    uint32_t id = 0;
 
+    *out_id = 0;
     if (linux_exec_cache_hit(path)) {
-        return g_exec_cached_len;   /* already staged, byte for byte */
+        /* Both read once; a drop between them makes this a miss. */
+        id = __atomic_load_n(&g_exec_cached_id, __ATOMIC_ACQUIRE);
+        n = __atomic_load_n(&g_exec_cached_len, __ATOMIC_ACQUIRE);
+        if (n > 0 && (id != 0u || n <= (long)elf_cap)) {
+            *out_id = id;
+            return n;   /* already staged, byte for byte */
+        }
     }
     linux_exec_cache_drop();
-    n = ks_read_file_cached(path, elf, elf_cap, &g_exec_cached_id);
+    n = ks_read_file_cached(path, elf, elf_cap, &id);
+    *out_id = id;
     if (n > 0) {
         uint32_t i;
         for (i = 0; i < sizeof(g_exec_cached) - 1u && path[i]; i++) {
@@ -1035,6 +1054,7 @@ static long linux_exec_stage(const char *path, uint8_t *elf, uint32_t elf_cap) {
         }
         g_exec_cached[i] = 0;
         g_exec_cached_len = n;
+        g_exec_cached_id = id;
         /* Clear whatever the previous program left beyond this one.
          *
          * The staging buffer is shared by every exec, so a read that
@@ -1231,6 +1251,7 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
     uint32_t elf_cap;
     long n;
     uint32_t k;
+    uint32_t exec_id = 0;   /* the staged file's cache identity, held by this exec (M-173) */
     static linux_argv_t g_exec_argv;   /* under g_exec_lock, like the image buffer */
     static linux_argv_t g_exec_envp;
     const char *fallback_argv[2];
@@ -1426,7 +1447,7 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
     for (k = 0;; k++) {
         long next;
 
-        n = linux_exec_stage(path, elf, elf_cap);
+        n = linux_exec_stage(path, elf, elf_cap, &exec_id);
         if (n <= 0) {
             break;
         }
@@ -1480,7 +1501,7 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
     if (ks_image_create(&np, nps, elf, (uint64_t)n,
                         (uint64_t)elf_cap, argv,
                         g_exec_envp.slot[0] ? g_exec_envp.slot : 0, path,
-                        g_exec_cached_id) != 0) {
+                        exec_id) != 0) {
         ks_procstate_put(nps);
         ks_log(VIBEOS_LOG_ERROR, 4u, (uint64_t)n, 0,
                "execve rejected the program image");
