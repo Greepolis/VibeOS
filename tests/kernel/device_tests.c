@@ -68,6 +68,7 @@ static int irq_a(void) { trace("Ia"); return VIBEOS_DEV_IRQ_INPUT; }
 static int irq_b(void) { trace("Ib"); return 0; }
 static int irq_c(void) { trace("Ic"); return 0; }
 static int irq_v(void) { trace("Iv"); return 0; }
+static int irq_w(void) { trace("Iw"); return 0; }
 
 static void selftest_a(void) { g_selftest_held = g_held; trace("Sa"); }
 static void selftest_b(void) { trace("Sb"); }
@@ -139,8 +140,9 @@ static const vibeos_device_t d_mouse = {
     "mouse", VIBEOS_DEV_INPUT, 12, probe_ok, irq_c, 0, 0, &ops_ptr7 };
 static const vibeos_device_t d_kbd2 = {
     "kbd2", VIBEOS_DEV_INPUT, 1, 0, 0, 0, 0, &ops_keys2 };
+/* PCI too, with a handler: a second device that may share the disk's line. */
 static const vibeos_device_t d_net = {
-    "net", VIBEOS_DEV_NET, VIBEOS_DEVICE_NO_IRQ, 0, 0, 0, 0, 0 };
+    "net", VIBEOS_DEV_NET, VIBEOS_DEVICE_NO_IRQ, 0, irq_w, 0, 0, 0 };
 /* A PCI-style device: no legacy line, its interrupt arrives on its vector. */
 static const vibeos_device_t d_disk = {
     "disk", VIBEOS_DEV_BLOCK, VIBEOS_DEVICE_NO_IRQ, 0, irq_v, 0, 0, 0 };
@@ -252,8 +254,10 @@ int test_device(void) {
                 "driver picks one by hand")) { return -1; }
     g_trace[0] = 0;
     if (!expect(vibeos_device_irq_vector(VIBEOS_DEVICE_VECTOR_BASE + 5u) == 0 &&
-                strcmp(g_trace, "Iv") == 0,
-                "a registry vector reaches the device in that slot and no other")) { return -1; }
+                strcmp(g_trace, "IwIv") == 0,
+                "a registry vector reaches every PCI device and no legacy one: a PCI "
+                "line is shared, and the vector names whoever routed it last - a "
+                "third disk on AHCI's line took its interrupts (F3 step 4)")) { return -1; }
     g_trace[0] = 0;
     if (!expect(vibeos_device_irq_vector(VIBEOS_DEVICE_VECTOR_BASE + 6u) == -1 &&
                 vibeos_device_irq_vector(VIBEOS_DEVICE_VECTOR_BASE + 3u) == -1 &&

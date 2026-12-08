@@ -49,11 +49,13 @@
 
 ### only the first disk is bound
 --- old
-                                   op->timeouts);
+                    vibeos_x86_64_blk_bind(d->name, op, u, op->sectors(u));
+                }
+            }
         }
-    }
 +++ new
-                                   op->timeouts);
+                    vibeos_x86_64_blk_bind(d->name, op, u, op->sectors(u));
+                }
+            }
             break;
         }
-    }

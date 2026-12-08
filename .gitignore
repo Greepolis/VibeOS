@@ -75,6 +75,7 @@ soak-low.log
 soak-high.log
 qemu-cli-logdisk.img
 qemu-cli-logdisk-*.img
+qemu-cli-repairdisk-*.img
 wedge-summary-*.txt
 argv-hunt/
 .boot-evidence/

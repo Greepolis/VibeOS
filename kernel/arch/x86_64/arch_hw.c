@@ -2104,9 +2104,15 @@ void vibeos_x86_64_hw_early_init(const vibeos_boot_info_t *boot_info) {
                 continue;
             }
             op = (const vibeos_block_ops_t *)d->ops;
-            vibeos_x86_64_blk_bind(d->name, op->read, op->read_many, op->write,
-                                   op->write_many, op->barrier, op->sectors(),
-                                   op->timeouts);
+            {
+                uint32_t u, n = op->units ? op->units() : 0u;
+
+                /* Every disk the driver found, not only its first (F3
+                 * step 4); the boot disk is still chosen by mounting. */
+                for (u = 0; u < n; u++) {
+                    vibeos_x86_64_blk_bind(d->name, op, u, op->sectors(u));
+                }
+            }
         }
     }
     {

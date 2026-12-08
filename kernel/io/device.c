@@ -180,7 +180,26 @@ int vibeos_device_irq_vector(uint32_t vector) {
     if (i >= g_count || !g_table[i]->irq || g_table[i]->isa_irq >= 0) {
         return -1;
     }
-    return g_table[i]->irq();
+    /* Every PCI device's handler, not only the vector's owner. A PCI INTx line
+     * is shared - two virtio-blk disks, or one of them and the AHCI
+     * controller, on one line - and an I/O APIC entry carries one vector, so
+     * the vector names whichever device routed the line last, not the one that
+     * raised it. The first machine with a third disk (F3 step 4) put it on
+     * AHCI's line: the route moved the line to virtio-blk's vector, and AHCI
+     * raised every interrupt into a handler that was not its own. Each handler
+     * asks its own device whether it was the one, so calling all of them
+     * costs a register read each. */
+    {
+        uint32_t k;
+        int flags = 0;
+
+        for (k = 0; k < g_count; k++) {
+            if (g_table[k]->irq && g_table[k]->isa_irq < 0) {
+                flags |= g_table[k]->irq();
+            }
+        }
+        return flags;
+    }
 }
 
 /* ---- locks for drivers ------------------------------------------------------ */

@@ -17,14 +17,14 @@
 
 ### one late request is never notified
 --- old
-    vb_outw(g_io_base + VIRTIO_QUEUE_NOTIFY, 0);
+    vb_outw(u->io_base + VIRTIO_QUEUE_NOTIFY, 0);
 
     /* Poll for completion. */
 +++ new
     {
         static int skipped;
         if (skipped || g_timer_ticks < 3000u) {
-            vb_outw(g_io_base + VIRTIO_QUEUE_NOTIFY, 0);
+            vb_outw(u->io_base + VIRTIO_QUEUE_NOTIFY, 0);
         } else {
             skipped = 1;
         }

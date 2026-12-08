@@ -326,8 +326,35 @@ static const vibeos_klog_sink_t g_disk_sink = {
     .ctx = 0,
 };
 
+/* The label that makes a disk the log's: the first sixteen bytes of its
+ * sector 0, written by whoever prepared the medium (the boot gate today, the
+ * installer in F4). Sector 0 is otherwise the log's to leave alone.
+ *
+ * The log used to take the first disk that was not the boot disk. With one
+ * other disk that was the log disk; the day a machine had two (F3 step 4, a
+ * disk for e2fsck to repair) it was the other one, and the kernel would have
+ * written its log over whatever that disk held - on a real machine, the
+ * user's second drive. A disk is claimed because it says it is a log, not
+ * because it is not the boot disk. */
+static const char g_log_label[16] = "VIBEOS-KLOG-1\0\0";
+
+static int hw_disk_is_log(int dev_no) {
+    static uint8_t s0[512];
+    uint32_t i;
+
+    if (vibeos_blk_read((uint32_t)dev_no, 0, 1u, s0) != 0) {
+        return 0;
+    }
+    for (i = 0; i < sizeof(g_log_label); i++) {
+        if (s0[i] != (uint8_t)g_log_label[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 void hw_logsink_bringup(void) {
-    const char *verdict = "no second disk on this machine";
+    const char *verdict = "no log disk on this machine";
     vibeos_logsink_dev_t dev;
     vibeos_logsink_record_t prev;
     vibeos_blk_driver_t info;
@@ -348,8 +375,10 @@ void hw_logsink_bringup(void) {
         uint32_t i, boot = vibeos_x86_64_blk_boot_adapter();
         dev_no = -1;
         for (i = 0; i < vibeos_x86_64_blk_adapter_count(); i++) {
-            if (i != boot) {
-                dev_no = vibeos_x86_64_blk_adapter_device(i);
+            int d = vibeos_x86_64_blk_adapter_device(i);
+
+            if (i != boot && d >= 0 && hw_disk_is_log(d)) {
+                dev_no = d;
                 break;
             }
         }

@@ -1,0 +1,29 @@
+# virtio-blk drives every device it finds, not the first (F3 step 4). The gate
+# attaches a third disk on virtio-blk whichever controller the boot disk is on,
+# so every boot has two virtio-blk devices; the kernel must bind both, and the
+# log must stay on the disk labelled as the log's.
+#
+#  1. the driver stops after its first device. Expect vblk_disks=1_of_2 and
+#     disks_bound=2_of_3 - the boot itself unharmed, since the disk lost is the
+#     repair disk.
+#  2. the [VBLK] line stops saying how many. Expect vblk_disks_missing.
+#
+# Target source: kernel/arch/x86_64/virtio_blk.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/virtio_blk.c scripts/dev/cases/vblk-units-boot.txt
+
+### the driver stops after its first device
+--- old
+        g_units++;   /* published last: the unit is complete first */
+    }
++++ new
+        g_units++;   /* published last: the unit is complete first */
+        break;
+    }
+
+### the count is not reported
+--- old
+    vibeos_devline_str(&l, " disks=");
+    vibeos_devline_hex(&l, g_units);
++++ new
+    vibeos_devline_str(&l, " units=");
+    vibeos_devline_hex(&l, g_units);

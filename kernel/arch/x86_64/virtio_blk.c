@@ -5,6 +5,15 @@
  * exposing the legacy I/O register interface at BAR0. This driver enumerates it
  * on the PCI bus, sets up a single virtqueue in identity-mapped memory, and does
  * polled 512-byte sector reads - enough to back a read-only filesystem.
+ *
+ * ## More than one (F3 step 4)
+ *
+ * Every piece of this driver's state used to be a global: one queue, one
+ * header, one bounce buffer, one lock - so it drove the first virtio-blk
+ * device on the bus and no other. A machine that repairs its own disk needs to
+ * see the disk it is not running from, and F4's installer writes to one. The
+ * state is a unit now (`vblk_t`), one per device found, each with its own
+ * queue, buffer and lock; nothing is shared between two disks but the code.
  */
 
 #include <stdint.h>
@@ -33,11 +42,6 @@
  * not, so a timeout was indistinguishable from any other failure by
  * the time it reached the block layer - and VIBEOS_BLK_TIMEOUT, which
  * the boot gate asserts is zero, was produced by nobody. */
-static uint64_t g_timeouts;
-
-static uint64_t vblk_dev_timeouts(void) {
-    return g_timeouts;
-}
 
 static inline void vb_outb(uint16_t p, uint8_t v)  { __asm__ __volatile__("outb %0,%1"::"a"(v),"Nd"(p)); }
 static inline void vb_outw(uint16_t p, uint16_t v) { __asm__ __volatile__("outw %0,%1"::"a"(v),"Nd"(p)); }
@@ -114,18 +118,6 @@ struct virtio_blk_req {
     uint64_t sector;
 } __attribute__((packed));
 
-/* Static, page-aligned virtqueue region (identity-mapped: phys == virt). */
-static uint8_t g_vq[16384] __attribute__((aligned(4096)));
-static struct virtio_blk_req g_req __attribute__((aligned(16)));
-static volatile uint8_t g_status __attribute__((aligned(16)));
-
-static uint16_t g_io_base;
-static uint16_t g_qsz;
-static struct virtq_desc *g_desc;
-static struct virtq_avail *g_avail;
-static struct virtq_used *g_used;
-static uint16_t g_last_used;
-
 /* ---- I6: completion by interrupt ------------------------------------------
  *
  * The device raises an interrupt when it has put something in the used ring.
@@ -150,49 +142,84 @@ static uint16_t g_last_used;
 extern int vibeos_x86_64_ioapic_route_pci(uint8_t irq, uint8_t vector, uint32_t dest);
 extern void vibeos_x86_64_irq_probe(uint8_t gsi);
 
-static uint8_t g_bus;
-static uint8_t g_dev;
-static uint8_t g_irq_line;
-/* The interrupt vector the device registry gave this device (C7); 0 when
- * none, and then the driver polls. It used to be a literal chosen by hand. */
+/* How many devices this driver drives. Each costs its queue and its bounce
+ * buffer, about eighty kilobytes, in the kernel image. */
+#define VBLK_MAX_UNITS 4u
+
+/* Sectors per request: see VIRTIO_BLK_MAX_SECTORS's note below. */
+#define VIRTIO_BLK_MAX_SECTORS 128u
+
+typedef struct {
+    /* Page-aligned virtqueue region (identity-mapped: phys == virt). */
+    uint8_t vq[16384] __attribute__((aligned(4096)));
+    /* The data descriptor names this, never the caller's buffer: see the note
+     * at vblk_rw_n. */
+    uint8_t bounce[VIRTIO_BLK_MAX_SECTORS * 512u] __attribute__((aligned(4096)));
+    struct virtio_blk_req req __attribute__((aligned(16)));
+    volatile uint8_t status __attribute__((aligned(16)));
+
+    uint16_t io_base;
+    uint16_t qsz;
+    struct virtq_desc *desc;
+    struct virtq_avail *avail;
+    struct virtq_used *used;
+    uint16_t last_used;
+
+    uint8_t bus;
+    uint8_t dev;
+    uint8_t irq_line;
+    uint8_t irq_pin;
+    uint32_t pci_cmd;
+    uint8_t irq_ready;
+    volatile uint32_t irq_count;
+    uint64_t irq_completions;
+    uint64_t poll_completions;
+    /* How many times a wait for the device hit its bound. P7 wants every wait
+     * reachable from a syscall to have a bound *and* a counter a gate can
+     * assert on: VIBEOS_BLK_TIMEOUT, which the boot gate asserts is zero, was
+     * once produced by nobody. */
+    uint64_t timeouts;
+    /* How many times the device was reset to take back a request it never
+     * answered. On the [VBLK] line; a healthy boot has none. */
+    uint64_t resets;
+    int ready;
+    /* Sector count, read from the device's own configuration space. Asking the
+     * device beats trusting a partition table about where the disk ends. */
+    uint64_t capacity;
+    /* See blk_lock. */
+    volatile int lock;
+    /* See vblk_quiesced. */
+    int outstanding;
+} vblk_t;
+
+static vblk_t g_vb[VBLK_MAX_UNITS];
+static uint32_t g_units;
+
+/* The interrupt vector the device registry gave this driver (C7); 0 when
+ * none, and then the driver polls. Every unit's line is routed to it, and the
+ * handler asks each unit whether it was the one. */
 static uint32_t g_vector;
-static uint8_t g_irq_pin;
-static uint32_t g_pci_cmd;
-static uint8_t g_irq_ready;
-static volatile uint32_t g_irq_count;
-static uint64_t g_irq_completions;
-static uint64_t g_poll_completions;
 
 /* May this core halt while it waits?
  *
- * Two conditions, and the first was the one I assumed rather than checked.
- *
- * Interrupts must actually be enabled. The comment above says the timer would
- * wake this core even if the device never interrupted - that is true once the
- * machine is running and false during bring-up, which is where most of the
- * disk reads happen. Halting there stopped the boot dead in kernel_early_init:
- * no timer yet, interrupts off, and nothing left that could ever wake it.
- *
- * And spin a little first. A transfer this device has already finished - most
- * of them, on a host this fast - completes before the first check, so halting
- * immediately would add an interrupt round trip to the common case in order to
- * save nothing. The halt is for the rare slow transfer, which is also the only
- * case where a hundred million spins cost anything. */
+ * Interrupts must actually be enabled: halting during bring-up, with no timer
+ * yet and interrupts off, stopped the boot dead in kernel_early_init. And spin
+ * a little first: a transfer the device has already finished - most of them -
+ * completes before the first check, and halting at once would add an
+ * interrupt round trip to the common case to save nothing. */
 /* The APIC id the completion interrupt is routed to (see the route below). */
 #define VBLK_IRQ_DEST 0u
 
-static int blk_may_halt(uint64_t spins) {
+static int blk_may_halt(const vblk_t *u, uint64_t spins) {
     uint64_t flags;
 
-    if (!g_irq_ready || spins < 1024ull) {
+    if (!u->irq_ready || spins < 1024ull) {
         return 0;
     }
     /* Only the core the completion is routed to. The I/O APIC sends this
      * device's interrupt to VBLK_IRQ_DEST alone, so any other core that
-     * halted here slept until its own timer tick - up to 10 ms at 100 Hz -
-     * for a transfer that had long finished. Measured on the boot's swap
-     * load: 4,105 page writes at about 1.6 ms each, 6.5 s of the boot, almost
-     * all of it the wait. The others keep pausing; the transfer is short. */
+     * halted here slept until its own timer tick for a transfer that had long
+     * finished: 6.5 s of the boot's swap load, measured. */
     if (vibeos_x86_64_cpu_id() != VBLK_IRQ_DEST) {
         return 0;
     }
@@ -200,56 +227,40 @@ static int blk_may_halt(uint64_t spins) {
     return (flags & 0x200ull) != 0ull;   /* IF */
 }
 
+/* A counter summed over the units, for the one [VBLK] line: 0 interrupts
+ * raised, 1 completions an interrupt ended, 2 completions polling ended,
+ * 3 timeouts, 4 resets. "Did it fire at all" is the claim the gate makes of
+ * the first. */
+static uint64_t vblk_sum(uint32_t which) {
+    uint64_t n = 0;
+    uint32_t i;
 
-/* How many interrupts this device has raised.
- *
- * Reported instead of "completions attributed to the interrupt", which was the
- * first attempt and measured nothing: on a host this fast the transfer is
- * finished before the wait loop makes its first check, so there is no window
- * in which an interrupt can arrive *during* a wait. The first version therefore
- * read 0 of 14744 and looked exactly like an interrupt that never fires.
- *
- * "Did it fire at all" is the claim worth making and the one the gate can
- * assert. Whether it shortened any particular wait is a latency question, and
- * the poll counter beside it is what will answer that on a machine slow enough
- * for the difference to exist. */
-static uint64_t vblk_dev_irqs(void) {
-    return (uint64_t)g_irq_count;
-}
-
-static uint64_t vblk_dev_irq_completions(void) {
-    return g_irq_completions;
-}
-
-static uint64_t vblk_dev_poll_completions(void) {
-    return g_poll_completions;
+    for (i = 0; i < g_units; i++) {
+        n += which == 0u ? (uint64_t)g_vb[i].irq_count
+           : which == 1u ? g_vb[i].irq_completions
+           : which == 2u ? g_vb[i].poll_completions
+           : which == 3u ? g_vb[i].timeouts
+           : g_vb[i].resets;
+    }
+    return n;
 }
 
 /* Called from the interrupt dispatcher. Acks the device and says that
  * something arrived; it deliberately does not touch the used ring, so there is
  * exactly one place that consumes completions and it is the waiter. Two
- * consumers of one ring is the defect this driver already had once, when two
- * cores raced over a single used index. */
+ * consumers of one ring is the defect this driver already had once.
+ *
+ * The line may be shared, by two of these or by anything else, so each unit is
+ * asked: bit 0 of the ISR says its queue has something, and reading the ISR is
+ * the acknowledgement. */
 static void vblk_dev_irq(void) {
-    if (g_io_base == 0u) {
-        return;
+    uint32_t i;
+
+    for (i = 0; i < g_units; i++) {
+        if (g_vb[i].io_base != 0u && (vb_inb(g_vb[i].io_base + VIRTIO_ISR) & 1u)) {
+            g_vb[i].irq_count++;
+        }
     }
-    (void)vb_inb(g_io_base + VIRTIO_ISR);   /* ack; reading clears it */
-    g_irq_count++;
-}
-static int g_ready;
-
-/* Sector count, read from the device's own configuration space. Asking the
- * device beats trusting a partition table about where the disk ends: GPT
- * validates its entries against the disk size, so a wrong size there turns a
- * bad table into an accepted one. */
-static uint64_t g_capacity;
-
-/* What the device said it holds. Exposed so the block layer can bounds-check
- * requests against it - a device with no size cannot have its requests
- * checked, and the layer refuses to register one. */
-static uint64_t vblk_dev_sectors(void) {
-    return g_capacity;
 }
 
 static uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1u) & ~(a - 1u); }
@@ -268,25 +279,25 @@ static uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1u) & ~(a - 1
  * Interrupts stay on. Nothing in an interrupt handler touches the disk, so a
  * handler can never want this lock, and a two-megabyte transfer with the timer
  * off is exactly the thing that has been mistaken for a hang here before. */
-static volatile int g_blk_lock;
-
-static void blk_lock(void) {
-    while (__sync_lock_test_and_set(&g_blk_lock, 1)) {
-        while (g_blk_lock) {
+static void blk_lock(vblk_t *u) {
+    while (__sync_lock_test_and_set(&u->lock, 1)) {
+        while (u->lock) {
             __asm__ __volatile__("pause" ::: "memory");
         }
     }
 }
 
-static void blk_unlock(void) {
-    __sync_lock_release(&g_blk_lock);
+static void blk_unlock(vblk_t *u) {
+    __sync_lock_release(&u->lock);
 }
 
-/* Find the transitional virtio-blk device and return its BAR0 I/O base. */
-static uint16_t virtio_blk_find(void) {
+/* Find the next transitional virtio-blk device from PCI table entry *k on,
+ * fill the unit's PCI fields, and return its BAR0 I/O base; *k is left past it
+ * so the next call finds the next one. */
+static uint16_t virtio_blk_find(vblk_t *u, uint32_t *k_io) {
     uint32_t k;
     /* Through the machine's table, read once (#163), not a scan of its own. */
-    for (k = 0; k < hw_pci_count(); k++) {
+    for (k = *k_io; k < hw_pci_count(); k++) {
         {
             const hw_pci_fn_t *pf = hw_pci_at(k);
             uint8_t bus = pf->bus, dev = pf->dev;
@@ -323,15 +334,17 @@ static uint16_t virtio_blk_find(void) {
              * wrong on a machine with two of them. */
             {
                 uint32_t ints = pci_read32((uint8_t)bus, (uint8_t)dev, 0, 0x3Cu);
-                g_irq_line = (uint8_t)(ints & 0xFFu);
-                g_irq_pin = (uint8_t)((ints >> 8) & 0xFFu);
-                g_pci_cmd = pci_read32((uint8_t)bus, (uint8_t)dev, 0, 0x04u);
-                g_bus = (uint8_t)bus;
-                g_dev = (uint8_t)dev;
+                u->irq_line = (uint8_t)(ints & 0xFFu);
+                u->irq_pin = (uint8_t)((ints >> 8) & 0xFFu);
+                u->pci_cmd = pci_read32((uint8_t)bus, (uint8_t)dev, 0, 0x04u);
+                u->bus = (uint8_t)bus;
+                u->dev = (uint8_t)dev;
             }
+            *k_io = k + 1u;
             return (uint16_t)(bar0 & 0xFFFCu);
         }
     }
+    *k_io = k;
     return 0;
 }
 
@@ -339,65 +352,65 @@ static uint16_t virtio_blk_find(void) {
  * and the recovery after a timeout (issue #176) are the same sequence, and a
  * second copy would be the one that drifts. The queue size is read again,
  * because a reset device is entitled to forget it. 0 on success. */
-static int vblk_queue_setup(void) {
+static int vblk_queue_setup(vblk_t *u) {
     uint64_t desc_off, avail_off, used_off;
     uint32_t i;
 
-    vb_outb(g_io_base + VIRTIO_STATUS, 0);                       /* reset      */
-    vb_outb(g_io_base + VIRTIO_STATUS, VIRTIO_STATUS_ACK);
-    vb_outb(g_io_base + VIRTIO_STATUS, VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER);
-    (void)vb_inl(g_io_base + VIRTIO_HOST_FEATURES);
-    vb_outl(g_io_base + VIRTIO_GUEST_FEATURES, 0);              /* no features */
+    vb_outb(u->io_base + VIRTIO_STATUS, 0);                       /* reset      */
+    vb_outb(u->io_base + VIRTIO_STATUS, VIRTIO_STATUS_ACK);
+    vb_outb(u->io_base + VIRTIO_STATUS, VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER);
+    (void)vb_inl(u->io_base + VIRTIO_HOST_FEATURES);
+    vb_outl(u->io_base + VIRTIO_GUEST_FEATURES, 0);              /* no features */
 
-    vb_outw(g_io_base + VIRTIO_QUEUE_SELECT, 0);
-    g_qsz = vb_inw(g_io_base + VIRTIO_QUEUE_SIZE);
+    vb_outw(u->io_base + VIRTIO_QUEUE_SELECT, 0);
+    u->qsz = vb_inw(u->io_base + VIRTIO_QUEUE_SIZE);
     /* A request is a chain of three descriptors - header, data, status - so a
      * queue shorter than that put the third past the table, onto the
      * available ring the device reads (issue #185). */
-    if (g_qsz < 3u || g_qsz > 256u) {
+    if (u->qsz < 3u || u->qsz > 256u) {
         vibeos_x86_64_serial_puts("[VIRTIO] unsupported queue size\n");
         return -1;
     }
 
-    for (i = 0; i < sizeof(g_vq); i++) {
-        g_vq[i] = 0;
+    for (i = 0; i < sizeof(u->vq); i++) {
+        u->vq[i] = 0;
     }
     desc_off = 0;
-    avail_off = (uint64_t)g_qsz * sizeof(struct virtq_desc);
-    used_off = align_up(avail_off + 6u + 2u * g_qsz, 4096u);
-    if (used_off + 6u + 8u * g_qsz > sizeof(g_vq)) {
+    avail_off = (uint64_t)u->qsz * sizeof(struct virtq_desc);
+    used_off = align_up(avail_off + 6u + 2u * u->qsz, 4096u);
+    if (used_off + 6u + 8u * u->qsz > sizeof(u->vq)) {
         vibeos_x86_64_serial_puts("[VIRTIO] virtqueue too large for static buffer\n");
         return -1;
     }
-    g_desc = (struct virtq_desc *)(void *)(g_vq + desc_off);
-    g_avail = (struct virtq_avail *)(void *)(g_vq + avail_off);
-    g_used = (struct virtq_used *)(void *)(g_vq + used_off);
-    g_last_used = 0;
+    u->desc = (struct virtq_desc *)(void *)(u->vq + desc_off);
+    u->avail = (struct virtq_avail *)(void *)(u->vq + avail_off);
+    u->used = (struct virtq_used *)(void *)(u->vq + used_off);
+    u->last_used = 0;
 
     /* Legacy: queue address is the page frame number of the queue region. */
-    vb_outl(g_io_base + VIRTIO_QUEUE_PFN, (uint32_t)((uint64_t)(uintptr_t)g_vq >> 12));
+    vb_outl(u->io_base + VIRTIO_QUEUE_PFN, (uint32_t)((uint64_t)(uintptr_t)u->vq >> 12));
 
-    vb_outb(g_io_base + VIRTIO_STATUS,
+    vb_outb(u->io_base + VIRTIO_STATUS,
             VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER | VIRTIO_STATUS_DRIVER_OK);
     return 0;
 }
 
-static int vblk_dev_init(void) {
+static int vblk_unit_init(vblk_t *u, uint32_t *k) {
 
-    g_io_base = virtio_blk_find();
-    if (g_io_base == 0) {
-        vibeos_x86_64_serial_puts("[VIRTIO] no virtio-blk device found\n");
+    u->io_base = virtio_blk_find(u, k);
+    if (u->io_base == 0) {
         return -1;
     }
 
-    if (vblk_queue_setup() != 0) {
+    if (vblk_queue_setup(u) != 0) {
+        u->io_base = 0;
         return -1;
     }
 
     /* Device-specific configuration follows the legacy header at offset 20
      * while MSI-X is disabled, and capacity is its first field. */
-    g_capacity = (uint64_t)vb_inl(g_io_base + 20u) |
-                 ((uint64_t)vb_inl(g_io_base + 24u) << 32);
+    u->capacity = (uint64_t)vb_inl(u->io_base + 20u) |
+                 ((uint64_t)vb_inl(u->io_base + 24u) << 32);
 
     /* Route the device's interrupt to vector 43, next to the two the PS/2
      * controller already uses. Failure is not fatal: the wait falls back to
@@ -445,9 +458,9 @@ static int vblk_dev_init(void) {
      * The driver is correct meanwhile: it polls, exactly as it did before, and
      * the counters below say so out loud rather than leaving it to be noticed.
      */
-    if (g_vector != 0u && g_irq_line != 0u && g_irq_line < 24u &&
-        vibeos_x86_64_ioapic_route_pci(g_irq_line, (uint8_t)g_vector, VBLK_IRQ_DEST) == 0) {
-        g_irq_ready = 1u;
+    if (g_vector != 0u && u->irq_line != 0u && u->irq_line < 24u &&
+        vibeos_x86_64_ioapic_route_pci(u->irq_line, (uint8_t)g_vector, VBLK_IRQ_DEST) == 0) {
+        u->irq_ready = 1u;
     }
     /* The other side of the wire, now that the interrupt controller has been
      * cleared of suspicion. Two facts:
@@ -463,12 +476,12 @@ static int vblk_dev_init(void) {
      *     without anything being wrong with the routing.
      */
     {
-        uint8_t cap = (uint8_t)(pci_read32(g_bus, g_dev, 0, 0x34u) & 0xFFu);
+        uint8_t cap = (uint8_t)(pci_read32(u->bus, u->dev, 0, 0x34u) & 0xFFu);
         uint32_t msix_ctrl = 0xFFFFFFFFu;
         uint32_t guard = 0;
 
         while (cap >= 0x40u && guard++ < 48u) {
-            uint32_t hdr = pci_read32(g_bus, g_dev, 0, cap);
+            uint32_t hdr = pci_read32(u->bus, u->dev, 0, cap);
             if ((hdr & 0xFFu) == 0x11u) {        /* MSI-X */
                 msix_ctrl = hdr >> 16;
                 break;
@@ -477,27 +490,50 @@ static int vblk_dev_init(void) {
         }
         vibeos_x86_64_serial_lock();
         vibeos_x86_64_serial_puts("[VIRTIO] avail_flags=0x");
-        vibeos_x86_64_serial_print_hex((uint64_t)g_avail->flags);
+        vibeos_x86_64_serial_print_hex((uint64_t)u->avail->flags);
         vibeos_x86_64_serial_puts(" msix_ctrl=0x");
         vibeos_x86_64_serial_print_hex((uint64_t)msix_ctrl);
         vibeos_x86_64_serial_puts("\n");
         vibeos_x86_64_serial_unlock();
     }
-    vibeos_x86_64_irq_probe(g_irq_line);
+    vibeos_x86_64_irq_probe(u->irq_line);
     vibeos_x86_64_serial_puts("[VIRTIO] blk irq line=0x");
-    vibeos_x86_64_serial_print_hex((uint64_t)g_irq_line);
+    vibeos_x86_64_serial_print_hex((uint64_t)u->irq_line);
     vibeos_x86_64_serial_puts(" pin=0x");
-    vibeos_x86_64_serial_print_hex((uint64_t)g_irq_pin);
+    vibeos_x86_64_serial_print_hex((uint64_t)u->irq_pin);
     vibeos_x86_64_serial_puts(" cmd=0x");
-    vibeos_x86_64_serial_print_hex((uint64_t)g_pci_cmd);
-    vibeos_x86_64_serial_puts(g_irq_ready ? " routed\n" : " NOT routed\n");
+    vibeos_x86_64_serial_print_hex((uint64_t)u->pci_cmd);
+    vibeos_x86_64_serial_puts(u->irq_ready ? " routed\n" : " NOT routed\n");
 
-    g_ready = 1;
+    u->ready = 1;
     vibeos_x86_64_serial_puts("[VIRTIO] virtio-blk ready (io=0x");
-    vibeos_x86_64_serial_print_hex(g_io_base);
+    vibeos_x86_64_serial_print_hex(u->io_base);
     vibeos_x86_64_serial_puts(" qsz=0x");
-    vibeos_x86_64_serial_print_hex(g_qsz);
+    vibeos_x86_64_serial_print_hex(u->qsz);
     vibeos_x86_64_serial_puts(")\n");
+    return 0;
+}
+
+/* Every virtio-blk device on the bus, in table order, up to VBLK_MAX_UNITS.
+ * 0 when at least one came up. */
+static int vblk_dev_init(void) {
+    uint32_t k = 0;
+
+    while (g_units < VBLK_MAX_UNITS) {
+        vblk_t *u = &g_vb[g_units];
+
+        if (vblk_unit_init(u, &k) != 0) {
+            if (u->io_base == 0u && k >= hw_pci_count()) {
+                break;
+            }
+            continue;   /* this one would not set up; try the next */
+        }
+        g_units++;   /* published last: the unit is complete first */
+    }
+    if (g_units == 0u) {
+        vibeos_x86_64_serial_puts("[VIRTIO] no virtio-blk device found\n");
+        return -1;
+    }
     return 0;
 }
 
@@ -513,8 +549,6 @@ static int vblk_dev_init(void) {
  * emulation. virtio-blk takes the transfer size from the data descriptor, so
  * the same three descriptors can carry sixty-four kilobytes as easily as one
  * sector. */
-#define VIRTIO_BLK_MAX_SECTORS 128u
-
 /* The data descriptor names this, never the caller's buffer.
  *
  * A request that times out is still the device's (#176), and the device may
@@ -524,7 +558,6 @@ static int vblk_dev_init(void) {
  * there now. The driver owns this buffer, and while a request is outstanding
  * nothing else is submitted, so a late transfer lands here and nowhere else.
  * Under the disk lock; one copy per request is the price. */
-static uint8_t g_bounce[VIRTIO_BLK_MAX_SECTORS * 512u] __attribute__((aligned(4096)));
 
 /* The completion of the one request in flight, taken off the used ring. The
  * index moving said only that the device added something: it must have added
@@ -533,12 +566,12 @@ static uint8_t g_bounce[VIRTIO_BLK_MAX_SECTORS * 512u] __attribute__((aligned(40
  * status byte and bounce buffer are not its result (issue #187). The index is
  * taken whatever it says, so a bad completion is not consumed again by the
  * next request. Returns 1 for a completion of this request. */
-static int vblk_take_completion(void) {
-    uint16_t idx = g_used->idx;
-    uint16_t slot = (uint16_t)(g_last_used % g_qsz);
-    int ok = (uint16_t)(idx - g_last_used) == 1u && g_used->ring[slot].id == 0u;
+static int vblk_take_completion(vblk_t *u) {
+    uint16_t idx = u->used->idx;
+    uint16_t slot = (uint16_t)(u->last_used % u->qsz);
+    int ok = (uint16_t)(idx - u->last_used) == 1u && u->used->ring[slot].id == 0u;
 
-    g_last_used = idx;
+    u->last_used = idx;
     if (!ok) {
         vibeos_x86_64_serial_puts("[VIRTIO] completion for no request in flight\n");
     }
@@ -546,16 +579,14 @@ static int vblk_take_completion(void) {
 }
 
 /* A request that timed out is the device's until the device is reset: its
- * descriptors name g_req, g_status and g_bounce, and it may yet follow them.
+ * descriptors name u->req, u->status and u->bounce, and it may yet follow them.
  * The timeout resets it at once (vblk_reset, below); if that fails the flag
  * stays set and the next request resets again instead of being refused for
  * the rest of the boot (issue #176). A completion that does turn up late is
  * taken off and dropped - it answers nobody now. Under the lock. */
-static int g_blk_outstanding;
 
 /* How many times the device was reset to take back a request it never
  * answered. On the [VBLK] line; a healthy boot has none. */
-static uint64_t g_resets;
 
 /* Take the queue back from a device that will not give it back (issue #176).
  * Writing 0 to the status register is a reset, and by the virtio spec a reset
@@ -566,76 +597,76 @@ static uint64_t g_resets;
  * g_ahci_outstanding waits for the late completion instead; virtio has a
  * reset that is defined to end it, so it does not wait.
  * Under the lock. 0 when the queue is the driver's again. */
-static int vblk_reset(void) {
-    g_resets++;
+static int vblk_reset(vblk_t *u) {
+    u->resets++;
     vibeos_x86_64_serial_puts("[VIRTIO] device reset after a timeout\n");
-    if (vblk_queue_setup() != 0) {
+    if (vblk_queue_setup(u) != 0) {
         return -1;
     }
-    g_blk_outstanding = 0;
+    u->outstanding = 0;
     return 0;
 }
 
-static int vblk_quiesced(void) {
-    if (!g_blk_outstanding) {
+static int vblk_quiesced(vblk_t *u) {
+    if (!u->outstanding) {
         return 0;
     }
-    if (g_used->idx == g_last_used) {
+    if (u->used->idx == u->last_used) {
         /* Still unanswered: the reset at the timeout did not take, so the
          * first request after it tries again rather than being refused. */
-        return vblk_reset();
+        return vblk_reset(u);
     }
-    g_last_used = g_used->idx;
-    g_blk_outstanding = 0;
+    u->last_used = u->used->idx;
+    u->outstanding = 0;
     return 0;
 }
 
-static int virtio_blk_rw_n(uint64_t sector, void *buf, uint32_t sectors, int write) {
+static int virtio_blk_rw_n(vblk_t *u, uint64_t sector, void *buf, uint32_t sectors, int write) {
     uint16_t head;
 
-    if (!g_ready || !buf || sectors == 0u || sectors > VIRTIO_BLK_MAX_SECTORS) {
+    if (!u->ready || !buf || sectors == 0u || sectors > VIRTIO_BLK_MAX_SECTORS) {
         return -1;
     }
-    blk_lock();
-    if (vblk_quiesced() != 0) {
-        blk_unlock();
+    blk_lock(u);
+    if (vblk_quiesced(u) != 0) {
+        blk_unlock(u);
         return -1;
     }
-    g_req.type = write ? 1u : 0u;   /* OUT (write) / IN (read) */
-    g_req.reserved = 0;
-    g_req.sector = sector;
-    g_status = 0xFF;
+    u->req.type = write ? 1u : 0u;   /* OUT (write) / IN (read) */
+    u->req.reserved = 0;
+    u->req.sector = sector;
+    u->status = 0xFF;
 
-    g_desc[0].addr = (uint64_t)(uintptr_t)&g_req;
-    g_desc[0].len = sizeof(struct virtio_blk_req);
-    g_desc[0].flags = VRING_DESC_F_NEXT;
-    g_desc[0].next = 1;
+    u->desc[0].addr = (uint64_t)(uintptr_t)&u->req;
+    u->desc[0].len = sizeof(struct virtio_blk_req);
+    u->desc[0].flags = VRING_DESC_F_NEXT;
+    u->desc[0].next = 1;
     if (write) {
-        __builtin_memcpy(g_bounce, buf, 512u * sectors);
+        __builtin_memcpy(u->bounce, buf, 512u * sectors);
     }
-    g_desc[1].addr = (uint64_t)(uintptr_t)g_bounce;
-    g_desc[1].len = 512u * sectors;
-    g_desc[1].flags = write ? VRING_DESC_F_NEXT
+    u->desc[1].addr = (uint64_t)(uintptr_t)u->bounce;
+    u->desc[1].len = 512u * sectors;
+    u->desc[1].flags = write ? VRING_DESC_F_NEXT
                             : (VRING_DESC_F_NEXT | VRING_DESC_F_WRITE);
-    g_desc[1].next = 2;
-    g_desc[2].addr = (uint64_t)(uintptr_t)&g_status;
-    g_desc[2].len = 1;
-    g_desc[2].flags = VRING_DESC_F_WRITE;
-    g_desc[2].next = 0;
+    u->desc[1].next = 2;
+    u->desc[2].addr = (uint64_t)(uintptr_t)&u->status;
+    u->desc[2].len = 1;
+    u->desc[2].flags = VRING_DESC_F_WRITE;
+    u->desc[2].next = 0;
 
-    head = g_avail->idx % g_qsz;
-    g_avail->ring[head] = 0; /* descriptor chain head */
+    head = u->avail->idx % u->qsz;
+    u->avail->ring[head] = 0; /* descriptor chain head */
     __asm__ __volatile__("sfence" ::: "memory");
-    g_avail->idx++;
+    u->avail->idx++;
     __asm__ __volatile__("sfence" ::: "memory");
 
-    vb_outw(g_io_base + VIRTIO_QUEUE_NOTIFY, 0);
+    vb_outw(u->io_base + VIRTIO_QUEUE_NOTIFY, 0);
 
     /* Poll for completion. */
     {
         uint64_t spins = 0;
         uint64_t t0 = g_timer_ticks, tsc0 = hw_tsc();
-        uint32_t irq_before = g_irq_count;
+        uint32_t irq_before = u->irq_count;
 
         /* Waits rather than spins.
          *
@@ -652,24 +683,24 @@ static int virtio_blk_rw_n(uint64_t sector, void *buf, uint32_t sectors, int wri
          * arrived. A missed interrupt therefore costs a tick of latency and
          * not a hang. The bound stays exactly as it was: a wait that can end
          * for two reasons still needs one that ends it for certain. */
-        while (g_used->idx == g_last_used) {
+        while (u->used->idx == u->last_used) {
             if (++spins > 100000000ull || g_timer_ticks - t0 > VBLK_REQ_TICKS ||
                 hw_tsc() - tsc0 > HW_DEV_WAIT_TSC) {
                 /* Counted, not only printed. The bound existing is half of
                  * P7's latency property; the other half is a number a gate can
                  * assert, and a serial line is not one - this project has a
                  * rule about that. */
-                g_timeouts++;
-                g_blk_outstanding = 1;
+                u->timeouts++;
+                u->outstanding = 1;
                 /* Leaving the lock held here would turn one timed-out request
                  * into a machine that never reads a sector again. */
                 vibeos_x86_64_serial_puts(write ? "[VIRTIO] write timeout\n"
                                                 : "[VIRTIO] read timeout\n");
-                (void)vblk_reset();
-                blk_unlock();
+                (void)vblk_reset(u);
+                blk_unlock(u);
                 return -1;
             }
-            if (blk_may_halt(spins)) {
+            if (blk_may_halt(u, spins)) {
                 __asm__ __volatile__("hlt" ::: "memory");
             } else {
                 __asm__ __volatile__("pause" ::: "memory");
@@ -678,40 +709,37 @@ static int virtio_blk_rw_n(uint64_t sector, void *buf, uint32_t sectors, int wri
         /* Which of the two ended the wait. Counted outside the loop so that a
          * transfer the device had already finished before the first check -
          * which is most of them on a fast host - is still attributed. */
-        if (g_irq_count != irq_before) {
-            g_irq_completions++;
+        if (u->irq_count != irq_before) {
+            u->irq_completions++;
         } else {
-            g_poll_completions++;
+            u->poll_completions++;
         }
     }
     {
-        int rc = vblk_take_completion() && g_status == 0 ? 0 : -1;
+        int rc = vblk_take_completion(u) && u->status == 0 ? 0 : -1;
 
         if (rc == 0 && !write) {
-            __builtin_memcpy(buf, g_bounce, 512u * sectors);
+            __builtin_memcpy(buf, u->bounce, 512u * sectors);
         }
-        (void)vb_inb(g_io_base + VIRTIO_ISR); /* ack */
-        blk_unlock();
+        (void)vb_inb(u->io_base + VIRTIO_ISR); /* ack */
+        blk_unlock(u);
         return rc;
     }
 }
 
-static int vblk_dev_read(uint64_t sector, void *buf) {
-    return virtio_blk_rw_n(sector, buf, 1u, 0);
-}
-
-static int vblk_dev_write(uint64_t sector, const void *buf) {
-    return virtio_blk_rw_n(sector, (void *)(uintptr_t)buf, 1u, 1);
-}
-
 /* Read a run of consecutive sectors in as few requests as the device allows.
  * `buf` must have room for `sectors` * 512 bytes. */
-static int vblk_dev_read_many(uint64_t sector, void *buf, uint32_t sectors) {
+static int vblk_dev_read_many(uint32_t unit, uint64_t sector, void *buf, uint32_t sectors) {
+    vblk_t *u = unit < g_units ? &g_vb[unit] : 0;
     uint8_t *out = (uint8_t *)buf;
+
+    if (!u) {
+        return -1;
+    }
 
     while (sectors > 0u) {
         uint32_t n = (sectors > VIRTIO_BLK_MAX_SECTORS) ? VIRTIO_BLK_MAX_SECTORS : sectors;
-        if (virtio_blk_rw_n(sector, out, n, 0) != 0) {
+        if (virtio_blk_rw_n(u, sector, out, n, 0) != 0) {
             return -1;
         }
         sector += n;
@@ -734,13 +762,18 @@ static int vblk_dev_read_many(uint64_t sector, void *buf, uint32_t sectors) {
  * exactly one place, with the driver's own signature saying it does not write
  * through it, is better than a union that has to be read correctly at each
  * use. */
-static int vblk_dev_write_many(uint64_t sector, const void *buf,
-                                        uint32_t sectors) {
+static int vblk_dev_write_many(uint32_t unit, uint64_t sector, const void *buf,
+                               uint32_t sectors) {
+    vblk_t *u = unit < g_units ? &g_vb[unit] : 0;
     const uint8_t *in = (const uint8_t *)buf;
+
+    if (!u) {
+        return -1;
+    }
 
     while (sectors > 0u) {
         uint32_t n = (sectors > VIRTIO_BLK_MAX_SECTORS) ? VIRTIO_BLK_MAX_SECTORS : sectors;
-        if (virtio_blk_rw_n(sector, (void *)(uintptr_t)in, n, 1) != 0) {
+        if (virtio_blk_rw_n(u, sector, (void *)(uintptr_t)in, n, 1) != 0) {
             return -1;
         }
         sector += n;
@@ -761,89 +794,92 @@ static int vblk_dev_write_many(uint64_t sector, const void *buf,
  *
  * `sector` is required to be zero for a flush; sending anything else is a
  * request the specification does not define. */
-static int vblk_dev_barrier(void) {
+static int vblk_dev_barrier(uint32_t unit) {
+    vblk_t *u = unit < g_units ? &g_vb[unit] : 0;
     uint16_t head;
     uint64_t spins = 0;
     uint64_t t0, tsc0;
 
-    if (!g_ready) {
+    if (!u || !u->ready) {
         return -1;
     }
-    blk_lock();
-    if (vblk_quiesced() != 0) {
-        blk_unlock();
+    blk_lock(u);
+    if (vblk_quiesced(u) != 0) {
+        blk_unlock(u);
         return -1;
     }
-    g_req.type = 4u;             /* VIRTIO_BLK_T_FLUSH */
-    g_req.reserved = 0;
-    g_req.sector = 0;
-    g_status = 0xFF;
+    u->req.type = 4u;             /* VIRTIO_BLK_T_FLUSH */
+    u->req.reserved = 0;
+    u->req.sector = 0;
+    u->status = 0xFF;
 
-    g_desc[0].addr = (uint64_t)(uintptr_t)&g_req;
-    g_desc[0].len = sizeof(struct virtio_blk_req);
-    g_desc[0].flags = VRING_DESC_F_NEXT;
-    g_desc[0].next = 1;
-    g_desc[1].addr = (uint64_t)(uintptr_t)&g_status;
-    g_desc[1].len = 1;
-    g_desc[1].flags = VRING_DESC_F_WRITE;
-    g_desc[1].next = 0;
+    u->desc[0].addr = (uint64_t)(uintptr_t)&u->req;
+    u->desc[0].len = sizeof(struct virtio_blk_req);
+    u->desc[0].flags = VRING_DESC_F_NEXT;
+    u->desc[0].next = 1;
+    u->desc[1].addr = (uint64_t)(uintptr_t)&u->status;
+    u->desc[1].len = 1;
+    u->desc[1].flags = VRING_DESC_F_WRITE;
+    u->desc[1].next = 0;
 
-    head = g_avail->idx % g_qsz;
-    g_avail->ring[head] = 0;
+    head = u->avail->idx % u->qsz;
+    u->avail->ring[head] = 0;
     __asm__ __volatile__("sfence" ::: "memory");
-    g_avail->idx++;
+    u->avail->idx++;
     __asm__ __volatile__("sfence" ::: "memory");
-    vb_outw(g_io_base + VIRTIO_QUEUE_NOTIFY, 0);
+    vb_outw(u->io_base + VIRTIO_QUEUE_NOTIFY, 0);
 
     t0 = g_timer_ticks;
     tsc0 = hw_tsc();
-    while (g_used->idx == g_last_used) {
+    while (u->used->idx == u->last_used) {
         if (++spins > 100000000ull || g_timer_ticks - t0 > VBLK_REQ_TICKS ||
             hw_tsc() - tsc0 > HW_DEV_WAIT_TSC) {
             /* Bounded like every other wait here, and counted in the same
              * place: a barrier that hung would stop the machine at exactly the
              * moment somebody was trying to make data durable. In time, for
              * the reason at VBLK_REQ_TICKS. */
-            g_timeouts++;
-            g_blk_outstanding = 1;
+            u->timeouts++;
+            u->outstanding = 1;
             vibeos_x86_64_serial_puts("[VIRTIO] flush timeout\n");
-            (void)vblk_reset();
-            blk_unlock();
+            (void)vblk_reset(u);
+            blk_unlock(u);
             return -1;
         }
         /* Waits rather than spins, for the reason written at the transfer
          * loop above: the ring stays the only thing that says what completed,
          * and the interrupt only says that something did. */
-        if (blk_may_halt(spins)) {
+        if (blk_may_halt(u, spins)) {
             __asm__ __volatile__("hlt" ::: "memory");
         } else {
             __asm__ __volatile__("pause" ::: "memory");
         }
     }
     {
-        int rc = vblk_take_completion() && g_status == 0 ? 0 : -1;
+        int rc = vblk_take_completion(u) && u->status == 0 ? 0 : -1;
 
-        (void)vb_inb(g_io_base + VIRTIO_ISR);
-        blk_unlock();
+        (void)vb_inb(u->io_base + VIRTIO_ISR);
+        blk_unlock(u);
         return rc;
     }
 }
 
-/* Its counters, on its own line (C7): three accessors kmain.c called through
- * weak defaults. The gate reads the three names in this order, not the line. */
+/* Its counters, on its own line (C7), summed over the units: the gate reads
+ * the names in this order, not the line. `disks` says how many there were. */
 static void vblk_dev_report(vibeos_dev_write_fn out, void *ctx) {
     vibeos_devline_t l;
 
     vibeos_devline_start(&l, "[VBLK] blk_irqs=");
-    vibeos_devline_hex(&l, vblk_dev_irqs());
+    vibeos_devline_hex(&l, vblk_sum(0));
     vibeos_devline_str(&l, " blk_irq_completions=");
-    vibeos_devline_hex(&l, vblk_dev_irq_completions());
+    vibeos_devline_hex(&l, vblk_sum(1));
     vibeos_devline_str(&l, " blk_poll_completions=");
-    vibeos_devline_hex(&l, vblk_dev_poll_completions());
+    vibeos_devline_hex(&l, vblk_sum(2));
     vibeos_devline_str(&l, " timeouts=");
-    vibeos_devline_hex(&l, vblk_dev_timeouts());
+    vibeos_devline_hex(&l, vblk_sum(3));
     vibeos_devline_str(&l, " resets=");
-    vibeos_devline_hex(&l, g_resets);
+    vibeos_devline_hex(&l, vblk_sum(4));
+    vibeos_devline_str(&l, " disks=");
+    vibeos_devline_hex(&l, g_units);
     vibeos_devline_end(&l, out, ctx);
 }
 
@@ -858,17 +894,24 @@ static int vblk_dev_probe(const vibeos_dev_env_t *env) {
     return vblk_dev_init();
 }
 
-static uint64_t vblk_dev_sectors_now(void) {
-    return vblk_dev_sectors();
+static uint32_t vblk_dev_units(void) {
+    return g_units;
+}
+
+static uint64_t vblk_dev_sectors(uint32_t unit) {
+    return unit < g_units ? g_vb[unit].capacity : 0ull;
+}
+
+static uint64_t vblk_dev_timeouts(uint32_t unit) {
+    return unit < g_units ? g_vb[unit].timeouts : 0ull;
 }
 
 static const vibeos_block_ops_t g_vblk_dev_ops = {
-    .read = vblk_dev_read,
+    .units = vblk_dev_units,
     .read_many = vblk_dev_read_many,
-    .write = vblk_dev_write,
     .write_many = vblk_dev_write_many,
     .barrier = vblk_dev_barrier,
-    .sectors = vblk_dev_sectors_now,
+    .sectors = vblk_dev_sectors,
     .timeouts = vblk_dev_timeouts,
 };
 

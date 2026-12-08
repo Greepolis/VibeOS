@@ -86,14 +86,10 @@ void vibeos_x86_64_log_dump_recent(uint32_t want);
 /* `timeouts` is how the bound firing gets a name. Without it a driver's
  * timeout is a -1 like any other, VIBEOS_BLK_TIMEOUT is produced by nobody,
  * and the gate's assertion that it is zero is one that cannot go red. */
-void vibeos_x86_64_blk_bind(const char *name,
-                            int (*read)(uint64_t, void *),
-                            int (*read_many)(uint64_t, void *, uint32_t),
-                            int (*write)(uint64_t, const void *),
-                            int (*write_many)(uint64_t, const void *, uint32_t),
-                            int (*barrier)(void),
-                            uint64_t sectors,
-                            uint64_t (*timeouts)(void));
+/* One disk of a driver: `ops` is the driver's vibeos_block_ops_t (device.h),
+ * `unit` which of its disks. */
+void vibeos_x86_64_blk_bind(const char *name, const void *ops, uint32_t unit,
+                            uint64_t sectors);
 
 /* Every disk that bound, not just the boot one. The adapter used to refuse the
  * second driver outright, which is why I5's images had to be reached through a

@@ -93,16 +93,20 @@ typedef struct {
     void (*size)(uint32_t *rows, uint32_t *cols);   /* optional */
 } vibeos_display_ops_t;
 
-/* A disk: sectors of 512 bytes. What vibeos_x86_64_blk_bind takes, gathered so
- * the architecture binds every registered disk without naming a driver. */
+/* Disks: sectors of 512 bytes. What vibeos_x86_64_blk_bind takes, gathered so
+ * the architecture binds every registered disk without naming a driver.
+ *
+ * A driver drives `units()` disks, numbered from 0, and every operation names
+ * one (F3 step 4): one descriptor per driver, not per disk, because the
+ * registry probes a driver once and the driver is what finds its devices. A
+ * read or a write is a run of sectors; one sector is a run of one. */
 typedef struct {
-    int (*read)(uint64_t lba, void *buf);
-    int (*read_many)(uint64_t lba, void *buf, uint32_t sectors);
-    int (*write)(uint64_t lba, const void *buf);
-    int (*write_many)(uint64_t lba, const void *buf, uint32_t sectors);
-    int (*barrier)(void);
-    uint64_t (*sectors)(void);
-    uint64_t (*timeouts)(void);
+    uint32_t (*units)(void);
+    int (*read_many)(uint32_t unit, uint64_t lba, void *buf, uint32_t sectors);
+    int (*write_many)(uint32_t unit, uint64_t lba, const void *buf, uint32_t sectors);
+    int (*barrier)(uint32_t unit);
+    uint64_t (*sectors)(uint32_t unit);
+    uint64_t (*timeouts)(uint32_t unit);
 } vibeos_block_ops_t;
 
 typedef struct vibeos_device {

@@ -96,6 +96,8 @@ DISK_ARGS = {
 ABSENT_IS_FINE = ("no image", "no such file on this medium")
 
 LOG_DISK_SECTORS = 8192          # 4 MiB, addressed by sector, no filesystem
+LOG_DISK_LABEL = b"VIBEOS-KLOG-1\0\0\0"   # sector 0's first 16 bytes
+REPAIR_DISK_SECTORS = 32768      # 16 MiB: the volume e2fsck repairs (F3 step 4)
 LOG_DISK_ARGS = {
     "virtio": ["-device", "ich9-ahci,id=ahci",
                "-device", "ide-hd,drive=vlog,bus=ahci.0"],
@@ -1327,6 +1329,7 @@ def main():
     # added, because the boot disk was a host directory then; once it became an
     # image, two boots at once were two machines writing one disk.
     log_disk = os.path.abspath(f"qemu-cli-logdisk{suffix}.img")
+    repair_disk = os.path.abspath(f"qemu-cli-repairdisk{suffix}.img")
     if ESP == "image":
         # Rebuilt every run: a real medium keeps what the guest wrote, and the
         # previous run's writes are not this run's starting point.
@@ -1514,8 +1517,24 @@ def main():
             if not os.path.exists(log_disk):
                 with open(log_disk, "wb") as f:
                     f.truncate(LOG_DISK_SECTORS * 512)
+            # The label that makes it the log's (io_bringup.c, g_log_label):
+            # the kernel no longer takes "the first disk that is not the boot
+            # disk", which with a third disk would be the wrong one. Written
+            # into a medium kept from before the label existed too.
+            with open(log_disk, "r+b") as f:
+                if f.read(len(LOG_DISK_LABEL)) != LOG_DISK_LABEL:
+                    f.seek(0)
+                    f.write(LOG_DISK_LABEL)
             cmd += ["-drive", f"if=none,id=vlog,format=raw,file={log_disk}"]
             cmd += LOG_DISK_ARGS[DISK]
+            # A third disk, always on virtio-blk (F3 step 4): the volume the
+            # guest's e2fsck repairs, and - whichever controller the boot disk
+            # is on - a second virtio-blk device, so the driver's units are
+            # exercised on every boot. Rebuilt every run.
+            with open(repair_disk, "wb") as f:
+                f.truncate(REPAIR_DISK_SECTORS * 512)
+            cmd += ["-drive", f"if=none,id=vfix,format=raw,file={repair_disk}",
+                    "-device", "virtio-blk-pci,drive=vfix"]
             # Every exception and interrupt, with the CPU state at each, into a
             # file - for a guest that dies without printing. The trap dump is
             # printed through the console, and a machine whose console lock is
@@ -2509,6 +2528,11 @@ def main():
                 # sixty per cent of the waits. A regression here puts the
                 # driver back to burning a core on every transfer, silently.
                 problems.append("blk_interrupt_never_fired")
+            mvd = re.search(r"\[VBLK\] .*? disks=0x([0-9a-f]{16})", text)
+            if mvd is None:
+                problems.append("vblk_disks_missing")
+            elif int(mvd.group(1), 16) != 2:
+                problems.append("vblk_disks=%d_of_2" % int(mvd.group(1), 16))
 
             # The mount table (I4b step 4).
             #
@@ -3045,6 +3069,12 @@ def main():
                     problems.append("boot_volume_on_no_disk")
                 if disks == 0:
                     problems.append("boot_volume_no_disks_present")
+                # Three were attached: the boot disk, the log's and the volume
+                # e2fsck repairs (F3 step 4). Two of them are virtio-blk in
+                # either configuration, so a driver that binds only its first
+                # device loses one here.
+                elif disks != 3:
+                    problems.append(f"disks_bound={disks}_of_3")
                 # More rejections than there are disks means the loop ran past
                 # the table, which the accessor should refuse.
                 if rejected >= disks and disks != 0:

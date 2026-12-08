@@ -463,6 +463,11 @@ static void ahci_dev_irq(void) {
     if (g_abar == 0) {
         return;
     }
+    /* Ours only if the controller says this port raised it: the line may be
+     * shared, and every PCI handler is called for it (device.c). */
+    if ((mmio_read(HBA_IS) & (1u << g_port)) == 0u) {
+        return;
+    }
     port_write(PxIS, port_read(PxIS));
     mmio_write(HBA_IS, 1u << g_port);
     g_irq_count++;
@@ -506,8 +511,11 @@ static void ahci_report_timeout(uint8_t command, uint64_t lba, uint64_t waited) 
 }
 
 
-static uint64_t ahci_dev_timeouts(void) {
-    return g_timeouts;
+/* One port, one disk: unit 0 is the only one this driver has (a controller
+ * with a disk on each of several ports is not driven yet - F3 step 4 made the
+ * interface take a unit, and virtio-blk the driver that has several). */
+static uint64_t ahci_dev_timeouts(uint32_t unit) {
+    return unit == 0u ? g_timeouts : 0ull;
 }
 
 /* Build and run one command. Returns 0 on success. */
@@ -671,18 +679,18 @@ static uint64_t ahci_identify_sectors(void) {
     return (uint64_t)lba28;
 }
 
-static uint64_t ahci_dev_sectors(void) {
-    if (!g_ready) {
+static uint64_t ahci_dev_sectors(uint32_t unit) {
+    if (!g_ready || unit != 0u) {
         return 0;
     }
     return ahci_identify_sectors();
 }
 
-static int ahci_dev_read_many(uint64_t lba, void *buf, uint32_t sectors) {
+static int ahci_dev_read_many(uint32_t unit, uint64_t lba, void *buf, uint32_t sectors) {
     uint8_t *out = (uint8_t *)buf;
     uint32_t done = 0;
 
-    if (!g_ready || sectors == 0u) {
+    if (!g_ready || unit != 0u || sectors == 0u) {
         return -1;
     }
     if (ahci_lock() != 0) {
@@ -708,10 +716,6 @@ static int ahci_dev_read_many(uint64_t lba, void *buf, uint32_t sectors) {
     return 0;
 }
 
-static int ahci_dev_read(uint64_t lba, void *buf) {
-    return ahci_dev_read_many(lba, buf, 1u);
-}
-
 /* The mirror of read_many, through the same bounce buffer.
  *
  * The chunking is the bounce buffer's size and not the controller's: every
@@ -719,12 +723,12 @@ static int ahci_dev_read(uint64_t lba, void *buf) {
  * split whatever the hardware could manage in one command. Splitting for a
  * reason that is this kernel's rather than the device's is worth saying out
  * loud - it is the number to raise if AHCI writes ever matter for speed. */
-static int ahci_dev_write_many(uint64_t lba, const void *buf,
-                                  uint32_t sectors) {
+static int ahci_dev_write_many(uint32_t unit, uint64_t lba, const void *buf,
+                               uint32_t sectors) {
     const uint8_t *in = (const uint8_t *)buf;
     uint32_t done = 0;
 
-    if (!g_ready || sectors == 0u) {
+    if (!g_ready || unit != 0u || sectors == 0u) {
         return -1;
     }
     if (ahci_lock() != 0) {
@@ -756,35 +760,16 @@ static int ahci_dev_write_many(uint64_t lba, const void *buf,
  * one more of the declared-and-unused family this kernel keeps producing. It
  * carries no data, so the byte count is zero and there is no PRDT entry.
  */
-static int ahci_dev_barrier(void) {
+static int ahci_dev_barrier(uint32_t unit) {
     int rc;
 
-    if (!g_ready) {
+    if (!g_ready || unit != 0u) {
         return -1;
     }
     if (ahci_lock() != 0) {
         return -1;
     }
     rc = ahci_cmd((uint8_t)ATA_CMD_FLUSH_EX, 0, 0, 1, 0u);
-    ahci_unlock();
-    return rc;
-}
-
-static int ahci_dev_write(uint64_t lba, const void *buf) {
-    const uint8_t *in = (const uint8_t *)buf;
-    uint32_t i;
-    int rc;
-
-    if (!g_ready) {
-        return -1;
-    }
-    if (ahci_lock() != 0) {
-        return -1;
-    }
-    for (i = 0; i < 512u; i++) {
-        g_bounce[i] = in[i];
-    }
-    rc = ahci_xfer(lba, 1u, 1);
     ahci_unlock();
     return rc;
 }
@@ -813,17 +798,16 @@ static int ahci_dev_probe(const vibeos_dev_env_t *env) {
     return ahci_dev_init();
 }
 
-static uint64_t ahci_dev_sectors_now(void) {
-    return ahci_dev_sectors();
+static uint32_t ahci_dev_units(void) {
+    return g_ready ? 1u : 0u;
 }
 
 static const vibeos_block_ops_t g_ahci_dev_ops = {
-    .read = ahci_dev_read,
+    .units = ahci_dev_units,
     .read_many = ahci_dev_read_many,
-    .write = ahci_dev_write,
     .write_many = ahci_dev_write_many,
     .barrier = ahci_dev_barrier,
-    .sectors = ahci_dev_sectors_now,
+    .sectors = ahci_dev_sectors,
     .timeouts = ahci_dev_timeouts,
 };
 

@@ -33,6 +33,7 @@
 
 #include "vibeos/arch_x86_64.h"
 #include "vibeos/blkdev.h"
+#include "vibeos/device.h"
 
 /* ---- and, since I5b, more than one of them ---------------------------------
  *
@@ -51,18 +52,20 @@
  * file now carries a long note about. It was true with one disk and this change
  * is what made it false, in the same commit, unread.
  */
-#define BLK_MAX_ADAPTERS 4u
+#define BLK_MAX_ADAPTERS 8u
 
+/* One disk: its driver's operations and which of the driver's disks it is
+ * (F3 step 4 - a driver used to be exactly one disk). */
 typedef struct {
-    int (*read)(uint64_t lba, void *buf);
-    int (*read_many)(uint64_t lba, void *buf, uint32_t sectors);
-    int (*write)(uint64_t lba, const void *buf);
-    int (*write_many)(uint64_t lba, const void *buf, uint32_t sectors);
-    int (*barrier)(void);
-    uint64_t (*timeouts)(void);
+    const vibeos_block_ops_t *ops;
+    uint32_t unit;
     const char *name;
     int device;
 } blk_adapter_t;
+
+static uint64_t adapt_timeouts(const blk_adapter_t *a) {
+    return a->ops->timeouts ? a->ops->timeouts(a->unit) : 0ull;
+}
 
 static blk_adapter_t g_adapters[BLK_MAX_ADAPTERS];
 static uint32_t g_adapter_count;
@@ -87,72 +90,31 @@ static uint32_t g_adapter_count;
  * had. */
 static int adapt_submit(void *ctx, vibeos_blk_request_t *req) {
     blk_adapter_t *a = (blk_adapter_t *)ctx;
-    uint32_t i;
     uint64_t timeouts_before;
+    int rc;
 
     if (a == 0) {
         req->result = VIBEOS_BLK_NO_DEVICE;
         return -1;
     }
-    timeouts_before = a->timeouts ? a->timeouts() : 0ull;
+    timeouts_before = adapt_timeouts(a);
+    /* A run in one call each way: done a sector at a time under a lock that
+     * masks interrupts, a 2 MiB read was indistinguishable from a hang. */
     if (req->write) {
-        /* Preferred when it exists, for the same reason read_many is: a run
-         * done a sector at a time under a lock that masks interrupts was
-         * indistinguishable from a hang on the read side, and there is no
-         * reason to wait for the write side to teach the same lesson. */
-        if (a->write_many) {
-            if (a->write_many(req->lba, req->buf, req->sectors) != 0) {
-                req->sectors_done = 0;
-                if (a->timeouts && a->timeouts() != timeouts_before) {
-                    req->result = VIBEOS_BLK_TIMEOUT;
-                }
-                return -1;
-            }
-            req->sectors_done = req->sectors;
-            return 0;
-        }
-        if (!a->write) {
+        if (!a->ops->write_many) {
             req->result = VIBEOS_BLK_NO_DEVICE;
             return -1;
         }
-        for (i = 0; i < req->sectors; i++) {
-            const uint8_t *p = (const uint8_t *)req->buf + (uint64_t)i * 512ull;
-            if (a->write(req->lba + i, p) != 0) {
-                req->sectors_done = i;
-                if (a->timeouts && a->timeouts() != timeouts_before) {
-                    req->result = VIBEOS_BLK_TIMEOUT;
-                }
-                return -1;
-            }
-        }
-        req->sectors_done = req->sectors;
-        return 0;
+        rc = a->ops->write_many(a->unit, req->lba, req->buf, req->sectors);
+    } else {
+        rc = a->ops->read_many(a->unit, req->lba, req->buf, req->sectors);
     }
-
-    if (a->read_many) {
-        if (a->read_many(req->lba, req->buf, req->sectors) != 0) {
-            req->sectors_done = 0;
-            if (a->timeouts && a->timeouts() != timeouts_before) {
-                req->result = VIBEOS_BLK_TIMEOUT;
-            }
-            return -1;
+    if (rc != 0) {
+        req->sectors_done = 0;
+        if (adapt_timeouts(a) != timeouts_before) {
+            req->result = VIBEOS_BLK_TIMEOUT;
         }
-        req->sectors_done = req->sectors;
-        return 0;
-    }
-    if (!a->read) {
-        req->result = VIBEOS_BLK_NO_DEVICE;
         return -1;
-    }
-    for (i = 0; i < req->sectors; i++) {
-        uint8_t *p = (uint8_t *)req->buf + (uint64_t)i * 512ull;
-        if (a->read(req->lba + i, p) != 0) {
-            req->sectors_done = i;
-            if (a->timeouts && a->timeouts() != timeouts_before) {
-                req->result = VIBEOS_BLK_TIMEOUT;
-            }
-            return -1;
-        }
     }
     req->sectors_done = req->sectors;
     return 0;
@@ -160,17 +122,12 @@ static int adapt_submit(void *ctx, vibeos_blk_request_t *req) {
 
 static int adapt_barrier(void *ctx) {
     blk_adapter_t *a = (blk_adapter_t *)ctx;
-    return (a && a->barrier) ? a->barrier() : -1;
+    return (a && a->ops->barrier) ? a->ops->barrier(a->unit) : -1;
 }
 
-void vibeos_x86_64_blk_bind(const char *name,
-                            int (*read)(uint64_t, void *),
-                            int (*read_many)(uint64_t, void *, uint32_t),
-                            int (*write)(uint64_t, const void *),
-                            int (*write_many)(uint64_t, const void *, uint32_t),
-                            int (*barrier)(void),
-                            uint64_t sectors,
-                            uint64_t (*timeouts)(void)) {
+void vibeos_x86_64_blk_bind(const char *name, const void *ops_v, uint32_t unit,
+                            uint64_t sectors) {
+    const vibeos_block_ops_t *ops = (const vibeos_block_ops_t *)ops_v;
     vibeos_blk_driver_t drv;
     blk_adapter_t *a;
     uint32_t dev = 0;
@@ -178,19 +135,15 @@ void vibeos_x86_64_blk_bind(const char *name,
     /* A driver that cannot read is not a disk. Refused here rather than
      * registered and discovered later, because the layer answers a null read
      * with NO_DEVICE and that message names the wrong culprit. */
-    if (read == 0 && read_many == 0) {
+    if (ops == 0 || ops->read_many == 0) {
         return;
     }
     if (g_adapter_count >= BLK_MAX_ADAPTERS) {
         return;
     }
     a = &g_adapters[g_adapter_count];
-    a->read = read;
-    a->read_many = read_many;
-    a->write = write;
-    a->write_many = write_many;
-    a->barrier = barrier;
-    a->timeouts = timeouts;
+    a->ops = ops;
+    a->unit = unit;
     a->name = name;
     a->device = -1;
 
@@ -205,7 +158,7 @@ void vibeos_x86_64_blk_bind(const char *name,
     /* Registered only when the driver actually has one. A null here is
      * answered with a refusal by the layer, which is the honest answer for a
      * device that cannot order its own writes. */
-    drv.barrier = barrier ? adapt_barrier : 0;
+    drv.barrier = ops->barrier ? adapt_barrier : 0;
     drv.ctx = a;
     if (vibeos_blk_register(&drv, &dev) == 0) {
         a->device = (int)dev;
@@ -277,7 +230,7 @@ uint64_t vibeos_x86_64_blk_boot_rejected(void) {
 
 uint64_t vibeos_x86_64_blk_timeouts(void) {
     blk_adapter_t *a = blk_boot();
-    return (a && a->timeouts) ? a->timeouts() : 0ull;
+    return a ? adapt_timeouts(a) : 0ull;
 }
 
 /* How many disks came up, for a boot that wants to say so. */

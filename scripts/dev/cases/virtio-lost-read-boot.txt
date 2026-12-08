@@ -25,19 +25,19 @@
 
 ### a late read on core 0 with interrupts off never completes
 --- old
-        while (g_used->idx == g_last_used) {
+        while (u->used->idx == u->last_used) {
             if (++spins > 100000000ull || g_timer_ticks - t0 > VBLK_REQ_TICKS ||
 +++ new
-        while (g_used->idx == g_last_used ||
-               (!write && g_timer_ticks > 3000u && vibeos_x86_64_cpu_id() == 0u && !blk_may_halt(2048u))) {
+        while (u->used->idx == u->last_used ||
+               (!write && g_timer_ticks > 3000u && vibeos_x86_64_cpu_id() == 0u && !blk_may_halt(u, 2048u))) {
             if (++spins > 100000000ull || g_timer_ticks - t0 > VBLK_REQ_TICKS ||
 
 ### the same, without the bound in TSC
 --- old
-        while (g_used->idx == g_last_used) {
+        while (u->used->idx == u->last_used) {
             if (++spins > 100000000ull || g_timer_ticks - t0 > VBLK_REQ_TICKS ||
                 hw_tsc() - tsc0 > HW_DEV_WAIT_TSC) {
 +++ new
-        while (g_used->idx == g_last_used ||
-               (!write && g_timer_ticks > 3000u && vibeos_x86_64_cpu_id() == 0u && !blk_may_halt(2048u))) {
+        while (u->used->idx == u->last_used ||
+               (!write && g_timer_ticks > 3000u && vibeos_x86_64_cpu_id() == 0u && !blk_may_halt(u, 2048u))) {
             if (++spins > 100000000ull || g_timer_ticks - t0 > VBLK_REQ_TICKS) {
