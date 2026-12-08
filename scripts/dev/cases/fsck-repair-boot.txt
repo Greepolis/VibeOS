@@ -1,0 +1,41 @@
+# e2fsck repairs a disk from inside (docs/filesystems/hierarchy/f3.md step 4).
+# The gate damages a third disk with debugfs, the host's e2fsck repairs a copy,
+# and the guest's e2fsck - e2fsprogs 1.47.0 built against musl, at
+# /usr/sbin/e2fsck - repairs /dev/vdb. The gate wants the same lines and exit
+# code as the host's, a second guest pass that finds nothing, and a disk the
+# host's e2fsck -fn then calls clean.
+#
+# Reasons this file covers, and how each is reached:
+#   fsck_left_damage, fsck_second_pass_not_clean - case 1 below.
+#   fsck_output_differs, fsck_rc_differs - case 2 below.
+#   fsck_did_not_run - the run.sh lines are not staged (the gate's own
+#     injection in stage_corpus); not a kernel case.
+#   fsck_host_found_no_damage - the host's debugfs commands stop damaging
+#     anything; a check on the gate's arrangement, not on the guest.
+#
+# Target source: kernel/abi/files/blkdev.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/abi/files/blkdev.c scripts/dev/cases/fsck-repair-boot.txt
+
+### a disk's writes are dropped and said to be done
+--- old
+            if (ks_disk_rw(i, lba, sectors, run, 1) != 0) {
++++ new
+            if (0 && ks_disk_rw(i, lba, sectors, run, 1) != 0) {
+
+### a disk reads zeros past its first megabyte
+--- old
+            if (ks_disk_rw(i, lba, sectors, run, 0) != 0) {
+                return done > 0u ? (long)done : -VIBEOS_EIO;
+            }
+            if (vibeos_uaccess_copy((void *)(uintptr_t)(ubuf + done), run + skip, n) != 0) {
++++ new
+            if (ks_disk_rw(i, lba, sectors, run, 0) != 0) {
+                return done > 0u ? (long)done : -VIBEOS_EIO;
+            }
+            if (lba >= 2048u) {
+                uint32_t z;
+                for (z = 0; z < sizeof(run); z++) {
+                    run[z] = 0;
+                }
+            }
+            if (vibeos_uaccess_copy((void *)(uintptr_t)(ubuf + done), run + skip, n) != 0) {

@@ -69,6 +69,9 @@ SYSTEM_PROGRAMS = {
     "VSH.ELF": "usr/bin/vsh",
     "BASH.ELF": "usr/bin/bash",
     "FCMD.ELF": "usr/bin/fcmd",
+    # e2fsprogs (F3 step 4): /usr/sbin is /usr/bin here (ALIASES).
+    "E2FSCK.ELF": "usr/bin/e2fsck",
+    "MKE2FS.ELF": "usr/bin/mke2fs",
     "INIT.ELF": "usr/lib/vibeos/init",
 }
 TEST_DIR = "usr/lib/vibeos/test"
@@ -208,6 +211,13 @@ def make(efi_root, out, marker, production):
     for link, target in ALIASES:
         path = os.path.join(out, link)
         if not os.path.lexists(path):
+            os.symlink(target, path)
+    # The names fsck and mkfs look for, as e2fsprogs installs them - before
+    # BusyBox's links, which take only a name nobody has.
+    for link, target in (("fsck.ext4", "e2fsck"), ("fsck.ext2", "e2fsck"),
+                         ("mkfs.ext4", "mke2fs"), ("mkfs.ext2", "mke2fs")):
+        path = os.path.join(out, "usr", "bin", link)
+        if os.path.exists(os.path.join(out, "usr", "bin", target)) and not os.path.lexists(path):
             os.symlink(target, path)
     busybox_links(out)
     if production and not os.path.exists(os.path.join(out, "usr", "bin", "login")):

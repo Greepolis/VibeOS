@@ -987,6 +987,21 @@ def stage_corpus(efi_root, build_dir):
                       b'tail -n 40 /tmp/wt.out | sed "s/^/C:wt-' + t.encode() + b': /"\n'
                       b'echo "C:wt: ' + t.encode() + b' rc=$rc"\n')
         script = script.replace(b'echo "C:done: ', lines + b'echo "C:done: ')
+    # The repair disk's e2fsck (F3 step 4), when the root has one: twice, the
+    # second asked only to look.
+    if os.path.exists(os.path.join(efi_root, "EFI", "BOOT", "E2FSCK.ELF")):
+        dev = REPAIR_DEV_GUEST.encode()
+        script = script.replace(b'echo "C:done: ', (
+            b'if [ -x /usr/sbin/e2fsck ]; then\n'
+            b'    /usr/sbin/e2fsck -fy ' + dev + b' > /tmp/fsck.out 2>&1\n'
+            b'    rc=$?\n'
+            b'    sed "s/^/C:fsck: /" /tmp/fsck.out\n'
+            b'    echo "C:fsck-rc: $rc"\n'
+            b'    /usr/sbin/e2fsck -fn ' + dev + b' > /tmp/fsck.out 2>&1\n'
+            b'    echo "C:fsck-again-rc: $?"\n'
+            b'    rm -f /tmp/fsck.out\n'
+            b'fi\n'
+            b'echo "C:done: '), 1)
     # Written beside and renamed over: several boots stage the same directory
     # at once (scripts/dev/boots.sh), and another run building its image must
     # read the whole file or the previous whole file, never one being written.
@@ -1113,6 +1128,81 @@ def cmd_script_differs(serial_text):
         if got[i] != line:
             return "wanted %r, got %r" % (line, got[i])
     return "extra line: " + got[len(want)] if len(got) > len(want) else None
+
+
+# F3 step 4 (docs/filesystems/hierarchy/f3.md): the repair disk, damaged by
+# the host in three ways e2fsck repairs - an inode the bitmap calls free while
+# a directory names it, an inode cleared under its name, a free-block count
+# that is wrong - and the host's own e2fsck's answer to a copy of it, which is
+# what the guest's must say line for line. None when the host has no
+# e2fsprogs; the disk is then left blank and the guest's e2fsck finds nothing.
+REPAIR_HOST = None
+REPAIR_DEV_GUEST = "/dev/vdb"
+
+
+def make_repair_disk(path):
+    global REPAIR_HOST
+    REPAIR_HOST = None
+    tools = {t: shutil.which(t) or "/usr/sbin/" + t for t in ("mkfs.ext4", "debugfs", "e2fsck")}
+    if not all(os.path.exists(t) for t in tools.values()):
+        return
+    if subprocess.run([tools["mkfs.ext4"], "-q", "-F", "-b", "1024", "-L", "repair", path],
+                      capture_output=True).returncode != 0:
+        return
+    seed = path + ".seed"
+    with open(seed, "w") as f:
+        f.write("F3 step 4: a file e2fsck finds damaged\n")
+    cmds = path + ".cmds"
+    with open(cmds, "w") as f:
+        f.write("write %s /freed\nwrite %s /cleared\nmkdir /dir\nwrite %s /dir/kept\n"
+                "freei /freed\nclri /cleared\nset_super_value free_blocks_count 1234\n"
+                % (seed, seed, seed))
+    r = subprocess.run([tools["debugfs"], "-w", "-f", cmds, path], capture_output=True)
+    os.remove(seed)
+    os.remove(cmds)
+    if r.returncode != 0:
+        return
+    copy = path + ".host"
+    shutil.copyfile(path, copy)
+    with open(copy + ".out", "w+") as out:
+        rc = subprocess.run([tools["e2fsck"], "-fy", copy], stdout=out,
+                            stderr=subprocess.STDOUT).returncode
+        out.seek(0)
+        lines = [ln.rstrip().replace(copy, "DEV") for ln in out]
+    os.remove(copy)
+    os.remove(copy + ".out")
+    REPAIR_HOST = (lines, rc)
+
+
+def repair_problems(serial_text, repair_disk):
+    """What the guest's e2fsck did to the repair disk, against what the host's
+    did to a copy: the same lines, the same exit code, and a disk the host's
+    e2fsck then calls clean - the guest's own second pass too."""
+    if REPAIR_HOST is None:
+        return []
+    got = corpus_answers(serial_text)
+    if "fsck-rc" not in got:
+        return ["fsck_did_not_run"]
+    want_lines, want_rc = REPAIR_HOST
+    mine = [ln.replace(REPAIR_DEV_GUEST, "DEV") for ln in got.get("fsck", [])]
+    out = []
+    if want_rc not in (1, 2):
+        out.append("fsck_host_found_no_damage:rc=%d" % want_rc)
+    if mine != want_lines:
+        first = next((i for i in range(max(len(mine), len(want_lines)))
+                      if i >= len(mine) or i >= len(want_lines) or mine[i] != want_lines[i]), 0)
+        print("[QEMU-CLI] fsck: line %d host=%r guest=%r" % (
+            first, want_lines[first] if first < len(want_lines) else None,
+            mine[first] if first < len(mine) else None))
+        out.append("fsck_output_differs")
+    if got["fsck-rc"] != ["%d" % want_rc]:
+        out.append("fsck_rc_differs:%s" % "".join(got["fsck-rc"]))
+    if got.get("fsck-again-rc") != ["0"]:
+        out.append("fsck_second_pass_not_clean")
+    e2fsck = shutil.which("e2fsck") or "/usr/sbin/e2fsck"
+    if subprocess.run([e2fsck, "-fn", repair_disk], capture_output=True).returncode != 0:
+        out.append("fsck_left_damage")
+    return out
 
 
 def corpus_problems(serial_text):
@@ -1533,6 +1623,7 @@ def main():
             # exercised on every boot. Rebuilt every run.
             with open(repair_disk, "wb") as f:
                 f.truncate(REPAIR_DISK_SECTORS * 512)
+            make_repair_disk(repair_disk)
             cmd += ["-drive", f"if=none,id=vfix,format=raw,file={repair_disk}",
                     "-device", "virtio-blk-pci,drive=vfix"]
             # Every exception and interrupt, with the CPU state at each, into a
@@ -3754,6 +3845,10 @@ def main():
                     print(f"[QEMU-CLI] bash: {differs[:200]}")
             elif disk_img and CORPUS_MODE == "require":
                 problems.append("corpus_program_absent:bash")
+            if disk_img and os.path.exists(os.path.join(efi_root, "EFI", "BOOT", "E2FSCK.ELF")):
+                problems += repair_problems(text, repair_disk)
+            elif disk_img and CORPUS_MODE == "require":
+                problems.append("corpus_program_absent:e2fsck")
             if disk_img and os.path.exists(os.path.join(efi_root, "usr", "lib", "windows", "system32", "cmd.exe")):
                 differs = cmd_script_differs(text)
                 if differs:

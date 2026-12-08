@@ -359,6 +359,14 @@ if(EXISTS "${BASH_ELF}")
     file(COPY_FILE "${BASH_ELF}" "${EFI_BOOT_DIR}/BASH.ELF" ONLY_IF_DIFFERENT)
     file(COPY_FILE "${CMAKE_CURRENT_LIST_DIR}/../tests/corpus/bash-check.sh" "${EFI_BOOT_DIR}/BASHT.SH" ONLY_IF_DIFFERENT)
 endif()
+# e2fsprogs' repair tools (docs/filesystems/hierarchy/f3.md step 4), when
+# scripts/dev/corpus-build.sh has built them; the root has them in /usr/sbin.
+foreach(E2PROG e2fsck mke2fs)
+    string(TOUPPER "${E2PROG}" E2NAME)
+    if(EXISTS "${CMAKE_BINARY_DIR}/corpus/${E2PROG}")
+        file(COPY_FILE "${CMAKE_BINARY_DIR}/corpus/${E2PROG}" "${EFI_BOOT_DIR}/${E2NAME}.ELF" ONLY_IF_DIFFERENT)
+    endif()
+endforeach()
 # FinalCommander (docs/shell/s7.md), when scripts/dev/corpus-build.sh fetched it.
 set(FCMD_ELF "${CMAKE_BINARY_DIR}/corpus/fcmd")
 if(EXISTS "${FCMD_ELF}")
