@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-68 open in 2 registers.
+69 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 5
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 6
 
 | ID | What | Status |
 |---|---|---|
@@ -17,6 +17,7 @@ is [next-steps.md](next-steps.md).
 | M-146 | One boot of 3d735038 wedged on 2026-11-21 in `userland_running`, right after `svc-press` stopped, with a game loading the host: CPU 0 spinning in ... | open, instrumented (2026-11-27): a mount's lock records its holder - task slot, ... |
 | M-162 | FinalCommander's Linux build, under boots three at a time (2026-11-30): an asynchronous job of the program never finished in two boots of six - the panel still ... | open (starvation fixed 2026-12-05; watch for the epoll shape) |
 | M-172 | Proposed gates (B): `check-path-authority.py` failing on a kernel-authority walk outside a written list, as `check-user-access.py` does; a host test "same ... | open |
+| M-174 | One boot of six (F3 step 4, 2026-12-08, three at a time): the root ext4 reported a bad checksum on inode 28 right after `/usr/bin/fcmd` ran and went read-only ... | open |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 63
 
