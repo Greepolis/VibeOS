@@ -473,6 +473,25 @@ int ext2_read_inode(vibeos_ext2_t *fs, uint32_t ino, uint8_t *out) {
         out[i] = i < fs->inode_size ? raw[i] : 0u;
     }
     if (fs->csum && !ext2_inode_csum_ok(fs, ino, out)) {
+        /* M-174: one boot of twelve found /etc's inode wrong and nothing since,
+         * with every reader and writer under the mount's lock. Say what was
+         * read rather than only that it was wrong: the checksum it carried,
+         * whether the bytes were all zero, and whether reading the same place
+         * again gives a good inode - a transient (a read that returned
+         * somebody else's bytes) and a damaged table are different defects.
+         * Still refused either way. */
+        uint32_t nz = 0, again = 0;
+
+        for (i = 0; i < fs->inode_size; i++) {
+            nz |= raw[i];
+        }
+        if (ext2_read_part(fs, table_block + index / per_block, offset, raw, fs->inode_size) == 0) {
+            again = ext2_inode_csum_ok(fs, ino, raw) ? 2u : 1u;
+        }
+        vibeos_klog(VIBEOS_LOG_WARN, 0x455Au, ino,
+                    ((uint64_t)rd16(out + 0x7Cu) << 32) | ((uint64_t)rd16(out + 0x82u) << 48) |
+                    (nz ? 0x10u : 0u) | again,
+                    "ext4: inode checksum wrong (a1 = csum_lo<<32|csum_hi<<48|nonzero 0x10|reread 1 bad 2 good)");
         return ext2_csum_bad(fs, ino);
     }
     ext2_cache_put(&fs->ino_seq, &fs->cached_ino, ino, fs->cached_inode, out, EXT2_MAX_INODE_SIZE);
