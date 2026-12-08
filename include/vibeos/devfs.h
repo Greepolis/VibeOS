@@ -38,6 +38,12 @@
 #define VIBEOS_DEV_PTMX    VIBEOS_MKDEV(5, 2)
 #define VIBEOS_DEV_PTS_MAJOR 136u   /* /dev/pts/N is (136, N) */
 
+/* Whole disks (F3 step 4): /dev/vda, /dev/sda, ... Whoever knows the disks
+ * says, for disk `i`, its name and number and 0 - or -1 past the last. Asked
+ * rather than kept, as the pseudo-terminals are. Root's and group disk's
+ * (6), as Linux's udev leaves them. */
+void vibeos_devfs_set_disks(int (*disk)(uint32_t i, char *name, uint32_t cap, uint32_t *rdev));
+
 /* The operations, for vibeos_fs_mount. No state: `fs` is unused. */
 const vibeos_fs_ops_t *vibeos_devfs_ops(void);
 

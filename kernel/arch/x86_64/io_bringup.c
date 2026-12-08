@@ -278,6 +278,12 @@ void hw_mount_report(void) {
  */
 static int g_logsink_dev = -1;
 
+/* The block device the kernel log writes, or -1: a disk nobody else may
+ * write (ks_disk_get). */
+int hw_logsink_device(void) {
+    return g_logsink_dev;
+}
+
 static int hw_logsink_read(void *ctx, uint64_t lba, void *buf) {
     (void)ctx;
     return (g_logsink_dev < 0)

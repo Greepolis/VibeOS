@@ -326,6 +326,7 @@ void *hw_frame_identity_map(uint64_t phys);
 void hw_swap_bringup(void);
 void hw_write_proof(void);
 void hw_logsink_bringup(void);
+int hw_logsink_device(void);
 void hw_fsimages_bringup(void);
 void hw_scratch_bringup(void);
 void hw_volumes_bringup(void);

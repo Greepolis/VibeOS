@@ -2740,6 +2740,48 @@ static void t_procdev(void) {
            "/dev/tty is the terminal: the console, which answers as one");
     (void)SYS1(3, (uint64_t)fd);
 
+    /* Whole disks (F3 step 4): the fake's vda is busy, as a boot disk is, and
+     * vdb is free. A program sees bytes; the disk moves sectors. */
+    {
+        uint8_t *disk = kf_disk(1u);
+        uint32_t flushes = kf_disk_flushes(1u);
+        uint64_t size = 0;
+        int32_t ssz = 0;
+
+        memset(disk, 0x11, KF_DISK_SECTORS * 512u);
+        expect(SYS2(4, ustr("/dev/vdb"), st) == 0 && (memcpy(&sb, kf_uptr(st), sizeof(sb)), 1) &&
+               sb.st_mode == (VIBEOS_S_IFBLK | 0660u) && sb.st_rdev == ((254u << 8) | 16u) &&
+               sb.st_gid == 6u && dir_type("/dev", "vdb") == 6,
+               "/dev/vdb is block device 254:16, root's and group disk's, and /dev lists it");
+        fd = SYS2(2, ustr("/dev/vdb"), 2 /* O_RDWR */);
+        memcpy(kf_uptr(b), "HELLO", 5);
+        expect(fd >= 0 && SYS4(18, (uint64_t)fd, b, 5, 510) == 5 &&
+               memcmp(disk + 510, "HELLO", 5) == 0 && disk[509] == 0x11 && disk[515] == 0x11,
+               "a write across a sector boundary lands on its bytes and leaves its neighbours");
+        memset(kf_uptr(b2), 0, 16);
+        expect(SYS4(17, (uint64_t)fd, b2, 7, 509) == 7 && memcmp(kf_uptr(b2), "\x11HELLO\x11", 7) == 0,
+               "and reads back across it");
+        expect(SYS3(8, (uint64_t)fd, 0, 2 /* SEEK_END */) == (long)(KF_DISK_SECTORS * 512u),
+               "SEEK_END is the disk's size");
+        expect(SYS3(0, (uint64_t)fd, b, 16) == 0 && SYS3(1, (uint64_t)fd, b, 16) == -VIBEOS_ENOSPC &&
+               SYS4(18, (uint64_t)fd, b, 16, KF_DISK_SECTORS * 512u - 4u) == 4,
+               "at the end a read is empty, a write is ENOSPC, and one across it is short");
+        expect(SYS3(16, (uint64_t)fd, VIBEOS_IOCTL_BLKGETSIZE64, b) == 0 &&
+               (memcpy(&size, kf_uptr(b), sizeof(size)), size == KF_DISK_SECTORS * 512u) &&
+               SYS3(16, (uint64_t)fd, VIBEOS_IOCTL_BLKSSZGET, b) == 0 &&
+               (memcpy(&ssz, kf_uptr(b), sizeof(ssz)), ssz == 512),
+               "BLKGETSIZE64 and BLKSSZGET say what e2fsprogs asks");
+        expect(SYS1(74, (uint64_t)fd) == 0 && kf_disk_flushes(1u) == flushes + 1u,
+               "fsync of a disk asks the device to make its writes durable");
+        (void)SYS1(3, (uint64_t)fd);
+        expect(SYS2(2, ustr("/dev/vda"), 2) == -VIBEOS_EBUSY,
+               "a disk the kernel is using refuses a writer");
+        fd = SYS2(2, ustr("/dev/vda"), 0);
+        expect(fd >= 0, "and takes a reader");
+        (void)SYS1(3, (uint64_t)fd);
+        expect(SYS2(2, ustr("/dev/vdc"), 0) == -VIBEOS_ENOENT, "a disk there is not is ENOENT");
+    }
+
     /* getrandom and the pool behind it. */
     expect(SYS3(318, b, 32, 0) == 32 && SYS3(318, b2, 32, 0) == 32 && memcmp(kf_uptr(b), kf_uptr(b2), 32) != 0,
            "getrandom fills the buffer, differently each time");

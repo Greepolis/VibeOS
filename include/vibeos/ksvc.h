@@ -360,6 +360,24 @@ int ks_gs_set(int slot, uint64_t base);
 
 /* ---- devices ----------------------------------------------------------------------- */
 
+/* Whole disks, as /dev names them (docs/filesystems/hierarchy/f3.md step 4): a
+ * machine that repairs its own volume opens the disk under it. `name` is
+ * Linux's for the controller - vda, vdb for virtio-blk, sda for AHCI - and
+ * `rdev` the number that goes with it. A disk the kernel itself is using - the
+ * one it booted from, the one its log is on - is `busy`, and refuses a writer:
+ * two writers that do not know of each other on one volume is a volume lost. */
+typedef struct {
+    char name[8];
+    uint32_t rdev;
+    uint64_t sectors;     /* of 512 bytes */
+    int busy;
+} ks_disk_t;
+uint32_t ks_disk_count(void);
+int ks_disk_get(uint32_t i, ks_disk_t *out);            /* 0, or -1 past the end */
+/* `n` sectors from `lba`, into or out of kernel memory. 0 or -EIO. */
+int ks_disk_rw(uint32_t i, uint64_t lba, uint32_t n, void *buf, int write);
+int ks_disk_flush(uint32_t i);                          /* 0 or -EIO */
+
 vibeos_inet_t *ks_net(void);          /* 0 while the network is down              */
 vibeos_lock_t *ks_net_lock(void);
 int ks_console_getc(void);            /* next console byte, or -1                 */

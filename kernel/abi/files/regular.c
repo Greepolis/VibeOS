@@ -689,18 +689,20 @@ vibeos_file_t *vibeos_open_path(const vibeos_path_t *w, uint32_t flags, uint32_t
             *err = -VIBEOS_ENOTDIR;
             return 0;
         }
-        if ((node.mode & VIBEOS_S_IFMT) == VIBEOS_S_IFCHR && (vibeos_fs_flags(mnt) & VIBEOS_MNT_NODEV)) {
+        if (((node.mode & VIBEOS_S_IFMT) == VIBEOS_S_IFCHR || (node.mode & VIBEOS_S_IFMT) == VIBEOS_S_IFBLK) &&
+            (vibeos_fs_flags(mnt) & VIBEOS_MNT_NODEV)) {
             /* A device node on a mount made nodev (hierarchy F2 step 4) is a
              * name, not a door: Linux refuses the open with EACCES. */
             *err = -VIBEOS_EACCES;
             return 0;
         }
-        if ((node.mode & VIBEOS_S_IFMT) == VIBEOS_S_IFCHR) {
+        if ((node.mode & VIBEOS_S_IFMT) == VIBEOS_S_IFCHR || (node.mode & VIBEOS_S_IFMT) == VIBEOS_S_IFBLK) {
             /* A device (L2 step 6): what it opens as is the number's, not the
              * filesystem's, and O_TRUNC means nothing to it. The mount and the
              * node stay with the description so that fstat says what stat of
-             * the name says. */
-            f = vibeos_open_chrdev(node.rdev, flags, err);
+             * the name says. A block device is a whole disk (F3 step 4). */
+            f = (node.mode & VIBEOS_S_IFMT) == VIBEOS_S_IFBLK ? vibeos_open_blkdev(node.rdev, flags, err)
+                                                              : vibeos_open_chrdev(node.rdev, flags, err);
             if (f) {
                 for (k = 0; k + 1u < VIBEOS_FILE_PATH && abs[k]; k++) {
                     f->path[k] = abs[k];

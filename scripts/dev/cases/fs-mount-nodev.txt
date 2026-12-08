@@ -6,6 +6,7 @@
 
 ### a device node opens on a nodev mount
 --- old
-        if ((node.mode & VIBEOS_S_IFMT) == VIBEOS_S_IFCHR && (vibeos_fs_flags(mnt) & VIBEOS_MNT_NODEV)) {
+        if (((node.mode & VIBEOS_S_IFMT) == VIBEOS_S_IFCHR || (node.mode & VIBEOS_S_IFMT) == VIBEOS_S_IFBLK) &&
+            (vibeos_fs_flags(mnt) & VIBEOS_MNT_NODEV)) {
 +++ new
         if (0) {

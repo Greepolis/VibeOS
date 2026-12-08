@@ -1863,3 +1863,52 @@ uint32_t ks_cpu_id(void) { return 0; }
 uint64_t ks_cr3_now(void) { return 0; }
 
 void ks_con_cow_faults(uint64_t page) { (void)page; }
+
+/* ---- whole disks -------------------------------------------------------------- */
+
+static uint8_t g_kf_disk[2][KF_DISK_SECTORS * 512u];
+static uint32_t g_kf_disk_flushes[2];
+
+uint8_t *kf_disk(uint32_t i) { return i < 2u ? g_kf_disk[i] : 0; }
+uint32_t kf_disk_flushes(uint32_t i) { return i < 2u ? g_kf_disk_flushes[i] : 0u; }
+
+uint32_t ks_disk_count(void) { return 2u; }
+
+int ks_disk_get(uint32_t i, ks_disk_t *out) {
+    if (i >= 2u) {
+        return -1;
+    }
+    out->name[0] = 'v';
+    out->name[1] = 'd';
+    out->name[2] = (char)('a' + i);
+    out->name[3] = 0;
+    out->rdev = (254u << 8) | (i * 16u);
+    out->sectors = KF_DISK_SECTORS;
+    out->busy = i == 0u;
+    return 0;
+}
+
+int ks_disk_rw(uint32_t i, uint64_t lba, uint32_t n, void *buf, int write) {
+    uint64_t k;
+
+    /* The machine's block layer refuses a run past the end; so does this. */
+    if (i >= 2u || lba + n > KF_DISK_SECTORS) {
+        return -VIBEOS_EIO;
+    }
+    for (k = 0; k < (uint64_t)n * 512u; k++) {
+        if (write) {
+            g_kf_disk[i][lba * 512u + k] = ((const uint8_t *)buf)[k];
+        } else {
+            ((uint8_t *)buf)[k] = g_kf_disk[i][lba * 512u + k];
+        }
+    }
+    return 0;
+}
+
+int ks_disk_flush(uint32_t i) {
+    if (i >= 2u) {
+        return -VIBEOS_EIO;
+    }
+    g_kf_disk_flushes[i]++;
+    return 0;
+}

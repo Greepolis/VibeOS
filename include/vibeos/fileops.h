@@ -31,6 +31,13 @@
 #define VIBEOS_IOCTL_GSID 0x5429u    /* TIOCGSID: whose it is                      */
 #define VIBEOS_IOCTL_GPTN 0x80045430u    /* TIOCGPTN: a master's slave number       */
 #define VIBEOS_IOCTL_SPTLCK 0x40045431u  /* TIOCSPTLCK: lock or unlock the slave    */
+/* And a disk's (F3 step 4), as e2fsprogs asks them. */
+#define VIBEOS_IOCTL_BLKROGET 0x125Eu        /* read-only? an int                  */
+#define VIBEOS_IOCTL_BLKGETSIZE 0x1260u      /* size in sectors, a long            */
+#define VIBEOS_IOCTL_BLKFLSBUF 0x1261u       /* write out what is buffered         */
+#define VIBEOS_IOCTL_BLKSSZGET 0x1268u       /* logical sector size, an int        */
+#define VIBEOS_IOCTL_BLKGETSIZE64 0x80081272u   /* size in bytes, a u64           */
+#define VIBEOS_IOCTL_BLKPBSZGET 0x127Bu      /* physical sector size, an int       */
 
 extern const vibeos_file_ops_t vibeos_fops_regular;
 /* An O_PATH description of a file: what it names can be asked about, and
@@ -42,6 +49,7 @@ extern const vibeos_file_ops_t vibeos_fops_socket;
 extern const vibeos_file_ops_t vibeos_fops_console;
 extern const vibeos_file_ops_t vibeos_fops_pidfd;
 extern const vibeos_file_ops_t vibeos_fops_chrdev;
+extern const vibeos_file_ops_t vibeos_fops_blkdev;
 extern const vibeos_file_ops_t vibeos_fops_eventfd;
 extern const vibeos_file_ops_t vibeos_fops_timerfd;
 
@@ -65,6 +73,13 @@ void vibeos_timerfd_get(vibeos_file_t *f, uint64_t *left, uint64_t *interval);
  * the random devices. -ENXIO for a number with no driver, -ENFILE when the
  * table is full; *err is 0 otherwise. */
 vibeos_file_t *vibeos_open_chrdev(uint32_t rdev, uint32_t flags, long *err);
+
+/* What a block device node opens as: the whole disk with that number
+ * (ks_disk_*, F3 step 4). -ENXIO for a number no disk has, -EBUSY for a writer
+ * of a disk the kernel is using, -ENFILE when the table is full. */
+vibeos_file_t *vibeos_open_blkdev(uint32_t rdev, uint32_t flags, long *err);
+/* Tells /dev which disks there are; with the other files' reset. */
+void vibeos_blkdev_reset(void);
 
 /* Pseudo-terminals (kernel/abi/files/pty.c, docs/shell/s1.md step 4). */
 extern const vibeos_file_ops_t vibeos_fops_ptmx;

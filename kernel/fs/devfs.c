@@ -55,7 +55,37 @@ void vibeos_devfs_set_pts(int (*exists)(uint32_t n, uint32_t *uid, uint32_t *gid
     g_pts_max = max;
 }
 
+/* Whole disks: see vibeos_devfs_set_disks. */
+static int (*g_disk)(uint32_t i, char *name, uint32_t cap, uint32_t *rdev);
+
+void vibeos_devfs_set_disks(int (*disk)(uint32_t i, char *name, uint32_t cap, uint32_t *rdev)) {
+    g_disk = disk;
+}
+
+#define DEVFS_DISK_MAX 16u
+#define DEVFS_DISK_GID 6u   /* "disk", as Linux's group file numbers it */
+
+/* The disk `path` names: its index, with its number; -1 for none. */
+static int devfs_disk(const char *path, uint32_t *rdev) {
+    uint32_t i;
+    char name[16];
+
+    while (*path == '/') {
+        path++;
+    }
+    for (i = 0; g_disk && i < DEVFS_DISK_MAX; i++) {
+        if (g_disk(i, name, sizeof(name), rdev) != 0) {
+            break;
+        }
+        if (devfs_same(path, name)) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
 #define DEVFS_ID_PTS 0x1000u
+#define DEVFS_ID_DISK 0x2000u
 #define DEVFS_ID_PTS_N 0x1100u
 
 /* "pts" is 1 and "pts/N" is 2 with *n set; 0 for any other path. */
@@ -133,7 +163,21 @@ static int devfs_lookup(void *fs, const char *path, vibeos_fs_node_t *out) {
         return 0;
     }
     if (i == -2) {
-        return -VIBEOS_ENOENT;
+        uint32_t rdev = 0;
+        int d = devfs_disk(path, &rdev);
+
+        if (d < 0) {
+            return -VIBEOS_ENOENT;
+        }
+        out->id = DEVFS_ID_DISK + (uint32_t)d;
+        out->is_dir = 0;
+        out->nlink = 1u;
+        out->mode = VIBEOS_S_IFBLK | 0660u;
+        out->rdev = rdev;
+        out->uid = 0;
+        out->gid = DEVFS_DISK_GID;
+        out->size = 0;
+        return 0;
     }
     out->nlink = 1u;
     if (i < 0) {
@@ -216,7 +260,20 @@ static int devfs_list(void *fs, const char *path, uint32_t index, char *name, ui
         return 0;
     }
     if (index > DEVFS_ENTRIES) {
-        return -1;
+        uint32_t rdev = 0;
+
+        /* The disks, after the table and "pts". */
+        if (!g_disk || index - DEVFS_ENTRIES - 1u >= DEVFS_DISK_MAX ||
+            g_disk(index - DEVFS_ENTRIES - 1u, name, cap, &rdev) != 0) {
+            return -1;
+        }
+        if (out_size) {
+            *out_size = 0;
+        }
+        if (out_is_dir) {
+            *out_is_dir = 0;
+        }
+        return 0;
     }
     for (k = 0; k + 1u < cap && g_dev[index].name[k]; k++) {
         name[k] = g_dev[index].name[k];

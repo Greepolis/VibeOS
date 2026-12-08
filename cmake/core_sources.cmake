@@ -143,6 +143,7 @@ set(VIBEOS_KERNEL_DRIVER_SOURCES
 # like a handler is. Built wherever a personality is.
 set(VIBEOS_ABI_FILES_SOURCES
     kernel/abi/files/chrdev.c
+    kernel/abi/files/blkdev.c
     kernel/abi/files/console.c
     kernel/abi/files/tty.c
     kernel/abi/files/pty.c

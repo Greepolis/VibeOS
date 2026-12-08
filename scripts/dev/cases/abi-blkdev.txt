@@ -1,0 +1,50 @@
+# Block devices (kernel/abi/files/blkdev.c, docs/filesystems/hierarchy/f3.md
+# step 4): a whole disk, read and written at any byte offset. Host tests in
+# linux_abi_tests.c, on the fake's two disks.
+#
+# Target source: kernel/abi/files/blkdev.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/files/blkdev.c scripts/dev/cases/abi-blkdev.txt build-gcc-Release
+
+### a partial sector is written without reading it first
+--- old
+            if ((skip != 0u || n != sectors * BLK_SECTOR) &&
+                ks_disk_rw(i, lba, sectors, run, 0) != 0) {
++++ new
+            if (0 && (skip != 0u || n != sectors * BLK_SECTOR) &&
+                ks_disk_rw(i, lba, sectors, run, 0) != 0) {
+
+### a busy disk takes a writer
+--- old
+    if (d.busy && acc != VIBEOS_O_RDONLY) {
++++ new
+    if (0 && d.busy && acc != VIBEOS_O_RDONLY) {
+
+### SEEK_END is the start
+--- old
+        base = (int64_t)(d.sectors * BLK_SECTOR);
++++ new
+        base = 0;
+
+### the size is given in sectors
+--- old
+            uint64_t bytes = d.sectors * BLK_SECTOR;
++++ new
+            uint64_t bytes = d.sectors;
+
+### fsync does not flush
+--- old
+    return ks_disk_flush((uint32_t)i) == 0 ? 0 : -VIBEOS_EIO;
+}
+
+static long blk_put
++++ new
+    return 0;
+}
+
+static long blk_put
+
+### a write past the end is clipped to nothing and said to succeed
+--- old
+        return write && len > 0u ? -VIBEOS_ENOSPC : 0;
++++ new
+        return 0;

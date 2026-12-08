@@ -200,6 +200,65 @@ int ks_copy_user_string(uint64_t uptr, char *dst, int max) { return hw_copy_user
 int ks_mount(const vibeos_mounttab_entry_t *e) { return hw_mount_one(e); }
 int ks_umount(const char *path) { return hw_umount_one(path); }
 
+/* ---- whole disks (F3 step 4) --------------------------------------------------------- */
+
+/* Disk i is adapter i (blk.c), named by its driver and its place among that
+ * driver's disks: Linux's vd for virtio-blk and sd for a SATA disk, with the
+ * majors Linux gives them (254 is where virtio-blk's dynamic major lands). */
+int ks_disk_get(uint32_t i, ks_disk_t *out) {
+    vibeos_blk_driver_t info;
+    const char *drv;
+    uint32_t k, nth = 0, virtio;
+    int dev;
+
+    if (i >= vibeos_x86_64_blk_adapter_count()) {
+        return -1;
+    }
+    drv = vibeos_x86_64_blk_adapter_name(i);
+    virtio = drv[0] == 'v';
+    for (k = 0; k < i; k++) {
+        if ((vibeos_x86_64_blk_adapter_name(k)[0] == 'v') == (virtio != 0u)) {
+            nth++;
+        }
+    }
+    dev = vibeos_x86_64_blk_adapter_device(i);
+    if (dev < 0 || nth >= 16u || vibeos_blk_info((uint32_t)dev, &info) != 0) {
+        return -1;
+    }
+    out->name[0] = virtio ? 'v' : 's';
+    out->name[1] = 'd';
+    out->name[2] = (char)('a' + nth);
+    out->name[3] = 0;
+    out->rdev = ((virtio ? 254u : 8u) << 8) | (nth * 16u);
+    out->sectors = info.sectors;
+    /* The boot disk holds every mounted volume this kernel has on a disk -
+     * the root and the system partition are its partitions - and the log
+     * disk is written by the kernel without a filesystem. A mount on any
+     * other disk is F4's, and adds itself here. */
+    out->busy = i == vibeos_x86_64_blk_boot_adapter() || dev == hw_logsink_device();
+    return 0;
+}
+
+uint32_t ks_disk_count(void) { return vibeos_x86_64_blk_adapter_count(); }
+
+int ks_disk_rw(uint32_t i, uint64_t lba, uint32_t n, void *buf, int write) {
+    int dev = vibeos_x86_64_blk_adapter_device(i);
+
+    if (dev < 0) {
+        return -VIBEOS_EIO;
+    }
+    if (write) {
+        return vibeos_blk_write((uint32_t)dev, lba, n, buf) == 0 ? 0 : -VIBEOS_EIO;
+    }
+    return vibeos_blk_read((uint32_t)dev, lba, n, buf) == 0 ? 0 : -VIBEOS_EIO;
+}
+
+int ks_disk_flush(uint32_t i) {
+    int dev = vibeos_x86_64_blk_adapter_device(i);
+
+    return (dev >= 0 && vibeos_blk_barrier((uint32_t)dev) == 0) ? 0 : -VIBEOS_EIO;
+}
+
 #define HW_RANGE_LEVEL1      4u
 #define HW_RANGE_LEVEL2      5u
 
