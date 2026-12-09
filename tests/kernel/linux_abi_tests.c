@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "ksvc_fake.h"
+#include "vibeos/parttab.h"
 #include "vibeos/devfs.h"
 #include "vibeos/fileops.h"
 #include "vibeos/tty.h"
@@ -2797,6 +2798,60 @@ static void t_procdev(void) {
         }
         (void)SYS1(3, (uint64_t)fd);
         expect(SYS2(2, ustr("/dev/vdc"), 0) == -VIBEOS_ENOENT, "a disk there is not is ENOENT");
+    }
+
+    /* Partitions (hierarchy F4 step 2): vdb's GPT, written by the kernel's own
+     * writer, read on the next question - /dev lists vdb1 and vdb2, and each
+     * is its range of the disk and nothing beyond it. */
+    {
+        static uint8_t slot_data[8][512];
+        static vibeos_block_slot_t slots[8];
+        vibeos_blockdev_t dev;
+        vibeos_blockcache_t bc;
+        vibeos_parttable_t t;
+        vibeos_parttab_guard_t guard;
+        const uint8_t guid[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+        uint8_t *disk = kf_disk(1u);
+        uint32_t sum = 0, k;
+
+        memset(disk, 0x22, KF_DISK_SECTORS * 512u);
+        memset(&dev, 0, sizeof(dev));
+        dev.read = kf_disk_read_cb;
+        dev.write = kf_disk_write_cb;
+        dev.sectors = KF_DISK_SECTORS;
+        for (k = 0; k < 8u; k++) {
+            slots[k].data = slot_data[k];
+        }
+        memset(&t, 0, sizeof(t));
+        memset(&guard, 0, sizeof(guard));
+        t.count = 2;
+        t.entry[0].first_lba = 40;
+        t.entry[0].sector_count = 20;
+        t.entry[1].first_lba = 70;
+        t.entry[1].sector_count = 30;
+        expect(vibeos_blockcache_init(&bc, &dev, slots, 8u) == 0 &&
+               vibeos_parttab_checksum(&bc, KF_DISK_SECTORS, &sum) == 0 &&
+               vibeos_parttab_write_gpt(&bc, KF_DISK_SECTORS, &t, &guard, guid, sum) == VIBEOS_PARTTAB_OK &&
+               vibeos_blockcache_flush(&bc) == 0, "a GPT with two partitions goes onto vdb");
+        expect(SYS2(4, ustr("/dev/vdb2"), st) == 0 && (memcpy(&sb, kf_uptr(st), sizeof(sb)), 1) &&
+               sb.st_rdev == ((254u << 8) | 18u) && dir_type("/dev", "vdb1") == 6 &&
+               dir_type("/dev", "vdb2") == 6 && SYS2(4, ustr("/dev/vdb3"), st) == -VIBEOS_ENOENT,
+               "/dev lists vdb1 and vdb2, numbered after their disk, and no vdb3");
+        fd = SYS2(2, ustr("/dev/vdb2"), 2 /* O_RDWR */);
+        memcpy(kf_uptr(b), "PART2", 5);
+        expect(fd >= 0 && SYS3(8, (uint64_t)fd, 0, 2 /* SEEK_END */) == 30 * 512 &&
+               SYS4(18, (uint64_t)fd, b, 5, 0) == 5 && memcmp(disk + 70 * 512, "PART2", 5) == 0,
+               "vdb2 is thirty sectors, and its byte 0 is the disk's sector 70");
+        expect(SYS4(18, (uint64_t)fd, b, 16, 30 * 512 - 4) == 4 && disk[100 * 512] == 0x22 &&
+               SYS4(18, (uint64_t)fd, b, 1, 30 * 512) == -VIBEOS_ENOSPC,
+               "a write at its end is short, and nothing lands past it");
+        (void)SYS1(3, (uint64_t)fd);
+        disk[2 * 512 + 40] ^= 1u;   /* the first entry's start, in the primary array */
+        expect(SYS2(4, ustr("/dev/vdb1"), st) == -VIBEOS_ENOENT,
+               "an entry array that fails its CRC names no partition");
+        memset(disk, 0x22, 2 * 512);
+        expect(SYS2(4, ustr("/dev/vdb1"), st) == -VIBEOS_ENOENT,
+               "a table that is gone takes its partitions with it");
     }
 
     /* getrandom and the pool behind it. */

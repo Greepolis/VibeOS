@@ -4,6 +4,8 @@
  * sfdisk, sgdisk - can say what it reads there (scripts/dev/verify-gpt-layout.sh).
  * A fixture this project writes can only prove the writer matches the
  * fixture; the ISO9660 driver refused every ISO for months behind one.
+ * Built for the guest too, as /usr/sbin/vibeos-gpt, the installer's table
+ * writer (F4 step 2): one writer, run where the disk is.
  *
  *   vibeos_gpt_layout <image> <layout.txt>
  */
@@ -45,8 +47,8 @@ int main(int argc, char **argv) {
     vibeos_parttable_t table;
     vibeos_parttab_guard_t guard;
     vibeos_parttab_result_t r;
-    const uint8_t guid[16] = {0x56, 0x49, 0x42, 0x45, 0x4f, 0x53, 0x2d, 0x46,
-                              0x34, 0x2d, 0x74, 0x65, 0x73, 0x74, 0x00, 0x01};
+    uint8_t guid[16] = {0x56, 0x49, 0x42, 0x45, 0x4f, 0x53, 0x2d, 0x46,
+                        0x34, 0x2d, 0x74, 0x65, 0x73, 0x74, 0x00, 0x01};
     const char *why = "";
     uint32_t sum, i;
     size_t n;
@@ -56,6 +58,20 @@ int main(int argc, char **argv) {
     if (argc != 3 || !(g_f = fopen(argv[1], "r+b")) || !(lf = fopen(argv[2], "rb"))) {
         fprintf(stderr, "usage: vibeos_gpt_layout <image> <layout.txt>\n");
         return 2;
+    }
+    /* The disk's GUID from the system's random source, as a version-4 UUID:
+     * two installed disks in one machine must not share it. The fixed value
+     * above stays only where there is no such source. */
+    {
+        FILE *r = fopen("/dev/urandom", "rb");
+
+        if (r) {
+            if (fread(guid, 1, sizeof(guid), r) == sizeof(guid)) {
+                guid[7] = (uint8_t)((guid[7] & 0x0Fu) | 0x40u);
+                guid[8] = (uint8_t)((guid[8] & 0x3Fu) | 0x80u);
+            }
+            fclose(r);
+        }
     }
     n = fread(text, 1, sizeof(text) - 1u, lf);
     text[n] = 0;

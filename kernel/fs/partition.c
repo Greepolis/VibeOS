@@ -199,20 +199,13 @@ static int guid_zero(const uint8_t *g) {
     return 1;
 }
 
-int vibeos_partition_parse_gpt(const void *header, const void *entries,
-                               uint32_t entries_len, uint64_t disk_sectors,
-                               vibeos_parttable_t *out) {
-    const uint8_t *h = (const uint8_t *)header;
-    const uint8_t *e = (const uint8_t *)entries;
-    uint32_t header_size, entry_count, entry_size, stored_crc, computed;
+/* The header at `h`: its signature and its own CRC. Out: the entry array's
+ * count, size and CRC, and where it starts. 0 or -1. One place decides what a
+ * GPT header is, for the whole-array parser and the streaming one. */
+static int gpt_header(const uint8_t *h, uint32_t *count, uint32_t *size, uint32_t *array_crc,
+                      uint64_t *array_lba) {
+    uint32_t header_size, stored_crc, i;
     uint8_t copy[92];
-    uint32_t i;
-
-    if (!h || !e || !out) {
-        return -1;
-    }
-    out->count = 0;
-    out->is_gpt = 0;
 
     if (h[0] != 'E' || h[1] != 'F' || h[2] != 'I' || h[3] != ' ' ||
         h[4] != 'P' || h[5] != 'A' || h[6] != 'R' || h[7] != 'T') {
@@ -235,64 +228,144 @@ int vibeos_partition_parse_gpt(const void *header, const void *entries,
         vibeos_mbz_hit(VIBEOS_MBZ_PARTITION_BAD_TABLE, stored_crc);
         return -1;
     }
+    *count = rd32(h + 80);
+    *size = rd32(h + 84);
+    *array_crc = rd32(h + 88);
+    *array_lba = rd64(h + 72);
+    if (*size < 128u || *count == 0u) {
+        return -1;
+    }
+    return 0;
+}
 
-    entry_count = rd32(h + 80);
-    entry_size = rd32(h + 84);
-    if (entry_size < 128u || entry_count == 0u) {
+/* One entry into `out`, if it is used. 0 (taken or unused) or -1 (wrong). */
+static int gpt_take(const uint8_t *ent, uint64_t disk_sectors, vibeos_parttable_t *out) {
+    uint64_t first, last;
+    vibeos_partition_t *p;
+    uint32_t z;
+
+    if (guid_zero(ent)) {
+        return 0;   /* an unused entry; the array is sparse by design */
+    }
+    if (out->count >= VIBEOS_PART_MAX) {
+        return 0;
+    }
+    first = rd64(ent + 32);
+    last = rd64(ent + 40);
+    if (last < first) {
+        return -1;   /* a partition that ends before it starts */
+    }
+    if (disk_sectors != 0u && last >= disk_sectors) {
+        return -1;   /* off the end of the disk */
+    }
+    p = &out->entry[out->count++];
+    p->first_lba = first;
+    p->sector_count = last - first + 1u;
+    p->mbr_type = 0;
+    for (z = 0; z < 16u; z++) {
+        p->type_guid[z] = ent[z];
+    }
+    if (guid_eq(ent, GUID_EFI_SYSTEM)) {
+        p->kind = VIBEOS_PART_EFI_SYSTEM;
+    } else if (guid_eq(ent, GUID_LINUX_DATA) || guid_eq(ent, GUID_LINUX_ROOT_X86_64)) {
+        p->kind = VIBEOS_PART_LINUX;
+    } else if (guid_eq(ent, GUID_MS_BASIC)) {
+        p->kind = VIBEOS_PART_FAT;
+    } else {
+        p->kind = VIBEOS_PART_UNKNOWN;
+    }
+    /* The name is UTF-16. Anything outside ASCII becomes '?' rather than
+     * being truncated at the first wide character - a name is for a human
+     * to recognise, and half a name is worse than a marked one. */
+    for (z = 0; z < VIBEOS_PART_NAME_MAX; z++) {
+        uint16_t wc = rd16(ent + 56u + z * 2u);
+        if (wc == 0u) {
+            break;
+        }
+        p->name[z] = (wc < 0x80u) ? (char)wc : '?';
+    }
+    p->name[z] = 0;
+    return 0;
+}
+
+int vibeos_partition_parse_gpt(const void *header, const void *entries,
+                               uint32_t entries_len, uint64_t disk_sectors,
+                               vibeos_parttable_t *out) {
+    const uint8_t *h = (const uint8_t *)header;
+    const uint8_t *e = (const uint8_t *)entries;
+    uint32_t entry_count, entry_size, array_crc, i;
+    uint64_t array_lba;
+
+    if (!h || !e || !out) {
+        return -1;
+    }
+    out->count = 0;
+    out->is_gpt = 0;
+    if (gpt_header(h, &entry_count, &entry_size, &array_crc, &array_lba) != 0) {
         return -1;
     }
     if (entry_size > entries_len || entry_count > entries_len / entry_size) {
         return -1;   /* the header describes more than the caller supplied */
     }
-    computed = vibeos_partition_crc32(e, entry_count * entry_size);
-    if (computed != rd32(h + 88)) {
+    if (vibeos_partition_crc32(e, entry_count * entry_size) != array_crc) {
         return -1;
     }
-
     out->is_gpt = 1;
-    for (i = 0; i < entry_count && out->count < VIBEOS_PART_MAX; i++) {
-        const uint8_t *ent = e + (uint64_t)i * entry_size;
-        uint64_t first = rd64(ent + 32);
-        uint64_t last = rd64(ent + 40);
-        vibeos_partition_t *p;
-        uint32_t z;
-
-        if (guid_zero(ent)) {
-            continue;   /* an unused entry; the array is sparse by design */
+    for (i = 0; i < entry_count; i++) {
+        if (gpt_take(e + (uint64_t)i * entry_size, disk_sectors, out) != 0) {
+            return -1;
         }
-        if (last < first) {
-            return -1;   /* a partition that ends before it starts */
-        }
-        if (disk_sectors != 0u && last >= disk_sectors) {
-            return -1;   /* off the end of the disk */
-        }
-        p = &out->entry[out->count++];
-        p->first_lba = first;
-        p->sector_count = last - first + 1u;
-        p->mbr_type = 0;
-        for (z = 0; z < 16u; z++) {
-            p->type_guid[z] = ent[z];
-        }
-        if (guid_eq(ent, GUID_EFI_SYSTEM)) {
-            p->kind = VIBEOS_PART_EFI_SYSTEM;
-        } else if (guid_eq(ent, GUID_LINUX_DATA) || guid_eq(ent, GUID_LINUX_ROOT_X86_64)) {
-            p->kind = VIBEOS_PART_LINUX;
-        } else if (guid_eq(ent, GUID_MS_BASIC)) {
-            p->kind = VIBEOS_PART_FAT;
-        } else {
-            p->kind = VIBEOS_PART_UNKNOWN;
-        }
-        /* The name is UTF-16. Anything outside ASCII becomes '?' rather than
-         * being truncated at the first wide character - a name is for a human
-         * to recognise, and half a name is worse than a marked one. */
-        for (z = 0; z < VIBEOS_PART_NAME_MAX; z++) {
-            uint16_t wc = rd16(ent + 56u + z * 2u);
-            if (wc == 0u) {
-                break;
-            }
-            p->name[z] = (wc < 0x80u) ? (char)wc : '?';
-        }
-        p->name[z] = 0;
     }
     return 0;
+}
+
+int vibeos_partition_read(vibeos_partition_read_fn read, void *ctx, uint64_t disk_sectors,
+                          uint8_t scratch[1024], vibeos_parttable_t *out) {
+    uint8_t *h = scratch, *sec = scratch + 512;
+    uint32_t count, size, array_crc, crc = 0xFFFFFFFFu, i, per;
+    uint64_t lba, bytes, done = 0;
+    int protective = 0;
+
+    if (!read || !scratch || !out || read(ctx, 0, sec) != 0) {
+        return -1;
+    }
+    if (vibeos_partition_parse_mbr(sec, out, &protective) != 0) {
+        return -1;
+    }
+    if (protective) {
+        out->count = 0;
+        out->is_gpt = 0;
+        if (read(ctx, 1, h) != 0 || gpt_header(h, &count, &size, &array_crc, &lba) != 0) {
+            return -1;
+        }
+        /* Whole entries in whole sectors only: every tool writes 128-byte
+         * entries, and a size that does not divide a sector is refused rather
+         * than reassembled across sector boundaries. */
+        if (512u % size != 0u || count > 4096u || lba < 2u ||
+            (disk_sectors != 0u && lba + ((uint64_t)count * size + 511u) / 512u > disk_sectors)) {
+            return -1;
+        }
+        per = 512u / size;
+        bytes = (uint64_t)count * size;
+        while (done < bytes) {
+            uint32_t n = bytes - done < 512u ? (uint32_t)(bytes - done) : 512u;
+
+            if (read(ctx, lba + done / 512u, sec) != 0) {
+                return -1;
+            }
+            crc = vibeos_partition_crc32_update(crc, sec, n);
+            for (i = 0; i < per && i * size < n; i++) {
+                if (gpt_take(sec + i * size, disk_sectors, out) != 0) {
+                    return -1;
+                }
+            }
+            done += n;
+        }
+        if ((crc ^ 0xFFFFFFFFu) != array_crc) {
+            out->count = 0;
+            return -1;
+        }
+        out->is_gpt = 1;
+    }
+    return vibeos_partition_check(out, disk_sectors);
 }

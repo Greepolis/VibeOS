@@ -22,19 +22,76 @@
 
 #include "files_internal.h"
 #include "vibeos/devfs.h"
+#include "vibeos/partition.h"
 
 /* Sectors moved per call to the disk: the kernel buffer below. */
 #define BLK_RUN 8u
 #define BLK_SECTOR 512u
 
-/* Which disk has this number: its index, or -1. Asked on every call rather than
- * kept, as /dev asks everything: the number is the description's identity. */
-static int blk_index(uint32_t rdev, ks_disk_t *out) {
-    uint32_t i, n = ks_disk_count();
+/* What a number names: a whole disk, or one of its partitions (hierarchy F4
+ * step 2). A partition's number is its disk's plus its place in the table,
+ * 1 to 15, as Linux numbers vda1. */
+typedef struct {
+    uint32_t disk;      /* ks_disk index */
+    uint64_t first;     /* the range's first sector on the disk */
+    uint64_t sectors;   /* and its length */
+    int busy;
+} blk_target_t;
+
+#define BLK_PART_MAX 15u
+
+static int blk_sector_read(void *ctx, uint64_t lba, void *buf) {
+    return ks_disk_rw(*(const uint32_t *)ctx, lba, 1, buf, 0) == 0 ? 0 : -1;
+}
+
+/* Disk i's table, read now: nothing is kept, so a table the installer has
+ * just written is what the next open sees. Zero partitions for a disk with
+ * no table, or one that does not check. */
+static void blk_table(uint32_t i, uint64_t sectors, vibeos_parttable_t *t) {
+    uint8_t scratch[1024];
+
+    if (vibeos_partition_read(blk_sector_read, &i, sectors, scratch, t) != 0) {
+        t->count = 0;
+    }
+    if (t->count > BLK_PART_MAX) {
+        t->count = BLK_PART_MAX;
+    }
+}
+
+static int blk_resolve(uint32_t rdev, blk_target_t *out);
+
+/* An open description's range: its disk must still be there, and the range
+ * is what it opened on. */
+static int blk_opened(const vibeos_file_t *f, blk_target_t *out) {
+    if (blk_resolve(f->rdev & ~15u, out) != 0) {
+        return -1;
+    }
+    out->first = f->blk_first;
+    out->sectors = f->blk_sectors;
+    return 0;
+}
+
+static int blk_resolve(uint32_t rdev, blk_target_t *out) {
+    uint32_t i, n = ks_disk_count(), part = rdev & 15u;
+    ks_disk_t d;
 
     for (i = 0; i < n; i++) {
-        if (ks_disk_get(i, out) == 0 && out->rdev == rdev) {
-            return (int)i;
+        if (ks_disk_get(i, &d) == 0 && d.rdev == (rdev & ~15u)) {
+            out->disk = i;
+            out->busy = d.busy;
+            out->first = 0;
+            out->sectors = d.sectors;
+            if (part != 0u) {
+                vibeos_parttable_t t;
+
+                blk_table(i, d.sectors, &t);
+                if (part > t.count) {
+                    return -1;
+                }
+                out->first = t.entry[part - 1u].first_lba;
+                out->sectors = t.entry[part - 1u].sector_count;
+            }
+            return 0;
         }
     }
     return -1;
@@ -42,7 +99,7 @@ static int blk_index(uint32_t rdev, ks_disk_t *out) {
 
 /* `len` bytes at byte offset `off` of disk `i`, to or from the user's buffer.
  * Short at the end of the disk, as a file is at its end; 0 past it. */
-static long blk_io(uint32_t i, uint64_t size, uint64_t ubuf, uint64_t len, uint64_t off,
+static long blk_io(uint32_t i, uint64_t base, uint64_t size, uint64_t ubuf, uint64_t len, uint64_t off,
                    int write) {
     uint8_t run[BLK_RUN * BLK_SECTOR];
     uint64_t done = 0;
@@ -55,7 +112,7 @@ static long blk_io(uint32_t i, uint64_t size, uint64_t ubuf, uint64_t len, uint6
     }
     while (done < len) {
         uint64_t at = off + done;
-        uint64_t lba = at / BLK_SECTOR;
+        uint64_t lba = base + at / BLK_SECTOR;
         uint32_t skip = (uint32_t)(at % BLK_SECTOR);
         uint64_t left = len - done;
         uint32_t sectors, n;
@@ -99,13 +156,12 @@ static long blk_io(uint32_t i, uint64_t size, uint64_t ubuf, uint64_t len, uint6
 }
 
 static long blk_pio(vibeos_file_t *f, uint64_t ubuf, uint64_t len, uint64_t off, int write) {
-    ks_disk_t d;
-    int i = blk_index(f->rdev, &d);
+    blk_target_t t;
 
-    if (i < 0) {
+    if (blk_opened(f, &t) != 0) {
         return -VIBEOS_ENXIO;   /* the disk has gone */
     }
-    return blk_io((uint32_t)i, d.sectors * BLK_SECTOR, ubuf, len, off, write);
+    return blk_io(t.disk, t.first, t.sectors * BLK_SECTOR, ubuf, len, off, write);
 }
 
 static long blk_pread(vibeos_file_t *f, uint64_t ubuf, uint64_t len, uint64_t off) {
@@ -136,10 +192,10 @@ static long blk_write(vibeos_file_t *f, uint64_t ubuf, uint64_t len) {
 
 /* SEEK_END is the disk's size: how e2fsprogs and dd find where a disk ends. */
 static long blk_seek(vibeos_file_t *f, int64_t off, int whence) {
-    ks_disk_t d;
+    blk_target_t d;
     int64_t base;
 
-    if (blk_index(f->rdev, &d) < 0) {
+    if (blk_opened(f, &d) != 0) {
         return -VIBEOS_ENXIO;
     }
     if (whence == VIBEOS_SEEK_SET) {
@@ -168,13 +224,12 @@ static int blk_stat(vibeos_file_t *f, vibeos_file_stat_t *out) {
 }
 
 static int blk_sync(vibeos_file_t *f) {
-    ks_disk_t d;
-    int i = blk_index(f->rdev, &d);
+    blk_target_t d;
 
-    if (i < 0) {
+    if (blk_opened(f, &d) != 0) {
         return -VIBEOS_ENXIO;
     }
-    return ks_disk_flush((uint32_t)i) == 0 ? 0 : -VIBEOS_EIO;
+    return ks_disk_flush(d.disk) == 0 ? 0 : -VIBEOS_EIO;
 }
 
 static long blk_put(uint64_t arg, const void *v, uint32_t n) {
@@ -182,12 +237,13 @@ static long blk_put(uint64_t arg, const void *v, uint32_t n) {
 }
 
 static long blk_ioctl(vibeos_file_t *f, uint64_t req, uint64_t arg) {
-    ks_disk_t d;
-    int i = blk_index(f->rdev, &d);
+    blk_target_t d;
+    uint32_t i;
 
-    if (i < 0) {
+    if (blk_opened(f, &d) != 0) {
         return -VIBEOS_ENXIO;
     }
+    i = d.disk;
     switch (req) {
         case VIBEOS_IOCTL_BLKGETSIZE64: {
             uint64_t bytes = d.sectors * BLK_SECTOR;
@@ -217,12 +273,12 @@ static long blk_ioctl(vibeos_file_t *f, uint64_t req, uint64_t arg) {
             if (vibeos_uaccess_copy(&n, (const void *)(uintptr_t)arg, sizeof(n)) != 0) {
                 return -VIBEOS_EFAULT;
             }
-            seen = ks_disk_cut((uint32_t)i, n);
+            seen = ks_disk_cut(i, n);
             return blk_put(arg, &seen, sizeof(seen));
         }
         case VIBEOS_IOCTL_BLKFLSBUF:
             /* Nothing is buffered here; what the device holds is flushed. */
-            return ks_disk_flush((uint32_t)i) == 0 ? 0 : -VIBEOS_EIO;
+            return ks_disk_flush(i) == 0 ? 0 : -VIBEOS_EIO;
         default:
             return -VIBEOS_ENOTTY;
     }
@@ -241,11 +297,11 @@ const vibeos_file_ops_t vibeos_fops_blkdev = {
 };
 
 vibeos_file_t *vibeos_open_blkdev(uint32_t rdev, uint32_t flags, long *err) {
-    ks_disk_t d;
+    blk_target_t d;
     vibeos_file_t *f;
     uint32_t acc = flags & VIBEOS_O_ACCMODE;
 
-    if (blk_index(rdev, &d) < 0) {
+    if (blk_resolve(rdev, &d) != 0) {
         *err = -VIBEOS_ENXIO;
         return 0;
     }
@@ -264,24 +320,51 @@ vibeos_file_t *vibeos_open_blkdev(uint32_t rdev, uint32_t flags, long *err) {
         return 0;
     }
     f->rdev = rdev;
+    f->blk_first = d.first;
+    f->blk_sectors = d.sectors;
     *err = 0;
     return f;
 }
 
-/* /dev's question (vibeos_devfs_set_disks): disk i's name and number. */
+/* /dev's question (vibeos_devfs_set_disks): entry i's name and number - each
+ * disk, then its partitions (vda, vda1, vda2, vdb, ...), read from its table
+ * on every question, so a table written a moment ago is listed. */
 static int blk_devfs_disk(uint32_t i, char *name, uint32_t cap, uint32_t *rdev) {
+    uint32_t n = ks_disk_count(), j, k, at = 0;
     ks_disk_t d;
-    uint32_t k;
 
-    if (i >= ks_disk_count() || ks_disk_get(i, &d) != 0 || cap == 0u) {
+    if (cap < 4u) {
         return -1;
     }
-    for (k = 0; k + 1u < cap && d.name[k]; k++) {
-        name[k] = d.name[k];
+    for (j = 0; j < n; j++) {
+        vibeos_parttable_t t;
+
+        if (ks_disk_get(j, &d) != 0) {
+            return -1;
+        }
+        t.count = 0;
+        if (i > at) {
+            blk_table(j, d.sectors, &t);
+        }
+        if (i <= at + t.count) {
+            uint32_t part = i - at;
+
+            for (k = 0; k + 3u < cap && d.name[k]; k++) {
+                name[k] = d.name[k];
+            }
+            if (part >= 10u) {
+                name[k++] = (char)('0' + part / 10u);
+            }
+            if (part > 0u) {
+                name[k++] = (char)('0' + part % 10u);
+            }
+            name[k] = 0;
+            *rdev = d.rdev + part;
+            return 0;
+        }
+        at += 1u + t.count;
     }
-    name[k] = 0;
-    *rdev = d.rdev;
-    return 0;
+    return -1;
 }
 
 void vibeos_blkdev_reset(void) {

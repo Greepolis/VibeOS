@@ -1,0 +1,12 @@
+# The partition table read a sector at a time (vibeos_partition_read,
+# hierarchy F4 step 2), what /dev's partitions are made from. Host test in
+# linux_abi_tests.c.
+#
+# Target source: kernel/fs/partition.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/partition.c scripts/dev/cases/fs-partition-read.txt build-gcc-Release
+
+### the streaming reader skips the entry array's CRC
+--- old
+        if ((crc ^ 0xFFFFFFFFu) != array_crc) {
++++ new
+        if (0) {

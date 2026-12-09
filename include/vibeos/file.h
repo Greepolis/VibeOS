@@ -179,6 +179,11 @@ struct vibeos_file {
     uint32_t tty_sid;
     volatile uint32_t revoked;
     uint32_t rdev;                /* a character device: which (devfs.h)      */
+    /* A block device: the sectors it opened on - the whole disk, or the
+     * partition the table named at open, kept as Linux keeps it until the
+     * table is read again (hierarchy F4 step 2). */
+    uint64_t blk_first;
+    uint64_t blk_sectors;
     /* socket: its index and the tenancy it was opened on (M-020) */
     int sock;
     uint32_t sock_gen;

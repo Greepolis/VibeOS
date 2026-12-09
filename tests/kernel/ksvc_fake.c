@@ -1874,6 +1874,17 @@ uint32_t kf_disk_flushes(uint32_t i) { return i < 2u ? g_kf_disk_flushes[i] : 0u
 
 uint32_t ks_disk_count(void) { return 2u; }
 
+/* The fake's disk 1 as a vibeos_blockdev_t, for a test that writes a table
+ * onto it with the kernel's own writer. */
+int kf_disk_read_cb(void *ctx, uint64_t lba, void *buf) {
+    (void)ctx;
+    return ks_disk_rw(1u, lba, 1u, buf, 0) == 0 ? 0 : -1;
+}
+int kf_disk_write_cb(void *ctx, uint64_t lba, const void *buf) {
+    (void)ctx;
+    return ks_disk_rw(1u, lba, 1u, (void *)buf, 1) == 0 ? 0 : -1;
+}
+
 int ks_disk_get(uint32_t i, ks_disk_t *out) {
     if (i >= 2u) {
         return -1;

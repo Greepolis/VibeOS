@@ -72,6 +72,8 @@ SYSTEM_PROGRAMS = {
     # e2fsprogs (F3 step 4): /usr/sbin is /usr/bin here (ALIASES).
     "E2FSCK.ELF": "usr/bin/e2fsck",
     "MKE2FS.ELF": "usr/bin/mke2fs",
+    # The installer's table writer (hierarchy F4 step 2).
+    "VGPT.ELF": "usr/bin/vibeos-gpt",
     "INIT.ELF": "usr/lib/vibeos/init",
 }
 TEST_DIR = "usr/lib/vibeos/test"
@@ -157,6 +159,52 @@ if [ ! -e $P/cut ] && [ -x $C ]; then
     $C $D 0
     echo PERSIST_CUT_NOT_REACHED
 fi
+"""
+
+# The installer (docs/filesystems/hierarchy/f4.md step 2): puts the system an
+# install medium carries in /usr/lib/vibeos/install onto a disk, as
+# /usr/lib/vibeos/disk-layout lays it out - the GPT by vibeos-gpt, the ESP and
+# system slot A copied from their images, the data volume made here. Every
+# system has it; only an install medium has the images it copies.
+INSTALL_SCRIPT = """#!/bin/sh
+# vibeos-install <disk>|auto - written by make-root-tree.py (F4 step 2)
+P=/usr/lib/vibeos/install
+say() { echo "INSTALL $*"; }
+fail() { say "failed=$1"; exit 1; }
+D=${1:-}
+if [ "$D" = auto ]; then
+    # The first whole disk the kernel is not using: a disk the system runs
+    # from refuses a writer (EBUSY), and the log disk is labelled.
+    D=
+    for d in /dev/sd? /dev/vd?; do
+        [ -b "$d" ] || continue
+        ( : >> "$d" ) 2>/dev/null || continue
+        [ "$(dd if=$d bs=11 count=1 2>/dev/null)" = VIBEOS-KLOG ] && continue
+        D=$d
+        break
+    done
+fi
+[ -n "$D" ] && [ -b "$D" ] || fail no_disk
+( : >> "$D" ) 2>/dev/null || fail disk_in_use
+for f in esp.img system.img; do
+    [ -r $P/$f ] || fail no_payload:$f
+done
+say disk=$D
+vibeos-gpt "$D" /usr/lib/vibeos/disk-layout || fail table
+case $D in *[0-9]) S=${D}p ;; *) S=$D ;; esac
+for n in 1 2 4; do
+    [ -b $S$n ] || fail no_partition:$S$n
+done
+dd if=$P/esp.img of=${S}1 bs=65536 2>/dev/null || fail esp
+say esp=ok
+dd if=$P/system.img of=${S}2 bs=65536 2>/dev/null || fail system
+say system=ok
+# By path: BusyBox's shell runs its own applet for a bare name it has, and
+# its mke2fs makes ext2 and knows no -t.
+/usr/bin/mke2fs -q -F -t ext4 -L vibeos-data ${S}4 || fail data
+say data=ok
+sync
+say done disk=$D
 """
 
 # BusyBox's applets that are not BusyBox's to answer for here: login is ours,
@@ -267,6 +315,11 @@ def make(efi_root, out, marker, production):
     if production and not os.path.exists(os.path.join(out, "usr", "bin", "login")):
         raise SystemExit("make-root-tree: a production root needs login (musl-gcc was not there to build it)")
     write_accounts(out, production)
+    with open(os.path.join(out, "usr", "bin", "vibeos-install"), "w", newline="\n") as f:
+        f.write(INSTALL_SCRIPT)
+    os.makedirs(os.path.join(out, "usr", "lib", "vibeos"), exist_ok=True)
+    shutil.copy2(os.path.join(os.path.dirname(os.path.abspath(__file__)), "disk-layout.txt"),
+                 os.path.join(out, "usr", "lib", "vibeos", "disk-layout"))
     if marker:
         with open(os.path.join(out, "etc", "vibeos", "root"), "w") as f:
             f.write("VIBEOS_ROOT_MARKER\n")

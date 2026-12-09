@@ -62,7 +62,7 @@ void vibeos_devfs_set_disks(int (*disk)(uint32_t i, char *name, uint32_t cap, ui
     g_disk = disk;
 }
 
-#define DEVFS_DISK_MAX 16u
+#define DEVFS_DISK_MAX 64u   /* disks and their partitions (F4 step 2) */
 #define DEVFS_DISK_GID 6u   /* "disk", as Linux's group file numbers it */
 
 /* The disk `path` names: its index, with its number; -1 for none. */

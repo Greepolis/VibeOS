@@ -33,7 +33,7 @@
 
 ### fsync does not flush
 --- old
-    return ks_disk_flush((uint32_t)i) == 0 ? 0 : -VIBEOS_EIO;
+    return ks_disk_flush(d.disk) == 0 ? 0 : -VIBEOS_EIO;
 }
 
 static long blk_put
@@ -48,3 +48,16 @@ static long blk_put
         return write && len > 0u ? -VIBEOS_ENOSPC : 0;
 +++ new
         return 0;
+
+### a partition's offset forgotten: vdb2 writes at the disk's start
+--- old
+        uint64_t lba = base + at / BLK_SECTOR;
++++ new
+        uint64_t lba = at / BLK_SECTOR;
+
+### a partition is the whole disk's size
+--- old
+    f->blk_sectors = d.sectors;
++++ new
+    f->blk_sectors = d.sectors + (d.first ? 64u : 0u);
+

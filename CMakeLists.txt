@@ -812,6 +812,26 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             VERBATIM
         )
         add_custom_target(vibeos_musl_cut ALL DEPENDS "${VIBEOS_CUTARM_BIN}")
+        # The installer's table writer (hierarchy F4 step 2): the host tool
+        # vibeos_gpt_layout and the kernel's own GPT writer and layout, built
+        # for the guest - one writer, run where the disk is.
+        set(VIBEOS_VGPT_SRCS
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/kernel/gpt_layout_tool.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/kernel/io/parttab.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/kernel/io/disklayout.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/kernel/fs/partition.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/kernel/fs/blockcache.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/kernel/core/mbz.c")
+        set(VIBEOS_VGPT_BIN "${CMAKE_BINARY_DIR}/musl_vgpt")
+        add_custom_command(
+            OUTPUT "${VIBEOS_VGPT_BIN}"
+            COMMAND "${VIBEOS_MUSL_GCC}" -static -O2 -I "${CMAKE_CURRENT_SOURCE_DIR}/include"
+                    -o "${VIBEOS_VGPT_BIN}" ${VIBEOS_VGPT_SRCS}
+            DEPENDS ${VIBEOS_VGPT_SRCS}
+            COMMENT "Building the installer's GPT writer as a static Linux binary"
+            VERBATIM
+        )
+        add_custom_target(vibeos_musl_vgpt ALL DEPENDS "${VIBEOS_VGPT_BIN}")
         set(VIBEOS_SCRIPTT_SRC "${CMAKE_CURRENT_SOURCE_DIR}/tests/linux/musl_script.c")
         set(VIBEOS_SCRIPTT_BIN "${CMAKE_BINARY_DIR}/musl_script")
         add_custom_command(

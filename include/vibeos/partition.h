@@ -71,6 +71,16 @@ int vibeos_partition_parse_gpt(const void *header, const void *entries,
                                uint32_t entries_len, uint64_t disk_sectors,
                                vibeos_parttable_t *out);
 
+/* The table on a disk, read a sector at a time through `read` (0 or -1 per
+ * 512-byte sector): the MBR, or the GPT its protective entry points at, with
+ * both GPT CRCs checked and vibeos_partition_check applied. `scratch` is two
+ * sectors of the caller's: the 16 KiB entry array is never held whole, which
+ * is what lets a kernel stack ask (/dev's partitions, hierarchy F4 step 2).
+ * 0 or -1. */
+typedef int (*vibeos_partition_read_fn)(void *ctx, uint64_t lba, void *buf);
+int vibeos_partition_read(vibeos_partition_read_fn read, void *ctx, uint64_t disk_sectors,
+                          uint8_t scratch[1024], vibeos_parttable_t *out);
+
 /* Whether a table read by either parser describes a disk it could be on: no
  * partition starting at sector 0 (the table itself), none ending past
  * `disk_sectors` (0: not known, not asked), no two sharing a sector. 0 or -1.

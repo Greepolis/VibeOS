@@ -60,7 +60,9 @@ void kf_reset(void);
 /* The fake's two disks (ks_disk_*): vda busy, as the boot disk is, vdb free;
  * KF_DISK_SECTORS each. Their bytes, for a test to arrange and to read back,
  * and how many flushes each has had. */
-#define KF_DISK_SECTORS 64u
+int kf_disk_read_cb(void *ctx, uint64_t lba, void *buf);
+int kf_disk_write_cb(void *ctx, uint64_t lba, const void *buf);
+#define KF_DISK_SECTORS 160u   /* room for a GPT and two partitions (F4 step 2) */
 uint8_t *kf_disk(uint32_t i);
 uint32_t kf_disk_flushes(uint32_t i);
 uint32_t kf_disk_cut_armed(uint32_t i);
