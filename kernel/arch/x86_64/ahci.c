@@ -167,16 +167,27 @@ typedef struct {
     hba_prdt_entry_t prdt[8];
 } hba_cmd_table_t;
 
-static hba_cmd_header_t g_cmd_list[32] __attribute__((aligned(1024)));
-static uint8_t g_fis[256] __attribute__((aligned(256)));
-static hba_cmd_table_t g_cmd_table __attribute__((aligned(128)));
+/* A disk on each of several ports (hierarchy F4 step 2: VirtualBox puts the
+ * install medium on port 0 and the disk it installs onto on port 1, and a
+ * driver that stopped at the first disk left the installer nothing to install
+ * onto). Each port has its own command list and FIS area - the controller
+ * writes into them - and its own table; the lock, the bounce buffer and the
+ * code that builds a command are shared, so one command runs at a time. */
+#define AHCI_UNITS 4u
+static hba_cmd_header_t g_cmd_lists[AHCI_UNITS][32] __attribute__((aligned(1024)));
+static uint8_t g_fises[AHCI_UNITS][256] __attribute__((aligned(256)));
+static hba_cmd_table_t g_cmd_tables[AHCI_UNITS] __attribute__((aligned(128)));
+static uint32_t g_unit_port[AHCI_UNITS];
+static int g_unit_outstanding[AHCI_UNITS];
+static uint32_t g_units;
+static uint32_t g_unit;   /* the unit the command being built is for, under the lock */
 
 /* A bounce buffer, because the caller's is not guaranteed to be anywhere the
  * controller can reach and this driver must not quietly DMA somewhere else. */
 static uint8_t g_bounce[64u * 512u] __attribute__((aligned(4096)));
 
 static volatile uint8_t *g_abar;
-static uint32_t g_port = 0xFFFFFFFFu;
+static uint32_t g_port = 0xFFFFFFFFu;   /* g_unit's port, set with it */
 static int g_ready;
 
 /* One controller, one command slot, one bounce buffer. virtio-blk shipped
@@ -216,6 +227,13 @@ static uint32_t port_read(uint32_t off) {
 
 static void port_write(uint32_t off, uint32_t value) {
     mmio_write(PORT_BASE(g_port) + off, value);
+}
+
+/* Point the port accessors and the command builder at `unit`. Under the lock,
+ * or at bring-up before anything else runs. */
+static void ahci_select(uint32_t unit) {
+    g_unit = unit;
+    g_port = g_unit_port[unit];
 }
 
 /* ---- bring-up ------------------------------------------------------------ */
@@ -314,7 +332,11 @@ static int ahci_dev_init(void) {
         if ((ports & (1u << p)) == 0u) {
             continue;
         }
-        g_port = p;
+        if (g_units >= AHCI_UNITS) {
+            break;
+        }
+        g_unit_port[g_units] = p;
+        ahci_select(g_units);
         ssts = port_read(PxSSTS);
         det = ssts & 0x0Fu;
         ipm = (ssts >> 8) & 0x0Fu;
@@ -342,20 +364,20 @@ static int ahci_dev_init(void) {
         }
         {
             uint32_t i;
-            for (i = 0; i < sizeof(g_fis); i++) {
-                g_fis[i] = 0;
+            for (i = 0; i < sizeof(g_fises[0]); i++) {
+                g_fises[g_unit][i] = 0;
             }
-            for (i = 0; i < sizeof(g_cmd_list) / sizeof(g_cmd_list[0]); i++) {
-                g_cmd_list[i].flags = 0;
-                g_cmd_list[i].prdtl = 0;
-                g_cmd_list[i].prdbc = 0;
-                g_cmd_list[i].ctba = 0;
-                g_cmd_list[i].ctbau = 0;
+            for (i = 0; i < 32u; i++) {
+                g_cmd_lists[g_unit][i].flags = 0;
+                g_cmd_lists[g_unit][i].prdtl = 0;
+                g_cmd_lists[g_unit][i].prdbc = 0;
+                g_cmd_lists[g_unit][i].ctba = 0;
+                g_cmd_lists[g_unit][i].ctbau = 0;
             }
         }
-        port_write(PxCLB, (uint32_t)(uintptr_t)g_cmd_list);
+        port_write(PxCLB, (uint32_t)(uintptr_t)g_cmd_lists[g_unit]);
         port_write(PxCLBU, 0);
-        port_write(PxFB, (uint32_t)(uintptr_t)g_fis);
+        port_write(PxFB, (uint32_t)(uintptr_t)g_fises[g_unit]);
         port_write(PxFBU, 0);
         port_write(PxSERR, 0xFFFFFFFFu);   /* write-1-to-clear */
         port_write(PxIS, 0xFFFFFFFFu);
@@ -427,11 +449,19 @@ static int ahci_dev_init(void) {
         }
 
         g_ready = 1;
+        vibeos_x86_64_serial_lock();
         vibeos_x86_64_serial_puts("[AHCI] port ready: 0x");
         vibeos_x86_64_serial_print_hex((uint64_t)p);
+        vibeos_x86_64_serial_puts(" unit=0x");
+        vibeos_x86_64_serial_print_hex((uint64_t)g_units);
         vibeos_x86_64_serial_puts(" abar=0x");
         vibeos_x86_64_serial_print_hex(abar);
         vibeos_x86_64_serial_puts("\n");
+        vibeos_x86_64_serial_unlock();
+        g_units++;
+    }
+    if (g_units > 0u) {
+        ahci_select(0);
         return 0;
     }
 
@@ -465,12 +495,20 @@ static void ahci_dev_irq(void) {
     }
     /* Ours only if the controller says this port raised it: the line may be
      * shared, and every PCI handler is called for it (device.c). */
-    if ((mmio_read(HBA_IS) & (1u << g_port)) == 0u) {
-        return;
+    {
+        uint32_t is = mmio_read(HBA_IS), u;
+
+        for (u = 0; u < g_units; u++) {
+            uint32_t port = g_unit_port[u];
+
+            if ((is & (1u << port)) == 0u) {
+                continue;
+            }
+            mmio_write(PORT_BASE(port) + PxIS, mmio_read(PORT_BASE(port) + PxIS));
+            mmio_write(HBA_IS, 1u << port);
+            g_irq_count++;
+        }
     }
-    port_write(PxIS, port_read(PxIS));
-    mmio_write(HBA_IS, 1u << g_port);
-    g_irq_count++;
 }
 
 static uint64_t g_timeouts;
@@ -511,9 +549,8 @@ static void ahci_report_timeout(uint8_t command, uint64_t lba, uint64_t waited) 
 }
 
 
-/* One port, one disk: unit 0 is the only one this driver has (a controller
- * with a disk on each of several ports is not driven yet - F3 step 4 made the
- * interface take a unit, and virtio-blk the driver that has several). */
+/* The controller's count: a timeout is the controller's to report, whichever
+ * port it was on, and the line it prints names the lba and the port's state. */
 static uint64_t ahci_dev_timeouts(uint32_t unit) {
     return unit == 0u ? g_timeouts : 0ull;
 }
@@ -531,24 +568,22 @@ static uint64_t ahci_dev_timeouts(uint32_t unit) {
  * data. Until it clears, the command list, table, FIS area and bounce buffer
  * are not this driver's to rewrite, so a request meanwhile is refused rather
  * than built over a command still running (issue #176). */
-static int g_ahci_outstanding;
-
 static int ahci_cmd(uint8_t command, uint64_t lba, uint32_t sectors,
                     int write, uint32_t bytes) {
-    hba_cmd_header_t *hdr = &g_cmd_list[0];
-    hba_cmd_table_t *tbl = &g_cmd_table;
+    hba_cmd_header_t *hdr = &g_cmd_lists[g_unit][0];
+    hba_cmd_table_t *tbl = &g_cmd_tables[g_unit];
     uint8_t *fis = tbl->cfis;
     uint32_t i, spin;
     uint64_t t0, tsc0;
 
-    if (g_ahci_outstanding) {
+    if (g_unit_outstanding[g_unit]) {
         if ((port_read(PxCI) & 1u) != 0u) {
             return -1;   /* the timed-out command still runs */
         }
-        g_ahci_outstanding = 0;   /* it finished late; its result is nobody's */
+        g_unit_outstanding[g_unit] = 0;   /* it finished late; its result is nobody's */
     }
 
-    for (i = 0; i < sizeof(g_cmd_table); i++) {
+    for (i = 0; i < sizeof(*tbl); i++) {
         ((uint8_t *)tbl)[i] = 0;
     }
 
@@ -614,7 +649,7 @@ static int ahci_cmd(uint8_t command, uint64_t lba, uint32_t sectors,
         if (++spin > 20000000u || g_timer_ticks - t0 > AHCI_CMD_TICKS || hw_tsc() - tsc0 > HW_DEV_WAIT_TSC) {
             ahci_report_timeout(command, lba, g_timer_ticks - t0);
             g_timeouts++;
-            g_ahci_outstanding = 1;
+            g_unit_outstanding[g_unit] = 1;
             return -1;
         }
         if (ahci_may_halt(spin)) {
@@ -680,22 +715,28 @@ static uint64_t ahci_identify_sectors(void) {
 }
 
 static uint64_t ahci_dev_sectors(uint32_t unit) {
-    if (!g_ready || unit != 0u) {
+    uint64_t n;
+
+    if (!g_ready || unit >= g_units || ahci_lock() != 0) {
         return 0;
     }
-    return ahci_identify_sectors();
+    ahci_select(unit);
+    n = ahci_identify_sectors();
+    ahci_unlock();
+    return n;
 }
 
 static int ahci_dev_read_many(uint32_t unit, uint64_t lba, void *buf, uint32_t sectors) {
     uint8_t *out = (uint8_t *)buf;
     uint32_t done = 0;
 
-    if (!g_ready || unit != 0u || sectors == 0u) {
+    if (!g_ready || unit >= g_units || sectors == 0u) {
         return -1;
     }
     if (ahci_lock() != 0) {
         return -1;
     }
+    ahci_select(unit);
     while (done < sectors) {
         uint32_t chunk = sectors - done;
         uint32_t i;
@@ -728,12 +769,13 @@ static int ahci_dev_write_many(uint32_t unit, uint64_t lba, const void *buf,
     const uint8_t *in = (const uint8_t *)buf;
     uint32_t done = 0;
 
-    if (!g_ready || unit != 0u || sectors == 0u) {
+    if (!g_ready || unit >= g_units || sectors == 0u) {
         return -1;
     }
     if (ahci_lock() != 0) {
         return -1;
     }
+    ahci_select(unit);
     while (done < sectors) {
         uint32_t chunk = sectors - done;
         uint32_t i;
@@ -763,12 +805,13 @@ static int ahci_dev_write_many(uint32_t unit, uint64_t lba, const void *buf,
 static int ahci_dev_barrier(uint32_t unit) {
     int rc;
 
-    if (!g_ready || unit != 0u) {
+    if (!g_ready || unit >= g_units) {
         return -1;
     }
     if (ahci_lock() != 0) {
         return -1;
     }
+    ahci_select(unit);
     rc = ahci_cmd((uint8_t)ATA_CMD_FLUSH_EX, 0, 0, 1, 0u);
     ahci_unlock();
     return rc;
@@ -799,7 +842,7 @@ static int ahci_dev_probe(const vibeos_dev_env_t *env) {
 }
 
 static uint32_t ahci_dev_units(void) {
-    return g_ready ? 1u : 0u;
+    return g_ready ? g_units : 0u;
 }
 
 static const vibeos_block_ops_t g_ahci_dev_ops = {
