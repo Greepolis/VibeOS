@@ -16,6 +16,7 @@
 #include "vibeos/storage.h"
 #include "vibeos/vfs.h"
 #include "vibeos/mbz.h"
+#include "vibeos/partition.h"
 #include "vibeos/abi_linux.h"   /* errno values: the write batch (#111) returns -EIO */
 
 /* The boot disk, as the architecture registered it. Absent - a host test that
@@ -440,6 +441,11 @@ static const uint8_t *fat_table_sector(uint32_t lba) {
  * `bc` of null means the boot device's own cache, so the boot path is
  * unchanged.
  */
+static int fat_gpt_read(void *ctx, uint64_t lba, void *buf) {
+    (void)ctx;
+    return fat_sector_read(lba, buf);
+}
+
 static int fat_mount_on(fat_fs_t *vol, vibeos_blockcache_t *bc,
                         uint32_t at_lba, uint64_t part_len) {
     uint32_t part_lba = at_lba;
@@ -471,7 +477,30 @@ static int fat_mount_on(fat_fs_t *vol, vibeos_blockcache_t *bc,
         }
         {
             const uint8_t *pe = &g_secbuf[446];
-            if (pe[4] != 0 && rd32(&pe[8]) != 0) {
+            if (pe[4] == 0xEEu) {
+                /* A GPT's protective entry (hierarchy F4: an installed disk
+                 * is GPT). Its start is the GPT header, not a volume - the
+                 * first installed boot read sector 1 as a boot record and
+                 * found no volume. The EFI system partition is the boot
+                 * volume, as the firmware that loaded this kernel found it. */
+                static vibeos_parttable_t t;
+                uint8_t scratch[1024];
+                uint32_t k;
+
+                if (vibeos_partition_read(fat_gpt_read, 0, 0, scratch, &t) != 0) {
+                    return -1;
+                }
+                for (k = 0; k < t.count; k++) {
+                    if (t.entry[k].kind == VIBEOS_PART_EFI_SYSTEM && t.entry[k].first_lba <= 0xFFFFFFFFull) {
+                        part_lba = (uint32_t)t.entry[k].first_lba;
+                        part_len = t.entry[k].sector_count;
+                        break;
+                    }
+                }
+                if (part_lba == 0u) {
+                    return -1;
+                }
+            } else if (pe[4] != 0 && rd32(&pe[8]) != 0) {
                 part_lba = rd32(&pe[8]);
                 part_len = rd32(&pe[12]);
             }

@@ -5,10 +5,6 @@
 
 #include <string.h>
 
-/* GPT's entry array can be large; only the first sectors of it are read, which
- * is enough for the entry count this build supports and keeps the scan off a
- * multi-kilobyte stack buffer. */
-#define STORAGE_GPT_ENTRY_SECTORS 4u
 
 /* Every filesystem driver, kept in `order`. */
 static const vibeos_fs_driver_t *g_registered[VIBEOS_STORAGE_MAX_REGISTERED];
@@ -102,13 +98,15 @@ static void storage_probe_volume(vibeos_volume_t *v, vibeos_blockcache_t *bc)
     }
 }
 
+static int storage_sector_read(void *ctx, uint64_t lba, void *buf)
+{
+    return vibeos_blockcache_read((vibeos_blockcache_t *)ctx, lba, buf) == 0 ? 0 : -1;
+}
+
 static int storage_read_table(vibeos_storage_t *st, uint64_t disk_sectors)
 {
     uint8_t sector[VIBEOS_BLOCK_SIZE];
-    uint8_t header[VIBEOS_BLOCK_SIZE];
-    static uint8_t entries[STORAGE_GPT_ENTRY_SECTORS * VIBEOS_BLOCK_SIZE];
     int protective = 0;
-    uint32_t i;
 
     if (vibeos_blockcache_read(st->cache, 0, sector) != 0) {
         return -1;
@@ -136,23 +134,21 @@ static int storage_read_table(vibeos_storage_t *st, uint64_t disk_sectors)
         st->table.count = 0;
         return 0;
     }
-    if (vibeos_blockcache_read(st->cache, 1, header) != 0) {
-        return -1;
-    }
-    for (i = 0; i < STORAGE_GPT_ENTRY_SECTORS; i++) {
-        if (vibeos_blockcache_read(st->cache, 2u + i,
-                                   entries + (size_t)i * VIBEOS_BLOCK_SIZE) != 0) {
-            return -1;
+    /* The whole entry array, a sector at a time (vibeos_partition_read): the
+     * scan read only its first four sectors, and a header that describes 128
+     * entries - every GPT a standard tool writes - was then refused as
+     * describing more than it was given. Found by the first installed disk
+     * (hierarchy F4 step 2); every GPT this scan had accepted was one the
+     * project's own tests wrote with fewer entries. */
+    {
+        uint8_t scratch[2 * VIBEOS_BLOCK_SIZE];
+
+        if (vibeos_partition_read(storage_sector_read, st->cache, disk_sectors, scratch, &st->table) != 0) {
+            /* A table that fails its own checksum says where other people's
+             * data begins and is wrong about it. Treating the disk as
+             * unpartitioned is the conservative reading. */
+            st->table.count = 0;
         }
-    }
-    if (vibeos_partition_parse_gpt(header, entries, sizeof(entries),
-                                   disk_sectors, &st->table) != 0 ||
-        vibeos_partition_check(&st->table, disk_sectors) != 0) {
-        /* A table that fails its own checksum says where other people's data
-         * begins and is wrong about it. Treating the disk as unpartitioned is
-         * the conservative reading, and the volume at LBA 0 will simply fail
-         * to mount if there is nothing there. */
-        st->table.count = 0;
     }
     return 0;
 }
