@@ -1279,6 +1279,27 @@ def root_volume_problems(root_img, serial=""):
             r = subprocess.run([blkid, "-p", "-o", "value", "-s", "UUID", root_img], capture_output=True, text=True)
             if m is None or m.group(1) != r.stdout.strip():
                 out.append("volume_uuid_wrong")
+        # What made the root, recorded on it by the build (F3 step 6), against
+        # what the volume itself says through dumpe2fs.
+        r = subprocess.run([debugfs, "-R", "cat /usr/lib/vibeos/root-format", root_img],
+                           capture_output=True, text=True)
+        rec = dict(l.split("=", 1) for l in r.stdout.splitlines() if "=" in l and not l.startswith("#"))
+        dumpe2fs = shutil.which("dumpe2fs") or "/usr/sbin/dumpe2fs"
+        head = subprocess.run([dumpe2fs, "-h", root_img], capture_output=True, text=True).stdout
+        feats = re.search(r"^Filesystem features:\s*(.*?)\s*$", head, re.M)
+        uuid = re.search(r"^Filesystem UUID:\s*(\S+)", head, re.M)
+        if not rec.get("tool", "").startswith("mke2fs"):
+            out.append("root_format_missing")
+        elif feats is None or set(rec.get("features", "").split()) != set(feats.group(1).split()) - {"needs_recovery"}:
+            out.append("root_format_features_differ")
+        elif uuid is None or rec.get("uuid") != uuid.group(1):
+            out.append("root_format_uuid_differs")
+        # And the mount said nothing about a feature: the root is made with
+        # exactly the list the driver reads and writes.
+        m = re.search(r"ext4: (mount refused|read-only, the writer does not keep)[^\n]*?feature[^\n]*?(\S+) code=0x0*455c",
+                      serial)
+        if m:
+            out.append("root_feature_unsupported:" + m.group(2).rstrip(":"))
         # The name the guest wrote in /home, as it wrote it: case preserved.
         r = subprocess.run([debugfs, "-R", "ls /home", root_img], capture_output=True, text=True)
         if "MixedCase.txt" not in r.stdout:

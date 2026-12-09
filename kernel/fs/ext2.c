@@ -56,6 +56,99 @@ int ext2_read_block(vibeos_ext2_t *fs, uint64_t block, uint8_t *out) {
 #define INCOMPAT_KNOWN (INCOMPAT_FILETYPE | INCOMPAT_EXTENTS | INCOMPAT_64BIT | INCOMPAT_FLEX_BG | \
                         INCOMPAT_CSUM_SEED | INCOMPAT_LARGEDIR | INCOMPAT_CASEFOLD)
 
+/* Every feature by the name dumpe2fs prints (hierarchy F3 step 6): a volume
+ * refused, or mounted read-only, says which feature decided it, at the mount,
+ * rather than failing the first write that meets one. `say` is the log line,
+ * a literal, because the kernel log keeps the pointer. */
+typedef struct {
+    uint8_t word;   /* 0 compat, 1 incompat, 2 ro_compat */
+    uint32_t bit;
+    const char *name;
+    const char *say;
+} ext4_feature_t;
+
+static const ext4_feature_t g_ext4_features[] = {
+    { 0, 0x1u, "dir_prealloc", "ext4: read-only, the writer does not keep compat feature dir_prealloc" },
+    { 0, 0x2u, "imagic_inodes", "ext4: read-only, the writer does not keep compat feature imagic_inodes" },
+    { 0, 0x4u, "has_journal", "ext4: read-only, the writer does not keep compat feature has_journal" },
+    { 0, 0x8u, "ext_attr", "ext4: read-only, the writer does not keep compat feature ext_attr" },
+    { 0, 0x10u, "resize_inode", "ext4: read-only, the writer does not keep compat feature resize_inode" },
+    { 0, 0x20u, "dir_index", "ext4: read-only, the writer does not keep compat feature dir_index" },
+    { 0, 0x40u, "lazy_bg", "ext4: read-only, the writer does not keep compat feature lazy_bg" },
+    { 0, 0x100u, "exclude_bitmap", "ext4: read-only, the writer does not keep compat feature exclude_bitmap" },
+    { 0, 0x200u, "sparse_super2", "ext4: read-only, the writer does not keep compat feature sparse_super2" },
+    { 0, 0x400u, "fast_commit", "ext4: read-only, the writer does not keep compat feature fast_commit" },
+    { 0, 0x800u, "stable_inodes", "ext4: read-only, the writer does not keep compat feature stable_inodes" },
+    { 0, 0x1000u, "orphan_file", "ext4: read-only, the writer does not keep compat feature orphan_file" },
+    { 1, 0x1u, "compression", "ext4: mount refused, incompat feature not read: compression" },
+    { 1, 0x2u, "filetype", "ext4: mount refused, incompat feature not read: filetype" },
+    { 1, 0x4u, "needs_recovery", "ext4: mount refused, incompat feature not read: needs_recovery" },
+    { 1, 0x8u, "journal_dev", "ext4: mount refused, incompat feature not read: journal_dev" },
+    { 1, 0x10u, "meta_bg", "ext4: mount refused, incompat feature not read: meta_bg" },
+    { 1, 0x40u, "extent", "ext4: mount refused, incompat feature not read: extent" },
+    { 1, 0x80u, "64bit", "ext4: mount refused, incompat feature not read: 64bit" },
+    { 1, 0x100u, "mmp", "ext4: mount refused, incompat feature not read: mmp" },
+    { 1, 0x200u, "flex_bg", "ext4: mount refused, incompat feature not read: flex_bg" },
+    { 1, 0x400u, "ea_inode", "ext4: mount refused, incompat feature not read: ea_inode" },
+    { 1, 0x1000u, "dirdata", "ext4: mount refused, incompat feature not read: dirdata" },
+    { 1, 0x2000u, "metadata_csum_seed", "ext4: mount refused, incompat feature not read: metadata_csum_seed" },
+    { 1, 0x4000u, "large_dir", "ext4: mount refused, incompat feature not read: large_dir" },
+    { 1, 0x8000u, "inline_data", "ext4: mount refused, incompat feature not read: inline_data" },
+    { 1, 0x10000u, "encrypt", "ext4: mount refused, incompat feature not read: encrypt" },
+    { 1, 0x20000u, "casefold", "ext4: mount refused, incompat feature not read: casefold" },
+    { 2, 0x1u, "sparse_super", "ext4: read-only, the writer does not keep ro_compat feature sparse_super" },
+    { 2, 0x2u, "large_file", "ext4: read-only, the writer does not keep ro_compat feature large_file" },
+    { 2, 0x4u, "btree_dir", "ext4: read-only, the writer does not keep ro_compat feature btree_dir" },
+    { 2, 0x8u, "huge_file", "ext4: read-only, the writer does not keep ro_compat feature huge_file" },
+    { 2, 0x10u, "uninit_bg", "ext4: read-only, the writer does not keep ro_compat feature uninit_bg" },
+    { 2, 0x20u, "dir_nlink", "ext4: read-only, the writer does not keep ro_compat feature dir_nlink" },
+    { 2, 0x40u, "extra_isize", "ext4: read-only, the writer does not keep ro_compat feature extra_isize" },
+    { 2, 0x80u, "snapshot", "ext4: read-only, the writer does not keep ro_compat feature snapshot" },
+    { 2, 0x100u, "quota", "ext4: read-only, the writer does not keep ro_compat feature quota" },
+    { 2, 0x200u, "bigalloc", "ext4: read-only, the writer does not keep ro_compat feature bigalloc" },
+    { 2, 0x400u, "metadata_csum", "ext4: read-only, the writer does not keep ro_compat feature metadata_csum" },
+    { 2, 0x800u, "replica", "ext4: read-only, the writer does not keep ro_compat feature replica" },
+    { 2, 0x1000u, "read-only", "ext4: read-only, the writer does not keep ro_compat feature read-only" },
+    { 2, 0x2000u, "project", "ext4: read-only, the writer does not keep ro_compat feature project" },
+    { 2, 0x4000u, "shared_blocks", "ext4: read-only, the writer does not keep ro_compat feature shared_blocks" },
+    { 2, 0x8000u, "verity", "ext4: read-only, the writer does not keep ro_compat feature verity" },
+    { 2, 0x10000u, "orphan_present", "ext4: read-only, the writer does not keep ro_compat feature orphan_present" },
+};
+
+const char *vibeos_ext4_feature_name(uint32_t word, uint32_t bit) {
+    uint32_t i;
+
+    for (i = 0; i < sizeof(g_ext4_features) / sizeof(g_ext4_features[0]); i++) {
+        if (g_ext4_features[i].word == word && g_ext4_features[i].bit == bit) {
+            return g_ext4_features[i].name;
+        }
+    }
+    return 0;
+}
+
+/* One line per feature in `bits`, by name; a bit nobody has named is said as
+ * a number. Returns how many were said. */
+uint32_t ext4_features_say(uint32_t word, uint32_t bits) {
+    uint32_t b, n = 0, i;
+
+    for (b = 1u; b != 0u; b <<= 1) {
+        const char *say = 0;
+
+        if ((bits & b) == 0u) {
+            continue;
+        }
+        for (i = 0; i < sizeof(g_ext4_features) / sizeof(g_ext4_features[0]); i++) {
+            if (g_ext4_features[i].word == word && g_ext4_features[i].bit == b) {
+                say = g_ext4_features[i].say;
+            }
+        }
+        vibeos_klog(VIBEOS_LOG_WARN, 0x455Cu, word, b,
+                    say ? say : "ext4: a feature nobody has named (a0 = word 0 compat 1 incompat 2 ro_compat, a1 = bit)");
+        n++;
+    }
+    return n;
+}
+
 static uint64_t g_ext2_hits;
 static uint64_t g_ext2_csum_bad;
 static uint32_t g_ext2_refused;
@@ -269,6 +362,7 @@ static int ext2_mount_once(vibeos_ext2_t *fs, vibeos_blockcache_t *cache, uint64
     fs->incompat &= ~INCOMPAT_RECOVER;
     if ((fs->incompat & ~INCOMPAT_KNOWN) != 0u) {
         __atomic_store_n(&g_ext2_refused, fs->incompat & ~INCOMPAT_KNOWN, __ATOMIC_RELAXED);
+        (void)ext4_features_say(1u, fs->incompat & ~INCOMPAT_KNOWN);
         return -1;
     }
     /* metadata_csum: the superblock checks itself, and every other checksum

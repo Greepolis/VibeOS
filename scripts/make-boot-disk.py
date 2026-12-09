@@ -22,6 +22,7 @@ can say the root is absent rather than fail.
 """
 
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -162,6 +163,49 @@ def write_manifest(esp, tree):
                 "tmpfs           /dev/shm   tmpfs     nosuid,nodev,mode=1777           required\n" % uuid)
 
 
+ROOT_FORMAT = "/usr/lib/vibeos/root-format"
+
+
+def root_format(img):
+    """What made the root, on the root (hierarchy F3 step 6): the tool and its
+    version, the feature list as dumpe2fs prints it, the UUID, the block and
+    inode sizes. F4's installer checks it before writing anything, and the
+    boot gate checks it against the volume. Read back from the finished
+    image, not from what was asked of mkfs, so it says what was made."""
+    mkfs = shutil.which("mkfs.ext4")
+    dumpe2fs = shutil.which("dumpe2fs")
+    debugfs = shutil.which("debugfs")
+    if not dumpe2fs or not debugfs:
+        raise SystemExit("make-boot-disk: dumpe2fs and debugfs are needed to record the root's format")
+    tool = subprocess.run([mkfs, "-V"], capture_output=True, text=True)
+    version = (tool.stderr or tool.stdout).splitlines()[0].strip()
+    head = subprocess.run([dumpe2fs, "-h", img], capture_output=True, text=True, check=True).stdout
+
+    def field(name):
+        m = re.search(r"^%s:\s*(.*?)\s*$" % re.escape(name), head, re.M)
+        return m.group(1) if m else ""
+    text = ("# What made this root (docs/filesystems/hierarchy/f3.md step 6),\n"
+            "# written by scripts/make-boot-disk.py from the finished volume.\n"
+            "tool=%s\nuuid=%s\nblock_size=%s\ninode_size=%s\nfeatures=%s\n" %
+            (version, field("Filesystem UUID"), field("Block size"), field("Inode size"),
+             field("Filesystem features")))
+    tmp = img + ".root-format"
+    with open(tmp, "w", newline="\n") as f:
+        f.write(text)
+    cmds = 'write "%s" %s\nsif %s uid 0\nsif %s gid 0\nsif %s mode 0100644\n' % (
+        tmp, ROOT_FORMAT, ROOT_FORMAT, ROOT_FORMAT, ROOT_FORMAT)
+    script = img + ".debugfs-format"
+    with open(script, "w") as f:
+        f.write(cmds)
+    r = subprocess.run([debugfs, "-w", "-f", script, img], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.PIPE, text=True)
+    os.unlink(script)
+    os.unlink(tmp)
+    errors = [l for l in r.stderr.splitlines() if l.strip() and not l.startswith("debugfs ")]
+    if r.returncode != 0 or errors:
+        raise SystemExit("make-boot-disk: could not write %s: %s" % (ROOT_FORMAT, "; ".join(errors[:3])))
+
+
 def make(esp, tree, disk, root_mb):
     mkfs = shutil.which("mkfs.ext4")
     if not mkfs:
@@ -176,6 +220,7 @@ def make(esp, tree, disk, root_mb):
     owned_by_root(root, tree)
     casefolded(root)
     name_root(esp, root)
+    root_format(root)
     esp_bytes = os.path.getsize(esp)
     esp_sectors = (esp_bytes + SECTOR - 1) // SECTOR
     root_start = (ALIGN + esp_sectors + ALIGN - 1) // ALIGN * ALIGN

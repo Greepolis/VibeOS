@@ -88,6 +88,8 @@ typedef struct {
      * two volumes are written at once; the VFS serialises calls into one
      * (vibeos_fs_ops_t.serialize), which is what makes one set enough. */
     int writable;                 /* ext4 with metadata_csum and nothing it does not write */
+    uint32_t w_unkept_compat;     /* features that left it read-only, by word (F3 step 6) */
+    uint32_t w_unkept_ro;
     uint8_t sb[1024];             /* the superblock as on the volume: counts and checksum kept in it */
     uint8_t wbuf[4096];           /* one block, for whatever the operation is changing */
     uint8_t wbuf2[4096];          /* the allocator's, for a bitmap: never held across a call */
@@ -242,6 +244,9 @@ void vibeos_ext4_fail_data_after(uint32_t n);
  * refusal for a feature names; zero when the last refusal was for something
  * else. */
 uint32_t vibeos_ext2_last_refused_features(void);
+/* A feature's name as dumpe2fs prints it; word 0 compat, 1 incompat,
+ * 2 ro_compat. 0 for a bit nobody has named. */
+const char *vibeos_ext4_feature_name(uint32_t word, uint32_t bit);
 
 /* The castagnoli crc32 as ext4 uses it - no inversion before or after, so
  * crc32c(~0, ...) is what the kernel's ext4_chksum computes. Exposed for the

@@ -160,4 +160,7 @@ static inline uint32_t ext2_inode_gen(const uint8_t *inode) {
            ((uint32_t)inode[0x66] << 16) | ((uint32_t)inode[0x67] << 24);
 }
 
+/* Say each feature in `bits` of feature word `word` by name (ext2.c). */
+uint32_t ext4_features_say(uint32_t word, uint32_t bits);
+
 #endif

@@ -23,7 +23,9 @@ verified on read and written on write); 4 KiB blocks, 256-byte inodes.
 Extended attributes are kept intact, not interpreted, until security needs
 them. A volume with an incompat feature outside that list is refused
 by name; one with an unknown ro_compat feature is mounted read-only, as Linux
-does. Not planned: inline data, encryption, casefold, quotas, bigalloc.
+does. `casefold` too, since E4-030 made it the root's. Not planned: inline data,
+encryption, quotas, bigalloc. Each feature is said by its dumpe2fs name at the
+mount (hierarchy F3 step 6).
 
 ## Steps
 

@@ -1,0 +1,18 @@
+# F3 step 6 (docs/filesystems/hierarchy/f3.md): a volume refused or mounted
+# read-only says, at the mount, which feature decided it.
+#
+# Target source: kernel/fs/ext4_write.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-ext4-built.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/ext4_write.c scripts/dev/cases/fs-ext4-features.txt build-gcc-Release
+
+### the writer decides read-only and says nothing
+--- old
+    (void)ext4_features_say(2u, fs->w_unkept_ro);
++++ new
+    (void)fs->w_unkept_ro;
+
+### the writer keeps a feature it does not know
+--- old
+    fs->w_unkept_ro = fs->ro_compat & ~known_ro;
++++ new
+    fs->w_unkept_ro = 0u;
+    known_ro |= fs->ro_compat;

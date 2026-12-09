@@ -783,6 +783,16 @@ debugfs -w -R "feature inline_data" "$T/feat/fs.img" > /dev/null 2>&1
 (cd "$T/feat" && "$EX" refused-mount) > "$T/feat.out" 2> "$T/feat.err" \
     || fail "$(cat "$T/feat.err" "$T/feat.out" | head -1)" unknown_feature_mounted
 grep -q "features=0x8000" "$T/feat.out" || fail "$(cat "$T/feat.out")" refusal_names_wrong_feature
+grep -q "said: ext4: mount refused, incompat feature not read: inline_data" "$T/feat.out" || fail "$(cat "$T/feat.out")" refusal_not_named
+
+# A feature the reader reads and the writer does not keep (F3 step 6): the
+# volume mounts read-only, and the mount names it - not the first write.
+mkdir -p "$T/rofeat"
+cp "$T/fs.img" "$T/rofeat/fs.img"
+debugfs -w -R "feature verity" "$T/rofeat/fs.img" > /dev/null 2>&1
+(cd "$T/rofeat" && "$EX" readonly-mount) > "$T/rofeat.out" 2> "$T/rofeat.err" \
+    || fail "$(cat "$T/rofeat.err" "$T/rofeat.out" | head -1)" unkept_feature_written
+grep -q "said: ext4: read-only, the writer does not keep ro_compat feature verity" "$T/rofeat.out" || fail "$(cat "$T/rofeat.out")" unkept_feature_not_named
 
 # ---- casefolded directories (E4-030) ------------------------------------------
 # The folding against Python's own Unicode on every code point 12.1 assigns,

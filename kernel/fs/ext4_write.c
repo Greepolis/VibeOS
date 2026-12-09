@@ -122,6 +122,13 @@ void ext4_w_mount(vibeos_ext2_t *fs) {
     compat = le32(fs->sb + 0x5Cu);
     known_ro = RO_COMPAT_SPARSE_SUPER | RO_COMPAT_LARGE_FILE | RO_COMPAT_HUGE_FILE | RO_COMPAT_DIR_NLINK |
                RO_COMPAT_EXTRA_ISIZE | RO_COMPAT_METADATA_CSUM;
+    /* Said at the mount, by name (hierarchy F3 step 6): a volume this writer
+     * will not keep is read-only from its first operation, and the reason is
+     * the feature, not whichever write meets it first. */
+    fs->w_unkept_ro = fs->ro_compat & ~known_ro;
+    fs->w_unkept_compat = compat & ~(COMPAT_HAS_JOURNAL | COMPAT_EXT_ATTR | COMPAT_RESIZE_INODE | COMPAT_DIR_INDEX);
+    (void)ext4_features_say(0u, fs->w_unkept_compat);
+    (void)ext4_features_say(2u, fs->w_unkept_ro);
     if ((fs->incompat & INCOMPAT_EXTENTS) == 0u || (fs->incompat & INCOMPAT_FILETYPE) == 0u || !fs->csum ||
         (fs->ro_compat & ~known_ro) != 0u ||
         (compat & ~(COMPAT_HAS_JOURNAL | COMPAT_EXT_ATTR | COMPAT_RESIZE_INODE | COMPAT_DIR_INDEX)) != 0u ||

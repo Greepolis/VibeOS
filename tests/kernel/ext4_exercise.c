@@ -50,6 +50,7 @@
 #include "vibeos/abi_linux.h"
 #include "vibeos/acl.h"
 #include "vibeos/ext2.h"
+#include "vibeos/klog.h"
 #include "vibeos/ext4_journal.h"
 #include "vibeos/storage.h"
 #include "vibeos/vfs.h"
@@ -1071,6 +1072,20 @@ static int script(int states) {
     return 0;
 }
 
+/* What the mount said in the kernel log about features (F3 step 6): the
+ * lines themselves, so a mount that decides and stays quiet is caught. */
+static void print_feature_lines(void) {
+    uint32_t n = 0, dropped = 0, i;
+    vibeos_log_event_t ev;
+
+    (void)vibeos_klog_count(&n, &dropped);
+    for (i = 0; i < n; i++) {
+        if (vibeos_klog_get(i, &ev) == 0 && ev.code == 0x455Cu) {
+            printf("said: %s\n", ev.message);
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     /* fs.img in the working directory, as fat_exercise does: a program
      * that opened a path from its arguments is a path-injection finding for
@@ -1079,7 +1094,7 @@ int main(int argc, char **argv) {
                                    strcmp(argv[1], "recover") == 0 || strcmp(argv[1], "states") == 0 ||
                      strcmp(argv[1], "shutdown") == 0 || strcmp(argv[1], "cut") == 0 ||
                      strcmp(argv[1], "fault") == 0 || strcmp(argv[1], "marked") == 0 ||
-                     strcmp(argv[1], "bitmap") == 0);
+                     strcmp(argv[1], "bitmap") == 0 || strcmp(argv[1], "readonly-mount") == 0);
     if (argc == 3 && strcmp(argv[1], "powercut") == 0) {
         g_cut = strtoull(argv[2], NULL, 10);
     }
@@ -1087,13 +1102,45 @@ int main(int argc, char **argv) {
         fprintf(stderr, "usage: vibeos_ext4_exercise walk|apply|refused-file <path>|refused-mount, beside fs.img (and script.txt for apply)\n");
         return 2;
     }
+    if (strcmp(argv[1], "refused-mount") == 0 || strcmp(argv[1], "readonly-mount") == 0) {
+        vibeos_klog_reset();
+    }
     if (strcmp(argv[1], "refused-mount") == 0) {
         if (vibeos_ext2_mount(&g_fs, &g_bc, 0) == 0) {
             fprintf(stderr, "FAIL:ext4_exercise mounted a volume with a feature it does not read\n");
             return 1;
         }
         printf("refused features=0x%x\n", vibeos_ext2_last_refused_features());
+        print_feature_lines();
+        for (uint32_t b = 1u; b != 0u; b <<= 1) {
+            if ((vibeos_ext2_last_refused_features() & b) != 0u) {
+                const char *n = vibeos_ext4_feature_name(1u, b);
+                printf("refused name=%s\n", n ? n : "?");
+            }
+        }
         return vibeos_ext2_last_refused_features() != 0u ? 0 : 1;
+    }
+    /* Mounted, and read-only by a feature the writer does not keep, said by
+     * name at the mount (F3 step 6). */
+    if (strcmp(argv[1], "readonly-mount") == 0) {
+        if (mount_volume() != 0) {
+            fprintf(stderr, "FAIL:ext4_exercise refused a volume it can read\n");
+            return 1;
+        }
+        printf("writable=%d\n", g_fs.writable);
+        print_feature_lines();
+        for (uint32_t b = 1u; b != 0u; b <<= 1) {
+            const char *n = 0;
+            if ((g_fs.w_unkept_ro & b) != 0u) {
+                n = vibeos_ext4_feature_name(2u, b);
+            } else if ((g_fs.w_unkept_compat & b) != 0u) {
+                n = vibeos_ext4_feature_name(0u, b);
+            } else {
+                continue;
+            }
+            printf("unkept name=%s\n", n ? n : "?");
+        }
+        return g_fs.writable == 0 && (g_fs.w_unkept_ro | g_fs.w_unkept_compat) != 0u ? 0 : 1;
     }
     /* Before the mount, as on the machine (hw_rtc_bringup): a mount dates
      * itself (E4-013). */
