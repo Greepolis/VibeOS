@@ -157,9 +157,13 @@ static int posix_queue(void) {
     unsigned prio, order[4];
     mqd_t q;
     int i;
+    char name[48];
 
-    mq_unlink("/vibeos-sysvipc");
-    if ((q = mq_open("/vibeos-sysvipc", O_CREAT | O_EXCL | O_RDWR, 0600, &a)) == (mqd_t)-1) {
+    /* Named per process: the corpus runs its musl and glibc builds at once,
+     * and one name made each unlink the other's queue (2026-12-09). */
+    snprintf(name, sizeof(name), "/vibeos-sysvipc-%d", (int)getpid());
+    mq_unlink(name);
+    if ((q = mq_open(name, O_CREAT | O_EXCL | O_RDWR, 0600, &a)) == (mqd_t)-1) {
         die("mq_open");
     }
     for (i = 0; i < 4; i++) {
@@ -178,7 +182,7 @@ static int posix_queue(void) {
     mq_getattr(q, &a);
     printf("posix queue: maxmsg %ld msgsize %ld curmsgs %ld\n", a.mq_maxmsg, a.mq_msgsize, a.mq_curmsgs);
     mq_close(q);
-    printf("posix queue: unlink %s\n", mq_unlink("/vibeos-sysvipc") == 0 ? "ok" : strerror(errno));
+    printf("posix queue: unlink %s\n", mq_unlink(name) == 0 ? "ok" : strerror(errno));
     return 0;
 }
 
