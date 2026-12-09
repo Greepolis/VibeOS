@@ -255,7 +255,24 @@ static void gpt_array_sector(const vibeos_parttable_t *table, uint32_t sector,
             continue;   /* an unused entry: all zero, which is how GPT says so */
         }
         pp = &table->entry[index];
-        memcpy(e, g_gpt_basic_data, 16);
+        /* The caller's type when it gives one (hierarchy F4 step 1: the ESP,
+         * the system slots and the data volume are told apart by type, as
+         * every other tool reads them); basic data otherwise, as before. */
+        {
+            uint32_t z, any = 0;
+
+            for (z = 0; z < 16u; z++) {
+                any |= pp->type_guid[z];
+            }
+            memcpy(e, any ? pp->type_guid : g_gpt_basic_data, 16);
+            /* The name, as GPT stores it: 36 UTF-16LE code units. A label
+             * is the partition's, not its filesystem's, so naming does not
+             * break this file's rule about formatting. ASCII only; anything
+             * else is refused by the caller's layout. */
+            for (z = 0; z < VIBEOS_PART_NAME_MAX && pp->name[z] != 0; z++) {
+                e[56u + 2u * z] = (uint8_t)pp->name[z];
+            }
+        }
         /* The unique GUID is derived from the disk GUID and the index rather
          * than invented. This kernel has no entropy source it can honestly
          * call one, and a uuid sliced out of a hash is not a uuid - that
@@ -265,8 +282,7 @@ static void gpt_array_sector(const vibeos_parttable_t *table, uint32_t sector,
         e[16] = (uint8_t)(e[16] ^ (index + 1u));
         wr64(e + 32, pp->first_lba);
         wr64(e + 40, pp->first_lba + pp->sector_count - 1ull);
-        /* attributes zero, name left empty: this layer does not name volumes,
-         * for the same reason it does not format them. */
+        /* attributes zero. */
     }
 }
 

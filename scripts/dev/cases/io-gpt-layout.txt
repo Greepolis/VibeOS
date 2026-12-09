@@ -1,0 +1,17 @@
+# F4 step 1 (docs/filesystems/hierarchy/f4.md): the installed disk's GPT, as
+# sfdisk and sgdisk read it - types, names, alignment.
+#
+# Target source: kernel/io/parttab.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-gpt-layout-built.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/io/parttab.c scripts/dev/cases/io-gpt-layout.txt build-gcc-Release
+
+### every entry basic data, whatever the layout says
+--- old
+            memcpy(e, any ? pp->type_guid : g_gpt_basic_data, 16);
++++ new
+            memcpy(e, g_gpt_basic_data, 16);
+
+### the name one byte per character instead of UTF-16
+--- old
+                e[56u + 2u * z] = (uint8_t)pp->name[z];
++++ new
+                e[56u + z] = (uint8_t)pp->name[z];

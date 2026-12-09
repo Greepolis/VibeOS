@@ -28,6 +28,7 @@ set(VIBEOS_KERNEL_CORE_SOURCES
     kernel/io/logsink.c
     kernel/txn/journal.c
     kernel/io/parttab.c
+    kernel/io/disklayout.c
     kernel/sched/stats.c
     kernel/sched/task.c
     kernel/sched/task_ident.c

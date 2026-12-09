@@ -1,0 +1,23 @@
+# F4 step 1 (docs/filesystems/hierarchy/f4.md): the layout's text becomes
+# aligned partitions of the right type and size.
+#
+# Target source: kernel/io/disklayout.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-gpt-layout-built.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/io/disklayout.c scripts/dev/cases/io-disklayout.txt build-gcc-Release
+
+### a size not rounded up to a mebibyte
+--- old
+            sectors = (v * unit + ALIGN_SECTORS - 1u) / ALIGN_SECTORS * ALIGN_SECTORS;
++++ new
+            sectors = v * unit + 1u;
+
+### the data volume typed as a system slot
+--- old
+                e->type_guid[k] = vibeos_layout_guid_data[k];
++++ new
+                e->type_guid[k] = vibeos_layout_guid_system[k];
+
+### rest runs into the backup GPT
+--- old
+    last = disk_sectors - GPT_TAIL_SECTORS - 1u;   /* the last usable sector */
++++ new
+    last = disk_sectors - 1u;   /* the last usable sector */

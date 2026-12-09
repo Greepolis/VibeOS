@@ -167,6 +167,13 @@ static const uint8_t GUID_LINUX_DATA[16] = {
     0xAF, 0x3D, 0xC6, 0x0F, 0x83, 0x84, 0x72, 0x47,
     0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4
 };
+/* Linux's root for x86-64 (the Discoverable Partitions Specification): what
+ * an installed system's slots carry (hierarchy F4), so a Linux tool knows
+ * them for roots and this reader for ext4 volumes. */
+static const uint8_t GUID_LINUX_ROOT_X86_64[16] = {
+    0xE3, 0xBC, 0x68, 0x4F, 0xCD, 0xE8, 0xB1, 0x4D,
+    0x96, 0xE7, 0xFB, 0xCA, 0xF9, 0x84, 0xB7, 0x09
+};
 static const uint8_t GUID_MS_BASIC[16] = {
     0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44,
     0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7
@@ -268,7 +275,7 @@ int vibeos_partition_parse_gpt(const void *header, const void *entries,
         }
         if (guid_eq(ent, GUID_EFI_SYSTEM)) {
             p->kind = VIBEOS_PART_EFI_SYSTEM;
-        } else if (guid_eq(ent, GUID_LINUX_DATA)) {
+        } else if (guid_eq(ent, GUID_LINUX_DATA) || guid_eq(ent, GUID_LINUX_ROOT_X86_64)) {
             p->kind = VIBEOS_PART_LINUX;
         } else if (guid_eq(ent, GUID_MS_BASIC)) {
             p->kind = VIBEOS_PART_FAT;

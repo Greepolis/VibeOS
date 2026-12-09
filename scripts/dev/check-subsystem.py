@@ -86,7 +86,7 @@ BASELINE = {
     # Modules exempted by reason (EXEMPT below). It may only go down: an
     # exemption is a claim that the module has no failure mode a counter could
     # see, and every one is a place a defect could hide without a detector.
-    "mustbezero_exempt": 30,   # 29 -> 30: exec/script (S5), pure parsing of a line and a table. 28 -> 29: io/vt (S4 step 4), two pure translations over a state the caller owns. 27 -> 28: fs/utf8fold (E4-030), a pure function over generated tables, held to Python's Unicode on every code point. 26 -> 27: fs/acl (E4-011), the form of a POSIX ACL and its relation to the mode, with no state. Before: 25 -> 26: sched/cred (docs/abi/ L2 step 1), the credential rules, with no state. Before: 24 -> 25: fs/procfs (docs/abi/ L3 step 3), generated read-only text and no state. Before:   # 23 -> 24: fs/path (docs/abi/ A4), pure functions whose every refusal is an errno to the caller. Was 24 before that: fs/vfs counts mount_unlocked (2026-09-28). Was 21; +1 sched/task_ident, +1 fs/fdtable (C5): pure functions over a caller-owned struct, decided not reflexed; +1 diag/crash (C6), see its entry
+    "mustbezero_exempt": 31,   # 30 -> 31: io/disklayout (F4 step 1), a pure parser of the layout text. 29 -> 30: exec/script (S5), pure parsing of a line and a table. 28 -> 29: io/vt (S4 step 4), two pure translations over a state the caller owns. 27 -> 28: fs/utf8fold (E4-030), a pure function over generated tables, held to Python's Unicode on every code point. 26 -> 27: fs/acl (E4-011), the form of a POSIX ACL and its relation to the mode, with no state. Before: 25 -> 26: sched/cred (docs/abi/ L2 step 1), the credential rules, with no state. Before: 24 -> 25: fs/procfs (docs/abi/ L3 step 3), generated read-only text and no state. Before:   # 23 -> 24: fs/path (docs/abi/ A4), pure functions whose every refusal is an errno to the caller. Was 24 before that: fs/vfs counts mount_unlocked (2026-09-28). Was 21; +1 sched/task_ident, +1 fs/fdtable (C5): pure functions over a caller-owned struct, decided not reflexed; +1 diag/crash (C6), see its entry
 }
 
 # A module counts as having a must-be-zero when one of these holds. Three routes,
@@ -118,6 +118,7 @@ ELSEWHERE = {
 # to hide to go unseen; the reason says why it cannot hide in a counter. Not a
 # permission: an entry comes out the day the module gains a real failure mode.
 EXEMPT = {
+    "io/disklayout": "a pure parser of the installed disk's layout text; every refusal is a reason returned to the installer, and sfdisk reads what it yields",
     "ipc/channel": "a full channel is backpressure the caller decides on; the ring indices are covered by host ring tests",
     "ipc/event": "one flag with no failure mode",
     "ipc/handle_transfer": "every refusal is the rights-subset check working; a wrong grant is a logic defect in one function the host tests pin",
