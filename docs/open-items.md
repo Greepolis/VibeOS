@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-69 open in 2 registers.
+83 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 6
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 20
 
 | ID | What | Status |
 |---|---|---|
@@ -18,6 +18,20 @@ is [next-steps.md](next-steps.md).
 | M-162 | FinalCommander's Linux build, under boots three at a time (2026-11-30): an asynchronous job of the program never finished in two boots of six - the panel still ... | open (starvation fixed 2026-12-05; watch for the epoll shape) |
 | M-172 | Proposed gates (B): `check-path-authority.py` failing on a kernel-authority walk outside a written list, as `check-user-access.py` does; a host test "same ... | open |
 | M-174 | One boot of six (F3 step 4, 2026-12-08, three at a time): the root ext4 reported a bad checksum on inode 28 right after `/usr/bin/fcmd` ran and went read-only ... | open (instrumented) |
+| M-175 | (review v13 2.1) `NtCreateThread`/`NtCreateThreadEx` (`kernel/abi/nt/thread.c` ~338, ~555) read back with `nt_copy_in` the handle `nt_create_common` has just ... | open |
+| M-176 | (review v13 2.2) No CPU or image hardening: CR4 gets only OSFXSR/OSXMMEXCPT (no SMEP, SMAP, UMIP), the kernel builds `-fno-stack-protector`, no ASLR (stack, ... | open (to the security roadmap) |
+| M-177 | (review v13 2.3) `pageinfo` is unprivileged and returns the frame index, which is linear in physical memory - a physical address in all but name ... | open |
+| M-178 | (review v13 2.4) No gate on kernel stack depth: M-142 was measured once with `-fstack-usage`; largest frame `ext2_map_indirect` 4,192 B, 4 KiB buffers in ... | open |
+| M-179 | (review v13 2.5, performance) `hw_user_range_why` walks three page-table levels per 4 KiB page of every pointer argument before the copy walks them again: 256 ... | open |
+| M-180 | (review v13 2.6, performance) `hw_handle_cow_fault` reads the whole shared page twice (1,024 loads) on every multi-owner COW fault, unconditionally, as a ... | open |
+| M-181 | (review v13 3.1, proposed gate) Every structure copied out to user space is zeroed or `{0}`-initialised: today a convention (14 of 34 padded sites zeroed ... | open (proposal) |
+| M-182 | (review v12 2.1) ICMP echo answers a broadcast destination with the full payload, no rate limit: a smurf amplifier (RFC 1122 3.2.2.6 allows dropping). Fix: ... | open |
+| M-183 | (review v12 2.2) Ephemeral ports are sequential from 49152 (`next_ephemeral++`); predictable source ports help blind attacks. RFC 6056 algorithm 3/4 | open |
+| M-184 | (review v12 2.3) TCP sends no options: fixed MSS 1024, no window scale (64 KiB window), no SACK, no congestion control (`cwnd`/`ssthresh`). First throughput ... | open (to the network roadmap) |
+| M-185 | (review v12 2.4, nit) `vnet_recv` clamps `len` to `cap` but not to `VNET_BUF - VNET_HDR`; safe with today's callers only | open |
+| M-186 | (review v12 2.5) `boot/uefi_firmware.c` reports SECURE_BOOT and MEASURED_BOOT as fixed 0 (TODO GetVariable): no chain of trust, and "off" even when the ... | open |
+| M-187 | (review v12 2.6/2.7, structure) Seven functions over 300 lines (`hw_sched_bringup` 583, `linux_sys_execve` 578 with eight manual unlocks of `g_exec_lock` - all ... | open |
+| M-188 | (review v12 2.8, performance) Linear scans of fixed tables on hot paths: epoll's 512 on every `epoll_ctl`/`epoll_wait` since the high-water mark was withdrawn ... | open |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 63
 
