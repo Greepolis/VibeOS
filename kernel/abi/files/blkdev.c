@@ -206,6 +206,20 @@ static long blk_ioctl(vibeos_file_t *f, uint64_t req, uint64_t arg) {
             int32_t ro = 0;
             return blk_put(arg, &ro, sizeof(ro));
         }
+        case VIBEOS_BLKCUT: {
+            /* Stopping every disk is the superuser's, as a power switch is. */
+            vibeos_procstate_t *ps = ks_current() >= 0 ? ks_ps(ks_current()) : 0;
+            uint32_t n, seen;
+
+            if (!ps || ps->cred.euid != 0u) {
+                return -VIBEOS_EPERM;
+            }
+            if (vibeos_uaccess_copy(&n, (const void *)(uintptr_t)arg, sizeof(n)) != 0) {
+                return -VIBEOS_EFAULT;
+            }
+            seen = ks_disk_cut((uint32_t)i, n);
+            return blk_put(arg, &seen, sizeof(seen));
+        }
         case VIBEOS_IOCTL_BLKFLSBUF:
             /* Nothing is buffered here; what the device holds is flushed. */
             return ks_disk_flush((uint32_t)i) == 0 ? 0 : -VIBEOS_EIO;

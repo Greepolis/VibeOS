@@ -1341,7 +1341,7 @@ def second_boot(cmd, sock_path, log_path, timeout_s=150):
                 break
             text += chunk.decode("utf-8", errors="replace")
             if ("[LOG][INFO] userland_finished" in text or "NATIVE_INIT_MANIFEST builtin" in text or
-                    "MACHINE_STOPPED" in text):
+                    "MACHINE_STOPPED" in text or "[CUT] power cut" in text):
                 time.sleep(1)
                 break
         serial.close()
@@ -1369,6 +1369,50 @@ def second_boot_problems(text):
     if m.group(1) != "none":
         return ["second_boot_lost:" + m.group(1).strip(",")]
     return []
+
+
+# What the disk said right after the cut, for the boot after it to be judged
+# against (whether there was a log to replay).
+CUT_STATE = {}
+
+
+def cut_problems(text, disk_img, esp_copy, root_copy):
+    """The second boot cuts the power under a write-heavy load at a count of
+    the root disk's writes (hierarchy F3 step 5). Did it, and is what the
+    disk holds at that instant a volume? The host's e2fsck replays the log on
+    a copy - the disk itself is left for the next boot to replay - and must
+    then find nothing at all to do. The point is printed so a failure is
+    replayed by putting it in /etc/vibeos/cut-at."""
+    m = re.search(r"PERSIST_CUT at=(\d+) disk=(\S*)", text)
+    if m is None:
+        return ["cut_not_armed"]
+    print("[QEMU-CLI] cut: at=%s disk=%s" % (m.group(1), m.group(2)))
+    if "[CUT] power cut" not in text:
+        return ["cut_not_reached:at=%s" % m.group(1)]
+    r = subprocess.run([sys.executable,  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
+                        os.path.join(os.path.dirname(os.path.abspath(__file__)), "make-boot-disk.py"),
+                        "extract", disk_img, esp_copy, root_copy],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return ["boot_disk_unreadable_after_cut"]
+    dumpe2fs = shutil.which("dumpe2fs") or "/usr/sbin/dumpe2fs"
+    e2fsck = shutil.which("e2fsck") or "/usr/sbin/e2fsck"
+    if not os.path.exists(e2fsck):
+        return []
+    if os.path.exists(dumpe2fs):
+        r = subprocess.run([dumpe2fs, "-h", root_copy], capture_output=True, text=True)
+        f = re.search(r"^Filesystem features:\s*(.*)$", r.stdout, re.M)
+        CUT_STATE["features"] = f.group(1) if f else ""
+        print("[QEMU-CLI] cut: needs_recovery=%d" % ("needs_recovery" in CUT_STATE["features"]))
+    out = []
+    r = subprocess.run([e2fsck, "-E", "journal_only", "-y", root_copy], capture_output=True, text=True)
+    if r.returncode > 1:
+        out.append("cut_replay_failed:rc=%d" % r.returncode)
+    r = subprocess.run([e2fsck, "-fn", root_copy], capture_output=True, text=True)
+    if r.returncode != 0:
+        first = [l for l in r.stdout.splitlines() if l and not l.startswith(("e2fsck", "Pass"))]
+        out.append("cut_left_damage:" + (first[0].replace(" ", "_")[:60] if first else "?"))
+    return out
 
 
 def boot_volume_problems(esp_img):
@@ -4316,23 +4360,35 @@ def main():
                         text2 = second_boot(cmd, sock_path,
                                             serial_log_path.replace("qemu-cli-serial", "qemu-cli-serial-second"))
                         problems += second_boot_problems(text2)
+                        # The second boot ends in a power cut under load
+                        # (F3 step 5): what the disk holds then must replay
+                        # to a clean volume, on the host and at the next boot.
+                        if not problems:
+                            problems += cut_problems(text2, disk_img, esp_img + ".2", root_img + ".2")
+                        if not problems:
+                            text3 = second_boot(cmd, sock_path,
+                                                serial_log_path.replace("qemu-cli-serial", "qemu-cli-serial-third"))
+                            problems += ["after_cut_" + p for p in second_boot_problems(text3)]
+                            if not problems and re.search(r"journal replayed", text3) is None and \
+                                    "needs_recovery" in CUT_STATE.get("features", ""):
+                                problems.append("after_cut_mount_did_not_replay")
                         if not problems:
                             r = subprocess.run([sys.executable,  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
                                                 os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                                              "make-boot-disk.py"),
-                                                "extract", disk_img, esp_img + ".2", root_img + ".2"],
+                                                "extract", disk_img, esp_img + ".3", root_img + ".3"],
                                                capture_output=True, text=True)
                             # The same judgement as after the first boot: what
-                            # the second left must be as clean, and still
-                            # hold what the first wrote.
+                            # the boot after the cut left must be as clean,
+                            # and still hold what the first wrote.
                             if r.returncode != 0:
                                 problems.append("boot_disk_unreadable")
                             else:
                                 # Stopped at the end of userland, as a cut:
                                 # settled, so nothing to replay, and not
                                 # clean, because nobody let it go.
-                                problems += root_state_problems(root_img + ".2", "not clean", "after_cut")
-                                problems += root_volume_problems(root_img + ".2", text2)
+                                problems += root_state_problems(root_img + ".3", "not clean", "after_cut")
+                                problems += root_volume_problems(root_img + ".3", text3)
                 problems += boot_volume_problems(esp_img)
                 if problems:
                     reason = "invariant_failed:" + ",".join(problems)

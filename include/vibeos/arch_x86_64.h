@@ -95,6 +95,7 @@ void vibeos_x86_64_blk_bind(const char *name, const void *ops, uint32_t unit,
  * second driver outright, which is why I5's images had to be reached through a
  * loop device and why a log on its own medium was not possible at all. */
 uint32_t vibeos_x86_64_blk_adapter_count(void);
+uint32_t vibeos_x86_64_blk_cut(uint32_t adapter, uint32_t n);   /* f3.md step 5 */
 int vibeos_x86_64_blk_adapter_device(uint32_t n);
 const char *vibeos_x86_64_blk_adapter_name(uint32_t n);
 uint64_t vibeos_x86_64_blk_timeouts(void);

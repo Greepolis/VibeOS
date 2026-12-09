@@ -63,6 +63,7 @@ void kf_reset(void);
 #define KF_DISK_SECTORS 64u
 uint8_t *kf_disk(uint32_t i);
 uint32_t kf_disk_flushes(uint32_t i);
+uint32_t kf_disk_cut_armed(uint32_t i);
 /* Kernel stacks allocated and not freed (#141). */
 int kf_kstacks(void);
 int kf_spawn(uint32_t pid, uint32_t sid);           /* a user task; its slot   */

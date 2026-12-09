@@ -88,6 +88,63 @@ static uint32_t g_adapter_count;
  * the driver's own and is exact, and mislabelling *which* request timed out
  * matters far less than the alternative, which was not knowing that anything
  * had. */
+/* A power cut, on purpose (docs/filesystems/hierarchy/f3.md step 5).
+ *
+ * Armed on one disk with a count; the write that would be that disk's n-th
+ * from the arming never reaches it, and from then on no write reaches any
+ * disk - the log disk's included, as a machine that lost power writes
+ * nothing anywhere. The writer that hit the cut, and every one after it,
+ * waits here for ever: the machine goes on running in memory until the gate,
+ * which waits for the line below, kills QEMU. What the disks hold then is
+ * exactly what a cut after that many writes leaves, block cache, journal
+ * and virtqueue included - which the host model's torture, cutting only the
+ * driver's own writes, cannot say.
+ *
+ * Written straight to the serial line rather than logged: the kernel log is
+ * also written to a disk, and that write would wait here before it printed. */
+static volatile uint32_t g_cut_adapter = 0xFFFFFFFFu;
+static volatile uint32_t g_cut_left;
+static volatile uint32_t g_cut_counted;
+static volatile uint32_t g_cut_done;
+
+static void blk_cut_wait(void) {
+    for (;;) {
+        __asm__ __volatile__("pause" ::: "memory");
+    }
+}
+
+static void blk_cut_point(const blk_adapter_t *a) {
+    uint32_t n;
+
+    if (__atomic_load_n(&g_cut_done, __ATOMIC_ACQUIRE)) {
+        blk_cut_wait();
+    }
+    if (__atomic_load_n(&g_cut_adapter, __ATOMIC_ACQUIRE) != (uint32_t)(a - g_adapters)) {
+        return;
+    }
+    n = __atomic_add_fetch(&g_cut_counted, 1u, __ATOMIC_ACQ_REL);
+    if (g_cut_left != 0u && n >= g_cut_left) {
+        if (__atomic_exchange_n(&g_cut_done, 1u, __ATOMIC_ACQ_REL) == 0u) {
+            vibeos_x86_64_serial_lock();
+            vibeos_x86_64_serial_puts("[CUT] power cut before write=0x");
+            vibeos_x86_64_serial_print_hex(n);
+            vibeos_x86_64_serial_puts(" of the armed disk; no write reaches a disk from here\n");
+            vibeos_x86_64_serial_unlock();
+        }
+        blk_cut_wait();
+    }
+}
+
+/* Arm the cut on adapter `adapter` at its n-th write from now; 0 counts
+ * without cutting. Returns how many writes the arming before this one saw. */
+uint32_t vibeos_x86_64_blk_cut(uint32_t adapter, uint32_t n) {
+    uint32_t seen = __atomic_exchange_n(&g_cut_counted, 0u, __ATOMIC_ACQ_REL);
+
+    g_cut_left = n;
+    __atomic_store_n(&g_cut_adapter, adapter < g_adapter_count ? adapter : 0xFFFFFFFFu, __ATOMIC_RELEASE);
+    return seen;
+}
+
 static int adapt_submit(void *ctx, vibeos_blk_request_t *req) {
     blk_adapter_t *a = (blk_adapter_t *)ctx;
     uint64_t timeouts_before;
@@ -96,6 +153,9 @@ static int adapt_submit(void *ctx, vibeos_blk_request_t *req) {
     if (a == 0) {
         req->result = VIBEOS_BLK_NO_DEVICE;
         return -1;
+    }
+    if (req->write) {
+        blk_cut_point(a);
     }
     timeouts_before = adapt_timeouts(a);
     /* A run in one call each way: done a sector at a time under a lock that
@@ -122,6 +182,10 @@ static int adapt_submit(void *ctx, vibeos_blk_request_t *req) {
 
 static int adapt_barrier(void *ctx) {
     blk_adapter_t *a = (blk_adapter_t *)ctx;
+
+    if (a && __atomic_load_n(&g_cut_done, __ATOMIC_ACQUIRE)) {
+        blk_cut_wait();   /* a flush after the cut makes nothing durable */
+    }
     return (a && a->ops->barrier) ? a->ops->barrier(a->unit) : -1;
 }
 

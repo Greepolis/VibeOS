@@ -259,6 +259,8 @@ int ks_disk_flush(uint32_t i) {
     return (dev >= 0 && vibeos_blk_barrier((uint32_t)dev) == 0) ? 0 : -VIBEOS_EIO;
 }
 
+uint32_t ks_disk_cut(uint32_t i, uint32_t n) { return vibeos_x86_64_blk_cut(i, n); }
+
 #define HW_RANGE_LEVEL1      4u
 #define HW_RANGE_LEVEL2      5u
 

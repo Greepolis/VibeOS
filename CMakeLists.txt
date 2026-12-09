@@ -799,6 +799,16 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             VERBATIM
         )
         add_custom_target(vibeos_musl_login ALL DEPENDS "${VIBEOS_LOGINT_BIN}")
+        set(VIBEOS_CUTARM_SRC "${CMAKE_CURRENT_SOURCE_DIR}/tests/linux/musl_cut.c")
+        set(VIBEOS_CUTARM_BIN "${CMAKE_BINARY_DIR}/musl_cut")
+        add_custom_command(
+            OUTPUT "${VIBEOS_CUTARM_BIN}"
+            COMMAND "${VIBEOS_MUSL_GCC}" -static -O2 -o "${VIBEOS_CUTARM_BIN}" "${VIBEOS_CUTARM_SRC}"
+            DEPENDS "${VIBEOS_CUTARM_SRC}"
+            COMMENT "Building the power-cut arming tool as a static Linux binary"
+            VERBATIM
+        )
+        add_custom_target(vibeos_musl_cut ALL DEPENDS "${VIBEOS_CUTARM_BIN}")
         set(VIBEOS_SCRIPTT_SRC "${CMAKE_CURRENT_SOURCE_DIR}/tests/linux/musl_script.c")
         set(VIBEOS_SCRIPTT_BIN "${CMAKE_BINARY_DIR}/musl_script")
         add_custom_command(

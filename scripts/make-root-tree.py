@@ -82,6 +82,11 @@ TEST_DIR = "usr/lib/vibeos/test"
 # second boot, which finds the state and checks it. Each kind of change a root
 # lives by - a rename over a file, a symbolic link, a removal, a directory -
 # in each place that is meant to persist.
+# How far into the cut workload's writes the cut may fall (F3 step 5): about
+# the root disk writes the workload makes, with its sync: 1925 measured on
+# 2026-12-09, so every cut falls inside it.
+CUT_RANGE = 1800
+
 PERSIST_SCRIPT = """# Written by make-root-tree.py: F3 step 1, docs/filesystems/hierarchy/f3.md
 P=/var/lib/persist
 if [ ! -e $P/state ]; then
@@ -113,6 +118,45 @@ bad=
 [ "$(cat /usr/local/persist/file)" = local ] || bad="$bad,usr_local"
 [ "$(cat /home/persist/doc)" = home ] || bad="$bad,home"
 echo PERSIST_CHECK bad=${bad:-none}
+# F3 step 5: the second boot cuts the power under a write-heavy load, once.
+# The point is a count of the root disk's writes, chosen here and printed, or
+# read from /etc/vibeos/cut-at to replay one. $P/cut says it was done, so the
+# boot after the cut only checks.
+C=/usr/lib/vibeos/test/CUTARM.ELF
+if [ ! -e $P/cut ] && [ -x $C ]; then
+    # The disk the root is on: one the kernel is using - it refuses a
+    # writer, EBUSY - that is not the log disk, whose sector 0 is its label.
+    # The repair disk takes the writer (and is written nothing).
+    D=
+    for d in /dev/vda /dev/vdb /dev/sda; do
+        [ -e $d ] || continue
+        # In a subshell: a failed redirection of a special builtin ends a
+        # non-interactive shell.
+        ( : >> $d ) 2>/dev/null && continue
+        [ "$(dd if=$d bs=11 count=1 2>/dev/null)" = VIBEOS-KLOG ] && continue
+        D=$d
+        break
+    done
+    at=$(cat /etc/vibeos/cut-at 2>/dev/null)
+    [ -n "$at" ] || at=$((RANDOM % CUT_RANGE + 1))
+    echo $at > $P/cut
+    sync
+    echo PERSIST_CUT at=$at disk=$D
+    $C $D $at
+    mkdir -p $P/load
+    i=0
+    while [ $i -lt 24 ]; do
+        echo "load $i $i $i $i $i $i $i $i" > $P/load/f$i
+        mkdir $P/load/d$i
+        mv $P/load/f$i $P/load/d$i/g
+        ln -s d$i/g $P/load/l$i
+        i=$((i+1))
+    done
+    rm -r $P/load/d1 $P/load/l1
+    sync
+    $C $D 0
+    echo PERSIST_CUT_NOT_REACHED
+fi
 """
 
 # BusyBox's applets that are not BusyBox's to answer for here: login is ours,
@@ -227,7 +271,7 @@ def make(efi_root, out, marker, production):
         with open(os.path.join(out, "etc", "vibeos", "root"), "w") as f:
             f.write("VIBEOS_ROOT_MARKER\n")
         with open(os.path.join(out, TEST_DIR, "persist.sh"), "w", newline="\n") as f:
-            f.write(PERSIST_SCRIPT)
+            f.write(PERSIST_SCRIPT.replace("CUT_RANGE", str(CUT_RANGE)))
     if production:
         with open(os.path.join(out, "etc", "vibeos", "services"), "w") as f:
             f.write(PRODUCTION_SERVICES)

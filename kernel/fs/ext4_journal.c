@@ -63,6 +63,7 @@
 
 #include "vibeos/ext2.h"
 #include "vibeos/ext4_journal.h"
+#include "vibeos/klog.h"
 #include "vibeos/mbz.h"
 #include "vibeos/abi_linux.h"
 #include "ext2_internal.h"
@@ -1196,6 +1197,9 @@ int ext4_j_recover(vibeos_ext2_t *fs) {
             return -1;
         }
         __atomic_add_fetch(&g_replayed, (uint64_t)n, __ATOMIC_RELAXED);
+        /* Said, not only counted (hierarchy F3 step 5): the boot after a
+         * power cut is judged on whether its mount replayed the log. */
+        vibeos_klog(VIBEOS_LOG_INFO, 0x455Bu, (uint64_t)n, seq0, "ext4: journal replayed (a0 = transactions, a1 = first)");
         seq0 += (uint32_t)n + 1u;
     }
     if (flush(fs) != 0 || jsb_store(fs, 0u, seq0, 0u) != 0 || flush(fs) != 0 || sb_recover_flag(fs, 0) != 0 ||

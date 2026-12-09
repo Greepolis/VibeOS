@@ -51,4 +51,9 @@ const vibeos_fs_ops_t *vibeos_devfs_ops(void);
  * which holds the pairs, and how many numbers there can be. */
 void vibeos_devfs_set_pts(int (*exists)(uint32_t n, uint32_t *uid, uint32_t *gid), uint32_t max);
 
+/* VibeOS's own, not Linux's (hierarchy F3 step 5): _IOWR(0x12, 0xF0, u32),
+ * a number Linux's block ioctls leave unused. In: the write to cut before,
+ * 0 to count only. Out: what the previous arming counted. Superuser only. */
+#define VIBEOS_BLKCUT 0xC00412F0u
+
 #endif

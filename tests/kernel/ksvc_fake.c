@@ -1912,3 +1912,14 @@ int ks_disk_flush(uint32_t i) {
     g_kf_disk_flushes[i]++;
     return 0;
 }
+
+static uint32_t g_kf_cut[2];
+
+uint32_t kf_disk_cut_armed(uint32_t i) { return i < 2u ? g_kf_cut[i] : 0u; }
+
+uint32_t ks_disk_cut(uint32_t i, uint32_t n) {
+    if (i < 2u) {
+        g_kf_cut[i] = n;
+    }
+    return 7u;   /* "the previous arming saw seven", for the test to read back */
+}

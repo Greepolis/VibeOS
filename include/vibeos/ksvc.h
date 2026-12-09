@@ -377,6 +377,10 @@ int ks_disk_get(uint32_t i, ks_disk_t *out);            /* 0, or -1 past the end
 /* `n` sectors from `lba`, into or out of kernel memory. 0 or -EIO. */
 int ks_disk_rw(uint32_t i, uint64_t lba, uint32_t n, void *buf, int write);
 int ks_disk_flush(uint32_t i);                          /* 0 or -EIO */
+/* A power cut on purpose (hierarchy F3 step 5): disk i's n-th write from now
+ * never reaches it, and no write reaches any disk after it. 0 counts only.
+ * Returns the writes the previous arming counted. */
+uint32_t ks_disk_cut(uint32_t i, uint32_t n);
 
 vibeos_inet_t *ks_net(void);          /* 0 while the network is down              */
 vibeos_lock_t *ks_net_lock(void);

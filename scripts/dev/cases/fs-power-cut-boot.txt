@@ -1,0 +1,16 @@
+# F3 step 5 (docs/filesystems/hierarchy/f3.md): the second boot cuts the
+# power under a write-heavy load; the host replays a copy and must find it
+# clean, and the boot after the cut must replay the log itself.
+#
+# Target source: kernel/fs/ext2.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/ext2.c scripts/dev/cases/fs-power-cut-boot.txt build-gcc-Release
+
+### the mount does not replay a log the cut left
+--- old
+    if (!recover) {
+        return 0;
+    }
++++ new
+    if (1) {
+        return 0;
+    }
