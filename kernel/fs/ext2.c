@@ -536,6 +536,51 @@ int ext2_inode_csum_ok(const vibeos_ext2_t *fs, uint32_t ino, const uint8_t *ino
     return hi ? c == want : (c & 0xFFFFu) == want;
 }
 
+/* Out of line, so that its two sectors are on the stack only when an inode
+ * is already wrong - not under every inode read the writer makes. */
+static __attribute__((noinline)) void ext2_cache_vs_disk(vibeos_ext2_t *fs, uint32_t ino, uint64_t block,
+                                                         uint32_t offset) {
+    /* M-174's second boot (2026-12-09) said "bad again", and the disk
+     * the boot left had the inode right: so the wrong bytes were in the
+     * cache, not on the disk. Read the sector from the device itself,
+     * past the cache, and say where the two differ and with what - a
+     * neighbour's write, a stray store and another sector's contents
+     * each leave a different shape. (A dirty slot newer than the disk
+     * also differs; the inode's own bytes say which.) */
+    if (fs->cache && fs->cache->dev && fs->cache->dev->read) {
+        uint8_t dev[VIBEOS_BLOCK_SIZE], mem[VIBEOS_BLOCK_SIZE];
+        uint64_t lba = fs->part_lba + block * (fs->block_size / VIBEOS_BLOCK_SIZE) +
+                       offset / VIBEOS_BLOCK_SIZE;
+        uint32_t first = 0xFFFFu, last = 0, ndiff = 0, k;
+
+        if (fs->cache->dev->read(fs->cache->dev->ctx, lba, dev) == 0 &&
+            vibeos_blockcache_read(fs->cache, lba, mem) == 0) {
+            for (k = 0; k < VIBEOS_BLOCK_SIZE; k++) {
+                if (dev[k] != mem[k]) {
+                    first = first == 0xFFFFu ? k : first;
+                    last = k;
+                    ndiff++;
+                }
+            }
+            vibeos_klog(VIBEOS_LOG_WARN, 0x455Du, lba,
+                        ((uint64_t)first << 48) | ((uint64_t)last << 32) | ((uint64_t)ndiff << 16) |
+                        (ext2_inode_csum_ok(fs, ino, dev + offset % VIBEOS_BLOCK_SIZE) ? 1u : 0u),
+                        "ext4: cache vs disk (a0 = lba, a1 = first<<48|last<<32|bytes<<16|disk inode good)");
+            if (ndiff != 0u) {
+                uint64_t wm = 0, wd = 0;
+
+                first &= ~7u;
+                for (k = 0; k < 8u; k++) {
+                    wm |= (uint64_t)mem[first + k] << (8u * k);
+                    wd |= (uint64_t)dev[first + k] << (8u * k);
+                }
+                vibeos_klog(VIBEOS_LOG_WARN, 0x455Eu, wm, wd,
+                            "ext4: cache vs disk, the first differing word (a0 = cache, a1 = disk)");
+            }
+        }
+    }
+}
+
 /* Fill `out` with one whole inode, inode_size bytes. */
 int ext2_read_inode(vibeos_ext2_t *fs, uint32_t ino, uint8_t *out) {
     uint8_t raw[EXT2_MAX_INODE_SIZE];
@@ -586,6 +631,7 @@ int ext2_read_inode(vibeos_ext2_t *fs, uint32_t ino, uint8_t *out) {
                     ((uint64_t)rd16(out + 0x7Cu) << 32) | ((uint64_t)rd16(out + 0x82u) << 48) |
                     (nz ? 0x10u : 0u) | again,
                     "ext4: inode checksum wrong (a1 = csum_lo<<32|csum_hi<<48|nonzero 0x10|reread 1 bad 2 good)");
+        ext2_cache_vs_disk(fs, ino, table_block + index / per_block, offset);
         return ext2_csum_bad(fs, ino);
     }
     ext2_cache_put(&fs->ino_seq, &fs->cached_ino, ino, fs->cached_inode, out, EXT2_MAX_INODE_SIZE);

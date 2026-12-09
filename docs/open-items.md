@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-83 open in 2 registers.
+84 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 20
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 21
 
 | ID | What | Status |
 |---|---|---|
@@ -17,7 +17,7 @@ is [next-steps.md](next-steps.md).
 | M-146 | One boot of 3d735038 wedged on 2026-11-21 in `userland_running`, right after `svc-press` stopped, with a game loading the host: CPU 0 spinning in ... | open, instrumented (2026-11-27): a mount's lock records its holder - task slot, ... |
 | M-162 | FinalCommander's Linux build, under boots three at a time (2026-11-30): an asynchronous job of the program never finished in two boots of six - the panel still ... | open (starvation fixed 2026-12-05; watch for the epoll shape) |
 | M-172 | Proposed gates (B): `check-path-authority.py` failing on a kernel-authority walk outside a written list, as `check-user-access.py` does; a host test "same ... | open |
-| M-174 | One boot of six (F3 step 4, 2026-12-08, three at a time): the root ext4 reported a bad checksum on inode 28 right after `/usr/bin/fcmd` ran and went read-only ... | open (instrumented) |
+| M-174 | One boot of six (F3 step 4, 2026-12-08, three at a time): the root ext4 reported a bad checksum on inode 28 right after `/usr/bin/fcmd` ran and went read-only ... | open (instrumented, cache-side) |
 | M-175 | (review v13 2.1) `NtCreateThread`/`NtCreateThreadEx` (`kernel/abi/nt/thread.c` ~338, ~555) read back with `nt_copy_in` the handle `nt_create_common` has just ... | open |
 | M-176 | (review v13 2.2) No CPU or image hardening: CR4 gets only OSFXSR/OSXMMEXCPT (no SMEP, SMAP, UMIP), the kernel builds `-fno-stack-protector`, no ASLR (stack, ... | open (to the security roadmap) |
 | M-177 | (review v13 2.3) `pageinfo` is unprivileged and returns the frame index, which is linear in physical memory - a physical address in all but name ... | open |
@@ -32,6 +32,7 @@ is [next-steps.md](next-steps.md).
 | M-186 | (review v12 2.5) `boot/uefi_firmware.c` reports SECURE_BOOT and MEASURED_BOOT as fixed 0 (TODO GetVariable): no chain of trust, and "off" even when the ... | open |
 | M-187 | (review v12 2.6/2.7, structure) Seven functions over 300 lines (`hw_sched_bringup` 583, `linux_sys_execve` 578 with eight manual unlocks of `g_exec_lock` - all ... | open |
 | M-188 | (review v12 2.8, performance) Linear scans of fixed tables on hot paths: epoll's 512 on every `epoll_ctl`/`epoll_wait` since the high-water mark was withdrawn ... | open |
+| M-190 | `hw_tsc_calibrate` measures the TSC across timer ticks, and under three TCG guests at once the ticks arrive late: one boot of six (2026-12-09) measured 20.4 ... | open |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 63
 
