@@ -388,6 +388,7 @@ M-164. Not yet checked against the code here: each row is **open** until it is.
 | M-186 | L | (review v12 2.5) `boot/uefi_firmware.c` reports SECURE_BOOT and MEASURED_BOOT as fixed 0 (TODO GetVariable): no chain of trust, and "off" even when the firmware has it on. Declare as a limit until there is one | open |
 | M-187 | L | (review v12 2.6/2.7, structure) Seven functions over 300 lines (`hw_sched_bringup` 583, `linux_sys_execve` 578 with eight manual unlocks of `g_exec_lock` - all correct today - `vibeos_kmain`, `hw_early_init`, `hw_task_exit`, the ISR handler, `hw_pmm_bringup`); `kernel/arch/x86_64` holds processes, VM, PE loading and services. Single-exit `out:` for execve and exit first; the layering to the planned core/driver/syscall refactor | open |
 | M-188 | L | (review v12 2.8, performance) Linear scans of fixed tables on hot paths: epoll's 512 on every `epoll_ctl`/`epoll_wait` since the high-water mark was withdrawn (0be43010, CodeQL), NT objects 256, futex 512. Retry the high-water keeping the `EP_MAX` bound beside it; check spin loops waiting on another core emit `pause` | open |
+| M-189 | M | `ioctl` handed a file type's handler the request as 64 bits; musl passes it as an int, so every number with bit 31 set - every `_IOR`/`_IOWR`, BLKGETSIZE64 among them - arrived sign-extended, matched no case and was ENOTTY. Found arming F3 step 5's cut (2026-12-09). Fix: the type gets the 32-bit command, as Linux's `unsigned int cmd` | fixed (2026-12-09) |
 
 ## Found internally while verifying the above
 

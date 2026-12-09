@@ -2518,7 +2518,7 @@ static long linux_sys_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {
                 if (dir != 0u && size != 0u && !linux_ioctl_arg(arg, size, (dir & 2u) != 0u)) {
                     r = -VIBEOS_EFAULT;
                 } else {
-                    r = f->ops->ioctl(f, req, arg);
+                    r = f->ops->ioctl(f, r32, arg);   /* Linux's cmd is an unsigned int; musl passes it as an int */
                 }
             } else if (r == 1) {
                 r = -VIBEOS_ENOTTY;
