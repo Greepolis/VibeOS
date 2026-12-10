@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-84 open in 2 registers.
+212 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 21
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 149
 
 | ID | What | Status |
 |---|---|---|
@@ -33,6 +33,134 @@ is [next-steps.md](next-steps.md).
 | M-187 | (review v12 2.6/2.7, structure) Seven functions over 300 lines (`hw_sched_bringup` 583, `linux_sys_execve` 578 with eight manual unlocks of `g_exec_lock` - all ... | open |
 | M-188 | (review v12 2.8, performance) Linear scans of fixed tables on hot paths: epoll's 512 on every `epoll_ctl`/`epoll_wait` since the high-water mark was withdrawn ... | open |
 | M-190 | `hw_tsc_calibrate` measures the TSC across timer ticks, and under three TCG guests at once the ticks arrive late: one boot of six (2026-12-09) measured 20.4 ... | open |
+| H-046 | Unprivileged panic: hw_ctx_check panics the machine when a task's saved rsp is non-canonical, and ring 3 can hold one without faulting (`mov ... | open |
+| H-047 | Unprivileged panic: clone/clone3 CLONE_SETTLS never validates tls - the fork branch wrmsrs FS_BASE at once (#GP in ring 0), the thread branch at its first ... | open |
+| H-048 | (to verify at run time) CR0.WP is never set by the kernel: the BSP inherits it from firmware, APs leave the trampoline with WP=0, so on an AP a kernel store ... | open |
+| H-049 | Unprivileged CPU loss: munmap does not bound the range to the user window and unmaps page by page, so munmap(0x1000, 0x7fffffffe000) is 2^31 iterations under ... | open |
+| H-050 | Persistent socket leak: closing a listener only clears `used`; ESTABLISHED children in its backlog (owner 0, no timer) are never closed or reaped, so a ... | open |
+| H-051 | As R-068 through NT: NtAllocateVirtualMemory reserves any size for free (DEMAND, RLIMIT_AS infinite), and NtFreeVirtualMemory/NtProtectVirtualMemory loop per ... | open |
+| H-052 | Unprivileged machine panic: ks_mm_lock spins 2e8 iterations and then hw_panics, so any long operation under the lock (R-068, R-100, R-131) plus a second thread ... | open |
+| H-053 | Remote DoS: every SYN to a listener takes a slot from the 16 global ones with no cap on SYN_RECEIVED and no SYN cookies; the half-open reaper (H-030) frees ... | open |
+| M-192 | Boot drops ACPI when SMBIOS 2.x is absent: validate needs both or neither, finalize zeroes both, SMBIOS3's GUID is unknown and the kernel never uses SMBIOS. A ... | open |
+| M-193 | The ExitBootServices retry renews only the map key, not the map already published in boot_info (R-002) | open |
+| M-194 | The loader falls back to the first SimpleFileSystem when its own volume fails: kernel and INIT from any volume (physical access) (R-003) | open |
+| M-195 | Kernel and INIT.ELF are not hashed or signed; e_machine/e_type unchecked (F4 step 4 covers signing) (R-004) | open |
+| M-196 | Loader and kernel serial output spin on LSR.THRE without a timeout: a machine with no COM1 hangs at the first print (also serial.c:143) (R-005) | open |
+| M-197 | Loader: 32 KiB GetMemoryMap scratch, 192 regions truncated silently, GOP framebuffer added as MMIO can overlap a firmware-listed range and fail the boot (R-006) | open |
+| M-198 | BootServices memory stays reserved; Unaccepted/Persistent memory become RESERVED (confidential VMs never get their RAM) (R-007) | open |
+| M-199 | boot_info validation checks RSDP/SMBIOS over 16 bytes and the framebuffer over 4096; RSDP checksum not checked in the loader (R-008) | open |
+| M-200 | The kernel file buffer is allocated before the segments' fixed addresses and can occupy the link address (R-009) | open |
+| M-201 | ACPI tables taken without checksums or signature checks; MADT ignores x2APIC and LAPIC override, 8 CPUs, first IO-APIC only, GSI not bounded by the IO-APIC's ... | open |
+| M-202 | AP start: a slow AP arriving after the 200 ms timeout reads the next CPU's g_ap_starting - two cores on one slot; trampoline page at 0x8000 not checked free ... | open |
+| M-203 | CR3 reloaded on every switch without PCID; picker scans 64 slots under one lock; 64 tasks, 8 CPUs, FXSAVE only (no AVX for programs) (R-015) | open |
+| M-204 | RTC year unbounded and century register trusted; clock never resynchronised (R-016) | open |
+| M-205 | PCI: CF8/CFC only (no ECAM), silent truncation at HW_PCI_MAX, config accesses unlocked (R-017) | open |
+| M-206 | Keyboard ring has two producers (inject and IRQ) with no lock; 16 KiB boot stack without guard page; entry.s reads the Multiboot2 magic from EBX (R-018) | open |
+| M-208 | Every unresolved write fault on a present page prints a line to serial under the console lock with no rate limit: a SIGSEGV-handling loop floods the console ... | open |
+| M-209 | Page cache uses open addressing without tombstones: an eviction hides later entries, which are read again and placed twice; file identity by mtime seconds ... | open |
+| M-210 | VMA pool global with a 1/4 per-list cap (four processes exhaust it), one global vma_lock, linear searches (R-023) | open |
+| M-211 | A stack/demand fault taken while the task holds its own mm_busy panics; no site found in the paths read (procsrc.c not read) - to verify (R-024) | open |
+| M-212 | PE loader ignores vibeos_pe_read_image's return for relocations; static buffers keep the previous image's relocations (R-025) | open |
+| M-213 | Swap pages written in clear and not cleared on release; owner count saturates at 0xFFFF and leaks the frame; poison check covers 16 of 512 words; reclaim on ... | open |
+| M-214 | The self-test script is injected whenever the root is not 'production', decided at run time (rootfs != bootfs and /etc/vibeos/services) not at build time; it ... | open |
+| M-215 | hw_signal_send reads g_tasks[i].ps->sig_handler without g_sched_lock after checking ps; exit clears ps and puts it under the lock. kill(zombie leader, 0) fails ... | open |
+| M-216 | exit_group loser spins without a timeout for the winner's store; on a single core with IF=0 a tick between the CAS and the store hangs (R-029) | open |
+| M-217 | Pipe writes up to PIPE_BUF are not atomic: the loop writes what fits, O_NONBLOCK returns a short count instead of EAGAIN, concurrent writers interleave (R-030) | open |
+| M-218 | Pipe quota per process (16) on a global pool of 64: four processes exhaust pipes for everyone; F_SETPIPE_SZ to 1 MiB each with no per-uid cap; pages allocated ... | open |
+| M-219 | Every successful pipe read/write calls hw_keyboard_wake (g_sched_lock, 64 slots); blocking waits poll per tick, so a pipe handoff costs a tick; copies under ... | open |
+| M-220 | vibeos_fs_tick_all runs only in CPU 0's idle loop: a busy CPU 0 never ticks the filesystems (R-033) | open |
+| M-221 | Bring-up always spawns the two TASK.ELF test tasks, and failing any of the three spawns stops the scheduler and init from starting (R-034) | open |
+| M-222 | Pipe copies under g_pipe_lock with IF=0 can fault into the mm locks (pipe -> mm order); no reverse order found, not searched exhaustively (R-036) | open |
+| M-223 | AT_RANDOM comes from 16 RDTSC samples mixed with a constant, not from the ChaCha20 pool that exists (vibeos_random_read); the comment saying getrandom is ... | open |
+| M-224 | AT_UID/EUID/GID/EGID are constant 0; AT_SECURE, AT_HWCAP, AT_CLKTCK, AT_EXECFN, AT_PLATFORM missing (a vulnerability the day setuid exec exists). The ... | open |
+| M-225 | User-chosen paths (failed execve, umount, PE) printed to serial unfiltered: '\n[SCHED] ...' forges kernel lines the gate reads, ESC drives the terminal (R-039) | open |
+| M-226 | When every user task ends (init killed) the kernel falls to an unauthenticated serial CLI instead of panicking; its read loop polls without hlt (R-040) | open |
+| M-227 | ELF: overlapping PT_LOADs allowed, entry need not be in an executable segment, a read error fills a page with zeros instead of SIGBUS, PT_GNU_STACK ignored ... | open |
+| M-228 | Mount lifetime unprotected: resolve returns mnt without a reference, unmount clears ops/fs without waiting, file_mount_busy ignores descriptions whose release ... | open |
+| M-229 | Open file descriptions are a global pool of 2048 while RLIMIT_NOFILE is 1024 per process: two unprivileged processes exhaust it for everyone, root included; no ... | open |
+| M-230 | The block cache holds one global lock with IF=0 across driver reads/writes: a slow device stalls the CPU and spins every other CPU on any cache, and past ... | open |
+| M-231 | path walk: '..' is taken before the search permission check; every lookup error becomes ENOENT (EIO can lead to a create) (R-045) | open |
+| M-232 | vibeos_fs_privileged answers privileged when no hook is registered (fail-open default); nosuid/nodev parsed and unenforced; mnt->umask masks existing modes ... | open |
+| M-233 | The driver mount API has no read-only flag: ext4 replays the journal, bumps mount count and frees orphans on every mount, `ro` and the boot probe included - an ... | open |
+| M-234 | The bad-inode-checksum path reads the device directly, bypassing the block cache lock, and costs three extra reads plus log lines per bad inode (diagnostic ... | open |
+| M-235 | ext4's open-unlinked table has 32 slots per volume; the 33rd unlink of an open file releases its blocks at once - any user with write access can make every ... | open |
+| M-236 | ext4 extent lookups walk the tree from the root per block, linearly, re-CRCing the leaf each time; reads map one block at a time (R-050) | open |
+| M-237 | ialloc starts at bit 0 and does not skip reserved inodes (< s_first_ino): a non-standard bitmap hands out inode 2 (R-051) | open |
+| M-238 | Journal open maps every log block (up to 4 Mi) and is repeated several times per mount (R-052) | open |
+| M-239 | ext2_dir_find's error value treated as an inode (EEXIST/ENOENT for I/O errors); dx_find does not check internal htree node checksums and answers not-found; ... | open |
+| M-240 | ext2 read path ignores i_*time_extra while the ext4 writer uses it: one inode shows two different times (R-054) | open |
+| M-241 | Per-mount serialize lock is an unfair TAS spin with no sleep: writers to one volume busy-wait through each other's journal commits (R-055) | open |
+| M-242 | FAT type decided by BPB_FATSz16 == 0, not by cluster count: a FAT12 volume is mounted as FAT16 read-write and the first allocation destroys it (R-056) | open |
+| M-243 | Number of FATs fixed at 2, BPB_NumFATs never read: on a one-FAT volume every FAT update writes into the root directory/data; 2*sectors_per_fat unchecked for ... | open |
+| M-244 | exfat_nth_cluster follows the chain without cycle detection: a looped chain and a high pread offset spin up to cluster_count (4e9) sector reads in one syscall ... | open |
+| M-245 | exFAT reads up to DataLength instead of ValidDataLength (stale data disclosed), SetChecksum unchecked, NoFatChain dirs scanned past their length, non-ASCII ... | open |
+| M-246 | exFAT and NTFS with clusters > 4 KiB refused (Windows defaults for SDXC and large NTFS volumes) (R-060) | open |
+| M-247 | NTFS reads INDX blocks into a buffer shared by the volume with no .serialize: concurrent lookups overwrite it and can return the wrong file; 8 KiB of stack in ... | open |
+| M-248 | NTFS assumes $MFT contiguous (its runs never read), does not check record number, IN_USE or sequence, no $ATTRIBUTE_LIST, only the first fragment of ... | open |
+| M-249 | NTFS names ASCII-only and case-folded ASCII only; whole-directory scans per lookup capped at 4096 INDX blocks, entries past it invisible (R-063) | open |
+| M-250 | A FAT node is its entry's position without a generation: rename leaves open descriptors on a deleted entry, an unlinked open file's entry reused by a create is ... | open |
+| M-251 | One lock for every FAT volume (busy-wait), a flush after every sector outside batches, FAT_MAX_VOLUMES = 4, FAT16 reads the high cluster word (EA handle on ... | open |
+| M-252 | loop device maps a contiguous FAT file by fixed sectors with no pin, no detach, 8 attaches forever; reached only from boot (downgraded by the reviewer) (R-066) | open |
+| M-253 | ISO9660: multi-extent files truncated, names unfiltered, no Rock Ridge/Joliet (R-067) | open |
+| M-254 | munmap and the NT frees pay a per-page cost over sparse reservations (64 GiB = 16 M PTE visits under the mm lock with IF=0) (R-069) | open |
+| M-255 | Every unimplemented Linux syscall prints a serial line under the console lock with no rate limit; counters not atomic (R-070) | open |
+| M-256 | console_write holds the serial lock (IF=0) for the whole requested length, copying from user under it; len uncapped - a 64 MiB write masks interrupts for ... | open |
+| M-257 | open(O_CREAT) without O_EXCL fails with EEXIST when another task creates the name between walk and create; Linux retries the open (R-072) | open |
+| M-258 | getdents cursor is an entry index: listing is O(N^2) plus a full-path lookup per entry, >1M entries truncated, and deleting read entries skips the same number ... | open |
+| M-259 | TTY_REGISTERED is 16 while 32 ptys plus the console exist: past 16, ptys are not registered - no SIGHUP to the foreground group, one-terminal-per-session not ... | open |
+| M-260 | tcsetpgrp needs a task whose pid equals the pgid: a group whose leader exited cannot be put in the foreground (EPERM) (R-075) | open |
+| M-261 | umount2 never calls vibeos_fs_shutdown for ext4/FAT/NTFS: the volume stays marked not clean (next mount replays, e2fsck -n says dirty); the UMOUNT_SYNC line ... | open |
+| M-262 | VIBEOS_PATH_MAX 256 for cwd/root and the rename rewriter (silently stale over 255), st_blksize 512, setuid/setgid ignored by exec, a bounce page allocated per ... | open |
+| M-263 | mkdir creates with default mode and owner, then setattr/chown (window); linux_own_* ignore errors; rmdir re-reads the user string (double fetch); unlink maps ... | open |
+| M-264 | Anonymous mmap allocates frames eagerly, RLIMIT_AS defaults to infinity, no per-process RSS cap or OOM victim: one process takes every frame down to the low ... | open |
+| M-265 | pageinfo (syscall 1001) is unprivileged and does not validate va or PTE_USER: returns frame index, owner count and 8 bytes of the frame (same as R-v13-3) ... | open |
+| M-266 | Global pools with only per-process quotas: epoll 512 with none (one process fills it), futex 512/128, sem undo 512/128, inotify 8/2 and 128/32 - forking ... | open |
+| M-267 | Nested epoll bounded in depth but not in paths: ep_ready/ep_down have no visited set, ~12^4 paths per evaluation, inside a non-preemptible syscall with IF ... | open |
+| M-268 | execve caps argv and envp at 16 entries and 512 bytes each and the path at 127 chars; g_exec_lock serialises every exec in the system across the image read ... | open |
+| M-269 | execve's failure branch prints tid, address, poison and the task's CR3 and the user path unfiltered, unrated, to serial (R-085) | open |
+| M-270 | clone/clone3 silently ignore CLONE_NEW*, CLONE_FILES and CLONE_FS instead of refusing: a program asking for a namespace believes it is isolated (R-086) | open |
+| M-271 | Pending signals are one bit each: real-time signals not queued, siginfo lost; delivery polled at the tick (R-087) | open |
+| M-272 | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open |
+| M-273 | getrusage reports only utime, times() stime 0, ITIMER_VIRTUAL/PROF treated as real, personality stores anything, NOFILE max refused above MAX_FDS for root ... | open |
+| M-274 | ARP entries expire after 60 s, a miss returns -EAGAIN without queueing, tcp_flush returns before arming the retransmit timer: the first write after a minute ... | open |
+| M-275 | tcp_flush does not limit data in flight to the window (zero window sends the buffer in 1-byte segments); snd_wnd updated without the WL1/WL2 checks (R-093) | open |
+| M-276 | No window-update ACK after the application drains rx; no keepalive; process exit frees sockets without FIN/RST (R-094) | open |
+| M-277 | tcp_hold_ooo accepts any segment ahead of rcv_nxt without a window bound: off-path junk fills the 4 OOO slots (R-095) | open |
+| M-278 | No per-uid quota on sockets: 16 inet (TCP+UDP+accepted children) and 32 unix for the whole system; 8 ARP entries replaceable by a LAN flood, evicting slot 0 ... | open |
+| M-279 | netctl (syscall 1000) serialises ping (4 s) and resolve (5 s) behind one busy flag: pinging a silent IP in a loop blocks DNS for everyone (R-097) | open |
+| M-280 | net_policy (firewall) has no caller - no firewall is active; if wired, EGRESS adds a flow per packet without dedup (R-098) | open |
+| M-281 | Echo to broadcast answered, no martian filter, predictable ip_id, no MSS option, DHCP from anyone, slirp static fallback, backlog ignored, SO_*BUF only stored, ... | open |
+| M-282 | The NT object namespace is one flat namespace with no owner or security descriptor: any uid opens any named Event/Mutant/Section and gets the rights it asks - ... | open |
+| M-283 | The default keyed event (handle 0) is one static object for every process with 16 key slots: 16 waiting threads deny it to all NT processes; keys are not ... | open |
+| M-284 | NT objects 256 (64 per process) and APCs 256 (32 per process) are global without per-uid quota: 4 and 8 processes exhaust them; IOCP is the exception (per-uid ... | open |
+| M-285 | One HKCU hive shared and writable by every user; one 16 MiB / 8192-key quota for the whole registry (a user denies root); save buffer ~1.06 MiB below the ... | open |
+| M-286 | nt_query_directory_file reads `st` uninitialised when the mask is valid and there is no event (R-105) | open |
+| M-287 | NT write at end-of-file reads the size and pwrites there with no lock or O_APPEND: two appenders overwrite each other (R-106) | open |
+| M-288 | Files created through NT get mode 0644 ignoring umask, owner set afterwards with the error ignored (root-owned window) (R-107) | open |
+| M-289 | nt_query_directory_file stats entries with kernel credentials (no x on the directory needed); FileName returns the global path to a chrooted process (R-108) | open |
+| M-290 | NT rename and setattr act on whatever is at the handle's path now, not on the handle's object (TOCTOU in sticky dirs) (R-109) | open |
+| M-291 | Hidden backing files /tmp/.ntsec-N (shared with memfd/shm) use a predictable counter with 8 O_EXCL attempts: pre-creating 8 names denies sections/shm/memfd to ... | open |
+| M-292 | Every unimplemented NT service prints a serial line under the console lock, unrated; NT waits poll every tick under the global objects lock; periodic timers ... | open |
+| M-293 | NT limits: Get/SetContextThread and MapViewOfSection only on self, DuplicateObject only from self, Suspend via SIGSTOP (a Linux SIGCONT resumes), ... | open |
+| M-294 | Every /dev lookup of a non-static name (even a missing one) re-reads every disk's partition table sector by sector (~34 reads per GPT per disk) with no cache: ... | open |
+| M-295 | AHCI has no error recovery: on a task-file error or timeout the port is not stopped, cleared and restarted, so on real HBAs one media error leaves the unit ... | open |
+| M-296 | GPT readers use only the primary header with no fallback to the backup (a torn primary array reads as unpartitioned); the stale-write guard covers only LBA 0; ... | open |
+| M-297 | Partitions numbered compactly (empty GPT entries skipped): entries 1 and 3 show as vda1 and vda2, not vda1 and vda3 as on Linux; extended MBR entries listed as ... | open |
+| M-298 | Raw block device: partial-sector writes read-modify-write non-atomically, `busy` judged only at open, BLKROGET always 0, no BLKRRPART; BLKCUT test ioctl ... | open |
+| M-299 | read/write have no MAX_RW_COUNT clamp: /dev/zero, /dev/urandom and block devices loop the whole length in one non-preemptible syscall; ESC[2J/alt-screen on the ... | open |
+| M-300 | A non-boot disk whose LBA 0 starts with VIBEOS-KLOG-1 is adopted as the log disk and overwritten without confirmation; each INFO line is a synchronous sector ... | open |
+| M-301 | Block layer flags and stats not atomic, BLK_MAX_DEVICES 12, every non-ISA handler called for every vector (virtio ISR read-to-clear), virtio-blk legacy only ... | open |
+| M-302 | policy.c/security.c capability tokens and the user/ service, device, fs and net models are not called by any real path - simulations, not enforcement; ... | open |
+| M-303 | init's say() builds into line[128] unbounded (a long service name overflows PID 1's stack); manifest truncated at 2048 silently; empty manifest exits init; ... | open |
+| M-304 | login: first boot reads /etc/shadow with one 8 KiB read and rewrites it truncated; become() resets little; no lockout or failed-login log; fgets(512) splits ... | open |
+| M-305 | vibeos-install auto overwrites the first free whole disk without confirmation; a failure after the GPT leaves a half-installed disk, dd not verified; ... | open |
+| M-306 | Kernel built -fno-stack-protector, -no-pie at a fixed 0x4000000, no -fcf-protection/-fstack-clash-protection, no -Werror on the core: every gadget's address is ... | open |
+| M-307 | check-pool-quota.py excludes kernel/arch, misses non-_t and non-static tables, passes on the word `quota:` and never checks a declared quota is enforced; its ... | open |
+| M-308 | apt packages unpinned in workflows and Dockerfile; SLSA generator referenced by tag; finding-to-discussion reads 100 discussions without paging (R-128) | open |
+| M-309 | vibeos_vmspace_unmap tries one compare-exchange and gives up if the entry changed (A/D bits, clear_young, a sibling's swap-in outside mm_busy): the page stays ... | open |
+| M-310 | mremap growth maps every new page eagerly (alloc+zero) instead of a DEMAND VMA, and moves page by page even where nothing is mapped, under the mm lock; ... | open |
+| M-311 | Debug of historical bugs in hot paths: a 512-word fold before and after each COW copy, a page hash and six per-slot arrays per swap-out (same as R-v13-6) ... | open |
+| M-312 | unix connect/bind check permissions on one walk with credentials, then resolve the path again without credentials: a swapped component reaches a socket in a ... | open |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 63
 
