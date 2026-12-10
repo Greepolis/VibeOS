@@ -1348,8 +1348,6 @@ int hw_task_create_idle(hw_cpu_t *cpu) {
     }
     g_tasks[i].cr3 = (uint64_t)(uintptr_t)&g_pml4[0];
     HW_TASK_MARK(i, cr3_set_by, "create_idle");
-    (void)hw_task_set_state(i, HW_TASK_READY, __func__);
-    HW_TASK_MARK(i, ready_by, "create_idle");
     g_tasks[i].id.is_user = 0;
     g_tasks[i].id.is_idle = 1;
     /* An idle task is a class, not a flag the picker special-cases. */
@@ -1362,6 +1360,16 @@ int hw_task_create_idle(hw_cpu_t *cpu) {
     /* The queue needs to know the fallback too, or a CPU with nothing runnable
      * is told to keep running a task that has stopped. */
     vibeos_runq_set_idle(&g_runq, (uint32_t)cpu->index, i);
+    /* Published last (#239). READY came before is_idle, so the BSP's
+     * scheduler - live and taking ticks while the APs start - could pick a
+     * READY slot not yet marked idle, run hw_idle_loop on it, and then the
+     * AP entered the same context: two cores, one task, one stack. Nothing
+     * picks a slot before it is READY, and when it is, it is already an
+     * idle task the picker skips. The fence keeps the compiler and the
+     * stores in that order. */
+    __sync_synchronize();
+    (void)hw_task_set_state(i, HW_TASK_READY, __func__);
+    HW_TASK_MARK(i, ready_by, "create_idle");
     return i;
 }
 
