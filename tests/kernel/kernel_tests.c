@@ -4509,15 +4509,70 @@ static int test_inet_tcp_stale_window(void) {
     g_inet_test_window = 8000;
     inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1, our_isn + 1, 0x10, 0, 0);
     ok = net.sockets[s].snd_wnd == 8000u;
-    /* ...and the SYN-ACK's duplicate, older, arrives late with 100. */
+    /* We send three bytes; the peer's ACK of them carries 9000... */
+    ok = ok && vibeos_inet_send(&net, s, "xyz", 3) == 3;
+    g_inet_test_window = 9000;
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1, our_isn + 4, 0x10, 0, 0);
+    ok = ok && net.sockets[s].snd_wnd == 9000u;
+    /* ...and an older segment - same sequence, the earlier ACK - arrives late
+     * with 100. In the window, so it is believed; but not for the window. */
     g_inet_test_window = 100;
-    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn, our_isn + 1, 0x10, 0, 0);
-    ok = ok && net.sockets[s].snd_wnd == 8000u && net.tcp_stale_window != 0u;   /* RED without #244 */
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1, our_isn + 1, 0x10, 0, 0);
+    ok = ok && net.sockets[s].snd_wnd == 9000u && net.tcp_stale_window != 0u;   /* RED without #244 */
     /* A newer segment that shrinks the window is believed. */
     g_inet_test_window = 200;
-    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1, our_isn + 1, 0x10, 0, 0);
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1, our_isn + 4, 0x10, 0, 0);
     ok = ok && net.sockets[s].snd_wnd == 200u;
     g_inet_test_window = 4096;
+    return ok ? 0 : -1;
+}
+
+/* #243, #232: a segment outside the receive window touches nothing. Its ACK
+ * used to be applied first, so a stale segment with a plausible ACK freed
+ * queued bytes; and a handshake's final ACK completed it whatever its
+ * sequence. */
+static int test_inet_tcp_unacceptable_segment(void) {
+    static vibeos_inet_t net;
+    static inet_capture_t cap;
+    int s, srv, ok;
+    uint32_t our_isn, child_isn, peer_isn = 0x48000000u;
+    uint16_t our_port;
+
+    memset(&cap, 0, sizeof(cap));
+    if (vibeos_inet_init(&net, inet_test_local_mac, inet_capture_tx, &cap) != 0) {
+        return -1;
+    }
+    vibeos_inet_set_addr(&net, 0x0A00020Fu, 0xFFFFFF00u, 0x0A000202u, 0x0A000203u);
+    inet_seed_arp(&net);
+    s = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP);
+    cap.count = 0;
+    if (s < 0 || vibeos_inet_connect(&net, s, 0x0A000202u, 80) != 0) {
+        return -1;
+    }
+    our_isn = inet_rd32(cap.frame[0] + 14 + 20 + 4);
+    our_port = inet_rd16(cap.frame[0] + 14 + 20 + 0);
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn, our_isn + 1, 0x12, 0, 0);
+    ok = vibeos_inet_send(&net, s, "abcdef", 6) == 6 && net.sockets[s].tx_len == 6u;
+    /* An ACK of all six from a sequence far outside the window. */
+    cap.count = 0;
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1u + 100000u, our_isn + 7, 0x10, 0, 0);
+    ok = ok && net.sockets[s].tx_len == 6u && net.sockets[s].snd_una == our_isn + 1u &&
+         net.tcp_unacceptable == 1u && cap.count == 1;   /* RED without #243 */
+    /* The same ACK in the window is believed. */
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1u, our_isn + 7, 0x10, 0, 0);
+    ok = ok && net.sockets[s].tx_len == 0u;
+
+    /* #232: the final ACK of a handshake with the wrong sequence. */
+    srv = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP);
+    ok = ok && srv >= 0 && vibeos_inet_bind(&net, srv, 8080) == 0 && vibeos_inet_listen(&net, srv) == 0;
+    cap.count = 0;
+    inet_deliver_tcp(&net, 0x0A000202u, 41000, 8080, 0x900u, 0, 0x02, 0, 0);
+    ok = ok && cap.count == 1;
+    child_isn = inet_rd32(cap.frame[0] + 14 + 20 + 4);
+    inet_deliver_tcp(&net, 0x0A000202u, 41000, 8080, 0x900u + 50000u, child_isn + 1, 0x10, 0, 0);
+    ok = ok && net.sockets[srv].backlog_len == 0u;   /* RED without #232 */
+    inet_deliver_tcp(&net, 0x0A000202u, 41000, 8080, 0x901u, child_isn + 1, 0x10, 0, 0);
+    ok = ok && net.sockets[srv].backlog_len == 1u;
     return ok ? 0 : -1;
 }
 
@@ -11221,6 +11276,7 @@ int main(void) {
     RUN_TEST(test_inet_udp_datagram_queue);
     RUN_TEST(test_inet_tcp_out_of_order);
     RUN_TEST(test_inet_tcp_stale_window);
+    RUN_TEST(test_inet_tcp_unacceptable_segment);
     RUN_TEST(test_inet_tcp_rst_needs_sequence);
     RUN_TEST(test_inet_tcp_isn_depends_on_secret);
     RUN_TEST(test_inet_dns_reply_must_match_query);

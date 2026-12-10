@@ -1,0 +1,23 @@
+# A segment outside the receive window touches nothing (#243, #232,
+# kernel/net/inet.c tcp_input). Host test: test_inet_tcp_unacceptable_segment.
+#
+#  1. no acceptability check. Expect the far ACK to free the queued bytes.
+#  2. a zero-length segment is taken anywhere. Expect the far ACK to free
+#     the queued bytes, as 1.
+#
+# Target source: kernel/net/inet.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/net/inet.c scripts/dev/cases/net-seg-acceptable.txt build-gcc-Release
+
+### no acceptability check
+--- old
+        if (!ok) {
+            net->tcp_unacceptable++;
++++ new
+        if (0 && !ok) {
+            net->tcp_unacceptable++;
+
+### a zero-length segment is taken anywhere
+--- old
+            ok = wnd == 0u ? seq == s->rcv_nxt : off < wnd;
++++ new
+            ok = 1;
