@@ -48,7 +48,9 @@ static uint32_t linux_signal_next(const vibeos_task_t *t) {
     if (ready == 0u) {
         return 0;
     }
-    for (sig = 1; sig < VIBEOS_NSIG; sig++) {
+    /* Signals are numbered by bit, so signal 64 has no bit in a 64-bit mask:
+     * stop at 63 rather than shift by 64, which is undefined (M-314). */
+    for (sig = 1; sig < VIBEOS_NSIG && sig < 64u; sig++) {
         if (ready & (1ull << sig)) {
             return sig;
         }
