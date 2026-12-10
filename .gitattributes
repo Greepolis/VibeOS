@@ -2,3 +2,12 @@
 # regardless of the committer's platform (CRLF shebangs break bash).
 *.sh text eol=lf
 *.py text eol=lf
+
+# C and assembly too. core.autocrlf=true on Windows checked them out CRLF in
+# a worktree, and every line-anchored check under WSL (check-mm-layering.sh's
+# `;$`) stopped matching a `;\r` (2026-12-10); 19 files were committed CRLF
+# or mixed already. The tree is built and checked on Linux: LF everywhere.
+*.c text eol=lf
+*.h text eol=lf
+*.S text eol=lf
+*.s text eol=lf
