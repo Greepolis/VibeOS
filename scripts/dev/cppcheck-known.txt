@@ -1,0 +1,8 @@
+# Findings of scripts/dev/cppcheck.sh that were read and are not defects.
+# <file>: <id>: <why>. One line a finding, as in clang-analyze-known.txt.
+kernel/abi/nt/registry/reg.c: nullPointerRedundantCheck: put_name stores through len; vibeos_reg_enum_value checks name_len only on the path without a name buffer, and every caller passing a buffer passes name_len (key.c, reg_tests.c, reg_torture.c)
+kernel/abi/nt/registry/reg.c: ctunullpointer: the same call as above, reported a second time by the whole-program pass
+kernel/fs/ext4_write.c: uninitvar: prev is read only when have is set, and have is set in the same iteration that copies the entry into prev
+kernel/fs/tmpfs.c: legacyUninitvar: tf_op_link reads dir, name and len only under r == 0, which tf_split returns only after setting all three
+kernel/fs/tmpfs.c: legacyUninitvar: as above (name)
+kernel/fs/tmpfs.c: legacyUninitvar: as above (len)

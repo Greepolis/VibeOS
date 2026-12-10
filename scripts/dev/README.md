@@ -51,6 +51,8 @@ are for:
 | `fat-fsck.py <image>` | An independent consistency check of a FAT volume - lost and cross-linked clusters, chains against sizes, "..", orphaned long names. The boot gate runs it on the volume the guest left behind. `--dirty` overwrites what follows each directory's end marker. |
 | `verify-gui-torture.sh [dir]` | The GUI torture on three seeds, threads included. |
 | `clang-analyze.sh [--sarif dir] [file...]` | clang's static analyzer over the portable kernel (two and a half minutes for all of it): paths through a function, where CodeQL reports patterns. Findings read and judged not defects are in `clang-analyze-known.txt`, by file and checker. `sarif-merge.py` makes its per-file reports one for code scanning. |
+| `cppcheck.sh [--sarif file] [file...]` | Cppcheck over the same files (about four minutes): its own parser and value tracking, a second opinion rather than a third clang. Known non-defects in `cppcheck-known.txt`. |
+| `clang-tidy.sh [--sarif file] [file...]` | clang-tidy's `bugprone-*` and `cert-*` over the same files; `clang-analyzer-*` is `clang-analyze.sh`'s. Checks turned off are listed in the script with their reasons, single findings in `clang-tidy-known.txt`. `findings-to-sarif.py` turns either script's output into SARIF. |
 | `verify-host-sanitized.sh` | The CI "clang Debug" job as CI runs it - ASan and UBSan, its own build directory. For what only a sanitizer sees. |
 
 `sabotage.py` refuses to start while a `<source>.sabotage-backup` exists: that

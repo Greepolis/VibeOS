@@ -1,0 +1,28 @@
+# Findings of scripts/dev/clang-tidy.sh that were read and are not defects.
+# <file>: <check>: <why>. One line a finding, as in clang-analyze-known.txt:
+# two of the same check in a file need two lines, so a new one is not hidden
+# behind an old one. Whole checks turned off are in the script, with reasons.
+kernel/abi/linux/mqueue.c: bugprone-macro-parentheses: `var` is pasted as &var to name a static; parenthesised it would not be an lvalue name
+kernel/abi/nt/registry/reg.c: bugprone-inc-dec-in-conditions: --refs runs only after refs != 0 was checked by the && before it; C's && is a sequence point
+kernel/fs/ext4_write.c: bugprone-inc-dec-in-conditions: fault-injection countdown, decremented only when non-zero, sequenced by &&
+kernel/io/parttab.c: bugprone-not-null-terminated-result: "EFI PART" is the GPT signature, eight bytes with no terminator by specification
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
+kernel/core/random.c: bugprone-macro-parentheses: ChaCha's QR quarter-round; every argument is a plain array element x[n], and the macro assigns to them, so they cannot be parenthesised expressions
