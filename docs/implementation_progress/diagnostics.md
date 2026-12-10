@@ -223,6 +223,25 @@ merits rather than silenced:
 | Local variable address stored in non-local memory (`storage.c`) | real observation about a contract that was nowhere in the code: the block cache must outlive the storage struct. Documented at the assignment; the ownership is still not expressed in the types. |
 | Unused static function (`bootloader_core.c:35`) | **not reproduced.** `region_end` has seven callers in that file, and no static function there is unused. Not acted on: deleting a used function to quieten a checker is worse than the alert. Needs the CodeQL run's own log to settle. |
 
+Cppcheck and clang-tidy joined clang's analyzer and Semgrep on 2026-12-10
+(`scripts/dev/cppcheck.sh`, `scripts/dev/clang-tidy.sh`, jobs in
+`static-analysis.yml`), each admitted on a defect planted in a copy of a kernel
+file. Cppcheck reported the planted null dereference, uninitialised read,
+out-of-bounds index and `sizeof(sizeof)`; over the tree it reported eight
+things, two real (M-314, M-315: an undefined shift by 64 in
+`linux_signal_next`, pointer arithmetic on null before the null check in
+`vibeos_partition_read`) and six read and written down in
+`cppcheck-known.txt`. clang-tidy, limited to `bugprone-*` and `cert-*` with
+`clang-analyzer-*` left to `clang-analyze.sh`, reported the planted
+`sizeof(sizeof)` and widened multiplication and nothing of the null
+dereference, which is the analyzer's; over the tree, 212 findings in eight
+checks, none a defect - five checks are turned off in the script with the
+count and the reason, the rest are in `clang-tidy-known.txt`. Its first
+version matched relative paths against clang-tidy's absolute ones, kept
+nothing, and called 133 files clean; the plant is what said so. Neither
+writes SARIF in the versions Ubuntu 24.04 ships, so
+`scripts/dev/findings-to-sarif.py` converts what each script counted.
+
 ### Crash collector
 
 `scripts/dev/report-crash.py` reads crash records out of a serial log and

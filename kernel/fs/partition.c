@@ -321,12 +321,19 @@ int vibeos_partition_parse_gpt(const void *header, const void *entries,
 
 int vibeos_partition_read(vibeos_partition_read_fn read, void *ctx, uint64_t disk_sectors,
                           uint8_t scratch[1024], vibeos_parttable_t *out) {
-    uint8_t *h = scratch, *sec = scratch + 512;
+    uint8_t *h, *sec;
     uint32_t count, size, array_crc, crc = 0xFFFFFFFFu, i, per;
     uint64_t lba, bytes, done = 0;
     int protective = 0;
 
-    if (!read || !scratch || !out || read(ctx, 0, sec) != 0) {
+    /* h and sec are derived after this check: arithmetic on a null scratch
+     * is undefined, and the compiler may drop the check it precedes (M-315). */
+    if (!read || !scratch || !out) {
+        return -1;
+    }
+    h = scratch;
+    sec = scratch + 512;
+    if (read(ctx, 0, sec) != 0) {
         return -1;
     }
     if (vibeos_partition_parse_mbr(sec, out, &protective) != 0) {

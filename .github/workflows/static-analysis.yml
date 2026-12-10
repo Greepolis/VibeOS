@@ -83,6 +83,79 @@ jobs:
           sarif_file: clang-analyzer.sarif
           category: clang-analyzer
 
+  # Cppcheck and clang-tidy (2026-12-10). Each was admitted on a planted
+  # defect; what each reported over the tree is in
+  # docs/implementation_progress/diagnostics.md, its non-defects in
+  # scripts/dev/<tool>-known.txt. Neither writes SARIF in Ubuntu 24.04's
+  # version, so findings-to-sarif.py converts what the script counted.
+  cppcheck:
+    name: Cppcheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - name: Harden The Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Cppcheck
+        timeout-minutes: 30
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y cppcheck
+
+      - name: Analyze
+        run: bash scripts/dev/cppcheck.sh --sarif cppcheck.sarif
+
+      - name: Upload To Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: cppcheck.sarif
+          category: cppcheck
+
+  clang-tidy:
+    name: clang-tidy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - name: Harden The Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install clang-tidy
+        timeout-minutes: 30
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y clang-tidy
+
+      - name: Analyze
+        run: bash scripts/dev/clang-tidy.sh --sarif clang-tidy.sarif
+
+      - name: Upload To Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: clang-tidy.sarif
+          category: clang-tidy
+
   zizmor:
     name: zizmor (workflow security)
     # The workflows are what a pull request from a fork most easily turns
