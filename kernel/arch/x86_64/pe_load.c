@@ -65,7 +65,7 @@ typedef struct {
     uint64_t base;           /* where the image was put                 */
     uint64_t file_len;
     uint32_t refs;           /* faults using it now                     */
-    uint32_t ready;          /* 0 while its builder fills it            */
+    uint32_t ready;          /* 0 while its builder fills it. Published outside the lock, so every access is atomic (#238) */
     uint64_t used;
     vibeos_pe_image_t pe;
     uint32_t len;
@@ -99,7 +99,7 @@ static hw_pe_rec_t *hw_pe_rec_slot(uint32_t tag, uint64_t base, int *found) {
     }
     if (victim) {
         victim->tag = 0;
-        victim->ready = 0;
+        __atomic_store_n(&victim->ready, 0u, __ATOMIC_RELAXED);
     }
     return victim;
 }
@@ -117,7 +117,7 @@ static int hw_pe_rec_publish(uint32_t file_id, uint64_t file_len, const vibeos_p
     }
     hw_spin_lock_named(&g_pe_rec_lock, __func__);
     r = hw_pe_rec_slot(tag, pe->image_base, &found);
-    if (r && found && r->ready && r->refs == 0u) {
+    if (r && found && __atomic_load_n(&r->ready, __ATOMIC_ACQUIRE) && r->refs == 0u) {
         /* The same file at the same place: what it holds is what exec read,
          * unless the file was replaced - and then the tag would differ. */
         r->used = ++g_pe_rec_clock;
@@ -135,7 +135,7 @@ static int hw_pe_rec_publish(uint32_t file_id, uint64_t file_len, const vibeos_p
     r->base = pe->image_base;
     r->used = ++g_pe_rec_clock;
     r->tag = tag;
-    r->ready = 1;
+    __atomic_store_n(&r->ready, 1u, __ATOMIC_RELEASE);
     hw_spin_unlock(&g_pe_rec_lock);
     return 0;
 }
@@ -197,7 +197,7 @@ int hw_pe_fill_page(uint32_t tag, uint64_t base, uint64_t page_va, uint8_t *page
         hw_spin_unlock(&g_pe_rec_lock);
         return 1;   /* every slot in use by other faults: fault again */
     }
-    if (found && !r->ready) {
+    if (found && !__atomic_load_n(&r->ready, __ATOMIC_ACQUIRE)) {   /* #238: pairs with the builder's release */
         hw_spin_unlock(&g_pe_rec_lock);
         return 1;   /* somebody is building it */
     }
@@ -206,7 +206,7 @@ int hw_pe_fill_page(uint32_t tag, uint64_t base, uint64_t page_va, uint8_t *page
     if (!found) {
         r->tag = tag;
         r->base = base;
-        r->ready = 0;
+        __atomic_store_n(&r->ready, 0u, __ATOMIC_RELAXED);
     }
     hw_spin_unlock(&g_pe_rec_lock);
 
