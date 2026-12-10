@@ -3258,6 +3258,8 @@ static void inet_deliver_frag(vibeos_inet_t *net, uint32_t src, uint32_t dst, ui
 }
 
 /* Build a TCP segment towards us and deliver it. */
+static uint16_t g_inet_test_window = 4096;   /* what inet_deliver_tcp advertises */
+
 static void inet_deliver_tcp(vibeos_inet_t *net, uint32_t src, uint16_t sport, uint16_t dport,
                              uint32_t seq, uint32_t ack, uint8_t flags,
                              const uint8_t *data, uint32_t dlen) {
@@ -3270,7 +3272,7 @@ static void inet_deliver_tcp(vibeos_inet_t *net, uint32_t src, uint16_t sport, u
     inet_wr32(seg + 8, ack);
     seg[12] = 0x50;
     seg[13] = flags;
-    inet_wr16(seg + 14, 4096);
+    inet_wr16(seg + 14, g_inet_test_window);
     inet_wr16(seg + 16, 0);
     inet_wr16(seg + 18, 0);
     for (i = 0; i < dlen; i++) {
@@ -4477,6 +4479,46 @@ static int test_inet_tcp_out_of_order(void) {
         return -1;   /* RED without the fix: "JKLMN" alone, the tail lost */
     }
     return 0;
+}
+
+/* #244: a window advertisement is taken only from a segment no older than
+ * the last one it was taken from. Every segment used to overwrite it, so a
+ * reordered old segment undid a newer advertisement. */
+static int test_inet_tcp_stale_window(void) {
+    static vibeos_inet_t net;
+    static inet_capture_t cap;
+    int s, ok;
+    uint32_t our_isn, peer_isn = 0x50000000u;
+    uint16_t our_port;
+
+    memset(&cap, 0, sizeof(cap));
+    if (vibeos_inet_init(&net, inet_test_local_mac, inet_capture_tx, &cap) != 0) {
+        return -1;
+    }
+    vibeos_inet_set_addr(&net, 0x0A00020Fu, 0xFFFFFF00u, 0x0A000202u, 0x0A000203u);
+    inet_seed_arp(&net);
+    s = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP);
+    cap.count = 0;
+    if (s < 0 || vibeos_inet_connect(&net, s, 0x0A000202u, 80) != 0) {
+        return -1;
+    }
+    our_isn = inet_rd32(cap.frame[0] + 14 + 20 + 4);
+    our_port = inet_rd16(cap.frame[0] + 14 + 20 + 0);
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn, our_isn + 1, 0x12, 0, 0);
+    /* A newer segment opens the window to 8000... */
+    g_inet_test_window = 8000;
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1, our_isn + 1, 0x10, 0, 0);
+    ok = net.sockets[s].snd_wnd == 8000u;
+    /* ...and the SYN-ACK's duplicate, older, arrives late with 100. */
+    g_inet_test_window = 100;
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn, our_isn + 1, 0x10, 0, 0);
+    ok = ok && net.sockets[s].snd_wnd == 8000u && net.tcp_stale_window != 0u;   /* RED without #244 */
+    /* A newer segment that shrinks the window is believed. */
+    g_inet_test_window = 200;
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1, our_isn + 1, 0x10, 0, 0);
+    ok = ok && net.sockets[s].snd_wnd == 200u;
+    g_inet_test_window = 4096;
+    return ok ? 0 : -1;
 }
 
 /* M-005: a RST is believed only when it could have come from the peer.
@@ -11178,6 +11220,7 @@ int main(void) {
     RUN_TEST(test_inet_tcp_half_open_reclaimed);
     RUN_TEST(test_inet_udp_datagram_queue);
     RUN_TEST(test_inet_tcp_out_of_order);
+    RUN_TEST(test_inet_tcp_stale_window);
     RUN_TEST(test_inet_tcp_rst_needs_sequence);
     RUN_TEST(test_inet_tcp_isn_depends_on_secret);
     RUN_TEST(test_inet_dns_reply_must_match_query);

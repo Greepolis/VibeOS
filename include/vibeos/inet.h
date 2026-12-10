@@ -102,6 +102,10 @@ typedef struct vibeos_inet_socket {
     uint32_t snd_nxt;        /* next byte to send                           */
     uint32_t rcv_nxt;        /* next byte expected                          */
     uint16_t snd_wnd;        /* peer's advertised window                    */
+    /* The segment the window was last taken from (RFC 9293 SND.WL1/WL2):
+     * a reordered older one must not replace a newer advertisement (#244). */
+    uint32_t snd_wl1, snd_wl2;
+    uint8_t snd_wl_set;
     uint8_t fin_sent;
     uint8_t fin_received;
     uint8_t fin_queued;      /* nothing more to send: the FIN follows the data */
@@ -248,6 +252,7 @@ typedef struct vibeos_inet {
      * drives it non-zero on purpose. */
     uint64_t sock_stale_parent;
     uint64_t listener_children_reset;
+    uint64_t tcp_stale_window;   /* window updates refused as older than the last (#244) */
     uint64_t syn_refused;   /* SYNs refused by a listener's half-open bound or the reserve (H-053) */   /* children a closing listener reset and gave back (H-050) */
     /* MUST BE ZERO. A blocking socket syscall - accept, connect, recvfrom -
      * whose file descriptor was closed and its slot reused by another thread of

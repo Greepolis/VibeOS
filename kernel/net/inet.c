@@ -2204,9 +2204,21 @@ static void tcp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
         return;
     }
 
-    s->snd_wnd = rd16(t + 14);
-    if (s->snd_wnd == 0u) {
-        s->snd_wnd = 1u;   /* keep a one-byte probe possible */
+    /* The window is taken only from a segment no older than the one it was
+     * last taken from - newer sequence, or the same with a newer ACK. Every
+     * segment used to overwrite it, so a reordered old one shut a window the
+     * peer had reopened, or reopened one it had shut (#244). */
+    if (!s->snd_wl_set || (int32_t)(seq - s->snd_wl1) > 0 ||
+        (seq == s->snd_wl1 && (!(flags & TCP_ACK) || (int32_t)(ack - s->snd_wl2) >= 0))) {
+        s->snd_wnd = rd16(t + 14);
+        if (s->snd_wnd == 0u) {
+            s->snd_wnd = 1u;   /* keep a one-byte probe possible */
+        }
+        s->snd_wl1 = seq;
+        s->snd_wl2 = ack;
+        s->snd_wl_set = 1;
+    } else {
+        net->tcp_stale_window++;
     }
 
     /* A SYN to a listening socket opens a new connection. */

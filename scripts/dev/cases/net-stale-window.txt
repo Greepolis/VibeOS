@@ -1,0 +1,11 @@
+# A reordered older segment does not replace a newer window advertisement
+# (#244, kernel/net/inet.c tcp_input). Host test: test_inet_tcp_stale_window.
+#
+# Target source: kernel/net/inet.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/net/inet.c scripts/dev/cases/net-stale-window.txt build-gcc-Release
+
+### every segment sets the window
+--- old
+    if (!s->snd_wl_set || (int32_t)(seq - s->snd_wl1) > 0 ||
++++ new
+    if (1 || !s->snd_wl_set || (int32_t)(seq - s->snd_wl1) > 0 ||
