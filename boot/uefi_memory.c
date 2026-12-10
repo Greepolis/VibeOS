@@ -114,11 +114,28 @@ int uefi_memory_map_acquire(EFI_SYSTEM_TABLE *st, vibeos_memory_region_t *out_re
     /* Convert EFI descriptors to vibeos regions */
     uint64_t efi_entry_count = efi_map_size / descriptor_size;
     
-    for (i = 0; i < efi_entry_count && vibeos_count < max_regions; i++) {
+    uint64_t dropped = 0;
+    for (i = 0; i < efi_entry_count; i++) {
         EFI_MEMORY_DESCRIPTOR *desc = (EFI_MEMORY_DESCRIPTOR *)((uint8_t *)efi_map + (i * descriptor_size));
         
         if (desc->NumberOfPages == 0) {
             continue; /* Skip zero-length regions */
+        }
+        /* A descriptor that continues the last region with the same type is
+         * folded into it: firmware splits memory by attributes the kernel
+         * does not read, and every split used to cost one of max_regions
+         * (#242). */
+        if (vibeos_count > 0u) {
+            vibeos_memory_region_t *last = &out_regions[vibeos_count - 1u];
+            if (last->type == uefi_type_to_vibeos(desc->Type) &&
+                last->base + last->length == desc->PhysicalStart) {
+                last->length += desc->NumberOfPages * 4096;
+                continue;
+            }
+        }
+        if (vibeos_count >= max_regions) {
+            dropped++;   /* said below, not silently left out (#242) */
+            continue;
         }
         
         vibeos_memory_region_t *region = &out_regions[vibeos_count];
@@ -133,6 +150,25 @@ int uefi_memory_map_acquire(EFI_SYSTEM_TABLE *st, vibeos_memory_region_t *out_re
     if (vibeos_count == 0) {
         uefi_serial_puts("[ERROR] No memory regions found\n");
         return -1;
+    }
+    if (dropped != 0u) {
+        /* The map is incomplete: memory past the table is not handed to the
+         * kernel. Booting on the rest beats not booting, and the line says
+         * what was lost. */
+        uefi_serial_puts("[WARN] memory map truncated: descriptors left out=");
+        {
+            char d[21];
+            int k = 20;
+            uint64_t v = dropped;
+
+            d[k] = 0;
+            do {
+                d[--k] = (char)('0' + v % 10u);
+                v /= 10u;
+            } while (v != 0u);
+            uefi_serial_puts(d + k);
+        }
+        uefi_serial_puts("\n");
     }
     
     (void)map_key;

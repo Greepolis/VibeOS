@@ -1448,6 +1448,16 @@ static int test_bootloader_firmware_tags_and_pe_plan(void) {
         return -1;
     }
 
+
+    /* #241: the same segment loaded at p_paddr 0x200000 while the entry is
+     * still 0x401000 - inside p_vaddr's range only, where nothing is put. */
+    elf_image[89] = 0x00;
+    elf_image[90] = 0x20;
+    if (vibeos_bootloader_plan_elf_image(elf_image, sizeof(elf_image), &plan) == 0) {
+        return -1;
+    }
+    elf_image[89] = 0x10;
+    elf_image[90] = 0x40;
     memcpy(elf_invalid, elf_image, sizeof(elf_invalid));
     elf_invalid[104] = 0x10;
     elf_invalid[105] = 0x00;

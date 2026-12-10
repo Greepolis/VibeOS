@@ -612,9 +612,11 @@ int vibeos_bootloader_plan_elf_image(const uint8_t *image, uint64_t image_size, 
             seg->flags |= VIBEOS_BOOT_IMAGE_SEGMENT_EXEC;
         }
 
+        /* Only where the bytes are put: the loader maps nothing and jumps to
+         * the entry as a physical address, so an entry inside p_vaddr's range
+         * alone named bytes nobody loaded (#241). */
         if ((p_flags & 0x1u) != 0 &&
-            ((out_plan->entry_point >= load_addr && out_plan->entry_point - load_addr < p_memsz) ||
-             (out_plan->entry_point >= p_vaddr && out_plan->entry_point - p_vaddr < p_memsz))) {
+            out_plan->entry_point >= load_addr && out_plan->entry_point - load_addr < p_memsz) {
             entry_ok = 1;
         }
 

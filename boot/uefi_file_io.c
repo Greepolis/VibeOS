@@ -45,7 +45,9 @@ static uint64_t round_up_pages(uint64_t size) {
     if (size == 0) {
         return 0;
     }
-    return (size + (UEFI_PAGE_SIZE - 1ull)) / UEFI_PAGE_SIZE;
+    /* Divide first: size + 4095 wraps for a size near UINT64_MAX and gave
+     * one page for a file the firmware would then read in full (#240). */
+    return size / UEFI_PAGE_SIZE + (size % UEFI_PAGE_SIZE != 0u ? 1u : 0u);
 }
 
 static int uefi_allocate_bytes(EFI_SYSTEM_TABLE *st, uint64_t size, void **out_buffer) {

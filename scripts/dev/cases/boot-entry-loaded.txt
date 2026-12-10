@@ -1,0 +1,11 @@
+# The planner accepts an entry only where the segment's bytes are put (#241).
+# Host test: kernel_tests.c, the p_paddr case beside the planner's own.
+#
+# Target source: boot/bootloader_core.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py boot/bootloader_core.c scripts/dev/cases/boot-entry-loaded.txt build-gcc-Release
+
+### an entry in p_vaddr's range is accepted again
+--- old
+            out_plan->entry_point >= load_addr && out_plan->entry_point - load_addr < p_memsz) {
++++ new
+            out_plan->entry_point >= p_vaddr && out_plan->entry_point - p_vaddr < p_memsz) {
