@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-208 open in 2 registers.
+206 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 145
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 143
 
 | ID | What | Status |
 |---|---|---|
@@ -155,8 +155,6 @@ is [next-steps.md](next-steps.md).
 | M-311 | Debug of historical bugs in hot paths: a 512-word fold before and after each COW copy, a page hash and six per-slot arrays per swap-out (same as R-v13-6) ... | open |
 | M-312 | unix connect/bind check permissions on one walk with credentials, then resolve the path again without credentials: a swapped component reaches a socket in a ... | open |
 | M-313 | One gate boot of six (2026-12-10, three TCG guests at once, TSC calibrated at 4.2 GHz) had a virtio-blk write time out during the boot volume's mount, before ... | open |
-| M-314 | Cppcheck (shiftTooManyBits): `linux_signal_next` in kernel/abi/linux/signal.c loops `sig` up to `VIBEOS_NSIG - 1` = 64 and tests `1ull << sig`, undefined for ... | open |
-| M-315 | Cppcheck (nullPointerArithmeticRedundantCheck): `vibeos_partition_read` in kernel/fs/partition.c computes `scratch + 512` in its declarations and checks ... | open |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 63
 
