@@ -34,9 +34,9 @@
 ### the other's address space is never let go
 --- old
     nt_mm_put(&m);
-    vibeos_file_put(f);
+    if (orphan) {
 +++ new
-    vibeos_file_put(f);
+    if (orphan) {
 
 ### THREAD_QUERY_LIMITED_INFORMATION is not enough for the basic classes
 --- old

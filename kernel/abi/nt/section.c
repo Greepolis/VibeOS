@@ -399,6 +399,11 @@ static long map_data_view(const section_view_t *sec, vibeos_file_t *file, uint32
     }
     if (nt_copy_out(base_u, &base, sizeof(base)) != 0 ||
         nt_copy_out(size_u, &len, sizeof(len)) != 0) {
+        /* The view is in place and the caller cannot learn where: taken
+         * down again rather than left as an address nobody holds (#230). */
+        ks_mm_lock(ps);
+        (void)vibeos_umem_unmap(me, ps, base, base + len);
+        ks_mm_unlock(ps);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);

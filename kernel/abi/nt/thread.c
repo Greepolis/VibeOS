@@ -306,6 +306,7 @@ static uint32_t thread_spawn(nt_mm_t *m, ks_regs_t *frame, uint64_t start, uint6
 /* The work both create services share, once their arguments are read. The
  * handle is made first, so a thread is never running without one to report
  * it; its memory next; the task last, and only then made runnable. */
+static uint32_t thread_terminate_other(uint64_t h, uint32_t status);
 static long thread_create(ks_regs_t *frame, uint64_t out, uint32_t want, uint64_t oa, uint64_t process,
                           uint64_t start, uint64_t param, int suspended, int hidden, uint64_t reserve,
                           uint64_t client_u) {
@@ -315,7 +316,7 @@ static long thread_create(ks_regs_t *frame, uint64_t out, uint32_t want, uint64_
     uint32_t st, seq = 0, tid = 0;
     nt_mm_t m = NT_MM_NONE;
     uint32_t pid;
-    int idx = -1;
+    int idx = -1, orphan = 0;
     long r;
 
     /* The routine is the target's to have mapped; only the caller's own
@@ -371,7 +372,14 @@ static long thread_create(ks_regs_t *frame, uint64_t out, uint32_t want, uint64_
 
             cid[0] = pid;
             cid[1] = tid;
-            (void)nt_copy_out(client_u, cid, sizeof(cid));
+            if (nt_copy_out(client_u, cid, sizeof(cid)) != 0) {
+                /* The thread exists and must not run as though the call
+                 * succeeded (#231): it stays unstarted and is ended below,
+                 * as NtTerminateThread ends another, and the caller told. */
+                st = VIBEOS_STATUS_ACCESS_VIOLATION;
+                suspended = 1;
+                orphan = 1;
+            }
         }
         if (!suspended) {
             /* Under the scheduler's lock, against an exit already sweeping
@@ -393,6 +401,9 @@ static long thread_create(ks_regs_t *frame, uint64_t out, uint32_t want, uint64_
         }
     }
     nt_mm_put(&m);
+    if (orphan) {
+        (void)thread_terminate_other(h, VIBEOS_STATUS_ACCESS_VIOLATION);
+    }
     vibeos_file_put(f);
     if (st != VIBEOS_STATUS_SUCCESS) {
         (void)nt_close_handle(h);

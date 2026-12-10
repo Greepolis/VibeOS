@@ -604,7 +604,9 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
     {
         uint16_t c0 = 0;
 
-        (void)nt_copy_in(&c0, buf, 2u);
+        if (nt_copy_in(&c0, buf, 2u) != 0) {
+            return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+        }
         if (c0 != '\\') {
             static const char p[] = "\\??\\";
             for (i = 0; i < 4u; i++) {
@@ -627,10 +629,17 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
-    (void)nt_copy_in(&env, params + VIBEOS_RUPP_ENVIRONMENT, 8u);
+    /* Each read of the parameters is a refusal when it faults (#229): a
+     * process started with no environment or no standard handles because a
+     * sibling unmapped the block is not what the caller asked for. */
+    if (nt_copy_in(&env, params + VIBEOS_RUPP_ENVIRONMENT, 8u) != 0) {
+        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+    }
     for (i = 0; i < 3u; i++) {
         hdr[6u + i] = 0;
-        (void)nt_copy_in(&hdr[6u + i], params + VIBEOS_RUPP_STD_INPUT + 8u * i, 8u);
+        if (nt_copy_in(&hdr[6u + i], params + VIBEOS_RUPP_STD_INPUT + 8u * i, 8u) != 0) {
+            return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+        }
     }
     hdr[5] = (pflags & NT_PROCESS_CREATE_FLAGS_INHERIT_HANDLES) ? NT_SPAWN_INHERIT : 0u;
 
@@ -644,8 +653,20 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
     k.b[k.at++] = 0;
     hdr[2] = k.at - i - 1u;
     cmd = -1;
-    if (spawn_ustr(params, VIBEOS_RUPP_COMMAND_LINE, normalised, &buf, &chars) == 0) {
+    if (spawn_ustr(params, VIBEOS_RUPP_COMMAND_LINE, normalised, &buf, &chars) != 0) {
+        ks_unlock_preemptible(&g_spawn_lock);
+        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+    }
+    if (buf != 0u && chars != 0u) {
+        uint32_t at0 = k.at;
+
         cmd = spawn_utf8(&k, buf, chars);
+        /* -1 is a fault or a line longer than the block; the image path as
+         * argv[0] answered both, and a fault is the caller's error (#229). */
+        if (cmd < 0 && at0 + 3u * chars + 1u <= k.cap) {
+            ks_unlock_preemptible(&g_spawn_lock);
+            return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+        }
     }
     nargs = cmd >= 0 ? spawn_split(&k, (uint32_t)cmd, args, NT_SPAWN_ARGS) : 0u;
     if (nargs == 0u) {
@@ -662,8 +683,21 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
             uint16_t c = 1;
             long o;
 
-            while (n < 4096u && nt_copy_in(&c, at + 2u * n, 2u) == 0 && c) {
-                n++;
+            int fault = 0;
+
+            while (n < 4096u && c) {
+                if (nt_copy_in(&c, at + 2u * n, 2u) != 0) {
+                    fault = 1;
+                    break;
+                }
+                if (c) {
+                    n++;
+                }
+            }
+            if (fault) {
+                /* Not the end of the block: an access violation (#229). */
+                ks_unlock_preemptible(&g_spawn_lock);
+                return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
             }
             if (n == 0u || c != 0u || (o = spawn_utf8(&k, at, n)) < 0) {
                 break;
