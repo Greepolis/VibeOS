@@ -118,7 +118,9 @@ static void in_queue(linux_in_instance_t *in, int32_t wd, uint32_t mask, uint32_
         e->name[k] = name[k];
     }
     e->name[k] = 0;
-    in->count++;
+    /* Stored atomically: in_ready reads it without g_in_lock, from poll
+     * (#251). Every writer holds the lock, so plain reads under it are fine. */
+    __atomic_store_n(&in->count, in->count + 1u, __ATOMIC_RELEASE);
 }
 
 /* A watch goes: IN_IGNORED to its instance, and the slot is free. */
@@ -284,7 +286,7 @@ static long in_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
                 in->overflowed = 0;
             }
             in->head = (in->head + 1u) % IN_QUEUE;
-            in->count--;
+            __atomic_store_n(&in->count, in->count - 1u, __ATOMIC_RELEASE);   /* #251 */
             done += sizeof(h) + nl;
         }
         ks_unlock(&g_in_lock);
@@ -412,7 +414,7 @@ static long linux_sys_inotify_init1(uint64_t flags) {
         g_in[i].owner = ks_id(ks_current())->tgid;
         g_in[i].file = IN_CLAIMED;
         g_in[i].head = 0;
-        g_in[i].count = 0;
+        __atomic_store_n(&g_in[i].count, 0u, __ATOMIC_RELEASE);   /* #251 */
         g_in[i].overflowed = 0;
         g_in[i].next_wd = 1;
     }
