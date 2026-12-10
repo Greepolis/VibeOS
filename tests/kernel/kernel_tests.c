@@ -4464,6 +4464,18 @@ static int test_inet_tcp_out_of_order(void) {
         memcmp(buf, "ABCDEFGHI", 9) != 0) {
         return -1;
     }
+
+    /* #245: a held segment whose front an in-order one overlaps. "MNOP" is
+     * held at +14; "JKLMN" arrives at +10 and ends past its start. The tail
+     * "OP" is new and was dropped with the duplicated "MN". */
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 13, our_isn + 1, 0x18,
+                     (const uint8_t *)"MNOP", 4);
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 10, our_isn + 1, 0x18,
+                     (const uint8_t *)"JKLMN", 5);
+    if (vibeos_inet_recv(&net, s, buf, sizeof(buf)) != 7 ||
+        memcmp(buf, "JKLMNOP", 7) != 0) {
+        return -1;   /* RED without the fix: "JKLMN" alone, the tail lost */
+    }
     return 0;
 }
 

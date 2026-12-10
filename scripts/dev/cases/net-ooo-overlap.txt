@@ -1,0 +1,12 @@
+# A held out-of-order segment whose front an in-order one overlapped keeps
+# its new tail (#245, kernel/net/inet.c tcp_drain_ooo). Host test:
+# test_inet_tcp_out_of_order.
+#
+# Target source: kernel/net/inet.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/net/inet.c scripts/dev/cases/net-ooo-overlap.txt build-gcc-Release
+
+### an overlapped held segment is dropped whole
+--- old
+                if (skip < s->ooo[i].len) {
++++ new
+                if (0 && skip < s->ooo[i].len) {

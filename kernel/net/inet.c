@@ -2110,7 +2110,16 @@ static void tcp_drain_ooo(vibeos_inet_socket_t *s) {
                 s->ooo[i].used = 0;
                 progress = 1;
             } else if ((int32_t)(s->ooo[i].seq - s->rcv_nxt) < 0) {
-                s->ooo[i].used = 0;   /* now stale: already delivered */
+                /* Started behind the cursor: an in-order segment overlapped
+                 * its front. Only the bytes before rcv_nxt are delivered
+                 * already; the tail is new, and dropping it with the rest
+                 * lost data the peer believed held (#245). */
+                uint32_t skip = s->rcv_nxt - s->ooo[i].seq;
+                if (skip < s->ooo[i].len) {
+                    tcp_deliver(s, s->ooo[i].data + skip, s->ooo[i].len - skip);
+                    progress = 1;
+                }
+                s->ooo[i].used = 0;
             }
         }
     }
