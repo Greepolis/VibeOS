@@ -53,7 +53,7 @@ static inline uint32_t ap_inl(uint16_t p) {
 static uint16_t g_pm_port;      /* 0: none described */
 static uint32_t g_pm_mask;      /* 0xFFFFFF, or 0xFFFFFFFF with TMR_VAL_EXT */
 
-static void acpi_parse_fadt(const uint8_t *fadt);
+static void acpi_parse_fadt(const uint8_t *fadt, uint32_t len);
 
 /* Ticks of the PM timer between two reads, across one wrap. */
 static uint32_t pm_since(uint32_t from) {
@@ -74,6 +74,7 @@ static inline void mmio_write32(uint64_t addr, uint32_t val) {
 #define MADT_TYPE_LAPIC 0u
 #define MADT_TYPE_IOAPIC 1u
 #define MADT_TYPE_ISO 2u
+#define MADT_TYPE_LAPIC_OVERRIDE 5u   /* 64-bit local APIC address (#247) */
 
 #define VIBEOS_APIC_MAX_CPUS 8u
 #define VIBEOS_APIC_MAX_ISO 16u
@@ -92,6 +93,7 @@ static uint32_t g_ioapic_gsi_base;
 static apic_iso_t g_iso[VIBEOS_APIC_MAX_ISO];
 static uint32_t g_iso_count;
 static int g_acpi_ok;
+static uint64_t g_lapic_override;   /* MADT type 5, 0 when none (#247) */
 
 static int sig_eq(const uint8_t *p, const char *sig, uint32_t n) {
     uint32_t i;
@@ -121,15 +123,63 @@ static uint64_t ld64(const uint8_t *p) {
     return (uint64_t)ld32(p) | ((uint64_t)ld32(p + 4) << 32);
 }
 
-static void apic_parse_madt(const uint8_t *madt) {
-    uint32_t len = ld32(madt + 4);
+/* The largest table this trusts. Real MADTs and FADTs are a few hundred
+ * bytes; the bound is what keeps a corrupt length from walking the identity
+ * map (#246). */
+#define ACPI_TABLE_MAX (1u << 20)
+
+/* A firmware table at `addr`, entirely below 4 GiB, with a length that holds
+ * its own header and no more than ACPI_TABLE_MAX: its length, or 0 when it is
+ * not one (#246). `sig` is the signature it must have, or 0 for any. The
+ * header is read only once the 36 bytes are known to be inside the window.
+ *
+ * A checksum that does not add up is reported and the table still used, as
+ * Linux does: firmware that ships one is common enough that refusing it
+ * would leave such a machine with one CPU and no interrupt routing. The
+ * lengths are what keep the walk inside the table; those are refused. */
+static uint32_t acpi_table_len(uint64_t addr, const char *sig) {
+    const uint8_t *t;
+    uint32_t len;
+
+    if (addr == 0u || addr > 0x100000000ull - 36u) {
+        return 0;
+    }
+    t = (const uint8_t *)(uintptr_t)addr;
+    if (sig && !sig_eq(t, sig, 4)) {
+        return 0;
+    }
+    len = ld32(t + 4);
+    if (len < 36u || len > ACPI_TABLE_MAX || addr + len > 0x100000000ull) {
+        vibeos_x86_64_serial_lock();
+        vibeos_x86_64_serial_puts("[ACPI] table length out of range, ignored: addr=0x");
+        vibeos_x86_64_serial_print_hex(addr);
+        vibeos_x86_64_serial_puts(" len=0x");
+        vibeos_x86_64_serial_print_hex(len);
+        vibeos_x86_64_serial_puts("\n");
+        vibeos_x86_64_serial_unlock();
+        return 0;
+    }
+    if (checksum(t, len) != 0u) {
+        vibeos_x86_64_serial_lock();
+        vibeos_x86_64_serial_puts("[ACPI] table checksum wrong, used anyway: addr=0x");
+        vibeos_x86_64_serial_print_hex(addr);
+        vibeos_x86_64_serial_puts("\n");
+        vibeos_x86_64_serial_unlock();
+    }
+    return len;
+}
+
+static void apic_parse_madt(const uint8_t *madt, uint32_t len) {
     uint32_t off = 44;
 
+    if (len < 44u) {
+        return;   /* no room for the local APIC address and flags */
+    }
     g_lapic_base = (uint64_t)ld32(madt + 36);
-    while (off + 2u <= len) {
+    while (off <= len && len - off >= 2u) {
         uint8_t type = madt[off];
         uint8_t elen = madt[off + 1];
-        if (elen < 2u || off + elen > len) {
+        if (elen < 2u || elen > len - off) {
             break;
         }
         if (type == MADT_TYPE_LAPIC && elen >= 8u) {
@@ -143,6 +193,17 @@ static void apic_parse_madt(const uint8_t *madt) {
                 g_ioapic_base = (uint64_t)ld32(madt + off + 4);
                 g_ioapic_gsi_base = ld32(madt + off + 8);
             }
+        } else if (type == MADT_TYPE_LAPIC_OVERRIDE && elen >= 12u) {
+            /* The 64-bit local APIC address, which replaces the 32-bit one in
+             * the header wherever it appears (#247). Taken only inside the
+             * window this kernel maps; a firmware that moves it above 4 GiB
+             * keeps the header's address, said so rather than faulting. */
+            uint64_t a = ld64(madt + off + 4);
+            if (a != 0u && a < 0x100000000ull) {
+                g_lapic_override = a;
+            } else {
+                vibeos_x86_64_serial_puts("[ACPI] local APIC override above 4 GiB ignored\n");
+            }
         } else if (type == MADT_TYPE_ISO && elen >= 10u) {
             if (g_iso_count < VIBEOS_APIC_MAX_ISO) {
                 g_iso[g_iso_count].source = madt[off + 3];
@@ -153,6 +214,9 @@ static void apic_parse_madt(const uint8_t *madt) {
             }
         }
         off += elen;
+    }
+    if (g_lapic_override != 0u) {
+        g_lapic_base = g_lapic_override;
     }
 }
 
@@ -168,6 +232,7 @@ int vibeos_x86_64_acpi_init(uint64_t rsdp_addr) {
     g_cpu_count = 0;
     g_ioapic_base = 0;
     g_iso_count = 0;
+    g_lapic_override = 0;
 
     if (rsdp_addr == 0u || rsdp_addr >= 0x100000000ull) {
         vibeos_x86_64_serial_puts("[ACPI] no usable RSDP from firmware: 0x");
@@ -181,9 +246,13 @@ int vibeos_x86_64_acpi_init(uint64_t rsdp_addr) {
         return -1;
     }
 
-    if (rsdp[15] >= 2u) { /* ACPI 2.0+: prefer the 64-bit XSDT */
+    /* ACPI 2.0+: prefer the 64-bit XSDT - but only from an extended RSDP
+     * whose own length and checksum hold; otherwise the RSDT, which the
+     * legacy checksum above already covered (#246). */
+    if (rsdp[15] >= 2u && ld32(rsdp + 20) >= 36u && ld32(rsdp + 20) <= 4096u &&
+        rsdp_addr + ld32(rsdp + 20) <= 0x100000000ull && checksum(rsdp, ld32(rsdp + 20)) == 0u) {
         uint64_t xsdt = ld64(rsdp + 24);
-        if (xsdt != 0u && xsdt < 0x100000000ull) {
+        if (acpi_table_len(xsdt, "XSDT") != 0u) {
             sdt = (const uint8_t *)(uintptr_t)xsdt;
             entry_size = 8;
         }
@@ -192,7 +261,7 @@ int vibeos_x86_64_acpi_init(uint64_t rsdp_addr) {
         /* RsdtAddress is a 32-bit field, so it is always below 4 GiB and
          * always inside the identity map; only the null case can fail. */
         uint64_t rsdt = (uint64_t)ld32(rsdp + 16);
-        if (rsdt == 0u) {
+        if (acpi_table_len(rsdt, "RSDT") == 0u) {
             vibeos_x86_64_serial_puts("[ACPI] no usable RSDT/XSDT\n");
             return -1;
         }
@@ -200,7 +269,7 @@ int vibeos_x86_64_acpi_init(uint64_t rsdp_addr) {
         entry_size = 4;
     }
 
-    sdt_len = ld32(sdt + 4);
+    sdt_len = acpi_table_len((uint64_t)(uintptr_t)sdt, 0);
     if (sdt_len < 36u) {
         return -1;
     }
@@ -209,14 +278,16 @@ int vibeos_x86_64_acpi_init(uint64_t rsdp_addr) {
         const uint8_t *ep = sdt + 36u + i * entry_size;
         uint64_t addr = (entry_size == 8u) ? ld64(ep) : (uint64_t)ld32(ep);
         const uint8_t *tbl;
-        if (addr == 0u || addr >= 0x100000000ull) {
+        uint32_t tlen = acpi_table_len(addr, 0);
+
+        if (tlen == 0u) {
             continue;
         }
         tbl = (const uint8_t *)(uintptr_t)addr;
         if (sig_eq(tbl, "APIC", 4)) {
-            apic_parse_madt(tbl);
+            apic_parse_madt(tbl, tlen);
         } else if (sig_eq(tbl, "FACP", 4)) {
-            acpi_parse_fadt(tbl);
+            acpi_parse_fadt(tbl, tlen);
         }
     }
 
@@ -240,8 +311,7 @@ int vibeos_x86_64_acpi_init(uint64_t rsdp_addr) {
  * flags at 112 (bit 8, TMR_VAL_EXT: 32 bits rather than 24), and from ACPI 2.0
  * X_PM_TMR_BLK at 208, a generic address whose space 1 is I/O. The extended
  * field wins when it names an I/O port; a timer in memory space is not used. */
-static void acpi_parse_fadt(const uint8_t *fadt) {
-    uint32_t len = ld32(fadt + 4);
+static void acpi_parse_fadt(const uint8_t *fadt, uint32_t len) {
     uint64_t port = 0;
 
     if (len < 116u || fadt[91] != 4u) {

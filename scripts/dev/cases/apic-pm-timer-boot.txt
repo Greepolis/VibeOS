@@ -7,6 +7,6 @@
 
 ### the FADT's PM timer is not read, so the PIT is the reference again
 --- old
-            acpi_parse_fadt(tbl);
+            acpi_parse_fadt(tbl, tlen);
 +++ new
-            (void)tbl;
+            (void)tlen;

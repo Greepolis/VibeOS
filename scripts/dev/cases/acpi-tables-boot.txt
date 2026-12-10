@@ -1,0 +1,22 @@
+# The ACPI walk refuses a table whose length leaves the identity window or
+# its own header (#246), and takes the MADT's local APIC override (#247).
+#
+# QEMU's tables are well formed and carry no override, so these are
+# requirements this environment cannot exercise: kept so the cases exist and
+# are known to be unverifiable here, as the AHCI ones are. Each should go
+# NOT RED.
+#
+# Target source: kernel/arch/x86_64/apic.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/apic.c scripts/dev/cases/acpi-tables-boot.txt
+
+### a table's length is trusted again
+--- old
+    if (len < 36u || len > ACPI_TABLE_MAX || addr + len > 0x100000000ull) {
++++ new
+    if (len < 36u) {
+
+### a MADT record may run past the table
+--- old
+        if (elen < 2u || elen > len - off) {
++++ new
+        if (elen < 2u) {
