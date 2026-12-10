@@ -82,13 +82,15 @@ vibeos_mem_pressure_t vibeos_reclaim_pressure(void) {
         p = VIBEOS_MEM_OK;
     }
 
-    if (p != g_last) {
+    /* Every stat here is moved atomically: reclaim runs on two cores at
+     * once (anon.c), and a plain ++ lost counts (#227). The last level is
+     * swapped in one step so one core reports each change. */
+    if (__atomic_exchange_n(&g_last, p, __ATOMIC_RELAXED) != p) {
         if (p == VIBEOS_MEM_LOW) {
-            g_stats.low_events++;
+            __atomic_add_fetch(&g_stats.low_events, 1u, __ATOMIC_RELAXED);
         } else if (p == VIBEOS_MEM_CRITICAL) {
-            g_stats.critical_events++;
+            __atomic_add_fetch(&g_stats.critical_events, 1u, __ATOMIC_RELAXED);
         }
-        g_last = p;
     }
     return p;
 }
@@ -104,7 +106,7 @@ int vibeos_reclaim_admit(int privileged) {
         return 1;
     }
     if (vibeos_reclaim_pressure() == VIBEOS_MEM_CRITICAL) {
-        g_stats.admit_refused++;
+        __atomic_add_fetch(&g_stats.admit_refused, 1u, __ATOMIC_RELAXED);
         return 0;
     }
     return 1;
@@ -222,7 +224,7 @@ uint32_t vibeos_reclaim_compact(uint32_t want) {
         }
     }
 
-    vibeos_reclaim_stats()->compact_runs++;
+    __atomic_add_fetch(&vibeos_reclaim_stats()->compact_runs, 1u, __ATOMIC_RELAXED);
     vibeos_reclaim_stats()->compact_frames_moved += moved;
     return largest_run();
 }
@@ -232,7 +234,7 @@ uint32_t vibeos_reclaim_compact(uint32_t want) {
 uint32_t vibeos_reclaim_run(uint32_t want) {
     uint32_t freed = 0;
 
-    g_stats.scans++;
+    __atomic_add_fetch(&g_stats.scans, 1u, __ATOMIC_RELAXED);
     if (want == 0u) {
         return 0;
     }
@@ -247,7 +249,7 @@ uint32_t vibeos_reclaim_run(uint32_t want) {
      * spent four investigations on. */
     if (g_drop_clean) {
         freed = g_drop_clean(want);
-        g_stats.freed_clean += freed;
+        __atomic_add_fetch(&g_stats.freed_clean, freed, __ATOMIC_RELAXED);
     }
 
     /* Tier two: anonymous pages, to swap.
@@ -264,7 +266,7 @@ uint32_t vibeos_reclaim_run(uint32_t want) {
         uint32_t n = g_drop_anon(want - freed);
 
         freed += n;
-        g_stats.freed_anon += n;
+        __atomic_add_fetch(&g_stats.freed_anon, n, __ATOMIC_RELAXED);
     }
 
     /* Whatever is still missing had nowhere to go.
@@ -276,7 +278,7 @@ uint32_t vibeos_reclaim_run(uint32_t want) {
      * had quietly stopped working. Dirty page-cache write-back is the tier
      * that is still missing entirely. */
     if (freed < want) {
-        g_stats.skipped_no_swap += (uint64_t)(want - freed);
+        __atomic_add_fetch(&g_stats.skipped_no_swap, (uint64_t)(want - freed), __ATOMIC_RELAXED);
     }
     return freed;
 }

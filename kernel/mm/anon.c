@@ -66,7 +66,7 @@ uint32_t vibeos_anon_reclaim(uint32_t want) {
          * and "everything reclaim looked at was pinned" were the same silence -
          * and one of those is the kernel holding memory it will not give back. */
         if (vibeos_frame_test_flag(phys, VIBEOS_FRAME_PINNED)) {
-            vibeos_reclaim_stats()->skipped_pinned++;
+            __atomic_add_fetch(&vibeos_reclaim_stats()->skipped_pinned, 1u, __ATOMIC_RELAXED);
             continue;
         }
         /* One owner, and exactly one holder - claimed (M-056). The claim is

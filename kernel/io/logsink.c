@@ -178,10 +178,10 @@ int vibeos_logsink_attach(const vibeos_logsink_dev_t *dev) {
                 }
                 p = sec;
             }
-            g_stats.scanned++;
+            __atomic_add_fetch(&g_stats.scanned, 1u, __ATOMIC_RELAXED);
             if (!log_valid(p, &seq, 0)) {
                 if (get32(p) == LOG_MAGIC) {
-                    g_stats.bad_records++;
+                    __atomic_add_fetch(&g_stats.bad_records, 1u, __ATOMIC_RELAXED);
                     vibeos_mbz_hit(VIBEOS_MBZ_LOGSINK_BAD_RECORD, i + 1ull + k);   /* the sector */
                 }
                 continue;
@@ -221,7 +221,7 @@ int vibeos_logsink_write(const char *text, uint32_t len) {
          * is not. Counted, so a medium that is losing the ends of its records
          * says so instead of quietly shortening them. */
         len = VIBEOS_LOGSINK_PAYLOAD;
-        g_stats.truncated++;
+        __atomic_add_fetch(&g_stats.truncated, 1u, __ATOMIC_RELAXED);
     }
 
     seq = (uint64_t)__atomic_fetch_add(&g_next_seq, 1ull, __ATOMIC_SEQ_CST);
@@ -239,10 +239,10 @@ int vibeos_logsink_write(const char *text, uint32_t len) {
     put32(sec + 20, log_sum(sec));
 
     if (g_dev.write(g_dev.ctx, (seq % g_capacity) + 1ull, sec) != 0) {
-        g_stats.write_failed++;
+        __atomic_add_fetch(&g_stats.write_failed, 1u, __ATOMIC_RELAXED);
         return -1;
     }
-    g_stats.records_written++;
+    __atomic_add_fetch(&g_stats.records_written, 1u, __ATOMIC_RELAXED);
     return 0;
 }
 

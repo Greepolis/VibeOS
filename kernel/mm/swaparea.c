@@ -54,7 +54,7 @@ static int area_io(void *ctx, uint32_t slot, void *page, int write) {
         /* Counted and refused before the device sees it. A driver would accept
          * this address quite happily - the filesystem's blocks are perfectly
          * valid LBAs - so this is the only place it can be stopped. */
-        g_stats.out_of_range++;
+        __atomic_add_fetch(&g_stats.out_of_range, 1u, __ATOMIC_RELAXED);
         return -1;
     }
     lba = g_area.first_sector +
@@ -64,9 +64,9 @@ static int area_io(void *ctx, uint32_t slot, void *page, int write) {
                  (uint32_t)VIBEOS_SWAP_SECTORS_PER_SLOT, page, write);
     if (rc == 0) {
         if (write) {
-            g_stats.sectors_written += VIBEOS_SWAP_SECTORS_PER_SLOT;
+            __atomic_add_fetch(&g_stats.sectors_written, VIBEOS_SWAP_SECTORS_PER_SLOT, __ATOMIC_RELAXED);
         } else {
-            g_stats.sectors_read += VIBEOS_SWAP_SECTORS_PER_SLOT;
+            __atomic_add_fetch(&g_stats.sectors_read, VIBEOS_SWAP_SECTORS_PER_SLOT, __ATOMIC_RELAXED);
         }
     }
     return rc;
@@ -81,27 +81,27 @@ uint32_t vibeos_swaparea_configure(const vibeos_swap_area_t *area,
     g_block = 0;
 
     if (!area || !block || !bitmap) {
-        g_stats.refused_no_area++;
+        __atomic_add_fetch(&g_stats.refused_no_area, 1u, __ATOMIC_RELAXED);
         return 0;
     }
     if (area->kind == VIBEOS_SWAP_NONE) {
         /* Not a mistake. A kernel with no swap area is the normal case, and
          * this counter separates it from an area that was offered and
          * rejected - only one of those is somebody's error. */
-        g_stats.refused_no_area++;
+        __atomic_add_fetch(&g_stats.refused_no_area, 1u, __ATOMIC_RELAXED);
         return 0;
     }
     if (!area->contiguous) {
         /* A file whose blocks are not one run. Writing a page across the gap
          * would put it into whatever lies between the extents, which on a
          * filesystem is somebody's data. Refused rather than approximated. */
-        g_stats.refused_fragmented++;
+        __atomic_add_fetch(&g_stats.refused_fragmented, 1u, __ATOMIC_RELAXED);
         return 0;
     }
 
     slots = area->sectors / (uint64_t)VIBEOS_SWAP_SECTORS_PER_SLOT;
     if (slots == 0ull) {
-        g_stats.refused_too_small++;
+        __atomic_add_fetch(&g_stats.refused_too_small, 1u, __ATOMIC_RELAXED);
         return 0;
     }
     /* Whatever is left over at the end is not used. A partial slot cannot hold
@@ -115,7 +115,7 @@ uint32_t vibeos_swaparea_configure(const vibeos_swap_area_t *area,
          * that believes it has fewer slots than the area is harmless, but the
          * asymmetry is the kind that gets "fixed" later by trusting whichever
          * number is bigger. */
-        g_stats.refused_no_bitmap++;
+        __atomic_add_fetch(&g_stats.refused_no_bitmap, 1u, __ATOMIC_RELAXED);
         return 0;
     }
 
