@@ -70,7 +70,7 @@ typedef struct {
     uint32_t bitset;   /* WAIT_BITSET's; every bit for a plain WAIT */
     uint32_t leader;   /* the slot that holds this sleeper's state */
     uint32_t index;    /* which of a waitv's words this entry is */
-    volatile int woken;      /* the leader's: woken at all */
+    int woken;               /* the leader's: woken at all. Polled without the lock, so atomic (#253) */
     volatile int woken_by;   /* the leader's: which entry's word woke it */
 } linux_futex_waiter_t;
 
@@ -108,12 +108,12 @@ static int futex_wake_entry(uint32_t e) {
      * the ABA that scheduled an exited thread onto a stack being freed
      * (H-007, here in the futex table). alloc_seq is stable for the life of
      * a tenancy and changes on every reuse. */
-    if (ks_seq(w->task) != w->seq || l->woken) {
+    if (ks_seq(w->task) != w->seq || __atomic_load_n(&l->woken, __ATOMIC_RELAXED)) {
         return 0;
     }
     w->addr = 0;   /* no second wake for this waiter */
     l->woken_by = (int)w->index;
-    l->woken = 1;
+    __atomic_store_n(&l->woken, 1, __ATOMIC_RELEASE);
     ks_lock(ks_sched_lock(), __func__);
     if (vibeos_task_state((uint32_t)w->task) == VIBEOS_TASK_BLOCKED &&
         ks_seq(w->task) == w->seq) {
@@ -362,7 +362,7 @@ static long futex_enqueue(const futex_word_t *words, uint32_t n, uint32_t bitset
         w->bitset = bitset;
         w->leader = leader;
         w->index = k;
-        w->woken = 0;
+        __atomic_store_n(&w->woken, 0, __ATOMIC_RELAXED);
         w->woken_by = -1;
         if (i + 1u > g_futex_hi) {
             g_futex_hi = i + 1u;
@@ -404,7 +404,7 @@ static long futex_sleep(uint32_t leader, uint64_t deadline, uint64_t addr) {
      * and makes it runnable, and a signal raised before it is seen by the check
      * on the first pass. Checking before blocking would leave a window in which
      * neither happens. */
-    while (!g_futex_waiters[leader].woken) {
+    while (!__atomic_load_n(&g_futex_waiters[leader].woken, __ATOMIC_ACQUIRE)) {
         if (ks_signal_interrupts(me)) {
             break;
         }
@@ -424,7 +424,7 @@ static long futex_sleep(uint32_t leader, uint64_t deadline, uint64_t addr) {
      * was meant for would never be told. A wake that got in first wins: the
      * call returns and the signal is delivered on the way out all the same. */
     ks_lock(&g_futex_lock, __func__);
-    r = g_futex_waiters[leader].woken ? (long)g_futex_waiters[leader].woken_by : -1;
+    r = __atomic_load_n(&g_futex_waiters[leader].woken, __ATOMIC_RELAXED) ? (long)g_futex_waiters[leader].woken_by : -1;
     flog('R', addr, (uint32_t)r);
     for (i = 0; i < g_futex_hi; i++) {
         linux_futex_waiter_t *w = &g_futex_waiters[i];
@@ -532,7 +532,7 @@ static long futex_requeue(uint64_t a1, int priv1, uint64_t a2, int priv2, uint32
         linux_futex_waiter_t *w = &g_futex_waiters[i];
 
         if (!w->used || w->addr != k1 || w->ps != ps1 || ks_seq(w->task) != w->seq ||
-            g_futex_waiters[w->leader].woken) {
+            __atomic_load_n(&g_futex_waiters[w->leader].woken, __ATOMIC_RELAXED)) {
             continue;
         }
         w->addr = k2;
@@ -838,7 +838,7 @@ static long linux_sys_set_robust_list(uint64_t head, uint64_t len) {
         return -VIBEOS_EINVAL;
     }
     if (me >= 0) {
-        ks_id(me)->robust_head = head;
+        __atomic_store_n(&ks_id(me)->robust_head, head, __ATOMIC_RELAXED);   /* read by get_robust_list on another core (#254) */
     }
     return 0;
 }
@@ -854,7 +854,7 @@ static long linux_sys_get_robust_list(uint64_t tid, uint64_t uhead, uint64_t ule
         if (t < 0 || !ks_id(t)->is_user) {
             return -VIBEOS_ESRCH;
         }
-        head = ks_id(t)->robust_head;
+        head = __atomic_load_n(&ks_id(t)->robust_head, __ATOMIC_RELAXED);
     } else {
         vibeos_cred_t me, them;
         vibeos_procstate_t *ps;
@@ -870,7 +870,7 @@ static long linux_sys_get_robust_list(uint64_t tid, uint64_t uhead, uint64_t ule
             ks_unlock(ks_sched_lock());
             return -VIBEOS_ESRCH;
         }
-        head = ks_id(t)->robust_head;
+        head = __atomic_load_n(&ks_id(t)->robust_head, __ATOMIC_RELAXED);
         ps = t != ks_current() ? linux_ps_hold(t) : 0;
         ks_unlock(ks_sched_lock());
         if (t != ks_current()) {
@@ -948,10 +948,9 @@ void linux_futex_exit_robust(int slot) {
     uint64_t entry, head;
     uint32_t tid, n;
 
-    if (slot < 0 || (head = ks_id(slot)->robust_head) == 0u) {
+    if (slot < 0 || (head = __atomic_exchange_n(&ks_id(slot)->robust_head, 0, __ATOMIC_RELAXED)) == 0u) {
         return;
     }
-    ks_id(slot)->robust_head = 0;
     tid = ks_id(slot)->pid;
     if (!linux_user_ok(head, sizeof(h), 0) ||
         vibeos_uaccess_copy(&h, (const void *)(uintptr_t)head, sizeof(h)) != 0) {

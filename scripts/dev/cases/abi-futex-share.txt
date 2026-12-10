@@ -22,10 +22,10 @@
 
 ### get_robust_list reads the thread after letting its slot go (#192)
 --- old
-        head = ks_id(t)->robust_head;
+        head = __atomic_load_n(&ks_id(t)->robust_head, __ATOMIC_RELAXED);
         ps = t != ks_current() ? linux_ps_hold(t) : 0;
         ks_unlock(ks_sched_lock());
 +++ new
         ks_unlock(ks_sched_lock());
-        head = ks_id(t)->robust_head;
+        head = __atomic_load_n(&ks_id(t)->robust_head, __ATOMIC_RELAXED);
         ps = t != ks_current() ? linux_ps_hold(t) : 0;

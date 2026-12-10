@@ -55,7 +55,7 @@
 
 ### a sleeper on several words is woken once per word
 --- old
-    if (ks_seq(w->task) != w->seq || l->woken) {
+    if (ks_seq(w->task) != w->seq || __atomic_load_n(&l->woken, __ATOMIC_RELAXED)) {
 +++ new
     if (ks_seq(w->task) != w->seq) {
 
