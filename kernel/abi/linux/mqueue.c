@@ -229,16 +229,22 @@ static long mq_read(vibeos_file_t *f, uint64_t ubuf, uint64_t len) {
         }
     }
     text[n++] = '\n';
+    /* The offset is the description's, shared by every dup of it: read,
+     * decided on and advanced as one step (#252), as regular.c does. */
+    vibeos_file_pos_take(f);
     if (f->pos >= n) {
+        vibeos_file_pos_give(f);
         return 0;
     }
     if (len > n - f->pos) {
         len = n - f->pos;
     }
     if (vibeos_uaccess_copy((void *)(uintptr_t)ubuf, text + f->pos, len) != 0) {
+        vibeos_file_pos_give(f);
         return -VIBEOS_EFAULT;
     }
     f->pos += len;
+    vibeos_file_pos_give(f);
     return (long)len;
 }
 
