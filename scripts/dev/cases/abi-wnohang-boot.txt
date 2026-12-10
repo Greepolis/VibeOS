@@ -1,0 +1,19 @@
+# wait4 honours WNOHANG (kernel/abi/linux/proc.c). Boot gate:
+# THREADS_C5_WNOHANG in tests/linux/musl_threads.c, reason
+# wait4_ignored_wnohang. The test's child waits on a pipe the parent closes
+# after asking, for at most five seconds, so the answer does not depend on who
+# runs first (it did, one boot in six, 2026-12-10) and the defect is a failure
+# line, not a hung boot.
+#
+# Ran 2026-12-10: red, but as guest_wedged at busybox_cat, not as
+# wait4_ignored_wnohang - BusyBox ash relies on WNOHANG and stops before the
+# threads test reports. Red for a reason other than the named one.
+#
+# Target source: kernel/abi/linux/proc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/linux/proc.c scripts/dev/cases/abi-wnohang-boot.txt build-gcc-Release
+
+### wait4 ignores WNOHANG
+--- old
+        if (options & LINUX_WNOHANG) {   /* children, none changed */
++++ new
+        if (0 && (options & LINUX_WNOHANG)) {   /* children, none changed */

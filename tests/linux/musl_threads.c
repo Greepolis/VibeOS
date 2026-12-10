@@ -48,6 +48,7 @@
 #define _GNU_SOURCE   /* CPU_SET, sched_getcpu (C6_SCHED) */
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sched.h>
 #include <spawn.h>
@@ -884,30 +885,43 @@ int main(int argc, char **argv)
         report_child("C5_EXIT_GROUP", pid, 42);
     }
 
-    /* C5_WNOHANG. A child that lives about a second and exits on its own.
-     * WNOHANG asked immediately must answer 0 - no child has changed state -
-     * and not wait. On a kernel that ignores the option the call blocks until
-     * the child exits and returns its pid: a failure that is deterministic and
-     * bounded by the child's own lifetime, so it cannot stall the boot. If this
-     * ever flakes, lengthen the child rather than loosening the assertion. */
+    /* C5_WNOHANG. A child that cannot exit until the parent lets it: it
+     * blocks reading a pipe the parent closes only after asking. WNOHANG
+     * must then answer 0 - no child has changed state - and not wait; on a
+     * kernel that ignores the option the call blocks until the child gives
+     * up waiting, five seconds, and returns its pid.
+     *
+     * It used to be a child that yielded a hundred times and exited: on four
+     * cores that was sometimes over before the parent asked, the honest
+     * answer was the child's pid, and the gate reported
+     * wait4_ignored_wnohang on a kernel that honoured it (one boot of six,
+     * 2026-12-10). A check that depends on who runs first is a coin. */
     {
-        pid_t pid = fork();
+        int gate[2];
+        pid_t pid = -1;
 
+        if (pipe(gate) == 0) {
+            pid = fork();
+        }
         if (pid == 0) {
-            int n;
-            for (n = 0; n < 100; n++) {
-                sched_yield();
-            }
+            struct pollfd pf = {gate[0], POLLIN, 0};
+            close(gate[1]);
+            /* Ends when the parent closes, or after five seconds: a kernel
+             * that ignores WNOHANG gets a failure line, not a hung boot. */
+            (void)poll(&pf, 1, 5000);
             _exit(0);
         }
         if (pid < 0) {
             printf("THREADS_C5_WNOHANG_FAIL: fork\n");
         } else {
             int status = 0;
-            pid_t r = waitpid(pid, &status, WNOHANG);
+            pid_t r;
 
+            close(gate[0]);
+            r = waitpid(pid, &status, WNOHANG);
+            close(gate[1]);   /* now the child may go */
+            (void)waitpid(pid, &status, 0);   /* reap it for real */
             if (r == 0) {
-                (void)waitpid(pid, &status, 0);   /* reap it for real */
                 printf("THREADS_C5_WNOHANG_OK\n");
             } else if (r == pid) {
                 printf("THREADS_C5_WNOHANG_FAIL: waited for the child to exit\n");
