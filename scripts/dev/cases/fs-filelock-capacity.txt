@@ -1,0 +1,22 @@
+# The lock table counts the room a call needs before changing anything
+# (#235, kernel/fs/filelock.c vibeos_flk_set). Host test: filelock_tests.c,
+# the table one short of full.
+#
+#  1. the split is not counted. Expect the middle unlock with none free to
+#     cut half-way instead of ENOLCK.
+#  2. a flat two again. Expect the middle unlock with one free refused.
+#
+# Target source: kernel/fs/filelock.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/filelock.c scripts/dev/cases/fs-filelock-capacity.txt build-gcc-Release
+
+### the split is not counted
+--- old
+                need++;   /* the owner's locks are disjoint: at most one */
++++ new
+                need += 0;
+
+### a flat two again
+--- old
+        if (VIBEOS_FLK_MAX - g_flk_used < need) {
++++ new
+        if (VIBEOS_FLK_MAX - g_flk_used < 2u) {

@@ -139,9 +139,16 @@ int test_filelock(void) {
                   (uint64_t)i * 10u, (uint64_t)i * 10u + 4u);
     }
     expect(vibeos_flk_count() == VIBEOS_FLK_MAX - 1u, "the table one short of full");
-    expect(set(A, UN, 2, 2) == -VIBEOS_ENOLCK && vibeos_flk_count() == VIBEOS_FLK_MAX - 1u &&
-           held(B, SH, 2, 2) == 1, "a split with no room for both pieces is ENOLCK, and nothing was cut");
-    expect(set(B, SH, 7, 7) == -VIBEOS_ENOLCK, "and so is a new lock");
+    expect(set(A, SH, 2, 2) == -VIBEOS_ENOLCK && vibeos_flk_count() == VIBEOS_FLK_MAX - 1u,
+           "a lock that splits and adds needs two: ENOLCK, and nothing was cut");
+    expect(set(A, UN, 1, 1) == 0 && vibeos_flk_count() == VIBEOS_FLK_MAX,
+           "an unlock from the middle needs one entry, and one is free (#235)");
+    expect(set(A, UN, 3, 3) == -VIBEOS_ENOLCK && vibeos_flk_count() == VIBEOS_FLK_MAX &&
+           held(B, SH, 3, 3) == 1, "with none free a middle unlock is ENOLCK, and nothing was cut");
+    expect(set(A, UN, 4, 4) == 0 && vibeos_flk_count() == VIBEOS_FLK_MAX &&
+           held(B, SH, 4, 4) == 0, "an unlock that trims an edge needs nothing, even on a full table");
+    expect(set(A, UN, 0, 0) == 0 && vibeos_flk_count() == VIBEOS_FLK_MAX - 1u,
+           "and one that removes a whole range gives an entry back");
     vibeos_flk_reset();
 
     /* A wait that cannot end. */

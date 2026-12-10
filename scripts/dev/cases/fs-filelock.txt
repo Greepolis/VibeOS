@@ -71,9 +71,9 @@
 
 ### the table is not checked for room before it is changed
 --- old
-    if (VIBEOS_FLK_MAX - g_flk_used < 2u) {
+        if (VIBEOS_FLK_MAX - g_flk_used < need) {
 +++ new
-    if (VIBEOS_FLK_MAX - g_flk_used < 1u) {
+        if (0 && VIBEOS_FLK_MAX - g_flk_used < need) {
 
 ### the two kinds of lock see each other
 --- old

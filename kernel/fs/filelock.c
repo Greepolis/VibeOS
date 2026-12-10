@@ -140,13 +140,28 @@ int vibeos_flk_set(uint32_t space, const void *fs, uint64_t node, uint64_t owner
         unlock();
         return -VIBEOS_EAGAIN;
     }
-    /* Room for the worst case before anything changes: a range cut out of the
-     * middle of one lock leaves two pieces where there was one, and the new
-     * lock is one more. A refusal half-way would leave the owner holding
-     * something it never asked for. */
-    if (VIBEOS_FLK_MAX - g_flk_used < 2u) {
-        unlock();
-        return -VIBEOS_ENOLCK;
+    /* Room for what this call takes, counted before anything changes: a
+     * range cut out of the middle of one lock leaves two pieces where there
+     * was one, and a new lock is one more. A refusal half-way would leave the
+     * owner holding something it never asked for. Counted, not assumed: a
+     * flat two refused every unlock on a nearly full table, a middle one that
+     * needs one entry and a trim that needs none, and left the locks held
+     * (#235). */
+    {
+        uint32_t need = type != VIBEOS_FLK_UNLOCK ? 1u : 0u;
+
+        for (i = 0; i < VIBEOS_FLK_MAX; i++) {
+            const flk_t *e = &g_flk[i];
+            if (on_file(e, space, fs, node) && e->owner == owner && e->start < start &&
+                e->end > end) {
+                need++;   /* the owner's locks are disjoint: at most one */
+                break;
+            }
+        }
+        if (VIBEOS_FLK_MAX - g_flk_used < need) {
+            unlock();
+            return -VIBEOS_ENOLCK;
+        }
     }
     /* And no process holds more than a quarter of the table: one locking
      * ranges in a loop took all of it, and every other process's lock was
