@@ -1000,6 +1000,8 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
  * that here under g_sched_lock - so a pin is one more holder, and the tables
  * it holds are given to it, "orphaned", instead of freed under its walk. The
  * last unpin frees what was orphaned. Small: a pin lasts one system call. */
+
+
 #define HW_ASPACE_PINS 16
 static struct {
     uint64_t *pml4;
@@ -1080,6 +1082,19 @@ int hw_aspace_shared_by_other(const uint64_t *pml4, int except) {
          * cr3 still names these tables - the guard in hw_task_load_cpu_state
          * would fire if they were freed under it. */
         if (g_tasks[i].proc.as.pml4 == pml4) {
+            return 1;
+        }
+        /* The context switch loads cr3, not proc.as, so a task whose cr3
+         * still names these tables holds them whatever proc.as says (H-054:
+         * a PML4 freed between the switch's guard and its CR3 write, on
+         * another core). The two should never disagree; when they do, keep
+         * the tables and say who - which task, in what state, and who set
+         * its cr3 - so the next occurrence names the path. */
+        if ((g_tasks[i].cr3 & ~0xFFFull) == (uint64_t)(uintptr_t)pml4) {
+            hw_log(VIBEOS_LOG_WARN, 0x5401u, (uint64_t)i,
+                   ((uint64_t)hw_slot_state(i) << 32) | (uint64_t)hw_task_pid_of(&g_tasks[i]),
+                   g_tasks[i].cr3_set_by ? g_tasks[i].cr3_set_by
+                                         : "an address space held only through cr3 (H-054)");
             return 1;
         }
     }

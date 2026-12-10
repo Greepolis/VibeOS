@@ -34,7 +34,7 @@ is [next-steps.md](next-steps.md).
 | M-188 | (review v12 2.8, performance) Linear scans of fixed tables on hot paths: epoll's 512 on every `epoll_ctl`/`epoll_wait` since the high-water mark was withdrawn ... | open |
 | M-190 | `hw_tsc_calibrate` measures the TSC across timer ticks, and under three TCG guests at once the ticks arrive late: one boot of six (2026-12-09) measured 20.4 ... | open |
 | H-048 | (to verify at run time) CR0.WP is never set by the kernel: the BSP inherits it from firmware, APs leave the trampoline with WP=0, so on an AP a kernel store ... | open |
-| H-054 | One gate boot of six (2026-12-10, the #233 run, three at a time) wedged at `busybox_cat` while a run of BusyBox processes were exiting: CPU#0 stopped in ... | open |
+| H-054 | One gate boot of six (2026-12-10, the #233 run, three at a time) wedged at `busybox_cat` while a run of BusyBox processes were exiting: CPU#0 stopped in ... | open (one window closed, instrumented) |
 | M-192 | Boot drops ACPI when SMBIOS 2.x is absent: validate needs both or neither, finalize zeroes both, SMBIOS3's GUID is unknown and the kernel never uses SMBIOS. A ... | open |
 | M-193 | The ExitBootServices retry renews only the map key, not the map already published in boot_info (R-002) | open |
 | M-194 | The loader falls back to the first SimpleFileSystem when its own volume fails: kernel and INIT from any volume (physical access) (R-003) | open |
