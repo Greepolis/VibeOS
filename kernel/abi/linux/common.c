@@ -28,8 +28,14 @@ long g_exec_cached_len;
  * the bytes are the previous read of this same path, so this stays valid. */
 uint32_t g_exec_cached_id;
 
+/* Moved by every drop. The path is written only under g_exec_lock, by the
+ * exec that stages; a drop comes from any core without that lock, so it
+ * touches only the atomics, and an exec that read the length and the
+ * identity checks this did not move between them (#249). */
+uint32_t g_exec_cache_gen;
+
 void linux_exec_cache_drop(void) {
-    g_exec_cached[0] = 0;
-    g_exec_cached_len = 0;
-    g_exec_cached_id = 0;
+    __atomic_add_fetch(&g_exec_cache_gen, 1u, __ATOMIC_ACQ_REL);
+    __atomic_store_n(&g_exec_cached_len, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_exec_cached_id, 0u, __ATOMIC_RELEASE);
 }

@@ -19,7 +19,7 @@ static vibeos_lock_t g_exec_lock;
 
 static int linux_exec_cache_hit(const char *path) {
     uint32_t i;
-    if (g_exec_cached_len <= 0) {
+    if (__atomic_load_n(&g_exec_cached_len, __ATOMIC_ACQUIRE) <= 0) {
         return 0;
     }
     for (i = 0; i < sizeof(g_exec_cached); i++) {
@@ -1045,19 +1045,34 @@ static long linux_copy_user_argv(uint64_t uvec, linux_argv_t *out) {
 static long linux_exec_stage(const char *path, uint8_t *elf, uint32_t elf_cap, uint32_t *out_id) {
     long n;
     uint32_t id = 0;
+    int stale = 0;
 
     *out_id = 0;
-    if (linux_exec_cache_hit(path)) {
-        /* Both read once; a drop between them makes this a miss. */
+    {
+        /* One snapshot of length and identity: a drop between the two reads
+         * moves the generation, and makes this a miss (#249). */
+        uint32_t gen = __atomic_load_n(&g_exec_cache_gen, __ATOMIC_ACQUIRE);
+        int hit = linux_exec_cache_hit(path);
+
         id = __atomic_load_n(&g_exec_cached_id, __ATOMIC_ACQUIRE);
         n = __atomic_load_n(&g_exec_cached_len, __ATOMIC_ACQUIRE);
-        if (n > 0 && (id != 0u || n <= (long)elf_cap)) {
+        if (hit && __atomic_load_n(&g_exec_cache_gen, __ATOMIC_ACQUIRE) == gen &&
+            n > 0 && (id != 0u || n <= (long)elf_cap)) {
             *out_id = id;
             return n;   /* already staged, byte for byte */
         }
     }
     linux_exec_cache_drop();
-    n = ks_read_file_cached(path, elf, elf_cap, &id);
+    {
+        uint32_t gen0 = __atomic_load_n(&g_exec_cache_gen, __ATOMIC_ACQUIRE);
+
+        n = ks_read_file_cached(path, elf, elf_cap, &id);
+        /* A write-back during the read: these bytes may be the file before
+         * it, so they are used once and not remembered (#249). Every exec
+         * that reads this cache holds g_exec_lock, as this one does, so
+         * nobody sees what is published below before it is dropped again. */
+        stale = __atomic_load_n(&g_exec_cache_gen, __ATOMIC_ACQUIRE) != gen0;
+    }
     *out_id = id;
     if (n > 0) {
         uint32_t i;
@@ -1065,8 +1080,13 @@ static long linux_exec_stage(const char *path, uint8_t *elf, uint32_t elf_cap, u
             g_exec_cached[i] = path[i];
         }
         g_exec_cached[i] = 0;
-        g_exec_cached_len = n;
-        g_exec_cached_id = id;
+        /* The identity before the length: a reader that sees the length sees
+         * the identity that goes with it. */
+        __atomic_store_n(&g_exec_cached_id, id, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_exec_cached_len, n, __ATOMIC_RELEASE);
+        if (stale) {
+            linux_exec_cache_drop();
+        }
         /* Clear whatever the previous program left beyond this one.
          *
          * The staging buffer is shared by every exec, so a read that
