@@ -183,12 +183,14 @@ static int src_proc(uint32_t pid, vibeos_procfs_proc_t *out) {
     /* The thread's own reference: they share one state, and a leader that has
      * ended has let go of its pointer to it while its threads have not. */
     ps = linux_ps_hold(ts);
-    ks_unlock(ks_sched_lock());
-
+    /* Nice and CPU time while the slot is still the task asked about: after
+     * the unlock it can end and be reused, and these read the slot (#248). */
     nice = ks_task_nice(ts);
     out->nice = nice;
     /* A thread's own time for <tid>/, the process's for <pid>/, as Linux. */
     out->utime = src_user_hz(pid != t->tgid ? linux_cpu_of_thread(ts) : linux_cpu_of_process(t->tgid));
+    ks_unlock(ks_sched_lock());
+
     out->tty = VIBEOS_DEV_CONSOLE;   /* the one terminal, every process's */
     out->tty_pgid = ks_foreground_pgid();
     out->rss_limit = ~0ull;
@@ -196,8 +198,10 @@ static int src_proc(uint32_t pid, vibeos_procfs_proc_t *out) {
         return 0;   /* ended: what a zombie still has */
     }
     out->cutime = src_user_hz(__atomic_load_n(&ps->cpu_children, __ATOMIC_RELAXED));
-    out->rss_limit = ps->rlim_cur[VIBEOS_RLIM_RSS];
+    /* Limits and dispositions are written under files_lock (setrlimit,
+     * rt_sigaction): read them under it too (#248). */
     ks_lock(&ps->files_lock, __func__);
+    out->rss_limit = ps->rlim_cur[VIBEOS_RLIM_RSS];
     out->uid[0] = ps->cred.uid;
     out->uid[1] = ps->cred.euid;
     out->uid[2] = ps->cred.suid;
@@ -207,7 +211,6 @@ static int src_proc(uint32_t pid, vibeos_procfs_proc_t *out) {
     out->gid[2] = ps->cred.sgid;
     out->gid[3] = ps->cred.fsgid;
     out->umask = ps->umask;
-    ks_unlock(&ps->files_lock);
     for (i = 1; i < VIBEOS_NSIG; i++) {
         if (ps->sig_handler[i] == SIG_IGN_ADDR) {
             out->sig_ignored |= 1ull << (i - 1u);
@@ -215,6 +218,7 @@ static int src_proc(uint32_t pid, vibeos_procfs_proc_t *out) {
             out->sig_caught |= 1ull << (i - 1u);
         }
     }
+    ks_unlock(&ps->files_lock);
     ks_mm_lock(ps);
     {
         const vibeos_vma_t *v;
