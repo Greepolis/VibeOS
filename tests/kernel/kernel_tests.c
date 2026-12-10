@@ -4258,6 +4258,41 @@ static int test_inet_tcp_listener_close_frees_backlog(void) {
     return net.listener_children_reset == (uint64_t)VIBEOS_INET_MAX_SOCKETS * 2u ? 0 : -1;
 }
 
+/* H-053: the reserve. One listener's bound is its backlog, but four
+ * listeners flooded at once would still take every slot; the last
+ * VIBEOS_INET_RESERVED_SLOTS are never given to a SYN, so the machine can
+ * still open its own sockets. */
+static int test_inet_tcp_syn_reserve(void) {
+    static vibeos_inet_t net;
+    static inet_capture_t cap;
+    int l, i, probe, opened = 0;
+
+    memset(&cap, 0, sizeof(cap));
+    if (vibeos_inet_init(&net, inet_test_local_mac, inet_capture_tx, &cap) != 0) {
+        return -1;
+    }
+    vibeos_inet_set_addr(&net, 0x0A00020Fu, 0xFFFFFF00u, 0x0A000202u, 0x0A000203u);
+    inet_seed_arp(&net);
+    for (l = 0; l < 4; l++) {
+        int srv = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP);
+        if (srv < 0 || vibeos_inet_bind(&net, srv, (uint16_t)(8080 + l)) != 0 ||
+            vibeos_inet_listen(&net, srv) != 0) {
+            return -1;
+        }
+    }
+    for (l = 0; l < 4; l++) {
+        for (i = 0; i < (int)VIBEOS_INET_BACKLOG; i++) {
+            inet_deliver_tcp(&net, 0x0A000202u, (uint16_t)(40000 + l * 16 + i),
+                             (uint16_t)(8080 + l), 0x900u, 0, 0x02, 0, 0);
+        }
+    }
+    while ((probe = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP)) >= 0) {
+        opened++;
+    }
+    /* RED without the reserve: 4 listeners + 12 half-open = 16, none left. */
+    return opened == (int)VIBEOS_INET_RESERVED_SLOTS && net.syn_refused != 0u ? 0 : -1;
+}
+
 /* H-030: SYNs that never complete. Each makes a kernel-owned SYN_RECEIVED child;
  * when its retries run out the slot must be freed, or a remote sender that never
  * finishes a handshake exhausts VIBEOS_INET_MAX_SOCKETS and no TCP works. */
@@ -4281,16 +4316,44 @@ static int test_inet_tcp_half_open_reclaimed(void) {
     for (i = 0; i < (int)VIBEOS_INET_MAX_SOCKETS; i++) {
         inet_deliver_tcp(&net, 0x0A000202u, (uint16_t)(40000 + i), 8080, 0x900u, 0, 0x02, 0, 0);
     }
-    /* The table is full of half-open children: nothing else can be opened. */
-    if (vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP) >= 0) {
+    /* H-053: the flood takes the listener's backlog and no more. It used to
+     * take the whole table, so nothing else on the machine could open a
+     * socket until the reaper ran. */
+    if (net.syn_refused != (uint64_t)(VIBEOS_INET_MAX_SOCKETS - VIBEOS_INET_BACKLOG)) {
         return -1;
-    }
-    for (now = 10000u; now < 10000u + 20u * 10000u; now += 10000u) {
-        vibeos_inet_poll(&net, now);
     }
     probe = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP);
     if (probe < 0) {
-        return -1;   /* RED without the fix: the slots stay used, CLOSED, forever */
+        return -1;   /* RED without H-053: the flood has every slot */
+    }
+    (void)vibeos_inet_close(&net, probe);
+    /* H-030: the half-open children are reaped when their retries run out,
+     * and the listener takes a new connection afterwards. */
+    for (now = 10000u; now < 10000u + 20u * 10000u; now += 10000u) {
+        vibeos_inet_poll(&net, now);
+    }
+    /* Every slot but the listener's is free again: a half-open child the
+     * reaper only marked CLOSED would still hold one, and a single SYN-ACK
+     * below cannot see that while other slots are free. */
+    {
+        int got[VIBEOS_INET_MAX_SOCKETS];
+        int n = 0, k;
+        while (n < (int)VIBEOS_INET_MAX_SOCKETS &&
+               (got[n] = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP)) >= 0) {
+            n++;
+        }
+        for (k = 0; k < n; k++) {
+            (void)vibeos_inet_close(&net, got[k]);
+        }
+        if (n != (int)VIBEOS_INET_MAX_SOCKETS - 1) {
+            return -1;   /* RED without the reaper (H-030) */
+        }
+    }
+    inet_seed_arp(&net);   /* 200 s later the neighbour entry has expired (60 s) */
+    cap.count = 0;
+    inet_deliver_tcp(&net, 0x0A000202u, 41000, 8080, 0x900u, 0, 0x02, 0, 0);
+    if (cap.count != 1 || (cap.frame[0][14 + 20 + 13] & 0x12) != 0x12) {
+        return -1;   /* RED without the reaper: the backlog's half-open stay for ever */
     }
     return 0;
 }
@@ -11098,6 +11161,7 @@ int main(void) {
     RUN_TEST(test_inet_shutdown);
     RUN_TEST(test_inet_tcp_accept_aba);
     RUN_TEST(test_inet_tcp_listener_close_frees_backlog);
+    RUN_TEST(test_inet_tcp_syn_reserve);
     RUN_TEST(test_inet_tcp_orphan_child_freed);
     RUN_TEST(test_inet_tcp_half_open_reclaimed);
     RUN_TEST(test_inet_udp_datagram_queue);

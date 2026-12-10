@@ -1,0 +1,33 @@
+# What a SYN may take (H-053, kernel/net/inet.c): a listener holds at most its
+# backlog in connections not yet accepted, and the last
+# VIBEOS_INET_RESERVED_SLOTS are never a SYN's. Host tests:
+# test_inet_tcp_half_open_reclaimed and test_inet_tcp_syn_reserve.
+#
+#  1. half-open children are not counted. Expect half_open_reclaimed (the
+#     refused count).
+#  2. no reserve. Expect syn_reserve.
+#  3. the half-open are never reaped (H-030, which had no case). Expect
+#     half_open_reclaimed: the listener answers no SYN after the retries.
+#
+# Target source: kernel/net/inet.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/net/inet.c scripts/dev/cases/net-syn-bound.txt build-gcc-Release
+
+### half-open children are not counted
+--- old
+                half_open++;
++++ new
+                half_open += 0;
+
+### no reserve
+--- old
+            free_slots <= VIBEOS_INET_RESERVED_SLOTS) {
++++ new
+            free_slots == 0u) {
+
+### the half-open are never reaped (H-030)
+--- old
+            if (s->state == VIBEOS_TCP_SYN_RECEIVED && s->owner_pid == 0u) {
+                /* A half-open child nobody has been handed: reclaim it fully
++++ new
+            if (0 && s->state == VIBEOS_TCP_SYN_RECEIVED && s->owner_pid == 0u) {
+                /* A half-open child nobody has been handed: reclaim it fully

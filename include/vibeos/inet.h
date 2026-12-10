@@ -26,6 +26,9 @@
 #define VIBEOS_INET_RXBUF 4096u      /* per-socket receive buffer            */
 #define VIBEOS_INET_TXBUF 4096u      /* per-socket unacknowledged send data  */
 #define VIBEOS_INET_BACKLOG 4u
+/* Slots a SYN from the network may never take (H-053): what a flood leaves
+ * for the machine's own sockets. */
+#define VIBEOS_INET_RESERVED_SLOTS 4u
 #define VIBEOS_INET_OOO_SLOTS 4u     /* out-of-order TCP segments held per socket */
 #define VIBEOS_INET_TCP_MSS 1024u
 #define VIBEOS_INET_DNS_PENDING 4u   /* concurrent DNS queries                    */
@@ -244,7 +247,8 @@ typedef struct vibeos_inet {
      * that simply went away. Zero on any honest boot; test_inet_tcp_accept_aba
      * drives it non-zero on purpose. */
     uint64_t sock_stale_parent;
-    uint64_t listener_children_reset;   /* children a closing listener reset and gave back (H-050) */
+    uint64_t listener_children_reset;
+    uint64_t syn_refused;   /* SYNs refused by a listener's half-open bound or the reserve (H-053) */   /* children a closing listener reset and gave back (H-050) */
     /* MUST BE ZERO. A blocking socket syscall - accept, connect, recvfrom -
      * whose file descriptor was closed and its slot reused by another thread of
      * the process while it slept, so the descriptor named a different socket on

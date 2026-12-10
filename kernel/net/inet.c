@@ -2204,7 +2204,30 @@ static void tcp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
     if (s->state == VIBEOS_TCP_LISTEN) {
         int c;
         vibeos_inet_socket_t *cs;
+        uint32_t k, half_open = 0, free_slots = 0;
         if (!(flags & TCP_SYN) || s->backlog_len >= VIBEOS_INET_BACKLOG) {
+            return;
+        }
+        /* Two bounds a SYN has to pass before it may take a slot (H-053).
+         * Each one used to take a slot with nothing counting half-open
+         * connections, so sixteen spoofed SYNs every ~19 s - the reaper's
+         * period - kept the whole table, for every program on the machine.
+         * A listener holds at most its backlog in connections not yet
+         * accepted, half-open or queued, as Linux bounds both; and the last
+         * VIBEOS_INET_RESERVED_SLOTS are never given to a remote SYN, so a
+         * flood on one port leaves the machine able to open sockets. */
+        for (k = 0; k < VIBEOS_INET_MAX_SOCKETS; k++) {
+            const vibeos_inet_socket_t *o = &net->sockets[k];
+            if (!o->used) {
+                free_slots++;
+            } else if (o->state == VIBEOS_TCP_SYN_RECEIVED && o->parent == idx &&
+                       o->parent_gen == s->gen) {
+                half_open++;
+            }
+        }
+        if (half_open + s->backlog_len >= VIBEOS_INET_BACKLOG ||
+            free_slots <= VIBEOS_INET_RESERVED_SLOTS) {
+            net->syn_refused++;
             return;
         }
         c = sock_alloc(net, VIBEOS_INET_SOCK_TCP);
