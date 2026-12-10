@@ -104,6 +104,9 @@ int ext2_inode_is_fast_symlink(const vibeos_ext2_t *fs, const uint8_t *inode);
  * is logged instead. */
 int ext2_sec_read(vibeos_ext2_t *fs, uint64_t lba, void *buf);
 int ext2_block_read(vibeos_ext2_t *fs, uint64_t block, void *buf);
+/* Where an open transaction keeps its copy of `block`, as an absolute lba of
+ * the block's first sector; 0 when reads of it go to its home (M-174). */
+uint64_t ext2_j_overlay_lba(const vibeos_ext2_t *fs, uint64_t block);
 int ext4_j_meta_write(vibeos_ext2_t *fs, uint64_t lba, const void *buf);
 int ext4_j_data_write(vibeos_ext2_t *fs, uint64_t block, const uint8_t *buf);
 int ext4_j_low(const vibeos_ext2_t *fs);

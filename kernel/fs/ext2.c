@@ -566,6 +566,27 @@ static __attribute__((noinline)) void ext2_cache_vs_disk(vibeos_ext2_t *fs, uint
                         ((uint64_t)first << 48) | ((uint64_t)last << 32) | ((uint64_t)ndiff << 16) |
                         (ext2_inode_csum_ok(fs, ino, dev + offset % VIBEOS_BLOCK_SIZE) ? 1u : 0u),
                         "ext4: cache vs disk (a0 = lba, a1 = first<<48|last<<32|bytes<<16|disk inode good)");
+            /* Third boot (2026-12-10): cache and disk agreed and the inode
+             * in them was good, yet both reads were wrong - because during
+             * an open transaction ext2_sec_read takes the block from the
+             * journal's copy, which this compared with nothing. So: was the
+             * read an overlay, and is the inode in that copy good? */
+            {
+                uint8_t jmem[VIBEOS_BLOCK_SIZE];
+                uint64_t jl = ext2_j_overlay_lba(fs, block);
+
+                if (jl != 0u && vibeos_blockcache_read(fs->cache, jl + offset / VIBEOS_BLOCK_SIZE, jmem) == 0) {
+                    uint32_t jdiff = 0;
+
+                    for (k = 0; k < VIBEOS_BLOCK_SIZE; k++) {
+                        jdiff += dev[k] != jmem[k];
+                    }
+                    vibeos_klog(VIBEOS_LOG_WARN, 0x455Fu, jl + offset / VIBEOS_BLOCK_SIZE,
+                                ((uint64_t)fs->j.n << 32) | ((uint64_t)jdiff << 16) |
+                                (ext2_inode_csum_ok(fs, ino, jmem + offset % VIBEOS_BLOCK_SIZE) ? 1u : 0u),
+                                "ext4: read from the journal's copy (a0 = its lba, a1 = slots<<32|bytes differing from home<<16|its inode good)");
+                }
+            }
             if (ndiff != 0u) {
                 uint64_t wm = 0, wd = 0;
 

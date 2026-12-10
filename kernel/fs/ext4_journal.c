@@ -535,6 +535,15 @@ int ext2_sec_read(vibeos_ext2_t *fs, uint64_t lba, void *buf) {
     return vibeos_blockcache_read(fs->cache, lba, buf);
 }
 
+uint64_t ext2_j_overlay_lba(const vibeos_ext2_t *fs, uint64_t block) {
+    int k;
+
+    if (!fs->j.open || fs->j.n == 0u || (k = j_slot_of(fs, block)) < 0) {
+        return 0;
+    }
+    return j_lba(fs, slot_jblk(fs, (uint32_t)k), 0u);
+}
+
 /* A whole block, as ext2_sec_read would give each of its sectors, in one read
  * of the cache (#89): the block's sectors are consecutive where it lives and
  * where the open transaction keeps its copy, so the overlay moves the whole
