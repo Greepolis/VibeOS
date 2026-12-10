@@ -2095,15 +2095,21 @@ int hw_map_elf_image(vibeos_hw_aspace_t *as, vibeos_vma_list_t *vmas,
          * identity when the cache could not take the file - a program larger
          * than the cache, or a read that missed - and a load with no identity
          * still has to work. */
+        /* A page whose bytes could not be read fails the exec (#237). It
+         * used to be zeroed and mapped as the program's text. */
         if (file_id != 0u) {
-            vibeos_elf_fill_page_via(img, hw_elf_read_cached, &reader,
-                                     va, page);
+            if (vibeos_elf_fill_page_via(img, hw_elf_read_cached, &reader, va, page) != 0) {
+                hw_page_put((uint64_t)(uintptr_t)page);
+                return -1;
+            }
         } else {
             vibeos_elf_fill_page(img, elf, va, page);
         }
-        if (moved) {
+        if (moved &&
             reloc->fix_page(reloc, file_id != 0u ? hw_elf_read_cached : hw_read_mem,
-                            file_id != 0u ? (void *)&reader : (void *)&mem, va, page);
+                            file_id != 0u ? (void *)&reader : (void *)&mem, va, page) != 0) {
+            hw_page_put((uint64_t)(uintptr_t)page);
+            return -1;
         }
         vibeos_exec_stats()->pages_copied++;
         if (va < VIBEOS_HW_IDENTITY_LIMIT) {

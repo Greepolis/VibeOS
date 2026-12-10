@@ -1,0 +1,12 @@
+# A read that fails while an image page is filled or relocated says so
+# (#237, kernel/core/elf.c and kernel/core/pe.c). Host test: pe_tests.c,
+# t_relocation's "a fill whose read fails says so".
+#
+# Target source: kernel/core/elf.c, then kernel/core/pe.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/core/elf.c scripts/dev/cases/core-image-read-fail.txt build-gcc-Release
+
+### a failed read is zeros again
+--- old
+            failed = 1;   /* and said: the zeros are not the program's (#237) */
++++ new
+            failed = 0;

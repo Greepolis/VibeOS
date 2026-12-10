@@ -13,9 +13,10 @@
 
 ### the page is filled and not relocated
 --- old
-    vibeos_pe_relocate_page(&r->pe, r->relocs, r->len, hw_elf_read_cached, &cr, page_va, page);
+         vibeos_pe_relocate_page(&r->pe, r->relocs, r->len, hw_elf_read_cached, &cr, page_va,
+                                 page) != 0 ? -1 : 0;
 +++ new
-    (void)0;
+         0 ? -1 : 0;
 
 ### exec never publishes the record
 --- old

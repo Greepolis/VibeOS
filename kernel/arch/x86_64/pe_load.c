@@ -32,9 +32,9 @@ static int hw_pe_page_has(const hw_reloc_t *r, uint64_t va) {
     return vibeos_pe_page_relocated((const vibeos_pe_image_t *)r->image, r->relocs, r->len, va);
 }
 
-static void hw_pe_fix_page(const hw_reloc_t *r, vibeos_elf_read_fn read, void *rctx, uint64_t va,
-                           uint8_t *page) {
-    vibeos_pe_relocate_page((const vibeos_pe_image_t *)r->image, r->relocs, r->len, read, rctx, va,
+static int hw_pe_fix_page(const hw_reloc_t *r, vibeos_elf_read_fn read, void *rctx, uint64_t va,
+                          uint8_t *page) {
+    return vibeos_pe_relocate_page((const vibeos_pe_image_t *)r->image, r->relocs, r->len, read, rctx, va,
                             page);
 }
 /* The two images' descriptions, for the same reason and under the same lock.
@@ -170,9 +170,10 @@ static int hw_pe_rec_build(hw_pe_rec_t *r, uint32_t tag, uint64_t base) {
         vibeos_pe_parse_at(hdr, 4096u, cr.file_len, base, base, 0xFFFFFFFFFFFFF000ull, &r->pe) ==
             VIBEOS_PE_OK &&
         (size = r->pe.dir_size[VIBEOS_PE_DIR_BASERELOC]) <= HW_PE_RELOC_MAX) {
-        vibeos_pe_read_image(&r->pe, hw_elf_read_cached, &cr,
-                             r->pe.image_base + r->pe.dir_rva[VIBEOS_PE_DIR_BASERELOC], r->relocs, size);
-        if (vibeos_pe_check_relocs(&r->pe, r->relocs, size) == VIBEOS_PE_OK) {
+        if (vibeos_pe_read_image(&r->pe, hw_elf_read_cached, &cr,
+                                 r->pe.image_base + r->pe.dir_rva[VIBEOS_PE_DIR_BASERELOC],
+                                 r->relocs, size) == 0 &&
+            vibeos_pe_check_relocs(&r->pe, r->relocs, size) == VIBEOS_PE_OK) {
             r->len = size;
             r->file_len = cr.file_len;
             ok = 1;
@@ -188,7 +189,7 @@ static int hw_pe_rec_build(hw_pe_rec_t *r, uint32_t tag, uint64_t base) {
 int hw_pe_fill_page(uint32_t tag, uint64_t base, uint64_t page_va, uint8_t *page) {
     hw_pe_rec_t *r;
     hw_elf_cache_reader_t cr;
-    int found;
+    int found, rc;
 
     hw_spin_lock_named(&g_pe_rec_lock, __func__);
     r = hw_pe_rec_slot(tag, base, &found);
@@ -227,12 +228,15 @@ int hw_pe_fill_page(uint32_t tag, uint64_t base, uint64_t page_va, uint8_t *page
         hw_spin_unlock(&g_pe_rec_lock);
         return -1;
     }
-    vibeos_elf_fill_page_via(&r->pe.layout, hw_elf_read_cached, &cr, page_va, page);
-    vibeos_pe_relocate_page(&r->pe, r->relocs, r->len, hw_elf_read_cached, &cr, page_va, page);
+    /* A page whose bytes could not be read is not filled (#237): it used to
+     * be zeros, relocated and mapped as the program's. */
+    rc = vibeos_elf_fill_page_via(&r->pe.layout, hw_elf_read_cached, &cr, page_va, page) != 0 ||
+         vibeos_pe_relocate_page(&r->pe, r->relocs, r->len, hw_elf_read_cached, &cr, page_va,
+                                 page) != 0 ? -1 : 0;
     hw_spin_lock_named(&g_pe_rec_lock, __func__);
     r->refs--;
     hw_spin_unlock(&g_pe_rec_lock);
-    return 0;
+    return rc;
 }
 
 /* Map one PE image from `buf` (its first `window` bytes staged) and the page
@@ -288,10 +292,9 @@ static int hw_pe_map_one(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *
         }
         cr.file_id = id;
         cr.file_len = len;
-        if (id != 0u) {
-            vibeos_pe_read_image(pe, hw_elf_read_cached, &cr, at, relocs, size);
-        } else {
-            vibeos_pe_read_image_mem(pe, buf, len, at, relocs, size);
+        if ((id != 0u ? vibeos_pe_read_image(pe, hw_elf_read_cached, &cr, at, relocs, size)
+                      : vibeos_pe_read_image_mem(pe, buf, len, at, relocs, size)) != 0) {
+            return hw_exec_refuse(VIBEOS_EXEC_BAD_HEADER, path, "pe_relocs_unreadable");
         }
         if (vibeos_pe_check_relocs(pe, relocs, size) != VIBEOS_PE_OK) {
             return hw_exec_refuse(VIBEOS_EXEC_BAD_HEADER, path, "pe_relocs");

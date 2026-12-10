@@ -125,16 +125,16 @@ int vibeos_pe_check_relocs(const vibeos_pe_image_t *pe, const uint8_t *relocs,
  * block for the page is a yes. */
 int vibeos_pe_page_relocated(const vibeos_pe_image_t *pe, const uint8_t *relocs, uint32_t len,
                              uint64_t page_va);
-void vibeos_pe_relocate_page(const vibeos_pe_image_t *pe, const uint8_t *relocs,
+int vibeos_pe_relocate_page(const vibeos_pe_image_t *pe, const uint8_t *relocs,
                              uint32_t len, vibeos_elf_read_fn read, void *ctx,
                              uint64_t page_va, uint8_t *page);
 
 /* `n` bytes of the image at `va` as the file supplies them - zero where no
  * section's file part reaches - through `read`, or from a file held whole in
  * memory. What a loader reads a directory out of before the image is mapped. */
-void vibeos_pe_read_image(const vibeos_pe_image_t *pe, vibeos_elf_read_fn read, void *ctx,
+int vibeos_pe_read_image(const vibeos_pe_image_t *pe, vibeos_elf_read_fn read, void *ctx,
                           uint64_t va, uint8_t *out, uint32_t n);
-void vibeos_pe_read_image_mem(const vibeos_pe_image_t *pe, const void *file, uint64_t len,
+int vibeos_pe_read_image_mem(const vibeos_pe_image_t *pe, const void *file, uint64_t len,
                               uint64_t va, uint8_t *out, uint32_t n);
 
 /* IMAGE_FILE_RELOCS_STRIPPED: the image can only be where it asks to be. */

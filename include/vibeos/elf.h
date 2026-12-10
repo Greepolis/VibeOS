@@ -284,10 +284,12 @@ int vibeos_elf_page_all_zero(const vibeos_elf_image_t *img, uint64_t page_va);
  * per byte, and not one for the whole file. A read that fails leaves the
  * remainder of the page zeroed rather than half-written: a partially filled
  * page of program text is indistinguishable from a correct one until it is
- * executed. */
-void vibeos_elf_fill_page_via(const vibeos_elf_image_t *img,
-                              vibeos_elf_read_fn read, void *ctx,
-                              uint64_t page_va, void *dst);
+ * executed. 0, or -1 when a read failed: the page is then not the
+ * program's and must not be mapped (#237) - a zero page that says it was
+ * filled is the same lie as a half-written one. */
+int vibeos_elf_fill_page_via(const vibeos_elf_image_t *img,
+                             vibeos_elf_read_fn read, void *ctx,
+                             uint64_t page_va, void *dst);
 
 void vibeos_elf_fill_page(const vibeos_elf_image_t *img, const void *image,
                           uint64_t page_va, void *dst);

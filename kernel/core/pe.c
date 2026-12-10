@@ -360,9 +360,10 @@ int vibeos_pe_check_relocs(const vibeos_pe_image_t *pe, const uint8_t *relocs,
 
 /* `n` bytes of the image as the file supplies them at `va`: zero where no
  * segment's file part reaches, as the page fill makes them. */
-void vibeos_pe_read_image(const vibeos_pe_image_t *pe, vibeos_elf_read_fn read, void *ctx,
-                          uint64_t va, uint8_t *out, uint32_t n) {
+int vibeos_pe_read_image(const vibeos_pe_image_t *pe, vibeos_elf_read_fn read, void *ctx,
+                         uint64_t va, uint8_t *out, uint32_t n) {
     uint32_t k, i;
+    int failed = 0;
 
     for (k = 0; k < n; k++) {
         out[k] = 0;
@@ -372,11 +373,12 @@ void vibeos_pe_read_image(const vibeos_pe_image_t *pe, vibeos_elf_read_fn read, 
         uint64_t from = va > s->vaddr ? va : s->vaddr;
         uint64_t to = va + n < s->vaddr + s->filesz ? va + n : s->vaddr + s->filesz;
 
-        if (from < to) {
-            (void)read(ctx, s->file_off + (from - s->vaddr), (uint32_t)(to - from),
-                       out + (from - va));
+        if (from < to && read(ctx, s->file_off + (from - s->vaddr), (uint32_t)(to - from),
+                              out + (from - va)) != 0) {
+            failed = 1;   /* the relocations or a value they move: not zeros (#237) */
         }
     }
+    return failed ? -1 : 0;
 }
 
 typedef struct {
@@ -397,21 +399,21 @@ static int pe_read_mem(void *ctx, uint64_t off, uint32_t len, void *buf) {
     return 0;
 }
 
-void vibeos_pe_read_image_mem(const vibeos_pe_image_t *pe, const void *file, uint64_t len,
-                              uint64_t va, uint8_t *out, uint32_t n) {
+int vibeos_pe_read_image_mem(const vibeos_pe_image_t *pe, const void *file, uint64_t len,
+                             uint64_t va, uint8_t *out, uint32_t n) {
     pe_mem_t m;
 
     m.b = (const uint8_t *)file;
     m.len = len;
-    vibeos_pe_read_image(pe, pe_read_mem, &m, va, out, n);
+    return vibeos_pe_read_image(pe, pe_read_mem, &m, va, out, n);
 }
 
 /* One block's entries against one page: each DIR64 value whose eight bytes
  * overlap [page_va, page_va + 4096), moved by delta, and only the overlapping
  * bytes written. */
-static void pe_relocate_block(const vibeos_pe_image_t *pe, const uint8_t *blk, uint32_t size,
-                              vibeos_elf_read_fn read, void *ctx, uint64_t page_va,
-                              uint8_t *page) {
+static int pe_relocate_block(const vibeos_pe_image_t *pe, const uint8_t *blk, uint32_t size,
+                             vibeos_elf_read_fn read, void *ctx, uint64_t page_va,
+                             uint8_t *page) {
     uint64_t block_va = pe->image_base + rd32(blk);
     uint32_t i;
 
@@ -426,7 +428,9 @@ static void pe_relocate_block(const vibeos_pe_image_t *pe, const uint8_t *blk, u
             at >= page_va + VIBEOS_ELF_PAGE_SIZE) {
             continue;
         }
-        vibeos_pe_read_image(pe, read, ctx, at, v, 8u);
+        if (vibeos_pe_read_image(pe, read, ctx, at, v, 8u) != 0) {
+            return -1;   /* moving zeros would write a wrong address (#237) */
+        }
         value = rd64(v) + (uint64_t)pe->delta;
         for (k = 0; k < 8u; k++) {
             uint64_t b = at + k;
@@ -435,6 +439,7 @@ static void pe_relocate_block(const vibeos_pe_image_t *pe, const uint8_t *blk, u
             }
         }
     }
+    return 0;
 }
 
 int vibeos_pe_page_relocated(const vibeos_pe_image_t *pe, const uint8_t *relocs, uint32_t len,
@@ -459,26 +464,29 @@ int vibeos_pe_page_relocated(const vibeos_pe_image_t *pe, const uint8_t *relocs,
     return 0;
 }
 
-void vibeos_pe_relocate_page(const vibeos_pe_image_t *pe, const uint8_t *relocs,
-                             uint32_t len, vibeos_elf_read_fn read, void *ctx,
-                             uint64_t page_va, uint8_t *page) {
+int vibeos_pe_relocate_page(const vibeos_pe_image_t *pe, const uint8_t *relocs,
+                            uint32_t len, vibeos_elf_read_fn read, void *ctx,
+                            uint64_t page_va, uint8_t *page) {
     uint32_t at = 0;
 
     if (!pe || pe->delta == 0 || !relocs || !read || !page) {
-        return;
+        return 0;
     }
     while (at + 8u <= len) {
         uint32_t size = rd32(relocs + at + 4u);
         uint64_t block_va = pe->image_base + rd32(relocs + at);
 
         if (size < 8u || size > len - at) {
-            return;   /* checked already; never trusted further than that */
+            return 0;   /* checked already; never trusted further than that */
         }
         /* This page's block, and the one before it for an entry that starts
          * on the previous page and ends on this one. */
         if (block_va == page_va || block_va + VIBEOS_ELF_PAGE_SIZE == page_va) {
-            pe_relocate_block(pe, relocs + at, size, read, ctx, page_va, page);
+            if (pe_relocate_block(pe, relocs + at, size, read, ctx, page_va, page) != 0) {
+                return -1;
+            }
         }
         at += size;
     }
+    return 0;
 }

@@ -1,0 +1,11 @@
+# A relocation whose value cannot be read fails the page (#237,
+# kernel/core/pe.c pe_relocate_block). Host test: pe_tests.c, t_relocation.
+#
+# Target source: kernel/core/pe.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/core/pe.c scripts/dev/cases/core-pe-read-fail.txt build-gcc-Release
+
+### an unreadable value is moved as zero
+--- old
+        if (vibeos_pe_read_image(pe, read, ctx, at, v, 8u) != 0) {
++++ new
+        if (vibeos_pe_read_image(pe, read, ctx, at, v, 8u) != 0 && 0) {

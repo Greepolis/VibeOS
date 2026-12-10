@@ -396,6 +396,25 @@ static void t_relocation(void) {
                VIBEOS_PE_OK && at.delta == delta &&
                vibeos_pe_check_relocs(&at, 0, 0) == VIBEOS_PE_OK,
            "no relocation directory and none stripped: it moves, with nothing to fix");
+
+    /* #237: a read that fails is said to have failed. A file cut short of
+     * the second section: its page cannot be filled or relocated, and each
+     * call says so instead of handing back zeros. */
+    {
+        static uint8_t page[4096];
+        t_mem_t m;
+
+        m.b = g_rel_file;
+        m.len = 0x200u;   /* the headers' first bytes: no section is readable */
+        expect(vibeos_elf_fill_page_via(&at.layout, t_mem_read, &m, at.layout.min_vaddr + 0x2000u,
+                                        page) == -1, "a fill whose read fails says so (#237)");
+        expect(vibeos_pe_relocate_page(&at, rel, rlen, t_mem_read, &m,
+                                       at.layout.min_vaddr + 0x2000u, page) == -1,
+               "and so does a relocation whose value cannot be read");
+        m.len = sizeof(g_rel_file);
+        expect(vibeos_elf_fill_page_via(&at.layout, t_mem_read, &m, at.layout.min_vaddr + 0x2000u,
+                                        page) == 0, "the whole file fills it");
+    }
 }
 
 /* ---- mingw-w64's image, against mingw-w64's objdump ------------------------------ */

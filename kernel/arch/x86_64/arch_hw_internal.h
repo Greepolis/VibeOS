@@ -864,7 +864,7 @@ typedef struct hw_reloc {
      * nothing in the file may be left to the fault; one with some may not. */
     int (*page_has)(const struct hw_reloc *r, uint64_t va);
     /* Apply them to the page just filled, reading the image through `read`. */
-    void (*fix_page)(const struct hw_reloc *r, vibeos_elf_read_fn read, void *rctx, uint64_t va,
+    int (*fix_page)(const struct hw_reloc *r, vibeos_elf_read_fn read, void *rctx, uint64_t va,
                      uint8_t *page);
     const void *image;
     const uint8_t *relocs;

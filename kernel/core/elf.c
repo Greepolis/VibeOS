@@ -411,15 +411,16 @@ int vibeos_elf_page_file_offset(const vibeos_elf_image_t *img, uint64_t page_va,
     return 1;
 }
 
-void vibeos_elf_fill_page_via(const vibeos_elf_image_t *img,
-                              vibeos_elf_read_fn read, void *ctx,
-                              uint64_t page_va, void *dst) {
+int vibeos_elf_fill_page_via(const vibeos_elf_image_t *img,
+                             vibeos_elf_read_fn read, void *ctx,
+                             uint64_t page_va, void *dst) {
     uint8_t *d = (uint8_t *)dst;
     uint32_t i;
     uint64_t k;
+    int failed = 0;
 
     if (!img || !read || !dst) {
-        return;
+        return -1;
     }
     /* .bss and the padding either side of a segment are zero - unless one
      * segment's file bytes cover the whole page, which is most pages of a
@@ -459,8 +460,10 @@ void vibeos_elf_fill_page_via(const vibeos_elf_image_t *img,
             for (k = from; k < to; k++) {
                 d[k - page_va] = 0;
             }
+            failed = 1;   /* and said: the zeros are not the program's (#237) */
         }
     }
+    return failed ? -1 : 0;
 }
 
 /* The pointer form, now a reader over memory.
@@ -500,7 +503,7 @@ void vibeos_elf_fill_page(const vibeos_elf_image_t *img, const void *image,
      * segment names. A caller that passes a shorter buffer than its own image
      * header describes is already wrong in a way this cannot detect. */
     m.len = 0xFFFFFFFFFFFFFFFFull;
-    vibeos_elf_fill_page_via(img, elf_read_memory, &m, page_va, dst);
+    (void)vibeos_elf_fill_page_via(img, elf_read_memory, &m, page_va, dst);
 }
 
 /* ---- initial process stack ------------------------------------------------ */
