@@ -409,6 +409,12 @@ typedef struct hw_cpu {
      * demonstrably running on a different one. */
     uint64_t dead_kstack_base;
     uint32_t dead_kstack_pages;
+    /* 1 + the pin a thread that exited on this core took on the tables it
+     * shared, 0 for none: it was still running on them when it decided it
+     * was not the last, so they cannot go until this core has left it
+     * (hw_drain_dead_kstack). Without it, two threads exiting at once each
+     * counted the other's cr3 and neither freed them (H-054's leak). */
+    int dead_as_pin;
     /* How many times this core has loaded CR3.
      *
      * With neither PCID nor global pages - and this kernel enables neither -

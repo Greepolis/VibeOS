@@ -206,6 +206,20 @@ void hw_drain_dead_kstack(void) {
     uint64_t base;
     uint32_t pages;
 
+    if (cpu != 0 && cpu->dead_as_pin != 0) {
+        /* The tables an exited thread was standing on: this core has left
+         * them now. Freed here if a sibling gave them to the pin. */
+        vibeos_hw_aspace_t gone = {0};
+        int pin = cpu->dead_as_pin - 1;
+
+        cpu->dead_as_pin = 0;
+        hw_spin_lock_named(&g_sched_lock, __func__);
+        gone.pml4 = hw_aspace_unpin(pin);
+        hw_spin_unlock(&g_sched_lock);
+        if (gone.pml4) {
+            hw_aspace_destroy_why(&gone, "thread_exit_pin");
+        }
+    }
     if (cpu == 0 || cpu->dead_kstack_base == 0 || cpu->dead_kstack_pages == 0) {
         return;
     }

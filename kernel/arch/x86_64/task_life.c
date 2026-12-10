@@ -1548,6 +1548,7 @@ void hw_task_exit(uint64_t code) {
     hw_cpu_t *cpu = hw_this_cpu();
     int dying = cpu->current_task;
     int next, i;
+    int exit_pin = -1;   /* the shared tables, held until this core leaves */
     uint32_t child_uid = 0;
 
     /* A task running on this core must be RUNNING, never READY - otherwise it is
@@ -1793,8 +1794,12 @@ void hw_task_exit(uint64_t code) {
         if (!last) {
             /* A sibling is still running in here. Give up the reference
              * without freeing anything - and clear the pointer, so nothing
-             * later mistakes this task for an owner. */
+             * later mistakes this task for an owner. But this core is still
+             * on these tables until it switches away, so it holds them by a
+             * pin: a sibling that exits meanwhile sees the pin, gives the
+             * tables to it, and the drain after the switch frees them. */
             g_tasks[dying].proc.as.pml4 = 0;
+            exit_pin = hw_aspace_pin(gone_as.pml4);
         }
         hw_spin_unlock(&g_sched_lock);
 
@@ -1853,6 +1858,7 @@ void hw_task_exit(uint64_t code) {
          * that sees the zombie can never also see a stack to free. */
         cpu->dead_kstack_base = g_tasks[dying].kstack_base;
         cpu->dead_kstack_pages = g_tasks[dying].kstack_pages;
+        cpu->dead_as_pin = exit_pin + 1;
         g_tasks[dying].kstack_base = 0;
         g_tasks[dying].kstack_pages = 0;
 
