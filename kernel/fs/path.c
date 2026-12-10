@@ -288,6 +288,13 @@ int vibeos_path_walk_as(const char *root, const char *base, const char *path, ui
             if (t == 0) {
                 return -VIBEOS_ENOENT;   /* an empty link names nothing */
             }
+            /* A target ending in a slash asks for a directory as the original
+             * path's own slash does (#228): kept, or /tmp/link -> /tmp/file/
+             * opened a regular file. Only for the last component; one with
+             * components after it is a directory already. */
+            if (last && target[t - 1] == '/') {
+                out->trailing_slash = 1;
+            }
             /* The link is replaced by its target: an absolute one starts again
              * from the root, a relative one from the directory holding it. */
             n = (target[0] == '/') ? floor : saved;

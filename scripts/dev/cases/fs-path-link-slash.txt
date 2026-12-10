@@ -1,0 +1,11 @@
+# A symlink whose target ends in a slash asks for a directory (#228).
+# Host test: path_tests.c, "a link whose target ends in a slash".
+#
+# Target source: kernel/fs/path.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/path.c scripts/dev/cases/fs-path-link-slash.txt build-gcc-Release
+
+### the target's slash is dropped again
+--- old
+            if (last && target[t - 1] == '/') {
++++ new
+            if (0 && last && target[t - 1] == '/') {

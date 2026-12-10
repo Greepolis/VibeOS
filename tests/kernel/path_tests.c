@@ -147,6 +147,7 @@ int test_path(void) {
     static const char *const a_links[] = {
         "etc/rel", "motd",               /* relative, beside it          */
         "etc/abs", "/bin/sh",            /* absolute                     */
+        "etc/fslash", "/bin/sh/",          /* a file named with a slash (#228) */
         "sd", "usr/share",               /* a directory                  */
         "chain", "etc/rel",              /* a link to a link             */
         "loop1", "loop2", "loop2", "loop1",
@@ -251,6 +252,7 @@ int test_path(void) {
     expect(vibeos_path_walk("/", "/", "/sd", VIBEOS_PATH_NOFOLLOW, &w) == 0 &&
            (w.node.mode & VIBEOS_S_IFMT) == VIBEOS_S_IFLNK, "and without one does not");
     walk("/", "/etc/abs/x", 0, -VIBEOS_ENOTDIR, 0, "a link to a file used as a directory is ENOTDIR");
+    walk("/", "/etc/fslash", 0, -VIBEOS_ENOTDIR, 0, "a link whose target ends in a slash asks for a directory (#228)");
     expect(vibeos_path_walk("/", "/", "/sd/new", VIBEOS_PATH_CREATE, &w) == 0 && !w.exists &&
            strcmp(w.path, "/usr/share/new") == 0,
            "a name created through a link is created where the link points");
