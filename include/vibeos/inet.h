@@ -244,6 +244,7 @@ typedef struct vibeos_inet {
      * that simply went away. Zero on any honest boot; test_inet_tcp_accept_aba
      * drives it non-zero on purpose. */
     uint64_t sock_stale_parent;
+    uint64_t listener_children_reset;   /* children a closing listener reset and gave back (H-050) */
     /* MUST BE ZERO. A blocking socket syscall - accept, connect, recvfrom -
      * whose file descriptor was closed and its slot reused by another thread of
      * the process while it slept, so the descriptor named a different socket on

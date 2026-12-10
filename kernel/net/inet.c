@@ -1844,12 +1844,50 @@ int vibeos_inet_shutdown(vibeos_inet_t *net, int sock, int how) {
     return 0;
 }
 
+static void tcp_abort_socket(vibeos_inet_t *net, int idx);
+
+/* A listener takes its children with it (H-050). Closing one, or its owner's
+ * exit, only cleared `used`, and the children - queued ESTABLISHED and owned by
+ * nobody, or still in the handshake - had no owner to release them, no timer
+ * once established, and no listener left to accept them: a loopback
+ * listen/connect/close loop filled the sixteen slots until reboot. Each is
+ * reset, so the peer hears that nobody will read it, and given back. Only the
+ * unaccepted: one accept() has handed out is its owner's, as on Linux. */
+static void listener_drop_children(vibeos_inet_t *net, int sock) {
+    vibeos_inet_socket_t *s = &net->sockets[sock];
+    uint32_t i;
+
+    for (i = 0; i < VIBEOS_INET_MAX_SOCKETS; i++) {
+        vibeos_inet_socket_t *c = &net->sockets[i];
+        uint32_t at;
+        int queued = 0;
+
+        if ((int)i == sock || !c->used || c->parent != sock || c->parent_gen != s->gen) {
+            continue;
+        }
+        for (at = 0; at < s->backlog_len; at++) {
+            queued |= s->backlog[at] == (int)i;
+        }
+        if (!queued && c->state != VIBEOS_TCP_SYN_RECEIVED) {
+            continue;
+        }
+        if (c->state != VIBEOS_TCP_CLOSED) {
+            (void)tcp_send_seg(net, c, TCP_RST | TCP_ACK, c->snd_nxt, 0, 0);
+        }
+        tcp_abort_socket(net, (int)i);
+        net->listener_children_reset++;
+    }
+}
+
 int vibeos_inet_close(vibeos_inet_t *net, int sock) {
     vibeos_inet_socket_t *s = sock_at(net, sock);
     if (!s) {
         return -VIBEOS_INET_EINVAL;
     }
     s->closed = 1;
+    if (s->type == VIBEOS_INET_SOCK_TCP && s->state == VIBEOS_TCP_LISTEN) {
+        listener_drop_children(net, sock);
+    }
     /* Shut for writing already: its FIN is queued or out and the exchange
      * finishes on its own. Freed here, the slot would answer the peer's last
      * FIN with a reset. Reclaimed by the deadline instead, as a close's is. */
@@ -1889,6 +1927,9 @@ uint32_t vibeos_inet_release_owner_sockets(vibeos_inet_t *net, uint32_t owner_pi
     for (i = 0; i < VIBEOS_INET_MAX_SOCKETS; i++) {
         vibeos_inet_socket_t *s = &net->sockets[i];
         if (s->used && s->owner_pid == owner_pid) {
+            if (s->type == VIBEOS_INET_SOCK_TCP && s->state == VIBEOS_TCP_LISTEN) {
+                listener_drop_children(net, (int)i);   /* H-050, as a close */
+            }
             s->used = 0;
             s->state = VIBEOS_TCP_CLOSED;
             s->close_deadline_ms = 0;

@@ -4133,12 +4133,16 @@ static int test_inet_tcp_accept_aba(void) {
     }
     child_isn = inet_rd32(cap.frame[0] + 14 + 20 + 4);
 
-    /* Close the listener and open a new one on a different port. sock_alloc
+    /* The listener goes and a new one opens on a different port. sock_alloc
      * scans low-to-high, so the new listener takes srv's just-freed slot - the
-     * ABA the child's stale parent index now points straight at. */
-    if (vibeos_inet_close(&net, srv) != 0) {
-        return -1;
-    }
+     * ABA the child's stale parent index now points straight at.
+     *
+     * Freed by hand, not closed: since H-050 a close (and its owner's exit)
+     * resets and frees the children too, so no path in the module leaves this
+     * orphan any more. The guard stays for the one that someday forgets, and
+     * this is how it is still made to fire. */
+    net.sockets[srv].used = 0;
+    net.sockets[srv].state = VIBEOS_TCP_CLOSED;
     victim = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP);
     if (victim != srv) {
         return -1;   /* the test's whole point is that the slot is reused */
@@ -4205,6 +4209,53 @@ static int test_inet_tcp_orphan_child_freed(void) {
         }
     }
     return 0;
+}
+
+/* H-050: a listener closed with unaccepted children. Closing it only cleared
+ * `used`; an ESTABLISHED child in its backlog had no owner, no timer and no
+ * listener to accept it, so each listen/connect/close round leaked one slot
+ * and the table was full after sixteen - for the rest of the boot. */
+static int test_inet_tcp_listener_close_frees_backlog(void) {
+    static vibeos_inet_t net;
+    static inet_capture_t cap;
+    int srv, round;
+    uint32_t child_isn;
+
+    memset(&cap, 0, sizeof(cap));
+    if (vibeos_inet_init(&net, inet_test_local_mac, inet_capture_tx, &cap) != 0) {
+        return -1;
+    }
+    vibeos_inet_set_addr(&net, 0x0A00020Fu, 0xFFFFFF00u, 0x0A000202u, 0x0A000203u);
+    inet_seed_arp(&net);
+
+    for (round = 0; round < (int)VIBEOS_INET_MAX_SOCKETS * 2; round++) {
+        srv = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP);
+        if (srv < 0 || vibeos_inet_bind(&net, srv, 8080) != 0 ||
+            vibeos_inet_listen(&net, srv) != 0) {
+            return -1;   /* RED without the fix: the table is full of queued children */
+        }
+        cap.count = 0;
+        inet_deliver_tcp(&net, 0x0A000202u, 40000, 8080, 0x900u, 0, 0x02, 0, 0);
+        if (cap.count != 1) {
+            return -1;
+        }
+        child_isn = inet_rd32(cap.frame[0] + 14 + 20 + 4);
+        /* The handshake completes: the child is ESTABLISHED and queued. */
+        inet_deliver_tcp(&net, 0x0A000202u, 40000, 8080, 0x901u, child_isn + 1, 0x10, 0, 0);
+        if (vibeos_inet_socket_state(&net, srv + 1) != VIBEOS_TCP_ESTABLISHED) {
+            return -1;
+        }
+        cap.count = 0;
+        if (vibeos_inet_close(&net, srv) != 0) {
+            return -1;
+        }
+        /* Freed, and the peer told: a reset went out for it. */
+        if (vibeos_inet_socket_state(&net, srv + 1) >= 0 || cap.count != 1 ||
+            (cap.frame[0][14 + 20 + 13] & 0x04) == 0) {
+            return -1;
+        }
+    }
+    return net.listener_children_reset == (uint64_t)VIBEOS_INET_MAX_SOCKETS * 2u ? 0 : -1;
 }
 
 /* H-030: SYNs that never complete. Each makes a kernel-owned SYN_RECEIVED child;
@@ -11046,6 +11097,7 @@ int main(void) {
     RUN_TEST(test_inet_ready);
     RUN_TEST(test_inet_shutdown);
     RUN_TEST(test_inet_tcp_accept_aba);
+    RUN_TEST(test_inet_tcp_listener_close_frees_backlog);
     RUN_TEST(test_inet_tcp_orphan_child_freed);
     RUN_TEST(test_inet_tcp_half_open_reclaimed);
     RUN_TEST(test_inet_udp_datagram_queue);
