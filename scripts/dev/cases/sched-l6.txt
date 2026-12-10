@@ -39,7 +39,7 @@
 
 ### reset-on-fork is ignored by a child
 --- old
-    if (p->sched_reset_on_fork) {
+    if (reset) {
 +++ new
     if (0) {
 

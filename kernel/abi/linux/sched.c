@@ -101,7 +101,8 @@ static int sched_is_rt(uint32_t policy) {
 static long sched_apply(int t, uint32_t tid, uint32_t policy, uint32_t prio, int reset_on_fork,
                         int keep_nice, int nice) {
     vibeos_cred_t me;
-    const vibeos_procstate_t *mps = ks_current() >= 0 ? ks_ps(ks_current()) : 0;
+    uint32_t cur_policy;
+    int cur_reset;
 
     if (!sched_policy_ok(policy)) {
         return -VIBEOS_EINVAL;
@@ -114,16 +115,22 @@ static long sched_apply(int t, uint32_t tid, uint32_t policy, uint32_t prio, int
     }
     linux_cred(&me);
     if (me.euid != 0u) {
-        uint64_t rtlim = mps ? mps->rlim_cur[LINUX_RLIMIT_RTPRIO] : 0u;
+        /* Limits under files_lock and the thread's description under the
+         * scheduler's, each a snapshot: a concurrent setrlimit or
+         * sched_setattr used to race these reads (#250). */
+        uint64_t rtlim = linux_rlimit_cur(LINUX_RLIMIT_RTPRIO);
+
+        linux_sched_snapshot(t, &cur_policy, &cur_reset);
+        (void)cur_policy;
 
         if (sched_is_rt(policy) && prio > ks_task_rt_prio(t) && (uint64_t)prio > rtlim) {
             return -VIBEOS_EPERM;
         }
-        if (ks_id(t)->sched_reset_on_fork && !reset_on_fork) {
+        if (cur_reset && !reset_on_fork) {
             return -VIBEOS_EPERM;
         }
         if (!keep_nice && nice < ks_task_nice(t)) {
-            uint64_t allowance = mps ? mps->rlim_cur[LINUX_RLIMIT_NICE] : 0u;
+            uint64_t allowance = linux_rlimit_cur(LINUX_RLIMIT_NICE);
             if (allowance == 0u || (uint64_t)(20 - nice) > allowance) {
                 return -VIBEOS_EPERM;
             }
@@ -144,10 +151,20 @@ static long sched_apply(int t, uint32_t tid, uint32_t policy, uint32_t prio, int
     if (!keep_nice) {
         (void)ks_task_set_nice(t, nice);
     }
-    ks_unlock(ks_sched_lock());
+    /* The description with the class it describes, under the same lock: it
+     * was stored after the unlock, so a reader could see the new class with
+     * the old policy, and a fork inherit the mixture (#250). */
     ks_id(t)->sched_policy = (uint8_t)policy;
     ks_id(t)->sched_reset_on_fork = reset_on_fork ? 1u : 0u;
+    ks_unlock(ks_sched_lock());
     return 0;
+}
+
+void linux_sched_snapshot(int t, uint32_t *policy, int *reset_on_fork) {
+    ks_lock(ks_sched_lock(), __func__);
+    *policy = ks_id(t)->sched_policy;
+    *reset_on_fork = ks_id(t)->sched_reset_on_fork != 0u;
+    ks_unlock(ks_sched_lock());
 }
 
 static long linux_sys_sched_setscheduler(uint64_t pid, uint64_t policy, uint64_t uparam) {
@@ -183,8 +200,13 @@ static long linux_sys_sched_setparam(uint64_t pid, uint64_t uparam) {
     if ((t = sched_target(pid, &err)) < 0) {
         return err;
     }
-    return sched_apply(t, sched_tid(pid, t), ks_id(t)->sched_policy, (uint32_t)p.sched_priority,
-                       ks_id(t)->sched_reset_on_fork, 1, 0);
+    {
+        uint32_t pol;
+        int reset;
+
+        linux_sched_snapshot(t, &pol, &reset);
+        return sched_apply(t, sched_tid(pid, t), pol, (uint32_t)p.sched_priority, reset, 1, 0);
+    }
 }
 
 static long linux_sys_sched_getscheduler(uint64_t pid) {
@@ -194,8 +216,13 @@ static long linux_sys_sched_getscheduler(uint64_t pid) {
     if (t < 0) {
         return err;
     }
-    return (long)ks_id(t)->sched_policy |
-           (ks_id(t)->sched_reset_on_fork ? (long)LINUX_SCHED_RESET_ON_FORK : 0);
+    {
+        uint32_t pol;
+        int reset;
+
+        linux_sched_snapshot(t, &pol, &reset);
+        return (long)pol | (reset ? (long)LINUX_SCHED_RESET_ON_FORK : 0);
+    }
 }
 
 static long linux_sys_sched_getparam(uint64_t pid, uint64_t uparam) {
@@ -237,13 +264,22 @@ static long linux_sys_sched_get_priority_min(uint64_t policy) {
 static long linux_sys_sched_rr_get_interval(uint64_t pid, uint64_t uts) {
     linux_timespec_t ts;
     uint64_t ticks;
+    uint32_t policy_now;
     long err = 0;
     int t = sched_target(pid, &err);
 
     if (t < 0) {
         return err;
     }
-    switch (ks_id(t)->sched_policy) {
+    {
+        uint32_t pol;
+        int reset;
+
+        linux_sched_snapshot(t, &pol, &reset);
+        (void)reset;
+        policy_now = pol;
+    }
+    switch (policy_now) {
         case LINUX_SCHED_FIFO: ticks = 0; break;
         case LINUX_SCHED_RR:   ticks = ks_class_quantum(VIBEOS_SCHED_REALTIME); break;
         default:               ticks = ks_class_quantum(VIBEOS_SCHED_NORMAL); break;
@@ -313,7 +349,12 @@ static long linux_sys_sched_setattr(uint64_t pid, uint64_t uattr, uint64_t flags
         return -VIBEOS_EINVAL;
     }
     if (a.sched_flags & LINUX_SCHED_FLAG_KEEP_POLICY) {
-        a.sched_policy = ks_id(t)->sched_policy;
+        uint32_t pol;
+        int reset;
+
+        linux_sched_snapshot(t, &pol, &reset);
+        (void)reset;
+        a.sched_policy = pol;
     }
     if (a.sched_flags & LINUX_SCHED_FLAG_KEEP_PARAMS) {
         a.sched_priority = ks_task_rt_prio(t);
@@ -344,8 +385,14 @@ static long linux_sys_sched_getattr(uint64_t pid, uint64_t uattr, uint64_t usize
     }
     n = usize < sizeof(a) ? (uint32_t)usize : (uint32_t)sizeof(a);
     a.size = n;
-    a.sched_policy = ks_id(t)->sched_policy;
-    a.sched_flags = ks_id(t)->sched_reset_on_fork ? LINUX_SCHED_FLAG_RESET_ON_FORK : 0u;
+    {
+        uint32_t pol;
+        int reset;
+
+        linux_sched_snapshot(t, &pol, &reset);
+        a.sched_policy = pol;
+        a.sched_flags = reset ? LINUX_SCHED_FLAG_RESET_ON_FORK : 0u;
+    }
     a.sched_nice = ks_task_nice(t);
     a.sched_priority = ks_task_rt_prio(t);
     a.sched_util_max = 1024u;   /* SCHED_CAPACITY_SCALE: no clamp */
@@ -660,10 +707,21 @@ static long linux_sys_membarrier(uint64_t cmd, uint64_t flags, uint64_t cpu) {
 void linux_sched_inherit(int child, int parent) {
     const vibeos_task_t *p = ks_id(parent);
     vibeos_task_t *c = ks_id(child);
-    uint32_t policy = p->sched_policy, prio = ks_task_rt_prio(parent);
-    int nice = ks_task_nice(parent);
+    uint32_t policy, prio;
+    int nice, reset;
 
-    if (p->sched_reset_on_fork) {
+    /* The parent's whole description in one snapshot under the lock: read
+     * field by field outside it, a concurrent sched_setattr on the parent
+     * could give the child a policy from before and a nice from after
+     * (#250). */
+    ks_lock(ks_sched_lock(), __func__);
+    policy = p->sched_policy;
+    reset = p->sched_reset_on_fork != 0u;
+    prio = ks_task_rt_prio(parent);
+    nice = ks_task_nice(parent);
+    ks_unlock(ks_sched_lock());
+
+    if (reset) {
         if (sched_is_rt(policy)) {
             policy = LINUX_SCHED_NORMAL;
             prio = 0;

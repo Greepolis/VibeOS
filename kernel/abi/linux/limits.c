@@ -381,7 +381,8 @@ static long linux_sys_setpriority(uint64_t which, uint64_t who, uint64_t prio) {
     nice = nice < -20 ? -20 : nice > 19 ? 19 : nice;
     linux_cred(&me);
     mps = ks_ps(ks_current());
-    allowance = mps ? mps->rlim_cur[LINUX_RLIMIT_NICE] : 0u;
+    (void)mps;
+    allowance = linux_rlimit_cur(LINUX_RLIMIT_NICE);   /* under files_lock (#250) */
     ks_lock(ks_sched_lock(), __func__);
     for (i = 0; i < ks_slots(); i++) {
         const vibeos_procstate_t *tp;
@@ -438,3 +439,16 @@ static long linux_sys_personality(uint64_t persona) {
     X(135, personality, PERSONALITY, NOPTR, linux_sys_personality(ARG(0)))
 
 LINUX_DEFINE_SYSCALLS(limits, LINUX_LIMITS_SYSCALLS)
+
+uint64_t linux_rlimit_cur(uint32_t res) {
+    vibeos_procstate_t *ps = ks_current() >= 0 ? ks_ps(ks_current()) : 0;
+    uint64_t v;
+
+    if (!ps) {
+        return 0;
+    }
+    ks_lock(&ps->files_lock, __func__);
+    v = ps->rlim_cur[res];
+    ks_unlock(&ps->files_lock);
+    return v;
+}

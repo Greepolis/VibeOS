@@ -311,4 +311,12 @@ LINUX_MQ_TUNABLE_DECL(queues_max)
                               LINUX_SPLICE_F_GIFT)
 long linux_vec_io(uint64_t fd, uint64_t iov_uptr, uint64_t iovcnt, int write);
 
+/* One limit of the calling process, read under files_lock - where setrlimit
+ * writes it (#250). 0 when the caller has no process state. */
+uint64_t linux_rlimit_cur(uint32_t res);
+
+/* A thread's Linux scheduling description, read in one go under the
+ * scheduler's lock (#250). */
+void linux_sched_snapshot(int t, uint32_t *policy, int *reset_on_fork);
+
 #endif
