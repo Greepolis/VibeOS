@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-212 open in 2 registers.
+210 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 149
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 147
 
 | ID | What | Status |
 |---|---|---|
@@ -33,8 +33,6 @@ is [next-steps.md](next-steps.md).
 | M-187 | (review v12 2.6/2.7, structure) Seven functions over 300 lines (`hw_sched_bringup` 583, `linux_sys_execve` 578 with eight manual unlocks of `g_exec_lock` - all ... | open |
 | M-188 | (review v12 2.8, performance) Linear scans of fixed tables on hot paths: epoll's 512 on every `epoll_ctl`/`epoll_wait` since the high-water mark was withdrawn ... | open |
 | M-190 | `hw_tsc_calibrate` measures the TSC across timer ticks, and under three TCG guests at once the ticks arrive late: one boot of six (2026-12-09) measured 20.4 ... | open |
-| H-046 | Unprivileged panic: hw_ctx_check panics the machine when a task's saved rsp is non-canonical, and ring 3 can hold one without faulting (`mov ... | open |
-| H-047 | Unprivileged panic: clone/clone3 CLONE_SETTLS never validates tls - the fork branch wrmsrs FS_BASE at once (#GP in ring 0), the thread branch at its first ... | open |
 | H-048 | (to verify at run time) CR0.WP is never set by the kernel: the BSP inherits it from firmware, APs leave the trampoline with WP=0, so on an AP a kernel store ... | open |
 | H-049 | Unprivileged CPU loss: munmap does not bound the range to the user window and unmaps page by page, so munmap(0x1000, 0x7fffffffe000) is 2^31 iterations under ... | open |
 | H-050 | Persistent socket leak: closing a listener only clears `used`; ESTABLISHED children in its backlog (owner 0, no timer) are never closed or reaped, so a ... | open |

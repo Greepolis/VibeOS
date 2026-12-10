@@ -939,6 +939,25 @@ int vibeos_main(int argc, char **argv, char **envp) {
         }
     }
 
+    /* H-046: a program may hold a non-canonical rsp for as long as it does not
+     * use the stack, and the kernel judged the saved rsp of every context it
+     * re-entered - so this loop and a timer tick panicked the whole machine.
+     * Nothing here touches memory: rsp is kept in r12 and put back before the
+     * write. Long enough for many ticks under TCG; if the kernel still judged
+     * it, the boot stops here with guest_panicked. */
+    __asm__ __volatile__(
+        "movq %%rsp, %%r12\n\t"
+        "movabsq $0x8000000000000000, %%rsp\n\t"
+        "movq $60000000, %%rcx\n\t"
+        "1: decq %%rcx\n\t"
+        "jnz 1b\n\t"
+        "movq %%r12, %%rsp\n\t"
+        ::: "rcx", "r12", "memory", "cc");
+    {
+        static const char rsp_kept[] = "noncanonical rsp survived context switches\n";
+        user_syscall3(SYS_write, 1, (long)(unsigned long)rsp_kept, sizeof(rsp_kept) - 1);
+    }
+
     /* The same question about the SSE registers, and it is not rhetorical.
      *
      * The kernel sets CR4.OSFXSR, compiles 6955 XMM instructions of its own,

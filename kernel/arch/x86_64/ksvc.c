@@ -882,7 +882,8 @@ int ks_regs_set(ks_regs_t *regs, const vibeos_uregs_t *in) {
      * iretq and #GPs in ring 0 (H-018). The selectors and flags are forced
      * below, so this is the remaining ring-0 fault vector. rsp is left
      * unchecked - a bad rsp faults in ring 3 on the next push, killing the
-     * task safely. Refused before anything is written. */
+     * task safely, which is true since hw_ctx_check stopped judging a user
+     * context's rsp (H-046). Refused before anything is written. */
     if (!hw_user_addr_ok(in->rip)) {
         return -1;
     }
@@ -970,9 +971,20 @@ uint64_t ks_tls_get(int slot) { return g_tasks[slot].fs_base; }
 
 /* %fs base, set by arch_prctl(ARCH_SET_FS) for the calling task: the field the
  * context switch restores, and the MSR now. */
-void ks_tls_set(int slot, uint64_t base) {
+int ks_tls_set(int slot, uint64_t base) {
+    /* Refused here, as ks_gs_set refuses: a non-canonical base faults on the
+     * wrmsr, in ring 0 - at once for the caller, at the first switch for a new
+     * thread. clone's CLONE_SETTLS reached this with nobody checking (H-047). */
+    if (base != 0u && !hw_user_addr_ok(base)) {
+        return -1;
+    }
     g_tasks[slot].fs_base = base;
-    hw_wrmsr(MSR_FS_BASE, base);
+    /* The MSR is this core's: a fork-type clone setting its child's TLS wrote
+     * the running parent's %fs until its next switch (H-047). */
+    if (slot == hw_this_cpu()->current_task) {
+        hw_wrmsr(MSR_FS_BASE, base);
+    }
+    return 0;
 }
 
 uint64_t ks_gs_get(int slot) { return g_tasks[slot].gs_base; }

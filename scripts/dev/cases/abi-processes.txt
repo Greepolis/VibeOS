@@ -100,3 +100,29 @@
 +++ new
     pid = requested_pid == 0 ? ks_id(ks_current())->tgid : (uint32_t)requested_pid;
     /* The sid is read
+
+### a process clone takes any TLS base (H-047)
+--- old
+    if ((flags & LINUX_CLONE_SETTLS) && tls != 0u && !ks_user_addr_ok(tls)) {
+        return -VIBEOS_EPERM;
+    }
+
+    /* The guard and the allocation
++++ new
+    if (0 && (flags & LINUX_CLONE_SETTLS) && tls != 0u && !ks_user_addr_ok(tls)) {
+        return -VIBEOS_EPERM;
+    }
+
+    /* The guard and the allocation
+
+### a thread clone takes any TLS base (H-047)
+--- old
+    if ((flags & LINUX_CLONE_SETTLS) && tls != 0u && !ks_user_addr_ok(tls)) {
+        return -VIBEOS_EPERM;
+    }
+    /* A thread with no stack
++++ new
+    if (0 && (flags & LINUX_CLONE_SETTLS) && tls != 0u && !ks_user_addr_ok(tls)) {
+        return -VIBEOS_EPERM;
+    }
+    /* A thread with no stack

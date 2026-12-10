@@ -68,6 +68,12 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
     if (me < 0 || !ks_id(me)->is_user) {
         return -VIBEOS_EINVAL;
     }
+    /* A TLS base the CPU cannot load is refused before anything is made, as
+     * arch_prctl(ARCH_SET_FS) refuses it: written to FS_BASE it is a #GP in
+     * ring 0 (H-047). EPERM, Linux's answer. */
+    if ((flags & LINUX_CLONE_SETTLS) && tls != 0u && !ks_user_addr_ok(tls)) {
+        return -VIBEOS_EPERM;
+    }
 
     /* The guard and the allocation, one critical section. EAGAIN rather than
      * ENOMEM: the refusal is temporary by nature, since a child exiting undoes
@@ -199,7 +205,7 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
         (void)ks_task_start_win64(idx, win64[0], win64[1], win64[2], win64[3], win64[4]);
     }
     if (flags & LINUX_CLONE_SETTLS) {
-        ks_tls_set(idx, tls);
+        (void)ks_tls_set(idx, tls);   /* judged above */
     }
     child->pid = ks_next_pid();
     ks_log(VIBEOS_LOG_DEBUG, 44u, (uint64_t)parent->pid, (uint64_t)child->pid,
@@ -400,6 +406,12 @@ static long linux_clone_body(const ks_regs_t *frame,
     me = ks_current();
     if (me < 0 || !ks_id(me)->is_user) {
         return -VIBEOS_EINVAL;
+    }
+    /* A TLS base the CPU cannot load is refused before anything is made, as
+     * arch_prctl(ARCH_SET_FS) refuses it: written to FS_BASE it is a #GP in
+     * ring 0 (H-047). EPERM, Linux's answer. */
+    if ((flags & LINUX_CLONE_SETTLS) && tls != 0u && !ks_user_addr_ok(tls)) {
+        return -VIBEOS_EPERM;
     }
     /* A thread with no stack of its own would run on its creator's, which is
      * not a degraded thread but two threads writing to one stack. */
@@ -2175,8 +2187,7 @@ static long linux_sys_arch_prctl(uint64_t code, uint64_t addr) {
             if (!ks_user_addr_ok(addr)) {
                 return -VIBEOS_EPERM;
             }
-            ks_tls_set(me, addr);
-            return 0;
+            return ks_tls_set(me, addr) == 0 ? 0 : -VIBEOS_EPERM;
         case LINUX_ARCH_GET_FS:
             /* Fault-safe: a sibling thread can munmap the page between the
              * range check and here (H-024). */

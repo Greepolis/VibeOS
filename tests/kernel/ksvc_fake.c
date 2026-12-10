@@ -1799,7 +1799,13 @@ void ks_regs_enter_handler(ks_regs_t *frame, uint64_t handler, uint64_t sp,
     frame->flags &= ~((1ull << 10) | (1ull << 8));
 }
 uint64_t ks_tls_get(int slot) { return g_t[slot].tls; }
-void ks_tls_set(int slot, uint64_t base) { g_t[slot].tls = base; }
+int ks_tls_set(int slot, uint64_t base) {
+    if (base != 0u && !ks_user_addr_ok(base)) {
+        return -1;   /* as the machine: a base FS_BASE cannot hold */
+    }
+    g_t[slot].tls = base;
+    return 0;
+}
 uint64_t ks_gs_get(int slot) { return g_t[slot].gs; }
 int ks_gs_set(int slot, uint64_t base) {
     if (base != 0u && !ks_user_addr_ok(base)) {

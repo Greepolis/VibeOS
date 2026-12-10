@@ -781,7 +781,14 @@ void hw_ctx_check(int slot, const char *where) {
     if (!bad && ((c->rip >> 47) != 0ull && (c->rip >> 47) != 0x1FFFFull)) {
         bad = "rip is not canonical";
     }
-    if (!bad && ((c->rsp >> 47) != 0ull && (c->rsp >> 47) != 0x1FFFFull)) {
+    /* rsp only for a kernel context (H-046). A program may hold any rsp it
+     * likes - `mov $0x8000000000000000,%rsp` then a jmp to itself never
+     * touches the stack - and iretq loads it into ring 3 without complaint;
+     * the first push faults there, against the program. Judging it here
+     * turned one unprivileged program and a timer tick into a panic of the
+     * whole machine. */
+    if (!bad && c->cs == VIBEOS_HW_KERNEL_CS &&
+        ((c->rsp >> 47) != 0ull && (c->rsp >> 47) != 0x1FFFFull)) {
         bad = "rsp is not canonical";
     }
     if (!bad && (c->rflags & 0x2ull) == 0ull) { bad = "rflags bit 1 clear"; }

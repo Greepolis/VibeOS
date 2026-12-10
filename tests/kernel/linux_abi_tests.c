@@ -4191,6 +4191,14 @@ static void t_clone3_checks(void) {
            "a newer structure is E2BIG if what this kernel does not know is not zero");
     expect(SYS1(56, 65 /* CSIGNAL past the last signal */) == -VIBEOS_EINVAL,
            "clone's exit signal must be a signal");
+    /* H-047: a TLS base FS_BASE cannot hold was written to the MSR in ring 0,
+     * at once for a process, at the first switch for a thread. Both refused
+     * before anything is made. Args: flags, stack, ptid, ctid, tls. */
+    expect(sys(56, LINUX_CLONE_SETTLS | 17u, 0, 0, 0, 0x8000000000000000ull, 0, 0) == -VIBEOS_EPERM,
+           "a process clone with a non-canonical TLS base is EPERM");
+    expect(sys(56, LINUX_CLONE_VM | LINUX_CLONE_SIGHAND | LINUX_CLONE_THREAD | LINUX_CLONE_SETTLS,
+               kf_ualloc(64) + 64u, 0, 0, 0xFFFF800000000000ull, 0, 0) == -VIBEOS_EPERM,
+           "a thread clone with a kernel TLS base is EPERM");
 }
 
 /* A futex on a page mapped MAP_SHARED is the same word in every process that

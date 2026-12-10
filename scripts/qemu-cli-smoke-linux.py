@@ -4232,6 +4232,11 @@ def main():
                 problems.append("tls_lost_across_switch")
             if "gs survived context switches" not in text:
                 problems.append("gs_lost_across_switch")
+            # H-046: hello holds a non-canonical rsp across ticks. The kernel
+            # used to panic re-entering it; a panic is caught above as
+            # guest_panicked, and a lost line here says it did not get through.
+            if "noncanonical rsp survived context switches" not in text:
+                problems.append("noncanonical_rsp_not_survived")
             # File locks between two processes (L1 step 6), which the same
             # program checks from ring 3 and says in a line of its own: nothing
             # else the boot runs takes a lock.

@@ -340,7 +340,7 @@ int ks_fpu_restore(uint64_t uaddr);
 void ks_regs_enter_handler(ks_regs_t *frame, uint64_t handler, uint64_t sp,
                            uint64_t a0, uint64_t a1, uint64_t a2);
 uint64_t ks_tls_get(int slot);
-void ks_tls_set(int slot, uint64_t base);
+int ks_tls_set(int slot, uint64_t base);
 /* The task's %gs base: Linux's ARCH_SET_GS, and the TEB an NT thread finds
  * through %gs (docs/abi/windows.md W1). */
 /* PE images (docs/abi/windows.md W2): is the file at `path` one, and how much

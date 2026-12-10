@@ -114,12 +114,14 @@ CHOKEPOINTS = {
         4,   # definition, declaration, execve's two argv refusals
         "the reason-carrying check as handlers reach it (A2)."),
     "ks_user_addr_ok": (
-        4,   # definition, declaration, a signal handler's address (H-017), TLS base
+        6,   # definition, declaration, a signal handler's address (H-017), TLS base;
+             # 4 -> 6 (H-047): clone's CLONE_SETTLS base, in the process and thread paths
         "the address policy as handlers reach it (A2). The sigreturn rip check "
         "(H-018) moved with the frame into ks_sigframe_pop, where it calls "
         "hw_user_addr_ok itself."),
     "hw_user_addr_ok": (
-        8,   # 6 -> 5 in A2: two handler calls became ks_user_addr_ok, and ksvc.c adds
+        9,   # 8 -> 9 (H-047): ks_tls_set refuses a base FS_BASE cannot hold, as ks_gs_set.
+             # 6 -> 5 in A2: two handler calls became ks_user_addr_ok, and ksvc.c adds
              # the wrapper's and the sigreturn frame's. 5 -> 6 in docs/abi/windows.md
              # W1: ks_gs_set refuses a %gs base that is not a user address, because
              # the kernel's entry tells its own %gs from a program's by it. 6 -> 8 in
