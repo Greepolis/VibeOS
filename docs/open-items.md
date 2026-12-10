@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-210 open in 2 registers.
+208 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 147
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 145
 
 | ID | What | Status |
 |---|---|---|
@@ -34,10 +34,7 @@ is [next-steps.md](next-steps.md).
 | M-188 | (review v12 2.8, performance) Linear scans of fixed tables on hot paths: epoll's 512 on every `epoll_ctl`/`epoll_wait` since the high-water mark was withdrawn ... | open |
 | M-190 | `hw_tsc_calibrate` measures the TSC across timer ticks, and under three TCG guests at once the ticks arrive late: one boot of six (2026-12-09) measured 20.4 ... | open |
 | H-048 | (to verify at run time) CR0.WP is never set by the kernel: the BSP inherits it from firmware, APs leave the trampoline with WP=0, so on an AP a kernel store ... | open |
-| H-049 | Unprivileged CPU loss: munmap does not bound the range to the user window and unmaps page by page, so munmap(0x1000, 0x7fffffffe000) is 2^31 iterations under ... | open |
 | H-050 | Persistent socket leak: closing a listener only clears `used`; ESTABLISHED children in its backlog (owner 0, no timer) are never closed or reaped, so a ... | open |
-| H-051 | As R-068 through NT: NtAllocateVirtualMemory reserves any size for free (DEMAND, RLIMIT_AS infinite), and NtFreeVirtualMemory/NtProtectVirtualMemory loop per ... | open |
-| H-052 | Unprivileged machine panic: ks_mm_lock spins 2e8 iterations and then hw_panics, so any long operation under the lock (R-068, R-100, R-131) plus a second thread ... | open |
 | H-053 | Remote DoS: every SYN to a listener takes a slot from the 16 global ones with no cap on SYN_RECEIVED and no SYN cookies; the half-open reaper (H-030) frees ... | open |
 | M-192 | Boot drops ACPI when SMBIOS 2.x is absent: validate needs both or neither, finalize zeroes both, SMBIOS3's GUID is unknown and the kernel never uses SMBIOS. A ... | open |
 | M-193 | The ExitBootServices retry renews only the map key, not the map already published in boot_info (R-002) | open |
@@ -156,9 +153,10 @@ is [next-steps.md](next-steps.md).
 | M-307 | check-pool-quota.py excludes kernel/arch, misses non-_t and non-static tables, passes on the word `quota:` and never checks a declared quota is enforced; its ... | open |
 | M-308 | apt packages unpinned in workflows and Dockerfile; SLSA generator referenced by tag; finding-to-discussion reads 100 discussions without paging (R-128) | open |
 | M-309 | vibeos_vmspace_unmap tries one compare-exchange and gives up if the entry changed (A/D bits, clear_young, a sibling's swap-in outside mm_busy): the page stays ... | open |
-| M-310 | mremap growth maps every new page eagerly (alloc+zero) instead of a DEMAND VMA, and moves page by page even where nothing is mapped, under the mm lock; ... | open |
+| M-310 | mremap growth maps every new page eagerly (alloc+zero) instead of a DEMAND VMA, and moves page by page even where nothing is mapped, under the mm lock; ... | open, in part: the per-page cost is gone with H-049's walker for the parts that ... |
 | M-311 | Debug of historical bugs in hot paths: a 512-word fold before and after each COW copy, a page hash and six per-slot arrays per swap-out (same as R-v13-6) ... | open |
 | M-312 | unix connect/bind check permissions on one walk with credentials, then resolve the path again without credentials: a swapped component reaches a socket in a ... | open |
+| M-313 | One gate boot of six (2026-12-10, three TCG guests at once, TSC calibrated at 4.2 GHz) had a virtio-blk write time out during the boot volume's mount, before ... | open |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 63
 

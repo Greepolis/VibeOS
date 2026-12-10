@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "ksvc_fake.h"
 #include "vibeos/parttab.h"
@@ -2237,6 +2238,18 @@ static void t_mmap_placement(void) {
            mem_is(0x30002000ull, 'A', 1), "munmap takes a page out and leaves the rest");
     expect(SYS3(10, 0x30002000ull, 4096, 1) == 0 && kf_poke(0x30002000ull, &x, 1) != 0 &&
            mem_is(0x30002000ull, 'A', 1), "mprotect to read-only: readable, not writable");
+    /* H-049: munmap stepped a page at a time over its whole range, so this one
+     * call was 2^33 steps under the mm lock with interrupts masked. It costs
+     * what is mapped now. The old loop does finish - it took twenty seconds
+     * here, which a pass/fail cannot see - so the test times it: milliseconds
+     * now, forty seconds of CPU for the old loop over this range. */
+    {
+        clock_t t0 = clock();
+        expect(SYS2(11, 0x100000000000ull, 1ull << 46) == 0 && mem_is(0x30002000ull, 'A', 1),
+               "a munmap over 64 TiB of nothing returns, and leaves what is outside it");
+        expect((double)(clock() - t0) / CLOCKS_PER_SEC < 4.0,
+               "and costs what is mapped, not what the range spans");
+    }
     expect(kf_lock_imbalance() == 0, "mmap released every lock it took");
 }
 

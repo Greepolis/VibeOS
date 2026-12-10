@@ -413,6 +413,9 @@ int vibeos_vmspace_fault(vibeos_vmspace_t *as, uint64_t va, int write);
 /* The entry for an address, or null. Read-only; callers must not write through
  * it - that is the point of this layer. */
 uint64_t *vibeos_vmspace_entry(vibeos_vmspace_t *as, uint64_t va);
+/* Skip what no page table covers: the next address at or after va that can
+ * hold a 4 KiB leaf, 0 past the top. For walks over a user-sized range. */
+uint64_t vibeos_vmspace_next_table(vibeos_vmspace_t *as, uint64_t va);
 
 /* Whether `va` is mapped: present, or in swap with its permissions kept. */
 int vibeos_vmspace_mapped(vibeos_vmspace_t *as, uint64_t va);

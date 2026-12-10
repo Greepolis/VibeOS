@@ -600,7 +600,12 @@ static uint32_t nt_preserve(vibeos_vmspace_t *v, vibeos_procstate_t *ps, uint64_
                                  alloc_prot) != 0)) {
         return VIBEOS_STATUS_NO_MEMORY;
     }
-    for (va = start; va < end; va += 4096ull) {
+    for (va = start; va != 0u && va < end; va += 4096ull) {
+        uint64_t nx = vibeos_vmspace_next_table(v, va);   /* H-051: what is mapped, not the span */
+        if (nx != va) {
+            va = nx - 4096ull;
+            continue;
+        }
         (void)vibeos_vmspace_unmap(v, va);
     }
     ks_tlb_drain();
@@ -710,7 +715,12 @@ static long nt_free_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t bas
             /* Through the address-space layer, which gives a frame back only
              * when nobody else holds it, and parks it until every core has
              * let go of its translation (see vibeos_umem_unmap). */
-            for (va = start; va < end; va += 4096ull) {
+            for (va = start; va != 0u && va < end; va += 4096ull) {
+                uint64_t nx = vibeos_vmspace_next_table(&m->v, va);   /* H-051: what is mapped, not the span */
+                if (nx != va) {
+                    va = nx - 4096ull;
+                    continue;
+                }
                 (void)vibeos_vmspace_unmap(&m->v, va);
             }
             ks_tlb_drain();

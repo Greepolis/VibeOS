@@ -1,0 +1,22 @@
+# vibeos_vmspace_next_table (H-049, kernel/mm/vmspace.c): a range walk -
+# munmap, mprotect, NT's decommit and preserve - steps over what no page
+# table covers instead of a page at a time. Host test: test_vmspace.
+#
+#  1. a missing level is not skipped. Expect test_vmspace to fail on the
+#     "no PT" step.
+#  2. the step is one level too small. Same.
+#
+# Target source: kernel/mm/vmspace.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/mm/vmspace.c scripts/dev/cases/mm-vmspace-next-table.txt build-gcc-Release
+
+### a missing level is not skipped
+--- old
+            return next > va ? next : 0;
++++ new
+            return va;
+
+### the step is one level too small
+--- old
+            uint64_t span = 1ull << shifts[level];
++++ new
+            uint64_t span = 1ull << (shifts[level] - 9u);

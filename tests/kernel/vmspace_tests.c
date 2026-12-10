@@ -194,6 +194,17 @@ int test_vmspace(void) {
         if (!e || (*e & VIBEOS_PTE_OWNED) == 0ull) { goto fail; }
     }
 
+    /* ---- a range walk skips what no table covers (H-049) ----------------- */
+    /* munmap stepped a page at a time over its whole range, mapped or not:
+     * 2^35 steps under the mm lock for one call. next_table is how it steps
+     * now, so each level that is missing has to be one step. */
+    if (vibeos_vmspace_next_table(&as, 0x8000000000ull) != 0x8000000000ull) { goto fail; }
+    if (vibeos_vmspace_next_table(&as, 0x8000001000ull) != 0x8000001000ull) { goto fail; }
+    if (vibeos_vmspace_next_table(&as, 0x8000200000ull) != 0x8000400000ull) { goto fail; }  /* no PT */
+    if (vibeos_vmspace_next_table(&as, 0x8040000000ull) != 0x8080000000ull) { goto fail; }  /* no PD */
+    if (vibeos_vmspace_next_table(&as, 0x10000000000ull) != 0x18000000000ull) { goto fail; } /* no PDPT */
+    if (vibeos_vmspace_next_table(&as, 0xFFFFFF8000001000ull) != 0ull) { goto fail; }        /* past the top */
+
     if (vibeos_vmspace_unmap(&as, 0x8000000000ull) != 1) { goto fail; }
     if (vibeos_frame_owners(f1) != 1u) { goto fail; }   /* the allocation's */
     if (vibeos_vmspace_unmap(&as, 0x8000000000ull) != 0) { goto fail; }

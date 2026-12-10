@@ -13,8 +13,6 @@
 ### the mm lock's waiters do not answer a flush but by the interrupt
 --- old
         hw_tlb_service_flush();
-        if (++spins > 200000000ull) {
-            hw_panic("mm lock held too long: a mutation did not release it");
+        /* Said once, then kept waiting (H-052).
 +++ new
-        if (++spins > 200000000ull) {
-            hw_panic("mm lock held too long: a mutation did not release it");
+        /* Said once, then kept waiting (H-052).

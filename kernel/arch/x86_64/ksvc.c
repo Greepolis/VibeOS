@@ -290,10 +290,10 @@ const char *ks_user_range_why_name(uint32_t why) {
  * so this serialises brk against fork's read of the same tables and list -
  * and mmap, munmap and mprotect as each is converted to take it.
  *
- * Bounded, because the failure mode of a lock is a hang, and a hang here is a
- * silent machine. A holder that never releases - a return path that forgot to
- * unlock - becomes a named panic instead. The bound is the shootdown's, chosen
- * for the same reason: far beyond any honest wait between two cores. */
+ * Not bounded by a panic any more (H-052): the wait is preemptible, so a long
+ * one is this thread's problem, and a bound that rebooted the machine made any
+ * long operation under the lock an unprivileged way to do it. A wait past the
+ * old bound says so once in the log. */
 void ks_mm_lock(vibeos_procstate_t *ps) {
     uint64_t rflags, spins = 0;
 
@@ -336,8 +336,17 @@ void ks_mm_lock(vibeos_procstate_t *ps) {
          * quarantine's shootdown spun here for ever while the holder waited
          * for exactly their flush (docs/abi/ L6 step 4). */
         hw_tlb_service_flush();
-        if (++spins > 200000000ull) {
-            hw_panic("mm lock held too long: a mutation did not release it");
+        /* Said once, then kept waiting (H-052). It was a panic, and a program
+         * that held the lock across a long but finite operation - a huge
+         * munmap, before H-049 - with a second thread calling any mm syscall
+         * rebooted the machine. The wait is preemptible (the window above), so
+         * a long one costs this thread and nobody else; a holder that truly
+         * never releases leaves its own process stuck and the line in the log
+         * naming it. */
+        if (++spins == 200000000ull) {
+            ks_log(VIBEOS_LOG_WARN, 7u, (uint64_t)__atomic_load_n(&ps->mm->mm_busy, __ATOMIC_RELAXED),
+                   (uint64_t)hw_current_task(),
+                   "mm lock held long (a0 = holder slot + 1, a1 = waiter slot); still waiting");
         }
     }
 }

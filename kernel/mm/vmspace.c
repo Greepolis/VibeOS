@@ -157,6 +157,39 @@ static uint64_t *walk(vibeos_vmspace_t *as, uint64_t va, int create) {
     return &tbl[(va >> 12) & 0x1FFu];
 }
 
+/* The first address at or after `va` that can have a 4 KiB leaf: `va` itself
+ * when a page table covers it, otherwise the start of the next slot at the
+ * level that is missing - or a large leaf, which holds no user page. A range
+ * walk steps with this instead of a page at a time: munmap(0x1000, 2^47) was
+ * 2^35 calls under the mm lock with interrupts masked (H-049), and a reserved
+ * but untouched NT region of a terabyte was the same (H-051). 0 means past
+ * the top of the address space. */
+uint64_t vibeos_vmspace_next_table(vibeos_vmspace_t *as, uint64_t va) {
+    static const uint32_t shifts[3] = {39u, 30u, 21u};
+    uint64_t *tbl;
+    uint32_t level;
+
+    if (!g_ready || !as || !as->root) {
+        return 0;
+    }
+    tbl = as->root;
+    for (level = 0; level < 3u; level++) {
+        uint32_t idx = (uint32_t)((va >> shifts[level]) & 0x1FFu);
+        uint64_t e = __atomic_load_n(&tbl[idx], __ATOMIC_ACQUIRE);
+
+        if ((e & PTE_PRESENT) == 0u || (e & PTE_PS) != 0u) {
+            uint64_t span = 1ull << shifts[level];
+            uint64_t next = (va & ~(span - 1u)) + span;
+            return next > va ? next : 0;
+        }
+        tbl = table_at(e);
+        if (!tbl) {
+            return va;
+        }
+    }
+    return va;
+}
+
 uint64_t *vibeos_vmspace_entry(vibeos_vmspace_t *as, uint64_t va) {
     if (!g_ready || !as || !as->root) {
         return 0;

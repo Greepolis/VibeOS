@@ -125,7 +125,14 @@ long vibeos_umem_unmap_vm(vibeos_vmspace_t *vm, vibeos_procstate_t *ps, uint64_t
     if (vibeos_vma_remove(&ps->mm->vmas, addr, end - addr) == VIBEOS_VMA_REFUSED) {
         return -VIBEOS_ENOMEM;
     }
-    for (va = addr; va < end; va += 4096ull) {
+    for (va = addr; va != 0u && va < end; va += 4096ull) {
+        /* Over what no table covers in one step (H-049): the loop costs what
+         * is mapped, not what the range spans. */
+        uint64_t nx = vibeos_vmspace_next_table(&v, va);
+        if (nx != va) {
+            va = nx - 4096ull;
+            continue;
+        }
         /* One call, and it is the last page-table write that lived outside
          * kernel/mm/vmspace.c.
          *
@@ -200,7 +207,12 @@ void vibeos_umem_protect_vm(vibeos_vmspace_t *vm, uint64_t addr, uint64_t end, v
     vibeos_vmspace_t v = *vm;
     uint64_t va;
 
-    for (va = addr; va < end; va += 4096ull) {
+    for (va = addr; va != 0u && va < end; va += 4096ull) {
+        uint64_t nx = vibeos_vmspace_next_table(&v, va);   /* H-049, as unmap */
+        if (nx != va) {
+            va = nx - 4096ull;
+            continue;
+        }
         (void)vibeos_vmspace_protect(&v, va, prot);
         ks_tlb_flush_page(va);
     }

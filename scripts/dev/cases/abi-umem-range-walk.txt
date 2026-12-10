@@ -1,0 +1,23 @@
+# munmap's walk over its range (H-049, kernel/abi/mem/umem.c): it steps with
+# vibeos_vmspace_next_table over what no table covers. Host test: the
+# 32 TiB munmap in linux_abi_tests.c, which does not finish if it steps a page
+# at a time - expect HUNG (the verifier's timeout) or a FAIL.
+#
+# Target source: kernel/abi/mem/umem.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/mem/umem.c scripts/dev/cases/abi-umem-range-walk.txt build-gcc-Release
+
+### munmap steps a page at a time again
+--- old
+        uint64_t nx = vibeos_vmspace_next_table(&v, va);
+        if (nx != va) {
+            va = nx - 4096ull;
+            continue;
+        }
+        /* One call, and it is the last page-table write
++++ new
+        uint64_t nx = va;
+        if (nx != va) {
+            va = nx - 4096ull;
+            continue;
+        }
+        /* One call, and it is the last page-table write

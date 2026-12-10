@@ -83,10 +83,8 @@
 
 ### a decommit leaves the pages mapped
 --- old
-            for (va = start; va < end; va += 4096ull) {
                 (void)vibeos_vmspace_unmap(&m->v, va);
 +++ new
-            for (va = start; va < end; va += 4096ull) {
                 (void)m;
 
 ### a decommit leaves the range committed
@@ -224,10 +222,8 @@
 
 ### a preserved range keeps its pages
 --- old
-    for (va = start; va < end; va += 4096ull) {
         (void)vibeos_vmspace_unmap(v, va);
 +++ new
-    for (va = start; va < end; va += 4096ull) {
         (void)v;
 
 ### the part of a placeholder above a split keeps the old base
