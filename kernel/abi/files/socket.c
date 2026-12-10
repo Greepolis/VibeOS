@@ -454,10 +454,16 @@ static long in_recvmsg(vibeos_file_t *f, vibeos_msg_t *m) {
             uint32_t ip = 0, full = 0;
             uint16_t port = 0;
 
-            n = vibeos_inet_recvfrom_ex(ks_net(), sock, g_bounce, (uint32_t)want, peek, &ip, &port, &full);
+            /* Looked at, copied, and only then taken (#226): a buffer that
+             * faults leaves the datagram queued. All under the net lock, so
+             * the second call takes the one the first looked at. */
+            n = vibeos_inet_recvfrom_ex(ks_net(), sock, g_bounce, (uint32_t)want, 1, &ip, &port, &full);
             if (n >= 0) {
                 if (iov_copy(m, 0, g_bounce, (uint64_t)n, 1) != 0) {
                     faulted = 1;
+                } else if (!peek) {
+                    (void)vibeos_inet_recvfrom_ex(ks_net(), sock, g_bounce, (uint32_t)want, 0, &ip, &port,
+                                                  &full);
                 }
                 if (m->addr) {
                     m->addr->family = VIBEOS_SA_INET;
@@ -478,9 +484,11 @@ static long in_recvmsg(vibeos_file_t *f, vibeos_msg_t *m) {
                 ks_unlock(ks_net_lock());
                 return got ? (long)got : -VIBEOS_ENOTCONN;
             }
-            n = vibeos_inet_recv_ex(ks_net(), sock, g_bounce, (uint32_t)want, peek);
+            n = vibeos_inet_recv_ex(ks_net(), sock, g_bounce, (uint32_t)want, 1);
             if (n > 0 && iov_copy(m, got, g_bounce, (uint64_t)n, 1) != 0) {
-                faulted = 1;
+                faulted = 1;   /* nothing taken: the bytes stay queued (#226) */
+            } else if (n > 0 && !peek) {
+                (void)vibeos_inet_recv_ex(ks_net(), sock, g_bounce, (uint32_t)n, 0);
             }
         }
         ks_unlock(ks_net_lock());

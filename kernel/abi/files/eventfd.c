@@ -33,7 +33,15 @@ static long event_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
             if (vibeos_uaccess_copy((void *)(uintptr_t)buf, &take, sizeof(take)) != 0) {
                 /* Given back: the count is not lost to a buffer that could not
                  * take it. */
-                __atomic_add_fetch(&f->event_count, take, __ATOMIC_ACQ_REL);
+                /* Saturating at EVENT_MAX: a writer may have filled the room
+                 * this read made, and adding past it wrapped the count (#224). */
+                uint64_t c = __atomic_load_n(&f->event_count, __ATOMIC_ACQUIRE);
+                uint64_t want;
+
+                do {
+                    want = c > EVENT_MAX - take ? EVENT_MAX : c + take;
+                } while (!__atomic_compare_exchange_n(&f->event_count, &c, want, 0,
+                                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
                 return -VIBEOS_EFAULT;
             }
             return 8;

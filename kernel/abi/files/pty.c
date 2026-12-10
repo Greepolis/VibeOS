@@ -203,7 +203,19 @@ static long master_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         ks_unlock(&p->lock);
         if (n > 0u) {
             ks_wake_waiters();   /* a slave waiting for room */
-            return vibeos_uaccess_copy((void *)(uintptr_t)buf, chunk, n) != 0 ? -VIBEOS_EFAULT : (long)n;
+            if (vibeos_uaccess_copy((void *)(uintptr_t)buf, chunk, n) != 0) {
+                /* The bytes go back in front of the ring, not into the
+                 * void: a read that faulted consumed nothing (#225). Only
+                 * as many as the room a writer has left meanwhile. */
+                ks_lock(&p->lock, "pty");
+                while (n > 0u && ring_used(&p->out) < PTY_RING) {
+                    p->out.tail--;
+                    p->out.b[p->out.tail % PTY_RING] = chunk[--n];
+                }
+                ks_unlock(&p->lock);
+                return -VIBEOS_EFAULT;
+            }
+            return (long)n;
         }
         if (hung) {
             return -VIBEOS_EIO;

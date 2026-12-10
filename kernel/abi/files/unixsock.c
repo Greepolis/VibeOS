@@ -752,15 +752,26 @@ static long ux_recvmsg(vibeos_file_t *f, vibeos_msg_t *m) {
                 if (len > take) {
                     m->flags |= VIBEOS_MSG_TRUNC;
                 }
-                if ((ra = ux_rights_at(u, u->rd)) >= 0 && !peek) {
-                    ux_take_rights(u, ra, m);
-                }
-                if (!peek) {
-                    u->rd += UX_DGRAM_HDR + nl + len;
-                }
                 ks_unlock(&g_ux_lock);
-                r = ux_iov(m, 0, g_ux_stage, take, 1) != 0 ? -VIBEOS_EFAULT
-                                                           : ((asked & VIBEOS_MSG_TRUNC) ? (long)len : (long)take);
+                /* Copied first, consumed after (#226): a buffer that faults
+                 * leaves the datagram and its rights where they were. The
+                 * stage lock is every receiver's, so nobody else moved rd
+                 * meanwhile; a sender only moves wr. */
+                if (ux_iov(m, 0, g_ux_stage, take, 1) != 0) {
+                    r = -VIBEOS_EFAULT;
+                } else {
+                    r = (asked & VIBEOS_MSG_TRUNC) ? (long)len : (long)take;
+                    if (!peek) {
+                        ks_lock(&g_ux_lock, __func__);
+                        if (ux_of(f) == u) {
+                            if ((ra = ux_rights_at(u, u->rd)) >= 0) {
+                                ux_take_rights(u, ra, m);
+                            }
+                            u->rd += UX_DGRAM_HDR + nl + len;
+                        }
+                        ks_unlock(&g_ux_lock);
+                    }
+                }
                 ks_unlock(&g_ux_stage_lock);
                 ks_wake_waiters();
                 return r;
@@ -785,21 +796,26 @@ static long ux_recvmsg(vibeos_file_t *f, vibeos_msg_t *m) {
                 if (want > total - got) {
                     want = total - got;
                 }
-                if ((ra = ux_rights_at(u, u->rd)) >= 0 && !peek) {
-                    if (got != 0u) {
-                        r = (long)got;   /* deliver those with a read of their own */
-                        goto out;
-                    }
-                    ux_take_rights(u, ra, m);
+                if ((ra = ux_rights_at(u, u->rd)) >= 0 && !peek && got != 0u) {
+                    r = (long)got;   /* deliver those with a read of their own */
+                    goto out;
                 }
                 ux_get_bytes(u, u->rd, g_ux_stage, (uint32_t)want);
-                if (!peek) {
-                    u->rd += want;
-                }
                 ks_unlock(&g_ux_lock);
+                /* Copied first, consumed after (#226), as for a datagram. */
                 if (ux_iov(m, got, g_ux_stage, want, 1) != 0) {
                     ks_unlock(&g_ux_stage_lock);
                     return got ? (long)got : -VIBEOS_EFAULT;
+                }
+                if (!peek) {
+                    ks_lock(&g_ux_lock, __func__);
+                    if (ux_of(f) == u) {
+                        if ((ra = ux_rights_at(u, u->rd)) >= 0) {
+                            ux_take_rights(u, ra, m);
+                        }
+                        u->rd += want;
+                    }
+                    ks_unlock(&g_ux_lock);
                 }
                 ks_unlock(&g_ux_stage_lock);
                 ks_wake_waiters();

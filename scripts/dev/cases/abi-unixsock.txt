@@ -22,9 +22,9 @@
 
 ### a datagram read with MSG_TRUNC says what it copied
 --- old
-                                                           : ((asked & VIBEOS_MSG_TRUNC) ? (long)len : (long)take);
+                    r = (asked & VIBEOS_MSG_TRUNC) ? (long)len : (long)take;
 +++ new
-                                                           : (long)take;
+                    r = (long)take;
 
 ### a message's rights are dropped on the way
 --- old
