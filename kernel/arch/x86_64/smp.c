@@ -209,9 +209,19 @@ void hw_smp_bringup(void) {
             g_cpus[slot].online) {
             g_cpu_online_count++;
         } else {
-            vibeos_x86_64_serial_puts("[SMP] cpu did not come up: lapic_id=0x");
+            /* And no more are started (#233). A core that missed the deadline
+             * may only be slow: it can still be in the trampoline, which
+             * reads its CR3, stack and entry from shared slots at 0x8000 and
+             * its CPU slot from g_ap_starting. Starting the next core
+             * rewrites all of them under it, and the two come up on one
+             * stack and one g_cpus entry. A machine with fewer cores is
+             * slower; that one is broken. */
+            vibeos_x86_64_serial_lock();
+            vibeos_x86_64_serial_puts("[SMP] cpu did not come up, starting no more: lapic_id=0x");
             vibeos_x86_64_serial_print_hex(id);
             vibeos_x86_64_serial_puts("\n");
+            vibeos_x86_64_serial_unlock();
+            break;
         }
     }
 
