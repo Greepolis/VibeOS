@@ -6,7 +6,7 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-207 open in 2 registers.
+208 open in 2 registers.
 
 ## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 144
 
@@ -157,7 +157,7 @@ is [next-steps.md](next-steps.md).
 | M-312 | unix connect/bind check permissions on one walk with credentials, then resolve the path again without credentials: a swapped component reaches a socket in a ... | open |
 | M-313 | One gate boot of six (2026-12-10, three TCG guests at once, TSC calibrated at 4.2 GHz) had a virtio-blk write time out during the boot volume's mount, before ... | open |
 
-## [Windows personality: open items](implementation_progress/windows_open_items.md) - 63
+## [Windows personality: open items](implementation_progress/windows_open_items.md) - 64
 
 | ID | What | Status |
 |---|---|---|
@@ -224,3 +224,4 @@ is [next-steps.md](next-steps.md).
 | WO-113 | S7: A file associated with an I/O completion port: overlapped I/O does not complete into a port, so CreateIoCompletionPort with a file handle is refused with ... | open: needs overlapped I/O in the NT file layer, and is what Rust's socket and ... |
 | WO-114 | S7: The console's input records are keys only: no mouse, focus, menu or window-size events; a cursor position GetConsoleScreenBufferInfo does not know; ... | open |
 | WO-115 | S7: FinalCommander's Windows build takes some forty seconds for its first listing of `C:\` on the gate's machine, where the Linux build takes a few: not yet ... | open |
+| WO-117 | W7 step 2's remote-thread check failed once (2026-12-10, 1 boot of 6 on the #224-#226 fixes, which touch neither NT nor thread creation): hello.exe printed ... | open (one occurrence; next: have the check print the child's exit status, 42 ... |
