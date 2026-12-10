@@ -252,6 +252,7 @@ typedef struct vibeos_inet {
      * drives it non-zero on purpose. */
     uint64_t sock_stale_parent;
     uint64_t listener_children_reset;
+    uint64_t tcp_unacceptable;   /* segments outside the receive window, answered with an ACK (#243, #232) */
     uint64_t tcp_stale_window;   /* window updates refused as older than the last (#244) */
     uint64_t syn_refused;   /* SYNs refused by a listener's half-open bound or the reserve (H-053) */   /* children a closing listener reset and gave back (H-050) */
     /* MUST BE ZERO. A blocking socket syscall - accept, connect, recvfrom -

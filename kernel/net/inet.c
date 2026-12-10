@@ -2204,6 +2204,31 @@ static void tcp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
         return;
     }
 
+    /* Once the peer's sequence is known, a segment is believed only if it
+     * falls in the receive window (RFC 9293 3.10.7.4) - before its ACK,
+     * window or data touch anything. The ACK used to be applied first, so a
+     * stale or out-of-window segment with a plausible ACK freed queued
+     * bytes (#243), and a handshake's final ACK was taken whatever its
+     * sequence (#232). An unacceptable segment is answered with an ACK, which
+     * also re-acknowledges a retransmitted FIN. */
+    if (s->state >= VIBEOS_TCP_SYN_RECEIVED) {
+        uint32_t wnd = VIBEOS_INET_RXBUF - s->rx_len;
+        uint32_t slen = dlen + ((flags & TCP_FIN) ? 1u : 0u) + ((flags & TCP_SYN) ? 1u : 0u);
+        uint32_t off = seq - s->rcv_nxt;
+        int ok;
+
+        if (slen == 0u) {
+            ok = wnd == 0u ? seq == s->rcv_nxt : off < wnd;
+        } else {
+            ok = wnd != 0u && (off < wnd || (uint32_t)(off + slen - 1u) < wnd);
+        }
+        if (!ok) {
+            net->tcp_unacceptable++;
+            (void)tcp_send_seg(net, s, TCP_ACK, s->snd_nxt, 0, 0);
+            return;
+        }
+    }
+
     /* The window is taken only from a segment no older than the one it was
      * last taken from - newer sequence, or the same with a newer ACK. Every
      * segment used to overwrite it, so a reordered old one shut a window the
