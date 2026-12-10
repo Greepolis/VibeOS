@@ -2795,16 +2795,16 @@ static void t_procdev(void) {
         expect(fd >= 0, "and takes a reader");
         {
             /* F3 step 5's power cut: armed through the disk, by root only. */
-            uint32_t n = 33u, seen = 0;
+            uint32_t cut_after = 33u, seen = 0;
             int me_slot = ks_current();
 
-            memcpy(kf_uptr(b), &n, sizeof(n));
+            memcpy(kf_uptr(b), &cut_after, sizeof(cut_after));
             expect(SYS3(16, (uint64_t)fd, VIBEOS_BLKCUT, b) == 0 &&
                    (memcpy(&seen, kf_uptr(b), sizeof(seen)), seen == 7u) && kf_disk_cut_armed(0u) == 33u,
                    "BLKCUT arms the cut on its own disk and says what the last arming counted");
             ks_ps(me_slot)->cred.euid = 1000u;
-            n = 5u;
-            memcpy(kf_uptr(b), &n, sizeof(n));
+            cut_after = 5u;
+            memcpy(kf_uptr(b), &cut_after, sizeof(cut_after));
             expect(SYS3(16, (uint64_t)fd, VIBEOS_BLKCUT, b) == -VIBEOS_EPERM &&
                    kf_disk_cut_armed(0u) == 33u, "and only root may cut the power");
             ks_ps(me_slot)->cred.euid = 0u;

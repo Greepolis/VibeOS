@@ -63,14 +63,14 @@ int main(int argc, char **argv) {
      * two installed disks in one machine must not share it. The fixed value
      * above stays only where there is no such source. */
     {
-        FILE *r = fopen("/dev/urandom", "rb");
+        FILE *rnd = fopen("/dev/urandom", "rb");
 
-        if (r) {
-            if (fread(guid, 1, sizeof(guid), r) == sizeof(guid)) {
+        if (rnd) {
+            if (fread(guid, 1, sizeof(guid), rnd) == sizeof(guid)) {
                 guid[7] = (uint8_t)((guid[7] & 0x0Fu) | 0x40u);
                 guid[8] = (uint8_t)((guid[8] & 0x3Fu) | 0x80u);
             }
-            fclose(r);
+            fclose(rnd);
         }
     }
     n = fread(text, 1, sizeof(text) - 1u, lf);

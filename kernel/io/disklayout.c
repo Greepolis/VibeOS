@@ -66,6 +66,11 @@ vibeos_layout_role_t vibeos_disklayout_role(const vibeos_partition_t *p) {
     return guid_eq(p->type_guid, vibeos_layout_guid_system) ? VIBEOS_LAYOUT_SYSTEM : VIBEOS_LAYOUT_DATA;
 }
 
+/* Read a layout file (scripts/disk-layout.txt) into the table for a disk of
+ * `disk_sectors`: each partition aligned to 1 MiB, one "rest" taking what is
+ * left, exactly one ESP, at least one system slot and one data volume. 0 on
+ * success; -1 with `*why` naming the first thing wrong, and `out` then says
+ * nothing. */
 int vibeos_disklayout_parse(const char *text, uint64_t disk_sectors, vibeos_parttable_t *out,
                             const char **why) {
     const char *p = text;
