@@ -155,13 +155,32 @@ static long blk_io(uint32_t i, uint64_t base, uint64_t size, uint64_t ubuf, uint
     return (long)done;
 }
 
+/* Writes to block devices, one at a time: a write that covers part of a
+ * sector reads the sector, changes it and writes it back, and two such
+ * writes at once - through one description or two - each wrote back the
+ * other's sector without its bytes (#220). Preemptible: the disk is slow. */
+static vibeos_lock_t g_blk_write_lock;
+
 static long blk_pio(vibeos_file_t *f, uint64_t ubuf, uint64_t len, uint64_t off, int write) {
     blk_target_t t;
+    uint32_t acc = f->flags & VIBEOS_O_ACCMODE;
+    long r;
 
+    /* The description's access mode, as a regular file asks it (#222): the
+     * syscall layer leaves it to each type. */
+    if (write ? acc == VIBEOS_O_RDONLY : acc == VIBEOS_O_WRONLY) {
+        return -VIBEOS_EBADF;
+    }
     if (blk_opened(f, &t) != 0) {
         return -VIBEOS_ENXIO;   /* the disk has gone */
     }
-    return blk_io(t.disk, t.first, t.sectors * BLK_SECTOR, ubuf, len, off, write);
+    if (!write) {
+        return blk_io(t.disk, t.first, t.sectors * BLK_SECTOR, ubuf, len, off, 0);
+    }
+    ks_lock_preemptible(&g_blk_write_lock);
+    r = blk_io(t.disk, t.first, t.sectors * BLK_SECTOR, ubuf, len, off, 1);
+    ks_unlock_preemptible(&g_blk_write_lock);
+    return r;
 }
 
 static long blk_pread(vibeos_file_t *f, uint64_t ubuf, uint64_t len, uint64_t off) {
@@ -172,21 +191,30 @@ static long blk_pwrite(vibeos_file_t *f, uint64_t ubuf, uint64_t len, uint64_t o
     return blk_pio(f, ubuf, len, off, 1);
 }
 
+/* The offset is the description's: taken for the whole call, as regular.c
+ * takes it, so two readers through one description do not read the same
+ * bytes and lose an advance (#221). */
 static long blk_read(vibeos_file_t *f, uint64_t ubuf, uint64_t len) {
-    long r = blk_pio(f, ubuf, len, f->pos, 0);
+    long r;
 
+    vibeos_file_pos_take(f);
+    r = blk_pio(f, ubuf, len, f->pos, 0);
     if (r > 0) {
         f->pos += (uint64_t)r;
     }
+    vibeos_file_pos_give(f);
     return r;
 }
 
 static long blk_write(vibeos_file_t *f, uint64_t ubuf, uint64_t len) {
-    long r = blk_pio(f, ubuf, len, f->pos, 1);
+    long r;
 
+    vibeos_file_pos_take(f);
+    r = blk_pio(f, ubuf, len, f->pos, 1);
     if (r > 0) {
         f->pos += (uint64_t)r;
     }
+    vibeos_file_pos_give(f);
     return r;
 }
 
@@ -212,6 +240,15 @@ static long blk_seek(vibeos_file_t *f, int64_t off, int whence) {
     }
     f->pos = (uint64_t)(base + off);
     return (long)f->pos;
+}
+
+static long blk_seek_turn(vibeos_file_t *f, int64_t off, int whence) {
+    long r;
+
+    vibeos_file_pos_take(f);   /* SEEK_CUR reads the offset a read moves (#221) */
+    r = blk_seek(f, off, whence);
+    vibeos_file_pos_give(f);
+    return r;
 }
 
 static int blk_stat(vibeos_file_t *f, vibeos_file_stat_t *out) {
@@ -288,7 +325,7 @@ const vibeos_file_ops_t vibeos_fops_blkdev = {
     .name = "blkdev",
     .read = blk_read,
     .write = blk_write,
-    .seek = blk_seek,
+    .seek = blk_seek_turn,
     .stat = blk_stat,
     .ioctl = blk_ioctl,
     .pread = blk_pread,

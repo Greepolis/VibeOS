@@ -1,0 +1,11 @@
+# A block device asks its description's access mode (#222). Host test:
+# linux_abi_tests.c, "a disk opened for reading refuses write and pwrite".
+#
+# Target source: kernel/abi/files/blkdev.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/files/blkdev.c scripts/dev/cases/abi-blkdev-mode.txt build-gcc-Release
+
+### the access mode is not asked
+--- old
+    if (write ? acc == VIBEOS_O_RDONLY : acc == VIBEOS_O_WRONLY) {
++++ new
+    if (0 && acc) {

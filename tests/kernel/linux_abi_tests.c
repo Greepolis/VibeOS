@@ -2809,6 +2809,8 @@ static void t_procdev(void) {
                    kf_disk_cut_armed(0u) == 33u, "and only root may cut the power");
             ks_ps(me_slot)->cred.euid = 0u;
         }
+        expect(SYS3(1, (uint64_t)fd, b, 16) == -VIBEOS_EBADF && SYS4(18, (uint64_t)fd, b, 16, 0) == -VIBEOS_EBADF,
+               "a disk opened for reading refuses write and pwrite (#222)");
         (void)SYS1(3, (uint64_t)fd);
         expect(SYS2(2, ustr("/dev/vdc"), 0) == -VIBEOS_ENOENT, "a disk there is not is ENOENT");
     }
