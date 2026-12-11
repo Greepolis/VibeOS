@@ -566,6 +566,7 @@ per-call work bounds and double path resolution.
 | M-317 | L | R-135: munmap's cost now follows the page tables present rather than the pages mapped, so about 1 GiB of tables is seconds of CPU under the lock. What is left of R-068, bounded by memory | open |
 | M-318 | L | R-136: the pin table behind H-054's exit fix has 16 slots. When it is full a thread exit goes on without a pin and its tables are never freed: a leak, not a use-after-free. H-054 stays open, as its commit says | open |
 | M-319 | L | R-137: ACPI tables above 4 GiB are refused (#246), which matches the 4 GiB identity map, but on firmware that puts them higher the kernel boots without ACPI | open (by design until the kernel maps above 4 GiB) |
+| M-320 | M | The gate's third boot - the one after the power cut, on the same disk - stopped once at `Calling ExitBootServices()...` with nothing from the kernel after it (2026-12-11, 1 boot of 6 on #258, which touches only descriptor flag reads): `after_cut_second_boot_did_not_check`. The first and second boots of that run were clean. Not seen before; #240-#242 changed the loader's memory map and entry check on 2026-12-10, so the handoff is suspect first. Evidence `build-gcc-Release/evidence/m320-after-cut-handoff/` | open (one occurrence) |
 
 ## Order of work
 
