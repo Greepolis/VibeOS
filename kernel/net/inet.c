@@ -660,17 +660,26 @@ static int port_taken(const vibeos_inet_t *net, const vibeos_inet_socket_t *s, u
     return 0;
 }
 
-/* A port nobody holds, from the ephemeral range. */
+/* A port nobody holds, from the ephemeral range.
+ *
+ * It was next_ephemeral++, so the next connection's source port was the last
+ * one's plus one, and a blind attacker guessing a 4-tuple had nothing to
+ * guess (M-183). RFC 6056's simple randomisation: each search starts at a
+ * keyed hash of a counter and walks the range from there, so ports are
+ * spread and still found when most are taken. As strong as the stack's secret,
+ * like the ISN. */
 static uint16_t ephemeral_free(vibeos_inet_t *net, const vibeos_inet_socket_t *s) {
-    uint32_t tries;
+    uint32_t tries, start;
+    uint8_t m[2];
 
+    m[0] = (uint8_t)(net->next_ephemeral >> 8);
+    m[1] = (uint8_t)net->next_ephemeral;
+    net->next_ephemeral++;
+    start = (uint32_t)(siphash24(net->secret[0], net->secret[1], m, 2u) % 16384u);
     for (tries = 0; tries < 16384u; tries++) {
-        uint16_t p = net->next_ephemeral++;
+        uint16_t p = (uint16_t)(49152u + (start + tries) % 16384u);
 
-        if (net->next_ephemeral == 0u || net->next_ephemeral < 49152u) {
-            net->next_ephemeral = 49152u;
-        }
-        if (p >= 49152u && !port_taken(net, s, 0, p)) {
+        if (!port_taken(net, s, 0, p)) {
             return p;
         }
     }
