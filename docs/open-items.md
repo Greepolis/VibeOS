@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-202 open in 2 registers.
+203 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 138
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 139
 
 | ID | What | Status |
 |---|---|---|
@@ -54,6 +54,7 @@ is [next-steps.md](next-steps.md).
 | M-220 | vibeos_fs_tick_all runs only in CPU 0's idle loop: a busy CPU 0 never ticks the filesystems (R-033) | open |
 | M-221 | Bring-up always spawns the two TASK.ELF test tasks, and failing any of the three spawns stops the scheduler and init from starting (R-034) | open |
 | M-222 | Pipe copies under g_pipe_lock with IF=0 can fault into the mm locks (pipe -> mm order); no reverse order found, not searched exhaustively (R-036) | open |
+| M-223 | AT_RANDOM comes from 16 RDTSC samples mixed with a constant, not from the ChaCha20 pool that exists (vibeos_random_read); the comment saying getrandom is ... | open: reading the pool in `hw_seed_at_random` (ce76ba53) turned 3 boots of 3 ... |
 | M-224 | AT_UID/EUID/GID/EGID are constant 0; AT_SECURE, AT_HWCAP, AT_CLKTCK, AT_EXECFN, AT_PLATFORM missing (a vulnerability the day setuid exec exists). The ... | open |
 | M-225 | User-chosen paths (failed execve, umount, PE) printed to serial unfiltered: '\n[SCHED] ...' forges kernel lines the gate reads, ESC drives the terminal (R-039) | open |
 | M-226 | When every user task ends (init killed) the kernel falls to an unauthenticated serial CLI instead of panicking; its read loop polls without hlt (R-040) | open |

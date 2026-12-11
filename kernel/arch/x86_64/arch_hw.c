@@ -1235,27 +1235,35 @@ typedef struct {
 } hw_load_ctx_t;
 
 
-/* Sixteen bytes for AT_RANDOM: the stack-protector canary and the seed a C
- * runtime hashes its tables with.
+/* Sixteen bytes for AT_RANDOM.
  *
- * From the kernel's ChaCha20 pool, which getrandom reads too (M-223). This
- * used to be sixteen RDTSC samples through a fixed mix, under a comment that
- * said no entropy source existed and getrandom was ENOSYS - both stale since
- * the pool arrived. The pool answers whether or not it has been credited
- * enough to be "ready"; an exec does not wait for that, because a canary that
- * is merely hard to guess beats a program that never starts. The TSC is still
- * folded in, so two reads that land before any entropy are not equal. */
+ * This is not a random number generator and must not be used as one. There is
+ * no entropy source in this system yet, so the bytes come from mixing the
+ * timestamp counter - which differs between boots and between processes, and
+ * is nothing better than that.
+ *
+ * It exists because AT_RANDOM is not optional in practice. A C runtime reads
+ * the pointer the kernel puts there and dereferences it to seed the
+ * stack-protector canary before it runs any of the program. Omitting the entry
+ * leaves that pointer NULL, and the program dies on its own canary setup with
+ * a null read - which is exactly how this was found.
+ *
+ * Supplying zeros would avoid the crash and be worse than the crash: every
+ * process would run with an identical, known canary while appearing protected.
+ * A varying value is honest about what it is. getrandom() still returns ENOSYS
+ * for the same reason - this is good enough to make canaries differ, and not
+ * good enough for anything a program would call getrandom for. */
 void hw_seed_at_random(uint8_t out[16]) {
-    uint32_t i, lo, hi;
+    uint32_t i;
     uint64_t mix = 0x9E3779B97F4A7C15ull;
 
-    vibeos_random_read(out, 16u);
-    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
-    mix ^= ((uint64_t)hi << 32) | lo;
     for (i = 0; i < 16u; i++) {
+        uint32_t lo, hi;
+        __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
+        mix ^= ((uint64_t)hi << 32) | lo;
         mix *= 0xFF51AFD7ED558CCDull;
         mix ^= mix >> 33;
-        out[i] ^= (uint8_t)(mix >> 24);
+        out[i] = (uint8_t)(mix >> 24);
     }
 }
 
