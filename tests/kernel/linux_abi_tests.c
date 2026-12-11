@@ -5015,6 +5015,16 @@ static void t_mqueue(void) {
             expect(d >= 0 && SYS1(3, (uint64_t)d) == 0 && SYS2(244, (uint64_t)q, ev) == 0,
                    "closing a dup takes the notification back, as Linux's flush does (#35)");
         }
+        {
+            long d = SYS3(72, (uint64_t)q, 1030 /* F_DUPFD_CLOEXEC */, 0);
+
+            (void)vibeos_fdtable_drop_cloexec(&ks_ps(ks_current())->files);
+            expect(d >= 0 && SYS2(244, (uint64_t)q, ev) == 0,
+                   "a descriptor exec closes takes the notification back too (#260)");
+            linux_locks_exit(ks_id(ks_current())->tgid);
+            expect(SYS2(244, (uint64_t)q, ev) == 0,
+                   "and a process that ended holds none (#259)");
+        }
         e->sigev_notify = LINUX_SIGEV_THREAD;
         expect(SYS2(244, (uint64_t)q, 0) == 0 && SYS2(244, (uint64_t)q, ev) == -VIBEOS_EINVAL,
                "taken back with null; SIGEV_THREAD needs netlink, which is not here");

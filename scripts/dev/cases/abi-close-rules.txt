@@ -1,0 +1,12 @@
+# Every way a descriptor is closed runs the close rules (#259, #260, #261).
+# Host test: linux_abi_tests.c, "a descriptor exec closes takes the
+# notification back too" and "a process that ended holds none".
+#
+# Target source: kernel/fs/fdtable.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/fdtable.c scripts/dev/cases/abi-close-rules.txt build-gcc-Release
+
+### close-on-exec runs no close rules
+--- old
+                vibeos_file_closed(f);   /* a close like any other (#260) */
++++ new
+                (void)0;

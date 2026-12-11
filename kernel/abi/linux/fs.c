@@ -114,12 +114,17 @@ static void linux_locks_on_close(const vibeos_file_t *f) {
 }
 
 /* What any close does, whether or not the description lives on: POSIX's
- * record locks and a message queue's notification both go (#35). */
+ * record locks and a message queue's notification both go (#35). Through the
+ * file layer's hook, so close-on-exec and NtClose run it too (#260, #261). */
 static void linux_close_rules(const vibeos_file_t *f) {
     linux_locks_on_close(f);
     if (f->ops == &linux_fops_mqueue) {
         linux_mq_on_close(f);
     }
+}
+
+void linux_close_rules_register(void) {
+    vibeos_file_on_close(linux_close_rules);
 }
 
 /* A process has ended: its record locks end with it. Not called for an exec,
@@ -128,6 +133,9 @@ void linux_locks_exit(uint32_t tgid) {
     if (vibeos_flk_count() != 0u) {
         vibeos_flk_drop_owner(VIBEOS_FLK_OWNER_PROC(tgid));
     }
+    /* And its mq_notify registrations: the table's teardown at exit runs no
+     * close rules, and a description a child inherited outlives it (#259). */
+    linux_mq_exit(tgid);
 }
 
 /* Take a number out of the table and release its description - outside the

@@ -413,6 +413,7 @@ uint32_t nt_close_handle(uint64_t h) {
     if (!f) {
         return VIBEOS_STATUS_INVALID_HANDLE;
     }
+    vibeos_file_closed(f);   /* the same rules as a Linux close (#261) */
     vibeos_file_put(f);   /* after the lock: the last reference may do work */
     return VIBEOS_STATUS_SUCCESS;
 }

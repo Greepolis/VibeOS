@@ -333,6 +333,13 @@ void vibeos_file_paths_moved(const char *from, const char *to);
  * without references forgets them here. One hook. */
 void vibeos_file_on_release(void (*fn)(vibeos_file_t *f));
 
+/* What a close does whether or not the description lives on - POSIX's record
+ * locks and a message queue's notification go - for every way a descriptor of
+ * the calling process is closed: close, close-on-exec, NtClose (#260, #261).
+ * Supplied by the Linux personality; one hook. vibeos_file_closed runs it. */
+void vibeos_file_on_close(void (*fn)(const vibeos_file_t *f));
+void vibeos_file_closed(const vibeos_file_t *f);
+
 uint32_t vibeos_file_in_use(void);
 
 #endif

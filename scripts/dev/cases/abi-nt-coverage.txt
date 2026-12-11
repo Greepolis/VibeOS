@@ -6,7 +6,7 @@
     if (!f) {
         return VIBEOS_STATUS_INVALID_HANDLE;
     }
-    vibeos_file_put(f);   /* after the lock: the last reference may do work */
+    vibeos_file_closed(f);   /* the same rules as a Linux close (#261) */
 +++ new
     if (f) {
         return VIBEOS_STATUS_INVALID_HANDLE;

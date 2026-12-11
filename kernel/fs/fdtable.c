@@ -236,6 +236,7 @@ uint32_t vibeos_fdtable_drop_cloexec(vibeos_fdtable_t *t) {
                 e->flags = 0;
                 t->open--;
                 mark(t, (uint64_t)pg * VIBEOS_FD_PER_PAGE + i, 0);
+                vibeos_file_closed(f);   /* a close like any other (#260) */
                 vibeos_file_put(f);
                 n++;
             }

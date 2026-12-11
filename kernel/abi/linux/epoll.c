@@ -215,6 +215,7 @@ void linux_epoll_init(void) {
     }
     __atomic_store_n(&g_ep_used, 0u, __ATOMIC_RELEASE);
     vibeos_file_on_release(ep_forget);
+    linux_close_rules_register();
 }
 
 /* ---- epoll_create, epoll_create1 ----------------------------------------------------- */

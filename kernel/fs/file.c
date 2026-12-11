@@ -303,6 +303,20 @@ int vibeos_file_try_get(vibeos_file_t *f) {
     return 0;
 }
 
+static void (*g_on_close)(const vibeos_file_t *f);
+
+void vibeos_file_on_close(void (*fn)(const vibeos_file_t *f)) {
+    g_on_close = fn;
+}
+
+void vibeos_file_closed(const vibeos_file_t *f) {
+    void (*fn)(const vibeos_file_t *) = g_on_close;
+
+    if (fn && f) {
+        fn(f);
+    }
+}
+
 static void (*g_on_release)(vibeos_file_t *f);
 
 void vibeos_file_on_release(void (*fn)(vibeos_file_t *f)) {

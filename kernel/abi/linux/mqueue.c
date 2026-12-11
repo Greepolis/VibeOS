@@ -300,6 +300,22 @@ void linux_mq_on_close(const vibeos_file_t *f) {
     linux_ipc_unlock();
 }
 
+/* A process has ended: no queue notifies it any more (#259). */
+void linux_mq_exit(uint32_t tgid) {
+    uint32_t q;
+
+    if (tgid == 0u) {
+        return;
+    }
+    linux_ipc_lock();
+    for (q = 0; q < LINUX_MQ_QUEUES; q++) {
+        if (g_mq[q].notify_tgid == tgid) {
+            g_mq[q].notify_tgid = 0;
+        }
+    }
+    linux_ipc_unlock();
+}
+
 const vibeos_file_ops_t linux_fops_mqueue = {
     .name = "mqueue",
     .read = mq_read,
