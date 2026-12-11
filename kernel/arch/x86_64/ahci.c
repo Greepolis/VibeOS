@@ -306,6 +306,27 @@ static void port_start(void) {
     port_write(PxCMD, port_read(PxCMD) | PxCMD_ST);
 }
 
+/* A command failed with TFD.ERR and slot 0 may still be issued: the HBA can
+ * still own the command list, the table and the bounce buffer, and the next
+ * request rebuilt all three under it (#234). Clearing ST is the AHCI-defined
+ * way to take the slot back - it clears PxCI - so the port is stopped, its
+ * errors cleared and started again. A port that will not stop keeps the
+ * command outstanding, as a timeout does, and the next request is refused
+ * until it is seen to have finished. Always -1: the command failed. */
+static int ahci_err_recover(void) {
+    if ((port_read(PxCI) & 1u) == 0u) {
+        return -1;
+    }
+    if (port_stop() != 0) {
+        g_unit_outstanding[g_unit] = 1;
+        return -1;
+    }
+    port_write(PxSERR, 0xFFFFFFFFu);
+    port_write(PxIS, 0xFFFFFFFFu);
+    port_start();
+    return -1;
+}
+
 static int ahci_dev_init(void) {
     uint64_t abar = ahci_find();
     uint32_t ports, p;
@@ -644,7 +665,7 @@ static int ahci_cmd(uint8_t command, uint64_t lba, uint32_t sectors,
          * that fails leaves CI set on some controllers, and waiting for a bit
          * that will never clear is a hang rather than an error. */
         if ((port_read(PxTFD) & 0x01u) != 0u) {
-            return -1;
+            return ahci_err_recover();
         }
         if (++spin > 20000000u || g_timer_ticks - t0 > AHCI_CMD_TICKS || hw_tsc() - tsc0 > HW_DEV_WAIT_TSC) {
             ahci_report_timeout(command, lba, g_timer_ticks - t0);
