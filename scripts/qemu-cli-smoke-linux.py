@@ -4475,6 +4475,9 @@ def main():
             f"last_serial_timestamp={last_serial_timestamp:.3f}",
             f"phase_history={'|'.join(phase_history)}",
             "wedge_report=" + " || ".join(serial_extra),
+            # M-322: what the host side of the L4 programs saw, kept where a
+            # failed boot is read; it used to reach only the gate's stdout.
+            "progs_host=" + ("http=%r nc=%s" % (((progs_state.get("http") or "never asked")[:160]), progs_state.get("nc")) if "progs_state" in dir() else "n/a"),
             f"qemu_exit_code={qemu.returncode if qemu is not None else 'unknown'}",
             f"build_dir={build_dir}",
             f"efi_root={efi_root}",
