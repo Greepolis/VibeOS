@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-212 open in 2 registers.
+211 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 148
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 147
 
 | ID | What | Status |
 |---|---|---|
@@ -52,7 +52,6 @@ is [next-steps.md](next-steps.md).
 | M-209 | Page cache uses open addressing without tombstones: an eviction hides later entries, which are read again and placed twice; file identity by mtime seconds ... | open |
 | M-210 | VMA pool global with a 1/4 per-list cap (four processes exhaust it), one global vma_lock, linear searches (R-023) | open |
 | M-211 | A stack/demand fault taken while the task holds its own mm_busy panics; no site found in the paths read (procsrc.c not read) - to verify (R-024) | open |
-| M-212 | PE loader ignores vibeos_pe_read_image's return for relocations; static buffers keep the previous image's relocations (R-025) | open |
 | M-213 | Swap pages written in clear and not cleared on release; owner count saturates at 0xFFFF and leaks the frame; poison check covers 16 of 512 words; reclaim on ... | open |
 | M-214 | The self-test script is injected whenever the root is not 'production', decided at run time (rootfs != bootfs and /etc/vibeos/services) not at build time; it ... | open |
 | M-215 | hw_signal_send reads g_tasks[i].ps->sig_handler without g_sched_lock after checking ps; exit clears ps and puts it under the lock. kill(zombie leader, 0) fails ... | open |
