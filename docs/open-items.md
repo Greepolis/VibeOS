@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-206 open in 2 registers.
+205 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 142
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 141
 
 | ID | What | Status |
 |---|---|---|
@@ -19,7 +19,6 @@ is [next-steps.md](next-steps.md).
 | M-172 | Proposed gates (B): `check-path-authority.py` failing on a kernel-authority walk outside a written list, as `check-user-access.py` does; a host test "same ... | open |
 | M-174 | One boot of six (F3 step 4, 2026-12-08, three at a time): the root ext4 reported a bad checksum on inode 28 right after `/usr/bin/fcmd` ran and went read-only ... | open (instrumented, journal-side) 2026-12-10, a fourth occurrence ... |
 | M-176 | (review v13 2.2) No CPU or image hardening: CR4 gets only OSFXSR/OSXMMEXCPT (no SMEP, SMAP, UMIP), the kernel builds `-fno-stack-protector`, no ASLR (stack, ... | open (to the security roadmap) |
-| M-177 | (review v13 2.3) `pageinfo` is unprivileged and returns the frame index, which is linear in physical memory - a physical address in all but name ... | open |
 | M-178 | (review v13 2.4) No gate on kernel stack depth: M-142 was measured once with `-fstack-usage`; largest frame `ext2_map_indirect` 4,192 B, 4 KiB buffers in ... | open |
 | M-179 | (review v13 2.5, performance) `hw_user_range_why` walks three page-table levels per 4 KiB page of every pointer argument before the copy walks them again: 256 ... | open |
 | M-180 | (review v13 2.6, performance) `hw_handle_cow_fault` reads the whole shared page twice (1,024 loads) on every multi-owner COW fault, unconditionally, as a ... | open |

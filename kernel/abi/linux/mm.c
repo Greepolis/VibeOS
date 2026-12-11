@@ -1135,6 +1135,17 @@ static long linux_sys_pageinfo(uint64_t va, uint64_t out_uptr) {
     }
 
     ks_pageinfo(ks_current(), va, &info);
+    {
+        /* The frame index is linear in physical memory - an address in all
+         * but name, and a Rowhammer aid - so only the superuser sees it
+         * (M-177); the rest of the record is the caller's own business. */
+        vibeos_cred_t me;
+
+        linux_cred(&me);
+        if (me.euid != 0u) {
+            info.frame = 0u;
+        }
+    }
 
     /* Through the fault-tolerant copy: the range was checked above, but a
      * sibling's munmap of the output buffer can land after the check. */
