@@ -29,7 +29,12 @@ static inline uint8_t kbd_inb(uint16_t p) {
  * cut injection panics now (userland.c) instead of leaving the shell waiting. */
 #define KBD_RING 4096u
 static volatile char g_ring[KBD_RING];
-static volatile uint32_t g_head; /* producer (IRQ) */
+static volatile uint32_t g_head; /* producers: the IRQ and kbd_inject */
+/* Two producers - the IRQ on whichever core takes it and an injection from a
+ * task - moved g_head with nothing between them (M-206): each read the same
+ * head and one key overwrote the other. They take this; the one consumer
+ * moves only g_tail and stays lock-free. */
+static hw_lock_t g_kbd_produce_lock;
 static volatile uint32_t g_tail; /* consumer (read) */
 
 
@@ -92,15 +97,18 @@ static int kbd_irq(void) {
     }
     /* A key goes in whole or not at all: the front half of an arrow's sequence
      * alone is an Esc and some letters typed at whatever is reading. */
+    hw_spin_lock(&g_kbd_produce_lock);
     room = (g_tail + KBD_RING - g_head - 1u) % KBD_RING;
     if (room < n) {
         g_dropped++;
+        hw_spin_unlock(&g_kbd_produce_lock);
         return VIBEOS_DEV_IRQ_INPUT;
     }
     for (i = 0; i < n; i++) {
         g_ring[g_head] = out[i];
         g_head = (g_head + 1u) % KBD_RING;
     }
+    hw_spin_unlock(&g_kbd_produce_lock);
     return VIBEOS_DEV_IRQ_INPUT;
 }
 
@@ -108,6 +116,8 @@ static int kbd_irq(void) {
  * can be exercised on the non-interactive CI console. */
 static int kbd_inject(const char *s) {
     uint32_t next;
+
+    hw_spin_lock(&g_kbd_produce_lock);
     while (*s) {
         next = (g_head + 1u) % KBD_RING;
         if (next == g_tail) {
@@ -117,11 +127,13 @@ static int kbd_inject(const char *s) {
             while (*s++) {
                 g_inject_truncated++;
             }
+            hw_spin_unlock(&g_kbd_produce_lock);
             return -1;
         }
         g_ring[g_head] = *s++;
         g_head = next;
     }
+    hw_spin_unlock(&g_kbd_produce_lock);
     return 0;
 }
 
