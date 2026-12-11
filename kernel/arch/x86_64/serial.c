@@ -81,6 +81,10 @@ int vibeos_x86_64_serial_init(void) {
     return 0;
 }
 
+/* Set once COM1 has failed to take a byte for far longer than any UART
+ * needs (M-196); from then on serial output is dropped, not waited for. */
+static int g_serial_dead;
+
 /* Set, under the console lock, while a line is for the serial log alone. */
 static int g_serial_log_only;
 
@@ -140,8 +144,24 @@ void vibeos_x86_64_serial_putc(char c) {
             }
             continue;
         }
-        while ((vibeos_x86_64_inb(VIBEOS_X86_64_COM1_BASE + UART_LSR) & UART_LSR_THRE) == 0) {
-            /* Spin: busy-wait for tx ready */
+        {
+            /* Bounded (M-196): a UART that never says ready - no COM1 behind
+             * a port that reads 0, a wedged one - used to hang the first
+             * print for ever. Past the bound the port is written off and the
+             * console goes on without it; the framebuffer and the log ring
+             * still have every line. A healthy 16550 at 9600 baud needs a
+             * few thousand polls for a byte. */
+            uint32_t polls = 0;
+
+            if (__atomic_load_n(&g_serial_dead, __ATOMIC_ACQUIRE)) {
+                return;
+            }
+            while ((vibeos_x86_64_inb(VIBEOS_X86_64_COM1_BASE + UART_LSR) & UART_LSR_THRE) == 0) {
+                if (++polls >= 50000000u) {
+                    __atomic_store_n(&g_serial_dead, 1, __ATOMIC_RELEASE);
+                    return;
+                }
+            }
         }
         if (__atomic_compare_exchange_n(&g_tx_room, &room, __atomic_load_n(&g_tx_depth, __ATOMIC_ACQUIRE) - 1,
                                         0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {

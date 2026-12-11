@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-205 open in 2 registers.
+204 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 141
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 140
 
 | ID | What | Status |
 |---|---|---|
@@ -34,7 +34,6 @@ is [next-steps.md](next-steps.md).
 | M-193 | The ExitBootServices retry renews only the map key, not the map already published in boot_info (R-002) | open |
 | M-194 | The loader falls back to the first SimpleFileSystem when its own volume fails: kernel and INIT from any volume (physical access) (R-003) | open |
 | M-195 | Kernel and INIT.ELF are not hashed or signed; e_machine/e_type unchecked (F4 step 4 covers signing) (R-004) | open |
-| M-196 | Loader and kernel serial output spin on LSR.THRE without a timeout: a machine with no COM1 hangs at the first print (also serial.c:143) (R-005) | open |
 | M-197 | Loader: 32 KiB GetMemoryMap scratch, 192 regions truncated silently, GOP framebuffer added as MMIO can overlap a firmware-listed range and fail the boot (R-006) | open |
 | M-198 | BootServices memory stays reserved; Unaccepted/Persistent memory become RESERVED (confidential VMs never get their RAM) (R-007) | open |
 | M-199 | boot_info validation checks RSDP/SMBIOS over 16 bytes and the framebuffer over 4096; RSDP checksum not checked in the loader (R-008) | open |

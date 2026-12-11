@@ -442,7 +442,7 @@ per-call work bounds and double path resolution.
 | M-193 | L | The ExitBootServices retry renews only the map key, not the map already published in boot_info (R-002) | open |
 | M-194 | L | The loader falls back to the first SimpleFileSystem when its own volume fails: kernel and INIT from any volume (physical access) (R-003) | open |
 | M-195 | L | Kernel and INIT.ELF are not hashed or signed; e_machine/e_type unchecked (F4 step 4 covers signing) (R-004) | open |
-| M-196 | L | Loader and kernel serial output spin on LSR.THRE without a timeout: a machine with no COM1 hangs at the first print (also serial.c:143) (R-005) | open |
+| M-196 | L | Loader and kernel serial output spin on LSR.THRE without a timeout: a machine with no COM1 hangs at the first print (also serial.c:143) (R-005) | part (2026-12-11): the kernel's wait for THRE is bounded and a UART past the bound is written off; the loader's spin is open |
 | M-197 | L | Loader: 32 KiB GetMemoryMap scratch, 192 regions truncated silently, GOP framebuffer added as MMIO can overlap a firmware-listed range and fail the boot (R-006) | open |
 | M-198 | L | BootServices memory stays reserved; Unaccepted/Persistent memory become RESERVED (confidential VMs never get their RAM) (R-007) | open |
 | M-199 | L | boot_info validation checks RSDP/SMBIOS over 16 bytes and the framebuffer over 4096; RSDP checksum not checked in the loader (R-008) | open |
