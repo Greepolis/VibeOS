@@ -796,7 +796,7 @@ static long ux_recvmsg(vibeos_file_t *f, vibeos_msg_t *m) {
                 if (want > total - got) {
                     want = total - got;
                 }
-                if ((ra = ux_rights_at(u, u->rd)) >= 0 && !peek && got != 0u) {
+                if (ux_rights_at(u, u->rd) >= 0 && !peek && got != 0u) {
                     r = (long)got;   /* deliver those with a read of their own */
                     goto out;
                 }
