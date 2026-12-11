@@ -9,7 +9,7 @@
 ### the clock is not read at all
 --- old
     if (mon < 1u || mon > 12u || day < 1u || day > 31u || hour > 23u || min > 59u || sec > 60u ||
-        year < 2000u) {
+        year < 2000u || year > 2299u) {   /* a century byte nobody keeps reads as anything (M-204) */
 +++ new
     if (1) {
 

@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-210 open in 2 registers.
+209 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 146
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 145
 
 | ID | What | Status |
 |---|---|---|
@@ -45,7 +45,6 @@ is [next-steps.md](next-steps.md).
 | M-201 | ACPI tables taken without checksums or signature checks; MADT ignores x2APIC and LAPIC override, 8 CPUs, first IO-APIC only, GSI not bounded by the IO-APIC's ... | open |
 | M-202 | AP start: a slow AP arriving after the 200 ms timeout reads the next CPU's g_ap_starting - two cores on one slot; trampoline page at 0x8000 not checked free ... | open |
 | M-203 | CR3 reloaded on every switch without PCID; picker scans 64 slots under one lock; 64 tasks, 8 CPUs, FXSAVE only (no AVX for programs) (R-015) | open |
-| M-204 | RTC year unbounded and century register trusted; clock never resynchronised (R-016) | open |
 | M-205 | PCI: CF8/CFC only (no ECAM), silent truncation at HW_PCI_MAX, config accesses unlocked (R-017) | open |
 | M-206 | Keyboard ring has two producers (inject and IRQ) with no lock; 16 KiB boot stack without guard page; entry.s reads the Multiboot2 magic from EBX (R-018) | open |
 | M-209 | Page cache uses open addressing without tombstones: an eviction hides later entries, which are read again and placed twice; file identity by mtime seconds ... | open |

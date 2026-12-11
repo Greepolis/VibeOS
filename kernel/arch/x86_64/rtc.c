@@ -126,14 +126,14 @@ void hw_rtc_bringup(void) {
         hour = bcd(a.hour);
         day = bcd(a.day);
         mon = bcd(a.mon);
-        year = bcd(a.year) + (a.century != 0u ? bcd(a.century) * 100u : 2000u);
+        year = bcd(a.year) + ((bcd(a.century) >= 19u && bcd(a.century) <= 99u) ? bcd(a.century) * 100u : 2000u);
     } else {
         sec = a.sec;
         min = a.min;
         hour = a.hour;
         day = a.day;
         mon = a.mon;
-        year = a.year + (a.century != 0u ? a.century * 100u : 2000u);
+        year = a.year + ((a.century >= 19u && a.century <= 99u) ? a.century * 100u : 2000u);
     }
     if ((status_b & 0x02u) == 0u) {   /* a 12-hour clock: 12 is midnight or noon */
         hour %= 12u;
@@ -142,7 +142,7 @@ void hw_rtc_bringup(void) {
         }
     }
     if (mon < 1u || mon > 12u || day < 1u || day > 31u || hour > 23u || min > 59u || sec > 60u ||
-        year < 2000u) {
+        year < 2000u || year > 2299u) {   /* a century byte nobody keeps reads as anything (M-204) */
         vibeos_x86_64_serial_puts("[RTC] the clock reads no date; wall time is uptime\n");
         return;
     }

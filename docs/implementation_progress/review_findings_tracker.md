@@ -450,7 +450,7 @@ per-call work bounds and double path resolution.
 | M-201 | L | ACPI tables taken without checksums or signature checks; MADT ignores x2APIC and LAPIC override, 8 CPUs, first IO-APIC only, GSI not bounded by the IO-APIC's size (R-013) | open |
 | M-202 | L | AP start: a slow AP arriving after the 200 ms timeout reads the next CPU's g_ap_starting - two cores on one slot; trampoline page at 0x8000 not checked free (R-014) | open |
 | M-203 | L | CR3 reloaded on every switch without PCID; picker scans 64 slots under one lock; 64 tasks, 8 CPUs, FXSAVE only (no AVX for programs) (R-015) | open |
-| M-204 | L | RTC year unbounded and century register trusted; clock never resynchronised (R-016) | open |
+| M-204 | L | RTC year unbounded and century register trusted; clock never resynchronised (R-016) | part (2026-12-11): a century byte outside 19-99 is ignored and a year past 2299 refused as no date; resynchronising the clock is open |
 | M-205 | L | PCI: CF8/CFC only (no ECAM), silent truncation at HW_PCI_MAX, config accesses unlocked (R-017) | open |
 | M-206 | L | Keyboard ring has two producers (inject and IRQ) with no lock; 16 KiB boot stack without guard page; entry.s reads the Multiboot2 magic from EBX (R-018) | open |
 | M-207 | M | The kernel is not W^X: the 4 GiB identity map is 2 MiB PRESENT|WRITE pages without NX, so kernel text is writable and all RAM executable in ring 0 (kernel.ld's segment split is not enforced by the page tables; adds to R-v13-2 and R-126) (R-020) | open |
