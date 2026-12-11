@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-204 open in 2 registers.
+203 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 140
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 139
 
 | ID | What | Status |
 |---|---|---|
@@ -42,7 +42,6 @@ is [next-steps.md](next-steps.md).
 | M-202 | AP start: a slow AP arriving after the 200 ms timeout reads the next CPU's g_ap_starting - two cores on one slot; trampoline page at 0x8000 not checked free ... | open |
 | M-203 | CR3 reloaded on every switch without PCID; picker scans 64 slots under one lock; 64 tasks, 8 CPUs, FXSAVE only (no AVX for programs) (R-015) | open |
 | M-205 | PCI: CF8/CFC only (no ECAM), silent truncation at HW_PCI_MAX, config accesses unlocked (R-017) | open |
-| M-209 | Page cache uses open addressing without tombstones: an eviction hides later entries, which are read again and placed twice; file identity by mtime seconds ... | open |
 | M-210 | VMA pool global with a 1/4 per-list cap (four processes exhaust it), one global vma_lock, linear searches (R-023) | open |
 | M-211 | A stack/demand fault taken while the task holds its own mm_busy panics; no site found in the paths read (procsrc.c not read) - to verify (R-024) | open |
 | M-213 | Swap pages written in clear and not cleared on release; owner count saturates at 0xFFFF and leaks the frame; poison check covers 16 of 512 words; reclaim on ... | open |

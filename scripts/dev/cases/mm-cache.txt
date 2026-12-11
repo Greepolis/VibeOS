@@ -32,19 +32,9 @@
 ### eviction forgets the entry but keeps its frame
 --- old
         (void)vibeos_frame_put(e->phys);
-        e->file_id = 0;
-        e->phys = 0;
-        if (g_resident > 0u) {
-            g_resident--;
-        }
-        vibeos_mm_stats()->reclaim_freed++;
+        cache_unlink((uint32_t)(e - g_table));
 +++ new
-        e->file_id = 0;
-        e->phys = 0;
-        if (g_resident > 0u) {
-            g_resident--;
-        }
-        vibeos_mm_stats()->reclaim_freed++;
+        cache_unlink((uint32_t)(e - g_table));
 
 ### forget drops every file rather than the one it was given
 --- old
@@ -77,3 +67,15 @@
             break;
         }
         freed++;
+
+### deletion leaves a hole in the probe chain (M-209)
+--- old
+        if (e->file_id == 0u) {
+            return;
+        }
+        home = cache_slot(e->file_id, e->offset);
++++ new
+        if (e->file_id == 0u || 1) {
+            return;
+        }
+        home = cache_slot(e->file_id, e->offset);

@@ -235,6 +235,31 @@ int test_backing(void) {
         goto fail;
     }
 
+    /* ---- a forgotten entry does not hide the one probed past it (M-209) -- */
+    setup();
+    {
+        /* Two keys of different files that hash to one slot: the second is
+         * placed past the first, and forgetting the first must leave it found. */
+        uint64_t off;
+        uint64_t h1 = (1ull * 0x9E3779B97F4A7C15ull) ^ 0ull;
+        uint32_t s1 = (uint32_t)((h1 >> 32) % ENTRIES), reads;
+
+        for (off = 0; off < 4096ull * 4096ull; off += 4096ull) {
+            uint64_t h2 = (2ull * 0x9E3779B97F4A7C15ull) ^ (off >> 12) * 0xC2B2AE3D27D4EB4Full;
+            if ((uint32_t)((h2 >> 32) % ENTRIES) == s1) {
+                break;
+            }
+        }
+        if (vibeos_cache_get(1u, 0ull, &a) != 0 || vibeos_cache_get(2u, off, &b) != 0) { goto fail; }
+        vibeos_cache_forget(1u);
+        reads = g_reads;
+        if (vibeos_cache_get(2u, off, &c) != 0) { goto fail; }
+        if (g_reads != reads || c != b) {
+            printf("FAIL:backing an entry past a forgotten one was read again\n");
+            goto fail;
+        }
+    }
+
     free(g_ram);
     g_ram = 0;
     return 0;

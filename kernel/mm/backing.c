@@ -114,6 +114,46 @@ static uint32_t cache_slot(uint32_t file_id, uint64_t offset) {
     return (uint32_t)((h >> 32) % g_entries);
 }
 
+/* Empty slot `j` without cutting a probe chain through it (M-209).
+ *
+ * Emptying a slot outright ended every probe that passed it, so a key placed
+ * further along was not found, read from the disk again and placed a second
+ * time. Tombstones were tried first and timed out three boots of three: they
+ * are never reclaimed, so after a while no slot is empty, every miss walks the
+ * whole table of 3,072 under a lock that masks interrupts, and the machine
+ * crawls. This is linear probing's backward-shift deletion instead: each entry
+ * after the hole that would still be reachable from its home slot with the hole
+ * filled moves back into it, and the hole moves on, until an empty slot ends
+ * the chain. No marker is left behind; probe distances only shrink. */
+static void cache_unlink(uint32_t j) {
+    uint32_t i = j, n;
+
+    g_table[j].file_id = 0;
+    g_table[j].phys = 0;
+    g_table[j].used = 0;
+    for (n = 1u; n < g_entries; n++) {
+        uint32_t home;
+        vibeos_cache_entry_t *e;
+
+        i = (i + 1u) % g_entries;
+        e = &g_table[i];
+        if (e->file_id == 0u) {
+            return;
+        }
+        home = cache_slot(e->file_id, e->offset);
+        /* Leave it if its home lies cyclically in (j, i]: the hole is not on
+         * its path. */
+        if (j <= i ? (home > j && home <= i) : (home > j || home <= i)) {
+            continue;
+        }
+        g_table[j] = *e;
+        e->file_id = 0;
+        e->phys = 0;
+        e->used = 0;
+        j = i;
+    }
+}
+
 static vibeos_cache_entry_t *cache_lookup(uint32_t file_id, uint64_t offset) {
     uint32_t i, slot = cache_slot(file_id, offset);
 
@@ -156,8 +196,7 @@ static vibeos_cache_entry_t *cache_evict(int *freed) {
          * keeps its frame is a leak that grows with every eviction, and the
          * frame layer would have no idea who to blame. */
         (void)vibeos_frame_put(e->phys);
-        e->file_id = 0;
-        e->phys = 0;
+        cache_unlink((uint32_t)(e - g_table));
         if (g_resident > 0u) {
             g_resident--;
         }
@@ -317,11 +356,13 @@ void vibeos_cache_forget(uint32_t file_id) {
             continue;
         }
         (void)vibeos_frame_put(e->phys);
-        e->file_id = 0;
-        e->phys = 0;
-        e->used = 0;
+        cache_unlink(i);
         if (g_resident > 0u) {
             g_resident--;
+        }
+        /* The shift may have moved a later entry of this file into slot i. */
+        if (g_table[i].file_id == file_id) {
+            i--;
         }
     }
     cache_unlock();
