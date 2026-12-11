@@ -414,30 +414,51 @@ def drive_guest_programs(text, state):
     send it a line this run made up and read until it closes. Each runs once,
     in a thread of its own, and leaves what happened in `state` for the
     verdict - the gate asserts on the bytes, not on the guest's say-so."""
+    # M-322: the guest says READY half a second after starting the listener,
+    # not once it listens - under three TCG guests at once that half second is
+    # not enough, QEMU's forward reaches a closed port and the host sees a
+    # reset with nothing exchanged. Such an attempt changed nothing in the
+    # guest, so it is made again, for up to ten seconds; an attempt that got
+    # any answer is final. Each retry is counted in the result.
     def fetch():
-        try:
-            with socket.create_connection(("127.0.0.1", PROG_HTTP_PORT), timeout=20) as c:
-                c.sendall(b"GET /index.html HTTP/1.0\r\nHost: vibeos\r\n\r\n")
-                got = b""
-                while True:
-                    part = c.recv(4096)
-                    if not part:
-                        break
-                    got += part
-            state["http"] = got.decode("utf-8", errors="replace")
-        except OSError as exc:
-            state["http"] = "error: %s" % exc
+        last = None
+        for attempt in range(10):
+            got = b""
+            try:
+                with socket.create_connection(("127.0.0.1", PROG_HTTP_PORT), timeout=20) as c:
+                    c.sendall(b"GET /index.html HTTP/1.0\r\nHost: vibeos\r\n\r\n")
+                    while True:
+                        part = c.recv(4096)
+                        if not part:
+                            break
+                        got += part
+            except OSError as exc:
+                last = "error: %s (attempt %d)" % (exc, attempt + 1)
+            if got:
+                state["http"] = got.decode("utf-8", errors="replace")
+                return
+            last = last or "empty (attempt %d)" % (attempt + 1)
+            time.sleep(1)
+        state["http"] = last
 
     def send_line():
-        try:
-            with socket.create_connection(("127.0.0.1", PROG_NC_PORT), timeout=20) as c:
-                c.sendall((state["nc_token"] + "\n").encode())
-                c.shutdown(socket.SHUT_WR)
-                while c.recv(4096):
-                    pass
-            state["nc"] = "sent"
-        except OSError as exc:
-            state["nc"] = "error: %s" % exc
+        last = None
+        for attempt in range(10):
+            try:
+                with socket.create_connection(("127.0.0.1", PROG_NC_PORT), timeout=20) as c:
+                    c.sendall((state["nc_token"] + "\n").encode())
+                    c.shutdown(socket.SHUT_WR)
+                    while c.recv(4096):
+                        pass
+                state["nc"] = "sent" + (" (attempt %d)" % (attempt + 1) if attempt else "")
+                return
+            except (ConnectionResetError, ConnectionRefusedError) as exc:
+                last = "error: %s (attempt %d)" % (exc, attempt + 1)
+                time.sleep(1)
+            except OSError as exc:
+                state["nc"] = "error: %s" % exc
+                return
+        state["nc"] = last
 
     if not state["http_started"] and "L4P_HTTPD_2_READY" in text:
         state["http_started"] = True
