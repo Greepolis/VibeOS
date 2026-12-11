@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-203 open in 2 registers.
+202 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 139
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 138
 
 | ID | What | Status |
 |---|---|---|
@@ -54,7 +54,6 @@ is [next-steps.md](next-steps.md).
 | M-220 | vibeos_fs_tick_all runs only in CPU 0's idle loop: a busy CPU 0 never ticks the filesystems (R-033) | open |
 | M-221 | Bring-up always spawns the two TASK.ELF test tasks, and failing any of the three spawns stops the scheduler and init from starting (R-034) | open |
 | M-222 | Pipe copies under g_pipe_lock with IF=0 can fault into the mm locks (pipe -> mm order); no reverse order found, not searched exhaustively (R-036) | open |
-| M-223 | AT_RANDOM comes from 16 RDTSC samples mixed with a constant, not from the ChaCha20 pool that exists (vibeos_random_read); the comment saying getrandom is ... | open |
 | M-224 | AT_UID/EUID/GID/EGID are constant 0; AT_SECURE, AT_HWCAP, AT_CLKTCK, AT_EXECFN, AT_PLATFORM missing (a vulnerability the day setuid exec exists). The ... | open |
 | M-225 | User-chosen paths (failed execve, umount, PE) printed to serial unfiltered: '\n[SCHED] ...' forges kernel lines the gate reads, ESC drives the terminal (R-039) | open |
 | M-226 | When every user task ends (init killed) the kernel falls to an unauthenticated serial CLI instead of panicking; its read loop polls without hlt (R-040) | open |
@@ -150,7 +149,7 @@ is [next-steps.md](next-steps.md).
 | M-319 | R-137: ACPI tables above 4 GiB are refused (#246), which matches the 4 GiB identity map, but on firmware that puts them higher the kernel boots without ACPI | open (by design until the kernel maps above 4 GiB) |
 | M-320 | The gate's third boot - the one after the power cut, on the same disk - stopped once at `Calling ExitBootServices()...` with nothing from the kernel after it ... | open (one occurrence) |
 | M-321 | One gate boot of six (2026-12-11, the #259-#261 run, which changes only which close paths drop POSIX record locks and mq_notify) failed ... | open (one occurrence) |
-| M-322 | One gate boot of six (2026-12-11, the M-208 run, which only rate-limits a fault line) failed `nc_in_not_received`: the guest's `nc -l` printed ... | open (two occurrences; instrumented) |
+| M-322 | One gate boot of six (2026-12-11, the M-208 run, which only rate-limits a fault line) failed `nc_in_not_received`: the guest's `nc -l` printed ... | open (three occurrences; host side: reset by the guest) |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 64
 
