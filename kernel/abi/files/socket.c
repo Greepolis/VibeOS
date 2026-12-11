@@ -49,7 +49,7 @@ static void socket_wait_tick(void) {
  * in accept could not be killed, and the boot that started it never left
  * userland. 0 when it has waited. */
 static long socket_wait(const vibeos_file_t *f, uint32_t msg_flags, long cut, uint64_t deadline) {
-    if ((f->flags & VIBEOS_O_NONBLOCK) || (msg_flags & VIBEOS_MSG_DONTWAIT)) {
+    if ((__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) || (msg_flags & VIBEOS_MSG_DONTWAIT)) {
         return -VIBEOS_EAGAIN;
     }
     if (deadline != 0u && ks_ticks() >= deadline) {
@@ -253,7 +253,7 @@ static long in_connect(vibeos_file_t *f, const vibeos_sockaddr_t *a) {
     if (f->sk_type == VIBEOS_SOCK_DGRAM) {
         return 0;
     }
-    if (f->flags & VIBEOS_O_NONBLOCK) {
+    if (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) {
         return -VIBEOS_EINPROGRESS;
     }
     deadline = f->sk_sndtimeo != 0u ? ks_ticks() + f->sk_sndtimeo

@@ -28,7 +28,7 @@ static long pipe_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         if (st == VIBEOS_PIPE_EOF) {
             return 0;   /* end of file: empty, and nobody can ever write again */
         }
-        if (f->flags & VIBEOS_O_NONBLOCK) {
+        if (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) {
             return -VIBEOS_EAGAIN;
         }
         /* Nothing yet, and somebody could still write. Park instead of
@@ -70,7 +70,7 @@ static long pipe_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         if (st == VIBEOS_PIPE_FAULT) {
             return written > 0u ? (long)written : -VIBEOS_EFAULT;
         }
-        if (f->flags & VIBEOS_O_NONBLOCK) {
+        if (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) {
             return written > 0u ? (long)written : -VIBEOS_EAGAIN;
         }
         /* Full, and a signal needs acting on: report what was written, or EINTR if

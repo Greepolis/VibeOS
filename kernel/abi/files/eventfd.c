@@ -46,7 +46,7 @@ static long event_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
             }
             return 8;
         }
-        if (f->flags & VIBEOS_O_NONBLOCK) {
+        if (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) {
             return -VIBEOS_EAGAIN;
         }
         if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
@@ -80,7 +80,7 @@ static long event_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
             ks_wake_waiters();   /* a reader may have something now */
             return 8;
         }
-        if (f->flags & VIBEOS_O_NONBLOCK) {
+        if (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) {
             return -VIBEOS_EAGAIN;
         }
         if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {

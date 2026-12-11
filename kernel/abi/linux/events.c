@@ -223,7 +223,7 @@ static long sfd_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         if (n != 0u) {
             return (long)(n * sizeof(linux_signalfd_siginfo_t));
         }
-        if (f->flags & VIBEOS_O_NONBLOCK) {
+        if (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) {
             return -VIBEOS_EAGAIN;
         }
         if (ks_signal_interrupts(me)) {

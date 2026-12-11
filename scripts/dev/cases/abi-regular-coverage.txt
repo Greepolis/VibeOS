@@ -3,7 +3,7 @@
 
 ### O_APPEND writes at the current end, not the descriptor offset
 --- old
-    at = (f->flags & VIBEOS_O_APPEND) ? regular_size(f) : f->pos;
+    at = (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_APPEND) ? regular_size(f) : f->pos;
 +++ new
     at = f->pos;
 

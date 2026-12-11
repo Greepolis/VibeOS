@@ -220,7 +220,7 @@ static long master_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         if (hung) {
             return -VIBEOS_EIO;
         }
-        w = pty_wait((f->flags & VIBEOS_O_NONBLOCK) != 0u);
+        w = pty_wait((__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u);
         if (w != 1) {
             return w;
         }
@@ -260,7 +260,7 @@ static long master_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
                 return (long)(done + i);
             }
             {
-                long w = pty_wait((f->flags & VIBEOS_O_NONBLOCK) != 0u);
+                long w = pty_wait((__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u);
                 if (w != 1) {
                     return w;
                 }
@@ -352,7 +352,7 @@ const vibeos_file_ops_t vibeos_fops_ptmx = {
 /* ---- the slave ------------------------------------------------------------- */
 
 static long slave_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
-    return vibeos_term_read(&pty_of(f)->term, buf, len, (f->flags & VIBEOS_O_NONBLOCK) != 0u);
+    return vibeos_term_read(&pty_of(f)->term, buf, len, (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u);
 }
 
 static long slave_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
@@ -407,7 +407,7 @@ static long slave_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
                 return (long)(done + i);
             }
             {
-                long w = pty_wait((f->flags & VIBEOS_O_NONBLOCK) != 0u);
+                long w = pty_wait((__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u);
                 if (w != 1) {
                     return w;
                 }

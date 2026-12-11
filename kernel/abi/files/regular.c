@@ -344,7 +344,7 @@ static long regular_pwrite(vibeos_file_t *f, uint64_t buf, uint64_t len, uint64_
     long w;
 
     file_write_take(f);   /* the end read and written at as one (#23) */
-    if (f->flags & VIBEOS_O_APPEND) {
+    if (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_APPEND) {
         off = regular_size(f);
     }
     w = regular_pwrite_direct(f, buf, len, off);
@@ -376,7 +376,7 @@ static long regular_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
      * interleave lines rather than overwrite each other. */
     pos_take(f);
     file_write_take(f);
-    at = (f->flags & VIBEOS_O_APPEND) ? regular_size(f) : f->pos;
+    at = (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_APPEND) ? regular_size(f) : f->pos;
     w = regular_pwrite_direct(f, buf, len, at);
     file_write_give(f);
     if (w > 0) {

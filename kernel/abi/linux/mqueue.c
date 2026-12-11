@@ -657,7 +657,7 @@ static long linux_sys_mq_timedsend(uint64_t fd, uint64_t uptr, uint64_t len, uin
         }
     }
     if (r == 0) {
-        s.nonblock = (f->flags & VIBEOS_O_NONBLOCK) != 0u;
+        s.nonblock = (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u;
         s.notify_tgid = 0;
         r = linux_wait_ready(mq_send_look, &s, s.nonblock ? 0 : ticks, 0);
         /* Done is 1; a deadline that passed with the queue still full is
@@ -736,7 +736,7 @@ static long linux_sys_mq_timedreceive(uint64_t fd, uint64_t uptr, uint64_t len, 
         vibeos_file_put(f);
         return r;
     }
-    s.nonblock = (f->flags & VIBEOS_O_NONBLOCK) != 0u;
+    s.nonblock = (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u;
     s.counted = 0;
     s.m = 0;
     r = linux_wait_ready(mq_recv_look, &s, s.nonblock ? 0 : ticks, 0);

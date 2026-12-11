@@ -43,7 +43,7 @@
 
 ### O_APPEND writes at the description's position
 --- old
-    at = (f->flags & VIBEOS_O_APPEND) ? regular_size(f) : f->pos;
+    at = (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_APPEND) ? regular_size(f) : f->pos;
 +++ new
     at = f->pos;
 
@@ -67,7 +67,7 @@
 
 ### pwrite under O_APPEND writes at its offset
 --- old
-    if (f->flags & VIBEOS_O_APPEND) {
+    if (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_APPEND) {
         off = regular_size(f);
     }
     w = regular_pwrite_direct(f, buf, len, off);

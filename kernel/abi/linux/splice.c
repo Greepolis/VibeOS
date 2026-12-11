@@ -220,7 +220,7 @@ static long linux_sys_splice(uint64_t fd_in, uint64_t off_in_uptr, uint64_t fd_o
         }
     } else if (is_pipe(in) ? off_in_uptr != 0u : off_out_uptr != 0u) {
         r = -VIBEOS_ESPIPE;   /* a pipe has no position to start from */
-    } else if (!is_pipe(out) && (out->flags & VIBEOS_O_APPEND)) {
+    } else if (!is_pipe(out) && (__atomic_load_n(&out->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_APPEND)) {
         r = -VIBEOS_EINVAL;
     }
     if (r == 0 && (is_pipe(in) ? off_out_uptr : off_in_uptr) != 0u) {
@@ -240,10 +240,10 @@ static long linux_sys_splice(uint64_t fd_in, uint64_t off_in_uptr, uint64_t fd_o
 
         nonblock = (flags & LINUX_SPLICE_F_NONBLOCK) != 0u;
         if (is_pipe(in)) {
-            nonblock |= (in->flags & VIBEOS_O_NONBLOCK) != 0u;
+            nonblock |= (__atomic_load_n(&in->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u;
             r = splice_from_pipe(in, out, has_off ? &off : 0, len, nonblock);
         } else {
-            nonblock |= (out->flags & VIBEOS_O_NONBLOCK) != 0u;
+            nonblock |= (__atomic_load_n(&out->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u;
             r = splice_to_pipe(in, has_off ? &off : 0, out, len, nonblock);
         }
         if (r >= 0 && has_off && linux_ipc_out(is_pipe(in) ? off_out_uptr : off_in_uptr, &off, 8u) != 0) {
@@ -338,7 +338,7 @@ static long vmsplice_in(vibeos_file_t *f, uint64_t iov_uptr, uint64_t nr, int no
     if (nr > 1024u) {
         return -VIBEOS_EINVAL;   /* UIO_MAXIOV, as writev */
     }
-    if ((r = splice_wait(0, f, nonblock || (f->flags & VIBEOS_O_NONBLOCK) != 0u)) != 0) {
+    if ((r = splice_wait(0, f, nonblock || (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u)) != 0) {
         return r;
     }
     for (i = 0; i < nr; i++) {

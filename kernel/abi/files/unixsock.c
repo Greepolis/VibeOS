@@ -275,7 +275,7 @@ static long ux_node(const vibeos_sockaddr_t *a, vibeos_fsmount_t **mnt, uint64_t
 }
 
 static long ux_wait(const vibeos_file_t *f, uint32_t msg_flags, long cut) {
-    if ((f->flags & VIBEOS_O_NONBLOCK) || (msg_flags & VIBEOS_MSG_DONTWAIT)) {
+    if ((__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) || (msg_flags & VIBEOS_MSG_DONTWAIT)) {
         return -VIBEOS_EAGAIN;
     }
     if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {

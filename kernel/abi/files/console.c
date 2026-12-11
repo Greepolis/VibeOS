@@ -223,7 +223,7 @@ static long console_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
     /* A program reading the console is somebody at the terminal: the screen
      * is theirs from now (ks_con_screen_users). */
     ks_con_screen_users();
-    return vibeos_term_read(&g_console, buf, len, (f->flags & VIBEOS_O_NONBLOCK) != 0u);
+    return vibeos_term_read(&g_console, buf, len, (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u);
 }
 
 /* A revoked description is a hung-up terminal to poll, as Linux's is:

@@ -1538,7 +1538,7 @@ static long linux_sys_copy_file_range(uint64_t in_fd, uint64_t in_uptr, uint64_t
                                                                           : -VIBEOS_EINVAL;
     } else if ((in->flags & VIBEOS_O_ACCMODE) == VIBEOS_O_WRONLY ||
                (out->flags & VIBEOS_O_ACCMODE) == VIBEOS_O_RDONLY ||
-               (out->flags & VIBEOS_O_APPEND)) {
+               (__atomic_load_n(&out->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_APPEND)) {
         r = -VIBEOS_EBADF;
     }
     if (r == 0 && in_uptr != 0u) {
@@ -1972,7 +1972,7 @@ static long linux_sys_fcntl(uint64_t fd, uint64_t cmd, uint64_t arg) {
             if (!(f = linux_file_get(fd))) {
                 return -VIBEOS_EBADF;
             }
-            r = (long)f->flags;
+            r = (long)__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE);
             vibeos_file_put(f);
             return r;
         case LINUX_F_SETFL:
