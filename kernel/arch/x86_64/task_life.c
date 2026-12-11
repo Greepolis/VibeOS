@@ -128,7 +128,14 @@ static uint32_t hw_file_id_node(const char *path, const vibeos_fs_node_t *nodep)
         }
     }
     if (id != 0u) {
-        if (!hw_same_file(&g_cached_files[id - 1u].node, &node)) {
+        if (!hw_same_file(&g_cached_files[id - 1u].node, &node) &&
+            g_cached_files[id - 1u].gen == 0xFFFFu) {
+            /* Its generation would wrap and old regions match again (#236):
+             * the slot is retired with the file it names, and this one is
+             * loaded without an identity. */
+            id = 0;
+            vibeos_exec_stats()->file_ids_retired++;
+        } else if (!hw_same_file(&g_cached_files[id - 1u].node, &node)) {
             g_cached_files[id - 1u].node = node;
             g_cached_files[id - 1u].gen++;
             stale = 1;
@@ -140,12 +147,17 @@ static uint32_t hw_file_id_node(const char *path, const vibeos_fs_node_t *nodep)
     } else {
         uint32_t victim = 0;
 
-        for (i = 1; i < VIBEOS_HW_CACHE_FILES; i++) {
-            if (g_cached_files[i].used < g_cached_files[victim].used) {
+        uint32_t found = 0;
+
+        /* A slot at its last generation is never reused (#236). */
+        for (i = 0; i < VIBEOS_HW_CACHE_FILES; i++) {
+            if (g_cached_files[i].gen != 0xFFFFu &&
+                (!found || g_cached_files[i].used < g_cached_files[victim].used)) {
                 victim = i;
+                found = 1;
             }
         }
-        if (g_file_id_clock - g_cached_files[victim].used >= HW_FILE_ID_RECENT) {
+        if (found && g_file_id_clock - g_cached_files[victim].used >= HW_FILE_ID_RECENT) {
             hw_file_id_fill(victim, path, &node);
             g_cached_files[victim].gen++;
             id = victim + 1u;
@@ -188,8 +200,9 @@ uint32_t hw_file_id_tag(uint32_t id) {
     return tag;
 }
 
-/* A 16-bit generation wraps after 65,536 reassignments of one identity, and a
- * region asleep that long would match again: written down, not handled. */
+/* A 16-bit generation would wrap after 65,536 reassignments of one identity
+ * and a region asleep that long match again; a slot at 0xFFFF is retired
+ * instead (#236). */
 uint32_t hw_file_id_untag(uint32_t tag) {
     uint32_t id = tag & 0xFFFFu, ok;
 
@@ -552,6 +565,7 @@ int hw_proc_create(hw_proc_t *p, hw_procstate_t *ps,
 
         hdr_reader.file_id = file_id;
         hdr_reader.file_len = len;
+        hdr_reader.tag = 0;
 
         /* The window has to cover what the parser will read from it.
          *

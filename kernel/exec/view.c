@@ -52,6 +52,8 @@ void vibeos_exec_print_stats(void) {
     vibeos_x86_64_serial_print_hex(s->file_ids_reused);
     vibeos_x86_64_serial_puts(" file_ids_replaced=0x");
     vibeos_x86_64_serial_print_hex(s->file_ids_replaced);
+    vibeos_x86_64_serial_puts(" file_ids_retired=0x");
+    vibeos_x86_64_serial_print_hex(s->file_ids_retired);
     /* The refusals are announced, not just appended.
      *
      * The gate matched them with a bare `name=0x...` pattern, which worked

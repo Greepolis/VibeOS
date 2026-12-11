@@ -1863,6 +1863,12 @@ int hw_elf_read_cached(void *ctx, uint64_t off, uint32_t len, void *buf) {
         if (vibeos_cache_get_ref(r->file_id, page_off, &phys) != 0 || phys == 0u) {
             return -1;
         }
+        /* Checked once before is not checked now: the identity can be given
+         * to another file between that check and this page (#236). */
+        if (r->tag != 0u && hw_file_id_untag(r->tag) != r->file_id) {
+            (void)vibeos_frame_put(phys);
+            return -1;
+        }
         src = (const uint8_t *)(uintptr_t)phys;
         __builtin_memcpy(d + done, src + within, take);   /* a bulk copy (#133) */
         (void)vibeos_frame_put(phys);
@@ -1903,6 +1909,7 @@ int hw_map_elf_image(vibeos_hw_aspace_t *as, vibeos_vma_list_t *vmas,
     int moved = reloc && reloc->moved;
 
     reader.file_id = file_id;
+    reader.tag = 0;   /* a load in progress: its identity is not reused */
     reader.file_len = file_len;
     mem.b = (const uint8_t *)elf;
     mem.len = file_len;
@@ -2791,7 +2798,12 @@ int hw_demand_file_fill(hw_task_t *t, const vibeos_vma_t *region, uint64_t page_
         vibeos_exec_stats()->pages_file_stale++;
     } else if (vibeos_cache_get_ref(fid, region->backing_offset + (page_va - region->base),
                                     &phys) == 0) {
-        if (hw_map_page(&t->proc.as, page_va, phys, leaf) == 0) {
+        /* And again with the page held (#236): reuse moves the generation
+         * before it drops the old pages or caches the new file's, so a page
+         * held while the generation still matches is the region's file's. */
+        if (hw_file_id_untag(region->backing_id) != fid) {
+            vibeos_exec_stats()->pages_file_stale++;
+        } else if (hw_map_page(&t->proc.as, page_va, phys, leaf) == 0) {
             vibeos_exec_stats()->pages_file_faulted++;
             vibeos_exec_stats()->pages_from_cache++;
             done = 1;

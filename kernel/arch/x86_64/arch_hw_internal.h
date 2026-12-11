@@ -831,6 +831,9 @@ uint32_t hw_file_id_untag(uint32_t tag);
 typedef struct hw_elf_cache_reader {
     uint32_t file_id;
     uint64_t file_len;
+    uint32_t tag;   /* nonzero: the identity checked again after each page is
+                     * held (#236); a reader for a load in progress needs none,
+                     * an identity being loaded is never reused */
 } hw_elf_cache_reader_t;
 
 /* Signals 1..64; index 0 is unused so the numbering matches Linux. */

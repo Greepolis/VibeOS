@@ -156,6 +156,7 @@ static int hw_pe_rec_build(hw_pe_rec_t *r, uint32_t tag, uint64_t base) {
     }
     cr.file_id = id;
     cr.file_len = g_cached_files[id - 1u].node.size;
+    cr.tag = tag;
     hdr = (uint8_t *)hw_alloc_page();
     if (!hdr) {
         return -1;
@@ -222,6 +223,7 @@ int hw_pe_fill_page(uint32_t tag, uint64_t base, uint64_t page_va, uint8_t *page
     }
     cr.file_id = hw_file_id_untag(tag);
     cr.file_len = r->file_len;
+    cr.tag = tag;   /* every page of the fill checked again (#236) */
     if (cr.file_id == 0u) {
         hw_spin_lock_named(&g_pe_rec_lock, __func__);
         r->refs--;
@@ -292,6 +294,7 @@ static int hw_pe_map_one(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *
         }
         cr.file_id = id;
         cr.file_len = len;
+        cr.tag = 0;
         if ((id != 0u ? vibeos_pe_read_image(pe, hw_elf_read_cached, &cr, at, relocs, size)
                       : vibeos_pe_read_image_mem(pe, buf, len, at, relocs, size)) != 0) {
             return hw_exec_refuse(VIBEOS_EXEC_BAD_HEADER, path, "pe_relocs_unreadable");

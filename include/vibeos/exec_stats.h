@@ -100,6 +100,7 @@ typedef struct vibeos_exec_stats {
      * that an ordinary boot reuses none. */
     uint64_t file_ids_reused;
     uint64_t file_ids_replaced;
+    uint64_t file_ids_retired;   /* at the last generation, never handed out again (#236) */
 } vibeos_exec_stats_t;
 
 vibeos_exec_stats_t *vibeos_exec_stats(void);
