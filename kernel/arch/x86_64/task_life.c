@@ -2102,12 +2102,18 @@ int hw_signal_raise(int task_index, uint32_t sig) {
 
 int hw_signal_send(int task_index, uint32_t sig, const vibeos_siginfo_t *info) {
     hw_task_t *t;
+    vibeos_procstate_t *ps;
 
     if (task_index < 0 || task_index >= VIBEOS_HW_MAX_TASKS || sig == 0u || sig > VIBEOS_HW_SIG_MAX) {
         return -1;
     }
+    /* Read once (M-215): this ran the check on g_tasks[].ps and then read it
+     * again for the disposition, and an exit on another core clears it in
+     * between - a null dereference in the kernel for a kill that lost a race
+     * with exit. */
+    ps = __atomic_load_n(&g_tasks[task_index].ps, __ATOMIC_ACQUIRE);
     if (!g_tasks[task_index].id.is_user || hw_slot_state(task_index) == HW_TASK_FREE ||
-        g_tasks[task_index].ps == 0) {
+        ps == 0) {
         return -1;   /* no process left to hold a disposition: it is exiting */
     }
     /* SIGKILL ends a stop as SIGCONT does: a stopped process can always be
@@ -2149,7 +2155,7 @@ int hw_signal_send(int task_index, uint32_t sig, const vibeos_siginfo_t *info) {
      * the disposition may change before it is unblocked - and sigtimedwait
      * takes exactly such signals, ignored or not (Linux's sig_ignored). */
     if (sig != VIBEOS_SIGKILL && sig != VIBEOS_SIGSTOP &&
-        g_tasks[task_index].ps->sig_handler[sig] == SIG_IGN_ADDR &&
+        ps->sig_handler[sig] == SIG_IGN_ADDR &&
         (g_tasks[task_index].id.sig_blocked & (1ull << sig)) == 0u) {
         return 0;   /* explicitly ignored: raised and discarded, as Linux does */
     }

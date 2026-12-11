@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-203 open in 2 registers.
+202 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 139
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 138
 
 | ID | What | Status |
 |---|---|---|
@@ -46,7 +46,6 @@ is [next-steps.md](next-steps.md).
 | M-211 | A stack/demand fault taken while the task holds its own mm_busy panics; no site found in the paths read (procsrc.c not read) - to verify (R-024) | open |
 | M-213 | Swap pages written in clear and not cleared on release; owner count saturates at 0xFFFF and leaks the frame; poison check covers 16 of 512 words; reclaim on ... | open |
 | M-214 | The self-test script is injected whenever the root is not 'production', decided at run time (rootfs != bootfs and /etc/vibeos/services) not at build time; it ... | open |
-| M-215 | hw_signal_send reads g_tasks[i].ps->sig_handler without g_sched_lock after checking ps; exit clears ps and puts it under the lock. kill(zombie leader, 0) fails ... | open |
 | M-216 | exit_group loser spins without a timeout for the winner's store; on a single core with IF=0 a tick between the CAS and the store hangs (R-029) | open |
 | M-217 | Pipe writes up to PIPE_BUF are not atomic: the loop writes what fits, O_NONBLOCK returns a short count instead of EAGAIN, concurrent writers interleave (R-030) | open |
 | M-218 | Pipe quota per process (16) on a global pool of 64: four processes exhaust pipes for everyone; F_SETPIPE_SZ to 1 MiB each with no per-uid cap; pages allocated ... | open |
