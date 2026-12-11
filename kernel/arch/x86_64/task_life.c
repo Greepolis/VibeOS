@@ -2288,11 +2288,26 @@ static void hw_task_exit_group_as(uint64_t code, uint32_t sig) {
         hw_task_exit(code);
         return;
     }
-    if (__atomic_compare_exchange_n(&ps->exit_group_claimed, &zero, 1u, 0,
-                                    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-        ps->exit_group_code = code;
-        ps->exit_group_signal = sig;
-        __atomic_store_n(&ps->exit_group, 1u, __ATOMIC_RELEASE);
+    /* The claim and the store that publishes it run with interrupts masked
+     * (M-216): a tick between them could switch the winner out, and a loser
+     * spinning below on the same core with IF=0 would then wait for a store
+     * nobody can make. With the window closed, the winner is always on a core
+     * and a handful of instructions from the store. */
+    {
+        uint64_t flags = vibeos_x86_64_irq_save();
+        int won = __atomic_compare_exchange_n(&ps->exit_group_claimed, &zero, 1u, 0,
+                                              __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+
+        if (won) {
+            ps->exit_group_code = code;
+            ps->exit_group_signal = sig;
+            __atomic_store_n(&ps->exit_group, 1u, __ATOMIC_RELEASE);
+        }
+        vibeos_x86_64_irq_restore(flags);
+        zero = (uint32_t)won;
+    }
+    if (zero) {
+        /* this task published the code */
     } else {
         while (__atomic_load_n(&ps->exit_group, __ATOMIC_ACQUIRE) == 0u) {
             __asm__ __volatile__("pause" ::: "memory");
