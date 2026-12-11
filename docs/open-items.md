@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-212 open in 2 registers.
+213 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 148
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 149
 
 | ID | What | Status |
 |---|---|---|
@@ -160,6 +160,7 @@ is [next-steps.md](next-steps.md).
 | M-318 | R-136: the pin table behind H-054's exit fix has 16 slots. When it is full a thread exit goes on without a pin and its tables are never freed: a leak, not a ... | open |
 | M-319 | R-137: ACPI tables above 4 GiB are refused (#246), which matches the 4 GiB identity map, but on firmware that puts them higher the kernel boots without ACPI | open (by design until the kernel maps above 4 GiB) |
 | M-320 | The gate's third boot - the one after the power cut, on the same disk - stopped once at `Calling ExitBootServices()...` with nothing from the kernel after it ... | open (one occurrence) |
+| M-321 | One gate boot of six (2026-12-11, the #259-#261 run, which changes only which close paths drop POSIX record locks and mq_notify) failed ... | open (one occurrence) |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 64
 
