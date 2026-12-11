@@ -450,6 +450,11 @@ static int vnet_recv(void *out, uint32_t cap) {
         len = 0;
     } else {
         len -= VNET_HDR;
+        /* The device's length is the device's claim: never past the buffer
+         * it was given, whatever the caller's capacity (M-185). */
+        if (len > VNET_BUF - VNET_HDR) {
+            len = VNET_BUF - VNET_HDR;
+        }
         if (len > cap) {
             len = cap;
         }

@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-211 open in 2 registers.
+210 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 147
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 146
 
 | ID | What | Status |
 |---|---|---|
@@ -27,7 +27,6 @@ is [next-steps.md](next-steps.md).
 | M-182 | (review v12 2.1) ICMP echo answers a broadcast destination with the full payload, no rate limit: a smurf amplifier (RFC 1122 3.2.2.6 allows dropping). Fix: ... | open |
 | M-183 | (review v12 2.2) Ephemeral ports are sequential from 49152 (`next_ephemeral++`); predictable source ports help blind attacks. RFC 6056 algorithm 3/4 | open |
 | M-184 | (review v12 2.3) TCP sends no options: fixed MSS 1024, no window scale (64 KiB window), no SACK, no congestion control (`cwnd`/`ssthresh`). First throughput ... | open (to the network roadmap) |
-| M-185 | (review v12 2.4, nit) `vnet_recv` clamps `len` to `cap` but not to `VNET_BUF - VNET_HDR`; safe with today's callers only | open |
 | M-186 | (review v12 2.5) `boot/uefi_firmware.c` reports SECURE_BOOT and MEASURED_BOOT as fixed 0 (TODO GetVariable): no chain of trust, and "off" even when the ... | open |
 | M-187 | (review v12 2.6/2.7, structure) Seven functions over 300 lines (`hw_sched_bringup` 583, `linux_sys_execve` 578 with eight manual unlocks of `g_exec_lock` - all ... | open |
 | M-188 | (review v12 2.8, performance) Linear scans of fixed tables on hot paths: epoll's 512 on every `epoll_ctl`/`epoll_wait` since the high-water mark was withdrawn ... | open |
@@ -158,7 +157,7 @@ is [next-steps.md](next-steps.md).
 | M-319 | R-137: ACPI tables above 4 GiB are refused (#246), which matches the 4 GiB identity map, but on firmware that puts them higher the kernel boots without ACPI | open (by design until the kernel maps above 4 GiB) |
 | M-320 | The gate's third boot - the one after the power cut, on the same disk - stopped once at `Calling ExitBootServices()...` with nothing from the kernel after it ... | open (one occurrence) |
 | M-321 | One gate boot of six (2026-12-11, the #259-#261 run, which changes only which close paths drop POSIX record locks and mq_notify) failed ... | open (one occurrence) |
-| M-322 | One gate boot of six (2026-12-11, the M-208 run, which only rate-limits a fault line) failed `nc_in_not_received`: the guest's `nc -l` printed ... | open (one occurrence) |
+| M-322 | One gate boot of six (2026-12-11, the M-208 run, which only rate-limits a fault line) failed `nc_in_not_received`: the guest's `nc -l` printed ... | open (two occurrences) |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 64
 
