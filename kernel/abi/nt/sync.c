@@ -58,6 +58,13 @@ static long put_handle(uint64_t uptr, uint64_t h) {
 long nt_create_common(const vibeos_file_ops_t *ops, uint64_t handle_u, uint32_t want,
                       uint64_t oa, int open_only,
                       void (*init)(nt_ob_t *o, const void *ctx), const void *ctx) {
+    return nt_create_common_obj(ops, handle_u, want, oa, open_only, init, ctx, 0, 0);
+}
+
+long nt_create_common_obj(const vibeos_file_ops_t *ops, uint64_t handle_u, uint32_t want,
+                          uint64_t oa, int open_only,
+                          void (*init)(nt_ob_t *o, const void *ctx), const void *ctx,
+                          vibeos_file_t **obj, uint64_t *handle) {
     nt_name_t name;
     uint32_t attributes = 0, st, done;
     vibeos_file_t *f = 0;
@@ -93,13 +100,28 @@ long nt_create_common(const vibeos_file_ops_t *ops, uint64_t handle_u, uint32_t 
                 return NT_STATUS(st);
             }
         }
+        if (obj) {
+            vibeos_file_get(f);   /* the caller's, whatever the handle becomes */
+        }
         st = nt_handle_install(f, access, attributes, &h);
+    }
+    if (handle) {
+        *handle = h;
+    }
+    if (obj && st == VIBEOS_STATUS_SUCCESS) {
+        *obj = f;
+    } else if (obj) {
+        vibeos_file_put(f);
     }
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
     if (put_handle(handle_u, h) != 0) {
         /* Nowhere to say which handle: take it back rather than leak it. */
+        if (obj) {
+            vibeos_file_put(*obj);
+            *obj = 0;
+        }
         (void)nt_close_handle(h);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }

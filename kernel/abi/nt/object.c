@@ -479,7 +479,7 @@ static uint32_t nt_handle_install_in(vibeos_procstate_t *ps, vibeos_file_t *f, u
 /* Undo nt_handle_install_in: handle `h` out of `ps`'s table, if it still
  * holds `f` - the process may have closed it and had the number reused in
  * between, and then the slot is its own. */
-static void nt_handle_uninstall_in(vibeos_procstate_t *ps, uint64_t h, const vibeos_file_t *f) {
+void nt_handle_uninstall_in(vibeos_procstate_t *ps, uint64_t h, const vibeos_file_t *f) {
     vibeos_file_t *g = 0;
     uint32_t fd;
 

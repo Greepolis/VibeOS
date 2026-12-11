@@ -307,6 +307,7 @@ static uint32_t thread_spawn(nt_mm_t *m, ks_regs_t *frame, uint64_t start, uint6
  * handle is made first, so a thread is never running without one to report
  * it; its memory next; the task last, and only then made runnable. */
 static uint32_t thread_terminate_other(uint64_t h, uint32_t status);
+static uint32_t thread_terminate_obj(vibeos_file_t *f, uint32_t status);
 static long thread_create(ks_regs_t *frame, uint64_t out, uint32_t want, uint64_t oa, uint64_t process,
                           uint64_t start, uint64_t param, int suspended, int hidden, uint64_t reserve,
                           uint64_t client_u) {
@@ -331,15 +332,15 @@ static long thread_create(ks_regs_t *frame, uint64_t out, uint32_t want, uint64_
         return NT_STATUS(st);
     }
     pid = ks_id(m.slot)->tgid;
-    r = nt_create_common(&g_nt_thread_ops, out, want, oa, 0, thread_init, 0);
+    r = nt_create_common_obj(&g_nt_thread_ops, out, want, oa, 0, thread_init, 0, &f, &h);
     if (r != NT_STATUS(VIBEOS_STATUS_SUCCESS)) {
         nt_mm_put(&m);
         return r;
     }
-    if (nt_copy_in(&h, out, sizeof(h)) != 0 ||
-        nt_handle_ref(h, &g_nt_thread_ops, 0u, &f, 0) != VIBEOS_STATUS_SUCCESS) {
+    if (f->ops != &g_nt_thread_ops) {
+        vibeos_file_put(f);
         nt_mm_put(&m);
-        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+        return NT_STATUS(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH);
     }
     reserve = reserve ? (reserve + 0xFFFFu) & ~0xFFFFull : NT_THREAD_STACK_DEFAULT;
     st = nt_mm_alloc_rw(&m, VIBEOS_TEB_PAGES * 4096u, &teb);
@@ -402,11 +403,15 @@ static long thread_create(ks_regs_t *frame, uint64_t out, uint32_t want, uint64_
     }
     nt_mm_put(&m);
     if (orphan) {
-        (void)thread_terminate_other(h, VIBEOS_STATUS_ACCESS_VIOLATION);
+        (void)thread_terminate_obj(f, VIBEOS_STATUS_ACCESS_VIOLATION);   /* this one (M-175) */
+    }
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        /* Its own handle, if the number still names it: a sibling may have
+         * closed it and been given the number for something else (M-175). */
+        nt_handle_uninstall_in(ks_ps(ks_current()), h, f);
     }
     vibeos_file_put(f);
     if (st != VIBEOS_STATUS_SUCCESS) {
-        (void)nt_close_handle(h);
         return NT_STATUS(st);
     }
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
@@ -466,9 +471,10 @@ typedef struct {
     vibeos_file_t *f;      /* the object's description, or 0 for the caller */
 } thread_view_t;
 
+static void thread_view_fill(thread_view_t *v);
+
 static uint32_t thread_view(uint64_t h, uint32_t need, thread_view_t *v) {
     int me = ks_current();
-    nt_ob_t *o;
     uint32_t st;
 
     v->f = 0;
@@ -488,6 +494,14 @@ static uint32_t thread_view(uint64_t h, uint32_t need, thread_view_t *v) {
     if (st != VIBEOS_STATUS_SUCCESS) {
         return st;
     }
+    thread_view_fill(v);
+    return VIBEOS_STATUS_SUCCESS;
+}
+
+/* The view of the object `v->f` names, which the caller holds a reference to. */
+static void thread_view_fill(thread_view_t *v) {
+    nt_ob_t *o;
+
     nt_ob_lock();
     o = nt_ob_of(v->f);
     v->slot = o->u.th.slot;
@@ -503,7 +517,6 @@ static uint32_t thread_view(uint64_t h, uint32_t need, thread_view_t *v) {
     if (v->ended && v->exit_code == NT_STILL_ACTIVE) {
         v->exit_code = 0;   /* ended some way that left no code: its process was killed */
     }
-    return VIBEOS_STATUS_SUCCESS;
 }
 
 static void thread_unview(thread_view_t *v) {
@@ -557,16 +570,13 @@ static void thread_seen_fill(int slot, thread_seen_t *t) {
 static long thread_open_slot(const thread_seen_t *t, uint64_t out, uint32_t want, uint64_t oa) {
     vibeos_file_t *f = 0;
     nt_ob_t *o;
-    uint64_t h = 0;
-    long r = nt_create_common(&g_nt_thread_ops, out, want, oa, 0, thread_init, 0);
+    long r = nt_create_common_obj(&g_nt_thread_ops, out, want, oa, 0, thread_init, 0, &f, 0);
 
     if (r != NT_STATUS(VIBEOS_STATUS_SUCCESS)) {
         return r;
     }
-    if (nt_copy_in(&h, out, sizeof(h)) != 0 ||
-        nt_handle_ref(h, &g_nt_thread_ops, 0u, &f, 0) != VIBEOS_STATUS_SUCCESS) {
-        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
-    }
+    /* The object this call made, not whatever the handle's word in user
+     * memory names by now (M-175). */
     nt_ob_lock();
     o = nt_ob_of(f);
     o->u.th.slot = t->slot;
@@ -1093,14 +1103,32 @@ static long nt_set_context_thread(ks_regs_t *frame, uint64_t h, uint64_t ctx_u) 
 
 /* The end of another thread of this process: its handles told the status first,
  * then the thread ended alone, by the path a sibling's exec ends one by. */
+static uint32_t thread_terminate_view(thread_view_t *pv, uint32_t status);
+
 static uint32_t thread_terminate_other(uint64_t h, uint32_t status) {
     thread_view_t v;
-    thread_exit_t e;
     uint32_t st = thread_view(h, NT_THREAD_TERMINATE, &v);
 
     if (st != VIBEOS_STATUS_SUCCESS) {
         return st;
     }
+    return thread_terminate_view(&v, status);
+}
+
+/* The thread `f` is, by the object rather than by a handle's number. */
+static uint32_t thread_terminate_obj(vibeos_file_t *f, uint32_t status) {
+    thread_view_t v;
+
+    vibeos_file_get(f);   /* the view's, which thread_unview gives back */
+    v.f = f;
+    thread_view_fill(&v);
+    return thread_terminate_view(&v, status);
+}
+
+static uint32_t thread_terminate_view(thread_view_t *pv, uint32_t status) {
+    thread_view_t v = *pv;
+    thread_exit_t e;
+
     if (thread_live(&v)) {
         e.slot = v.slot;
         e.seq = v.seq;

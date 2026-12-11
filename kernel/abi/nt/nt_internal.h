@@ -271,6 +271,15 @@ int nt_prot_to_region(uint32_t page, int copy_ok, vibeos_prot_t *out);
 long nt_create_common(const vibeos_file_ops_t *ops, uint64_t handle_u, uint32_t want,
                       uint64_t oa, int open_only,
                       void (*init)(nt_ob_t *o, const void *ctx), const void *ctx);
+/* The same, and the object the handle names, with a reference of its own, for
+ * a caller that goes on to set it up (M-175): reading the handle back from
+ * user memory let a sibling thread swap another object's in first. */
+long nt_create_common_obj(const vibeos_file_ops_t *ops, uint64_t handle_u, uint32_t want,
+                          uint64_t oa, int open_only,
+                          void (*init)(nt_ob_t *o, const void *ctx), const void *ctx,
+                          vibeos_file_t **obj, uint64_t *handle);
+/* Take `h` out of `ps`'s table only if it still names `f`. */
+void nt_handle_uninstall_in(vibeos_procstate_t *ps, uint64_t h, const vibeos_file_t *f);
 /* Wait for `n` handles - all, or any - until the timeout (a user pointer to an
  * NT time, 0 for none). An NTSTATUS. */
 long nt_wait(uint32_t n, const uint64_t *handles, int all, int alertable, uint64_t timeout_u);
