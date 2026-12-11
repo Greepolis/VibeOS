@@ -237,6 +237,7 @@ uint32_t nt_ob_create(const vibeos_file_ops_t *ops, const nt_name_t *name, uint3
         }
         o->used = 1;
         o->owner = creator;
+        o->owner_uid = (me >= 0 && ks_ps(me)) ? ks_ps(me)->cred.euid : 0u;
         o->file = f;
         o->name_ci = (attributes & VIBEOS_OBJ_CASE_INSENSITIVE) ? 1u : 0u;
         if (name) {
@@ -287,6 +288,31 @@ uint32_t nt_ob_open(const vibeos_file_ops_t *ops, const nt_name_t *name, vibeos_
 }
 
 /* ---- access ------------------------------------------------------------------------ */
+
+uint32_t nt_ob_authorize(const vibeos_file_t *f, uint32_t want, uint32_t mapped, uint32_t *granted) {
+    const uint32_t others = VIBEOS_SYNCHRONIZE | VIBEOS_READ_CONTROL;
+    int me = ks_current();
+    uint32_t euid = (me >= 0 && ks_ps(me)) ? ks_ps(me)->cred.euid : 0u, owner;
+
+    *granted = mapped;
+    if (!f || f->nt_ob < 0 || euid == 0u) {
+        return VIBEOS_STATUS_SUCCESS;
+    }
+    nt_ob_lock();
+    owner = g_ob[f->nt_ob].owner_uid;
+    nt_ob_unlock();
+    if (owner == euid) {
+        return VIBEOS_STATUS_SUCCESS;
+    }
+    if (want & VIBEOS_MAXIMUM_ALLOWED) {
+        *granted = mapped & others;   /* the most it may have, not the type's all */
+        return VIBEOS_STATUS_SUCCESS;
+    }
+    if (mapped & ~others) {
+        return VIBEOS_STATUS_ACCESS_DENIED;
+    }
+    return VIBEOS_STATUS_SUCCESS;
+}
 
 uint32_t nt_map_access(const vibeos_file_ops_t *ops, uint32_t want) {
     return nt_map_access_with(ops ? ops->nt_type : 0, want);
@@ -505,6 +531,20 @@ static long nt_duplicate_object(uint64_t src_proc, uint64_t src, uint64_t dst_pr
         uint32_t access = (options & VIBEOS_DUPLICATE_SAME_ACCESS)
                               ? granted : nt_map_access(f->ops, (uint32_t)want);
 
+        /* Never more than the source had (#170): a child handed a handle
+         * limited to SYNCHRONIZE duplicated it with EVENT_ALL_ACCESS. With no
+         * descriptor to judge a wider request by, it is refused. */
+        if (!(options & VIBEOS_DUPLICATE_SAME_ACCESS)) {
+            if ((uint32_t)want & VIBEOS_MAXIMUM_ALLOWED) {
+                access &= granted;
+            } else if (access & ~granted) {
+                vibeos_file_put(f);
+                if (other) {
+                    ks_procstate_put(other);
+                }
+                return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
+            }
+        }
         vibeos_file_get(f);   /* the new handle's own */
         st = other ? nt_handle_install_in(other, f, access, (uint32_t)attributes, &h)
                    : nt_handle_install(f, access, (uint32_t)attributes, &h);

@@ -81,7 +81,20 @@ long nt_create_common(const vibeos_file_ops_t *ops, uint64_t handle_u, uint32_t 
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
-    st = nt_handle_install(f, nt_map_access(ops, want), attributes, &h);
+    {
+        uint32_t access = nt_map_access(ops, want);
+
+        /* An object found by name is somebody's: asked before a handle to it
+         * is given (#170). One this call made is the caller's own. */
+        if (open_only || existed) {
+            st = nt_ob_authorize(f, want, access, &access);
+            if (st != VIBEOS_STATUS_SUCCESS) {
+                vibeos_file_put(f);
+                return NT_STATUS(st);
+            }
+        }
+        st = nt_handle_install(f, access, attributes, &h);
+    }
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }

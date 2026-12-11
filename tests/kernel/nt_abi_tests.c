@@ -610,13 +610,17 @@ static void t_handles_and_names(void) {
            *(uint64_t *)kf_uptr(out) != a &&
            nt(VIBEOS_NT_NR_NtSetEvent, *(uint64_t *)kf_uptr(out), 0, 0, 0, 0) ==
                ST(VIBEOS_STATUS_ACCESS_DENIED), "SAME_ACCESS copies the rights, not more");
+    /* A handle limited to querying is not widened by duplicating it (#170). */
     kf_next_sp(stack_args_((const uint64_t[3]){ VIBEOS_GENERIC_ALL, 0, VIBEOS_DUPLICATE_CLOSE_SOURCE }, 3));
     expect(nt(VIBEOS_NT_NR_NtDuplicateObject, VIBEOS_NT_CURRENT_PROCESS, a,
+              VIBEOS_NT_CURRENT_PROCESS, out, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED),
+           "a duplicate asking for more than its source had is ACCESS_DENIED (#170)");
+    kf_next_sp(stack_args_((const uint64_t[3]){ VIBEOS_EVENT_QUERY_STATE, 0, VIBEOS_DUPLICATE_CLOSE_SOURCE }, 3));
+    expect(nt(VIBEOS_NT_NR_NtDuplicateObject, VIBEOS_NT_CURRENT_PROCESS, a,
               VIBEOS_NT_CURRENT_PROCESS, out, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
-           nt(VIBEOS_NT_NR_NtSetEvent, *(uint64_t *)kf_uptr(out), 0, 0, 0, 0) ==
-               ST(VIBEOS_STATUS_SUCCESS) &&
+           event_state(*(uint64_t *)kf_uptr(out)) == 0 &&
            nt(VIBEOS_NT_NR_NtClose, a, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_HANDLE),
-           "GENERIC_ALL maps to all of an event's rights, and CLOSE_SOURCE closed the source");
+           "and one within them is given, and CLOSE_SOURCE closed the source");
     expect(nt(VIBEOS_NT_NR_NtClose, VIBEOS_NT_CURRENT_PROCESS, 0, 0, 0, 0) ==
                ST(VIBEOS_STATUS_SUCCESS), "closing the process's pseudo-handle closes nothing");
     expect(nt(VIBEOS_NT_NR_NtClose, 6, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_HANDLE),
@@ -626,6 +630,25 @@ static void t_handles_and_names(void) {
     oa = oattr("\\BaseNamedObjects\\vibe", VIBEOS_OBJ_CASE_INSENSITIVE);
     expect(create_event(&b, VIBEOS_EVENT_ALL_ACCESS, oa, VIBEOS_NT_NOTIFICATION_EVENT, 0) ==
                ST(VIBEOS_STATUS_SUCCESS), "a named event");
+    {
+        /* Another user finding it by name may wait on it and no more (#170). */
+        vibeos_cred_t *cr = &ks_ps(ks_current())->cred;
+        uint32_t saved = cr->euid;
+        uint64_t d = 0;
+
+        cr->euid = 1000u;
+        expect(create_event(&d, VIBEOS_EVENT_ALL_ACCESS, oattr("\\BaseNamedObjects\\vibe",
+                                                               VIBEOS_OBJ_CASE_INSENSITIVE),
+                            VIBEOS_NT_NOTIFICATION_EVENT, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED),
+               "another user opening a named event for all access is ACCESS_DENIED (#170)");
+        expect(create_event(&d, VIBEOS_SYNCHRONIZE, oattr("\\BaseNamedObjects\\vibe",
+                                                          VIBEOS_OBJ_CASE_INSENSITIVE),
+                            VIBEOS_NT_NOTIFICATION_EVENT, 0) == ST(VIBEOS_STATUS_OBJECT_NAME_EXISTS) &&
+                   nt(VIBEOS_NT_NR_NtSetEvent, d, 0, 0, 0, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+                   nt(VIBEOS_NT_NR_NtClose, d, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+               "and may open it to wait on");
+        cr->euid = saved;
+    }
     r = create_event(&c, VIBEOS_EVENT_ALL_ACCESS, oattr("\\BaseNamedObjects\\VIBE",
                                                         VIBEOS_OBJ_CASE_INSENSITIVE),
                      VIBEOS_NT_SYNCHRONIZATION_EVENT, 1);

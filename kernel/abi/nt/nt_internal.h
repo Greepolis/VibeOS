@@ -99,6 +99,7 @@ typedef struct vibeos_nt_type {
 typedef struct nt_ob {
     uint32_t used;
     uint32_t owner;               /* the process that made it, for its share     */
+    uint32_t owner_uid;           /* whose it is, until descriptors exist (#170) */
     vibeos_file_t *file;          /* no reference: the description owns the slot */
     uint16_t name[NT_NAME_MAX];
     uint32_t name_len;            /* characters; 0 for an unnamed object         */
@@ -189,6 +190,11 @@ uint32_t nt_ob_create(const vibeos_file_ops_t *ops, const nt_name_t *name, uint3
 uint32_t nt_ob_open(const vibeos_file_ops_t *ops, const nt_name_t *name, vibeos_file_t **out);
 /* What `want` grants of `ops`'s type: the generic rights mapped onto its own. */
 uint32_t nt_map_access(const vibeos_file_ops_t *ops, uint32_t want);
+/* What the caller may hold of an object it found by name rather than made,
+ * until objects carry security descriptors (#170): everything for its owner
+ * and root, waiting and reading its security for anyone else. SUCCESS with
+ * *granted, or ACCESS_DENIED for a request past that. */
+uint32_t nt_ob_authorize(const vibeos_file_t *f, uint32_t want, uint32_t mapped, uint32_t *granted);
 uint32_t nt_map_access_with(const nt_type_t *t, uint32_t want);
 /* Reset (set = 0) or set an event handle for an I/O (sync.c). */
 uint32_t nt_io_event(uint64_t h, int set);

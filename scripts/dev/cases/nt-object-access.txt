@@ -1,0 +1,19 @@
+# NT handles are not widened by duplicating them, and a named object found
+# by another user grants only waiting and reading its security (#170).
+# Host test: nt_abi_tests.c, "a duplicate asking for more than its source
+# had is ACCESS_DENIED".
+#
+# Target source: kernel/abi/nt/object.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/object.c scripts/dev/cases/nt-object-access.txt build-gcc-Release
+
+### a duplicate may ask for more than its source had
+--- old
+            } else if (access & ~granted) {
++++ new
+            } else if (0 && (access & ~granted)) {
+
+### another user's named object grants everything asked
+--- old
+    if (mapped & ~others) {
++++ new
+    if (0 && (mapped & ~others)) {
