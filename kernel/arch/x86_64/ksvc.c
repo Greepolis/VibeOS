@@ -294,7 +294,11 @@ const char *ks_user_range_why_name(uint32_t why) {
  * one is this thread's problem, and a bound that rebooted the machine made any
  * long operation under the lock an unprivileged way to do it. A wait past the
  * old bound says so once in the log. */
-void ks_mm_lock(vibeos_procstate_t *ps) {
+/* `other`: the lock is another process's, taken only to read it. Its
+ * holder is not this caller's to wait out for ever (M-316): a path that
+ * never releases would leave `ps` reading /proc spinning with no way out,
+ * so a signal ends the wait instead and the caller says EINTR. */
+static int mm_lock_wait(vibeos_procstate_t *ps, int other) {
     uint64_t rflags, spins = 0;
 
     /* The caller's interrupt state, restored on acquire. Callers are syscalls,
@@ -311,7 +315,7 @@ void ks_mm_lock(vibeos_procstate_t *ps) {
             if (rflags & 0x200ull) {
                 __asm__ __volatile__("sti" ::: "memory");
             }
-            return;
+            return 0;
         }
         /* Open a window for interrupts before trying again, because a core
          * spinning here must be able to acknowledge a TLB shootdown IPI. The
@@ -348,7 +352,21 @@ void ks_mm_lock(vibeos_procstate_t *ps) {
                    (uint64_t)hw_current_task(),
                    "mm lock held long (a0 = holder slot + 1, a1 = waiter slot); still waiting");
         }
+        if (other && hw_current_task() >= 0 && hw_signal_interrupts(hw_current_task())) {
+            if (rflags & 0x200ull) {
+                __asm__ __volatile__("sti" ::: "memory");
+            }
+            return -1;
+        }
     }
+}
+
+void ks_mm_lock(vibeos_procstate_t *ps) {
+    (void)mm_lock_wait(ps, 0);
+}
+
+int ks_mm_lock_other(vibeos_procstate_t *ps) {
+    return mm_lock_wait(ps, 1) == 0 ? 0 : -VIBEOS_EINTR;
 }
 
 void ks_mm_unlock(vibeos_procstate_t *ps) {

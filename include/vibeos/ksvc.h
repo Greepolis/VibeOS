@@ -185,6 +185,9 @@ int vibeos_uaccess_copy(void *dst, const void *src, uint64_t len);
  * ks_map_anon maps one fresh zeroed page at `va` with `prot`; VIBEOS_PROT_NONE is
  * a guard - allocated, owned, and reachable from ring 3 by nobody. */
 void ks_mm_lock(vibeos_procstate_t *ps);
+/* Another process's lock, to read its address space: 0, or -EINTR when a
+ * signal for the caller ends the wait (M-316). */
+int ks_mm_lock_other(vibeos_procstate_t *ps);
 void ks_mm_unlock(vibeos_procstate_t *ps);
 vibeos_vmspace_t ks_vm(int slot);
 int ks_map_anon(int slot, uint64_t va, vibeos_prot_t prot);

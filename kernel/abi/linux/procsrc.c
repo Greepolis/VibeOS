@@ -219,7 +219,10 @@ static int src_proc(uint32_t pid, vibeos_procfs_proc_t *out) {
         }
     }
     ks_unlock(&ps->files_lock);
-    ks_mm_lock(ps);
+    if (ks_mm_lock_other(ps) != 0) {
+        ks_procstate_put(ps);
+        return -VIBEOS_EINTR;   /* its holder is not ours to wait out (M-316) */
+    }
     {
         const vibeos_vma_t *v;
         uint32_t n = 0;
@@ -456,7 +459,10 @@ static int src_maps(uint32_t pid, uint64_t after, vibeos_procfs_map_t *outs, uin
     if (!ps) {
         return -1;
     }
-    ks_mm_lock(ps);
+    if (ks_mm_lock_other(ps) != 0) {
+        ks_procstate_put(ps);
+        return -VIBEOS_EINTR;   /* as above (M-316) */
+    }
     for (v = ps->mm->vmas.head; v && n < 4096u && got < max; v = v->next, n++) {
         const char *name = 0;
         vibeos_procfs_map_t *out = &outs[got];

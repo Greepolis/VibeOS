@@ -2922,6 +2922,12 @@ static void t_procdev(void) {
                "while its own exe is read, and anyone's status");
         *c = saved;
     }
+    /* A process whose address-space lock is held is not waited on by a
+     * reader of its /proc entry: the wait ends (M-316). */
+    ks_ps(other)->mm->mm_busy = 1u;
+    expect(read_whole("/proc/171/stat", text, sizeof(text)) < 0, "a held mm lock ends a /proc reader's wait (M-316)");
+    ks_ps(other)->mm->mm_busy = 0u;
+    expect(read_whole("/proc/171/stat", text, sizeof(text)) > 0, "and a released one is read again");
     (void)other;
 }
 

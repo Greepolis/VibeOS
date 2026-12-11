@@ -1338,6 +1338,15 @@ int ks_copy_user_string(uint64_t uptr, char *dst, int max) {
 }
 
 void ks_mm_lock(vibeos_procstate_t *ps) { ps->mm->mm_busy = 1u; }
+/* A lock already held is one the fake would wait on for ever: the caller
+ * is told what a signal would tell it on the machine (M-316). */
+int ks_mm_lock_other(vibeos_procstate_t *ps) {
+    if (ps->mm->mm_busy) {
+        return -VIBEOS_EINTR;
+    }
+    ps->mm->mm_busy = 1u;
+    return 0;
+}
 /* What a sibling thread does the instant the address-space lock is released:
  * the test's to supply, fired once. A fork that reads the parent's state after
  * letting go of the lock reads what this left (M-078). */

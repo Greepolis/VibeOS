@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-212 open in 2 registers.
+211 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 148
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 147
 
 | ID | What | Status |
 |---|---|---|
@@ -156,7 +156,6 @@ is [next-steps.md](next-steps.md).
 | M-311 | Debug of historical bugs in hot paths: a 512-word fold before and after each COW copy, a page hash and six per-slot arrays per swap-out (same as R-v13-6) ... | open |
 | M-312 | unix connect/bind check permissions on one walk with credentials, then resolve the path again without credentials: a swapped component reaches a socket in a ... | open |
 | M-313 | One gate boot of six (2026-12-10, three TCG guests at once, TSC calibrated at 4.2 GHz) had a virtio-blk write time out during the boot volume's mount, before ... | open |
-| M-316 | R-134: H-052's fix took the panic out of `ks_mm_lock` and every other way out of the wait with it. A path that forgets to release the mm lock leaves its ... | open |
 | M-317 | R-135: munmap's cost now follows the page tables present rather than the pages mapped, so about 1 GiB of tables is seconds of CPU under the lock. What is left ... | open |
 | M-318 | R-136: the pin table behind H-054's exit fix has 16 slots. When it is full a thread exit goes on without a pin and its tables are never freed: a leak, not a ... | open |
 | M-319 | R-137: ACPI tables above 4 GiB are refused (#246), which matches the 4 GiB identity map, but on firmware that puts them higher the kernel boots without ACPI | open (by design until the kernel maps above 4 GiB) |

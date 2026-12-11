@@ -1,0 +1,14 @@
+# A /proc reader does not wait out another process's mm lock (M-316).
+# Host test: linux_abi_tests.c, "a held mm lock ends a /proc reader's wait".
+#
+# Target source: kernel/abi/linux/procsrc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/linux/procsrc.c scripts/dev/cases/abi-mm-lock-other.txt build-gcc-Release
+
+### the reader takes the lock as its own process would
+--- old
+    ks_unlock(&ps->files_lock);
+    if (ks_mm_lock_other(ps) != 0) {
++++ new
+    ks_unlock(&ps->files_lock);
+    ks_mm_lock(ps);
+    if (0) {
