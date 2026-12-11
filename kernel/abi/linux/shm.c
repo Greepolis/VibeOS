@@ -27,6 +27,10 @@ typedef struct {
     uint64_t size;
     int64_t atime, dtime;
     uint32_t cpid, lpid;
+    /* shmats between taking the file and having the mapping in a region
+     * list, where linux_shm_attached cannot see them yet: the reaper leaves
+     * a segment alone while any is in flight (#257). Under linux_ipc_lock. */
+    uint32_t pending;
 } linux_shmseg_t;
 
 /* quota: none - System V IPC is machine-wide by Linux's own definition (SHMMNI,
@@ -77,7 +81,8 @@ static void shm_reap(void) {
             continue;
         }
         linux_ipc_lock();
-        if (g_shm_obj[s].used && g_shm_obj[s].id == id && (g_shm_obj[s].mode & LINUX_SHM_DEST)) {
+        if (g_shm_obj[s].used && g_shm_obj[s].id == id && (g_shm_obj[s].mode & LINUX_SHM_DEST) &&
+            g_shm[s].pending == 0u) {
             drop = g_shm[s].file;
             g_shm[s].file = 0;
             g_shm_obj[s].used = 0;
@@ -221,6 +226,7 @@ static long linux_sys_shmat(uint64_t id, uint64_t addr, uint64_t flg) {
     if (r == 0) {
         f = g_shm[s].file;
         vibeos_file_get(f);   /* held for the mapping, which a removal cannot pull away */
+        g_shm[s].pending++;   /* and the segment for it, which a reap would (#257) */
         size = g_shm[s].size;
         tag = shm_tag(s);
     }
@@ -230,13 +236,16 @@ static long linux_sys_shmat(uint64_t id, uint64_t addr, uint64_t flg) {
     }
     r = linux_shm_map(f, addr, size, ro, exec, (flg & LINUX_SHM_REMAP) != 0u, tag);
     vibeos_file_put(f);
+    /* The slot cannot have been reaped or reused while pending held it. */
+    linux_ipc_lock();
+    g_shm[s].pending--;
     if (r > 0) {
-        linux_ipc_lock();
-        if (linux_ipc_slot(g_shm_obj, LINUX_IPC_SLOTS, id) == s) {
-            g_shm[s].atime = linux_ipc_now();
-            g_shm[s].lpid = ks_id(ks_current())->tgid;
-        }
-        linux_ipc_unlock();
+        g_shm[s].atime = linux_ipc_now();
+        g_shm[s].lpid = ks_id(ks_current())->tgid;
+    }
+    linux_ipc_unlock();
+    if (r <= 0) {
+        shm_reap();   /* a removal that waited for this attach, which did not happen */
     }
     return r;
 }
@@ -521,6 +530,7 @@ void linux_ipc_shm_reset(void) {
     for (i = 0; i < LINUX_IPC_SLOTS; i++) {
         g_shm_obj[i].used = 0;
         g_shm[i].file = 0;
+        g_shm[i].pending = 0;
     }
     g_shm_ns.seq = 0;
     g_shm_ns.next_id = -1;
