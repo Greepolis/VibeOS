@@ -49,7 +49,6 @@ is [next-steps.md](next-steps.md).
 | M-204 | RTC year unbounded and century register trusted; clock never resynchronised (R-016) | open |
 | M-205 | PCI: CF8/CFC only (no ECAM), silent truncation at HW_PCI_MAX, config accesses unlocked (R-017) | open |
 | M-206 | Keyboard ring has two producers (inject and IRQ) with no lock; 16 KiB boot stack without guard page; entry.s reads the Multiboot2 magic from EBX (R-018) | open |
-| M-208 | Every unresolved write fault on a present page prints a line to serial under the console lock with no rate limit: a SIGSEGV-handling loop floods the console ... | open |
 | M-209 | Page cache uses open addressing without tombstones: an eviction hides later entries, which are read again and placed twice; file identity by mtime seconds ... | open |
 | M-210 | VMA pool global with a 1/4 per-list cap (four processes exhaust it), one global vma_lock, linear searches (R-023) | open |
 | M-211 | A stack/demand fault taken while the task holds its own mm_busy panics; no site found in the paths read (procsrc.c not read) - to verify (R-024) | open |
@@ -160,6 +159,7 @@ is [next-steps.md](next-steps.md).
 | M-319 | R-137: ACPI tables above 4 GiB are refused (#246), which matches the 4 GiB identity map, but on firmware that puts them higher the kernel boots without ACPI | open (by design until the kernel maps above 4 GiB) |
 | M-320 | The gate's third boot - the one after the power cut, on the same disk - stopped once at `Calling ExitBootServices()...` with nothing from the kernel after it ... | open (one occurrence) |
 | M-321 | One gate boot of six (2026-12-11, the #259-#261 run, which changes only which close paths drop POSIX record locks and mq_notify) failed ... | open (one occurrence) |
+| M-322 | One gate boot of six (2026-12-11, the M-208 run, which only rate-limits a fault line) failed `nc_in_not_received`: the guest's `nc -l` printed ... | open (one occurrence) |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 64
 

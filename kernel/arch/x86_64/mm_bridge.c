@@ -3063,7 +3063,15 @@ int hw_handle_cow_fault(uint64_t fault_va, uint64_t error_code,
         g_cow_ring[slot].cpu = (uint64_t)vibeos_x86_64_cpu_id();
     }
 
-    if (VIBEOS_COW_FAULT_TRACE || !handled) {
+    /* An unhandled one is worth a line, but not every one (M-208): a program
+     * that handles SIGSEGV and faults again in a loop printed a line per
+     * fault under the console lock, every core queued behind it. The first
+     * 64, then one in 4096 saying how many went unsaid. */
+    static uint64_t g_cow_unhandled_lines;
+    uint64_t nth = (!handled && !VIBEOS_COW_FAULT_TRACE)
+                       ? __atomic_fetch_add(&g_cow_unhandled_lines, 1ull, __ATOMIC_RELAXED) : 0u;
+
+    if (VIBEOS_COW_FAULT_TRACE || (!handled && (nth < 64u || (nth & 4095u) == 0u))) {
         vibeos_x86_64_serial_lock();
         vibeos_x86_64_serial_puts("[MM] COW_FAULT va=0x");
         vibeos_x86_64_serial_print_hex(fault_va);
@@ -3073,7 +3081,12 @@ int hw_handle_cow_fault(uint64_t fault_va, uint64_t error_code,
         vibeos_x86_64_serial_print_hex(error_code);
         vibeos_x86_64_serial_puts(" pid=0x");
         vibeos_x86_64_serial_print_hex((uint64_t)hw_task_pid_of(t));
-        vibeos_x86_64_serial_puts(handled ? " handled\n" : " NOT-handled\n");
+        vibeos_x86_64_serial_puts(handled ? " handled" : " NOT-handled");
+        if (nth >= 64u) {
+            vibeos_x86_64_serial_puts(" unsaid=0x");
+            vibeos_x86_64_serial_print_hex(nth - 64u);
+        }
+        vibeos_x86_64_serial_puts("\n");
         vibeos_x86_64_serial_unlock();
     }
     if (handled) {
