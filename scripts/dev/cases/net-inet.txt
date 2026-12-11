@@ -1,0 +1,12 @@
+# The IPv4 input path's own decisions (kernel/net/inet.c). Host test:
+# test_inet_arp_and_icmp in tests/kernel/kernel_tests.c.
+# Target source: kernel/net/inet.c
+
+### an echo to the broadcast is answered (M-182)
+--- old
+                if (plen > 0u && payload[0] == 8u) {
+                    break;
+                }
++++ new
+                if (plen > 0u && payload[0] == 8u) {
+                }

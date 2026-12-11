@@ -2525,7 +2525,16 @@ static void ip_input(vibeos_inet_t *net, const uint8_t *ip, uint32_t len, int lo
     }
 
     switch (ip[9]) {
-        case IP_PROTO_ICMP: icmp_input(net, src, payload, plen); break;
+        case IP_PROTO_ICMP:
+            /* RFC 1122 3.2.2.6: an echo to a broadcast may go unanswered, and
+             * here it does - answering made this host a smurf amplifier (M-182). */
+            if (dst == 0xFFFFFFFFu || (net->netmask != 0u && dst == (net->ip | ~net->netmask))) {
+                if (plen > 0u && payload[0] == 8u) {
+                    break;
+                }
+            }
+            icmp_input(net, src, payload, plen);
+            break;
         case IP_PROTO_UDP:  udp_input(net, src, dst, payload, plen); break;
         case IP_PROTO_TCP:  tcp_input(net, src, dst, payload, plen); break;
         default: net->rx_dropped++; break;

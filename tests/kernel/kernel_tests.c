@@ -3410,6 +3410,19 @@ static int test_inet_arp_and_icmp(void) {
     if (vibeos_inet_checksum(cap.frame[0] + 14, 20) != 0) {          /* valid IP header */
         return -1;
     }
+    /* The same request to the limited broadcast goes unanswered (M-182). */
+    {
+        uint8_t icmp[16];
+        memset(icmp, 0, sizeof(icmp));
+        icmp[0] = 8;
+        inet_wr16(icmp + 4, 0x1234);
+        inet_wr16(icmp + 6, 2);
+        inet_wr16(icmp + 2, vibeos_inet_checksum(icmp, sizeof(icmp)));
+        inet_deliver(&net, 0x0A000202u, 0xFFFFFFFFu, 1, icmp, sizeof(icmp));
+    }
+    if (cap.count != 1) {
+        return -1;
+    }
     return 0;
 }
 

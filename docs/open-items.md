@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-208 open in 2 registers.
+207 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 144
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 143
 
 | ID | What | Status |
 |---|---|---|
@@ -24,7 +24,6 @@ is [next-steps.md](next-steps.md).
 | M-179 | (review v13 2.5, performance) `hw_user_range_why` walks three page-table levels per 4 KiB page of every pointer argument before the copy walks them again: 256 ... | open |
 | M-180 | (review v13 2.6, performance) `hw_handle_cow_fault` reads the whole shared page twice (1,024 loads) on every multi-owner COW fault, unconditionally, as a ... | open |
 | M-181 | (review v13 3.1, proposed gate) Every structure copied out to user space is zeroed or `{0}`-initialised: today a convention (14 of 34 padded sites zeroed ... | open (proposal) |
-| M-182 | (review v12 2.1) ICMP echo answers a broadcast destination with the full payload, no rate limit: a smurf amplifier (RFC 1122 3.2.2.6 allows dropping). Fix: ... | open |
 | M-183 | (review v12 2.2) Ephemeral ports are sequential from 49152 (`next_ephemeral++`); predictable source ports help blind attacks. RFC 6056 algorithm 3/4 | open |
 | M-184 | (review v12 2.3) TCP sends no options: fixed MSS 1024, no window scale (64 KiB window), no SACK, no congestion control (`cwnd`/`ssthresh`). First throughput ... | open (to the network roadmap) |
 | M-186 | (review v12 2.5) `boot/uefi_firmware.c` reports SECURE_BOOT and MEASURED_BOOT as fixed 0 (TODO GetVariable): no chain of trust, and "off" even when the ... | open |
