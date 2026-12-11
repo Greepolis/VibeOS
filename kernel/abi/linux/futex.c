@@ -70,6 +70,10 @@ typedef struct {
     uint32_t bitset;   /* WAIT_BITSET's; every bit for a plain WAIT */
     uint32_t leader;   /* the slot that holds this sleeper's state */
     uint32_t index;    /* which of a waitv's words this entry is */
+    /* A shared word's frame, held for as long as the entry names it (#256):
+     * the key is the frame's address, and a frame freed by munmap and given to
+     * another shared page would let a wake there end this wait. 0 for none. */
+    uint64_t pin;
     int woken;               /* the leader's: woken at all. Polled without the lock, so atomic (#253) */
     volatile int woken_by;   /* the leader's: which entry's word woke it */
 } linux_futex_waiter_t;
@@ -281,6 +285,25 @@ typedef struct {
     uint32_t expected;
 } futex_word_t;
 
+/* A shared key names a frame; hold it, so that the frame cannot be freed and
+ * handed to another shared page while a waiter's key still names it (#256).
+ * A frame the frame layer does not own is not held, and needs not be. */
+static uint64_t futex_pin(const void *ps, uint64_t key) {
+    uint64_t frame = key & ~0xFFFull;
+
+    if (ps != 0 || frame == 0u || vibeos_frame_try_get(frame) != 1) {
+        return 0;
+    }
+    return frame;
+}
+
+static void futex_unpin(linux_futex_waiter_t *w) {
+    if (w->pin != 0u) {
+        (void)vibeos_frame_put(w->pin);
+        w->pin = 0;
+    }
+}
+
 /* Compare `n` words and enqueue a sleeper on all of them, under one hold of the
  * lock, so a wake on any of them between the compare and the sleep is not
  * lost; a word that has already moved is EAGAIN, as for one. 0 with the
@@ -357,6 +380,7 @@ static long futex_enqueue(const futex_word_t *words, uint32_t n, uint32_t bitset
         w->used = 1;
         w->addr = words[k].key;
         w->ps = words[k].ps;
+        w->pin = futex_pin(words[k].ps, words[k].key);
         w->task = me;
         w->seq = ks_seq(me);
         w->bitset = bitset;
@@ -431,6 +455,7 @@ static long futex_sleep(uint32_t leader, uint64_t deadline, uint64_t addr) {
 
         if (w->used && w->leader == leader && w->task == me && w->seq == seq) {
             w->addr = 0;
+            futex_unpin(w);
             w->used = 0;   /* released by its owner, and only here */
         }
     }
@@ -537,6 +562,8 @@ static long futex_requeue(uint64_t a1, int priv1, uint64_t a2, int priv2, uint32
         }
         w->addr = k2;
         w->ps = ps2;
+        futex_unpin(w);
+        w->pin = futex_pin(ps2, k2);   /* the frame it names now (#256) */
         nmove--;
         done++;
     }
