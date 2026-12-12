@@ -58,6 +58,7 @@ typedef struct {
     uint32_t root_lba;        /* FAT16 root dir sector (0 if F32) */
     uint32_t data_lba;        /* first data sector                */
     uint32_t sectors_per_fat;
+    uint32_t num_fats;        /* BPB_NumFATs: every copy is written (M-243) */
     uint32_t max_clusters;
     uint32_t part_sectors;    /* partition length, from the BPB   */
     uint32_t root_cluster;    /* FAT32 root cluster               */
@@ -451,6 +452,7 @@ static int fat_mount_on(fat_fs_t *vol, vibeos_blockcache_t *bc,
     uint32_t part_lba = at_lba;
     uint16_t reserved, bytes_per_sec;
     uint32_t total_sectors, root_dir_sectors;
+    uint64_t fats_end;
 
     g_fat_cur = vol;
     g_fat_cur->mounted = 0;
@@ -519,6 +521,14 @@ static int fat_mount_on(fat_fs_t *vol, vibeos_blockcache_t *bc,
     g_fat_cur->sectors_per_cluster = g_secbuf[13];
     reserved = rd16(&g_secbuf[14]);
     g_fat_cur->root_entries = rd16(&g_secbuf[17]);
+    /* The number of FATs is the volume's to say (M-243): fixed at two, a
+     * one-FAT volume had its "second copy" written over the root directory
+     * and the first data clusters on every allocation. More than two is
+     * legal and rare; past four is taken as a lie about the layout. */
+    g_fat_cur->num_fats = g_secbuf[16];
+    if (g_fat_cur->num_fats == 0u || g_fat_cur->num_fats > 4u) {
+        return -1;
+    }
     g_fat_cur->sectors_per_fat = rd16(&g_secbuf[22]);
     if (g_fat_cur->sectors_per_fat == 0) {
         g_fat_cur->sectors_per_fat = rd32(&g_secbuf[36]);      /* FAT32 */
@@ -542,7 +552,11 @@ static int fat_mount_on(fat_fs_t *vol, vibeos_blockcache_t *bc,
     }
     root_dir_sectors = ((uint32_t)g_fat_cur->root_entries * 32u + (SECTOR_SIZE - 1u)) / SECTOR_SIZE;
     g_fat_cur->fat_lba = part_lba + reserved;
-    g_fat_cur->root_lba = g_fat_cur->fat_lba + 2u * g_fat_cur->sectors_per_fat;         /* FAT16 root */
+    fats_end = (uint64_t)g_fat_cur->fat_lba + (uint64_t)g_fat_cur->num_fats * g_fat_cur->sectors_per_fat;
+    if (fats_end + root_dir_sectors > 0xFFFFFFFFull) {
+        return -1;
+    }
+    g_fat_cur->root_lba = (uint32_t)fats_end;                                      /* FAT16 root */
     g_fat_cur->data_lba = g_fat_cur->root_lba + root_dir_sectors;                  /* first data */
     if (total_sectors <= g_fat_cur->data_lba - part_lba) {
         return -1;
@@ -558,6 +572,17 @@ static int fat_mount_on(fat_fs_t *vol, vibeos_blockcache_t *bc,
     g_fat_cur->max_clusters = (total_sectors - (g_fat_cur->data_lba - part_lba)) /
                          g_fat_cur->sectors_per_cluster;
     if (g_fat_cur->max_clusters == 0u) {
+        return -1;
+    }
+    /* The type is the cluster count's, not the layout's (M-242): under 4085
+     * clusters a volume is FAT12 whatever BPB_FATSz16 says, and FAT12 packs
+     * an entry into a byte and a half - read as FAT16, the first allocation
+     * writes over two neighbours. This driver does not do FAT12, so such a
+     * volume is refused. FAT32 is still recognised by its layout, as Linux
+     * does; a FAT16 layout over 65524 clusters has entries the table
+     * cannot hold, and is refused as well. */
+    if (!g_fat_cur->is_fat32 &&
+        (g_fat_cur->max_clusters < 4085u || g_fat_cur->max_clusters > 65524u)) {
         return -1;
     }
 
@@ -1035,7 +1060,7 @@ static int fat_set_entry(uint32_t cluster, uint32_t value) {
         value &= 0xFFFFu;
         wr16(&g_fatbuf[i * 2u], (uint16_t)value);
     }
-    for (copy = 0; copy < 2u; copy++) {
+    for (copy = 0; copy < g_fat_cur->num_fats; copy++) {
         if (fat_sector_write(g_fat_cur->fat_lba + copy * g_fat_cur->sectors_per_fat + s,
                                            g_fatbuf) != 0) {
             g_fat_cur->free_known = 0;   /* which copy holds what is unknown now */

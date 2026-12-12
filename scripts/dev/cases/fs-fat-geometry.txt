@@ -1,0 +1,28 @@
+# Target source: kernel/fs/fat.c
+# M-242 and M-243: the FAT type and the number of FATs come from the volume,
+# proved by the "M-242:" and "M-243:" checks in tests/kernel/fat_tests.c.
+#
+#  1. a FAT16 layout is accepted at any cluster count. Expect "a FAT16 layout
+#     over fewer than 4085 clusters is FAT12, and refused".
+#  2. two FATs are written whatever BPB_NumFATs says. Expect "its directory
+#     and its bytes survive".
+#  3. the root is placed after two FATs whatever BPB_NumFATs says - the test
+#     fills that place with junk, so "a file is written on it" fails.
+
+### a FAT16 layout at any cluster count
+--- old
+        (g_fat_cur->max_clusters < 4085u || g_fat_cur->max_clusters > 65524u)) {
++++ new
+        (g_fat_cur->max_clusters < 1u || g_fat_cur->max_clusters > 65524u)) {
+
+### two FATs written always
+--- old
+    for (copy = 0; copy < g_fat_cur->num_fats; copy++) {
++++ new
+    for (copy = 0; copy < 2u; copy++) {
+
+### root after two FATs always
+--- old
+    fats_end = (uint64_t)g_fat_cur->fat_lba + (uint64_t)g_fat_cur->num_fats * g_fat_cur->sectors_per_fat;
++++ new
+    fats_end = (uint64_t)g_fat_cur->fat_lba + 2u * (uint64_t)g_fat_cur->sectors_per_fat;

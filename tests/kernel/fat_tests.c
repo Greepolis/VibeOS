@@ -163,6 +163,64 @@ int test_fat(void) {
         expect(vibeos_fat_fs_driver()->mount(&m2, &g_bc, (1ull << 32) + FIRST, SECTORS, 0) != 0,
                "a partition starting past 32-bit sector numbers is not mounted at its low half");
     }
+    {
+        /* M-242: a volume under 4085 clusters is FAT12 whatever BPB_FATSz16
+         * says, and this driver reading it as FAT16 wrote two entries' worth
+         * over every one it set. Refused. */
+        vibeos_fsmount_t m2;
+        uint8_t bs[512], saved[512];
+        uint32_t spc, data_off, small;
+
+        expect(vibeos_blockcache_read(&g_bc, FIRST, bs) == 0, "M-242: read the boot sector");
+        memcpy(saved, bs, sizeof(saved));
+        spc = bs[13];
+        data_off = (uint32_t)(bs[14] | (bs[15] << 8)) + (uint32_t)bs[16] * (uint32_t)(bs[22] | (bs[23] << 8)) +
+                   ((uint32_t)(bs[17] | (bs[18] << 8)) * 32u + 511u) / 512u;
+        small = data_off + 4000u * spc;
+        bs[19] = 0;
+        bs[20] = 0;
+        bs[32] = (uint8_t)small;
+        bs[33] = (uint8_t)(small >> 8);
+        bs[34] = (uint8_t)(small >> 16);
+        bs[35] = (uint8_t)(small >> 24);
+        expect(vibeos_blockcache_write(&g_bc, FIRST, bs) == 0, "M-242: shrink the volume to 4000 clusters");
+        vibeos_fat_forget_volumes();
+        expect(vibeos_fat_fs_driver()->mount(&m2, &g_bc, FIRST, SECTORS, 0) != 0,
+               "M-242: a FAT16 layout over fewer than 4085 clusters is FAT12, and refused");
+        expect(vibeos_blockcache_write(&g_bc, FIRST, saved) == 0, "M-242: put the boot sector back");
+    }
+    {
+        /* M-243: a volume with one FAT. The table's "second copy" was written
+         * at fat_lba + sectors_per_fat - which on such a volume is the root
+         * directory - on every allocation. */
+        static uint8_t data[3000], got[3000];
+        uint8_t bs[512], zero[512], junk[512];
+        uint32_t spf, root, k, rsec;
+
+        vibeos_fat_forget_volumes();
+        expect(vibeos_blockcache_read(&g_bc, FIRST, bs) == 0, "M-243: read the boot sector");
+        spf = (uint32_t)(bs[22] | (bs[23] << 8));
+        root = FIRST + (uint32_t)(bs[14] | (bs[15] << 8)) + spf;
+        bs[16] = 1;
+        expect(vibeos_blockcache_write(&g_bc, FIRST, bs) == 0, "M-243: say one FAT");
+        memset(zero, 0, sizeof(zero));
+        memset(junk, 0xE7, sizeof(junk));
+        rsec = ((uint32_t)(bs[17] | (bs[18] << 8)) * 32u + 511u) / 512u;
+        for (k = 0; k < rsec; k++) {
+            (void)vibeos_blockcache_write(&g_bc, root + k, zero);        /* an empty root */
+            (void)vibeos_blockcache_write(&g_bc, root + spf + k, junk);  /* where two FATs put it */
+        }
+        expect(vibeos_fat_fs_driver()->mount(&g_m, &g_bc, FIRST, SECTORS, 0) == 0, "M-243: a one-FAT volume mounts");
+        for (k = 0; k < sizeof(data); k++) {
+            data[k] = (uint8_t)(k * 7u + 1u);
+        }
+        expect(mk("one.fat") == 0 && wr("one.fat", 0, data, sizeof(data)) == (long)sizeof(data),
+               "M-243: a file is written on it");
+        expect(listed("/", "one.fat") == 1 && rd("one.fat", 0, got, sizeof(got)) == (long)sizeof(got) &&
+               memcmp(got, data, sizeof(data)) == 0,
+               "M-243: and its directory and its bytes survive - the root is not a second FAT");
+        expect(fresh(SECTORS) == 0, "M-243: a fresh two-FAT volume again");
+    }
     for (i = 0; i < sizeof(big); i++) {
         big[i] = (uint8_t)(i * 11u + 7u);
     }
