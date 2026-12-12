@@ -109,6 +109,22 @@ static long rd(const char *path, uint64_t off, void *buf, uint32_t len) {
     return vibeos_fs_read_at(&g_m, &n, off, buf, len);
 }
 
+/* M-209: what the VFS reports to whoever caches a file's pages. */
+static int g_hook_calls;
+static int g_hook_locked;
+static uint64_t g_hook_id;
+static char g_hook_path[32];
+static void t_written(const vibeos_fs_node_t *nd, const char *path) {
+    g_hook_calls++;
+    g_hook_locked |= g_lock_depth != 0;
+    g_hook_id = nd ? nd->id : 0u;
+    g_hook_path[0] = 0;
+    if (path) {
+        strncpy(g_hook_path, path, sizeof(g_hook_path) - 1u);
+        g_hook_path[sizeof(g_hook_path) - 1u] = 0;
+    }
+}
+
 static int mk(const char *path) {
     vibeos_fs_node_t n;
     return vibeos_fs_create(&g_m, path, 0644u, &n);
@@ -146,6 +162,33 @@ int test_tmpfs(void) {
     g_t.lock = t_lock;
     g_t.unlock = t_unlock;
     fresh(4096);
+
+    /* ---- M-209: every change to a file's bytes is reported, after the
+     * filesystem's lock is released, naming the node; nothing that fails
+     * or changes nothing is. A page cache that is not told serves the old
+     * text of a program rewritten at the same size and time. ---- */
+    {
+        vibeos_fs_node_t hn;
+        int base;
+
+        vibeos_fs_set_written_hook(t_written);
+        g_hook_calls = 0;
+        g_hook_locked = 0;
+        expect(mk("hooked") == 0 && node("hooked", &hn) == 0, "M-209: make a file");
+        base = g_hook_calls;
+        expect(wr("hooked", 0, "abc", 3) == 3, "M-209: write");
+        expect(g_hook_calls == base + 1 && g_hook_id == hn.id && g_hook_path[0] == 0,
+               "M-209: a write reports the node it changed");
+        expect(wr("hooked", 0, "abc", 0) == 0 && g_hook_calls == base + 1,
+               "M-209: a write of nothing reports nothing");
+        expect(vibeos_fs_truncate(&g_m, &hn, 1) == 0 && g_hook_calls == base + 2 && g_hook_id == hn.id,
+               "M-209: a truncate reports the node it changed");
+        expect(!g_hook_locked, "M-209: the hook runs outside the filesystem's lock");
+        vibeos_fs_set_written_hook(0);
+        expect(wr("hooked", 0, "x", 1) == 1 && g_hook_calls == base + 2,
+               "M-209: a cleared hook is not called");
+        expect(vibeos_fs_unlink(&g_m, "hooked") == 0, "M-209: remove the file");
+    }
 
     /* ---- files: offsets, holes, sizes ---- */
     expect(node("/", &n) == 0 && n.is_dir && (n.mode & 07777u) == 01777u,

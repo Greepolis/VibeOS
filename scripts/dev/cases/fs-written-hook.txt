@@ -1,0 +1,28 @@
+# Target source: kernel/fs/vfs.c
+# M-209: the VFS tells the page cache when a file's bytes change, proved by the
+# "M-209:" checks in tests/kernel/tmpfs_tests.c.
+#
+#  1. write_at does not report. Expect "a write reports the node it changed".
+#  2. truncate does not report. Expect "a truncate reports the node it changed".
+#  3. a write that changed nothing reports. Expect "a write of nothing reports
+#     nothing".
+
+### write_at does not report
+--- old
+        if (r_ > 0 && g_written) {
+            g_written(node, 0);
++++ new
+        if (r_ > 0 && g_written && 0) {
+            g_written(node, 0);
+
+### truncate does not report
+--- old
+        if (r_ == 0 && g_written) {
++++ new
+        if (r_ == 0 && g_written && 0) {
+
+### a write of nothing reports
+--- old
+        if (r_ > 0 && g_written) {
++++ new
+        if (r_ >= 0 && g_written) {
