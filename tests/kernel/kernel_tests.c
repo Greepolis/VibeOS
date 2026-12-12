@@ -8679,6 +8679,47 @@ static int test_exfat_cyclic_directory(void) {
     return xf_cycle_case(twelve, 12u, 51u);
 }
 
+/* M-244: a file's chain that loops, read at a high offset. The walk to the
+ * cluster holding that offset was bounded only by the volume's cluster count -
+ * on a real volume four billion reads in one pread. Twelve clusters looping
+ * back to the second, more than the cache holds, and a read about ninety
+ * clusters in: it must fail, say the volume is bad, and stop near the loop. */
+static int test_exfat_cyclic_file(void) {
+    vibeos_exfat_t fs;
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    vibeos_fsmount_t mnt;
+    vibeos_fs_node_t node;
+    uint8_t buf[16];
+    uint64_t before;
+    uint32_t i;
+
+    if (xf_mount(&fs, &bc, &dev) != 0 ||
+        vibeos_fs_mount(&mnt, vibeos_exfat_ops(), &fs, "exfat") != 0) {
+        return -1;
+    }
+    memset(xf_cluster(2), 0, VIBEOS_BLOCK_SIZE);
+    (void)xf_entry(xf_cluster(2), "LOOP.BIN", 50u, 96ull * VIBEOS_BLOCK_SIZE, 0, 0);
+    for (i = 0; i < 12u; i++) {
+        xf_fat_set(50u + i, i + 1u < 12u ? 51u + i : 51u);
+    }
+    if (vibeos_fs_lookup(&mnt, "/loop.bin", &node) != 0) {
+        return -2;
+    }
+    before = vibeos_mbz_count(VIBEOS_MBZ_EXFAT_BAD_METADATA);
+    g_xf_reads = 0;
+    if (vibeos_fs_read_at(&mnt, &node, 90ull * VIBEOS_BLOCK_SIZE, buf, sizeof(buf)) > 0) {
+        return -3;
+    }
+    if (vibeos_mbz_count(VIBEOS_MBZ_EXFAT_BAD_METADATA) == before) {
+        return -4;
+    }
+    if (g_xf_reads > 40u) {
+        return -5;   /* went round the loop instead of seeing it */
+    }
+    return 0;
+}
+
 static int test_exfat_lookup_and_read(void) {
     vibeos_exfat_t fs;
     vibeos_blockcache_t bc;
@@ -11218,6 +11259,7 @@ int main(void) {
     RUN_TEST(test_iso_refusals);
     RUN_TEST(test_exfat_lookup_and_read);
     RUN_TEST(test_exfat_cyclic_directory);
+    RUN_TEST(test_exfat_cyclic_file);
     RUN_TEST(test_exfat_list);
     RUN_TEST(test_exfat_refusals);
     RUN_TEST(test_exfat_split_set);

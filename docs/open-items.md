@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-199 open in 2 registers.
+198 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 135
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 134
 
 | ID | What | Status |
 |---|---|---|
@@ -71,7 +71,6 @@ is [next-steps.md](next-steps.md).
 | M-239 | ext2_dir_find's error value treated as an inode (EEXIST/ENOENT for I/O errors); dx_find does not check internal htree node checksums and answers not-found; ... | open |
 | M-240 | ext2 read path ignores i_*time_extra while the ext4 writer uses it: one inode shows two different times (R-054) | open |
 | M-241 | Per-mount serialize lock is an unfair TAS spin with no sleep: writers to one volume busy-wait through each other's journal commits (R-055) | open |
-| M-244 | exfat_nth_cluster follows the chain without cycle detection: a looped chain and a high pread offset spin up to cluster_count (4e9) sector reads in one syscall ... | open |
 | M-245 | exFAT reads up to DataLength instead of ValidDataLength (stale data disclosed), SetChecksum unchecked, NoFatChain dirs scanned past their length, non-ASCII ... | open |
 | M-246 | exFAT and NTFS with clusters > 4 KiB refused (Windows defaults for SDXC and large NTFS volumes) (R-060) | open |
 | M-247 | NTFS reads INDX blocks into a buffer shared by the volume with no .serialize: concurrent lookups overwrite it and can return the wrong file; 8 KiB of stack in ... | open |

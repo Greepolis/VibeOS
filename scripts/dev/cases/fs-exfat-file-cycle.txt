@@ -1,0 +1,14 @@
+# Target source: kernel/fs/exfat.c
+# M-244: a file's looping chain is seen, not walked to the volume's end,
+# proved by test_exfat_cyclic_file in tests/kernel/kernel_tests.c.
+#
+#  1. the loop is never compared. Expect test_exfat_cyclic_file to fail: about
+#     ninety links read, and no bad-metadata count unless the volume ran out.
+
+### the file walk does not check for a loop
+--- old
+            if (c == mark) {
+                vibeos_mbz_hit(VIBEOS_MBZ_EXFAT_BAD_METADATA, c);
++++ new
+            if (c == mark && 0) {
+                vibeos_mbz_hit(VIBEOS_MBZ_EXFAT_BAD_METADATA, c);

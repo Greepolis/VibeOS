@@ -142,10 +142,27 @@ static uint32_t exfat_nth_cluster(vibeos_exfat_t *fs, uint32_t first, int contig
             c = cl;
         }
     }
-    for (; i < index; i++) {
-        c = exfat_next_cluster(fs, c);
-        if (c == 0u) {
-            return 0;
+    {
+        /* A file's chain that loops was followed up to the volume's cluster
+         * count - four billion reads in one pread at a high offset (M-244).
+         * Brent's check, as the directory walk has: a loop is found in about
+         * as many links as it is long. */
+        uint32_t mark = c, power = 1u, since = 0u;
+
+        for (; i < index; i++) {
+            c = exfat_next_cluster(fs, c);
+            if (c == 0u) {
+                return 0;
+            }
+            if (c == mark) {
+                vibeos_mbz_hit(VIBEOS_MBZ_EXFAT_BAD_METADATA, c);
+                return 0;
+            }
+            if (++since == power) {
+                mark = c;
+                power <<= 1;
+                since = 0u;
+            }
         }
     }
     {
