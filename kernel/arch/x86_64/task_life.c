@@ -104,6 +104,33 @@ static void hw_file_id_fill(uint32_t slot, const char *path, const vibeos_fs_nod
     g_cached_files[slot].node = *node;
 }
 
+/* A file was written (vfs.c's hook, M-209). An identity naming it drops its
+ * pages now and remembers no node, so the next load compares unequal and moves
+ * the generation - the replace path below, taken because the file changed
+ * rather than because its size or times happened to. A rewrite that kept size
+ * and FAT's two-second times used to run the old program. Matched on the
+ * node's id, which is per filesystem: a write to a namesake id elsewhere costs
+ * a reload, never a stale page. */
+static void hw_file_written(const vibeos_fs_node_t *node, const char *path) {
+    uint32_t i;
+
+    hw_spin_lock_named(&g_file_id_lock, __func__);
+    for (i = 0; i < g_cached_file_count; i++) {
+        hw_cached_file_t *c = &g_cached_files[i];
+
+        if ((node && c->node.id == node->id) || (path && hw_streq_n(c->path, path))) {
+            vibeos_cache_forget(i + 1u);
+            c->node.size = ~0ull;
+            c->node.mtime_ns = 0;
+        }
+    }
+    hw_spin_unlock(&g_file_id_lock);
+}
+
+void hw_file_id_init(void) {
+    vibeos_fs_set_written_hook(hw_file_written);
+}
+
 /* The identity for `path`, whose node is `node` - looked up by the caller, or
  * held by a description (M-106). */
 static uint32_t hw_file_id_node(const char *path, const vibeos_fs_node_t *nodep) {
@@ -1326,6 +1353,8 @@ static void hw_idle_loop(void) {
             if (now != 0u && now - last >= 1000000000ull) {
                 last = now;
                 vibeos_fs_tick_all();
+                hw_rtc_resync();
+                hw_boot_stack_check();
             }
         }
         hw_sched_point("block");
@@ -2112,6 +2141,22 @@ int hw_signal_send(int task_index, uint32_t sig, const vibeos_siginfo_t *info) {
      * between - a null dereference in the kernel for a kill that lost a race
      * with exit. */
     ps = __atomic_load_n(&g_tasks[task_index].ps, __ATOMIC_ACQUIRE);
+    /* The copy is safe to use only if exit cannot put it meanwhile, and exit
+     * clears and puts it under g_sched_lock (M-215). A task raising a signal
+     * on itself is safe without it - it is running, so it is not exiting:
+     * the fault path and pwrite's SIGXFSZ do that, and were the only callers
+     * without the lock on the first boots measured. Any other is named here,
+     * the first sixteen times, with its return address for symbolize.py, and
+     * a WARN line is a problem the gate reports. */
+    if (task_index != hw_current_task() &&
+        !(g_sched_lock.locked && g_sched_lock.owner_cpu == (int)vibeos_x86_64_cpu_id())) {
+        static uint32_t unlocked_told;
+
+        if (__atomic_fetch_add(&unlocked_told, 1u, __ATOMIC_RELAXED) < 16u) {
+            hw_log(VIBEOS_LOG_WARN, 0u, (uint64_t)(uintptr_t)__builtin_return_address(0),
+                   (uint64_t)sig, "signal raised without the scheduler lock (M-215; a0 = caller, a1 = signal)");
+        }
+    }
     if (!g_tasks[task_index].id.is_user || hw_slot_state(task_index) == HW_TASK_FREE ||
         ps == 0) {
         return -1;   /* no process left to hold a disposition: it is exiting */

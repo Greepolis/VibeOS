@@ -100,7 +100,9 @@ static void put_dec(char *out, uint32_t *at, uint32_t v, uint32_t width) {
     }
 }
 
-void hw_rtc_bringup(void) {
+/* Read the chip and set the wall clock from it. `report` is the bring-up's
+ * call, which prints what it found; the resync's is quiet. */
+static void rtc_sync(int report) {
     rtc_raw_t a, b;
     uint8_t status_b;
     uint32_t sec, min, hour, day, mon, year, tries = 0;
@@ -113,7 +115,9 @@ void hw_rtc_bringup(void) {
      * the in-progress check. */
     do {
         if (rtc_read_once(&a) != 0 || rtc_read_once(&b) != 0) {
-            vibeos_x86_64_serial_puts("[RTC] no clock: the chip never left its update; wall time is uptime\n");
+            if (report) {
+                vibeos_x86_64_serial_puts("[RTC] no clock: the chip never left its update; wall time is uptime\n");
+            }
             return;
         }
     } while (!rtc_same(&a, &b) && ++tries < 8u);
@@ -143,11 +147,27 @@ void hw_rtc_bringup(void) {
     }
     if (mon < 1u || mon > 12u || day < 1u || day > 31u || hour > 23u || min > 59u || sec > 60u ||
         year < 2000u || year > 2299u) {   /* a century byte nobody keeps reads as anything (M-204) */
-        vibeos_x86_64_serial_puts("[RTC] the clock reads no date; wall time is uptime\n");
+        if (report) {
+            vibeos_x86_64_serial_puts("[RTC] the clock reads no date; wall time is uptime\n");
+        }
         return;
     }
     secs = days_from_civil((int64_t)year, mon, day) * 86400 + (int64_t)(hour * 3600u + min * 60u + sec);
-    g_wall_base_ticks = (uint64_t)secs * VIBEOS_HW_TIMER_HZ - g_timer_ticks;
+    {
+        uint64_t base = (uint64_t)secs * VIBEOS_HW_TIMER_HZ - g_timer_ticks;
+        uint64_t was = __atomic_load_n(&g_wall_base_ticks, __ATOMIC_ACQUIRE);
+        uint64_t off = base > was ? base - was : was - base;
+
+        /* A resync moves the clock only for a drift of two seconds or more:
+         * the chip counts whole seconds, and stepping on every disagreement
+         * would make the wall clock jitter by one. */
+        if (report || off >= 2u * VIBEOS_HW_TIMER_HZ) {
+            __atomic_store_n(&g_wall_base_ticks, base, __ATOMIC_RELEASE);
+        }
+    }
+    if (!report) {
+        return;
+    }
 
     put_dec(line, &at, year, 4);
     line[at++] = '-';
@@ -169,4 +189,36 @@ void hw_rtc_bringup(void) {
     vibeos_x86_64_serial_print_hex((uint64_t)secs);
     vibeos_x86_64_serial_puts("\n");
     vibeos_x86_64_serial_unlock();
+}
+
+void hw_rtc_bringup(void) {
+    rtc_sync(1);
+}
+
+/* The page under the boot stack (entry.s) is zero unless the stack ran into
+ * it (M-206). Here because it is called from the same idle tick as the
+ * resync, not because it is about the clock. */
+void hw_boot_stack_check(void) {
+    extern const uint64_t vibeos_boot_stack_guard[512];
+    uint32_t i;
+
+    for (i = 0; i < 512u; i++) {
+        if (vibeos_boot_stack_guard[i] != 0u) {
+            hw_panic("boot stack overflowed into its guard page");
+        }
+    }
+}
+
+/* The wall clock is the boot's RTC reading plus timer ticks, and ticks arrive
+ * late under load - three TCG guests at once lose seconds a minute - so it
+ * drifted from the chip for as long as the machine ran (M-204). Core 0 calls
+ * this from its idle loop; it re-reads the chip at most every ten minutes. */
+void hw_rtc_resync(void) {
+    static uint64_t last;
+
+    if (g_timer_ticks - last < 600u * VIBEOS_HW_TIMER_HZ) {
+        return;
+    }
+    last = g_timer_ticks;
+    rtc_sync(0);
 }

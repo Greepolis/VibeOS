@@ -697,6 +697,9 @@ int hw_map_pe_image(int slot, const struct vibeos_file *f, uint64_t *base, uint6
  * ticks the wall clock is ahead of ks_ticks(). 0: no reading. */
 extern uint64_t g_wall_base_ticks;
 void hw_rtc_bringup(void);
+void hw_rtc_resync(void);
+void hw_boot_stack_check(void);   /* M-206: the boot stack's guard page is still zero */   /* M-204: core 0's idle loop, at most every ten minutes */
+void hw_file_id_init(void);       /* M-209: register the VFS write hook */
 
 /* ---- shared with the task lifecycle (task_life.c) ---------------------------
  *

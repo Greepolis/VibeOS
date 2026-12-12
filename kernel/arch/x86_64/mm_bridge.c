@@ -1603,6 +1603,7 @@ void hw_pmm_bringup(const vibeos_boot_info_t *boot_info) {
             vibeos_exec_set_auditor(hw_cache_audit);
             vibeos_cache_init(g_cache_table, VIBEOS_HW_CACHE_ENTRIES,
                               hw_cache_read, 0);
+            hw_file_id_init();   /* M-209: writes reach the identities */
             prefix = (uint64_t)g_hw_pmm.offset_bytes;
             if (vibeos_frame_init((uint64_t)g_hw_pmm.base,
                                   (uint64_t)g_hw_pmm.size_bytes,

@@ -46,9 +46,10 @@ _start:
     # Align stack to 16 bytes as required by System V AMD64 ABI
     and $~15, %rsp
     
-    # Handle Multiboot2 entry (QEMU)
-    # QEMU sets: EBX = magic (0x36d76289), EAX = pointer to multiboot info
-    cmp $0x36d76289, %ebx
+    # Handle Multiboot2 entry. The specification puts the magic in EAX and
+    # the information pointer in EBX; this compared EBX, the wrong one, so a
+    # Multiboot2 entry was taken for the loader's (M-206).
+    cmp $0x36d76289, %eax
     
     # If loaded by multiboot2, clear RDI/RSI (not set by QEMU)
     jne .bootloader_mode
@@ -85,6 +86,13 @@ _start:
 # interrupt handler nests onto the same stack, so it needs real headroom.
 .section .bss
 .align 4096
+# A page nothing should touch, under the stack (M-206). The kernel's map is
+# 2 MiB pages, so it cannot be unmapped to fault; it is zero like all of .bss
+# and core 0's idle loop checks that it still is (hw_boot_stack_check) - an
+# overflow is found within a second rather than never.
+.global vibeos_boot_stack_guard
+vibeos_boot_stack_guard:
+    .space 4096
 stack_base:
     .space 16384
 stack_top:

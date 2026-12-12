@@ -146,6 +146,12 @@ long vibeos_fs_read_at(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node,
     }
 }
 
+static void (*g_written)(const vibeos_fs_node_t *node, const char *path);
+
+void vibeos_fs_set_written_hook(void (*fn)(const vibeos_fs_node_t *node, const char *path)) {
+    g_written = fn;
+}
+
 long vibeos_fs_write_file(vibeos_fsmount_t *mnt, const char *path,
                            const void *buf, uint32_t len) {
     if (!vibeos_fs_is_mounted(mnt) || !path || !buf) {
@@ -163,6 +169,9 @@ long vibeos_fs_write_file(vibeos_fsmount_t *mnt, const char *path,
         fs_enter(mnt);
         r_ = mnt->ops->write_file(mnt->fs, path, buf, len);
         fs_leave(mnt);
+        if (r_ >= 0 && g_written) {
+            g_written(0, path);
+        }
         return r_;
     }
 }
@@ -466,6 +475,9 @@ long vibeos_fs_write_at(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node,
         fs_enter(mnt);
         r_ = mnt->ops->write_at(mnt->fs, node, offset, buf, len);
         fs_leave(mnt);
+        if (r_ > 0 && g_written) {
+            g_written(node, 0);
+        }
         return r_;
     }
 }
@@ -486,6 +498,9 @@ int vibeos_fs_truncate(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uint
         fs_enter(mnt);
         r_ = mnt->ops->truncate(mnt->fs, node, size);
         fs_leave(mnt);
+        if (r_ == 0 && g_written) {
+            g_written(node, 0);
+        }
         return r_;
     }
 }

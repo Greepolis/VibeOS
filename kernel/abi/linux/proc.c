@@ -327,7 +327,11 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
          * ready, or a fast child ran to its end first - clang Debug's CI boot.
          * Not earlier: the child's pending set is cleared above. */
         if (win64 && win64[5]) {
+            /* Under the scheduler's lock, as every signal to another task is
+             * raised (M-215): the instrument in hw_signal_send named this. */
+            ks_lock(ks_sched_lock(), __func__);
             (void)ks_signal_send(idx, VIBEOS_SIGSTOP, 0);
+            ks_unlock(ks_sched_lock());
         }
         (void)ks_set_state(idx, VIBEOS_TASK_READY, __func__);
         ks_mark_ready(idx, "fork");
