@@ -53,8 +53,18 @@ static void uefi_direct_serial_putc(uint8_t ch) {
     if (!g_direct_serial_ready) {
         return;
     }
-    while ((uefi_inb((uint16_t)(UEFI_COM1_BASE + UEFI_UART_LSR)) & UEFI_UART_LSR_THRE) == 0u) {
-        /* Wait for transmitter to become ready. */
+    {
+        /* Bounded, as the kernel's is (M-196): a UART that never says ready
+         * hung the loader at its first print. Past the bound the port is
+         * written off and the boot goes on without serial output. */
+        uint32_t polls = 0;
+
+        while ((uefi_inb((uint16_t)(UEFI_COM1_BASE + UEFI_UART_LSR)) & UEFI_UART_LSR_THRE) == 0u) {
+            if (++polls >= 50000000u) {
+                g_direct_serial_ready = 0;
+                return;
+            }
+        }
     }
     uefi_outb((uint16_t)(UEFI_COM1_BASE + UEFI_UART_THR), ch);
 }
