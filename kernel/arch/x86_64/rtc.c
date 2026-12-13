@@ -211,8 +211,8 @@ void hw_boot_stack_check(void) {
 
 /* The wall clock is the boot's RTC reading plus timer ticks, and ticks arrive
  * late under load - three TCG guests at once lose seconds a minute - so it
- * drifted from the chip for as long as the machine ran (M-204). Core 0 calls
- * this from its idle loop; it re-reads the chip at most every ten minutes. */
+ * drifted from the chip for as long as the machine ran (M-204). An idle core
+ * calls this, one at a time (M-220); it re-reads the chip at most every ten minutes. */
 void hw_rtc_resync(void) {
     static uint64_t last;
 

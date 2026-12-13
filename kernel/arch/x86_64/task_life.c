@@ -1343,18 +1343,26 @@ int hw_task_adopt_kernel(void) {
 static void hw_idle_loop(void) {
     for (;;) {
         /* The filesystems' background work (E4-016): a transaction that has
-         * waited past its commit interval is committed by core 0 when it has
+         * waited past its commit interval is committed by whichever core has
          * nothing else to do - there is no kernel thread for it. At most once
-         * a second, and only when the clock is set. */
-        if (hw_this_cpu()->index == 0) {
+         * a second, and only when the clock is set. It was core 0's alone,
+         * and a core 0 kept busy never committed anything (M-220); any idle
+         * core does it now, one at a time - the RTC re-read inside is port
+         * I/O with no lock of its own. */
+        {
+            static volatile uint32_t busy;
             static uint64_t last;
-            uint64_t now = vibeos_fs_now_ns();
 
-            if (now != 0u && now - last >= 1000000000ull) {
-                last = now;
-                vibeos_fs_tick_all();
-                hw_rtc_resync();
-                hw_boot_stack_check();
+            if (!__sync_lock_test_and_set(&busy, 1u)) {
+                uint64_t now = vibeos_fs_now_ns();
+
+                if (now != 0u && now - last >= 1000000000ull) {
+                    last = now;
+                    vibeos_fs_tick_all();
+                    hw_rtc_resync();
+                    hw_boot_stack_check();
+                }
+                __sync_lock_release(&busy);
             }
         }
         hw_sched_point("block");
