@@ -1951,7 +1951,7 @@ int hw_umount_one(const char *path) {
         /* Said, so that the boot gate can ask that it happened. */
         vibeos_x86_64_serial_lock();
         vibeos_x86_64_serial_puts("[IO] UMOUNT_SYNC at=");
-        vibeos_x86_64_serial_puts(path);
+        vibeos_x86_64_serial_puts_name(path);
         vibeos_x86_64_serial_puts(sr == 0 ? " rc=0\n" : " rc=failed\n");
         vibeos_x86_64_serial_unlock();
     }

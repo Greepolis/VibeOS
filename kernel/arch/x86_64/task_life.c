@@ -454,7 +454,7 @@ int hw_exec_refuse(vibeos_exec_fail_t why, const char *path,
     vibeos_x86_64_serial_puts("[EXEC] refused reason=");
     vibeos_x86_64_serial_puts(name);
     vibeos_x86_64_serial_puts(" path=");
-    vibeos_x86_64_serial_puts(path && path[0] ? path : "-");
+    vibeos_x86_64_serial_puts_name(path && path[0] ? path : "-");
     if (detail && detail[0]) {
         vibeos_x86_64_serial_puts(" at=");
         vibeos_x86_64_serial_puts(detail);
@@ -781,7 +781,7 @@ int hw_proc_create(hw_proc_t *p, hw_procstate_t *ps,
          * call, or bracketed so it is one. */
         vibeos_x86_64_serial_lock();
         vibeos_x86_64_serial_puts("[EXEC] interpreter ");
-        vibeos_x86_64_serial_puts(img.interp);   /* as the program named it */
+        vibeos_x86_64_serial_puts_name(img.interp);   /* as the program named it */
         vibeos_x86_64_serial_puts(" at 0x");
         vibeos_x86_64_serial_print_hex(bias);
         vibeos_x86_64_serial_puts("\n");

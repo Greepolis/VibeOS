@@ -24,6 +24,8 @@ int vibeos_x86_64_validate_boot_environment(uint32_t feature_flags);
 int vibeos_x86_64_serial_init(void);
 void vibeos_x86_64_serial_putc(char c);
 void vibeos_x86_64_serial_puts(const char *s);
+/* A name a user chose, control bytes as \xNN (M-225). */
+void vibeos_x86_64_serial_puts_name(const char *s);
 void vibeos_x86_64_serial_log_only(const char *s);
 /* The screen shows only programs' output from now (1), or everything (0). */
 void vibeos_x86_64_console_screen_users(int on);

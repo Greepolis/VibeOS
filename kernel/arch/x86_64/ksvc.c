@@ -1055,6 +1055,7 @@ int ks_pgrp_orphaned(uint32_t pgid) { return hw_pgrp_is_orphaned(pgid); }
 void ks_con_lock(void) { vibeos_x86_64_serial_lock(); }
 void ks_con_unlock(void) { vibeos_x86_64_serial_unlock(); }
 void ks_con_puts(const char *s) { vibeos_x86_64_serial_puts(s); }
+void ks_con_puts_name(const char *s) { vibeos_x86_64_serial_puts_name(s); }
 void ks_con_log_only(const char *s) { vibeos_x86_64_serial_log_only(s); }
 void ks_con_screen_users(void) { vibeos_x86_64_console_screen_users(1); }
 void ks_con_user_bytes(int on) { vibeos_x86_64_console_user_bytes(on); }

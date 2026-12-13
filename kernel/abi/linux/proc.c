@@ -1543,7 +1543,7 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
                "execve rejected the program image");
         ks_con_lock();
         ks_con_puts("[EXEC] image rejected: ");
-        ks_con_puts(path);
+        ks_con_puts_name(path);
         ks_con_puts(" bytes=0x");
         ks_con_hex((uint64_t)n);
         ks_con_puts("\n");
@@ -1846,7 +1846,7 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
            "execve loaded a program (a0 = bytes, a1 = entry)");
     ks_con_lock();
     ks_con_puts("[EXEC] ");
-    ks_con_puts(path);
+    ks_con_puts_name(path);
     ks_con_puts(" bytes=0x");
     ks_con_hex((uint64_t)n);
     ks_con_puts(" entry=0x");

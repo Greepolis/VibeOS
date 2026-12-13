@@ -1862,6 +1862,27 @@ void ks_con_puts(const char *s) {
     g_con[g_con_len] = 0;
 }
 void ks_con_log_only(const char *s) { ks_con_puts(s); }
+/* As the machine's: the same escaping, so a host test sees what the log would. */
+void ks_con_puts_name(const char *s) {
+    static const char hex[] = "0123456789abcdef";
+    char e[5];
+
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+
+        if (c < 0x20u || c == 0x7Fu || c == '\\') {
+            e[0] = '\\';
+            e[1] = 'x';
+            e[2] = hex[c >> 4];
+            e[3] = hex[c & 0xFu];
+            e[4] = 0;
+        } else {
+            e[0] = (char)c;
+            e[1] = 0;
+        }
+        ks_con_puts(e);
+    }
+}
 void ks_con_screen_users(void) {}
 void ks_con_user_bytes(int on) { (void)on; }
 void ks_con_putc(char c) {

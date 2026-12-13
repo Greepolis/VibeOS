@@ -1138,6 +1138,17 @@ static void t_mount_options(void) {
     expect(SYS3(59, ustr("/tmp/prog"), 0, 0) == -VIBEOS_EACCES, "noexec: execve is EACCES, the superuser included");
     vibeos_fs_set_flags(m, 0);
     expect(SYS3(59, ustr("/tmp/prog"), 0, 0) != -VIBEOS_EACCES, "without noexec it is refused for what the file is");
+    {
+        /* M-225: a name with a line in it is logged as one line. */
+        size_t mark = strlen(kf_console());
+        tmp_put("/tmp/p\n[SCHED] forged", "MZxx");   /* reaches the image, which the fake refuses */
+        (void)SYS2(90, ustr("/tmp/p\n[SCHED] forged"), 0755);
+        expect(SYS3(59, ustr("/tmp/p\n[SCHED] forged"), 0, 0) == -VIBEOS_ENOMEM &&
+               strstr(kf_console() + mark, "image rejected: /tmp/p\\x0a[SCHED] forged") != 0,
+               "execve reached the image and logged the path escaped (M-225)");
+        expect(strstr(kf_console() + mark, "\n[SCHED] forged") == 0,
+               "a path with a newline in it cannot write a kernel line of its own (M-225)");
+    }
 
     vibeos_fs_set_flags(m, VIBEOS_MNT_NOSUID | VIBEOS_MNT_NODEV | VIBEOS_MNT_NOEXEC);
     expect(SYS2(137, ustr("/tmp/keep"), ufs) == 0 && sf->f_flags == (2 | 4 | 8), "statfs says ST_NOSUID|ST_NODEV|ST_NOEXEC");

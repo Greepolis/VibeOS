@@ -400,6 +400,9 @@ int ks_pgrp_orphaned(uint32_t pgid);
 void ks_con_lock(void);
 void ks_con_unlock(void);
 void ks_con_puts(const char *s);
+/* A name a user chose - a path above all - with its control bytes and
+ * backslashes as \xNN, so it cannot write a line of its own (M-225). */
+void ks_con_puts_name(const char *s);
 void ks_con_log_only(const char *s);   /* the serial log, not the screen */
 /* Somebody is at the terminal: from now the screen shows programs' output and
  * not the kernel's log (docs/shell/s7.md step 4). */

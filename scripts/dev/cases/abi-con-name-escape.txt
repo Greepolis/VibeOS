@@ -1,0 +1,15 @@
+# Target source: kernel/abi/linux/proc.c
+# M-225: a path execve logs is printed through ks_con_puts_name, control bytes
+# as \xNN, proved by the "/tmp/p\n[SCHED] forged" check in tests/kernel/
+# linux_abi_tests.c (verify-host-quick.sh).
+#
+#  1. the rejected image's path printed raw. Expect FAIL:linux_abi "a path
+#     with a newline in it".
+
+### execve's refusal prints the path raw
+--- old
+        ks_con_puts("[EXEC] image rejected: ");
+        ks_con_puts_name(path);
++++ new
+        ks_con_puts("[EXEC] image rejected: ");
+        ks_con_puts(path);

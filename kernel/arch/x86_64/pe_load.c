@@ -352,7 +352,7 @@ int hw_pe_map_images(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *hdr,
 
     vibeos_x86_64_serial_lock();
     vibeos_x86_64_serial_puts("[EXEC] NT program ");
-    vibeos_x86_64_serial_puts(path && path[0] ? path : "-");
+    vibeos_x86_64_serial_puts_name(path && path[0] ? path : "-");
     vibeos_x86_64_serial_puts(" at 0x");
     vibeos_x86_64_serial_print_hex(exe->image_base);
     if (exe->delta != 0) {

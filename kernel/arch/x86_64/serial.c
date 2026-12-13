@@ -343,6 +343,33 @@ void vibeos_x86_64_serial_puts(const char *s) {
     serial_unlock();
 }
 
+/* A name somebody chose - a path given to execve, umount, a PE loader - is
+ * printed with its control bytes and backslashes as \xNN (M-225). Raw, a
+ * "\n[SCHED] ..." in a file name wrote a kernel line the boot gate reads as
+ * the kernel's, and an ESC drove the terminal. Bytes from 0x80 up pass: they
+ * are UTF-8, and a name in another script is still a name. */
+void vibeos_x86_64_serial_puts_name(const char *s) {
+    static const char hex[] = "0123456789abcdef";
+
+    if (!s || !vibeos_x86_64_serial_can_io()) {
+        return;
+    }
+    serial_lock();
+    for (const char *p = s; *p; ++p) {
+        unsigned char c = (unsigned char)*p;
+
+        if (c < 0x20u || c == 0x7Fu || c == '\\') {
+            vibeos_x86_64_serial_putc('\\');
+            vibeos_x86_64_serial_putc('x');
+            vibeos_x86_64_serial_putc(hex[c >> 4]);
+            vibeos_x86_64_serial_putc(hex[c & 0xFu]);
+        } else {
+            vibeos_x86_64_serial_putc((char)c);
+        }
+    }
+    serial_unlock();
+}
+
 void vibeos_x86_64_serial_print_hex(uint64_t value) {
     const char *hex_chars = "0123456789abcdef";
     serial_lock();
