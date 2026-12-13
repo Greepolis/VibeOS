@@ -1624,6 +1624,29 @@ long ext2_op_read_at(void *fsv, const vibeos_fs_node_t *node,
     return (long)done;
 }
 
+/* A name a listing can hand out (M-239): no '/' and no NUL in it. Linux's
+ * getdents refuses such an entry as corruption (verify_dirent_name); handed
+ * on, "a/b" names a path that is not there and a NUL cuts the name short,
+ * so it is left out of the listing - consistently, so indices do not move.
+ * 1 for a name to list, 0 for one to skip, -1 when it cannot be read. */
+static int dir_name_listable(vibeos_ext2_t *fs, uint64_t phys, uint32_t off, uint32_t nlen) {
+    uint8_t got[255];
+    uint32_t i;
+
+    if (nlen > sizeof(got)) {
+        return 0;
+    }
+    if (ext2_read_part(fs, phys, off + 8u, got, nlen) != 0) {
+        return -1;
+    }
+    for (i = 0; i < nlen; i++) {
+        if (got[i] == '/' || got[i] == 0u) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 int ext2_op_list(void *fsv, const char *path, uint32_t index, char *name,
                         uint32_t name_cap, uint64_t *out_size, int *out_is_dir) {
     vibeos_ext2_t *fs = (vibeos_ext2_t *)fsv;
@@ -1661,7 +1684,12 @@ int ext2_op_list(void *fsv, const char *path, uint32_t index, char *name,
             return -1;
         }
         while ((r = dir_entry_at(fs, phys, off, &ino, &reclen, &nlen)) == 1) {
-            if (ino != 0u && nlen > 0u) {
+            int listable = ino != 0u && nlen > 0u ? dir_name_listable(fs, phys, off, nlen) : 0;
+
+            if (listable < 0) {
+                return -1;
+            }
+            if (listable) {
                 if (seen == index) {
                     uint32_t take = nlen < name_cap - 1u ? nlen : name_cap - 1u;
 

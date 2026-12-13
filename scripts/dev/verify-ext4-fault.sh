@@ -155,4 +155,23 @@ for i in $(seq 1 300); do printf 'fail\tEEXIST\tcreate\t/big/file-with-a-longer-
 (cd "$T" && "$EX" apply) > "$T/ex.log" 2>&1
 grep -q "gave 0, wanted" "$T/ex.log" && fail "$(grep -m1 "gave 0," "$T/ex.log")" dx_node_not_checked
 
+
+# M-239: a name with '/' in it is not listed. dd turns "abc" into "a/c"
+# and ext4-leaf-recsum.py makes the block's checksum hold again, so the
+# edit is the only thing wrong with it.
+rm -f "$T/fs.img"
+truncate -s 16M "$T/fs.img"
+mkfs.ext4 -q -F -b 4096 -O metadata_csum "$T/fs.img" > "$T/mkfs.log" 2>&1 || fail "$(head -1 "$T/mkfs.log")" mkfs_failed
+debugfs -w -f - "$T/fs.img" > "$T/debugfs.log" 2>&1 << EOF || fail "$(head -1 "$T/debugfs.log")" debugfs_names
+write $T/hello /abc
+write $T/hello /keep
+EOF
+at="$(python3 -c 'import sys; d=open(sys.argv[1],"rb").read(); print(d.find(b"\x03\x01abc"))' "$T/fs.img")"
+[ "$at" -gt 0 ] || fail "the entry for /abc was not found on the volume" name_entry_unknown
+printf 'a/c' | dd of="$T/fs.img" bs=1 seek=$((at + 2)) conv=notrunc status=none
+python3 "scripts/dev/ext4-leaf-recsum.py" "$T/fs.img" $((at / 4096)) 2 || fail "the leaf checksum could not be rewritten" name_recsum_failed
+(cd "$T" && "$EX" walk) > "$T/walk.txt" 2> "$T/walk.err"
+awk '{print $1}' "$T/walk.txt" | grep -qx '/keep' || fail "$(head -1 "$T/walk.err")" names_walk_lost_keep
+awk '{print $1}' "$T/walk.txt" | grep -q '^/a/c$' && fail "a name with '/' was listed" slash_name_listed
+
 echo "ext4_fault=ok"

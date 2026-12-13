@@ -1,0 +1,12 @@
+# Target source: kernel/fs/ext2.c
+# M-239: a directory entry whose name holds '/' or NUL is not listed,
+# proved by the name check in scripts/dev/verify-ext4-fault.sh
+# (SABOTAGE_VERIFY: build, then bash scripts/dev/verify-ext4-fault.sh).
+#
+#  1. a '/' in a name is let through. Expect reason=slash_name_listed.
+
+### a name with '/' is listed as it is on disk
+--- old
+        if (got[i] == '/' || got[i] == 0u) {
++++ new
+        if (got[i] == 0u) {
