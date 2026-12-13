@@ -330,6 +330,22 @@ static void t_kill_threads(void) {
            "tgkill: a thread outside the group named is ESRCH before it is EPERM");
 }
 
+/* M-257: open(O_CREAT) whose name another task makes between the walk and the
+ * create opens that file, as Linux retries; with O_EXCL it is still EEXIST. */
+static void t_open_creat_race(void) {
+    long fd;
+
+    fresh(85);
+    kf_fs_race_create("/r");
+    fd = SYS3(2, ustr("r"), 0x42 /* O_CREAT|O_RDWR */, 0644);
+    expect(fd >= 3, "O_CREAT that loses the race to another creator opens the file it made (M-257)");
+    expect(fd >= 3 && SYS3(0, (uint64_t)fd, kf_ualloc(8), 8) == 6,
+           "and the file opened is the other task's, with its contents");
+    kf_fs_race_create("/x");
+    expect(SYS3(2, ustr("x"), 0xC2 /* O_CREAT|O_EXCL|O_RDWR */, 0644) == -VIBEOS_EEXIST,
+           "O_EXCL that loses the same race is still EEXIST");
+}
+
 /* A lock range whose start is before the file is EINVAL before its length is
  * applied: INT64_MIN and a negative length overflowed on the way (#25). */
 static void t_flock_range_overflow(void) {
@@ -8427,6 +8443,7 @@ static void (*const g_handler_groups[])(void) = {
     t_kill_threads,
     t_mremap_lock_rollback,
     t_flock_range_overflow,
+    t_open_creat_race,
     t_registry_answers,
     t_uname_and_clock,
     t_wall_clock,

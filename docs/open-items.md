@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-195 open in 2 registers.
+194 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 131
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 130
 
 | ID | What | Status |
 |---|---|---|
@@ -80,7 +80,6 @@ is [next-steps.md](next-steps.md).
 | M-254 | munmap and the NT frees pay a per-page cost over sparse reservations (64 GiB = 16 M PTE visits under the mm lock with IF=0) (R-069) | open |
 | M-255 | Every unimplemented Linux syscall prints a serial line under the console lock with no rate limit; counters not atomic (R-070) | open |
 | M-256 | console_write holds the serial lock (IF=0) for the whole requested length, copying from user under it; len uncapped - a 64 MiB write masks interrupts for ... | open |
-| M-257 | open(O_CREAT) without O_EXCL fails with EEXIST when another task creates the name between walk and create; Linux retries the open (R-072) | open |
 | M-258 | getdents cursor is an entry index: listing is O(N^2) plus a full-path lookup per entry, >1M entries truncated, and deleting read entries skips the same number ... | open |
 | M-259 | TTY_REGISTERED is 16 while 32 ptys plus the console exist: past 16, ptys are not registered - no SIGHUP to the foreground group, one-terminal-per-session not ... | open |
 | M-260 | tcsetpgrp needs a task whose pid equals the pgid: a group whose leader exited cannot be put in the foreground (EPERM) (R-075) | open |

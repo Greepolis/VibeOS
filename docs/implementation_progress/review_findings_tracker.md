@@ -503,7 +503,7 @@ per-call work bounds and double path resolution.
 | M-254 | M | munmap and the NT frees pay a per-page cost over sparse reservations (64 GiB = 16 M PTE visits under the mm lock with IF=0) (R-069) | open |
 | M-255 | M | Every unimplemented Linux syscall prints a serial line under the console lock with no rate limit; counters not atomic (R-070) | open |
 | M-256 | M | console_write holds the serial lock (IF=0) for the whole requested length, copying from user under it; len uncapped - a 64 MiB write masks interrupts for seconds to hours and other CPUs take the lock anyway (R-071) | open |
-| M-257 | M | open(O_CREAT) without O_EXCL fails with EEXIST when another task creates the name between walk and create; Linux retries the open (R-072) | open |
+| M-257 | M | open(O_CREAT) without O_EXCL fails with EEXIST when another task creates the name between walk and create; Linux retries the open (R-072) | fixed (2026-12-13): openat walks again when its create finds the name made since the walk, as Linux retries, at most four times; O_EXCL is still EEXIST - t_open_creat_race (the fake kernel makes the name between walk and create), `abi-open-creat-race.txt` red |
 | M-258 | M | getdents cursor is an entry index: listing is O(N^2) plus a full-path lookup per entry, >1M entries truncated, and deleting read entries skips the same number of others (rm -r leaves entries, ENOTEMPTY) (R-073) | open |
 | M-259 | M | TTY_REGISTERED is 16 while 32 ptys plus the console exist: past 16, ptys are not registered - no SIGHUP to the foreground group, one-terminal-per-session not enforced (R-074) | open |
 | M-260 | M | tcsetpgrp needs a task whose pid equals the pgid: a group whose leader exited cannot be put in the foreground (EPERM) (R-075) | open |

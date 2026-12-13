@@ -98,6 +98,9 @@ long kf_call(kf_entry_t entry, uint64_t nr, uint64_t a0, uint64_t a1, uint64_t a
 
 /* The filesystem: files and directories by absolute path. */
 void kf_fs_add(const char *path, const void *data, uint32_t len, int is_dir);
+/* The next create of `path` finds it made by somebody else first (M-257):
+ * the file appears, and that create answers EEXIST. */
+void kf_fs_race_create(const char *path);
 
 /* The network: up, with this address, and a peer whose ARP entry is known.
  * Frames the stack transmits are counted and the last one kept. */

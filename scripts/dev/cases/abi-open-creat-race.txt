@@ -1,0 +1,17 @@
+# Target source: kernel/abi/linux/fs.c
+# M-257: open(O_CREAT) without O_EXCL that loses the create to another task
+# walks again and opens what is there, proved by t_open_creat_race in
+# tests/kernel/linux_abi_tests.c (verify-host-quick.sh).
+#
+#  1. no retry: the lost race is answered EEXIST. Expect FAIL:linux_abi
+#     "O_CREAT that loses the race".
+#
+# Not a case: dropping the retry's O_EXCL test. It went NOT RED, correctly -
+# the second walk finds the name and vibeos_open_path answers O_CREAT|O_EXCL
+# on an existing name with EEXIST itself, so the test only saves a walk.
+
+### a lost create race is EEXIST
+--- old
+    if (!f && err == -VIBEOS_EEXIST && !w.exists && !(flags & VIBEOS_O_EXCL) && ++tries < 4u) {
++++ new
+    if (0 && !f && err == -VIBEOS_EEXIST && !w.exists && !(flags & VIBEOS_O_EXCL) && ++tries < 4u) {

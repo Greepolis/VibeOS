@@ -879,6 +879,7 @@ long linux_sys_openat(uint64_t dirfd, uint64_t path_uptr, uint64_t flags, uint64
     vibeos_path_t w;
     vibeos_file_t *f;
     long err;
+    uint32_t tries = 0;
 
     if (ks_current() < 0 || !ks_id(ks_current())->is_user) {
         return -VIBEOS_EINVAL;
@@ -892,6 +893,7 @@ long linux_sys_openat(uint64_t dirfd, uint64_t path_uptr, uint64_t flags, uint64
     if (!(flags & VIBEOS_O_PATH) && linux_open_own_pipe(path_uptr, flags, &err)) {
         return err;
     }
+again:
     err = linux_walk_at(dirfd, path_uptr, vibeos_open_walk_flags((uint32_t)flags), &w);
     if (err != 0) {
         return err;
@@ -927,6 +929,14 @@ long linux_sys_openat(uint64_t dirfd, uint64_t path_uptr, uint64_t flags, uint64
         return err;
     }
     f = vibeos_open_path(&w, (uint32_t)flags, (uint32_t)mode & ~linux_umask(), &err);
+    /* M-257: the walk found no name and the create found one - another task
+     * made it in between. Without O_EXCL that is an open of what is there
+     * now, as Linux retries it; walked again so that it is asked for what
+     * the existing file needs. Bounded: a name that keeps coming and going
+     * is answered with what the last try saw. */
+    if (!f && err == -VIBEOS_EEXIST && !w.exists && !(flags & VIBEOS_O_EXCL) && ++tries < 4u) {
+        goto again;
+    }
     if (!f) {
         return err;
     }
