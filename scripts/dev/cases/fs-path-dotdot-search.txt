@@ -1,0 +1,13 @@
+# Target source: kernel/fs/path.c
+# M-231: "." and ".." are lookups in the directory they follow and ask its
+# search permission, proved by the priv/.. check in tests/kernel/
+# linux_abi_tests.c (verify-host-quick.sh).
+#
+#  1. "." and ".." skip the question. Expect FAIL:linux_abi "nor is it a way
+#     through".
+
+### dot and dot-dot are walked without search permission
+--- old
+        if (who && who->fsuid != 0u) {
++++ new
+        if (who && who->fsuid != 0u && !(start[0] == '.' && (len == 1u || (len == 2u && start[1] == '.')))) {

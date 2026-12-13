@@ -237,6 +237,22 @@ int vibeos_path_walk_as(const char *root, const char *base, const char *path, ui
             }
             last = (*q == 0);
         }
+        if (who && who->fsuid != 0u) {
+            /* Search permission on the directory this component is looked up
+             * in: what out->path names right now. Looked up again for the
+             * purpose, and only for somebody who can be refused. Asked for
+             * "." and ".." too, as Linux's may_lookup is (M-231): "dir/.."
+             * is a lookup in dir, and without this a directory nobody may
+             * search was a way through to its parent's other names. */
+            vibeos_fs_node_t dir;
+            vibeos_fsmount_t *dm = 0;
+            const char *dt = out->path;
+
+            if (walk_lookup(out->path, &dm, &dt, &dir) == 0 &&
+                vibeos_cred_may(who, 0, dir.mode, dir.uid, dir.gid, VIBEOS_MAY_EXEC) != 0) {
+                return -VIBEOS_EACCES;
+            }
+        }
         if (len == 1u && start[0] == '.') {
             continue;
         }
@@ -250,19 +266,6 @@ int vibeos_path_walk_as(const char *root, const char *base, const char *path, ui
             }
             looked = 0;
             continue;
-        }
-        if (who && who->fsuid != 0u) {
-            /* Search permission on the directory this component is looked up
-             * in: what out->path names right now. Looked up again for the
-             * purpose, and only for somebody who can be refused. */
-            vibeos_fs_node_t dir;
-            vibeos_fsmount_t *dm = 0;
-            const char *dt = out->path;
-
-            if (walk_lookup(out->path, &dm, &dt, &dir) == 0 &&
-                vibeos_cred_may(who, 0, dir.mode, dir.uid, dir.gid, VIBEOS_MAY_EXEC) != 0) {
-                return -VIBEOS_EACCES;
-            }
         }
         saved = n;
         r = path_push(out->path, &n, VIBEOS_PATH_MAX, floor, start, len);

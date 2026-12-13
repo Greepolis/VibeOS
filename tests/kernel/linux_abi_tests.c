@@ -8250,6 +8250,8 @@ static void t_credentials(void) {
     expect(tmp_open("/tmp/c/priv/x", 0, 0) == -VIBEOS_EACCES && tmp_stat("/tmp/c/priv/x", 1, &st) == -VIBEOS_EACCES &&
            SYS1(80, ustr("/tmp/c/priv")) == -VIBEOS_EACCES,
            "a directory the user may not search hides what is in it, and is not one to work in");
+    expect(tmp_open("/tmp/c/priv/../pub", 0, 0) == -VIBEOS_EACCES && tmp_open("/tmp/c/priv/./x", 0, 0) == -VIBEOS_EACCES,
+           "nor is it a way through: priv/.. and priv/. are lookups in priv (M-231)");
 
     /* Names: the directory's permission. */
     expect(tmp_open("/tmp/c/new", 0x41, 0644) == -VIBEOS_EACCES && SYS2(83, ustr("/tmp/c/d"), 0755) == -VIBEOS_EACCES &&
