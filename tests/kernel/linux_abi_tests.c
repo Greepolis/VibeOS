@@ -2883,6 +2883,33 @@ static void t_procdev(void) {
         memset(disk, 0x22, 2 * 512);
         expect(SYS2(4, ustr("/dev/vdb1"), st) == -VIBEOS_ENOENT,
                "a table that is gone takes its partitions with it");
+
+        /* M-297: an MBR with slots 1 and 3 used and an extended entry in
+         * slot 2. Linux names them by slot - vdb1 and vdb3 - and gives the
+         * extended container no device to write through. */
+        memset(disk, 0, 512);
+        disk[446 + 0 * 16 + 4] = 0x83;
+        disk[446 + 0 * 16 + 8] = 10;
+        disk[446 + 0 * 16 + 12] = 10;
+        disk[446 + 1 * 16 + 4] = 0x05;
+        disk[446 + 1 * 16 + 8] = 40;
+        disk[446 + 1 * 16 + 12] = 10;
+        disk[446 + 2 * 16 + 4] = 0x83;
+        disk[446 + 2 * 16 + 8] = 70;
+        disk[446 + 2 * 16 + 12] = 20;
+        disk[510] = 0x55;
+        disk[511] = 0xAA;
+        expect(SYS2(4, ustr("/dev/vdb3"), st) == 0 && (memcpy(&sb, kf_uptr(st), sizeof(sb)), 1) &&
+               sb.st_rdev == ((254u << 8) | 19u) && dir_type("/dev", "vdb3") == 6,
+               "an MBR's third slot is vdb3, 254:19, after an extended second (M-297)");
+        expect(SYS2(4, ustr("/dev/vdb2"), st) == -VIBEOS_ENOENT && dir_type("/dev", "vdb2") != 6 &&
+               dir_type("/dev", "vdb1") == 6,
+               "the extended entry is no device, and the first slot is still vdb1");
+        fd = SYS2(2, ustr("/dev/vdb3"), 0);
+        expect(fd >= 0 && SYS3(8, (uint64_t)fd, 0, 2 /* SEEK_END */) == 20 * 512,
+               "and vdb3 is the third slot's twenty sectors, not the extended entry's ten");
+        (void)SYS1(3, (uint64_t)fd);
+        memset(disk, 0x22, 512);
     }
 
     /* getrandom and the pool behind it. */

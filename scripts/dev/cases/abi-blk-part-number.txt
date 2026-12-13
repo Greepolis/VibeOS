@@ -1,0 +1,21 @@
+# Target source: kernel/abi/files/blkdev.c
+# M-297: a partition's device is named by its slot in the table, and an MBR
+# extended entry is no device, proved by the MBR check in tests/kernel/
+# linux_abi_tests.c (verify-host-quick.sh).
+#
+#  1. /dev names partitions by their place in the list. Expect FAIL:linux_abi
+#     "an MBR's third slot is vdb3".
+#  2. the extended entry is listed. Expect FAIL:linux_abi "the extended entry
+#     is no device".
+
+### partitions numbered by list position
+--- old
+                    part = t.entry[k].number;   /* its number, not its place in the list */
++++ new
+                    part = listed + 1u;
+
+### the extended container is a device
+--- old
+    if (p->kind == VIBEOS_PART_EXTENDED || p->number == 0u || p->number > 15u) {
++++ new
+    if (p->number == 0u || p->number > 15u) {

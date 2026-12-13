@@ -71,6 +71,18 @@ static int blk_opened(const vibeos_file_t *f, blk_target_t *out) {
     return 0;
 }
 
+/* Whether a table entry is a device, and - with `number` non-zero - the one
+ * of that number (M-297). An MBR extended entry is not: it is a container of
+ * logical partitions, and Linux's device for it is two sectors long so that
+ * nothing writes through it. A number past the fifteen a disk's device
+ * numbers leave room for has no name here. */
+static int blk_listed(const vibeos_partition_t *p, uint32_t number) {
+    if (p->kind == VIBEOS_PART_EXTENDED || p->number == 0u || p->number > 15u) {
+        return 0;
+    }
+    return number == 0u || p->number == number;
+}
+
 static int blk_resolve(uint32_t rdev, blk_target_t *out) {
     uint32_t i, n = ks_disk_count(), part = rdev & 15u;
     ks_disk_t d;
@@ -84,12 +96,16 @@ static int blk_resolve(uint32_t rdev, blk_target_t *out) {
             if (part != 0u) {
                 vibeos_parttable_t t;
 
+                uint32_t k;
+
                 blk_table(i, d.sectors, &t);
-                if (part > t.count) {
-                    return -1;
+                for (k = 0; k < t.count && !blk_listed(&t.entry[k], part); k++) {
                 }
-                out->first = t.entry[part - 1u].first_lba;
-                out->sectors = t.entry[part - 1u].sector_count;
+                if (k == t.count) {
+                    return -1;   /* no partition with that number */
+                }
+                out->first = t.entry[k].first_lba;
+                out->sectors = t.entry[k].sector_count;
             }
             return 0;
         }
@@ -375,6 +391,7 @@ static int blk_devfs_disk(uint32_t i, char *name, uint32_t cap, uint32_t *rdev) 
     }
     for (j = 0; j < n; j++) {
         vibeos_parttable_t t;
+        uint32_t listed = 0, part = 0;
 
         if (ks_disk_get(j, &d) != 0) {
             return -1;
@@ -383,8 +400,15 @@ static int blk_devfs_disk(uint32_t i, char *name, uint32_t cap, uint32_t *rdev) 
         if (i > at) {
             blk_table(j, d.sectors, &t);
         }
-        if (i <= at + t.count) {
-            uint32_t part = i - at;
+        for (k = 0; k < t.count; k++) {
+            if (blk_listed(&t.entry[k], 0u)) {
+                if (i == at + 1u + listed) {
+                    part = t.entry[k].number;   /* its number, not its place in the list */
+                }
+                listed++;
+            }
+        }
+        if (i <= at + listed) {
 
             for (k = 0; k + 3u < cap && d.name[k]; k++) {
                 name[k] = d.name[k];
@@ -399,7 +423,7 @@ static int blk_devfs_disk(uint32_t i, char *name, uint32_t cap, uint32_t *rdev) 
             *rdev = d.rdev + part;
             return 0;
         }
-        at += 1u + t.count;
+        at += 1u + listed;
     }
     return -1;
 }

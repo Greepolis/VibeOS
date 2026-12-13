@@ -118,6 +118,7 @@ int vibeos_partition_parse_mbr(const void *sector0, vibeos_parttable_t *out,
             p->first_lba = first;
             p->sector_count = count;
             p->mbr_type = type;
+            p->number = i + 1u;
             p->kind = mbr_kind(type);
             p->name[0] = 0;
             for (z = 0; z < 16u; z++) {
@@ -239,7 +240,7 @@ static int gpt_header(const uint8_t *h, uint32_t *count, uint32_t *size, uint32_
 }
 
 /* One entry into `out`, if it is used. 0 (taken or unused) or -1 (wrong). */
-static int gpt_take(const uint8_t *ent, uint64_t disk_sectors, vibeos_parttable_t *out) {
+static int gpt_take(const uint8_t *ent, uint32_t number, uint64_t disk_sectors, vibeos_parttable_t *out) {
     uint64_t first, last;
     vibeos_partition_t *p;
     uint32_t z;
@@ -262,6 +263,7 @@ static int gpt_take(const uint8_t *ent, uint64_t disk_sectors, vibeos_parttable_
     p->first_lba = first;
     p->sector_count = last - first + 1u;
     p->mbr_type = 0;
+    p->number = number;
     for (z = 0; z < 16u; z++) {
         p->type_guid[z] = ent[z];
     }
@@ -312,7 +314,7 @@ int vibeos_partition_parse_gpt(const void *header, const void *entries,
     }
     out->is_gpt = 1;
     for (i = 0; i < entry_count; i++) {
-        if (gpt_take(e + (uint64_t)i * entry_size, disk_sectors, out) != 0) {
+        if (gpt_take(e + (uint64_t)i * entry_size, i + 1u, disk_sectors, out) != 0) {
             return -1;
         }
     }
@@ -362,7 +364,7 @@ int vibeos_partition_read(vibeos_partition_read_fn read, void *ctx, uint64_t dis
             }
             crc = vibeos_partition_crc32_update(crc, sec, n);
             for (i = 0; i < per && i * size < n; i++) {
-                if (gpt_take(sec + i * size, disk_sectors, out) != 0) {
+                if (gpt_take(sec + i * size, (uint32_t)(done / size) + i + 1u, disk_sectors, out) != 0) {
                     return -1;
                 }
             }

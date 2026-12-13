@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-193 open in 2 registers.
+192 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 129
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 128
 
 | ID | What | Status |
 |---|---|---|
@@ -118,7 +118,6 @@ is [next-steps.md](next-steps.md).
 | M-294 | Every /dev lookup of a non-static name (even a missing one) re-reads every disk's partition table sector by sector (~34 reads per GPT per disk) with no cache: ... | open |
 | M-295 | AHCI has no error recovery: on a task-file error or timeout the port is not stopped, cleared and restarted, so on real HBAs one media error leaves the unit ... | open |
 | M-296 | GPT readers use only the primary header with no fallback to the backup (a torn primary array reads as unpartitioned); the stale-write guard covers only LBA 0; ... | open |
-| M-297 | Partitions numbered compactly (empty GPT entries skipped): entries 1 and 3 show as vda1 and vda2, not vda1 and vda3 as on Linux; extended MBR entries listed as ... | open |
 | M-298 | Raw block device: partial-sector writes read-modify-write non-atomically, `busy` judged only at open, BLKROGET always 0, no BLKRRPART; BLKCUT test ioctl ... | open |
 | M-299 | read/write have no MAX_RW_COUNT clamp: /dev/zero, /dev/urandom and block devices loop the whole length in one non-preemptible syscall; ESC[2J/alt-screen on the ... | open |
 | M-300 | A non-boot disk whose LBA 0 starts with VIBEOS-KLOG-1 is adopted as the log disk and overwritten without confirmation; each INFO line is a synchronous sector ... | open |

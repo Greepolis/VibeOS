@@ -39,6 +39,10 @@ typedef struct {
     uint8_t mbr_type;          /* 0 for a GPT entry */
     uint8_t type_guid[16];     /* all zero for an MBR entry */
     char name[VIBEOS_PART_NAME_MAX + 1];   /* GPT only; empty for MBR */
+    /* Its place in the table, from 1: the MBR slot or the GPT entry. Linux
+     * names a partition by it - entries 1 and 3 are vda1 and vda3, the empty
+     * second one leaving a gap (M-297) - and so does /dev here. */
+    uint32_t number;
 } vibeos_partition_t;
 
 typedef struct {
