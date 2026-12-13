@@ -8419,6 +8419,7 @@ static uint32_t xf_entry(uint8_t *at, const char *name, uint32_t first_cluster,
     at[33] = (uint8_t)(contiguous ? 0x02u : 0x00u);
     at[35] = (uint8_t)nlen;
     xf_w32(at + 32 + 20, first_cluster);
+    xf_w64(at + 32 + 8, size);           /* ValidDataLength: all of it */
     xf_w64(at + 32 + 24, size);
 
     at[64] = 0xC1u;                      /* name entry */
@@ -8716,6 +8717,37 @@ static int test_exfat_cyclic_file(void) {
     }
     if (g_xf_reads > 40u) {
         return -5;   /* went round the loop instead of seeing it */
+    }
+    return 0;
+}
+
+/* M-245: a file whose ValidDataLength is short of its DataLength ends at the
+ * valid length - the rest is clusters nobody wrote, holding what was there. */
+static int test_exfat_valid_length(void) {
+    vibeos_exfat_t fs;
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    vibeos_fsmount_t mnt;
+    vibeos_fs_node_t node;
+    uint8_t buf[VIBEOS_BLOCK_SIZE * 2u];
+
+    if (xf_mount(&fs, &bc, &dev) != 0 ||
+        vibeos_fs_mount(&mnt, vibeos_exfat_ops(), &fs, "exfat") != 0) {
+        return -1;
+    }
+    memset(xf_cluster(2), 0, VIBEOS_BLOCK_SIZE);
+    (void)xf_entry(xf_cluster(2), "PRE.BIN", 60u, 2u * VIBEOS_BLOCK_SIZE, 0, 1);
+    xf_w64(xf_cluster(2) + 32 + 8, 100u);           /* only 100 bytes written */
+    memset(xf_cluster(60), 0x41, VIBEOS_BLOCK_SIZE);
+    memset(xf_cluster(61), 0x53, VIBEOS_BLOCK_SIZE); /* somebody else's, stale */
+    if (vibeos_fs_lookup(&mnt, "/pre.bin", &node) != 0) {
+        return -2;
+    }
+    if (node.size != 100u) {
+        return -3;
+    }
+    if (vibeos_fs_read_at(&mnt, &node, 0, buf, sizeof(buf)) != 100 || buf[99] != 0x41u) {
+        return -4;
     }
     return 0;
 }
@@ -11260,6 +11292,7 @@ int main(void) {
     RUN_TEST(test_exfat_lookup_and_read);
     RUN_TEST(test_exfat_cyclic_directory);
     RUN_TEST(test_exfat_cyclic_file);
+    RUN_TEST(test_exfat_valid_length);
     RUN_TEST(test_exfat_list);
     RUN_TEST(test_exfat_refusals);
     RUN_TEST(test_exfat_split_set);

@@ -1,0 +1,11 @@
+# Target source: kernel/fs/exfat.c
+# M-245: a file ends at its ValidDataLength, not its DataLength, proved by
+# test_exfat_valid_length in tests/kernel/kernel_tests.c (verify-host-quick.sh).
+#
+#  1. ValidDataLength ignored. Expect FAIL:test_exfat_valid_length.
+
+### the stale clusters past the valid length are read
+--- old
+    if (!out->is_dir && rd64(stream + 8) < out->size) {
++++ new
+    if (0 && !out->is_dir && rd64(stream + 8) < out->size) {

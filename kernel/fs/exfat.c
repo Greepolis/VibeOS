@@ -324,6 +324,14 @@ static int exfat_set_decode(const uint8_t *set, uint32_t n, exfat_dirent_t *out)
     out->contiguous = (stream[1] & EXFAT_FLAG_NO_FAT_CHAIN) ? 1 : 0;
     out->first_cluster = rd32(stream + 20);
     out->size = rd64(stream + 24);
+    /* ValidDataLength (M-245): the bytes past it were allocated and never
+     * written - Windows preallocates that way - and on the disk they are
+     * whatever the clusters held before, another file's data included. Linux
+     * reads them as zeros; a reader that does not write can simply end the
+     * file there, and nothing it hands out was never this file's. */
+    if (!out->is_dir && rd64(stream + 8) < out->size) {
+        out->size = rd64(stream + 8);
+    }
     /* The name entries are the set's third onwards, and no further: the
      * entry after the set is somebody else's. */
     for (k = 2; k < n && name_pos < VIBEOS_FS_NAME_MAX; k++) {
