@@ -1,0 +1,22 @@
+# Target source: kernel/fs/exfat.c
+# M-245: exFAT's UTF-16 names are given out as UTF-8, surrogate pairs as one
+# character, proved by test_exfat_unicode_names in tests/kernel/kernel_tests.c
+# (verify-host-quick.sh).
+#
+#  1. every non-ASCII character a '?' again. Expect FAIL:test_exfat_unicode_names.
+#  2. a surrogate pair read as two halves. Expect the same.
+
+### non-ASCII names collide as '?'
+--- old
+            if (cp < 0x80u) {
+                u8[0] = (uint8_t)cp;
++++ new
+            cp = cp < 0x80u ? cp : '?';
+            if (cp < 0x80u) {
+                u8[0] = (uint8_t)cp;
+
+### a surrogate pair is not combined
+--- old
+                cp = high != 0u ? 0x10000u + ((high - 0xD800u) << 10) + (cp - 0xDC00u) : '?';
++++ new
+                cp = '?';

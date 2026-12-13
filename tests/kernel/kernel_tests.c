@@ -8770,6 +8770,47 @@ static int test_exfat_valid_length(void) {
     return 0;
 }
 
+/* M-245: names are UTF-16 on the volume and UTF-8 here. "CAFE" with its E
+ * acute and "CAFE" with its E grave were both "CAF?", one name; a character
+ * past the basic plane is a surrogate pair, one character, four bytes. */
+static int test_exfat_unicode_names(void) {
+    vibeos_exfat_t fs;
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    vibeos_fsmount_t mnt;
+    vibeos_fs_node_t node;
+    uint8_t *root;
+
+    if (xf_mount(&fs, &bc, &dev) != 0 ||
+        vibeos_fs_mount(&mnt, vibeos_exfat_ops(), &fs, "exfat") != 0) {
+        return -1;
+    }
+    root = xf_cluster(2);
+    memset(root, 0, VIBEOS_BLOCK_SIZE);
+    (void)xf_entry(root, "CAFX", 60u, 1u, 0, 1);
+    root[64 + 2 + 3 * 2] = 0xE9u;          /* U+00E9 */
+    xf_set_sum(root, 3u);
+    (void)xf_entry(root + 96, "CAFX", 61u, 2u, 0, 1);
+    root[96 + 64 + 2 + 3 * 2] = 0xE8u;     /* U+00E8 */
+    xf_set_sum(root + 96, 3u);
+    (void)xf_entry(root + 192, "XYZ", 62u, 3u, 0, 1);
+    root[192 + 32 + 3] = 3u;               /* a, then the pair for U+1F600 */
+    root[192 + 64 + 2] = 'a';
+    root[192 + 64 + 4] = 0x3Du; root[192 + 64 + 5] = 0xD8u;
+    root[192 + 64 + 6] = 0x00u; root[192 + 64 + 7] = 0xDEu;
+    xf_set_sum(root + 192, 3u);
+    if (vibeos_fs_lookup(&mnt, "/CAF\xC3\xA9", &node) != 0 || node.size != 1u) {
+        return -2;
+    }
+    if (vibeos_fs_lookup(&mnt, "/CAF\xC3\xA8", &node) != 0 || node.size != 2u) {
+        return -3;
+    }
+    if (vibeos_fs_lookup(&mnt, "/a\xF0\x9F\x98\x80", &node) != 0 || node.size != 3u) {
+        return -4;
+    }
+    return 0;
+}
+
 /* M-245: a set whose checksum does not hold names nothing - one byte of its
  * size changed after it was summed, as a torn write would leave it. */
 static int test_exfat_set_checksum(void) {
@@ -11375,6 +11416,7 @@ int main(void) {
     RUN_TEST(test_exfat_valid_length);
     RUN_TEST(test_exfat_dir_length);
     RUN_TEST(test_exfat_set_checksum);
+    RUN_TEST(test_exfat_unicode_names);
     RUN_TEST(test_exfat_list);
     RUN_TEST(test_exfat_refusals);
     RUN_TEST(test_exfat_split_set);

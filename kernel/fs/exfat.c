@@ -330,7 +330,7 @@ static uint16_t exfat_set_sum(const uint8_t *set, uint32_t n) {
  * file with another's size or cluster, and Linux refuses it too). */
 static int exfat_set_decode(const uint8_t *set, uint32_t n, exfat_dirent_t *out) {
     const uint8_t *stream = set + 32u;
-    uint32_t name_pos = 0, k;
+    uint32_t name_pos = 0, k, units = 0, high = 0;
     uint8_t name_len;
 
     if (n < 2u || stream[0] != EXFAT_ENTRY_STREAM) {
@@ -355,20 +355,69 @@ static int exfat_set_decode(const uint8_t *set, uint32_t n, exfat_dirent_t *out)
     }
     /* The name entries are the set's third onwards, and no further: the
      * entry after the set is somebody else's. */
-    for (k = 2; k < n && name_pos < VIBEOS_FS_NAME_MAX; k++) {
+    for (k = 2; k < n && units < name_len; k++) {
         const uint8_t *ne = set + 32u * k;
         uint32_t j;
 
         if (ne[0] != EXFAT_ENTRY_NAME) {
             continue;
         }
-        for (j = 0; j < 15u && name_pos < name_len && name_pos < VIBEOS_FS_NAME_MAX; j++) {
-            uint16_t wc = rd16(ne + 2u + j * 2u);
-            /* Names are UTF-16. Anything outside ASCII becomes a marker
-             * rather than being truncated at the first wide character: half
-             * a name is worse than a marked one. */
-            out->name[name_pos++] = (wc < 0x80u) ? (char)wc : '?';
+        for (j = 0; j < 15u && units < name_len; j++, units++) {
+            uint32_t cp = rd16(ne + 2u + j * 2u);
+            uint8_t u8[4];
+            uint32_t m, b;
+
+            /* Names are UTF-16, given out as UTF-8 (M-245). Every character
+             * outside ASCII used to become '?', so "café" and "cafè" were one
+             * name and the second could not be opened. A surrogate pair is
+             * one character; a lone half is not one, and stays a marker. */
+            if (cp >= 0xD800u && cp < 0xDC00u) {
+                if (high != 0u) {
+                    cp = '?';   /* a high half after a high half: the first is lost */
+                    high = 0xD800u | (rd16(ne + 2u + j * 2u) & 0x3FFu);
+                } else {
+                    high = cp;
+                    continue;
+                }
+            } else if (cp >= 0xDC00u && cp < 0xE000u) {
+                cp = high != 0u ? 0x10000u + ((high - 0xD800u) << 10) + (cp - 0xDC00u) : '?';
+                high = 0;
+            } else if (high != 0u) {
+                if (name_pos >= VIBEOS_FS_NAME_MAX) {
+                    break;
+                }
+                out->name[name_pos++] = '?';   /* a high half with no low one */
+                high = 0;
+            }
+            if (cp < 0x80u) {
+                u8[0] = (uint8_t)cp;
+                m = 1;
+            } else if (cp < 0x800u) {
+                u8[0] = (uint8_t)(0xC0u | (cp >> 6));
+                u8[1] = (uint8_t)(0x80u | (cp & 0x3Fu));
+                m = 2;
+            } else if (cp < 0x10000u) {
+                u8[0] = (uint8_t)(0xE0u | (cp >> 12));
+                u8[1] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
+                u8[2] = (uint8_t)(0x80u | (cp & 0x3Fu));
+                m = 3;
+            } else {
+                u8[0] = (uint8_t)(0xF0u | (cp >> 18));
+                u8[1] = (uint8_t)(0x80u | ((cp >> 12) & 0x3Fu));
+                u8[2] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
+                u8[3] = (uint8_t)(0x80u | (cp & 0x3Fu));
+                m = 4;
+            }
+            if (name_pos + m > VIBEOS_FS_NAME_MAX) {
+                break;   /* never half a character */
+            }
+            for (b = 0; b < m; b++) {
+                out->name[name_pos++] = (char)u8[b];
+            }
         }
+    }
+    if (high != 0u && name_pos < VIBEOS_FS_NAME_MAX) {
+        out->name[name_pos++] = '?';
     }
     out->name[name_pos] = 0;
     return 1;
