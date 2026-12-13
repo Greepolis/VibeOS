@@ -1335,6 +1335,39 @@ static int64_t dir_block_find(vibeos_ext2_t *fs, uint32_t dir_ino, const uint8_t
     return r < 0 ? -1 : 0;
 }
 
+/* An htree node's checksum (M-239): with metadata_csum, the eight bytes after
+ * the node's `limit` entries hold crc32c of the node up to its last used
+ * entry, then of the tail's reserved word and a zero for the checksum itself,
+ * as ext4_dx_csum. Unchecked, a node whose hashes were altered sent a lookup
+ * to the wrong leaf and the name was "absent" - from a directory that held
+ * it. 0 when it holds or nothing is to be checked. */
+static int dx_node_ok(vibeos_ext2_t *fs, uint32_t dir_ino, const uint8_t *dir, uint64_t phys, uint32_t at,
+                      uint32_t count, uint32_t limit) {
+    static const uint8_t zero[4] = {0, 0, 0, 0};
+    uint8_t piece[VIBEOS_BLOCK_SIZE], tail[8];
+    uint32_t crc, off = 0, end = at + count * 8u, t = at + limit * 8u;
+
+    if (!fs->csum) {
+        return 0;
+    }
+    if (t + 8u > fs->block_size || ext2_read_part(fs, phys, t, tail, 8u) != 0) {
+        return -1;   /* no room for the tail Linux requires, or unreadable */
+    }
+    crc = ext2_inode_seed(fs, dir_ino, dir);
+    while (off < end) {
+        uint32_t take = end - off < VIBEOS_BLOCK_SIZE ? end - off : VIBEOS_BLOCK_SIZE;
+
+        if (ext2_read_part(fs, phys, off, piece, take) != 0) {
+            return -1;
+        }
+        crc = vibeos_ext2_crc32c(crc, piece, take);
+        off += take;
+    }
+    crc = vibeos_ext2_crc32c(crc, tail, 4u);
+    crc = vibeos_ext2_crc32c(crc, zero, 4u);
+    return crc == rd32(tail + 4u) ? 0 : ext2_csum_bad(fs, phys);
+}
+
 /* The index, read: 1 and *out (an inode, or 0 for "not in this directory")
  * when it could be used; 0 when it could not, and the caller scans. */
 static int dx_find(vibeos_ext2_t *fs, uint32_t dir_ino, const uint8_t *dir, const char *name, uint32_t len,
@@ -1378,6 +1411,9 @@ static int dx_find(vibeos_ext2_t *fs, uint32_t dir_ino, const uint8_t *dir, cons
         count = rd16(w + 2u);
         if (count == 0u || count > limit || at + limit * 8u > bs) {
             return 0;
+        }
+        if (dx_node_ok(fs, dir_ino, dir, phys, at, count, limit) != 0) {
+            return 0;   /* the index cannot be trusted: the caller scans every leaf */
         }
         for (i = 1; i < count; i++) {
             if (ext2_read_part(fs, phys, at + i * 8u, w, 4u) != 0) {

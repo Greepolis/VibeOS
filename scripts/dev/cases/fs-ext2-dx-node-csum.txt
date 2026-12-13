@@ -1,0 +1,13 @@
+# Target source: kernel/fs/ext2.c
+# M-239: an htree node's checksum is checked before its hashes steer a
+# lookup, proved by the dx check in scripts/dev/verify-ext4-fault.sh
+# (SABOTAGE_VERIFY: build, then bash scripts/dev/verify-ext4-fault.sh).
+#
+#  1. the index is followed without its checksum. Expect
+#     reason=dx_node_not_checked.
+
+### an htree node is trusted unchecked
+--- old
+        if (dx_node_ok(fs, dir_ino, dir, phys, at, count, limit) != 0) {
++++ new
+        if (0 && dx_node_ok(fs, dir_ino, dir, phys, at, count, limit) != 0) {

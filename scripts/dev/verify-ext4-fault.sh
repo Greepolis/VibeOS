@@ -132,4 +132,27 @@ printf 'fail\tEIO\tcreate\t/d/sub/x\t644\n' > "$T/script.txt"
 (cd "$T" && "$EX" apply) > "$T/ex.log" 2>&1
 grep -q 'wanted -EIO' "$T/ex.log" && fail "$(grep -m1 FAIL "$T/ex.log")" walk_through_unreadable_dir_not_eio
 
+
+# M-239: an htree node is checksummed too. e2fsck -D indexes /big; dd moves
+# the root's second hash to the top, so every name past the first leaf would
+# be looked for in the first - and an unchecked index called them absent, and
+# create made a second copy. No create may succeed: EEXIST, or EROFS once
+# the bad checksum has turned the volume read-only, as Linux does.
+rm -f "$T/fs.img"
+truncate -s 16M "$T/fs.img"
+mkfs.ext4 -q -F -b 4096 -O metadata_csum "$T/fs.img" > "$T/mkfs.log" 2>&1 || fail "$(head -1 "$T/mkfs.log")" mkfs_failed
+: > "$T/cmds"
+echo "mkdir /big" >> "$T/cmds"
+for i in $(seq 1 300); do echo "write $T/hello /big/file-with-a-longer-name-$i" >> "$T/cmds"; done
+debugfs -w -f "$T/cmds" "$T/fs.img" > "$T/debugfs.log" 2>&1 || fail "$(head -1 "$T/debugfs.log")" debugfs_fill
+e2fsck -fyD "$T/fs.img" > "$T/fsck.log" 2>&1
+debugfs -R "stat /big" "$T/fs.img" 2> /dev/null | grep -q 'Flags: 0x[0-9a-f]*1[0-9a-f]\{3\}$' || fail "e2fsck did not index /big" dx_not_built
+blk="$(debugfs -R "bmap /big 0" "$T/fs.img" 2> /dev/null)"
+[ -n "$blk" ] || fail "debugfs gave no block for /big" dx_block_unknown
+printf '\376\377\377\377' | dd of="$T/fs.img" bs=1 seek=$((blk * 4096 + 40)) conv=notrunc status=none
+: > "$T/script.txt"
+for i in $(seq 1 300); do printf 'fail\tEEXIST\tcreate\t/big/file-with-a-longer-name-%s\t644\n' "$i" >> "$T/script.txt"; done
+(cd "$T" && "$EX" apply) > "$T/ex.log" 2>&1
+grep -q "gave 0, wanted" "$T/ex.log" && fail "$(grep -m1 "gave 0," "$T/ex.log")" dx_node_not_checked
+
 echo "ext4_fault=ok"
