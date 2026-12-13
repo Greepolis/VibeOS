@@ -746,10 +746,17 @@ static int64_t orlov_group(vibeos_ext2_t *fs, uint32_t parent, uint32_t pg) {
 static int ialloc(vibeos_ext2_t *fs, uint32_t parent, int is_dir, uint32_t *out) {
     uint8_t d[GD_MAX];
     uint8_t *bm = fs->wbuf2;
-    uint32_t g0, k;
+    uint32_t g0, k, first;
 
     if (le32(fs->sb + 0x10u) == 0u) {
         return -VIBEOS_ENOSPC;
+    }
+    /* Inodes below s_first_ino are the filesystem's own - 2 is the root, 8
+     * the journal - whatever the bitmap says of them (M-237): a bitmap that
+     * leaves one clear handed it out. Revision 0 has no field and means 11. */
+    first = le32(fs->sb + 0x4Cu) >= 1u ? le32(fs->sb + 0x54u) : 11u;
+    if (first < 11u) {
+        first = 11u;
     }
     g0 = parent > 0u ? (parent - 1u) / fs->inodes_per_group : 0u;
     if (g0 >= fs->group_count) {
@@ -774,7 +781,13 @@ static int ialloc(vibeos_ext2_t *fs, uint32_t parent, int is_dir, uint32_t *out)
         if (ib_load(fs, g, d, bm) != 0) {
             return -VIBEOS_EIO;
         }
-        for (i = 0; i < fs->inodes_per_group && bit_get(bm, i); i++) {
+        i = 0;
+        if ((uint64_t)g * fs->inodes_per_group + 1u < first) {
+            uint64_t skip = first - 1u - (uint64_t)g * fs->inodes_per_group;
+
+            i = skip >= fs->inodes_per_group ? fs->inodes_per_group : (uint32_t)skip;
+        }
+        for (; i < fs->inodes_per_group && bit_get(bm, i); i++) {
         }
         if (i >= fs->inodes_per_group) {
             continue;

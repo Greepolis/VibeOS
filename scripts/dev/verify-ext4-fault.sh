@@ -86,4 +86,19 @@ esac
 printf '%s\n' "$h" | grep -q '^First error function: *ifree' ||
     fail "first error function is '$(printf '%s\n' "$h" | sed -n 's/^First error function: *//p')'" bitmap_function_wrong
 
+# M-237: a reserved inode left clear in the bitmap is still the filesystem's.
+# debugfs frees inode 5 (the boot loader's, which mkfs marks used), the driver
+# creates a file, and debugfs - not ours - says which inode it got. Anything
+# below s_first_ino is a file written over a structure the volume owns.
+rm -f "$T/fs.img"
+truncate -s 16M "$T/fs.img"
+mkfs.ext4 -q -F -b 4096 -O metadata_csum "$T/fs.img" > "$T/mkfs.log" 2>&1 || fail "$(head -1 "$T/mkfs.log")" mkfs_failed
+debugfs -w -R "freei <5>" "$T/fs.img" > "$T/debugfs.log" 2>&1 || fail "$(head -1 "$T/debugfs.log")" debugfs_freei_reserved
+printf 'create\t/fresh\t644\n' > "$T/script.txt"
+(cd "$T" && "$EX" apply) > "$T/ex.log" 2>&1 || fail "$(grep -m1 FAIL "$T/ex.log")" reserved_apply_failed
+ino="$(debugfs -R "stat /fresh" "$T/fs.img" 2> /dev/null | sed -n 's/^Inode: *\([0-9]*\).*/\1/p')"
+first="$(dumpe2fs -h "$T/fs.img" 2> /dev/null | sed -n 's/^First inode: *//p')"
+[ -n "$ino" ] || fail "debugfs cannot find the created file" reserved_file_missing
+[ "$ino" -ge "${first:-11}" ] || fail "the new file got inode $ino, below the first ordinary inode ${first:-11}" reserved_inode_handed_out
+
 echo "ext4_fault=ok"

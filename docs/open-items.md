@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-198 open in 2 registers.
+197 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 134
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 133
 
 | ID | What | Status |
 |---|---|---|
@@ -66,7 +66,6 @@ is [next-steps.md](next-steps.md).
 | M-234 | The bad-inode-checksum path reads the device directly, bypassing the block cache lock, and costs three extra reads plus log lines per bad inode (diagnostic ... | open |
 | M-235 | ext4's open-unlinked table has 32 slots per volume; the 33rd unlink of an open file releases its blocks at once - any user with write access can make every ... | open |
 | M-236 | ext4 extent lookups walk the tree from the root per block, linearly, re-CRCing the leaf each time; reads map one block at a time (R-050) | open |
-| M-237 | ialloc starts at bit 0 and does not skip reserved inodes (< s_first_ino): a non-standard bitmap hands out inode 2 (R-051) | open |
 | M-238 | Journal open maps every log block (up to 4 Mi) and is repeated several times per mount (R-052) | open |
 | M-239 | ext2_dir_find's error value treated as an inode (EEXIST/ENOENT for I/O errors); dx_find does not check internal htree node checksums and answers not-found; ... | open |
 | M-240 | ext2 read path ignores i_*time_extra while the ext4 writer uses it: one inode shows two different times (R-054) | open |

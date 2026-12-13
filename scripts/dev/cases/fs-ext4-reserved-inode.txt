@@ -1,0 +1,12 @@
+# Target source: kernel/fs/ext4_write.c
+# M-237: ialloc skips the inodes below s_first_ino, proved by the last check in
+# scripts/dev/verify-ext4-fault.sh (run with
+# SABOTAGE_VERIFY='bash scripts/dev/verify-ext4-fault.sh build-gcc-Release').
+#
+#  1. the search starts at bit 0 again. Expect reason=reserved_inode_handed_out.
+
+### ialloc starts at bit 0
+--- old
+        if ((uint64_t)g * fs->inodes_per_group + 1u < first) {
++++ new
+        if ((uint64_t)g * fs->inodes_per_group + 1u < first && 0) {

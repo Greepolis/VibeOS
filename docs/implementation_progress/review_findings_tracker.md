@@ -483,7 +483,7 @@ per-call work bounds and double path resolution.
 | M-234 | M | The bad-inode-checksum path reads the device directly, bypassing the block cache lock, and costs three extra reads plus log lines per bad inode (diagnostic left in production) (R-048) | open |
 | M-235 | M | ext4's open-unlinked table has 32 slots per volume; the 33rd unlink of an open file releases its blocks at once - any user with write access can make every other open-unlinked file lose its data (R-049) | open |
 | M-236 | L | ext4 extent lookups walk the tree from the root per block, linearly, re-CRCing the leaf each time; reads map one block at a time (R-050) | open |
-| M-237 | L | ialloc starts at bit 0 and does not skip reserved inodes (< s_first_ino): a non-standard bitmap hands out inode 2 (R-051) | open |
+| M-237 | L | ialloc starts at bit 0 and does not skip reserved inodes (< s_first_ino): a non-standard bitmap hands out inode 2 (R-051) | **fixed** (2026-12-13): ialloc starts each group past s_first_ino (11 for revision 0), whatever the bitmap says of the reserved inodes. verify-ext4-fault.sh frees inode 5 with debugfs and has debugfs read the new file's inode; `fs-ext4-reserved-inode.txt`, red |
 | M-238 | L | Journal open maps every log block (up to 4 Mi) and is repeated several times per mount (R-052) | open |
 | M-239 | L | ext2_dir_find's error value treated as an inode (EEXIST/ENOENT for I/O errors); dx_find does not check internal htree node checksums and answers not-found; names with '/' or NUL listed as on disk (R-053) | open |
 | M-240 | L | ext2 read path ignores i_*time_extra while the ext4 writer uses it: one inode shows two different times (R-054) | open |
