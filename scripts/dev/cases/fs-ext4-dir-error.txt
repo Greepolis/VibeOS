@@ -1,0 +1,27 @@
+# Target source: kernel/fs/ext4_write.c
+# M-239: an unreadable directory is EIO to create, not EEXIST, proved by the
+# M-239 check at the end of scripts/dev/verify-ext4-fault.sh (run with
+# SABOTAGE_VERIFY='bash scripts/dev/verify-ext4-fault.sh build-gcc-Release').
+#
+#  1. create takes the error for a name that is there. Expect
+#     reason=unreadable_dir_not_eio.
+
+### create reads the error as a found inode
+--- old
+        if (there == EXT2_DIR_ERROR) {
+            return -VIBEOS_EIO;
+        }
+        if (there != 0u) {
+            return -VIBEOS_EEXIST;
+        }
+    }
+    if (is_dir
++++ new
+        if (there == EXT2_DIR_ERROR && 0) {
+            return -VIBEOS_EIO;
+        }
+        if (there != 0u) {
+            return -VIBEOS_EEXIST;
+        }
+    }
+    if (is_dir

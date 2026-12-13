@@ -114,4 +114,18 @@ done
 (cd "$T" && "$EX" times /timed) > "$T/ex.log" 2>&1 || fail "$(grep -m1 FAIL "$T/ex.log")" times_differ
 grep -q '^mtime_ns=[0-9]*000000256 ' "$T/ex.log" || fail "$(head -1 "$T/ex.log")" times_lost_nanoseconds
 
+# M-239: a directory block that cannot be trusted is not one that holds the
+# name. dd fills /d's only block with junk, so its checksum fails; creating a
+# file in /d must then be EIO - it was EEXIST, the error read as an inode.
+rm -f "$T/fs.img"
+truncate -s 16M "$T/fs.img"
+mkfs.ext4 -q -F -b 4096 -O metadata_csum "$T/fs.img" > "$T/mkfs.log" 2>&1 || fail "$(head -1 "$T/mkfs.log")" mkfs_failed
+debugfs -w -R "mkdir /d" "$T/fs.img" > "$T/debugfs.log" 2>&1 || fail "$(head -1 "$T/debugfs.log")" debugfs_mkdir
+blk="$(debugfs -R "blocks /d" "$T/fs.img" 2> /dev/null | awk '{print $1}')"
+[ -n "$blk" ] || fail "debugfs gave no block for /d" dir_block_unknown
+head -c 4096 /dev/zero | tr '\0' '\347' | dd of="$T/fs.img" bs=4096 seek="$blk" conv=notrunc status=none
+printf 'fail\tEIO\tcreate\t/d/x\t644\n' > "$T/script.txt"
+(cd "$T" && "$EX" apply) > "$T/ex.log" 2>&1
+grep -q 'wanted -EIO' "$T/ex.log" && fail "$(grep -m1 FAIL "$T/ex.log")" unreadable_dir_not_eio
+
 echo "ext4_fault=ok"

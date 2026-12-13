@@ -3544,8 +3544,17 @@ static int node_create(vibeos_ext2_t *fs, const char *path, uint32_t mode, const
     if (name_refused(fs, parent, name, nlen)) {
         return -VIBEOS_EINVAL;
     }
-    if (ext2_dir_find(fs, pino, parent, name, nlen) != 0u) {
-        return -VIBEOS_EEXIST;
+    {
+        /* A directory that cannot be read is not one the name is in
+         * (M-239): EIO, not EEXIST. */
+        uint32_t there = ext2_dir_find(fs, pino, parent, name, nlen);
+
+        if (there == EXT2_DIR_ERROR) {
+            return -VIBEOS_EIO;
+        }
+        if (there != 0u) {
+            return -VIBEOS_EEXIST;
+        }
     }
     if (is_dir && le16(parent + 0x1Au) >= NLINK_MAX && (fs->ro_compat & RO_COMPAT_DIR_NLINK) == 0u) {
         return -VIBEOS_EMLINK;
@@ -4369,6 +4378,9 @@ static int remove_name(vibeos_ext2_t *fs, const char *path, int want_dir) {
         return -VIBEOS_ENOENT;
     }
     ino = ext2_dir_find(fs, pino, parent, name, nlen);
+    if (ino == EXT2_DIR_ERROR) {
+        return -VIBEOS_EIO;   /* M-239: not "no such name" */
+    }
     if (ino == 0u || ext2_read_inode(fs, ino, inode) != 0) {
         return -VIBEOS_ENOENT;
     }
@@ -4440,8 +4452,17 @@ static int x_link(void *fsv, const char *existing, const char *path) {
     if (name_refused(fs, parent, name, nlen)) {
         return -VIBEOS_EINVAL;
     }
-    if (ext2_dir_find(fs, pino, parent, name, nlen) != 0u) {
-        return -VIBEOS_EEXIST;
+    {
+        /* A directory that cannot be read is not one the name is in
+         * (M-239): EIO, not EEXIST. */
+        uint32_t there = ext2_dir_find(fs, pino, parent, name, nlen);
+
+        if (there == EXT2_DIR_ERROR) {
+            return -VIBEOS_EIO;
+        }
+        if (there != 0u) {
+            return -VIBEOS_EEXIST;
+        }
     }
     if (le16(src + 0x1Au) >= NLINK_MAX) {
         return -VIBEOS_EMLINK;
@@ -4483,11 +4504,17 @@ static int x_rename(void *fsv, const char *from, const char *to, uint32_t flags)
         return -VIBEOS_EINVAL;
     }
     sino = ext2_dir_find(fs, pino1, p1, name1, nlen1);
+    if (sino == EXT2_DIR_ERROR) {
+        return -VIBEOS_EIO;   /* M-239 */
+    }
     if (sino == 0u || ext2_read_inode(fs, sino, src) != 0) {
         return -VIBEOS_ENOENT;
     }
     src_dir = ext2_inode_is_dir(src);
     dino = ext2_dir_find(fs, pino2, p2, name2, nlen2);
+    if (dino == EXT2_DIR_ERROR) {
+        return -VIBEOS_EIO;   /* M-239 */
+    }
     have_dst = dino != 0u;
     if (have_dst && ext2_read_inode(fs, dino, dst) != 0) {
         return -VIBEOS_EIO;
