@@ -258,7 +258,9 @@ static uint16_t gd_csum(const vibeos_ext2_t *fs, uint32_t g, const uint8_t *d) {
 static int gd_read(vibeos_ext2_t *fs, uint32_t g, uint8_t *d) {
     uint64_t at = (uint64_t)g * fs->desc_size;
 
-    if (g >= fs->group_count ||
+    /* fs->block_size is zero only on a volume that never mounted; a caller
+     * that reaches here without one gets EIO, not a division by zero. */
+    if (g >= fs->group_count || fs->block_size == 0u ||
         ext2_read_part(fs, fs->group_desc_block + at / fs->block_size, (uint32_t)(at % fs->block_size), d,
                        fs->desc_size) != 0) {
         return -VIBEOS_EIO;
