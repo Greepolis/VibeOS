@@ -9,6 +9,6 @@
 
 ### a process may take the whole table
 --- old
-    if (mine >= VIBEOS_PIPE_PER_PROCESS) {
+    return mine >= VIBEOS_PIPE_PER_PROCESS;
 +++ new
-    if (0 && mine >= VIBEOS_PIPE_PER_PROCESS) {
+    return 0 && mine >= VIBEOS_PIPE_PER_PROCESS;

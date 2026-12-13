@@ -47,7 +47,8 @@ static int expect(int cond, const char *what) {
     return cond;
 }
 
-static void *t_page(void) { return malloc(4096); }
+static int g_pages_taken;
+static void *t_page(void) { g_pages_taken++; return malloc(4096); }
 static void t_page_free(void *page) { free(page); }
 
 int test_pipe(void) {
@@ -72,7 +73,9 @@ int test_pipe(void) {
         slots[i] = vibeos_pipe_create();
         if (slots[i] < 0) { printf("FAIL:pipe create failed at %d of %u\n", i, VIBEOS_PIPE_MAX); return -1; }
     }
+    g_pages_taken = 0;
     if (!expect(vibeos_pipe_create() == -1, "a full table reports -1")) { return -1; }
+    if (!expect(g_pages_taken == 0, "a full table is refused before a page is taken (M-218)")) { return -1; }
     if (!expect(vibeos_pipe_in_use() == VIBEOS_PIPE_MAX, "in_use counts every pipe")) { return -1; }
     vibeos_pipe_abandon(slots[3]);
     if (!expect(vibeos_pipe_create() == slots[3], "an abandoned pipe is reusable, and only that one")) { return -1; }
@@ -84,6 +87,9 @@ int test_pipe(void) {
     for (i = 0; i < (int)VIBEOS_PIPE_PER_PROCESS; i++) {
         if (vibeos_pipe_create_for(7u) < 0) { printf("FAIL:pipe share create failed at %d\n", i); return -1; }
     }
+    g_pages_taken = 0;
+    if (!expect(vibeos_pipe_create_for(7u) == -3 && g_pages_taken == 0,
+                "a process over its share is refused before a page is taken (M-218)")) { return -1; }
     if (!expect(vibeos_pipe_create_for(7u) == -3 && vibeos_pipe_create_for(8u) >= 0,
                 "a process stops at its share of the pipes, and the next does not")) { return -1; }
     vibeos_pipe_reset();

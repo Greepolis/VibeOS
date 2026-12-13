@@ -1,0 +1,25 @@
+# Target source: kernel/ipc/pipe.c
+# M-218: a pipe the table or the process's share cannot take is refused
+# before any page is allocated, proved by tests/kernel/pipe_tests.c
+# (verify-host-quick.sh).
+#
+#  1. the early share refusal skipped. Expect FAIL:pipe "a process over its
+#     share is refused before a page is taken".
+#  2. the early full-table refusal skipped. Expect FAIL:pipe "a full table is
+#     refused before a page is taken".
+
+### the share is asked only after the pages
+--- old
+    if (full) {
+        return -3;
+    }
++++ new
+    if (0 && full) {
+        return -3;
+    }
+
+### a full table is found only after the pages
+--- old
+    if (room == 0u) {
++++ new
+    if (0 && room == 0u) {

@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-190 open in 2 registers.
+189 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 126
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 125
 
 | ID | What | Status |
 |---|---|---|
@@ -47,7 +47,6 @@ is [next-steps.md](next-steps.md).
 | M-213 | Swap pages written in clear and not cleared on release; owner count saturates at 0xFFFF and leaks the frame; poison check covers 16 of 512 words; reclaim on ... | open |
 | M-214 | The self-test script is injected whenever the root is not 'production', decided at run time (rootfs != bootfs and /etc/vibeos/services) not at build time; it ... | open |
 | M-217 | Pipe writes up to PIPE_BUF are not atomic: the loop writes what fits, O_NONBLOCK returns a short count instead of EAGAIN, concurrent writers interleave (R-030) | open |
-| M-218 | Pipe quota per process (16) on a global pool of 64: four processes exhaust pipes for everyone; F_SETPIPE_SZ to 1 MiB each with no per-uid cap; pages allocated ... | open |
 | M-219 | Every successful pipe read/write calls hw_keyboard_wake (g_sched_lock, 64 slots); blocking waits poll per tick, so a pipe handoff costs a tick; copies under ... | open |
 | M-220 | vibeos_fs_tick_all runs only in CPU 0's idle loop: a busy CPU 0 never ticks the filesystems (R-033) | open |
 | M-221 | Bring-up always spawns the two TASK.ELF test tasks, and failing any of the three spawns stops the scheduler and init from starting (R-034) | open |

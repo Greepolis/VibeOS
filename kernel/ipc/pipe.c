@@ -116,20 +116,46 @@ int vibeos_pipe_create(void) {
     return vibeos_pipe_create_for(0u);
 }
 
+/* Whether `owner` already holds its share of the table (M-110). Asked twice
+ * by a create, before and after the pages, so it is one function: a rule
+ * written twice is a rule that one day differs. Under the lock. */
+static int share_full(uint32_t owner) {
+    uint32_t i, mine = 0;
+
+    for (i = 0; owner != 0u && i < VIBEOS_PIPE_MAX; i++) {
+        mine += g_pipes[i].used && g_pipes[i].owner == owner;
+    }
+    return mine >= VIBEOS_PIPE_PER_PROCESS;
+}
+
 int vibeos_pipe_create_for(uint32_t owner) {
     uint8_t *pages[VIBEOS_PIPE_BYTES / PIPE_PAGE];
     const uint32_t n = VIBEOS_PIPE_BYTES / PIPE_PAGE;
-    uint32_t i, k, mine = 0;
-    int slot = -1;
+    uint32_t i, k, room = 0;
+    int slot = -1, full;
 
+    /* Refused before any page is taken (M-218): a process over its share, or
+     * a full table, used to allocate sixteen pages only to give them back -
+     * under pressure, a reclaim run for every refusal. The pages cannot be
+     * taken under this lock (the frame layer has its own), so the answer is
+     * asked again below; this one only spares the common refusal. */
+    lock();
+    full = share_full(owner);
+    for (i = 0; i < VIBEOS_PIPE_MAX; i++) {
+        room += !g_pipes[i].used;
+    }
+    unlock();
+    if (full) {
+        return -3;
+    }
+    if (room == 0u) {
+        return -1;
+    }
     if (pages_alloc(pages, n) != 0) {
         return -2;
     }
     lock();
-    for (i = 0; owner != 0u && i < VIBEOS_PIPE_MAX; i++) {
-        mine += g_pipes[i].used && g_pipes[i].owner == owner;
-    }
-    if (mine >= VIBEOS_PIPE_PER_PROCESS) {
+    if (share_full(owner)) {
         unlock();
         pages_free(pages, n);
         return -3;
