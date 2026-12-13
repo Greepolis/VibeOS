@@ -12,6 +12,7 @@
 #include "vibeos/ext2.h"
 #include "vibeos/klog.h"
 #include "vibeos/mbz.h"
+#include "vibeos/abi_linux.h"   /* VIBEOS_EIO, as ext4_write.c */
 #include "vibeos/utf8fold.h"
 #include "ext2_internal.h"
 
@@ -1527,7 +1528,10 @@ int ext2_op_lookup(void *fsv, const char *path, vibeos_fs_node_t *out) {
         return -1;
     }
     ino = ext2_resolve(fs, path, inode);
-    if (ino == 0u || ino == EXT2_DIR_ERROR) {
+    if (ino == EXT2_DIR_ERROR) {
+        return -VIBEOS_EIO;   /* M-231: not "absent" - the walk must not create */
+    }
+    if (ino == 0u) {
         return -1;
     }
     out->id = ino;

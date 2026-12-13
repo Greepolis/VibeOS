@@ -135,7 +135,18 @@ static int walk_lookup(const char *abs, vibeos_fsmount_t **mnt, const char **tai
     while (**tail == '/') {
         (*tail)++;
     }
-    return vibeos_fs_lookup(*mnt, **tail ? *tail : "/", node) == 0 ? 0 : -VIBEOS_ENOENT;
+    /* A driver's lookup answers -1 for "not there" (its contract predates
+     * errnos) and -EIO when it could not tell (M-231). The second is not a
+     * missing name: a walk for O_CREAT would make one in a directory it could
+     * not read, beside the file that may well be there. */
+    switch (vibeos_fs_lookup(*mnt, **tail ? *tail : "/", node)) {
+    case 0:
+        return 0;
+    case -VIBEOS_EIO:
+        return -VIBEOS_EIO;
+    default:
+        return -VIBEOS_ENOENT;
+    }
 }
 
 /* What is left to walk is kept as a string; a link's target goes in front of
@@ -262,7 +273,7 @@ int vibeos_path_walk_as(const char *root, const char *base, const char *path, ui
         tail = out->path;
         r = walk_lookup(out->path, &mnt, &tail, &node);
         if (r != 0) {
-            if (last && (flags & VIBEOS_PATH_CREATE) && mnt) {
+            if (r == -VIBEOS_ENOENT && last && (flags & VIBEOS_PATH_CREATE) && mnt) {
                 out->mnt = mnt;
                 out->tail = tail;
                 return 0;   /* exists = 0: where it would be */

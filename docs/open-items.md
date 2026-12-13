@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-194 open in 2 registers.
+193 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 130
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 129
 
 | ID | What | Status |
 |---|---|---|
@@ -60,7 +60,6 @@ is [next-steps.md](next-steps.md).
 | M-228 | Mount lifetime unprotected: resolve returns mnt without a reference, unmount clears ops/fs without waiting, file_mount_busy ignores descriptions whose release ... | open |
 | M-229 | Open file descriptions are a global pool of 2048 while RLIMIT_NOFILE is 1024 per process: two unprivileged processes exhaust it for everyone, root included; no ... | open |
 | M-230 | The block cache holds one global lock with IF=0 across driver reads/writes: a slow device stalls the CPU and spins every other CPU on any cache, and past ... | open |
-| M-231 | path walk: '..' is taken before the search permission check; every lookup error becomes ENOENT (EIO can lead to a create) (R-045) | open |
 | M-232 | vibeos_fs_privileged answers privileged when no hook is registered (fail-open default); nosuid/nodev parsed and unenforced; mnt->umask masks existing modes ... | open |
 | M-233 | The driver mount API has no read-only flag: ext4 replays the journal, bumps mount count and frees orphans on every mount, `ro` and the boot probe included - an ... | open |
 | M-234 | The bad-inode-checksum path reads the device directly, bypassing the block cache lock, and costs three extra reads plus log lines per bad inode (diagnostic ... | open |

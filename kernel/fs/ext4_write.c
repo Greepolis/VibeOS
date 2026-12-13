@@ -3669,7 +3669,10 @@ static int w_lookup(void *fsv, const char *path, vibeos_fs_node_t *out) {
         return -1;
     }
     ino = ext2_resolve(fs, path, inode);
-    if (ino == 0u || ino == EXT2_DIR_ERROR) {
+    if (ino == EXT2_DIR_ERROR) {
+        return -VIBEOS_EIO;   /* M-231: not "absent" - the walk must not create */
+    }
+    if (ino == 0u) {
         return -1;
     }
     node_fill(ino, inode, out);

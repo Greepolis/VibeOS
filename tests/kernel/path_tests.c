@@ -67,6 +67,9 @@ static int tfs_lookup(void *fs, const char *path, vibeos_fs_node_t *out) {
     }
     out->id = 7;
     out->size = 0;
+    if (strcmp(path, "etc/unreadable") == 0) {
+        return -VIBEOS_EIO;   /* M-231: a driver that could not tell */
+    }
     if (*path == 0 || tfs_has(t->dirs, path)) {
         out->is_dir = 1;
         return 0;
@@ -253,6 +256,9 @@ int test_path(void) {
            (w.node.mode & VIBEOS_S_IFMT) == VIBEOS_S_IFLNK, "and without one does not");
     walk("/", "/etc/abs/x", 0, -VIBEOS_ENOTDIR, 0, "a link to a file used as a directory is ENOTDIR");
     walk("/", "/etc/fslash", 0, -VIBEOS_ENOTDIR, 0, "a link whose target ends in a slash asks for a directory (#228)");
+    expect(vibeos_path_walk("/", "/", "/etc/unreadable", VIBEOS_PATH_CREATE, &w) == -VIBEOS_EIO,
+           "a lookup the driver could not answer is EIO, not a name to create (M-231)");
+    walk("/", "/etc/unreadable", 0, -VIBEOS_EIO, 0, "and EIO to a plain walk, not ENOENT");
     expect(vibeos_path_walk("/", "/", "/sd/new", VIBEOS_PATH_CREATE, &w) == 0 && !w.exists &&
            strcmp(w.path, "/usr/share/new") == 0,
            "a name created through a link is created where the link points");

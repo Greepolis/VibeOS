@@ -1,0 +1,22 @@
+# Target source: kernel/fs/path.c
+# M-231: a lookup the driver answers with EIO is EIO to the walk, not a
+# missing name a create may fill, proved by tests/kernel/path_tests.c
+# (verify-host-quick.sh).
+#
+#  1. every lookup failure is ENOENT again. Expect FAIL:path "a lookup the
+#     driver could not answer".
+#  2. the create branch takes EIO for "not there". Expect the same.
+
+### every lookup failure reads as ENOENT
+--- old
+    case -VIBEOS_EIO:
+        return -VIBEOS_EIO;
++++ new
+    case -VIBEOS_EIO:
+        return -VIBEOS_ENOENT;
+
+### a create is offered after an EIO
+--- old
+            if (r == -VIBEOS_ENOENT && last && (flags & VIBEOS_PATH_CREATE) && mnt) {
++++ new
+            if (last && (flags & VIBEOS_PATH_CREATE) && mnt) {
