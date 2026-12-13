@@ -127,5 +127,9 @@ head -c 4096 /dev/zero | tr '\0' '\347' | dd of="$T/fs.img" bs=4096 seek="$blk" 
 printf 'fail\tEIO\tcreate\t/d/x\t644\n' > "$T/script.txt"
 (cd "$T" && "$EX" apply) > "$T/ex.log" 2>&1
 grep -q 'wanted -EIO' "$T/ex.log" && fail "$(grep -m1 FAIL "$T/ex.log")" unreadable_dir_not_eio
+# The walk through /d is the same question: /d/sub/x passes through it.
+printf 'fail\tEIO\tcreate\t/d/sub/x\t644\n' > "$T/script.txt"
+(cd "$T" && "$EX" apply) > "$T/ex.log" 2>&1
+grep -q 'wanted -EIO' "$T/ex.log" && fail "$(grep -m1 FAIL "$T/ex.log")" walk_through_unreadable_dir_not_eio
 
 echo "ext4_fault=ok"

@@ -1770,6 +1770,11 @@ static uint32_t resolve_n(vibeos_ext2_t *fs, const char *path, uint32_t len, uin
                 return 0;
             }
             ino = ext2_dir_find(fs, ino, inode, path + start, i - start);
+            /* M-239: a directory that could not be read is not one where the
+             * name is absent - say so, and let the caller answer EIO. */
+            if (ino == EXT2_DIR_ERROR) {
+                return EXT2_DIR_ERROR;
+            }
             if (ino == 0u || ext2_read_inode(fs, ino, inode) != 0) {
                 return 0;
             }
@@ -3537,6 +3542,9 @@ static int node_create(vibeos_ext2_t *fs, const char *path, uint32_t mode, const
         return -VIBEOS_EEXIST;
     }
     pino = resolve_n(fs, path, plen, parent);
+    if (pino == EXT2_DIR_ERROR) {
+        return -VIBEOS_EIO;
+    }
     if (pino == 0u) {
         return -VIBEOS_ENOENT;
     }
@@ -3661,7 +3669,7 @@ static int w_lookup(void *fsv, const char *path, vibeos_fs_node_t *out) {
         return -1;
     }
     ino = ext2_resolve(fs, path, inode);
-    if (ino == 0u) {
+    if (ino == 0u || ino == EXT2_DIR_ERROR) {
         return -1;
     }
     node_fill(ino, inode, out);
@@ -3837,6 +3845,9 @@ static long w_readlink(void *fsv, const char *path, char *buf, uint32_t cap) {
     long got;
 
     ino = ext2_resolve(fs, path, inode);
+    if (ino == EXT2_DIR_ERROR) {
+        return -VIBEOS_EIO;
+    }
     if (ino == 0u) {
         return -VIBEOS_ENOENT;
     }
@@ -4376,6 +4387,9 @@ static int remove_name(vibeos_ext2_t *fs, const char *path, int want_dir) {
         return nlen == 1u ? -VIBEOS_EINVAL : -VIBEOS_ENOTEMPTY;
     }
     pino = resolve_n(fs, path, plen, parent);
+    if (pino == EXT2_DIR_ERROR) {
+        return -VIBEOS_EIO;
+    }
     if (pino == 0u) {
         return -VIBEOS_ENOENT;
     }
@@ -4431,6 +4445,9 @@ static int x_link(void *fsv, const char *existing, const char *path) {
     int rc;
 
     sino = ext2_resolve(fs, existing, src);
+    if (sino == EXT2_DIR_ERROR) {
+        return -VIBEOS_EIO;
+    }
     if (sino == 0u) {
         return -VIBEOS_ENOENT;
     }
@@ -4445,6 +4462,9 @@ static int x_link(void *fsv, const char *existing, const char *path) {
         return -VIBEOS_EEXIST;
     }
     pino = resolve_n(fs, path, plen, parent);
+    if (pino == EXT2_DIR_ERROR) {
+        return -VIBEOS_EIO;
+    }
     if (pino == 0u) {
         return -VIBEOS_ENOENT;
     }
@@ -4496,6 +4516,9 @@ static int x_rename(void *fsv, const char *from, const char *to, uint32_t flags)
     }
     pino1 = resolve_n(fs, from, plen1, p1);
     pino2 = resolve_n(fs, to, plen2, p2);
+    if (pino1 == EXT2_DIR_ERROR || pino2 == EXT2_DIR_ERROR) {
+        return -VIBEOS_EIO;
+    }
     if (pino1 == 0u || pino2 == 0u) {
         return -VIBEOS_ENOENT;
     }
@@ -4666,6 +4689,9 @@ static int x_setattr(void *fsv, const char *path, const vibeos_fs_attr_t *attr) 
     uint8_t inode[EXT2_MAX_INODE_SIZE];
     uint32_t ino = ext2_resolve(fs, path, inode);
 
+    if (ino == EXT2_DIR_ERROR) {
+        return -VIBEOS_EIO;
+    }
     if (ino == 0u) {
         return -VIBEOS_ENOENT;
     }

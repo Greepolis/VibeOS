@@ -1448,6 +1448,11 @@ uint32_t ext2_resolve(vibeos_ext2_t *fs, const char *path, uint8_t *inode) {
                 return 0;   /* a path component that is not a directory */
             }
             ino = ext2_dir_find(fs, ino, inode, path + start, len);
+            /* M-239: a directory that could not be read is not one where the
+             * name is absent - say so, and let the caller answer EIO. */
+            if (ino == EXT2_DIR_ERROR) {
+                return EXT2_DIR_ERROR;
+            }
             if (ino == 0u || ext2_read_inode(fs, ino, inode) != 0) {
                 return 0;
             }
@@ -1486,7 +1491,7 @@ int ext2_op_lookup(void *fsv, const char *path, vibeos_fs_node_t *out) {
         return -1;
     }
     ino = ext2_resolve(fs, path, inode);
-    if (ino == 0u) {
+    if (ino == 0u || ino == EXT2_DIR_ERROR) {
         return -1;
     }
     out->id = ino;
@@ -1589,7 +1594,7 @@ int ext2_op_list(void *fsv, const char *path, uint32_t index, char *name,
     uint8_t dir[EXT2_MAX_INODE_SIZE];
     uint32_t nblocks, bi, seen = 0, dir_ino, start_off = 0;
 
-    if (!fs || !fs->mounted || name_cap == 0u || (dir_ino = ext2_resolve(fs, path, dir)) == 0u) {
+    if (!fs || !fs->mounted || name_cap == 0u || (dir_ino = ext2_resolve(fs, path, dir)) == 0u || dir_ino == EXT2_DIR_ERROR) {
         return -1;
     }
     if (!ext2_inode_is_dir(dir)) {

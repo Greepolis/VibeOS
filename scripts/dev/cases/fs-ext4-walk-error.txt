@@ -1,0 +1,26 @@
+# Target source: kernel/fs/ext4_write.c
+# M-239: a path walk through an unreadable directory is EIO, not ENOENT,
+# proved by the walk check at the end of scripts/dev/verify-ext4-fault.sh
+# (SABOTAGE_VERIFY='bash scripts/dev/verify-ext4-fault.sh build-gcc-Release').
+#
+#  1. the walk reads the error as "not found". Expect
+#     reason=walk_through_unreadable_dir_not_eio.
+
+### the write side's walk reads the error as a missing name
+--- old
+            if (ino == EXT2_DIR_ERROR) {
+                return EXT2_DIR_ERROR;
+            }
+            if (ino == 0u || ext2_read_inode(fs, ino, inode) != 0) {
+                return 0;
+            }
+        }
+    }
+    return ino;
++++ new
+            if (ino == 0u || ino == EXT2_DIR_ERROR || ext2_read_inode(fs, ino, inode) != 0) {
+                return 0;
+            }
+        }
+    }
+    return ino;
