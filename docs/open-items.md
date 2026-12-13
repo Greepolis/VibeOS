@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-197 open in 2 registers.
+196 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 133
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 132
 
 | ID | What | Status |
 |---|---|---|
@@ -68,7 +68,6 @@ is [next-steps.md](next-steps.md).
 | M-236 | ext4 extent lookups walk the tree from the root per block, linearly, re-CRCing the leaf each time; reads map one block at a time (R-050) | open |
 | M-238 | Journal open maps every log block (up to 4 Mi) and is repeated several times per mount (R-052) | open |
 | M-239 | ext2_dir_find's error value treated as an inode (EEXIST/ENOENT for I/O errors); dx_find does not check internal htree node checksums and answers not-found; ... | open |
-| M-240 | ext2 read path ignores i_*time_extra while the ext4 writer uses it: one inode shows two different times (R-054) | open |
 | M-241 | Per-mount serialize lock is an unfair TAS spin with no sleep: writers to one volume busy-wait through each other's journal commits (R-055) | open |
 | M-245 | exFAT reads up to DataLength instead of ValidDataLength (stale data disclosed), SetChecksum unchecked, NoFatChain dirs scanned past their length, non-ASCII ... | open |
 | M-246 | exFAT and NTFS with clusters > 4 KiB refused (Windows defaults for SDXC and large NTFS volumes) (R-060) | open |

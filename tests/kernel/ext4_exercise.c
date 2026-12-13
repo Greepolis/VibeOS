@@ -1293,6 +1293,25 @@ int main(int argc, char **argv) {
         fprintf(stderr, "dx_lookups=%llu\n", (unsigned long long)vibeos_ext2_dx_lookups());
         return bad;
     }
+    /* M-240: one inode, read by ext4's lookup and by ext2's, has one set of
+     * times - the script gave it nanoseconds with debugfs. */
+    if (strcmp(argv[1], "times") == 0 && argc == 3) {
+        vibeos_fs_node_t a, b;
+
+        if (g_ops->lookup(&g_fs, argv[2], &a) != 0 || vibeos_ext2_ops()->lookup(&g_fs, argv[2], &b) != 0) {
+            fprintf(stderr, "FAIL:ext4_exercise cannot look %s up both ways\n", argv[2]);
+            return 1;
+        }
+        printf("mtime_ns=%llu %llu atime_ns=%llu %llu ctime_ns=%llu %llu\n",
+               (unsigned long long)a.mtime_ns, (unsigned long long)b.mtime_ns,
+               (unsigned long long)a.atime_ns, (unsigned long long)b.atime_ns,
+               (unsigned long long)a.ctime_ns, (unsigned long long)b.ctime_ns);
+        if (a.mtime_ns != b.mtime_ns || a.atime_ns != b.atime_ns || a.ctime_ns != b.ctime_ns) {
+            fprintf(stderr, "FAIL:ext4_exercise %s shows two different times\n", argv[2]);
+            return 1;
+        }
+        return 0;
+    }
     if (strcmp(argv[1], "refused-file") == 0 && argc == 3) {
         vibeos_fs_node_t node;
 

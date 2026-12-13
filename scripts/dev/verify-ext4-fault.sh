@@ -101,4 +101,17 @@ first="$(dumpe2fs -h "$T/fs.img" 2> /dev/null | sed -n 's/^First inode: *//p')"
 [ -n "$ino" ] || fail "debugfs cannot find the created file" reserved_file_missing
 [ "$ino" -ge "${first:-11}" ] || fail "the new file got inode $ino, below the first ordinary inode ${first:-11}" reserved_inode_handed_out
 
+# M-240: nanoseconds in an inode's _extra words are read by both of the
+# driver's lookups, not by one. debugfs sets them; the exerciser compares.
+rm -f "$T/fs.img"
+truncate -s 16M "$T/fs.img"
+mkfs.ext4 -q -F -b 4096 -O metadata_csum "$T/fs.img" > "$T/mkfs.log" 2>&1 || fail "$(head -1 "$T/mkfs.log")" mkfs_failed
+debugfs -w -R "write $T/hello /timed" "$T/fs.img" > "$T/debugfs.log" 2>&1 || fail "$(head -1 "$T/debugfs.log")" debugfs_write
+for f in mtime_extra atime_extra ctime_extra; do
+    debugfs -w -R "set_inode_field /timed $f 0x400" "$T/fs.img" > "$T/debugfs.log" 2>&1 ||
+        fail "$(head -1 "$T/debugfs.log")" debugfs_set_extra
+done
+(cd "$T" && "$EX" times /timed) > "$T/ex.log" 2>&1 || fail "$(grep -m1 FAIL "$T/ex.log")" times_differ
+grep -q '^mtime_ns=[0-9]*000000256 ' "$T/ex.log" || fail "$(head -1 "$T/ex.log")" times_lost_nanoseconds
+
 echo "ext4_fault=ok"

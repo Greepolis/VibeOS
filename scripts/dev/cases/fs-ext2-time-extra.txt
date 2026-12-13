@@ -1,0 +1,12 @@
+# Target source: kernel/fs/ext2.c
+# M-240: the read-only lookup reads the _extra time words, proved by the
+# "times" check at the end of scripts/dev/verify-ext4-fault.sh (run with
+# SABOTAGE_VERIFY='bash scripts/dev/verify-ext4-fault.sh build-gcc-Release').
+#
+#  1. the nanoseconds are ignored again. Expect reason=times_differ.
+
+### the _extra word is never read
+--- old
+    if (fs->inode_size >= extra + 4u && rd16(inode + 0x80u) >= extra + 4u - 0x80u) {
++++ new
+    if (fs->inode_size >= extra + 4u && rd16(inode + 0x80u) >= extra + 4u - 0x80u && 0) {

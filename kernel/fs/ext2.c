@@ -1461,6 +1461,22 @@ uint32_t ext2_resolve(vibeos_ext2_t *fs, const char *path, uint8_t *inode) {
 
 /* ---- the filesystem interface --------------------------------------------*/
 
+/* A time as ext4's writer stores it (M-240): the seconds field, and when the
+ * inode is large enough to hold it, an _extra word with two more bits of
+ * seconds and the nanoseconds. Read as whole seconds only, one inode showed
+ * one time through this path and another through the writer's. */
+static uint64_t ext2_time_ns(const vibeos_ext2_t *fs, const uint8_t *inode, uint32_t off, uint32_t extra) {
+    uint64_t secs = rd32(inode + off), nsec = 0;
+
+    if (fs->inode_size >= extra + 4u && rd16(inode + 0x80u) >= extra + 4u - 0x80u) {
+        uint32_t x = rd32(inode + extra);
+
+        secs |= (uint64_t)(x & 3u) << 32;
+        nsec = x >> 2;
+    }
+    return secs * 1000000000ull + nsec;
+}
+
 int ext2_op_lookup(void *fsv, const char *path, vibeos_fs_node_t *out) {
     vibeos_ext2_t *fs = (vibeos_ext2_t *)fsv;
     uint8_t inode[EXT2_MAX_INODE_SIZE];
@@ -1481,15 +1497,14 @@ int ext2_op_lookup(void *fsv, const char *path, vibeos_fs_node_t *out) {
      * reads it (M-143): left out, the VFS made up 0644 or 0755 and root, so
      * a root 0600 file was everybody's to read and a FIFO or a symbolic link
      * looked like a regular file. The high halves of the ids are Linux's
-     * (l_i_uid_high, l_i_gid_high). Times in whole seconds: ext2 keeps no
-     * more. */
+     * (l_i_uid_high, l_i_gid_high). */
     out->mode = rd16(inode);
     out->nlink = rd16(inode + 0x1Au);
     out->uid = rd16(inode + 0x02u) | ((uint32_t)rd16(inode + 0x78u) << 16);
     out->gid = rd16(inode + 0x18u) | ((uint32_t)rd16(inode + 0x7Au) << 16);
-    out->atime_ns = (uint64_t)rd32(inode + 0x08u) * 1000000000ull;
-    out->ctime_ns = (uint64_t)rd32(inode + 0x0Cu) * 1000000000ull;
-    out->mtime_ns = (uint64_t)rd32(inode + 0x10u) * 1000000000ull;
+    out->atime_ns = ext2_time_ns(fs, inode, 0x08u, 0x8Cu);
+    out->ctime_ns = ext2_time_ns(fs, inode, 0x0Cu, 0x84u);
+    out->mtime_ns = ext2_time_ns(fs, inode, 0x10u, 0x88u);
     return 0;
 }
 
