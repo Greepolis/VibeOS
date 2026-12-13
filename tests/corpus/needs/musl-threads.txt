@@ -19,6 +19,7 @@ munmap
 open
 pipe
 pipe2
+poll
 read
 rt_sigaction
 rt_sigprocmask

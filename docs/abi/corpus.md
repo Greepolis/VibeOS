@@ -17,8 +17,8 @@ come out ready.
 | | |
 | --- | --- |
 | Workloads | 25, of which ready: 25 |
-| Distinct syscalls asked for | 85 |
-| ... done | 78 |
+| Distinct syscalls asked for | 86 |
+| ... done | 79 |
 | ... partial | 7: `clone`, `futex`, `ioctl`, `mmap`, `prlimit64`, `rseq`, `uname` |
 | ... missing or deferred | 0 |
 | ... refused (answered by decision) | 0 |
@@ -61,7 +61,7 @@ come out ready.
 | `musl-pie` | 6 | 5 | `ioctl` | - |
 | `musl-signal` | 7 | 6 | `ioctl` | - |
 | `musl-tfork` | 16 | 12 | `clone` `futex` `ioctl` `mmap` | - |
-| `musl-threads` | 35 | 31 | `clone` `futex` `ioctl` `mmap` | - |
+| `musl-threads` | 36 | 32 | `clone` `futex` `ioctl` `mmap` | - |
 | `sqlite-file` | 27 | 25 | `ioctl` `mmap` | - |
 | `sqlite-memory` | 18 | 16 | `ioctl` `mmap` | - |
 
@@ -77,15 +77,15 @@ that starts with no syscall's (for example `abort01`, `cacheflush01`, `confstr01
 
 | Phase | Syscalls in the phase | with LTP tests | tests |
 | --- | --- | --- | --- |
-| done | 237 | 220 | 901 |
+| done | 238 | 221 | 912 |
 | L1 - files and paths | 8 | 8 | 71 |
-| L2 - processes, credentials, time | 10 | 9 | 41 |
+| L2 - processes, credentials, time | 9 | 8 | 30 |
 | L3 - memory | 4 | 4 | 44 |
 | L4 - event loops | 0 | 0 | 0 |
 | L5 - sockets | 4 | 4 | 18 |
 | L6 - threads and scheduling | 4 | 4 | 16 |
 | L7 - IPC | 0 | 0 | 0 |
-| L8 - system administration | 12 | 12 | 36 |
+| L8 - system administration | 10 | 10 | 25 |
 | L9 - security | 6 | 3 | 7 |
 | D - deferred | 50 | 39 | 144 |
 | R - refused by decision | 38 | 17 | 53 |
