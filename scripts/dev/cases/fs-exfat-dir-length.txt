@@ -1,0 +1,11 @@
+# Target source: kernel/fs/exfat.c
+# M-245: a directory scan stops at the directory's DataLength, proved by
+# test_exfat_dir_length in tests/kernel/kernel_tests.c (verify-host-quick.sh).
+#
+#  1. the length is ignored. Expect FAIL:test_exfat_dir_length.
+
+### a NoFatChain directory is read past its end
+--- old
+        if (more <= 0 || pos >= dir_bytes || exfat_read_cluster(fs, c, cluster) != 0) {
++++ new
+        if (more <= 0 || exfat_read_cluster(fs, c, cluster) != 0) {

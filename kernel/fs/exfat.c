@@ -362,12 +362,17 @@ static int exfat_set_decode(const uint8_t *set, uint32_t n, exfat_dirent_t *out)
  * scan used to read as the end of the directory, hiding that file and every
  * one after it (issue #159). A set is gathered entry by entry, whichever
  * cluster each comes from, and decoded once it is whole. */
-static int exfat_dir_scan(vibeos_exfat_t *fs, uint32_t dir_cluster, int dir_contig,
+/* `dir_bytes` is the directory's DataLength (M-245): a directory marked
+ * NoFatChain has no chain to end it, so its length is the only end it has,
+ * and the clusters after it are somebody else's - read as entries, another
+ * file's bytes become names. The root has no length; it passes UINT64_MAX. */
+static int exfat_dir_scan(vibeos_exfat_t *fs, uint32_t dir_cluster, int dir_contig, uint64_t dir_bytes,
                           const char *want_name, uint32_t want_name_len,
                           uint32_t want_index, exfat_dirent_t *out) {
     uint8_t cluster[EXFAT_MAX_CLUSTER_BYTES];
     uint8_t set[EXFAT_SET_MAX * 32u];
     uint32_t seen = 0, have = 0, need = 0, skip = 0;
+    uint64_t pos = 0;
     exfat_walk_t walk;
     int more = 1;
 
@@ -380,9 +385,10 @@ static int exfat_dir_scan(vibeos_exfat_t *fs, uint32_t dir_cluster, int dir_cont
         uint32_t c = walk.c;
         uint32_t off;
 
-        if (more <= 0 || exfat_read_cluster(fs, c, cluster) != 0) {
+        if (more <= 0 || pos >= dir_bytes || exfat_read_cluster(fs, c, cluster) != 0) {
             return more < 0 ? -1 : 0;
         }
+        pos += fs->cluster_bytes;
         for (off = 0; off + 32u <= fs->cluster_bytes; off += 32u) {
             const uint8_t *e = cluster + off;
             uint32_t i;
@@ -447,6 +453,7 @@ static int exfat_dir_scan(vibeos_exfat_t *fs, uint32_t dir_cluster, int dir_cont
 static int exfat_resolve(vibeos_exfat_t *fs, const char *path, exfat_dirent_t *out) {
     uint32_t cluster = fs->root_cluster;
     int contig = 0;   /* the root's chain is in the table unless said otherwise */
+    uint64_t bytes = UINT64_MAX;   /* the root has no length but its chain */
     uint32_t i = 0;
     int is_dir = 1;
 
@@ -469,7 +476,7 @@ static int exfat_resolve(vibeos_exfat_t *fs, const char *path, exfat_dirent_t *o
             if (!is_dir) {
                 return -1;
             }
-            int found = exfat_dir_scan(fs, cluster, contig, path + start, seg, 0, out);
+            int found = exfat_dir_scan(fs, cluster, contig, bytes, path + start, seg, 0, out);
 
             if (found != 1) {
                 return found < 0 ? -2 : -1;   /* -2: the volume's metadata is bad */
@@ -477,6 +484,7 @@ static int exfat_resolve(vibeos_exfat_t *fs, const char *path, exfat_dirent_t *o
             cluster = out->first_cluster;
             contig = out->contiguous;
             is_dir = out->is_dir;
+            bytes = out->size;
         }
         while (path[i] == '/') {
             i++;
@@ -572,7 +580,9 @@ static int exfat_op_list(void *fsv, const char *path, uint32_t index, char *name
         if (r != 0 || !dir.is_dir) {
             return r == -2 ? -VIBEOS_EIO : -1;
         }
-        r = exfat_dir_scan(fs, dir.first_cluster, dir.contiguous, 0, 0, index, &ent);
+        r = exfat_dir_scan(fs, dir.first_cluster, dir.contiguous,
+                           dir.first_cluster == fs->root_cluster && dir.size == 0u ? UINT64_MAX : dir.size,
+                           0, 0, index, &ent);
         if (r != 1) {
             return r < 0 ? -VIBEOS_EIO : -1;
         }

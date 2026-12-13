@@ -8455,7 +8455,7 @@ static void xf_build(void) {
     root = xf_cluster(2);
     off = xf_entry(root, "CONTIG.BIN", 5u, 3u * VIBEOS_BLOCK_SIZE, 0, 1);
     off += xf_entry(root + off, "CHAINED.BIN", 8u, 2u * VIBEOS_BLOCK_SIZE, 0, 0);
-    (void)xf_entry(root + off, "SUB", 30u, 0u, 1, 1);
+    (void)xf_entry(root + off, "SUB", 30u, VIBEOS_BLOCK_SIZE, 1, 1);   /* one cluster long */
 
     sub = xf_cluster(30);
     (void)xf_entry(sub, "DEEP.TXT", 40u, 10u, 0, 0);   /* chained: two files walk the table (#106) */
@@ -8635,7 +8635,9 @@ static int xf_cycle_case(const uint32_t *chain, uint32_t n, uint32_t back_to) {
         return -1;
     }
     memset(xf_cluster(2), 0, VIBEOS_BLOCK_SIZE);
-    (void)xf_entry(xf_cluster(2), "LOOP", chain[0], 0u, 1, 0);
+    /* A length far past the chain (M-245 bounds a scan by it): the loop, not
+     * the length, must be what ends this walk. */
+    (void)xf_entry(xf_cluster(2), "LOOP", chain[0], (uint64_t)1 << 40, 1, 0);
     for (i = 0; i < n; i++) {
         uint8_t *c = xf_cluster(chain[i]);
 
@@ -8748,6 +8750,37 @@ static int test_exfat_valid_length(void) {
     }
     if (vibeos_fs_read_at(&mnt, &node, 0, buf, sizeof(buf)) != 100 || buf[99] != 0x41u) {
         return -4;
+    }
+    return 0;
+}
+
+/* M-245: a NoFatChain directory ends at its DataLength. SUB is one cluster,
+ * filled to its end with deleted entries so nothing in it says "stop"; the
+ * cluster after it holds a set that is not SUB's. */
+static int test_exfat_dir_length(void) {
+    vibeos_exfat_t fs;
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    vibeos_fsmount_t mnt;
+    vibeos_fs_node_t node;
+    uint8_t *sub;
+    uint32_t off;
+
+    if (xf_mount(&fs, &bc, &dev) != 0 ||
+        vibeos_fs_mount(&mnt, vibeos_exfat_ops(), &fs, "exfat") != 0) {
+        return -1;
+    }
+    sub = xf_cluster(30);
+    for (off = 96u; off + 32u <= VIBEOS_BLOCK_SIZE; off += 32u) {
+        memset(sub + off, 0, 32);
+        sub[off] = 0x05u;   /* a deleted file entry: skipped, not the end */
+    }
+    (void)xf_entry(xf_cluster(31), "GHOST.TXT", 40u, 10u, 0, 0);
+    if (vibeos_fs_lookup(&mnt, "/sub/deep.txt", &node) != 0) {
+        return -2;
+    }
+    if (vibeos_fs_lookup(&mnt, "/sub/ghost.txt", &node) == 0) {
+        return -3;   /* a name from past the directory's end */
     }
     return 0;
 }
@@ -11293,6 +11326,7 @@ int main(void) {
     RUN_TEST(test_exfat_cyclic_directory);
     RUN_TEST(test_exfat_cyclic_file);
     RUN_TEST(test_exfat_valid_length);
+    RUN_TEST(test_exfat_dir_length);
     RUN_TEST(test_exfat_list);
     RUN_TEST(test_exfat_refusals);
     RUN_TEST(test_exfat_split_set);
