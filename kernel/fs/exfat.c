@@ -309,14 +309,35 @@ static uint32_t exfat_name_len(const char *n) {
  * A longer set - vendor extensions after the name - is skipped whole. */
 #define EXFAT_SET_MAX 19u
 
+/* The set's checksum, as the specification's EntrySetChecksum: every byte of
+ * every entry but the two that hold it, rotated right each time (M-245). */
+static uint16_t exfat_set_sum(const uint8_t *set, uint32_t n) {
+    uint16_t sum = 0;
+    uint32_t i;
+
+    for (i = 0; i < n * 32u; i++) {
+        if (i == 2u || i == 3u) {
+            continue;
+        }
+        sum = (uint16_t)(((sum & 1u) ? 0x8000u : 0u) + (sum >> 1) + set[i]);
+    }
+    return sum;
+}
+
 /* A complete set, `n` entries starting with the file entry, into `out`; 0 if
- * it is not one this driver can name (no stream entry second). */
+ * it is not one this driver can name (no stream entry second, or a checksum
+ * that does not hold - a set torn by a write that never finished names a
+ * file with another's size or cluster, and Linux refuses it too). */
 static int exfat_set_decode(const uint8_t *set, uint32_t n, exfat_dirent_t *out) {
     const uint8_t *stream = set + 32u;
     uint32_t name_pos = 0, k;
     uint8_t name_len;
 
     if (n < 2u || stream[0] != EXFAT_ENTRY_STREAM) {
+        return 0;
+    }
+    if (exfat_set_sum(set, n) != rd16(set + 2)) {
+        vibeos_mbz_hit(VIBEOS_MBZ_EXFAT_BAD_METADATA, rd32(stream + 20));
         return 0;
     }
     name_len = stream[3];

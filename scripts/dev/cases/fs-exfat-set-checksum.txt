@@ -1,0 +1,22 @@
+# Target source: kernel/fs/exfat.c
+# M-245: a set whose EntrySetChecksum does not hold names nothing, proved by
+# test_exfat_set_checksum in tests/kernel/kernel_tests.c (verify-host-quick.sh).
+#
+#  1. the checksum is not compared. Expect FAIL:test_exfat_set_checksum.
+#  2. the checksum skips the wrong bytes. Expect every exFAT test to fail -
+#     the fixtures are summed as the specification says.
+
+### a torn set is believed
+--- old
+    if (exfat_set_sum(set, n) != rd16(set + 2)) {
++++ new
+    if (0 && exfat_set_sum(set, n) != rd16(set + 2)) {
+
+### the checksum covers its own field
+--- old
+        if (i == 2u || i == 3u) {
+            continue;
+        }
+        sum = (uint16_t)(((sum & 1u) ? 0x8000u : 0u) + (sum >> 1) + set[i]);
++++ new
+        sum = (uint16_t)(((sum & 1u) ? 0x8000u : 0u) + (sum >> 1) + set[i]);

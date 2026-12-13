@@ -8405,6 +8405,20 @@ static void xf_fat_set(uint32_t cluster, uint32_t next) {
 
 /* Write one file entry set at `at`: a file entry, a stream entry, one name
  * entry. Returns the bytes used. */
+/* A set's EntrySetChecksum, written where the file entry keeps it. */
+static void xf_set_sum(uint8_t *at, uint32_t n) {
+    uint16_t sum = 0;
+    uint32_t i;
+
+    for (i = 0; i < n * 32u; i++) {
+        if (i != 2u && i != 3u) {
+            sum = (uint16_t)(((sum & 1u) ? 0x8000u : 0u) + (sum >> 1) + at[i]);
+        }
+    }
+    at[2] = (uint8_t)sum;
+    at[3] = (uint8_t)(sum >> 8);
+}
+
 static uint32_t xf_entry(uint8_t *at, const char *name, uint32_t first_cluster,
                          uint64_t size, int is_dir, int contiguous) {
     uint32_t nlen = 0, i;
@@ -8426,6 +8440,7 @@ static uint32_t xf_entry(uint8_t *at, const char *name, uint32_t first_cluster,
     for (i = 0; i < nlen && i < 15u; i++) {
         at[64 + 2 + i * 2] = (uint8_t)name[i];
     }
+    xf_set_sum(at, 3u);
     return 96u;
 }
 
@@ -8740,6 +8755,7 @@ static int test_exfat_valid_length(void) {
     memset(xf_cluster(2), 0, VIBEOS_BLOCK_SIZE);
     (void)xf_entry(xf_cluster(2), "PRE.BIN", 60u, 2u * VIBEOS_BLOCK_SIZE, 0, 1);
     xf_w64(xf_cluster(2) + 32 + 8, 100u);           /* only 100 bytes written */
+    xf_set_sum(xf_cluster(2), 3u);
     memset(xf_cluster(60), 0x41, VIBEOS_BLOCK_SIZE);
     memset(xf_cluster(61), 0x53, VIBEOS_BLOCK_SIZE); /* somebody else's, stale */
     if (vibeos_fs_lookup(&mnt, "/pre.bin", &node) != 0) {
@@ -8749,6 +8765,37 @@ static int test_exfat_valid_length(void) {
         return -3;
     }
     if (vibeos_fs_read_at(&mnt, &node, 0, buf, sizeof(buf)) != 100 || buf[99] != 0x41u) {
+        return -4;
+    }
+    return 0;
+}
+
+/* M-245: a set whose checksum does not hold names nothing - one byte of its
+ * size changed after it was summed, as a torn write would leave it. */
+static int test_exfat_set_checksum(void) {
+    vibeos_exfat_t fs;
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    vibeos_fsmount_t mnt;
+    vibeos_fs_node_t node;
+    uint64_t before;
+
+    if (xf_mount(&fs, &bc, &dev) != 0 ||
+        vibeos_fs_mount(&mnt, vibeos_exfat_ops(), &fs, "exfat") != 0) {
+        return -1;
+    }
+    memset(xf_cluster(2), 0, VIBEOS_BLOCK_SIZE);
+    (void)xf_entry(xf_cluster(2), "GOOD.BIN", 60u, 10u, 0, 1);
+    (void)xf_entry(xf_cluster(2) + 96, "TORN.BIN", 61u, 10u, 0, 1);
+    xf_cluster(2)[96 + 32 + 24 + 4] = 0x7Fu;   /* TORN's size, after the sum */
+    before = vibeos_mbz_count(VIBEOS_MBZ_EXFAT_BAD_METADATA);
+    if (vibeos_fs_lookup(&mnt, "/good.bin", &node) != 0) {
+        return -2;   /* summed: found */
+    }
+    if (vibeos_fs_lookup(&mnt, "/torn.bin", &node) == 0) {
+        return -3;
+    }
+    if (vibeos_mbz_count(VIBEOS_MBZ_EXFAT_BAD_METADATA) == before) {
         return -4;
     }
     return 0;
@@ -11327,6 +11374,7 @@ int main(void) {
     RUN_TEST(test_exfat_cyclic_file);
     RUN_TEST(test_exfat_valid_length);
     RUN_TEST(test_exfat_dir_length);
+    RUN_TEST(test_exfat_set_checksum);
     RUN_TEST(test_exfat_list);
     RUN_TEST(test_exfat_refusals);
     RUN_TEST(test_exfat_split_set);
