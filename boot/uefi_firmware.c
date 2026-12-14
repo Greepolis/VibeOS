@@ -27,6 +27,15 @@ static const EFI_GUID smbios_table_guid = {
     {0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d}
 };
 
+/* SMBIOS 3.0 Table GUID: f2fd1544-9794-4a2c-992e-e5bbcf20e394. A machine
+ * may publish only this one (M-192); 2.x is preferred when both exist. */
+static const EFI_GUID smbios3_table_guid = {
+    0xf2fd1544,
+    0x9794,
+    0x4a2c,
+    {0x99, 0x2e, 0xe5, 0xbb, 0xcf, 0x20, 0xe3, 0x94}
+};
+
 static int guid_equal(const EFI_GUID *a, const EFI_GUID *b) {
     if (!a || !b) {
         return 0;
@@ -128,6 +137,11 @@ int uefi_firmware_discover_tables(EFI_SYSTEM_TABLE *st, uint64_t *out_acpi_rsdp,
         } else if (guid_equal(&entry->VendorGuid, &smbios_table_guid)) {
             *out_smbios_entry = (uint64_t)(uintptr_t)entry->VendorTable;
             uefi_serial_puts("[BOOT] Found SMBIOS entry\n");
+        } else if (guid_equal(&entry->VendorGuid, &smbios3_table_guid)) {
+            if (*out_smbios_entry == 0) {
+                *out_smbios_entry = (uint64_t)(uintptr_t)entry->VendorTable;
+            }
+            uefi_serial_puts("[BOOT] Found SMBIOS 3 entry\n");
         }
     }
     

@@ -1,0 +1,21 @@
+# Target source: boot/bootloader_core.c
+# M-192: ACPI and SMBIOS are independent; requiring both or neither dropped
+# ACPI on a machine without SMBIOS 2.x. Proved by test_bootloader_handoff_metadata
+# and the firmware-tag test in kernel_tests.c.
+
+### validate wants both tables or neither again
+--- old
+    if (boot_info->smbios_entry != 0) {
+        uint32_t table_region_type = 0;
++++ new
+    if ((boot_info->acpi_rsdp == 0) != (boot_info->smbios_entry == 0)) {
+        return -1;
+    }
+    if (boot_info->smbios_entry != 0) {
+        uint32_t table_region_type = 0;
+
+### the tags apply only with an ACPI pointer
+--- old
+    if ((acpi != 0 || smbios != 0) && vibeos_bootloader_set_firmware_tables
++++ new
+    if (acpi != 0 && smbios != 0 && vibeos_bootloader_set_firmware_tables

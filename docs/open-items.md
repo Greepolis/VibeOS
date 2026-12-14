@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-185 open in 2 registers.
+184 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 121
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 120
 
 | ID | What | Status |
 |---|---|---|
@@ -30,7 +30,6 @@ is [next-steps.md](next-steps.md).
 | M-190 | `hw_tsc_calibrate` measures the TSC across timer ticks, and under three TCG guests at once the ticks arrive late: one boot of six (2026-12-09) measured 20.4 ... | open |
 | H-048 | (to verify at run time) CR0.WP is never set by the kernel: the BSP inherits it from firmware, APs leave the trampoline with WP=0, so on an AP a kernel store ... | open |
 | H-054 | One gate boot of six (2026-12-10, the #233 run, three at a time) wedged at `busybox_cat` while a run of BusyBox processes were exiting: CPU#0 stopped in ... | open (one window closed, instrumented). 2026-12-10, the fix leaked: counting a ... |
-| M-192 | Boot drops ACPI when SMBIOS 2.x is absent: validate needs both or neither, finalize zeroes both, SMBIOS3's GUID is unknown and the kernel never uses SMBIOS. A ... | open |
 | M-193 | The ExitBootServices retry renews only the map key, not the map already published in boot_info (R-002) | open |
 | M-194 | The loader falls back to the first SimpleFileSystem when its own volume fails: kernel and INIT from any volume (physical access) (R-003) | open |
 | M-195 | Kernel and INIT.ELF are not hashed or signed; e_machine/e_type unchecked (F4 step 4 covers signing) (R-004) | open |

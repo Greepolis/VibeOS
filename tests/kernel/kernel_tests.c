@@ -1313,7 +1313,21 @@ static int test_bootloader_handoff_metadata(void) {
         return -1;
     }
     boot_info.framebuffer_height = 768;
-    if (vibeos_bootloader_set_firmware_tables(&boot_info, 0x12345000ull, 0) == 0) {
+    /* M-192: either table alone is a machine, not an error - ACPI without
+     * SMBIOS validates, and an SMBIOS outside the map is refused alone. */
+    if (vibeos_bootloader_set_firmware_tables(&boot_info, 0x101000ull, 0) != 0 ||
+        vibeos_bootloader_validate_boot_info(&boot_info) != 0) {
+        return -1;
+    }
+    if (vibeos_bootloader_set_firmware_tables(&boot_info, 0, 0x102000ull) != 0 ||
+        vibeos_bootloader_validate_boot_info(&boot_info) != 0) {
+        return -1;
+    }
+    boot_info.smbios_entry = 0x4FFFECull;
+    if (vibeos_bootloader_validate_boot_info(&boot_info) == 0) {
+        return -1;
+    }
+    if (vibeos_bootloader_set_firmware_tables(&boot_info, 0x101000ull, 0x102000ull) != 0) {
         return -1;
     }
     if (vibeos_bootloader_set_initrd(&boot_info, 0, 0x1000) == 0) {
@@ -1378,6 +1392,13 @@ static int test_bootloader_firmware_tags_and_pe_plan(void) {
     if (vibeos_bootloader_apply_firmware_tags(&boot_info, tags, 4) != 0) {
         return -1;
     }
+    /* M-192: an ACPI tag without an SMBIOS one is applied, not refused. */
+    tags[1].type = VIBEOS_FIRMWARE_TAG_SECURE_BOOT;
+    boot_info.acpi_rsdp = 0;
+    if (vibeos_bootloader_apply_firmware_tags(&boot_info, tags, 4) != 0 || boot_info.acpi_rsdp != 0x101000ull) {
+        return -1;
+    }
+    tags[1].type = VIBEOS_FIRMWARE_TAG_SMBIOS;
     if ((boot_info.flags & VIBEOS_BOOT_FLAG_SECURE_BOOT) == 0 || (boot_info.flags & VIBEOS_BOOT_FLAG_MEASURED_BOOT) == 0) {
         return -1;
     }

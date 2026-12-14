@@ -283,10 +283,16 @@ int uefi_boot_info_finalize(vibeos_kernel_t *kernel, vibeos_boot_info_t *boot_in
     
     /* Validate boot_info structure */
     if (vibeos_bootloader_validate_boot_info(boot_info) != 0) {
-        if (boot_info->acpi_rsdp != 0 || boot_info->smbios_entry != 0) {
-            uefi_serial_puts("[WARN] Firmware tables are outside sanitized memory map; clearing optional pointers\n");
-            boot_info->acpi_rsdp = 0;
+        /* One table at a time, SMBIOS first (M-192): the kernel does not
+         * read SMBIOS, and dropping ACPI with it costs the MADT - every
+         * core but one - for a table nothing uses. */
+        if (boot_info->smbios_entry != 0) {
+            uefi_serial_puts("[WARN] SMBIOS entry is outside the sanitized memory map; clearing it\n");
             boot_info->smbios_entry = 0;
+        }
+        if (vibeos_bootloader_validate_boot_info(boot_info) != 0 && boot_info->acpi_rsdp != 0) {
+            uefi_serial_puts("[WARN] ACPI RSDP is outside the sanitized memory map; clearing it\n");
+            boot_info->acpi_rsdp = 0;
         }
         if (vibeos_bootloader_validate_boot_info(boot_info) != 0) {
             uefi_serial_puts("[ERROR] boot_info validation failed\n");

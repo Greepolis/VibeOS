@@ -160,9 +160,9 @@ int vibeos_bootloader_validate_boot_info(const vibeos_boot_info_t *boot_info) {
             }
         }
     }
-    if ((boot_info->acpi_rsdp == 0) != (boot_info->smbios_entry == 0)) {
-        return -1;
-    }
+    /* ACPI and SMBIOS are independent (M-192): a machine that publishes
+     * only SMBIOS 3 - or none - still has its ACPI tables, and requiring
+     * both or neither dropped them, leaving one core and no power-off. */
     /* Each range is the structure's own size (M-199), not a round number:
      * 20 bytes of RSDP (the 1.0 structure - the loader read the extended one
      * when it validated it), 24 of SMBIOS entry point (3.0's, the shorter),
@@ -176,6 +176,9 @@ int vibeos_bootloader_validate_boot_info(const vibeos_boot_info_t *boot_info) {
         if (table_region_type == VIBEOS_MEMORY_REGION_MMIO) {
             return -1;
         }
+    }
+    if (boot_info->smbios_entry != 0) {
+        uint32_t table_region_type = 0;
         if (find_region_type_for_range(boot_info, boot_info->smbios_entry, 24, &table_region_type) != 0) {
             return -1;
         }
@@ -398,9 +401,6 @@ int vibeos_bootloader_set_firmware_tables(vibeos_boot_info_t *boot_info, uint64_
     if (!boot_info) {
         return -1;
     }
-    if ((acpi_rsdp == 0) != (smbios_entry == 0)) {
-        return -1;
-    }
     boot_info->acpi_rsdp = acpi_rsdp;
     boot_info->smbios_entry = smbios_entry;
     return 0;
@@ -491,9 +491,6 @@ int vibeos_bootloader_extract_firmware_tags(const vibeos_firmware_tag_t *tags, u
                 break;
         }
     }
-    if ((acpi == 0) != (smbios == 0)) {
-        return -1;
-    }
     *out_acpi_rsdp = acpi;
     *out_smbios_entry = smbios;
     *out_secure_boot = secure_boot;
@@ -515,7 +512,7 @@ int vibeos_bootloader_apply_firmware_tags(vibeos_boot_info_t *boot_info, const v
     /* Only tag sets that actually carry firmware tables may set them. A caller
      * applying, say, security tags on their own must not silently erase an
      * ACPI/SMBIOS pointer discovered earlier. */
-    if (acpi != 0 && vibeos_bootloader_set_firmware_tables(boot_info, acpi, smbios) != 0) {
+    if ((acpi != 0 || smbios != 0) && vibeos_bootloader_set_firmware_tables(boot_info, acpi, smbios) != 0) {
         return -1;
     }
     if (secure_boot) {
