@@ -2092,6 +2092,33 @@ int hw_group_stop(int slot, uint32_t sig) {
  * wait4 result - the native shell does - would stop waiting for its child.
  * SIGCHLD is never raised today, which is exactly why that case must not be
  * left to chance. */
+/* A wait that cannot give up what it waits for - the address-space lock,
+ * which every caller assumes it holds on return - may still end its process
+ * (M-316), as Linux's killable waits do: only for a signal that will kill it
+ * once acted on. A caught one has to wait, since its handler cannot run until
+ * the call returns. */
+uint32_t hw_signal_fatal(int task) {
+    const hw_task_t *t;
+    uint64_t ready;
+    uint32_t sig;
+
+    if (task < 0 || task >= VIBEOS_HW_MAX_TASKS) {
+        return 0;
+    }
+    t = &g_tasks[task];
+    ready = (t->id.sig_pending & ~t->id.sig_blocked) | (t->id.sig_pending & (1ull << VIBEOS_SIGKILL));
+    if (ready & (1ull << VIBEOS_SIGKILL)) {
+        return VIBEOS_SIGKILL;
+    }
+    for (sig = 1; sig < VIBEOS_HW_NSIG; sig++) {
+        if ((ready & (1ull << sig)) != 0u && t->ps && t->ps->sig_handler[sig] == SIG_DFL_ADDR &&
+            hw_signal_default_kills(sig)) {
+            return sig;
+        }
+    }
+    return 0;
+}
+
 int hw_signal_interrupts(int task) {
     const hw_task_t *t;
     const hw_procstate_t *ps;

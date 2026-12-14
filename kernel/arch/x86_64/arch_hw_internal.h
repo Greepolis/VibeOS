@@ -645,6 +645,9 @@ uint64_t *hw_pte_lookup(vibeos_hw_aspace_t *as, uint64_t va);
 void hw_invlpg(uint64_t va);
 int hw_aspace_copy_user(vibeos_hw_aspace_t *dst, vibeos_hw_aspace_t *src);
 int hw_signal_interrupts(int task);
+/* The signal that will end `task`'s process when it is acted on - SIGKILL, or
+ * one left at a default that kills - or 0 (M-316). */
+uint32_t hw_signal_fatal(int task);
 int hw_signal_raise(int task_index, uint32_t sig);
 int hw_signal_send(int task_index, uint32_t sig, const vibeos_siginfo_t *info);
 /* A stop taken on a system call's way out holds the task there (task_life.c);

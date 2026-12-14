@@ -358,6 +358,20 @@ static int mm_lock_wait(vibeos_procstate_t *ps, int other) {
             }
             return -1;
         }
+        /* Its own process's lock cannot be given up - every caller assumes it
+         * holds it on return - but a signal that kills the process ends the
+         * wait by ending the process (M-316), as Linux's killable wait does.
+         * A holder that never releases used to leave its siblings waiting
+         * here past kill -9 for ever. Nothing is held at this point, and exit
+         * does not take this lock. */
+        if (!other && hw_current_task() >= 0) {
+            uint32_t sig = hw_signal_fatal(hw_current_task());
+
+            if (sig != 0u) {
+                __asm__ __volatile__("sti" ::: "memory");
+                hw_task_kill_group(sig);
+            }
+        }
     }
 }
 
