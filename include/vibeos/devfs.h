@@ -44,6 +44,13 @@
  * (6), as Linux's udev leaves them. */
 void vibeos_devfs_set_disks(int (*disk)(uint32_t i, char *name, uint32_t cap, uint32_t *rdev));
 
+/* /dev/disk/by-partuuid (M-297): a partition's name that does not depend on
+ * the order the adapters were found in, as Linux's udev makes it. Whoever
+ * knows the partitions says, for partition `i` that has one, its PARTUUID and
+ * the device it is (vdb3) and 0 - or -1 past the last. */
+void vibeos_devfs_set_partuuids(int (*part)(uint32_t i, char *uuid, uint32_t ucap,
+                                            char *dev, uint32_t dcap));
+
 /* The operations, for vibeos_fs_mount. No state: `fs` is unused. */
 const vibeos_fs_ops_t *vibeos_devfs_ops(void);
 

@@ -62,6 +62,13 @@ void vibeos_devfs_set_disks(int (*disk)(uint32_t i, char *name, uint32_t cap, ui
     g_disk = disk;
 }
 
+static int (*g_partuuid)(uint32_t i, char *uuid, uint32_t ucap, char *dev, uint32_t dcap);
+
+void vibeos_devfs_set_partuuids(int (*part)(uint32_t i, char *uuid, uint32_t ucap,
+                                            char *dev, uint32_t dcap)) {
+    g_partuuid = part;
+}
+
 #define DEVFS_DISK_MAX 64u   /* disks and their partitions (F4 step 2) */
 #define DEVFS_DISK_GID 6u   /* "disk", as Linux's group file numbers it */
 
@@ -78,6 +85,64 @@ static int devfs_disk(const char *path, uint32_t *rdev) {
             break;
         }
         if (devfs_same(path, name)) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+#define DEVFS_ID_DISKDIR 0x3000u
+#define DEVFS_ID_BYPART 0x3001u
+#define DEVFS_ID_PARTLINK 0x3100u
+
+/* "disk" is 1, "disk/by-partuuid" 2, and "disk/by-partuuid/X" 3 with *rest
+ * at X; 0 for any other path. */
+static int devfs_bypart(const char *path, const char **rest) {
+    static const char a[] = "disk";
+    static const char b[] = "by-partuuid";
+    uint32_t k;
+
+    while (*path == '/') {
+        path++;
+    }
+    for (k = 0; a[k]; k++) {
+        if (path[k] != a[k]) {
+            return 0;
+        }
+    }
+    path += k;
+    if (*path == 0) {
+        return 1;
+    }
+    if (*path++ != '/') {
+        return 0;
+    }
+    for (k = 0; b[k]; k++) {
+        if (path[k] != b[k]) {
+            return 0;
+        }
+    }
+    path += k;
+    if (*path == 0) {
+        return 2;
+    }
+    if (*path++ != '/' || *path == 0) {
+        return 0;
+    }
+    *rest = path;
+    return 3;
+}
+
+/* The partition whose PARTUUID is `uuid`: its index, and the device it is. */
+static int devfs_partuuid(const char *uuid, char *dev, uint32_t dcap) {
+    uint32_t i;
+    char u[40];
+
+    for (i = 0; g_partuuid && i < DEVFS_DISK_MAX; i++) {
+        if (g_partuuid(i, u, sizeof(u), dev, dcap) != 0) {
+            break;
+        }
+        if (devfs_same(uuid, u)) {
             return (int)i;
         }
     }
@@ -139,7 +204,31 @@ static int devfs_lookup(void *fs, const char *path, vibeos_fs_node_t *out) {
     uint32_t n = 0;
     int pts = devfs_pts(path, &n);
 
+    const char *rest = 0;
+    int bp = devfs_bypart(path, &rest);
+
     (void)fs;
+    if (bp == 1 || bp == 2) {
+        out->id = bp == 1 ? DEVFS_ID_DISKDIR : DEVFS_ID_BYPART;
+        out->is_dir = 1;
+        out->mode = VIBEOS_S_IFDIR | 0755u;
+        out->nlink = 2u;
+        return 0;
+    }
+    if (bp == 3) {
+        char dev[16];
+        int at = devfs_partuuid(rest, dev, sizeof(dev));
+
+        if (at < 0) {
+            return -VIBEOS_ENOENT;
+        }
+        out->id = DEVFS_ID_PARTLINK + (uint32_t)at;
+        out->is_dir = 0;
+        out->nlink = 1u;
+        out->mode = VIBEOS_S_IFLNK | 0777u;
+        out->size = 6u + devfs_len(dev);   /* "../../vdb3" */
+        return 0;
+    }
     if (pts == 1) {
         out->id = DEVFS_ID_PTS;
         out->is_dir = 1;
@@ -209,8 +298,40 @@ static int devfs_list(void *fs, const char *path, uint32_t index, char *name, ui
                       uint64_t *out_size, int *out_is_dir) {
     uint32_t k, n = 0;
     int pts = devfs_pts(path, &n);
+    const char *rest = 0;
+    int bp = devfs_bypart(path, &rest);
 
     (void)fs;
+    if (bp == 1 || bp == 2) {
+        char dev[16];
+        static const char sub_dir[] = "by-partuuid";
+
+        if (cap == 0u) {
+            return -1;
+        }
+        if (bp == 1) {   /* "disk" holds one directory */
+            if (index != 0u) {
+                return -1;
+            }
+            for (k = 0; k + 1u < cap && sub_dir[k]; k++) {
+                name[k] = sub_dir[k];
+            }
+            name[k] = 0;
+        } else if (!g_partuuid || index >= DEVFS_DISK_MAX ||
+                   g_partuuid(index, name, cap, dev, sizeof(dev)) != 0) {
+            return -1;
+        }
+        if (out_size) {
+            *out_size = 0;
+        }
+        if (out_is_dir) {
+            *out_is_dir = bp == 1;
+        }
+        return 0;
+    }
+    if (bp == 3) {
+        return -VIBEOS_ENOTDIR;
+    }
     if (pts == 1) {
         uint32_t seen = 0;
 
@@ -244,8 +365,8 @@ static int devfs_list(void *fs, const char *path, uint32_t index, char *name, ui
     if (cap == 0u) {
         return -1;
     }
-    if (index == DEVFS_ENTRIES) {   /* the one directory in it */
-        static const char dir[] = "pts";
+    if (index == DEVFS_ENTRIES || index == DEVFS_ENTRIES + 1u) {   /* its two directories */
+        const char *dir = index == DEVFS_ENTRIES ? "pts" : "disk";
 
         for (k = 0; k + 1u < cap && dir[k]; k++) {
             name[k] = dir[k];
@@ -262,9 +383,12 @@ static int devfs_list(void *fs, const char *path, uint32_t index, char *name, ui
     if (index > DEVFS_ENTRIES) {
         uint32_t rdev = 0;
 
-        /* The disks, after the table and "pts". */
-        if (!g_disk || index - DEVFS_ENTRIES - 1u >= DEVFS_DISK_MAX ||
-            g_disk(index - DEVFS_ENTRIES - 1u, name, cap, &rdev) != 0) {
+        /* The disks, after the table, "pts" and "disk". */
+        if (index == DEVFS_ENTRIES + 1u) {
+            return -1;
+        }
+        if (!g_disk || index - DEVFS_ENTRIES - 2u >= DEVFS_DISK_MAX ||
+            g_disk(index - DEVFS_ENTRIES - 2u, name, cap, &rdev) != 0) {
             return -1;
         }
         if (out_size) {
@@ -291,8 +415,26 @@ static int devfs_list(void *fs, const char *path, uint32_t index, char *name, ui
 static long devfs_readlink(void *fs, const char *path, char *buf, uint32_t cap) {
     int i = devfs_find(path);
     uint32_t k;
+    const char *rest = 0;
 
     (void)fs;
+    if (devfs_bypart(path, &rest) == 3) {
+        char dev[16];
+        char t[24] = "../../";
+        uint32_t m;
+
+        if (devfs_partuuid(rest, dev, sizeof(dev)) < 0) {
+            return -VIBEOS_ENOENT;
+        }
+        for (m = 0; dev[m] && m + 7u < sizeof(t); m++) {
+            t[6 + m] = dev[m];
+        }
+        t[6 + m] = 0;
+        for (k = 0; k < cap && t[k]; k++) {
+            buf[k] = t[k];
+        }
+        return (long)k;
+    }
     if (i < 0) {
         return i == -1 ? -VIBEOS_EINVAL : -VIBEOS_ENOENT;
     }

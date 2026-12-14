@@ -50,6 +50,58 @@ def in_partition(fs_img, disk):
         f.write(data)
 
 
+def cli_parts(d, cli):
+    r = run([cli], cwd=d)
+    out = {}
+    for l in r.stdout.splitlines():
+        if l.startswith("part="):
+            f = dict(x.split("=", 1) for x in l.split(" "))
+            out[int(f["part"])] = f["partuuid"]
+    return out
+
+
+def partuuids(d, cli, bad):
+    """Each partition's PARTUUID (M-297) against util-linux's: a GPT disk whose
+    entries are 1 and 3, the second left empty - Linux names a partition by its
+    entry, and so must the driver - and an MBR disk with an identifier. sgdisk
+    and sfdisk write them and partx reads them; the driver only reads."""
+    for tool in ("sgdisk", "sfdisk", "partx"):
+        if not shutil.which(tool):
+            bad.append("partuuid: no %s - the test says nothing" % tool)
+            return 0
+    n = 0
+    p = os.path.join(d, "volid.img")
+    for label in ("gpt", "dos"):
+        with open(p, "wb") as f:
+            f.truncate(16384 * 512)
+        if label == "gpt":
+            r = run(["sgdisk", "-o", "-n", "1:2048:+1M", "-n", "3:8192:+1M", p])
+        else:
+            r = run(["sfdisk", "--no-reread", "--no-tell-kernel", "-q", p],
+                    input="label: dos\nlabel-id: 0x1234abcd\nstart=2048, size=2048, type=83\n"
+                          "start=8192, size=2048, type=83\n")
+        if r.returncode != 0:
+            bad.append("partuuid %s: the tool refused: %s" % (label, r.stderr.strip()[:80]))
+            continue
+        # partx reads the table out of the file, GPT and MBR alike, and spells
+        # each PARTUUID as Linux's /dev/disk/by-partuuid does.
+        want = {}
+        r = run(["partx", "-g", "-o", "NR,UUID", p])
+        for l in r.stdout.splitlines():
+            f = l.split()
+            if len(f) == 2:
+                want[int(f[0])] = f[1].lower()
+        got = cli_parts(d, cli)
+        n += 1
+        if not want:
+            bad.append("partuuid %s: partx named no partition - the test says nothing" % label)
+        elif label == "gpt" and sorted(want) != [1, 3]:
+            bad.append("partuuid gpt: partx found entries %r, not 1 and 3 - the gap is not tested" % sorted(want))
+        elif got != want:
+            bad.append("partuuid %s: driver %r, partx %r" % (label, got, want))
+    return n
+
+
 def main():
     build = sys.argv[1] if len(sys.argv) > 1 else "build-gcc-Release"
     cli = os.path.abspath(os.path.join(build, "vibeos_volid_cli"))
@@ -122,6 +174,7 @@ def main():
                 bad.append("%s: driver %r, blkid %r" % (what, got, (uuid, label)))
             elif not uuid:
                 bad.append("%s: blkid has no UUID for it - the test says nothing" % what)
+        n += partuuids(d, cli, bad)
     if bad:
         print("\n".join(bad))
         print("volid=FAILED differences=%d of %d" % (len(bad), n))

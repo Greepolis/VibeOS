@@ -1,0 +1,21 @@
+# Target source: kernel/fs/devfs.c
+# M-297: /dev/disk/by-partuuid/<partuuid> is a link to ../../<device>, proved
+# by tests/kernel/linux_abi_tests.c (verify-host-quick.sh).
+#
+#  1. the link points at the device without climbing out. Expect FAIL:linux_abi
+#     "names a GPT partition by its unique GUID".
+#  2. "disk" missing from /dev's listing. Expect the same.
+
+### the link is relative to /dev, not to by-partuuid
+--- old
+        char t[24] = "../../";
+        uint32_t m;
++++ new
+        char t[24] = "../...";
+        uint32_t m;
+
+### /dev lists no "disk"
+--- old
+        const char *dir = index == DEVFS_ENTRIES ? "pts" : "disk";
++++ new
+        const char *dir = index == DEVFS_ENTRIES ? "pts" : "dusk";

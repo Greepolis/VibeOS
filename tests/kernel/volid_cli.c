@@ -3,13 +3,16 @@
  * identifies each volume it mounted (hierarchy F2 step 1): one line a volume,
  *     fs=<name> uuid=<uuid> label=<label>
  * which scripts/dev/verify-volid.py holds against blkid's answer for the same
- * image. */
+ * image; then one line a partition of its table,
+ *     part=<number> partuuid=<partuuid>
+ * held against sfdisk's (M-297). */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "vibeos/fat.h"
+#include "vibeos/partition.h"
 #include "vibeos/storage.h"
 
 /* Each driver's accessor, declared where it is used, as the host tests do. */
@@ -80,6 +83,16 @@ int main(int argc, char **argv) {
         if (g_st.volume[i].fs_name) {
             printf("fs=%s uuid=%s label=%s\n", g_st.volume[i].fs_name, g_st.volume[i].id.uuid,
                    g_st.volume[i].id.label);
+        }
+    }
+    {
+        static vibeos_parttable_t t;
+        static uint8_t scratch[1024];
+
+        if (vibeos_partition_read(img_read, 0, g_sectors, scratch, &t) == 0) {
+            for (i = 0; i < t.count; i++) {
+                printf("part=%u partuuid=%s\n", t.entry[i].number, t.entry[i].partuuid);
+            }
         }
     }
     return 0;

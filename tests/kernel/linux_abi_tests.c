@@ -2879,6 +2879,20 @@ static void t_procdev(void) {
                sb.st_rdev == ((254u << 8) | 18u) && dir_type("/dev", "vdb1") == 6 &&
                dir_type("/dev", "vdb2") == 6 && SYS2(4, ustr("/dev/vdb3"), st) == -VIBEOS_ENOENT,
                "/dev lists vdb1 and vdb2, numbered after their disk, and no vdb3");
+        /* M-297: the second entry's unique GUID is the disk's with its first
+         * byte xor 2 (parttab.c), so 03 02 03 04 05 06 ... 10, which reads
+         * as 04030203-0605-0807-090a-0b0c0d0e0f10 - the first three fields
+         * little-endian, as the specification stores them. */
+        {
+            long ln = SYS3(89, ustr("/dev/disk/by-partuuid/04030203-0605-0807-090a-0b0c0d0e0f10"), b, 64);
+
+            expect(ln == 10 && memcmp(kf_uptr(b), "../../vdb2", 10) == 0 &&
+                   dir_type("/dev/disk/by-partuuid", "04030203-0605-0807-090a-0b0c0d0e0f10") == 10 &&
+                   dir_type("/dev/disk", "by-partuuid") == 4 && dir_type("/dev", "disk") == 4,
+                   "/dev/disk/by-partuuid names a GPT partition by its unique GUID, a link to ../../vdb2 (M-297)");
+            expect(SYS3(89, ustr("/dev/disk/by-partuuid/04030203-0605-0807-090a-0b0c0d0e0f11"), b, 64) == -VIBEOS_ENOENT,
+                   "a PARTUUID nobody has is ENOENT (M-297)");
+        }
         fd = SYS2(2, ustr("/dev/vdb2"), 2 /* O_RDWR */);
         memcpy(kf_uptr(b), "PART2", 5);
         expect(fd >= 0 && SYS3(8, (uint64_t)fd, 0, 2 /* SEEK_END */) == 30 * 512 &&
@@ -2910,6 +2924,14 @@ static void t_procdev(void) {
         disk[446 + 2 * 16 + 12] = 20;
         disk[510] = 0x55;
         disk[511] = 0xAA;
+        disk[440] = 0xcd;   /* the disk signature, 1234abcd */
+        disk[441] = 0xab;
+        disk[442] = 0x34;
+        disk[443] = 0x12;
+        expect(SYS3(89, ustr("/dev/disk/by-partuuid/1234abcd-03"), b, 64) == 10 &&
+               memcmp(kf_uptr(b), "../../vdb3", 10) == 0 &&
+               SYS3(89, ustr("/dev/disk/by-partuuid/1234abcd-02"), b, 64) == -VIBEOS_ENOENT,
+               "an MBR partition's PARTUUID is the disk signature and its slot; the extended one has none (M-297)");
         expect(SYS2(4, ustr("/dev/vdb3"), st) == 0 && (memcpy(&sb, kf_uptr(st), sizeof(sb)), 1) &&
                sb.st_rdev == ((254u << 8) | 19u) && dir_type("/dev", "vdb3") == 6,
                "an MBR's third slot is vdb3, 254:19, after an extended second (M-297)");

@@ -43,6 +43,11 @@ typedef struct {
      * names a partition by it - entries 1 and 3 are vda1 and vda3, the empty
      * second one leaving a gap (M-297) - and so does /dev here. */
     uint32_t number;
+    /* Its PARTUUID as Linux spells it (M-297), the name that does not move
+     * when the adapters do: a GPT entry's unique GUID, its first three fields
+     * little-endian as the specification stores them; for MBR the disk's
+     * signature and the slot, "1234abcd-03". */
+    char partuuid[37];
 } vibeos_partition_t;
 
 typedef struct {

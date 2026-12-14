@@ -428,6 +428,47 @@ static int blk_devfs_disk(uint32_t i, char *name, uint32_t cap, uint32_t *rdev) 
     return -1;
 }
 
+/* /dev/disk/by-partuuid's question (vibeos_devfs_set_partuuids): the i-th
+ * listed partition across the disks, its PARTUUID and its device name. Read
+ * from the tables on every question, as blk_devfs_disk is. */
+static int blk_devfs_partuuid(uint32_t i, char *uuid, uint32_t ucap, char *dev, uint32_t dcap) {
+    uint32_t n = ks_disk_count(), j, k, at = 0;
+    ks_disk_t d;
+
+    for (j = 0; j < n; j++) {
+        vibeos_parttable_t t;
+
+        if (ks_disk_get(j, &d) != 0) {
+            return -1;
+        }
+        t.count = 0;
+        blk_table(j, d.sectors, &t);
+        for (k = 0; k < t.count; k++) {
+            const vibeos_partition_t *p = &t.entry[k];
+            uint32_t m, w = 0;
+
+            if (!blk_listed(p, 0u) || p->partuuid[0] == 0 || at++ != i) {
+                continue;
+            }
+            for (m = 0; m + 1u < ucap && p->partuuid[m]; m++) {
+                uuid[m] = p->partuuid[m];
+            }
+            uuid[m] = 0;
+            for (m = 0; m + 3u < dcap && d.name[m]; m++) {
+                dev[w++] = d.name[m];
+            }
+            if (p->number >= 10u) {
+                dev[w++] = (char)('0' + p->number / 10u);
+            }
+            dev[w++] = (char)('0' + p->number % 10u);
+            dev[w] = 0;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 void vibeos_blkdev_reset(void) {
     vibeos_devfs_set_disks(blk_devfs_disk);
+    vibeos_devfs_set_partuuids(blk_devfs_partuuid);
 }

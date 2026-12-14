@@ -74,6 +74,8 @@ const char *vibeos_partition_kind_name(vibeos_part_kind_t k) {
     }
 }
 
+static void part_hex(char *at, uint64_t v, uint32_t digits);
+
 int vibeos_partition_parse_mbr(const void *sector0, vibeos_parttable_t *out,
                                int *out_protective) {
     const uint8_t *s = (const uint8_t *)sector0;
@@ -93,6 +95,7 @@ int vibeos_partition_parse_mbr(const void *sector0, vibeos_parttable_t *out,
 
     for (i = 0; i < 4u; i++) {
         const uint8_t *e = s + 446u + i * 16u;
+        uint32_t sig = rd32(s + 440);
         uint8_t type = e[4];
         uint32_t first = rd32(e + 8);
         uint32_t count = rd32(e + 12);
@@ -121,6 +124,10 @@ int vibeos_partition_parse_mbr(const void *sector0, vibeos_parttable_t *out,
             p->number = i + 1u;
             p->kind = mbr_kind(type);
             p->name[0] = 0;
+            part_hex(p->partuuid, sig, 8u);
+            p->partuuid[8] = '-';
+            part_hex(p->partuuid + 9, i + 1u, 2u);
+            p->partuuid[11] = 0;
             for (z = 0; z < 16u; z++) {
                 p->type_guid[z] = 0;
             }
@@ -240,6 +247,32 @@ static int gpt_header(const uint8_t *h, uint32_t *count, uint32_t *size, uint32_
 }
 
 /* One entry into `out`, if it is used. 0 (taken or unused) or -1 (wrong). */
+/* `digits` lower-case hex digits of `v` at `at`. */
+static void part_hex(char *at, uint64_t v, uint32_t digits) {
+    while (digits-- > 0u) {
+        at[digits] = "0123456789abcdef"[v & 0xFu];
+        v >>= 4;
+    }
+}
+
+/* A GUID as text: 8-4-4-4-12, the first three fields stored little-endian. */
+static void part_guid_text(char *out, const uint8_t *g) {
+    uint32_t k;
+
+    part_hex(out, rd32(g), 8u);
+    out[8] = '-';
+    part_hex(out + 9, rd16(g + 4), 4u);
+    out[13] = '-';
+    part_hex(out + 14, rd16(g + 6), 4u);
+    out[18] = '-';
+    part_hex(out + 19, ((uint32_t)g[8] << 8) | g[9], 4u);
+    out[23] = '-';
+    for (k = 0; k < 6u; k++) {
+        part_hex(out + 24 + k * 2u, g[10 + k], 2u);
+    }
+    out[36] = 0;
+}
+
 static int gpt_take(const uint8_t *ent, uint32_t number, uint64_t disk_sectors, vibeos_parttable_t *out) {
     uint64_t first, last;
     vibeos_partition_t *p;
@@ -267,6 +300,7 @@ static int gpt_take(const uint8_t *ent, uint32_t number, uint64_t disk_sectors, 
     for (z = 0; z < 16u; z++) {
         p->type_guid[z] = ent[z];
     }
+    part_guid_text(p->partuuid, ent + 16);   /* the entry's unique GUID */
     if (guid_eq(ent, GUID_EFI_SYSTEM)) {
         p->kind = VIBEOS_PART_EFI_SYSTEM;
     } else if (guid_eq(ent, GUID_LINUX_DATA) || guid_eq(ent, GUID_LINUX_ROOT_X86_64)) {

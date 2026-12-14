@@ -1,0 +1,28 @@
+# Target source: kernel/fs/partition.c
+# M-297: a partition's PARTUUID as Linux spells it - a GPT entry's unique GUID
+# with its first three fields little-endian, an MBR disk's signature and slot.
+# Proved two ways: the /dev/disk/by-partuuid checks in
+# tests/kernel/linux_abi_tests.c (verify-host-quick.sh), and against partx on
+# disks sfdisk wrote (cmake --build ... vibeos_volid_cli && verify-volid.py).
+#
+#  1. the GUID's first field read big-endian. Expect both red.
+#  2. the GPT entry's type GUID named instead of its unique one. Expect both.
+#  3. the MBR slot left out. Expect both.
+
+### a GUID's first field is read big-endian
+--- old
+    part_hex(out, rd32(g), 8u);
++++ new
+    part_hex(out, ((uint32_t)g[0] << 24) | ((uint32_t)g[1] << 16) | ((uint32_t)g[2] << 8) | g[3], 8u);
+
+### the type GUID is taken for the partition's own
+--- old
+    part_guid_text(p->partuuid, ent + 16);   /* the entry's unique GUID */
++++ new
+    part_guid_text(p->partuuid, ent);   /* the entry's unique GUID */
+
+### an MBR partition is named by its disk alone
+--- old
+            part_hex(p->partuuid + 9, i + 1u, 2u);
++++ new
+            part_hex(p->partuuid + 9, 1u, 2u);
