@@ -51,6 +51,7 @@ typedef struct mock_uefi_ctx {
     uint32_t exit_status_count;
     uint32_t exit_status_index;
     uint32_t get_memory_map_calls;
+    uint32_t grow_map_on_exit_fail;
     uint32_t exit_boot_services_calls;
     uint32_t alloc_address_calls;
     uint32_t alloc_any_calls;
@@ -215,7 +216,11 @@ static EFI_STATUS EFIAPI mock_exit_boot_services(EFI_HANDLE image_handle, size_t
     }
     g_mock_ctx->exit_boot_services_calls++;
     if (g_mock_ctx->exit_status_index < g_mock_ctx->exit_status_count) {
-        return g_mock_ctx->exit_statuses[g_mock_ctx->exit_status_index++];
+        EFI_STATUS st = g_mock_ctx->exit_statuses[g_mock_ctx->exit_status_index++];
+        if (st != EFI_SUCCESS && g_mock_ctx->grow_map_on_exit_fail) {
+            g_mock_ctx->descriptors[0].NumberOfPages += 16u;   /* the map moved */
+        }
+        return st;
     }
     return EFI_SUCCESS;
 }
@@ -473,6 +478,48 @@ static int test_exit_boot_services_retry_policy(void) {
         return -1;
     }
     return 0;
+}
+
+/* M-193: the retry hands over the map that goes with the key it used. The
+ * mock's map grows when the first ExitBootServices fails; the boot_info the
+ * kernel receives must say so. */
+static int test_exit_boot_services_retry_refreshes_map(void) {
+    static mock_uefi_ctx_t ctx;
+    static vibeos_memory_region_t scratch[8];
+    vibeos_memory_region_t in_regions[1];
+    vibeos_kernel_t *kernel = NULL;
+    vibeos_boot_info_t *boot_info = NULL;
+    uint64_t i, conv = 0;
+
+    init_mock(&ctx);
+    ctx.descriptor_count = 1u;
+    ctx.descriptors[0].Type = 7u;   /* EfiConventionalMemory */
+    ctx.descriptors[0].PhysicalStart = 0x100000ull;
+    ctx.descriptors[0].NumberOfPages = 16u;
+    memset(in_regions, 0, sizeof(in_regions));
+    in_regions[0].base = 0x100000ull;
+    in_regions[0].length = 0x10000ull;
+    in_regions[0].type = VIBEOS_MEMORY_REGION_USABLE;
+    if (uefi_boot_info_allocate(&ctx.system_table, in_regions, 1u, 0, 0, NULL, &kernel, &boot_info) != 0 ||
+        !boot_info) {
+        return -1;
+    }
+    if (uefi_boot_info_refresh_memory_map(&ctx.system_table, boot_info, scratch, 8u, NULL) != 0) {
+        return -1;
+    }
+    ctx.exit_statuses[0] = EFI_INVALID_PARAMETER;
+    ctx.exit_statuses[1] = EFI_SUCCESS;
+    ctx.exit_status_count = 2u;
+    ctx.grow_map_on_exit_fail = 1u;
+    if (uefi_boot_exit_services(&ctx.system_table, (EFI_HANDLE)(uintptr_t)0x1u, 3u) != 0) {
+        return -1;
+    }
+    for (i = 0; i < boot_info->memory_map_entries; i++) {
+        if (boot_info->memory_map[i].type == VIBEOS_MEMORY_REGION_USABLE) {
+            conv += boot_info->memory_map[i].length;
+        }
+    }
+    return conv == 32u * 4096u ? 0 : -1;
 }
 
 static int test_exit_boot_services_non_retryable_failure(void) {
@@ -746,6 +793,7 @@ int main(void) {
     RUN_TEST(test_memory_map_retry_and_conversion);
     RUN_TEST(test_boot_info_allocation_fallback);
     RUN_TEST(test_exit_boot_services_retry_policy);
+    RUN_TEST(test_exit_boot_services_retry_refreshes_map);
     RUN_TEST(test_exit_boot_services_non_retryable_failure);
     RUN_TEST(test_firmware_table_discovery_paths);
     RUN_TEST(test_file_read_all_success);

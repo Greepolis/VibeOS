@@ -1,0 +1,10 @@
+# Target source: boot/uefi_boot_handoff.c
+# M-193: a failed ExitBootServices retry takes the memory map again, not only
+# its key. Proved by test_exit_boot_services_retry_refreshes_map
+# (scratchpad vboot.sh / the bootloader test binary).
+
+### the retry renews only the key
+--- old
+        if (attempt > 0 && uefi_boot_info_refresh_again(st) < 0) {
++++ new
+        if (0 && uefi_boot_info_refresh_again(st) < 0) {

@@ -15,6 +15,12 @@
 
 /* Entries the published map array can hold; the refresh must not exceed it. */
 static uint64_t g_boot_map_capacity;
+/* What the last refresh was given, so a failed ExitBootServices can take the
+ * map again with the same scratch and the same framebuffer region (M-193). */
+static vibeos_boot_info_t *g_refresh_info;
+static vibeos_memory_region_t *g_refresh_scratch;
+static uint64_t g_refresh_capacity;
+static vibeos_memory_region_t g_refresh_extra;
 
 static void uefi_zero_pages(void *base, uint64_t pages) {
     uint8_t *ptr = (uint8_t *)base;
@@ -256,6 +262,14 @@ int uefi_boot_info_refresh_memory_map(EFI_SYSTEM_TABLE *st,
     if (vibeos_bootloader_refresh_memory_map(boot_info, scratch, count, g_boot_map_capacity) != 0) {
         return -1;
     }
+    g_refresh_info = boot_info;
+    g_refresh_scratch = scratch;
+    g_refresh_capacity = scratch_capacity;
+    if (extra_region) {
+        g_refresh_extra = *extra_region;
+    } else {
+        g_refresh_extra.length = 0;
+    }
     uefi_serial_puts("[BOOT] memory map refreshed after loading: ");
     {
         char digits[24];
@@ -271,6 +285,18 @@ int uefi_boot_info_refresh_memory_map(EFI_SYSTEM_TABLE *st,
     }
     uefi_serial_puts(" regions\n");
     return 0;
+}
+
+/* ExitBootServices refused the key: the map changed since it was taken, so the
+ * copy in boot_info is stale too, not only the key (M-193). Only
+ * GetMemoryMap is called, which the firmware allows between a failed
+ * ExitBootServices and the retry. 1 when there is nothing to refresh. */
+int uefi_boot_info_refresh_again(EFI_SYSTEM_TABLE *st) {
+    if (!g_refresh_info) {
+        return 1;
+    }
+    return uefi_boot_info_refresh_memory_map(st, g_refresh_info, g_refresh_scratch,
+                                             g_refresh_capacity, &g_refresh_extra);
 }
 
 int uefi_boot_info_finalize(vibeos_kernel_t *kernel, vibeos_boot_info_t *boot_info) {

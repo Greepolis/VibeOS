@@ -2,6 +2,7 @@
 #include "uefi_boot_handoff.h"
 #include "uefi_serial.h"
 #include "uefi_memory.h"
+#include "uefi_boot_info.h"
 
 #define UEFI_BOOT_EXIT_MAX_ATTEMPTS 3u
 
@@ -59,6 +60,12 @@ int uefi_boot_exit_services(EFI_SYSTEM_TABLE *st, EFI_HANDLE image_handle, uint3
         size_t map_key = 0;
         EFI_STATUS status;
 
+        /* A retry hands over the map that goes with the new key, not the
+         * one the first key belonged to (M-193). */
+        if (attempt > 0 && uefi_boot_info_refresh_again(st) < 0) {
+            uefi_serial_puts("[ERROR] Could not refresh the memory map for the ExitBootServices retry\n");
+            return -1;
+        }
         if (uefi_memory_map_fetch_key(st, &map_key) != 0) {
             uefi_serial_puts("[ERROR] Failed to fetch memory map key before ExitBootServices\n");
             return -1;
@@ -80,7 +87,7 @@ int uefi_boot_exit_services(EFI_SYSTEM_TABLE *st, EFI_HANDLE image_handle, uint3
             return -1;
         }
 
-        uefi_serial_puts("[BOOT] Retrying ExitBootServices after refreshing memory map key\n");
+        uefi_serial_puts("[BOOT] Retrying ExitBootServices after refreshing the memory map and its key\n");
     }
 
     uefi_serial_puts("[ERROR] ExitBootServices retry budget exhausted\n");

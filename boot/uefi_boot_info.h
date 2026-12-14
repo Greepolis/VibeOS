@@ -21,6 +21,7 @@ int uefi_boot_info_allocate(EFI_SYSTEM_TABLE *st,
 /* Replace boot_info's memory map with the firmware's current one. Called as
  * the last allocation-free step before handoff - see
  * vibeos_bootloader_refresh_memory_map for why the early map is wrong. */
+int uefi_boot_info_refresh_again(EFI_SYSTEM_TABLE *st);
 int uefi_boot_info_refresh_memory_map(EFI_SYSTEM_TABLE *st,
                                       vibeos_boot_info_t *boot_info,
                                       vibeos_memory_region_t *scratch,
