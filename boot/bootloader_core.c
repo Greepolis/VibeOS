@@ -163,15 +163,20 @@ int vibeos_bootloader_validate_boot_info(const vibeos_boot_info_t *boot_info) {
     if ((boot_info->acpi_rsdp == 0) != (boot_info->smbios_entry == 0)) {
         return -1;
     }
+    /* Each range is the structure's own size (M-199), not a round number:
+     * 20 bytes of RSDP (the 1.0 structure - the loader read the extended one
+     * when it validated it), 24 of SMBIOS entry point (3.0's, the shorter),
+     * and the framebuffer's every pixel - the kernel maps width * height * 4
+     * bytes of it, and only the first page used to be asked about. */
     if (boot_info->acpi_rsdp != 0) {
         uint32_t table_region_type = 0;
-        if (find_region_type_for_range(boot_info, boot_info->acpi_rsdp, 16, &table_region_type) != 0) {
+        if (find_region_type_for_range(boot_info, boot_info->acpi_rsdp, 20, &table_region_type) != 0) {
             return -1;
         }
         if (table_region_type == VIBEOS_MEMORY_REGION_MMIO) {
             return -1;
         }
-        if (find_region_type_for_range(boot_info, boot_info->smbios_entry, 16, &table_region_type) != 0) {
+        if (find_region_type_for_range(boot_info, boot_info->smbios_entry, 24, &table_region_type) != 0) {
             return -1;
         }
         if (table_region_type == VIBEOS_MEMORY_REGION_MMIO) {
@@ -203,7 +208,9 @@ int vibeos_bootloader_validate_boot_info(const vibeos_boot_info_t *boot_info) {
         if (boot_info->framebuffer_width == 0 || boot_info->framebuffer_height == 0) {
             return -1;
         }
-        if (find_region_type_for_range(boot_info, boot_info->framebuffer_base, 4096, &fb_region_type) != 0) {
+        uint64_t fb_bytes = (uint64_t)boot_info->framebuffer_width * boot_info->framebuffer_height * 4u;
+
+        if (find_region_type_for_range(boot_info, boot_info->framebuffer_base, fb_bytes, &fb_region_type) != 0) {
             return -1;
         }
         if (!(fb_region_type == VIBEOS_MEMORY_REGION_MMIO || fb_region_type == VIBEOS_MEMORY_REGION_RESERVED)) {

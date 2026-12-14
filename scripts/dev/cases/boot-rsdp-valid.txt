@@ -1,0 +1,27 @@
+# Target source: boot/uefi_firmware.c
+# M-199: the loader reads each RSDP firmware offers and refuses one whose
+# signature or checksums fail, falling back to the ACPI 1.0 entry; proved by
+# test_firmware_table_discovery_paths in tests/bootloader/uefi_bootloader_tests.c
+# (build and run vibeos_bootloader_tests).
+#
+#  1. the extended checksum not asked. Expect the bootloader tests to fail.
+#  2. the signature not asked. Expect the same.
+#  3. the 20-byte checksum not asked. Expect the same.
+
+### a 2.0 RSDP's extended checksum is believed
+--- old
+    return sum == 0u;
++++ new
+    return 1;
+
+### any eight bytes are a signature
+--- old
+        if (rsdp[i] != sig[i]) {
++++ new
+        if (0 && rsdp[i] != sig[i]) {
+
+### the first twenty bytes are not summed
+--- old
+    if (sum20 != 0u) {
++++ new
+    if (0 && sum20 != 0u) {

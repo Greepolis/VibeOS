@@ -592,6 +592,18 @@ static int test_firmware_table_discovery_paths(void) {
         return -1;
     }
 
+    /* A 2.0 RSDP whose whole length sums to zero but whose first twenty bytes
+     * do not is refused: a 1.0 reader checks only those twenty. */
+    make_rsdp(rsdp1, 0u);
+    make_rsdp(rsdp2, 2u);
+    rsdp2[8] = (uint8_t)(rsdp2[8] + 1u);
+    rsdp2[32] = (uint8_t)(rsdp2[32] - 1u);
+    if (uefi_firmware_discover_tables(&ctx.system_table, &acpi_rsdp, &smbios_entry) != 0 ||
+        acpi_rsdp != (uint64_t)(uintptr_t)rsdp1) {
+        return -1;
+    }
+    rsdp1[8] = (uint8_t)(rsdp1[8] + 1u);
+
     /* A wrong signature with correct checksums is refused too. */
     make_rsdp(rsdp2, 2u);
     rsdp2[0] = 'X';

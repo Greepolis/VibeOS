@@ -1,0 +1,25 @@
+# Target source: boot/bootloader_core.c
+# M-199: boot_info's ranges are each structure's whole size - 20 bytes of
+# RSDP, 24 of SMBIOS entry, width * height * 4 of framebuffer - proved by
+# test_bootloader_handoff_metadata in tests/kernel/kernel_tests.c
+# (verify-host-quick.sh).
+#
+#  1-3. each back to the old size. Expect FAIL:test_bootloader_handoff_metadata.
+
+### the RSDP is asked about sixteen bytes
+--- old
+        if (find_region_type_for_range(boot_info, boot_info->acpi_rsdp, 20, &table_region_type) != 0) {
++++ new
+        if (find_region_type_for_range(boot_info, boot_info->acpi_rsdp, 16, &table_region_type) != 0) {
+
+### the SMBIOS entry is asked about sixteen bytes
+--- old
+        if (find_region_type_for_range(boot_info, boot_info->smbios_entry, 24, &table_region_type) != 0) {
++++ new
+        if (find_region_type_for_range(boot_info, boot_info->smbios_entry, 16, &table_region_type) != 0) {
+
+### the framebuffer is asked about its first page
+--- old
+        if (find_region_type_for_range(boot_info, boot_info->framebuffer_base, fb_bytes, &fb_region_type) != 0) {
++++ new
+        if (find_region_type_for_range(boot_info, boot_info->framebuffer_base, 4096, &fb_region_type) != 0) {

@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-188 open in 2 registers.
+187 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 124
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 123
 
 | ID | What | Status |
 |---|---|---|
@@ -36,7 +36,6 @@ is [next-steps.md](next-steps.md).
 | M-195 | Kernel and INIT.ELF are not hashed or signed; e_machine/e_type unchecked (F4 step 4 covers signing) (R-004) | open |
 | M-197 | Loader: 32 KiB GetMemoryMap scratch, 192 regions truncated silently, GOP framebuffer added as MMIO can overlap a firmware-listed range and fail the boot (R-006) | open |
 | M-198 | BootServices memory stays reserved; Unaccepted/Persistent memory become RESERVED (confidential VMs never get their RAM) (R-007) | open |
-| M-199 | boot_info validation checks RSDP/SMBIOS over 16 bytes and the framebuffer over 4096; RSDP checksum not checked in the loader (R-008) | open (the loader reads each RSDP and refuses one whose signature or checksums ... |
 | M-200 | The kernel file buffer is allocated before the segments' fixed addresses and can occupy the link address (R-009) | open |
 | M-201 | ACPI tables taken without checksums or signature checks; MADT ignores x2APIC and LAPIC override, 8 CPUs, first IO-APIC only, GSI not bounded by the IO-APIC's ... | open |
 | M-202 | AP start: a slow AP arriving after the 200 ms timeout reads the next CPU's g_ap_starting - two cores on one slot; trampoline page at 0x8000 not checked free ... | open |

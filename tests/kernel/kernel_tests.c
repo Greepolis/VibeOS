@@ -1264,7 +1264,7 @@ static int test_bootloader_handoff_metadata(void) {
     regions[0].type = VIBEOS_MEMORY_REGION_USABLE;
     regions[0].reserved = 0;
     regions[1].base = 0x90000000ull;
-    regions[1].length = 0x100000;
+    regions[1].length = 0x300000;   /* 1024 x 768 x 4, as GOP reports it */
     regions[1].type = VIBEOS_MEMORY_REGION_MMIO;
     regions[1].reserved = 0;
     regions[2].base = 0xA0000000ull;
@@ -1286,6 +1286,33 @@ static int test_bootloader_handoff_metadata(void) {
     if (vibeos_bootloader_validate_boot_info(&boot_info) != 0) {
         return -1;
     }
+    /* M-199: each range is the structure's whole size. 16 bytes before the
+     * end of the usable region holds the old 16-byte check, not an RSDP's 20
+     * or an SMBIOS entry's 24; a framebuffer one row taller than its region
+     * is refused although its first page is inside. */
+    boot_info.acpi_rsdp = 0x4FFFF0ull;
+    if (vibeos_bootloader_validate_boot_info(&boot_info) == 0) {
+        return -1;
+    }
+    boot_info.acpi_rsdp = 0x4FFFECull;
+    if (vibeos_bootloader_validate_boot_info(&boot_info) != 0) {
+        return -1;   /* exactly 20 bytes left: fits */
+    }
+    boot_info.acpi_rsdp = 0x101000ull;
+    boot_info.smbios_entry = 0x4FFFECull;
+    if (vibeos_bootloader_validate_boot_info(&boot_info) == 0) {
+        return -1;
+    }
+    boot_info.smbios_entry = 0x4FFFE8ull;
+    if (vibeos_bootloader_validate_boot_info(&boot_info) != 0) {
+        return -1;   /* exactly 24: fits */
+    }
+    boot_info.smbios_entry = 0x102000ull;
+    boot_info.framebuffer_height = 769;
+    if (vibeos_bootloader_validate_boot_info(&boot_info) == 0) {
+        return -1;
+    }
+    boot_info.framebuffer_height = 768;
     if (vibeos_bootloader_set_firmware_tables(&boot_info, 0x12345000ull, 0) == 0) {
         return -1;
     }
