@@ -81,7 +81,9 @@ def main():
         p = img("fat32.img", 64)
         run(["mformat", "-i", p, "-F", "-N", "deadbeef", "-v", "ESP", "::"])
         made.append(("fat32", p))
-        p = img("fatnolabel.img", 8)
+        # 16 MiB: below 4085 clusters mformat makes FAT12, which the driver
+        # refuses since M-242, so an 8 MiB image was "not mounted".
+        p = img("fatnolabel.img", 16)
         run(["mformat", "-i", p, "-N", "00c0ffee", "::"])
         made.append(("fat-nolabel", p))
         p = img("exfat.img", 16)
