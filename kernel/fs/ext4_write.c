@@ -3757,7 +3757,7 @@ static int w_settle(void *fsv) {
 static void sb_put_func(vibeos_ext2_t *fs, uint32_t at, const char *func) {
     uint32_t i = 0;
 
-    for (; func != 0 && func[i] != '\0' && i < 32u; i++) {
+    for (; func != 0 && i < 32u && func[i] != '\0'; i++) {
         fs->sb[at + i] = (uint8_t)func[i];
     }
     for (; i < 32u; i++) {

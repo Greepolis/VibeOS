@@ -350,9 +350,11 @@ void vibeos_cache_forget(uint32_t file_id) {
         return;
     }
     cache_lock();
-    for (i = 0; i < g_entries; i++) {
+    i = 0;
+    while (i < g_entries) {
         vibeos_cache_entry_t *e = &g_table[i];
         if (e->file_id != file_id) {
+            i++;
             continue;
         }
         (void)vibeos_frame_put(e->phys);
@@ -360,9 +362,10 @@ void vibeos_cache_forget(uint32_t file_id) {
         if (g_resident > 0u) {
             g_resident--;
         }
-        /* The shift may have moved a later entry of this file into slot i. */
-        if (g_table[i].file_id == file_id) {
-            i--;
+        /* The shift may have moved a later entry of this file into slot i:
+         * look at the same slot again before moving on. */
+        if (g_table[i].file_id != file_id) {
+            i++;
         }
     }
     cache_unlock();

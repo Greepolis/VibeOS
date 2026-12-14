@@ -86,6 +86,8 @@ int vibeos_disklayout_parse(const char *text, uint64_t disk_sectors, vibeos_part
         return -1;
     }
     last = disk_sectors - GPT_TAIL_SECTORS - 1u;   /* the last usable sector */
+    /* Cleared byte by byte: a failure leaves `out` saying nothing, and the
+     * table has no constructor to call. */
     for (i = 0; i < sizeof(*out); i++) {
         ((uint8_t *)out)[i] = 0;
     }
@@ -98,6 +100,8 @@ int vibeos_disklayout_parse(const char *text, uint64_t disk_sectors, vibeos_part
         uint32_t tn, sn;
         uint64_t sectors = 0;
 
+        /* One partition per line: name, type, size. A blank line or a '#'
+         * line is skipped whole. */
         if (n == 0u || w[0] == '#') {
             while (*p != 0 && *p != '\n') {
                 p++;
@@ -115,6 +119,8 @@ int vibeos_disklayout_parse(const char *text, uint64_t disk_sectors, vibeos_part
             *why = n > VIBEOS_PART_NAME_MAX ? "name too long" : "too many partitions";
             return -1;
         }
+        /* GPT stores names as UTF-16; ASCII is what the writer converts
+         * without a table, and all a layout file needs. */
         e = &out->entry[out->count];
         for (k = 0; k < n; k++) {
             if ((unsigned char)w[k] >= 0x80u) {
@@ -123,6 +129,8 @@ int vibeos_disklayout_parse(const char *text, uint64_t disk_sectors, vibeos_part
             }
             e->name[k] = w[k];
         }
+        /* The type decides the GUID, and is counted for the shape check at
+         * the end. */
         tn = word(&p, &tw);
         sn = word(&p, &sw);
         if (word_is(tw, tn, "esp")) {
@@ -147,6 +155,8 @@ int vibeos_disklayout_parse(const char *text, uint64_t disk_sectors, vibeos_part
             *why = "unknown type";
             return -1;
         }
+        /* A size is "rest" - everything left, rounded down to the alignment
+         * - or digits and one of K, M, G, rounded up to it. */
         if (word_is(sw, sn, "rest")) {
             rest_seen = 1;
             if (next > last) {
@@ -168,6 +178,7 @@ int vibeos_disklayout_parse(const char *text, uint64_t disk_sectors, vibeos_part
             }
             sectors = (v * unit + ALIGN_SECTORS - 1u) / ALIGN_SECTORS * ALIGN_SECTORS;
         }
+        /* Partitions are laid end to end from the first aligned sector. */
         if (sectors == 0u || next + sectors - 1u > last) {
             *why = "does not fit";
             return -1;
@@ -185,6 +196,7 @@ int vibeos_disklayout_parse(const char *text, uint64_t disk_sectors, vibeos_part
             p++;
         }
     }
+    /* The A/B scheme (docs F4): one ESP, two system slots, one data volume. */
     if (esp != 1u || system != 2u || data != 1u) {
         *why = "not one esp, two system slots and one data volume";
         return -1;

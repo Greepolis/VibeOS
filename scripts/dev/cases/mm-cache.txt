@@ -39,10 +39,12 @@
 ### forget drops every file rather than the one it was given
 --- old
         if (e->file_id != file_id) {
+            i++;
             continue;
         }
 +++ new
         if (e->file_id == 0u) {
+            i++;
             continue;
         }
 
