@@ -78,6 +78,28 @@ extern volatile uint32_t vibeos_x86_64_ap_alive;
 
 /* ---- APIC + SMP bring-up -------------------------------------------------- */
 
+/* Whether the page the AP trampoline is copied to (0x8000, apic.c) is free
+ * memory by the firmware's map (M-202). It was written unasked: on a machine
+ * whose map reserves it - firmware data, an option ROM's - starting the other
+ * cores overwrote it. Decided at APIC bring-up, where the map is in hand. */
+static int g_trampoline_free;
+
+static int trampoline_page_free(const vibeos_boot_info_t *boot_info) {
+    uint64_t i;
+
+    if (!boot_info || !boot_info->memory_map) {
+        return 0;
+    }
+    for (i = 0; i < boot_info->memory_map_entries; i++) {
+        const vibeos_memory_region_t *r = &boot_info->memory_map[i];
+
+        if (r->base <= 0x8000ull && r->length >= 0x1000ull && r->base + r->length >= 0x9000ull) {
+            return r->type == VIBEOS_MEMORY_REGION_USABLE;
+        }
+    }
+    return 0;
+}
+
 /* Index of the CPU currently being started; read by that CPU's entry point. */
 static volatile uint32_t g_ap_starting;
 
@@ -147,6 +169,7 @@ void hw_apic_bringup(const vibeos_boot_info_t *boot_info) {
         return;
     }
 
+    g_trampoline_free = trampoline_page_free(boot_info);
     __asm__ __volatile__("cli");
     vibeos_x86_64_lapic_enable(0xFFu);
     bsp_id = vibeos_x86_64_lapic_id();
@@ -193,6 +216,10 @@ void hw_smp_bringup(void) {
     }
     if (count > VIBEOS_HW_MAX_CPUS) {
         count = VIBEOS_HW_MAX_CPUS;
+    }
+    if (!g_trampoline_free) {
+        vibeos_x86_64_serial_puts("[SMP] the trampoline page 0x8000 is not free memory in the firmware's map; single processor (cpus=0x1)\n");
+        return;
     }
 
     for (i = 0; i < count; i++) {

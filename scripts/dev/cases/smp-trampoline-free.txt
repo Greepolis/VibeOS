@@ -1,0 +1,13 @@
+# Target source: kernel/arch/x86_64/smp.c
+# M-202: the AP trampoline is copied to 0x8000 only if the firmware's map says
+# that page is free memory; otherwise the machine stays on one core. Proved by
+# the boot gate's four-cores assertion (scripts/dev/verify-boot.sh): the check
+# turned the wrong way round leaves one core, and the gate says so.
+#
+#  1. the answer inverted. Expect the gate red on the core count.
+
+### the trampoline page is taken for reserved
+--- old
+            return r->type == VIBEOS_MEMORY_REGION_USABLE;
++++ new
+            return r->type != VIBEOS_MEMORY_REGION_USABLE;

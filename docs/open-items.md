@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-186 open in 2 registers.
+185 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 122
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 121
 
 | ID | What | Status |
 |---|---|---|
@@ -38,7 +38,6 @@ is [next-steps.md](next-steps.md).
 | M-198 | BootServices memory stays reserved; Unaccepted/Persistent memory become RESERVED (confidential VMs never get their RAM) (R-007) | open |
 | M-200 | The kernel file buffer is allocated before the segments' fixed addresses and can occupy the link address (R-009) | open |
 | M-201 | ACPI tables taken without checksums or signature checks; MADT ignores x2APIC and LAPIC override, 8 CPUs, first IO-APIC only, GSI not bounded by the IO-APIC's ... | open |
-| M-202 | AP start: a slow AP arriving after the 200 ms timeout reads the next CPU's g_ap_starting - two cores on one slot; trampoline page at 0x8000 not checked free ... | open |
 | M-203 | CR3 reloaded on every switch without PCID; picker scans 64 slots under one lock; 64 tasks, 8 CPUs, FXSAVE only (no AVX for programs) (R-015) | open |
 | M-205 | PCI: CF8/CFC only (no ECAM), silent truncation at HW_PCI_MAX, config accesses unlocked (R-017) | open |
 | M-210 | VMA pool global with a 1/4 per-list cap (four processes exhaust it), one global vma_lock, linear searches (R-023) | open |
