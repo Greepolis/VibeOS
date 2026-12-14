@@ -36,7 +36,10 @@
 #define VIBEOS_CHECK_SIGNAL_PERMIT (1u << 1)   /* reaches hw_signal_permitted: who may signal whom  */
 #define VIBEOS_CHECK_TASK_GUARD    (1u << 2)   /* reaches hw_task_alloc_guarded: the fork guard     */
 
-/* X(ID, "name", checks). The order is the enum order; ids are not ABI. */
+/* X(ID, "name", checks). The order is the enum order; ids are not ABI.
+ * A call that takes the address-space lock declares USER_MEMORY: a fatal
+ * signal ends its wait by ending the process (M-316), and exit writes the
+ * thread-id word in user memory. */
 #define VIBEOS_OP_LIST(X) \
     /* processes */ \
     X(FORK,            "fork",            VIBEOS_CHECK_TASK_GUARD | VIBEOS_CHECK_USER_MEMORY) \
@@ -75,11 +78,11 @@
     X(GETCPU,          "getcpu",          VIBEOS_CHECK_USER_MEMORY) \
     X(IOPRIO,          "ioprio",          VIBEOS_CHECK_NONE) \
     X(MEMBARRIER,      "membarrier",      VIBEOS_CHECK_NONE) \
-    X(IPC_GET,         "ipc_get",         VIBEOS_CHECK_NONE) \
+    X(IPC_GET,         "ipc_get",         VIBEOS_CHECK_USER_MEMORY) \
     X(IPC_SEND,        "ipc_send",        VIBEOS_CHECK_USER_MEMORY) \
     X(IPC_RECV,        "ipc_recv",        VIBEOS_CHECK_USER_MEMORY) \
     X(IPC_CTL,         "ipc_ctl",         VIBEOS_CHECK_USER_MEMORY) \
-    X(SHM_MAP,         "shm_map",         VIBEOS_CHECK_NONE) \
+    X(SHM_MAP,         "shm_map",         VIBEOS_CHECK_USER_MEMORY) \
     X(MQ_OPEN,         "mq_open",         VIBEOS_CHECK_USER_MEMORY) \
     X(MQ_IO,           "mq_io",           VIBEOS_CHECK_USER_MEMORY) \
     X(SPLICE,          "splice",          VIBEOS_CHECK_USER_MEMORY) \
@@ -167,19 +170,19 @@
     X(CREAT,           "creat",           VIBEOS_CHECK_USER_MEMORY) \
     X(UMASK,           "umask",           VIBEOS_CHECK_NONE) \
     /* memory */ \
-    X(BRK,             "brk",             VIBEOS_CHECK_NONE) \
-    X(MAP,             "map",             VIBEOS_CHECK_NONE) \
-    X(PROTECT,         "protect",         VIBEOS_CHECK_NONE) \
-    X(UNMAP,           "unmap",           VIBEOS_CHECK_NONE) \
-    X(MSYNC,           "msync",           VIBEOS_CHECK_NONE) \
-    X(MREMAP,          "mremap",          VIBEOS_CHECK_NONE) \
+    X(BRK,             "brk",             VIBEOS_CHECK_USER_MEMORY) \
+    X(MAP,             "map",             VIBEOS_CHECK_USER_MEMORY) \
+    X(PROTECT,         "protect",         VIBEOS_CHECK_USER_MEMORY) \
+    X(UNMAP,           "unmap",           VIBEOS_CHECK_USER_MEMORY) \
+    X(MSYNC,           "msync",           VIBEOS_CHECK_USER_MEMORY) \
+    X(MREMAP,          "mremap",          VIBEOS_CHECK_USER_MEMORY) \
     X(MINCORE,         "mincore",         VIBEOS_CHECK_USER_MEMORY) \
-    X(MADVISE,         "madvise",         VIBEOS_CHECK_NONE) \
-    X(MLOCK,           "mlock",           VIBEOS_CHECK_NONE) \
-    X(MUNLOCK,         "munlock",         VIBEOS_CHECK_NONE) \
-    X(MLOCKALL,        "mlockall",        VIBEOS_CHECK_NONE) \
-    X(MUNLOCKALL,      "munlockall",      VIBEOS_CHECK_NONE) \
-    X(MLOCK2,          "mlock2",          VIBEOS_CHECK_NONE) \
+    X(MADVISE,         "madvise",         VIBEOS_CHECK_USER_MEMORY) \
+    X(MLOCK,           "mlock",           VIBEOS_CHECK_USER_MEMORY) \
+    X(MUNLOCK,         "munlock",         VIBEOS_CHECK_USER_MEMORY) \
+    X(MLOCKALL,        "mlockall",        VIBEOS_CHECK_USER_MEMORY) \
+    X(MUNLOCKALL,      "munlockall",      VIBEOS_CHECK_USER_MEMORY) \
+    X(MLOCK2,          "mlock2",          VIBEOS_CHECK_USER_MEMORY) \
     X(MEMFD_CREATE,    "memfd_create",    VIBEOS_CHECK_USER_MEMORY) \
     X(PAGEINFO,        "pageinfo",        VIBEOS_CHECK_USER_MEMORY) \
     /* signals */ \

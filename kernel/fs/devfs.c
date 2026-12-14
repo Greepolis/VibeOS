@@ -126,9 +126,10 @@ static int devfs_bypart(const char *path, const char **rest) {
     if (*path == 0) {
         return 2;
     }
-    if (*path++ != '/' || *path == 0) {
+    if (*path != '/' || path[1] == 0) {
         return 0;
     }
+    path++;
     *rest = path;
     return 3;
 }

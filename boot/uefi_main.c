@@ -69,7 +69,9 @@ static int uefi_load_kernel_image(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st,
 
 /* Entry point for UEFI bootloader */
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
-    vibeos_memory_region_t memory_regions[BOOT_INFO_MAX_REGIONS];
+    /* Static: a failed ExitBootServices takes the map again into this same
+     * scratch (M-193), after this frame has handed it over. */
+    static vibeos_memory_region_t memory_regions[BOOT_INFO_MAX_REGIONS];
     uint64_t fb_base = 0;
     uint32_t fb_width = 0, fb_height = 0;
     uint64_t memory_count = 0;
