@@ -44,9 +44,51 @@ static int guid_equal(const EFI_GUID *a, const EFI_GUID *b) {
            a->Data4[7] == b->Data4[7];
 }
 
+/* An RSDP is taken from firmware's configuration table on faith unless it is
+ * read here (M-199). The kernel rejects a bad one later and then runs without
+ * ACPI - one core, no IO-APIC - so a table that fails its signature or
+ * checksum is refused in the loader, where an ACPI 1.0 entry may still be
+ * there to fall back on. */
+static int acpi_rsdp_valid(const uint8_t *rsdp) {
+    static const uint8_t sig[8] = {'R', 'S', 'D', ' ', 'P', 'T', 'R', ' '};
+    uint32_t len = 20u;
+    uint32_t i;
+    uint8_t sum = 0u;
+    uint8_t sum20 = 0u;
+
+    if (!rsdp) {
+        return 0;
+    }
+    for (i = 0; i < 8u; i++) {
+        if (rsdp[i] != sig[i]) {
+            return 0;
+        }
+    }
+    for (i = 0; i < 20u; i++) {
+        sum20 = (uint8_t)(sum20 + rsdp[i]);
+    }
+    if (sum20 != 0u) {
+        return 0;
+    }
+    if (rsdp[15] >= 2u) {
+        /* The extended structure has its own length and its own checksum. */
+        len = (uint32_t)rsdp[20] | ((uint32_t)rsdp[21] << 8) |
+              ((uint32_t)rsdp[22] << 16) | ((uint32_t)rsdp[23] << 24);
+        if (len < 36u || len > 4096u) {
+            return 0;
+        }
+    }
+    for (i = 0; i < len; i++) {
+        sum = (uint8_t)(sum + rsdp[i]);
+    }
+    return sum == 0u;
+}
+
 int uefi_firmware_discover_tables(EFI_SYSTEM_TABLE *st, uint64_t *out_acpi_rsdp, 
                                    uint64_t *out_smbios_entry) {
     size_t i = 0;
+    uint64_t rsdp_v1 = 0;
+    uint64_t rsdp_v2 = 0;
     
     if (!st || !out_acpi_rsdp || !out_smbios_entry) {
         return -1;
@@ -70,19 +112,27 @@ int uefi_firmware_discover_tables(EFI_SYSTEM_TABLE *st, uint64_t *out_acpi_rsdp,
         }
         
         if (guid_equal(&entry->VendorGuid, &acpi2_table_guid)) {
-            *out_acpi_rsdp = (uint64_t)(uintptr_t)entry->VendorTable;
-            uefi_serial_puts("[BOOT] Found ACPI 2.0 RSDP\n");
-        } else if (guid_equal(&entry->VendorGuid, &acpi_table_guid)) {
-            if (*out_acpi_rsdp == 0) { /* Prefer ACPI 2.0 */
-                *out_acpi_rsdp = (uint64_t)(uintptr_t)entry->VendorTable;
+            if (acpi_rsdp_valid((const uint8_t *)entry->VendorTable)) {
+                rsdp_v2 = (uint64_t)(uintptr_t)entry->VendorTable;
+                uefi_serial_puts("[BOOT] Found ACPI 2.0 RSDP\n");
+            } else {
+                uefi_serial_puts("[WARN] ACPI 2.0 RSDP failed validation\n");
             }
-            uefi_serial_puts("[BOOT] Found ACPI 1.0 RSDP\n");
+        } else if (guid_equal(&entry->VendorGuid, &acpi_table_guid)) {
+            if (acpi_rsdp_valid((const uint8_t *)entry->VendorTable)) {
+                rsdp_v1 = (uint64_t)(uintptr_t)entry->VendorTable;
+                uefi_serial_puts("[BOOT] Found ACPI 1.0 RSDP\n");
+            } else {
+                uefi_serial_puts("[WARN] ACPI 1.0 RSDP failed validation\n");
+            }
         } else if (guid_equal(&entry->VendorGuid, &smbios_table_guid)) {
             *out_smbios_entry = (uint64_t)(uintptr_t)entry->VendorTable;
             uefi_serial_puts("[BOOT] Found SMBIOS entry\n");
         }
     }
     
+    /* Prefer ACPI 2.0 */
+    *out_acpi_rsdp = rsdp_v2 != 0 ? rsdp_v2 : rsdp_v1;
     if (*out_acpi_rsdp == 0) {
         uefi_serial_puts("[WARN] ACPI RSDP not found\n");
     }

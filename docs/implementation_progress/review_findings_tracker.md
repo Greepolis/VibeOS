@@ -445,7 +445,7 @@ per-call work bounds and double path resolution.
 | M-196 | L | Loader and kernel serial output spin on LSR.THRE without a timeout: a machine with no COM1 hangs at the first print (also serial.c:143) (R-005) | fixed (2026-12-12): the kernel and the loader both bound their wait for THRE and write the UART off past it |
 | M-197 | L | Loader: 32 KiB GetMemoryMap scratch, 192 regions truncated silently, GOP framebuffer added as MMIO can overlap a firmware-listed range and fail the boot (R-006) | open |
 | M-198 | L | BootServices memory stays reserved; Unaccepted/Persistent memory become RESERVED (confidential VMs never get their RAM) (R-007) | open |
-| M-199 | L | boot_info validation checks RSDP/SMBIOS over 16 bytes and the framebuffer over 4096; RSDP checksum not checked in the loader (R-008) | open |
+| M-199 | L | boot_info validation checks RSDP/SMBIOS over 16 bytes and the framebuffer over 4096; RSDP checksum not checked in the loader (R-008) | open (the loader reads each RSDP and refuses one whose signature or checksums fail, 2026-12-14; the 16-byte and 4096-byte range checks remain) |
 | M-200 | L | The kernel file buffer is allocated before the segments' fixed addresses and can occupy the link address (R-009) | open |
 | M-201 | L | ACPI tables taken without checksums or signature checks; MADT ignores x2APIC and LAPIC override, 8 CPUs, first IO-APIC only, GSI not bounded by the IO-APIC's size (R-013) | open |
 | M-202 | L | AP start: a slow AP arriving after the 200 ms timeout reads the next CPU's g_ap_starting - two cores on one slot; trampoline page at 0x8000 not checked free (R-014) | open |

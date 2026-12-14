@@ -499,6 +499,35 @@ static int test_exit_boot_services_non_retryable_failure(void) {
     return 0;
 }
 
+/* Builds an RSDP whose checksums are right: 20 bytes for revision 0, and the
+ * extended 36 bytes (own length, own checksum) for revision 2. */
+static void make_rsdp(uint8_t *buf, uint8_t revision) {
+    uint32_t len = revision >= 2u ? 36u : 20u;
+    uint32_t i;
+    uint8_t sum = 0u;
+
+    memset(buf, 0, 36u);
+    memcpy(buf, "RSD PTR ", 8u);
+    buf[15] = revision;
+    if (revision >= 2u) {
+        buf[20] = 36u;
+        for (i = 0; i < 20u; i++) {
+            sum = (uint8_t)(sum + buf[i]);
+        }
+        buf[8] = (uint8_t)(0u - sum);
+        sum = 0u;
+        for (i = 0; i < len; i++) {
+            sum = (uint8_t)(sum + buf[i]);
+        }
+        buf[32] = (uint8_t)(0u - sum);
+    } else {
+        for (i = 0; i < len; i++) {
+            sum = (uint8_t)(sum + buf[i]);
+        }
+        buf[8] = (uint8_t)(0u - sum);
+    }
+}
+
 static int test_firmware_table_discovery_paths(void) {
     /* Static: setup_mock_context() publishes its address in a file-scope
      * pointer that outlives this function, so it must not be a stack local. */
@@ -507,6 +536,10 @@ static int test_firmware_table_discovery_paths(void) {
      * array and outlives the call, so a stack array would leave a dangling
      * pointer behind. */
     static EFI_CONFIGURATION_TABLE_ENTRY tables[3];
+    /* Real bytes: the loader reads an RSDP now, so an invented address would
+     * be dereferenced. */
+    static uint8_t rsdp1[36];
+    static uint8_t rsdp2[36];
     uint64_t acpi_rsdp = 0;
     uint64_t smbios_entry = 0;
 
@@ -521,13 +554,15 @@ static int test_firmware_table_discovery_paths(void) {
     };
 
     init_mock(&ctx);
+    make_rsdp(rsdp1, 0u);
+    make_rsdp(rsdp2, 2u);
     memset(tables, 0, sizeof(tables));
     tables[0].VendorGuid = acpi_guid;
-    tables[0].VendorTable = (void *)(uintptr_t)0x1000u;
+    tables[0].VendorTable = rsdp1;
     tables[1].VendorGuid = smbios_guid;
     tables[1].VendorTable = (void *)(uintptr_t)0x2000u;
     tables[2].VendorGuid = acpi2_guid;
-    tables[2].VendorTable = (void *)(uintptr_t)0x3000u;
+    tables[2].VendorTable = rsdp2;
 
     ctx.system_table.ConfigurationTable = tables;
     ctx.system_table.NumberOfTableEntries = 3u;
@@ -535,10 +570,34 @@ static int test_firmware_table_discovery_paths(void) {
     if (uefi_firmware_discover_tables(&ctx.system_table, &acpi_rsdp, &smbios_entry) != 0) {
         return -1;
     }
-    if (acpi_rsdp != 0x3000u) {
+    if (acpi_rsdp != (uint64_t)(uintptr_t)rsdp2) {
         return -1;
     }
     if (smbios_entry != 0x2000u) {
+        return -1;
+    }
+
+    /* A 2.0 RSDP whose extended checksum is wrong is refused, and the valid
+     * 1.0 one is used instead (M-199). */
+    rsdp2[32] = (uint8_t)(rsdp2[32] + 1u);
+    if (uefi_firmware_discover_tables(&ctx.system_table, &acpi_rsdp, &smbios_entry) != 0 ||
+        acpi_rsdp != (uint64_t)(uintptr_t)rsdp1) {
+        return -1;
+    }
+
+    /* Both bad: no RSDP at all rather than one the kernel cannot use. */
+    rsdp1[8] = (uint8_t)(rsdp1[8] + 1u);
+    if (uefi_firmware_discover_tables(&ctx.system_table, &acpi_rsdp, &smbios_entry) != 0 ||
+        acpi_rsdp != 0u) {
+        return -1;
+    }
+
+    /* A wrong signature with correct checksums is refused too. */
+    make_rsdp(rsdp2, 2u);
+    rsdp2[0] = 'X';
+    rsdp2[8] = (uint8_t)(rsdp2[8] - ('X' - 'R'));
+    if (uefi_firmware_discover_tables(&ctx.system_table, &acpi_rsdp, &smbios_entry) != 0 ||
+        acpi_rsdp != 0u) {
         return -1;
     }
     return 0;
