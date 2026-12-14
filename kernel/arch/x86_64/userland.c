@@ -407,13 +407,25 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
     }
 
     hello_id = hw_task_spawn_user(init_elf, init_len, init_argv);
-    a_id = hw_task_spawn_user(vibeos_user_task_elf, vibeos_user_task_elf_len,
-                              task_a_argv);
-    b_id = hw_task_spawn_user(vibeos_user_task_elf, vibeos_user_task_elf_len,
-                              task_b_argv);
-    if (hello_id < 0 || a_id < 0 || b_id < 0) {
-        vibeos_x86_64_serial_puts("[SCHED] failed to spawn initial tasks\n");
-        return;
+    if (hello_id < 0) {
+        /* Nothing runs without it, and returning here used to leave a machine
+         * that said one line and went quiet (M-221). Linux stops the same way:
+         * "No working init found". */
+        hw_panic("init could not be started");
+    }
+    /* The scheduler demo's two tasks are a self-test's, not a system's: a
+     * production root starts none of them (M-221), and on a self-test boot a
+     * demo that cannot start is said and nothing more - it used to take init
+     * and the scheduler down with it. */
+    a_id = b_id = -1;
+    if (!hw_production_root()) {
+        a_id = hw_task_spawn_user(vibeos_user_task_elf, vibeos_user_task_elf_len,
+                                  task_a_argv);
+        b_id = hw_task_spawn_user(vibeos_user_task_elf, vibeos_user_task_elf_len,
+                                  task_b_argv);
+        if (a_id < 0 || b_id < 0) {
+            vibeos_x86_64_serial_puts("[SCHED] a scheduler demo task could not be started; going on without it\n");
+        }
     }
     /* The program started first adopts every process whose parent ends
      * (hw_orphans_to_init), as Linux's init does. */
@@ -429,7 +441,11 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
 
     /* Printed before the scheduler is armed, so this line cannot be split by a
      * preemption. */
-    vibeos_x86_64_serial_puts("[SCHED] scheduler live: kernel task + 3 user tasks, own address spaces\n");
+    vibeos_x86_64_serial_lock();
+    vibeos_x86_64_serial_puts("[SCHED] scheduler live: kernel task + ");
+    vibeos_x86_64_serial_puts(a_id >= 0 && b_id >= 0 ? "3" : a_id >= 0 || b_id >= 0 ? "2" : "1");
+    vibeos_x86_64_serial_puts(" user tasks, own address spaces\n");
+    vibeos_x86_64_serial_unlock();
 
     __asm__ __volatile__("cli");
     kern_id = hw_task_adopt_kernel();
