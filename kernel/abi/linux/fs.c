@@ -1668,7 +1668,14 @@ static long linux_sys_pipe2(uint64_t fds_uptr, uint64_t flags) {
     if (flags & ~(uint64_t)(VIBEOS_O_CLOEXEC | VIBEOS_O_NONBLOCK)) {
         return -VIBEOS_EINVAL;
     }
-    r = vibeos_open_pipe((uint32_t)flags, ks_id(ks_current())->tgid, &rd, &wr);
+    {
+        vibeos_cred_t c;
+
+        linux_cred(&c);
+        /* Charged to the real user, as Linux charges current_user(); a
+         * privileged caller to nobody, as Linux exempts CAP_SYS_RESOURCE. */
+        r = vibeos_open_pipe((uint32_t)flags, ks_id(ks_current())->tgid, c.euid == 0u ? 0u : c.uid, &rd, &wr);
+    }
     if (r != 0) {
         return r;
     }
@@ -2025,7 +2032,8 @@ static long linux_sys_fcntl(uint64_t fd, uint64_t cmd, uint64_t arg) {
                     r = c.euid == 0u ? -VIBEOS_ENOMEM : -VIBEOS_EPERM;
                 } else {
                     r = vibeos_pipe_resize(f->pipe, (uint32_t)arg);
-                    r = r == -1 ? -VIBEOS_EBUSY : r == -2 ? -VIBEOS_ENOMEM : r < 0 ? -VIBEOS_EINVAL : r;
+                    r = r == -1 ? -VIBEOS_EBUSY : r == -2 ? -VIBEOS_ENOMEM :
+                        r == -4 ? -VIBEOS_EPERM : r < 0 ? -VIBEOS_EINVAL : r;
                 }
             }
             vibeos_file_put(f);

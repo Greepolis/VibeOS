@@ -1,0 +1,29 @@
+# Target source: kernel/ipc/pipe.c
+# M-218: a pipe is charged to its user - half the table and a page budget for
+# an unprivileged user, the superuser exempt - proved by tests/kernel/
+# pipe_tests.c (verify-host-quick.sh).
+#
+#  1. no user share. Expect "a user's processes together stop at half the table".
+#  2. growth not charged. Expect "growing a user's pipes past its page budget".
+#  3. the superuser charged too. Expect "another user, and the superuser".
+
+### a user may hold the whole table
+--- old
+    return user_pages(uid, &n) + pages > VIBEOS_PIPE_USER_PAGES || n >= VIBEOS_PIPE_PER_USER;
++++ new
+    return user_pages(uid, &n) + pages > VIBEOS_PIPE_USER_PAGES * 4u;
+
+### F_SETPIPE_SZ is not charged to the user
+--- old
+    if (p->uid != 0u && pages > p->cap / PIPE_PAGE &&
++++ new
+    if (0 && p->uid != 0u && pages > p->cap / PIPE_PAGE &&
+
+### the superuser has a budget too
+--- old
+    if (uid == 0u) {
+        return 0;
+    }
+    return user_pages
++++ new
+    return user_pages

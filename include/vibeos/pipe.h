@@ -33,7 +33,9 @@
  * than that into a pipe before reading it and waited for ever. A pipe's ring is
  * pages, allocated when it is made or resized and never under the lock, so a pipe
  * nobody fills costs its sixteen pages and an unused slot costs nothing. */
-#define VIBEOS_PIPE_MAX 64u
+/* 256: a quarter of it to one process and half to one user (M-218) leaves
+ * room for everybody else; 64 went to four processes of anyone. */
+#define VIBEOS_PIPE_MAX 256u
 #define VIBEOS_PIPE_BYTES 65536u          /* a new pipe's capacity     */
 #define VIBEOS_PIPE_MAX_BYTES 1048576u    /* the largest one may become */
 #define VIBEOS_PIPE_PAGES (VIBEOS_PIPE_MAX_BYTES / 4096u)
@@ -69,6 +71,13 @@ int vibeos_pipe_create(void);
  * the kernel's, and has no share. */
 #define VIBEOS_PIPE_PER_PROCESS (VIBEOS_PIPE_MAX / 4u)
 int vibeos_pipe_create_for(uint32_t owner);
+/* The same, charged to user `uid` as well (M-218), as Linux charges a pipe to
+ * its creator's user: an unprivileged user holds no more than half the table
+ * and no more than VIBEOS_PIPE_USER_PAGES pages across its pipes - -3 past
+ * either. uid 0 is the superuser's, and is charged nothing. */
+#define VIBEOS_PIPE_PER_USER (VIBEOS_PIPE_MAX / 2u)
+#define VIBEOS_PIPE_USER_PAGES (VIBEOS_PIPE_PER_USER * (VIBEOS_PIPE_BYTES / 4096u))
+int vibeos_pipe_create_as(uint32_t owner, uint32_t uid);
 /* Give back a pipe that was created and never handed to a descriptor. */
 void vibeos_pipe_abandon(int slot);
 
@@ -93,7 +102,8 @@ long vibeos_pipe_peek(int slot, uint64_t skip, void *dst, uint64_t len, vibeos_p
 /* How much the pipe holds, and a new size for it: `bytes` rounded up to a power of
  * two pages, as Linux rounds it. The new size, or -1 if it is too small for what the
  * pipe holds now (Linux's EBUSY), -2 if the pages could not be had, -3 for a size
- * past VIBEOS_PIPE_MAX_BYTES or a slot that is no pipe. */
+ * past VIBEOS_PIPE_MAX_BYTES or a slot that is no pipe, -4 if it would take the
+ * pipe's user past VIBEOS_PIPE_USER_PAGES (Linux's pipe-user-pages-hard: EPERM). */
 uint32_t vibeos_pipe_capacity(int slot);
 long vibeos_pipe_resize(int slot, uint64_t bytes);
 

@@ -142,8 +142,8 @@ const vibeos_file_ops_t vibeos_fops_pipe = {
     .arrivals = pipe_arrivals,
 };
 
-int vibeos_open_pipe(uint32_t flags, uint32_t owner, vibeos_file_t **rd, vibeos_file_t **wr) {
-    int slot = vibeos_pipe_create_for(owner);   /* one reader, one writer */
+int vibeos_open_pipe(uint32_t flags, uint32_t owner, uint32_t uid, vibeos_file_t **rd, vibeos_file_t **wr) {
+    int slot = vibeos_pipe_create_as(owner, uid);   /* one reader, one writer */
     vibeos_file_t *r, *w;
 
     *rd = *wr = 0;

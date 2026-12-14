@@ -38,9 +38,9 @@
 
 ### pipe2 preserves the requested nonblocking mode
 --- old
-    r = vibeos_open_pipe((uint32_t)flags, ks_id(ks_current())->tgid, &rd, &wr);
+        r = vibeos_open_pipe((uint32_t)flags, ks_id(ks_current())->tgid, c.euid == 0u ? 0u : c.uid, &rd, &wr);
 +++ new
-    r = vibeos_open_pipe(0u, ks_id(ks_current())->tgid, &rd, &wr);
+        r = vibeos_open_pipe(0u, ks_id(ks_current())->tgid, c.euid == 0u ? 0u : c.uid, &rd, &wr);
 
 ### dup3 applies close-on-exec to the new descriptor
 --- old

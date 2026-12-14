@@ -94,6 +94,45 @@ int test_pipe(void) {
                 "a process stops at its share of the pipes, and the next does not")) { return -1; }
     vibeos_pipe_reset();
 
+    /* A user's share (M-218): processes of one unprivileged user stop at half
+     * the table together, another user and the superuser do not. */
+    for (i = 0; i < (int)VIBEOS_PIPE_PER_USER; i++) {
+        if (vibeos_pipe_create_as(100u + (uint32_t)i / VIBEOS_PIPE_PER_PROCESS, 1000u) < 0) {
+            printf("FAIL:pipe user share create failed at %d\n", i); return -1;
+        }
+    }
+    if (!expect(vibeos_pipe_create_as(900u, 1000u) == -3,
+                "a user's processes together stop at half the table (M-218)")) { return -1; }
+    if (!expect(vibeos_pipe_create_as(901u, 1001u) >= 0 && vibeos_pipe_create_as(902u, 0u) >= 0,
+                "another user, and the superuser, still have pipes (M-218)")) { return -1; }
+    vibeos_pipe_reset();
+
+    /* A user's pages (M-218): F_SETPIPE_SZ grows a pipe only while the user's
+     * pipes together stay inside its budget; the superuser's are not counted. */
+    {
+        int big[VIBEOS_PIPE_USER_PAGES / VIBEOS_PIPE_PAGES + 1];
+        uint32_t k, grown = 0;
+        long rr = 0;
+
+        for (k = 0; k < sizeof(big) / sizeof(big[0]); k++) {
+            big[k] = vibeos_pipe_create_as(200u + k, 1000u);
+            if (big[k] < 0) { printf("FAIL:pipe budget create failed at %u\n", k); return -1; }
+        }
+        for (k = 0; k < sizeof(big) / sizeof(big[0]); k++) {
+            rr = vibeos_pipe_resize(big[k], VIBEOS_PIPE_MAX_BYTES);
+            if (rr < 0) {
+                break;
+            }
+            grown++;
+        }
+        if (!expect(rr == -4 && grown > 0u && grown < sizeof(big) / sizeof(big[0]),
+                    "growing a user's pipes past its page budget is refused (M-218)")) { return -1; }
+        a = vibeos_pipe_create_as(300u, 0u);
+        if (!expect(vibeos_pipe_resize(a, VIBEOS_PIPE_MAX_BYTES) == (long)VIBEOS_PIPE_MAX_BYTES,
+                    "the superuser's pipe grows whatever the users hold (M-218)")) { return -1; }
+    }
+    vibeos_pipe_reset();
+
     a = vibeos_pipe_create();
     if (!expect(vibeos_pipe_readers(a) == 1u && vibeos_pipe_writers(a) == 1u, "a new pipe has one reader and one writer")) { return -1; }
 

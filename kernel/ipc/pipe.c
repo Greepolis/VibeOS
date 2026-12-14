@@ -23,6 +23,7 @@ typedef struct {
     uint32_t count;     /* bytes currently held */
     uint32_t arrived;   /* bytes ever written, free-running: an edge (epoll.c) */
     uint32_t owner;     /* the process that made it, for its share; 0: the kernel */
+    uint32_t uid;       /* the user it is charged to (M-218); 0: nobody's budget */
     uint8_t *page[VIBEOS_PIPE_PAGES];
 } pipe_t;
 
@@ -128,7 +129,38 @@ static int share_full(uint32_t owner) {
     return mine >= VIBEOS_PIPE_PER_PROCESS;
 }
 
+/* The pages user `uid`'s pipes hold, and how many it has. Under the lock. */
+static uint32_t user_pages(uint32_t uid, uint32_t *pipes) {
+    uint32_t i, pages = 0, n = 0;
+
+    for (i = 0; i < VIBEOS_PIPE_MAX; i++) {
+        if (g_pipes[i].used && g_pipes[i].uid == uid) {
+            pages += g_pipes[i].cap / PIPE_PAGE;
+            n++;
+        }
+    }
+    if (pipes) {
+        *pipes = n;
+    }
+    return pages;
+}
+
+/* Whether user `uid` may have one more pipe of `pages` pages (M-218): half the
+ * table and its page budget, the superuser exempt. Under the lock. */
+static int user_full(uint32_t uid, uint32_t pages) {
+    uint32_t n;
+
+    if (uid == 0u) {
+        return 0;
+    }
+    return user_pages(uid, &n) + pages > VIBEOS_PIPE_USER_PAGES || n >= VIBEOS_PIPE_PER_USER;
+}
+
 int vibeos_pipe_create_for(uint32_t owner) {
+    return vibeos_pipe_create_as(owner, 0u);
+}
+
+int vibeos_pipe_create_as(uint32_t owner, uint32_t uid) {
     uint8_t *pages[VIBEOS_PIPE_BYTES / PIPE_PAGE];
     const uint32_t n = VIBEOS_PIPE_BYTES / PIPE_PAGE;
     uint32_t i, k, room = 0;
@@ -140,7 +172,7 @@ int vibeos_pipe_create_for(uint32_t owner) {
      * taken under this lock (the frame layer has its own), so the answer is
      * asked again below; this one only spares the common refusal. */
     lock();
-    full = share_full(owner);
+    full = share_full(owner) || user_full(uid, n);
     for (i = 0; i < VIBEOS_PIPE_MAX; i++) {
         room += !g_pipes[i].used;
     }
@@ -155,7 +187,7 @@ int vibeos_pipe_create_for(uint32_t owner) {
         return -2;
     }
     lock();
-    if (share_full(owner)) {
+    if (share_full(owner) || user_full(uid, n)) {
         unlock();
         pages_free(pages, n);
         return -3;
@@ -169,6 +201,7 @@ int vibeos_pipe_create_for(uint32_t owner) {
             p->writers = 1;
             p->head = p->tail = p->count = 0;
             p->owner = owner;
+            p->uid = uid;
             p->cap = VIBEOS_PIPE_BYTES;
             for (k = 0; k < n; k++) {
                 p->page[k] = pages[k];
@@ -504,6 +537,15 @@ long vibeos_pipe_resize(int slot, uint64_t bytes) {
         unlock();
         chain_free(chain);
         return !p ? -3 : -1;
+    }
+    /* Growth is charged to the pipe's user (M-218): sixty-four pipes of a
+     * megabyte each was F_SETPIPE_SZ's whole limit. Asked here, with the
+     * pages had, for the same reason as the fit above. */
+    if (p->uid != 0u && pages > p->cap / PIPE_PAGE &&
+        user_pages(p->uid, 0) - p->cap / PIPE_PAGE + pages > VIBEOS_PIPE_USER_PAGES) {
+        unlock();
+        chain_free(chain);
+        return -4;
     }
     /* The old ring out of the slot, the new one in, and the bytes held moved to
      * the start of the new one in order. */
