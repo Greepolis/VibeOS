@@ -694,6 +694,29 @@ static int test_file_read_all_success(void) {
     return 0;
 }
 
+static EFI_STATUS EFIAPI mock_handle_protocol_refuse(void *handle, EFI_GUID *protocol, void **interface) {
+    (void)handle;
+    (void)protocol;
+    (void)interface;
+    return EFI_UNSUPPORTED;
+}
+
+/* M-194: a firmware that can name the loader's volume, whose volume does not
+ * open, gets a refusal - not the first filesystem it lists. */
+static int test_file_read_own_volume_only(void) {
+    static mock_uefi_ctx_t ctx;
+    static const uint16_t kernel_path[] = {'K', 0};
+    void *buffer = NULL;
+    uint64_t size = 0;
+
+    init_mock(&ctx);
+    ctx.boot_services.HandleProtocol = mock_handle_protocol_refuse;
+    if (uefi_file_read_all((EFI_HANDLE)(uintptr_t)0x1u, &ctx.system_table, kernel_path, &buffer, &size) == 0) {
+        return -1;
+    }
+    return ctx.open_calls == 0u ? 0 : -1;
+}
+
 static int test_file_read_all_missing_file(void) {
     /* Static: setup_mock_context() publishes its address in a file-scope
      * pointer that outlives this function, so it must not be a stack local. */
@@ -793,6 +816,7 @@ int main(void) {
     RUN_TEST(test_memory_map_retry_and_conversion);
     RUN_TEST(test_boot_info_allocation_fallback);
     RUN_TEST(test_exit_boot_services_retry_policy);
+    RUN_TEST(test_file_read_own_volume_only);
     RUN_TEST(test_exit_boot_services_retry_refreshes_map);
     RUN_TEST(test_exit_boot_services_non_retryable_failure);
     RUN_TEST(test_firmware_table_discovery_paths);

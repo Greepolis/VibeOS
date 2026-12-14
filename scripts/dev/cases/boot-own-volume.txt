@@ -1,0 +1,13 @@
+# Target source: boot/uefi_file_io.c
+# M-194: the loader reads the kernel and init only from its own volume when
+# the firmware can name it. Proved by test_file_read_own_volume_only
+# (vibeos_bootloader_tests).
+
+### a failed own volume falls back to the first filesystem again
+--- old
+        *out_root = 0;
+        uefi_serial_puts("[ERROR] the loader's own volume did not open; not reading another\n");
+        return -1;
+    }
++++ new
+    }

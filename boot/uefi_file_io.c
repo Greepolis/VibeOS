@@ -106,9 +106,17 @@ static int uefi_open_root_volume(EFI_HANDLE image_handle,
                 }
             }
         }
+        /* The firmware could say which volume the loader came from, and that
+         * volume did not open: refuse (M-194). Taking the first filesystem
+         * instead loaded the kernel and init from whichever volume the
+         * firmware listed first - a USB stick, to anyone at the machine. */
+        *out_root = 0;
+        uefi_serial_puts("[ERROR] the loader's own volume did not open; not reading another\n");
+        return -1;
     }
 
-    /* Fallback for limited firmware: first available filesystem protocol. */
+    /* Only firmware that cannot name the loader's volume at all gets the
+     * first filesystem. */
     if (!st->BootServices->LocateProtocol) {
         return -1;
     }
