@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "vibeos/path.h"
+#include "vibeos/cred.h"
 #include "vibeos/abi_linux.h"
 
 int test_path(void);
@@ -59,6 +60,8 @@ static const char *tfs_link(const tfs_t *t, const char *p) {
     return 0;
 }
 
+static unsigned g_flaky_lookups, g_flaky_fail_at, g_flaky_child_reached;
+
 static int tfs_lookup(void *fs, const char *path, vibeos_fs_node_t *out) {
     const tfs_t *t = (const tfs_t *)fs;
     const char *target;
@@ -70,8 +73,26 @@ static int tfs_lookup(void *fs, const char *path, vibeos_fs_node_t *out) {
     if (strcmp(path, "etc/unreadable") == 0) {
         return -VIBEOS_EIO;   /* M-231: a driver that could not tell */
     }
+    /* #280: "flaky" answers its own walk, fails the permission check's
+     * look at it once with EIO, and has a child a walk must not reach. */
+    if (strcmp(path, "flaky") == 0 || strcmp(path, "flaky/x") == 0) {
+        if (strcmp(path, "flaky") == 0 && ++g_flaky_lookups == g_flaky_fail_at) {
+            return -VIBEOS_EIO;
+        }
+        if (strcmp(path, "flaky/x") == 0) {
+            g_flaky_child_reached = 1;
+        }
+        out->is_dir = path[5] == 0;
+        out->mode = (out->is_dir ? VIBEOS_S_IFDIR : VIBEOS_S_IFREG) | 0755u;
+        out->uid = 0;
+        out->gid = 0;
+        return 0;
+    }
     if (*path == 0 || tfs_has(t->dirs, path)) {
         out->is_dir = 1;
+        out->mode = VIBEOS_S_IFDIR | 0755u;   /* searchable by anybody (#280's test) */
+        out->uid = 0;
+        out->gid = 0;
         return 0;
     }
     if (tfs_has(t->files, path)) {
@@ -259,6 +280,26 @@ int test_path(void) {
     expect(vibeos_path_walk("/", "/", "/etc/unreadable", VIBEOS_PATH_CREATE, &w) == -VIBEOS_EIO,
            "a lookup the driver could not answer is EIO, not a name to create (M-231)");
     walk("/", "/etc/unreadable", 0, -VIBEOS_EIO, 0, "and EIO to a plain walk, not ENOENT");
+    {
+        vibeos_cred_t user;
+
+        memset(&user, 0, sizeof(user));
+        user.uid = user.euid = user.suid = user.fsuid = 1000u;
+        user.gid = user.egid = user.sgid = user.fsgid = 1000u;
+        g_flaky_lookups = 0;
+        g_flaky_fail_at = 0;
+        g_flaky_child_reached = 0;
+        expect(vibeos_path_walk_as("/", "/", "/flaky/x", 0, &user, &w) == 0 && g_flaky_child_reached,
+               "a user walks a directory open to all when its lookups answer");
+        g_flaky_lookups = 0;
+        g_flaky_fail_at = 2;   /* the walk's own lookup, then the permission check's */
+        g_flaky_child_reached = 0;
+        expect(vibeos_path_walk_as("/", "/", "/flaky/x", 0, &user, &w) == -VIBEOS_EIO &&
+                   !g_flaky_child_reached,
+               "a directory whose mode the permission check could not read ends the walk with EIO, "
+               "and its child is never looked up (#280)");
+        g_flaky_fail_at = 0;
+    }
     expect(vibeos_path_walk("/", "/", "/sd/new", VIBEOS_PATH_CREATE, &w) == 0 && !w.exists &&
            strcmp(w.path, "/usr/share/new") == 0,
            "a name created through a link is created where the link points");

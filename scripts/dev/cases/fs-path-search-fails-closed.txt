@@ -1,0 +1,12 @@
+# Target source: kernel/fs/path.c
+# #280: a directory whose mode the search-permission check could not read
+# ends the walk with that error. Proved by path_tests.c's flaky directory.
+
+### a failed permission lookup is skipped again
+--- old
+            if (r != 0) {
+                return r;
+            }
+            if (vibeos_cred_may(who, 0, dir.mode, dir.uid, dir.gid, VIBEOS_MAY_EXEC) != 0) {
++++ new
+            if (r == 0 && vibeos_cred_may(who, 0, dir.mode, dir.uid, dir.gid, VIBEOS_MAY_EXEC) != 0) {
