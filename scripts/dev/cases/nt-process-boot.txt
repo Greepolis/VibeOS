@@ -7,9 +7,9 @@
 
 ### a zombie's code is not the one it exited with
 --- old
-        o->u.pr.exit_code = t->exit_signal ? 1u : (uint32_t)t->exit_code;
+        uint32_t code = t->exit_signal ? 1u : (uint32_t)t->exit_code;
 +++ new
-        o->u.pr.exit_code = 0u;
+        uint32_t code = 0u;
 
 ### a suspended first thread is not stopped
 --- old

@@ -72,8 +72,13 @@ static int process_ended(nt_ob_t *o) {
         o->u.pr.ended = 1;
     } else if (s == VIBEOS_TASK_ZOMBIE && !process_threads_live(o->u.pr.slot)) {
         const vibeos_task_t *t = ks_id(o->u.pr.slot);
+        uint32_t code = t->exit_signal ? 1u : (uint32_t)t->exit_code;
 
-        o->u.pr.exit_code = t->exit_signal ? 1u : (uint32_t)t->exit_code;
+        /* The tenancy asked again after everything was read from the slot:
+         * a reap and a fork in between made the scan and the code the next
+         * tenant's (#272). Then it is gone, as above, with nothing to say. */
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        o->u.pr.exit_code = ks_seq(o->u.pr.slot) == o->u.pr.seq ? code : 0u;
         o->u.pr.ended = 1;
     }
     return (int)o->u.pr.ended;

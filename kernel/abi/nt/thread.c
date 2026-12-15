@@ -255,6 +255,11 @@ static uint32_t thread_spawn_body(nt_mm_t *m, ks_regs_t *frame, uint64_t start, 
     child->ppid = parent->ppid;
     child->pgid = parent->pgid;
     child->sid = parent->sid;
+    /* The creator's mask, when it is a thread of the same process; a thread
+     * made from outside starts with nothing blocked, as Windows has no mask.
+     * Read here, under the lock that checked the creator is still m->seq:
+     * after it the slot may be somebody else's (#271). */
+    child->sig_blocked = m->slot == me ? parent->sig_blocked : 0u;
     ks_unlock(ks_sched_lock());
     child->is_thread = 1;
     child->is_user = 1;
@@ -266,9 +271,6 @@ static uint32_t thread_spawn_body(nt_mm_t *m, ks_regs_t *frame, uint64_t start, 
     child->clear_child_tid = 0;
     child->robust_head = 0;
     child->sig_pending = 0;
-    /* The creator's mask, when it is a thread of the same process; a thread
-     * made from outside starts with nothing blocked, as Windows has no mask. */
-    child->sig_blocked = m->slot == me ? parent->sig_blocked : 0u;
     child->sig_saved_valid = 0;
     child->sas_sp = 0;
     child->sas_size = 0;
@@ -545,6 +547,17 @@ static int thread_live(const thread_view_t *v) {
     return !v->ended && v->slot >= 0 && ks_seq(v->slot) == v->seq;
 }
 
+/* Alert the thread the view names, if it is still that thread. The check and
+ * the store under the scheduler's lock, which a slot is reused under: between
+ * the two, an exit and a spawn used to alert the slot's next tenant (#269). */
+static void thread_alert(const thread_view_t *v) {
+    ks_lock(ks_sched_lock(), __func__);
+    if (thread_live(v)) {
+        __atomic_store_n(&ks_id(v->slot)->nt_alerted, 1u, __ATOMIC_RELEASE);
+    }
+    ks_unlock(ks_sched_lock());
+}
+
 /* A thread as it was when it was chosen, read under the scheduler's lock:
  * the handle is made of this and not of whatever holds the slot by the time
  * the object exists. Read afterwards, an exit and a spawn between the choice
@@ -746,7 +759,13 @@ static long nt_query_information_thread(uint64_t h, uint64_t cls, uint64_t out, 
         case NT_TI_TIMES: {
             /* Creation from the boot's start in 100 ns, CPU time from the
              * account; no exit time while it runs. */
-            uint64_t created = thread_live(&v) ? ks_id(v.slot)->start_tick : 0u;
+            uint64_t created;
+
+            /* Checked and read under one lock: a reused slot's start_tick
+             * is its new tenant's (#267). */
+            ks_lock(ks_sched_lock(), __func__);
+            created = thread_live(&v) ? ks_id(v.slot)->start_tick : 0u;
+            ks_unlock(ks_sched_lock());
 
             put64_(b, 0, nt_ticks_to_filetime(created));
             break;
@@ -913,9 +932,7 @@ static long nt_alert_thread(uint64_t h) {
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
-    if (thread_live(&v)) {
-        __atomic_store_n(&ks_id(v.slot)->nt_alerted, 1u, __ATOMIC_RELEASE);
-    }
+    thread_alert(&v);
     thread_unview(&v);
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
 }
@@ -928,9 +945,7 @@ static long nt_alert_resume_thread(uint64_t h, uint64_t prev_u) {
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
-    if (thread_live(&v)) {
-        __atomic_store_n(&ks_id(v.slot)->nt_alerted, 1u, __ATOMIC_RELEASE);
-    }
+    thread_alert(&v);
     st = thread_resume(&v, &prev);
     thread_unview(&v);
     if (st == VIBEOS_STATUS_SUCCESS && prev_u != 0u && nt_copy_out(prev_u, &prev, 4u) != 0) {

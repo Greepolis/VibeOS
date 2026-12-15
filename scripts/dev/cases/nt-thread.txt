@@ -78,9 +78,7 @@
 
 ### NtAlertThread alerts nothing (W5 step 3)
 --- old
-    if (thread_live(&v)) {
-        __atomic_store_n(&ks_id(v.slot)->nt_alerted, 1u, __ATOMIC_RELEASE);
-    }
+    thread_alert(&v);
     thread_unview(&v);
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
 +++ new
