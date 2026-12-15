@@ -3,7 +3,12 @@
 #include "uefi_serial.h"
 #include "uefi_boot.h"
 
-#define UEFI_MEMORY_MAP_SCRATCH_SIZE (32u * 1024u)
+/* 256 KiB: about 5,000 descriptors of 48 bytes. It was 32 KiB, and a machine
+ * with a long map failed GetMemoryMap outright (M-197). Static, not on the
+ * stack: the loader's stack is the firmware's and not large. The two users
+ * never run at once. */
+#define UEFI_MEMORY_MAP_SCRATCH_SIZE (256u * 1024u)
+static uint64_t g_efi_map_scratch[UEFI_MEMORY_MAP_SCRATCH_SIZE / 8u];
 
 /* Convert UEFI memory type to vibeos memory region type */
 static uint32_t uefi_type_to_vibeos(uint32_t uefi_type) {
@@ -68,8 +73,7 @@ static EFI_STATUS uefi_memory_map_read(EFI_SYSTEM_TABLE *st,
 
 int uefi_memory_map_acquire(EFI_SYSTEM_TABLE *st, vibeos_memory_region_t *out_regions, 
                              uint64_t max_regions, uint64_t *out_count) {
-    uint8_t efi_map_scratch[UEFI_MEMORY_MAP_SCRATCH_SIZE];
-    EFI_MEMORY_DESCRIPTOR *efi_map = (EFI_MEMORY_DESCRIPTOR *)efi_map_scratch;
+    EFI_MEMORY_DESCRIPTOR *efi_map = (EFI_MEMORY_DESCRIPTOR *)g_efi_map_scratch;
     size_t efi_map_size = 0;
     size_t descriptor_size = 0;
     uint32_t descriptor_version = 0;
@@ -92,7 +96,7 @@ int uefi_memory_map_acquire(EFI_SYSTEM_TABLE *st, vibeos_memory_region_t *out_re
     
     status = uefi_memory_map_read(st,
                                   efi_map,
-                                  sizeof(efi_map_scratch),
+                                  sizeof(g_efi_map_scratch),
                                   &efi_map_size,
                                   &map_key,
                                   &descriptor_size,
@@ -178,7 +182,6 @@ int uefi_memory_map_acquire(EFI_SYSTEM_TABLE *st, vibeos_memory_region_t *out_re
 }
 
 int uefi_memory_map_fetch_key(EFI_SYSTEM_TABLE *st, size_t *out_map_key) {
-    uint8_t efi_map_scratch[UEFI_MEMORY_MAP_SCRATCH_SIZE];
     size_t efi_map_size = 0;
     size_t descriptor_size = 0;
     uint32_t descriptor_version = 0;
@@ -190,8 +193,8 @@ int uefi_memory_map_fetch_key(EFI_SYSTEM_TABLE *st, size_t *out_map_key) {
     }
 
     status = uefi_memory_map_read(st,
-                                  (EFI_MEMORY_DESCRIPTOR *)efi_map_scratch,
-                                  sizeof(efi_map_scratch),
+                                  (EFI_MEMORY_DESCRIPTOR *)g_efi_map_scratch,
+                                  sizeof(g_efi_map_scratch),
                                   &efi_map_size,
                                   &map_key,
                                   &descriptor_size,

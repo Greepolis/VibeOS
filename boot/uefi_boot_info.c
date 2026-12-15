@@ -257,7 +257,18 @@ int uefi_boot_info_refresh_memory_map(EFI_SYSTEM_TABLE *st,
     /* The firmware map does not list the framebuffer; the loader adds it, and
      * validation refuses a framebuffer the map does not account for. */
     if (extra_region && extra_region->length != 0) {
-        scratch[count++] = *extra_region;
+        int place = vibeos_bootloader_fb_region_place(scratch, count, extra_region->base,
+                                                      extra_region->length);
+        if (place == 1) {
+            scratch[count++] = *extra_region;
+        } else if (place < 0) {
+            /* Something the firmware now lists overlaps it: the console
+             * stays serial rather than the boot failing (M-197). */
+            uefi_serial_puts("[WARN] framebuffer overlaps the firmware map; console stays serial-only\n");
+            boot_info->framebuffer_base = 0;
+            boot_info->framebuffer_width = 0;
+            boot_info->framebuffer_height = 0;
+        }
     }
     if (vibeos_bootloader_refresh_memory_map(boot_info, scratch, count, g_boot_map_capacity) != 0) {
         return -1;

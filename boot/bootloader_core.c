@@ -437,6 +437,29 @@ int vibeos_bootloader_fb_fits(uint64_t base, uint64_t fb_size, uint32_t width, u
     return 1;
 }
 
+int vibeos_bootloader_fb_region_place(const vibeos_memory_region_t *regions, uint64_t count,
+                                      uint64_t base, uint64_t size) {
+    uint64_t i, end;
+
+    if (!regions || size == 0u || base + size < base) {
+        return -1;
+    }
+    end = base + size;
+    for (i = 0; i < count; i++) {
+        uint64_t rb = regions[i].base, re = regions[i].base + regions[i].length;
+
+        if (regions[i].length == 0u || re <= base || rb >= end) {
+            continue;
+        }
+        if (rb <= base && re >= end && (regions[i].type == VIBEOS_MEMORY_REGION_MMIO ||
+                                        regions[i].type == VIBEOS_MEMORY_REGION_RESERVED)) {
+            return 0;
+        }
+        return -1;
+    }
+    return 1;
+}
+
 int vibeos_bootloader_set_framebuffer(vibeos_boot_info_t *boot_info, uint64_t framebuffer_base, uint32_t width, uint32_t height) {
     if (!boot_info) {
         return -1;

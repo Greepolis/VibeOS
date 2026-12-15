@@ -1313,6 +1313,22 @@ static int test_bootloader_handoff_metadata(void) {
         return -1;
     }
     boot_info.framebuffer_height = 768;
+    /* M-197: a framebuffer the firmware lists itself is held, a free one
+     * is added, and one over anything else is refused. */
+    {
+        vibeos_memory_region_t fr[2];
+
+        fr[0].base = 0x100000ull; fr[0].length = 0x100000ull;
+        fr[0].type = VIBEOS_MEMORY_REGION_USABLE; fr[0].reserved = 0;
+        fr[1].base = 0x80000000ull; fr[1].length = 0x1000000ull;
+        fr[1].type = VIBEOS_MEMORY_REGION_MMIO; fr[1].reserved = 0;
+        if (vibeos_bootloader_fb_region_place(fr, 2, 0x80000000ull, 0x400000ull) != 0 ||
+            vibeos_bootloader_fb_region_place(fr, 2, 0x90000000ull, 0x400000ull) != 1 ||
+            vibeos_bootloader_fb_region_place(fr, 2, 0x180000ull, 0x400000ull) != -1 ||
+            vibeos_bootloader_fb_region_place(fr, 2, 0x80c00000ull, 0x800000ull) != -1) {
+            return -1;
+        }
+    }
     /* M-192: either table alone is a machine, not an error - ACPI without
      * SMBIOS validates, and an SMBIOS outside the map is refused alone. */
     if (vibeos_bootloader_set_firmware_tables(&boot_info, 0x101000ull, 0) != 0 ||

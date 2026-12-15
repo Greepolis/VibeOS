@@ -54,6 +54,12 @@ int vibeos_bootloader_set_framebuffer(vibeos_boot_info_t *boot_info, uint64_t fr
 /* Does a 32-bit surface of width x height fit the `fb_size` bytes the
  * firmware says the framebuffer at `base` has? 1 if it does (issue #167). */
 int vibeos_bootloader_fb_fits(uint64_t base, uint64_t fb_size, uint32_t width, uint32_t height);
+/* Where the framebuffer's range stands against the firmware's map (M-197):
+ * 1 when no region touches it and it must be added, 0 when one MMIO or
+ * reserved region already holds it whole, -1 when it overlaps anything else
+ * - adding it then would make a map the validator refuses. */
+int vibeos_bootloader_fb_region_place(const vibeos_memory_region_t *regions, uint64_t count,
+                                      uint64_t base, uint64_t size);
 int vibeos_bootloader_find_region_type_for_range(const vibeos_boot_info_t *boot_info, uint64_t base, uint64_t size, uint32_t *out_region_type);
 int vibeos_bootloader_extract_firmware_tags(const vibeos_firmware_tag_t *tags, uint32_t tag_count, uint64_t *out_acpi_rsdp, uint64_t *out_smbios_entry, uint32_t *out_secure_boot, uint32_t *out_measured_boot);
 int vibeos_bootloader_apply_firmware_tags(vibeos_boot_info_t *boot_info, const vibeos_firmware_tag_t *tags, uint32_t tag_count);

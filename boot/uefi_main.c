@@ -221,15 +221,24 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             vibeos_bootloader_fb_fits(gop->Mode->FrameBufferBase, gop->Mode->FrameBufferSize,
                                       gop->Mode->Info->HorizontalResolution,
                                       gop->Mode->Info->VerticalResolution) &&
-            memory_count < BOOT_INFO_MAX_REGIONS) {
+            memory_count < BOOT_INFO_MAX_REGIONS &&
+            vibeos_bootloader_fb_region_place(memory_regions, memory_count, gop->Mode->FrameBufferBase,
+                                              gop->Mode->FrameBufferSize) >= 0) {
             fb_base = gop->Mode->FrameBufferBase;
             fb_width = gop->Mode->Info->HorizontalResolution;
             fb_height = gop->Mode->Info->VerticalResolution;
-            memory_regions[memory_count].base = fb_base;
-            memory_regions[memory_count].length = gop->Mode->FrameBufferSize;
-            memory_regions[memory_count].type = VIBEOS_MEMORY_REGION_MMIO;
-            memory_regions[memory_count].reserved = 0;
-            memory_count++;
+            /* A firmware that lists the framebuffer itself already accounts
+             * for it; adding it again overlapped and failed the boot
+             * (M-197). One that lists something else there gets no
+             * framebuffer, above, and boots on the serial console. */
+            if (vibeos_bootloader_fb_region_place(memory_regions, memory_count, fb_base,
+                                                  gop->Mode->FrameBufferSize) == 1) {
+                memory_regions[memory_count].base = fb_base;
+                memory_regions[memory_count].length = gop->Mode->FrameBufferSize;
+                memory_regions[memory_count].type = VIBEOS_MEMORY_REGION_MMIO;
+                memory_regions[memory_count].reserved = 0;
+                memory_count++;
+            }
             uefi_serial_puts("[BOOT] framebuffer: ");
             uefi_log_u64(fb_width);
             uefi_serial_puts(" x ");

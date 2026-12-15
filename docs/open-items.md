@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-182 open in 2 registers.
+181 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 118
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 117
 
 | ID | What | Status |
 |---|---|---|
@@ -31,7 +31,6 @@ is [next-steps.md](next-steps.md).
 | H-048 | (to verify at run time) CR0.WP is never set by the kernel: the BSP inherits it from firmware, APs leave the trampoline with WP=0, so on an AP a kernel store ... | open |
 | H-054 | One gate boot of six (2026-12-10, the #233 run, three at a time) wedged at `busybox_cat` while a run of BusyBox processes were exiting: CPU#0 stopped in ... | open (one window closed, instrumented). 2026-12-10, the fix leaked: counting a ... |
 | M-195 | Kernel and INIT.ELF are not hashed or signed; e_machine/e_type unchecked (F4 step 4 covers signing) (R-004) | open |
-| M-197 | Loader: 32 KiB GetMemoryMap scratch, 192 regions truncated silently, GOP framebuffer added as MMIO can overlap a firmware-listed range and fail the boot (R-006) | open |
 | M-198 | BootServices memory stays reserved; Unaccepted/Persistent memory become RESERVED (confidential VMs never get their RAM) (R-007) | open |
 | M-200 | The kernel file buffer is allocated before the segments' fixed addresses and can occupy the link address (R-009) | open |
 | M-201 | ACPI tables taken without checksums or signature checks; MADT ignores x2APIC and LAPIC override, 8 CPUs, first IO-APIC only, GSI not bounded by the IO-APIC's ... | open |

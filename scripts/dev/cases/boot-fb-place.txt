@@ -1,0 +1,30 @@
+# Target source: boot/bootloader_core.c
+# M-197: the framebuffer is added to the map only where nothing is listed,
+# held by a firmware MMIO or reserved region that covers it, and refused over
+# anything else. Proved by test_bootloader_handoff_metadata.
+
+### a range the firmware lists already is added again
+--- old
+            return 0;
+        }
+        return -1;
+    }
+    return 1;
++++ new
+            return 1;
+        }
+        return -1;
+    }
+    return 1;
+
+### a partial overlap is taken for room
+--- old
+        return -1;
+    }
+    return 1;
+}
++++ new
+        return 1;
+    }
+    return 1;
+}
