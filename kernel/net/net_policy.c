@@ -169,7 +169,27 @@ int vibeos_net_policy_check(vibeos_net_policy_t *policy, uint8_t direction, uint
         return 0;
     }
     if (direction == VIBEOS_NET_DIR_EGRESS) {
+        int free_slot = -1;
+
+        /* A flow already on record is refreshed, not recorded again: every
+         * packet of one connection used to take a room of its own. */
         for (i = 0; i < VIBEOS_NET_MAX_FLOWS; i++) {
+            if (flow_matches(&policy->flows[i], protocol, local_ip, local_port, remote_ip, remote_port)) {
+                policy->flows[i].last_seen_ms = now_ms;
+                return 1;
+            }
+            if (!policy->flows[i].valid && free_slot < 0) {
+                free_slot = (int)i;
+            }
+        }
+        /* With no room to track the flow its replies would be dropped as
+         * unsolicited: refuse the packet that would ask for them instead of
+         * sending it untracked (#281). */
+        if (free_slot < 0) {
+            policy->denied_packets++;
+            return 0;
+        }
+        for (i = (uint32_t)free_slot; i < VIBEOS_NET_MAX_FLOWS; i++) {
             if (!policy->flows[i].valid) {
                 policy->flows[i].valid = 1;
                 policy->flows[i].protocol = protocol;

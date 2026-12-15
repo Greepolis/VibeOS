@@ -1,0 +1,24 @@
+# Target source: kernel/net/net_policy.c
+# #281: an egress flow the full table cannot track is refused. Proved by
+# test_network_route_and_firewall_policy.
+
+### a full flow table lets the packet out untracked again
+--- old
+        if (free_slot < 0) {
+            policy->denied_packets++;
+            return 0;
+        }
++++ new
+        if (free_slot < 0) {
+            return 1;
+        }
+
+### every packet records its flow again
+--- old
+            if (flow_matches(&policy->flows[i], protocol, local_ip, local_port, remote_ip, remote_port)) {
+                policy->flows[i].last_seen_ms = now_ms;
+                return 1;
+            }
+            if (!policy->flows[i].valid && free_slot < 0) {
++++ new
+            if (!policy->flows[i].valid && free_slot < 0) {

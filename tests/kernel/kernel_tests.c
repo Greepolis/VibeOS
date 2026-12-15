@@ -3712,6 +3712,34 @@ static int test_network_route_and_firewall_policy(void) {
                                 0x0A00020Fu, 40000u, 0x0A000202u, 8080u, 60004u) != 0) {
         return -1;
     }
+    /* #281: a second packet of a tracked flow takes no new room, and with
+     * every room taken a new flow is refused rather than sent untracked.
+     * The rule does not look at the local address, so each local address
+     * is a flow of its own. */
+    {
+        uint32_t k, before;
+
+        for (k = 0; k < VIBEOS_NET_MAX_FLOWS; k++) {
+            if (vibeos_net_policy_check(&policy, VIBEOS_NET_DIR_EGRESS, VIBEOS_NET_PROTO_TCP,
+                                        0x0A000300u + k, 40000u, 0x0A000202u, 8080u, 70000u) != 1) {
+                return -1;
+            }
+        }
+        before = policy.flow_count;
+        if (before != VIBEOS_NET_MAX_FLOWS ||
+            vibeos_net_policy_check(&policy, VIBEOS_NET_DIR_EGRESS, VIBEOS_NET_PROTO_TCP,
+                                    0x0A000300u, 40000u, 0x0A000202u, 8080u, 70001u) != 1 ||
+            policy.flow_count != before) {
+            return -1;
+        }
+        before = policy.denied_packets;
+        if (vibeos_net_policy_check(&policy, VIBEOS_NET_DIR_EGRESS, VIBEOS_NET_PROTO_TCP,
+                                    0x0A0004FFu, 40000u, 0x0A000202u, 8080u, 70002u) != 0 ||
+            policy.denied_packets != before + 1u) {
+            return -1;
+        }
+        (void)vibeos_net_policy_expire_flows(&policy, 200000u, 1u);
+    }
     if (vibeos_net_rule_remove(&policy, 0u) != 0 || policy.rule_count != 0u ||
         vibeos_net_route_remove(&policy, 2u) != 0 || policy.route_count != 2u ||
         vibeos_net_route_lookup(&policy, 0x0A00020Fu, &route) != 0 || route.prefix_len != 8u) {
