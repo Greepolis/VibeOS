@@ -1,0 +1,9 @@
+# Target source: kernel/fs/ext4_write.c
+# #282: ext4's mkdir returns node_create's errno. Proved by verify-ext4.sh's
+# mkdir_errno_lost (scripts/dev/verify-ext4-built.sh).
+
+### every refusal becomes -1 again
+--- old
+    return node_create((vibeos_ext2_t *)fsv, path, VIBEOS_S_IFDIR | 0755u, 0, 0, &ino);
++++ new
+    return node_create((vibeos_ext2_t *)fsv, path, VIBEOS_S_IFDIR | 0755u, 0, 0, &ino) == 0 ? 0 : -1;

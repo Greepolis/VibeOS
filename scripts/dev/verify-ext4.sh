@@ -321,6 +321,11 @@ printf 'truncate\t/f\t%s\nfail\tENOSPC\twrite\t/a\t1048576\t4096\t2\n' $(( fsize
 e2fsck -fn "$L/fs.img" > "$L/fsck.log" 2>&1 \
     || fail "$(grep -v -E '^(e2fsck|Pass)' "$L/fsck.log" | head -3 | tr '\n' ' ')" leaf_enospc_leaked_blocks
 
+# mkdir says why it refused (#282): it answered -1 for everything, and the
+# Linux handler turned that into EIO.
+printf 'mkdir\t/dx\nfail\tEEXIST\tmkdir\t/dx\nfail\tENOENT\tmkdir\t/nowhere/dy\nfail\tENOTDIR\tmkdir\t/a/dz\n' > "$L/script.txt"
+(cd "$L" && "$EX" apply) > "$L/a3.out" 2> "$L/a3.err" || fail "$(grep -m1 FAIL "$L/a3.err" || head -1 "$L/a3.err")" mkdir_errno_lost
+
 # A write that fails half-way through a run it took: the rest of the run must
 # leave the file, or a file grown over it later reads whatever those blocks
 # last held - here a deleted file's bytes. e2fsck calls both outcomes clean.

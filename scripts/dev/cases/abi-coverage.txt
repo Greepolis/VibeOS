@@ -114,9 +114,11 @@
 
 ### mkdirat creates the requested directory through its parent dirfd
 --- old
-    if (vibeos_fs_mkdir(w.mnt, w.tail) != 0) {
+    r = vibeos_fs_mkdir(w.mnt, w.tail);
+    if (r < -1) {
 +++ new
-    if (1) {
+    r = -VIBEOS_EIO;
+    if (r < -1) {
 
 ### unlinkat removes the named non-directory entry
 --- old

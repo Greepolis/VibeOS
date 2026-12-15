@@ -4365,7 +4365,9 @@ static int x_mknod(void *fsv, const char *path, uint32_t mode, vibeos_fs_node_t 
 static int x_mkdir(void *fsv, const char *path) {
     uint32_t ino;
 
-    return node_create((vibeos_ext2_t *)fsv, path, VIBEOS_S_IFDIR | 0755u, 0, 0, &ino) == 0 ? 0 : -1;
+    /* node_create's errno as it is (#282): EEXIST, ENOSPC, ENOTDIR and EIO
+     * were all -1, and the Linux handler could only guess EIO. */
+    return node_create((vibeos_ext2_t *)fsv, path, VIBEOS_S_IFDIR | 0755u, 0, 0, &ino);
 }
 
 static int x_symlink(void *fsv, const char *target, const char *path) {

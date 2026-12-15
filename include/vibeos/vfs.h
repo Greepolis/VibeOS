@@ -141,6 +141,8 @@ typedef struct {
                 char *name, uint32_t name_cap, uint64_t *out_size, int *out_is_dir);
 
     int (*unlink)(void *fs, const char *path);
+    /* 0, -1 for "refused" from a driver that predates errnos, or a negated
+     * errno a caller passes on (#282). */
     int (*mkdir)(void *fs, const char *path);
 
     /* ---- L1: every one optional, 0 or a negated errno ---- */

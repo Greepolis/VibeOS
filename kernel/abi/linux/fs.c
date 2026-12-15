@@ -2611,7 +2611,11 @@ static long linux_sys_mkdirat(uint64_t dirfd, uint64_t path_uptr, uint64_t mode)
     if ((r = linux_may_add(&w)) != 0) {
         return r;
     }
-    if (vibeos_fs_mkdir(w.mnt, w.tail) != 0) {
+    r = vibeos_fs_mkdir(w.mnt, w.tail);
+    if (r < -1) {
+        return r;   /* the filesystem said why (#282) */
+    }
+    if (r != 0) {
         return vibeos_fs_writable(w.mnt) ? -VIBEOS_EIO : -VIBEOS_EROFS;
     }
     attr.valid = VIBEOS_ATTR_MODE;
