@@ -89,7 +89,7 @@
 
 ### F_SETLKW waits for a lock its holder is waiting on it for
 --- old
-        if (detect && vibeos_flk_wait(owner, blocker) != 0) {
+        if (detect && (r = vibeos_flk_wait(owner, blocker)) != 0) {
 +++ new
         if (0) {
 

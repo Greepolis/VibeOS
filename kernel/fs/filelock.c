@@ -319,12 +319,15 @@ int vibeos_flk_wait(uint64_t waiter, uint64_t blocker) {
             slot = (int)i;
         }
     }
-    /* With no room the wait goes unrecorded: it still happens, and a deadlock
-     * through it is one this table cannot see. */
-    if (slot >= 0) {
-        g_wait[slot].waiter = waiter;
-        g_wait[slot].blocker = blocker;
+    /* With no room the wait is refused (#279). It used to go unrecorded and
+     * happen anyway, and two such waits in opposite directions were a
+     * deadlock this table could not see, waited out for ever. */
+    if (slot < 0) {
+        unlock();
+        return -VIBEOS_ENOLCK;
     }
+    g_wait[slot].waiter = waiter;
+    g_wait[slot].blocker = blocker;
     unlock();
     return 0;
 }

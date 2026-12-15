@@ -1856,9 +1856,8 @@ static long linux_lock_take(uint32_t space, vibeos_file_t *f, uint64_t owner, ui
         if (r != -VIBEOS_EAGAIN || !wait) {
             break;
         }
-        if (detect && vibeos_flk_wait(owner, blocker) != 0) {
-            r = -VIBEOS_EDEADLK;
-            break;
+        if (detect && (r = vibeos_flk_wait(owner, blocker)) != 0) {
+            break;   /* EDEADLK, or ENOLCK with no room to watch the wait (#279) */
         }
         if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
             r = -VIBEOS_RESTART_CALL;

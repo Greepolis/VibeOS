@@ -85,8 +85,9 @@ void vibeos_flk_drop_file(uint64_t owner, const void *fs, uint64_t node);
 void vibeos_flk_drop_owner(uint64_t owner);
 
 /* `waiter` is about to wait for `blocker`. -EDEADLK if `blocker` is, through
- * however many others, waiting for `waiter`; otherwise 0 and the wait is on
- * record until vibeos_flk_wait_done. */
+ * however many others, waiting for `waiter`; -ENOLCK if there is no room to
+ * record the wait, which must then not happen (#279); otherwise 0 and the
+ * wait is on record until vibeos_flk_wait_done. */
 int vibeos_flk_wait(uint64_t waiter, uint64_t blocker);
 void vibeos_flk_wait_done(uint64_t waiter);
 

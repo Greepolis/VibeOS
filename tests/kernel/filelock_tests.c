@@ -163,6 +163,23 @@ int test_filelock(void) {
     expect(vibeos_flk_wait(B, A) == 0, "an owner that is gone is waiting for nobody");
     expect(vibeos_flk_wait(A, A) == -VIBEOS_EDEADLK, "an owner cannot wait for itself");
     vibeos_flk_reset();
+    {
+        uint64_t k;
+        int all = 1;
+
+        for (k = 0; k < VIBEOS_FLK_WAITERS; k++) {
+            all &= vibeos_flk_wait(0x1000ull + k, 0x2000ull + k) == 0;
+        }
+        expect(all, "the wait table takes as many unrelated waits as it has rooms");
+        expect(vibeos_flk_wait(A, B) == -VIBEOS_ENOLCK && vibeos_flk_wait(B, A) == -VIBEOS_ENOLCK,
+               "with every room taken a wait is refused, not left unwatched - two of them in "
+               "opposite directions were a deadlock nobody saw (#279)");
+        expect(vibeos_flk_wait(0x1000ull, 0x3000ull) == 0,
+               "an owner already on record changes whom it waits for without a new room");
+        vibeos_flk_wait_done(0x1000ull);
+        expect(vibeos_flk_wait(A, B) == 0, "and a room given back is taken again");
+    }
+    vibeos_flk_reset();
 
     expect(g_locked == 0, "every call released the table's lock");
 

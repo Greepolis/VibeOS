@@ -1,0 +1,15 @@
+# Target source: kernel/fs/filelock.c
+# #279: a wait with no room in the wait table is refused with ENOLCK rather
+# than left unrecorded. Proved by filelock_tests.c.
+
+### a full table lets the wait through unwatched again
+--- old
+    if (slot < 0) {
+        unlock();
+        return -VIBEOS_ENOLCK;
+    }
++++ new
+    if (slot < 0) {
+        unlock();
+        return 0;
+    }
