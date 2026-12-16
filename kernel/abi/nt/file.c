@@ -1562,6 +1562,9 @@ static long nt_query_directory_file(uint64_t file, uint64_t event, uint64_t apc,
         uint16_t chars[63];
         uint32_t n = 0, k;
 
+        /* Written above only when there is an event: without one the test
+         * below read whatever the stack held (M-286). */
+        st = VIBEOS_STATUS_SUCCESS;
         if (nt_copy_in(us, mask_u, sizeof(us)) != 0) {
             st = VIBEOS_STATUS_ACCESS_VIOLATION;
         } else {

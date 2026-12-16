@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-180 open in 2 registers.
+179 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 116
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 115
 
 | ID | What | Status |
 |---|---|---|
@@ -95,7 +95,6 @@ is [next-steps.md](next-steps.md).
 | M-283 | The default keyed event (handle 0) is one static object for every process with 16 key slots: 16 waiting threads deny it to all NT processes; keys are not ... | open |
 | M-284 | NT objects 256 (64 per process) and APCs 256 (32 per process) are global without per-uid quota: 4 and 8 processes exhaust them; IOCP is the exception (per-uid ... | open |
 | M-285 | One HKCU hive shared and writable by every user; one 16 MiB / 8192-key quota for the whole registry (a user denies root); save buffer ~1.06 MiB below the ... | open |
-| M-286 | nt_query_directory_file reads `st` uninitialised when the mask is valid and there is no event (R-105) | open |
 | M-287 | NT write at end-of-file reads the size and pwrites there with no lock or O_APPEND: two appenders overwrite each other (R-106) | open |
 | M-288 | Files created through NT get mode 0644 ignoring umask, owner set afterwards with the error ignored (root-owned window) (R-107) | open |
 | M-289 | nt_query_directory_file stats entries with kernel credentials (no x on the directory needed); FileName returns the global path to a chrooted process (R-108) | open |
@@ -111,7 +110,7 @@ is [next-steps.md](next-steps.md).
 | M-300 | A non-boot disk whose LBA 0 starts with VIBEOS-KLOG-1 is adopted as the log disk and overwritten without confirmation; each INFO line is a synchronous sector ... | open |
 | M-301 | Block layer flags and stats not atomic, BLK_MAX_DEVICES 12, every non-ISA handler called for every vector (virtio ISR read-to-clear), virtio-blk legacy only ... | open |
 | M-302 | policy.c/security.c capability tokens and the user/ service, device, fs and net models are not called by any real path - simulations, not enforcement; ... | open |
-| M-303 | init's say() builds into line[128] unbounded (a long service name overflows PID 1's stack); manifest truncated at 2048 silently; empty manifest exits init; ... | open |
+| M-303 | init's say() builds into line[128] unbounded (a long service name overflows PID 1's stack); manifest truncated at 2048 silently; empty manifest exits init; ... | open (2026-12-16: say() bounded - a name stops 45 bytes short of the line, ... |
 | M-304 | login: first boot reads /etc/shadow with one 8 KiB read and rewrites it truncated; become() resets little; no lockout or failed-login log; fgets(512) splits ... | open |
 | M-305 | vibeos-install auto overwrites the first free whole disk without confirmation; a failure after the GPT leaves a half-installed disk, dd not verified; ... | open |
 | M-306 | Kernel built -fno-stack-protector, -no-pie at a fixed 0x4000000, no -fcf-protection/-fstack-clash-protection, no -Werror on the core: every gadget's address is ... | open |
