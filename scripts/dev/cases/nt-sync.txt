@@ -6,9 +6,13 @@
 
 ### a synchronization event is not reset by the wait it satisfies
 --- old
-        o->u.ev.state = 0;   /* auto-reset: one waiter takes it */
+        if (o->u.ev.state != 0) {
+            o->u.ev.state = 0;
+        } else {
 +++ new
-        (void)o;
+        if (o->u.ev.state != 0) {
+            (void)o;
+        } else {
 
 ### wait-any reports the first index, not the one signalled
 --- old

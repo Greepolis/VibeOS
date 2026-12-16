@@ -1,0 +1,11 @@
+# Target source: kernel/abi/nt/sync.c
+# #276: a periodic timer's missed periods are skipped in one step. Proved by
+# nt_abi_tests.c's t_timers: the timer must be due once, not once per missed
+# period, and due again a period later. Restoring the old loop is the same
+# answer slower and cannot be told apart by a test; this case breaks the step.
+
+### the catch-up lands on the old due time
+--- old
+                o->u.tm.due += missed * o->u.tm.period;
++++ new
+                o->u.tm.due += o->u.tm.period;

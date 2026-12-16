@@ -1984,6 +1984,26 @@ static void t_timers(void) {
     expect(nt(VIBEOS_NT_NR_NtCancelTimer, h, cur, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
                ((uint8_t *)kf_uptr(cur))[0] == 1u,
            "a cancel says it was signalled");
+    /* #276: a periodic timer nobody looked at for a long time catches up in
+     * one step, and is still periodic after it: due once now, and again a
+     * period later. */
+    expect(nt(VIBEOS_NT_NR_NtCreateTimer, out, 0x001F0003u, 0, 1 /* synchronization */, 0) ==
+               ST(VIBEOS_STATUS_SUCCESS),
+           "a periodic synchronization timer");
+    h = *(uint64_t *)kf_uptr(out);
+    *(int64_t *)kf_uptr(due) = -1;
+    {
+        uint64_t rest[3] = { 0, 10 /* Period, ms: one tick */, 0 };
+
+        kf_next_sp(stack_args(rest, 3));
+        expect(nt(VIBEOS_NT_NR_NtSetTimer, h, due, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+               "set with a ten-millisecond period");
+    }
+    kf_cpu(100000u, 0);
+    expect(wait1(h, 0) == ST(VIBEOS_STATUS_SUCCESS), "after a hundred thousand missed periods it is due once");
+    expect(wait1(h, 0) == ST(VIBEOS_STATUS_TIMEOUT), "only once: the missed periods are not each a signal");
+    expect(wait1(h, -10000000) == ST(VIBEOS_STATUS_SUCCESS), "and it fires again a period later");
+    (void)nt(VIBEOS_NT_NR_NtCancelTimer, h, 0, 0, 0, 0);
     {
         uint64_t t = kf_ualloc(8);
 

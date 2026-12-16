@@ -111,6 +111,8 @@ typedef struct nt_ob {
             int32_t state;
             uint32_t pulses;      /* every NtPulseEvent: a waiter that saw it begin
                                    * and end while it waited is satisfied by it    */
+            uint32_t pulse_open;  /* a synchronization event's pulse no waiter has
+                                   * taken yet - only one present at it may (#278) */
         } ev;
         struct {
             uint32_t owner;       /* thread id, 0 when free                     */

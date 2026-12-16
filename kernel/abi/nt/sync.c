@@ -24,7 +24,13 @@ static int event_signaled(nt_ob_t *o, uint32_t tid) {
 static uint32_t event_acquire(nt_ob_t *o, uint32_t tid) {
     (void)tid;
     if (o->u.ev.kind == VIBEOS_NT_SYNCHRONIZATION_EVENT) {
-        o->u.ev.state = 0;   /* auto-reset: one waiter takes it */
+        /* Auto-reset: one waiter takes it - the state if it was set, else
+         * the pulse this waiter was present for (signaled_now said which). */
+        if (o->u.ev.state != 0) {
+            o->u.ev.state = 0;
+        } else {
+            o->u.ev.pulse_open = 0;
+        }
     }
     return 0;
 }
@@ -184,8 +190,16 @@ static long event_change(uint64_t h, uint64_t prev_u, int how) {
             if (o->u.ev.kind == VIBEOS_NT_NOTIFICATION_EVENT) {
                 o->u.ev.pulses++;
                 o->u.ev.state = 0;
+            } else if (o->waiters) {
+                /* Not by setting the state, which a thread arriving after the
+                 * pulse could take from one already waiting (#278): a pulse
+                 * only a waiter present at it can see, as a notification
+                 * event's. */
+                o->u.ev.pulses++;
+                o->u.ev.pulse_open = 1;
+                o->u.ev.state = 0;
             } else {
-                o->u.ev.state = o->waiters ? 1 : 0;
+                o->u.ev.state = 0;
             }
             break;
     }
@@ -553,14 +567,17 @@ int nt_signal_ends_wait(int me) {
     return nt_interrupted(me);
 }
 
-/* Is object i signalled for this waiter: its type says so, or - for a
- * notification event - a pulse happened while it waited. */
+/* Is object i signalled for this waiter: its type says so, or a pulse
+ * happened while it waited - every waiter's for a notification event, the
+ * first to take it for a synchronization event's. */
 static int signaled_now(nt_ob_t *o, uint32_t tid, uint32_t pulses_at_start) {
     if (o->file->ops->nt_type->signaled(o, tid)) {
         return 1;
     }
-    return o->file->ops == &g_nt_event_ops && o->u.ev.kind == VIBEOS_NT_NOTIFICATION_EVENT &&
-           o->u.ev.pulses != pulses_at_start;
+    if (o->file->ops != &g_nt_event_ops || o->u.ev.pulses == pulses_at_start) {
+        return 0;
+    }
+    return o->u.ev.kind == VIBEOS_NT_NOTIFICATION_EVENT || o->u.ev.pulse_open != 0u;
 }
 
 long nt_wait(uint32_t n, const uint64_t *handles, int all, int alertable, uint64_t timeout_u) {
@@ -869,8 +886,16 @@ static void timer_update(nt_ob_t *o) {
     if (o->u.tm.armed && now >= o->u.tm.due) {
         o->u.tm.state = 1;
         if (o->u.tm.period != 0u) {
-            while (o->u.tm.due <= now) {
-                o->u.tm.due += o->u.tm.period;
+            /* The next due time after now in one step, not one period at a
+             * time under the object lock: a 1 ms timer nobody looked at for
+             * an hour was millions of turns (#276). A deadline past the
+             * 64-bit tick count ends the timer instead of wrapping. */
+            uint64_t missed = (now - o->u.tm.due) / o->u.tm.period + 1u;
+
+            if (missed > (UINT64_MAX - o->u.tm.due) / o->u.tm.period) {
+                o->u.tm.armed = 0;
+            } else {
+                o->u.tm.due += missed * o->u.tm.period;
             }
         } else {
             o->u.tm.armed = 0;
@@ -1127,6 +1152,33 @@ static int keyed_slot(nt_ob_t *o, uint64_t key, int make) {
 
 /* Wait (release = 0) for a release of `key`, or release (1) to a waiter on
  * it, until the deadline. A status. */
+/* A side of a keyed meeting stops waiting. What it looked at last was read
+ * under a lock it has since dropped, so it asks again under the lock (#277):
+ * a waiter that a release reached meanwhile takes it, and a releaser whose
+ * release a waiter took has met. 1 when the meeting happened after all; 0
+ * when this side's count was taken back. A releaser that took its count back
+ * with nobody there used to underflow it when a waiter had consumed it, and
+ * leave the next releaser waiting for ever. */
+static int keyed_give_up(nt_ob_t *o, int slot, uint64_t key, int release) {
+    int met;
+
+    nt_ob_lock();
+    if (release) {
+        met = o->u.ke.released[slot] == 0u || o->u.ke.key[slot] != key;
+        if (!met) {
+            o->u.ke.released[slot]--;
+        }
+    } else {
+        met = o->u.ke.released[slot] != 0u;
+        if (met) {
+            o->u.ke.released[slot]--;
+        }
+        o->u.ke.waiting[slot]--;
+    }
+    nt_ob_unlock();
+    return met;
+}
+
 static long keyed_meet(uint64_t h, uint64_t key, int release, int alertable, uint64_t timeout_u) {
     vibeos_file_t *f = 0;
     nt_ob_t *o;
@@ -1182,24 +1234,16 @@ static long keyed_meet(uint64_t h, uint64_t key, int release, int alertable, uin
             break;
         }
         if (!forever && ks_ticks() >= deadline) {
-            nt_ob_lock();
-            if (release) {
-                o->u.ke.released[slot]--;
-            } else {
-                o->u.ke.waiting[slot]--;
+            if (keyed_give_up(o, slot, key, release)) {
+                break;   /* met in the window: a success, not a timeout */
             }
-            nt_ob_unlock();
             result = NT_STATUS(VIBEOS_STATUS_TIMEOUT);
             break;
         }
         if ((alertable && nt_alertable_end(me) != 0u) || nt_interrupted(me)) {
-            nt_ob_lock();
-            if (release) {
-                o->u.ke.released[slot]--;
-            } else {
-                o->u.ke.waiting[slot]--;
+            if (keyed_give_up(o, slot, key, release)) {
+                break;
             }
-            nt_ob_unlock();
             result = NT_STATUS(VIBEOS_STATUS_USER_APC);
             break;
         }
