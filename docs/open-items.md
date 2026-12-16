@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-181 open in 2 registers.
+180 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 117
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 116
 
 | ID | What | Status |
 |---|---|---|
@@ -21,7 +21,6 @@ is [next-steps.md](next-steps.md).
 | M-176 | (review v13 2.2) No CPU or image hardening: CR4 gets only OSFXSR/OSXMMEXCPT (no SMEP, SMAP, UMIP), the kernel builds `-fno-stack-protector`, no ASLR (stack, ... | open (to the security roadmap) |
 | M-178 | (review v13 2.4) No gate on kernel stack depth: M-142 was measured once with `-fstack-usage`; largest frame `ext2_map_indirect` 4,192 B, 4 KiB buffers in ... | open |
 | M-179 | (review v13 2.5, performance) `hw_user_range_why` walks three page-table levels per 4 KiB page of every pointer argument before the copy walks them again: 256 ... | open |
-| M-180 | (review v13 2.6, performance) `hw_handle_cow_fault` reads the whole shared page twice (1,024 loads) on every multi-owner COW fault, unconditionally, as a ... | open |
 | M-181 | (review v13 3.1, proposed gate) Every structure copied out to user space is zeroed or `{0}`-initialised: today a convention (14 of 34 padded sites zeroed ... | open (proposal) |
 | M-184 | (review v12 2.3) TCP sends no options: fixed MSS 1024, no window scale (64 KiB window), no SACK, no congestion control (`cwnd`/`ssthresh`). First throughput ... | open (to the network roadmap) |
 | M-186 | (review v12 2.5) `boot/uefi_firmware.c` reports SECURE_BOOT and MEASURED_BOOT as fixed 0 (TODO GetVariable): no chain of trust, and "off" even when the ... | open |
