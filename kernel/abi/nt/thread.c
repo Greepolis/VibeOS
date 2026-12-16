@@ -141,7 +141,7 @@ static void thread_record_exit(uint32_t code) {
     nt_ob_unlock();
 }
 
-/* The live threads of the calling task's process, itself included: a thread
+/* The live threads of the process `me` belongs to, itself included: a thread
  * that has ended - a zombie leader too - does not count. */
 static uint32_t threads_in_process(int me) {
     uint32_t i, n = 0, tgid = ks_id(me)->tgid;
@@ -357,9 +357,22 @@ static long thread_create(ks_regs_t *frame, uint64_t out, uint32_t want, uint64_
         /* The stack's own range, now that it is known. */
         uint64_t lo = stack, hi = stack + reserve;
 
-        (void)nt_mm_write(&m, teb + VIBEOS_TEB_STACK_BASE, &hi, 8u);
-        (void)nt_mm_write(&m, teb + VIBEOS_TEB_STACK_LIMIT, &lo, 8u);
-        (void)nt_mm_write(&m, teb + VIBEOS_TEB_DEALLOCATION_STACK, &lo, 8u);
+        uint32_t ws = nt_mm_write(&m, teb + VIBEOS_TEB_STACK_BASE, &hi, 8u);
+
+        if (ws == VIBEOS_STATUS_SUCCESS) {
+            ws = nt_mm_write(&m, teb + VIBEOS_TEB_STACK_LIMIT, &lo, 8u);
+        }
+        if (ws == VIBEOS_STATUS_SUCCESS) {
+            ws = nt_mm_write(&m, teb + VIBEOS_TEB_DEALLOCATION_STACK, &lo, 8u);
+        }
+        /* A TEB that does not say where its stack is must not run (#270):
+         * the thread exists and is ended below, as a failed client-id copy
+         * ends it, and the caller is told. */
+        if (ws != VIBEOS_STATUS_SUCCESS) {
+            st = ws;
+            suspended = 1;
+            orphan = 1;
+        }
         nt_ob_lock();
         o = nt_ob_of(f);
         o->u.th.slot = idx;
@@ -375,7 +388,7 @@ static long thread_create(ks_regs_t *frame, uint64_t out, uint32_t want, uint64_
 
             cid[0] = pid;
             cid[1] = tid;
-            if (nt_copy_out(client_u, cid, sizeof(cid)) != 0) {
+            if (!orphan && nt_copy_out(client_u, cid, sizeof(cid)) != 0) {
                 /* The thread exists and must not run as though the call
                  * succeeded (#231): it stays unstarted and is ended below,
                  * as NtTerminateThread ends another, and the caller told. */
@@ -777,7 +790,12 @@ static long nt_query_information_thread(uint64_t h, uint64_t cls, uint64_t out, 
             put64_(b, 0, v.start);
             break;
         case NT_TI_LAST_THREAD:
-            put32_(b, 0, threads_in_process(ks_current()) <= 1u);
+            /* The queried thread's process, not the caller's (#268), counted
+             * while the slot is still that thread; one that has ended is
+             * nobody's last thread. */
+            ks_lock(ks_sched_lock(), __func__);
+            put32_(b, 0, thread_live(&v) && threads_in_process(v.slot) <= 1u);
+            ks_unlock(ks_sched_lock());
             break;
         case NT_TI_HIDE:
             b[0] = (uint8_t)(v.hidden != 0);
