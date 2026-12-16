@@ -608,13 +608,23 @@ long vibeos_term_ioctl(vibeos_term_t *t, uint64_t req, uint64_t arg) {
          * lock is held. Released between the session check and the read of
          * the group, a reaped target's slot could be another session's task
          * by then, and Control-C would go to it (issue #191). */
+        /* A group is any task that carries its number, not the task whose pid
+         * is that number: a pipeline whose first command has exited is still
+         * a group, and a shell has to be able to put it in the foreground
+         * (M-260). */
         ks_lock(ks_sched_lock(), __func__);
-        group = ks_task_by_pid(pgid);
-        if (group < 0 || ks_id(group)->sid != ks_id(me)->sid) {
+        for (group = 0; group < (int)ks_slots(); group++) {
+            if (ks_id(group)->is_user && vibeos_task_state((uint32_t)group) != VIBEOS_TASK_FREE &&
+                vibeos_task_state((uint32_t)group) != VIBEOS_TASK_SETUP && ks_id(group)->pgid == pgid &&
+                ks_id(group)->sid == ks_id(me)->sid) {
+                break;
+            }
+        }
+        if (pgid == 0u || group == (int)ks_slots()) {
             ks_unlock(ks_sched_lock());
             return -VIBEOS_EPERM;
         }
-        tty_set_fg(t, ks_id(group)->pgid);
+        tty_set_fg(t, pgid);
         ks_unlock(ks_sched_lock());
         return 0;
     }

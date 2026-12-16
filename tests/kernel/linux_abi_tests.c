@@ -6651,6 +6651,24 @@ static void t_tty_jobs(void) {
     expect(SYS3(16, 0, VIBEOS_IOCTL_SCTTY, 0) == 0 && SYS3(16, 0, VIBEOS_IOCTL_GSID, sidp) == 0 &&
            *(uint32_t *)kf_uptr(sidp) == ks_id(me)->sid && ks_foreground_pgid() == ks_id(me)->pgid,
            "TIOCSCTTY takes a free terminal for the leader's session");
+    {
+        /* M-260: a group whose leader has exited is still a group - the rest
+         * of a pipeline - and the shell puts it in the foreground. A number no
+         * task of the session carries is not one. */
+        int rest = kf_spawn(7001u, ks_id(me)->sid);
+
+        ks_id(rest)->pgid = 7000u;   /* its leader, 7000, has gone */
+        kf_set_current(me);
+        *(uint32_t *)kf_uptr(n) = 7000u;
+        expect(SYS3(16, 0, VIBEOS_IOCTL_SET_PGRP, n) == 0 && ks_foreground_pgid() == 7000u,
+               "TIOCSPGRP takes a group whose leader has exited");
+        ks_set_foreground_pgid(ks_id(me)->pgid);   /* else it asks from the background: SIGTTOU */
+        *(uint32_t *)kf_uptr(n) = 7002u;
+        expect(SYS3(16, 0, VIBEOS_IOCTL_SET_PGRP, n) == -VIBEOS_EPERM && ks_foreground_pgid() == ks_id(me)->pgid,
+               "and refuses a number no task of the session carries");
+        ks_id(rest)->sid = ks_id(me)->sid + 2000u;   /* out of this session for what follows */
+        ks_set_foreground_pgid(ks_id(me)->pgid);
+    }
     expect(SYS3(16, 0, VIBEOS_IOCTL_NOTTY, 0) == 0 && SYS3(16, 0, VIBEOS_IOCTL_GSID, sidp) == -VIBEOS_ENOTTY,
            "TIOCNOTTY gives it up");
     (void)t_took(me, VIBEOS_SIGHUP);

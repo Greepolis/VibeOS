@@ -33,3 +33,9 @@
 \#define TTY_REGISTERED (VIBEOS_PTY_MAX + 2u)
 +++ new
 \#define TTY_REGISTERED 16u
+
+### a group is the task whose pid is its number (M-260; t_tty: "TIOCSPGRP takes a group whose leader has exited")
+--- old
+                vibeos_task_state((uint32_t)group) != VIBEOS_TASK_SETUP && ks_id(group)->pgid == pgid &&
++++ new
+                vibeos_task_state((uint32_t)group) != VIBEOS_TASK_SETUP && ks_id(group)->pid == pgid &&
