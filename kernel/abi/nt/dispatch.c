@@ -113,6 +113,9 @@ void vibeos_nt_abi_init(void) {
     }
 }
 
+#define NT_LOG_LINES 32u
+static uint32_t g_nt_logged;
+
 long nt_syscall(struct ks_regs *frame, uint64_t nr, const uint64_t a[6]) {
     const vibeos_nt_service_t *s = vibeos_nt_service(nr);
     const vibeos_row_t *row;
@@ -132,6 +135,11 @@ long nt_syscall(struct ks_regs *frame, uint64_t nr, const uint64_t a[6]) {
          * asking for it is news - the step that owns it is the next to plan. */
         __sync_fetch_and_add(&g_nt_unimplemented, 1u);
         g_nt_last_nr = nr;
+        /* The first ones only, as the Linux dispatcher does (M-255, M-292):
+         * a line per call held the console for as long as a program asked. */
+        if (__atomic_fetch_add(&g_nt_logged, 1u, __ATOMIC_RELAXED) >= NT_LOG_LINES) {
+            return NT_STATUS(VIBEOS_STATUS_NOT_IMPLEMENTED);
+        }
         ks_con_lock();
         ks_con_puts("[HW][SYS] unimplemented NT service nr=0x");
         ks_con_hex(nr);

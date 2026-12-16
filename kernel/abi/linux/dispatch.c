@@ -28,6 +28,24 @@ volatile uint64_t g_abi_deferred_nr;
 volatile uint64_t g_abi_probes;
 volatile uint64_t g_abi_last_nr;
 
+/* A line per unknown number, under the console lock, was a line per call: a
+ * program probing in a loop held the console for as long as it liked (M-255).
+ * The counters above still count every call; the log names the first ones,
+ * which is all the gate's report and a reader need, and says when it stops. */
+#define ABI_LOG_LINES 32u
+static uint32_t g_abi_logged;
+
+static int abi_log_allowed(void) {
+    uint32_t n = __atomic_fetch_add(&g_abi_logged, 1u, __ATOMIC_RELAXED);
+
+    if (n == ABI_LOG_LINES) {
+        ks_con_lock();
+        ks_con_puts("[HW][SYS] further unimplemented or deferred syscalls are counted, not logged\n");
+        ks_con_unlock();
+    }
+    return n < ABI_LOG_LINES;
+}
+
 extern const vibeos_row_t linux_fs_rows[];
 extern const uint32_t linux_fs_row_count;
 extern const vibeos_row_t linux_names_rows[];
@@ -223,6 +241,9 @@ long linux_syscall(struct ks_regs *frame, uint64_t nr, const uint64_t a[6]) {
              * reports the number, and the plan moves it into a phase. */
             __sync_fetch_and_add(&g_abi_deferred, 1u);
             g_abi_deferred_nr = nr;
+            if (!abi_log_allowed()) {
+                return -(long)e->err;
+            }
             ks_con_lock();
             ks_con_puts("[HW][SYS] deferred Linux syscall nr=0x");
             ks_con_hex(nr);
@@ -243,6 +264,9 @@ long linux_syscall(struct ks_regs *frame, uint64_t nr, const uint64_t a[6]) {
      * deliberate call for 1999 overwrote an accidental call for another
      * number and the report named the probe instead of the culprit. */
     g_abi_last_nr = nr;
+    if (!abi_log_allowed()) {
+        return -VIBEOS_ENOSYS;
+    }
     /* One line, one critical section: puts and print_hex each take the console
      * lock on their own. */
     ks_con_lock();

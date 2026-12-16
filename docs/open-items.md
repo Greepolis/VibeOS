@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-179 open in 2 registers.
+178 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 115
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 114
 
 | ID | What | Status |
 |---|---|---|
@@ -65,7 +65,6 @@ is [next-steps.md](next-steps.md).
 | M-252 | loop device maps a contiguous FAT file by fixed sectors with no pin, no detach, 8 attaches forever; reached only from boot (downgraded by the reviewer) (R-066) | open |
 | M-253 | ISO9660: multi-extent files truncated, names unfiltered, no Rock Ridge/Joliet (R-067) | open |
 | M-254 | munmap and the NT frees pay a per-page cost over sparse reservations (64 GiB = 16 M PTE visits under the mm lock with IF=0) (R-069) | open |
-| M-255 | Every unimplemented Linux syscall prints a serial line under the console lock with no rate limit; counters not atomic (R-070) | open |
 | M-256 | console_write holds the serial lock (IF=0) for the whole requested length, copying from user under it; len uncapped - a 64 MiB write masks interrupts for ... | open |
 | M-258 | getdents cursor is an entry index: listing is O(N^2) plus a full-path lookup per entry, >1M entries truncated, and deleting read entries skips the same number ... | open |
 | M-259 | TTY_REGISTERED is 16 while 32 ptys plus the console exist: past 16, ptys are not registered - no SIGHUP to the foreground group, one-terminal-per-session not ... | open |
@@ -100,7 +99,7 @@ is [next-steps.md](next-steps.md).
 | M-289 | nt_query_directory_file stats entries with kernel credentials (no x on the directory needed); FileName returns the global path to a chrooted process (R-108) | open |
 | M-290 | NT rename and setattr act on whatever is at the handle's path now, not on the handle's object (TOCTOU in sticky dirs) (R-109) | open |
 | M-291 | Hidden backing files /tmp/.ntsec-N (shared with memfd/shm) use a predictable counter with 8 O_EXCL attempts: pre-creating 8 names denies sections/shm/memfd to ... | open |
-| M-292 | Every unimplemented NT service prints a serial line under the console lock, unrated; NT waits poll every tick under the global objects lock; periodic timers ... | open |
+| M-292 | Every unimplemented NT service prints a serial line under the console lock, unrated; NT waits poll every tick under the global objects lock; periodic timers ... | open (2026-12-16: the log is limited to the first 32 lines; the timer catch-up ... |
 | M-293 | NT limits: Get/SetContextThread and MapViewOfSection only on self, DuplicateObject only from self, Suspend via SIGSTOP (a Linux SIGCONT resumes), ... | open |
 | M-294 | Every /dev lookup of a non-static name (even a missing one) re-reads every disk's partition table sector by sector (~34 reads per GPT per disk) with no cache: ... | open |
 | M-295 | AHCI has no error recovery: on a task-file error or timeout the port is not stopped, cleared and restarted, so on real HBAs one media error leaves the unit ... | open |
