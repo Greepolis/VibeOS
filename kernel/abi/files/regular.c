@@ -355,6 +355,22 @@ static long regular_pwrite(vibeos_file_t *f, uint64_t buf, uint64_t len, uint64_
     return w;
 }
 
+static long regular_pwrite_end(vibeos_file_t *f, uint64_t buf, uint64_t len, uint64_t *at) {
+    long w;
+
+    if ((f->flags & VIBEOS_O_ACCMODE) == VIBEOS_O_RDONLY) {
+        return -VIBEOS_EBADF;
+    }
+    file_write_take(f);   /* as O_APPEND's: two appenders take turns (M-287) */
+    *at = regular_size(f);
+    w = regular_pwrite_direct(f, buf, len, *at);
+    file_write_give(f);
+    if (w > 0) {
+        file_notify(f, VIBEOS_FSN_MODIFY);
+    }
+    return w;
+}
+
 /* Fault-safe: the dispatcher's row validates the buffer before this runs, and
  * that check and the copy are two instants - a sibling thread can munmap the
  * buffer in between (H-010's family) - so the bytes go through a kernel page.
@@ -600,6 +616,7 @@ const vibeos_file_ops_t vibeos_fops_regular = {
     .stat = regular_stat,
     .pread = regular_pread,
     .pwrite = regular_pwrite,
+    .pwrite_end = regular_pwrite_end,
     .truncate = regular_truncate,
     .sync = regular_sync,
     .share_page = regular_share_page,

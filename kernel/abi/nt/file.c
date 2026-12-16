@@ -103,7 +103,7 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
     uint64_t off = NT_OFF_CURRENT;
     long n;
     uint32_t st, need;
-    int refused = 0;
+    int refused = 0, end;
 
     if (apc != 0u) {
         return NT_STATUS(VIBEOS_STATUS_NOT_IMPLEMENTED);
@@ -111,6 +111,7 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
     if (offp != 0u && nt_copy_in(&off, offp, sizeof(off)) != 0) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
+    end = off == NT_OFF_END;
     /* FILE_READ_DATA, or FILE_WRITE_DATA - FILE_APPEND_DATA for a write at
      * the end. */
     need = write ? (off == NT_OFF_END ? 0x0004u : 0x0002u) : 0x0001u;
@@ -135,7 +136,7 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
             n = f->ops->read ? f->ops->read(f, buf, len) : -VIBEOS_EBADF;
         }
     } else {
-        if (off == NT_OFF_END) {
+        if (end) {
             vibeos_file_stat_t s;
 
             vibeos_file_stat_clear(&s);
@@ -147,7 +148,11 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
             n = 0;
             refused = 1;
         } else {
-            n = write ? f->ops->pwrite(f, buf, len, off) : f->ops->pread(f, buf, len, off);
+            /* At the end, the end is read again where the write lands: two
+             * handles appending read one size and wrote over each other
+             * (M-287). The size above only judged the locks. */
+            n = write && end && f->ops->pwrite_end ? f->ops->pwrite_end(f, buf, len, &off)
+                : write ? f->ops->pwrite(f, buf, len, off) : f->ops->pread(f, buf, len, off);
             if (n >= 0) {
                 vibeos_file_pos_take(f);
                 f->pos = off + (uint64_t)n;

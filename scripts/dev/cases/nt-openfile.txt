@@ -54,11 +54,9 @@
 
 ### a write at the end of the file goes to offset zero (W4 step 2)
 --- old
-        if (off == NT_OFF_END) {
-            vibeos_file_stat_t s;
+    end = off == NT_OFF_END;
 +++ new
-        if (0) {
-            vibeos_file_stat_t s;
+    end = 0;
 
 ### the event is never set on completion (W4 step 2)
 --- old

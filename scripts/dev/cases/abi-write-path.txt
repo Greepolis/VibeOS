@@ -73,3 +73,9 @@
     w = regular_pwrite_direct(f, buf, len, off);
 +++ new
     w = regular_pwrite_direct(f, buf, len, off);
+
+### the end is not read where the write lands (M-287)
+--- old
+    *at = regular_size(f);
++++ new
+    *at = 0u;

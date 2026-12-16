@@ -129,6 +129,10 @@ typedef struct vibeos_file_ops {
     /* At an offset, leaving the description's own position alone (L1). */
     long (*pread)(vibeos_file_t *f, uint64_t ubuf, uint64_t len, uint64_t off);
     long (*pwrite)(vibeos_file_t *f, uint64_t ubuf, uint64_t len, uint64_t off);
+    /* At the end as it is when the write lands, the end read and written at as
+     * one, and where that was in *at: what O_APPEND is to write, for a caller
+     * with no O_APPEND description - NT's FILE_WRITE_TO_END_OF_FILE (M-287). */
+    long (*pwrite_end)(vibeos_file_t *f, uint64_t ubuf, uint64_t len, uint64_t *at);
     int (*truncate)(vibeos_file_t *f, uint64_t size);
     /* What it can do now without waiting: VIBEOS_READY_*. A type without the
      * entry is always ready for both, which is true of a file on a
