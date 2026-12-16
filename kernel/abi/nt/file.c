@@ -984,8 +984,17 @@ static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t o
         b[i] = 0;
     }
     vibeos_file_stat_clear(&s);
-    if (f->ops->stat) {
-        (void)f->ops->stat(f, &s);
+    /* A class built from the file's metadata is not answered with zeros
+     * when the filesystem could not read it (#275): the caller could not
+     * tell a failed read from an empty file. The name and the position are
+     * not metadata, and are answered either way. */
+    if (f->ops->stat && (uint32_t)cls != NT_FI_NAME && (uint32_t)cls != NT_FI_POSITION) {
+        int sr = f->ops->stat(f, &s);
+
+        if (sr < 0) {
+            vibeos_file_put(f);
+            return NT_STATUS(nt_status_of_errno(sr));
+        }
     }
     done = need;
     switch ((uint32_t)cls) {
@@ -999,7 +1008,11 @@ static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t o
             put64(b, 0, s.ino);
             break;
         case NT_FI_POSITION:
+            /* Under the description's position lock, which every writer of
+             * the position takes: shared by duplicated handles (#274). */
+            vibeos_file_pos_take(f);
             put64(b, 0, f->pos);
+            vibeos_file_pos_give(f);
             break;
         case NT_FI_ATTRIBUTE_TAG:
             put32(b, 0, nt_attrs_of(&s));
@@ -1028,7 +1041,9 @@ static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t o
                 nt_basic(b, 0, &s);
                 nt_standard(b, 40u, &s, f);
                 put64(b, 64u, s.ino);
+                vibeos_file_pos_take(f);
                 put64(b, 80u, f->pos);
+                vibeos_file_pos_give(f);
             }
             whole = at + nt_name_info(b, at, cap, f);
             done = whole <= cap ? whole : cap;
