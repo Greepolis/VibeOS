@@ -193,7 +193,11 @@ static uint32_t process_view(uint64_t h, uint32_t need, process_view_t *v) {
     v->pid = o->u.pr.pid;
     v->exit_code = o->u.pr.exit_code;
     nt_ob_unlock();
-    v->ppid = v->ended ? 0u : ks_id(v->slot)->ppid;
+    /* Read while the slot is still the process the object names: a reused
+     * one's ppid is its new tenant's (#264). */
+    ks_lock(ks_sched_lock(), __func__);
+    v->ppid = !v->ended && ks_seq(v->slot) == v->seq ? ks_id(v->slot)->ppid : 0u;
+    ks_unlock(ks_sched_lock());
     return VIBEOS_STATUS_SUCCESS;
 }
 

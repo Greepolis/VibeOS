@@ -10,6 +10,7 @@
 
 ### any process's thread is alerted
 --- old
-    if (slot < 0 || (uint32_t)slot >= NT_ALERT_SLOTS || me < 0 || ks_id(slot)->tgid != ks_id(me)->tgid) {
+    ok = slot >= 0 && (uint32_t)slot < NT_ALERT_SLOTS && me >= 0 &&
+         ks_id(slot)->tgid == ks_id(me)->tgid;
 +++ new
-    if (slot < 0 || (uint32_t)slot >= NT_ALERT_SLOTS || me < 0) {
+    ok = slot >= 0 && (uint32_t)slot < NT_ALERT_SLOTS && me >= 0;

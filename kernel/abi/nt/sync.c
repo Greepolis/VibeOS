@@ -780,16 +780,29 @@ static nt_alert_t g_alert[NT_ALERT_SLOTS];   /* under the object lock */
 
 /* NtAlertThreadByThreadId(ThreadId). */
 static long nt_alert_thread_by_id(uint64_t tid) {
-    int slot = ks_task_by_tid((uint32_t)tid), me = ks_current();
+    int slot, me = ks_current();
+    uint32_t seq = 0;
+    int ok;
 
     /* A thread of the caller's own process, as Windows has it - this is what
      * WaitOnAddress wakes, never another process's thread. Any tid used to
-     * do, another user's included: a wake it could not refuse (M-166). */
-    if (slot < 0 || (uint32_t)slot >= NT_ALERT_SLOTS || me < 0 || ks_id(slot)->tgid != ks_id(me)->tgid) {
+     * do, another user's included: a wake it could not refuse (M-166).
+     * Found, checked and its tenancy read under the scheduler's lock, which
+     * a slot is reused under: between them the slot could become another
+     * process's thread and be alerted in its name (#263). */
+    ks_lock(ks_sched_lock(), __func__);
+    slot = ks_task_by_tid((uint32_t)tid);
+    ok = slot >= 0 && (uint32_t)slot < NT_ALERT_SLOTS && me >= 0 &&
+         ks_id(slot)->tgid == ks_id(me)->tgid;
+    if (ok) {
+        seq = ks_seq(slot);
+    }
+    ks_unlock(ks_sched_lock());
+    if (!ok) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_CID);
     }
     nt_ob_lock();
-    g_alert[slot].seq = ks_seq(slot);
+    g_alert[slot].seq = seq;
     g_alert[slot].pending = 1u;
     nt_ob_unlock();
     ks_wake_waiters();
