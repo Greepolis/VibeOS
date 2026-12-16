@@ -515,7 +515,7 @@ per-call work bounds and double path resolution.
 | M-266 | M | Global pools with only per-process quotas: epoll 512 with none (one process fills it), futex 512/128, sem undo 512/128, inotify 8/2 and 128/32 - forking multiplies them (R-082) | open |
 | M-267 | M | Nested epoll bounded in depth but not in paths: ep_ready/ep_down have no visited set, ~12^4 paths per evaluation, inside a non-preemptible syscall with IF masked (R-083) | open |
 | M-268 | M | execve caps argv and envp at 16 entries and 512 bytes each and the path at 127 chars; g_exec_lock serialises every exec in the system across the image read (R-084) | open |
-| M-269 | L | execve's failure branch prints tid, address, poison and the task's CR3 and the user path unfiltered, unrated, to serial (R-085) | open |
+| M-269 | L | execve's failure branch prints tid, address, poison and the task's CR3 and the user path unfiltered, unrated, to serial (R-085) | closed 2026-12-16: the refusal line is limited to the first 32, then one line says the rest are counted; the path was already escaped by `serial_puts_name`. The detail (address, poison, cr3) stays: it is what closed `at=argv:` and reaches only the serial log, never a program |
 | M-270 | M | clone/clone3 silently ignore CLONE_NEW*, CLONE_FILES and CLONE_FS instead of refusing: a program asking for a namespace believes it is isolated (R-086) | open |
 | M-271 | L | Pending signals are one bit each: real-time signals not queued, siginfo lost; delivery polled at the tick (R-087) | open |
 | M-272 | L | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open |

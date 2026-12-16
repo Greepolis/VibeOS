@@ -449,7 +449,18 @@ long hw_read_file_cached(const char *path, void *buf, uint32_t cap,
 int hw_exec_refuse(vibeos_exec_fail_t why, const char *path,
                           const char *detail) {
     const char *name = vibeos_exec_refuse(why);
+    /* The first refusals only (M-269): a program that execs a bad image in a
+     * loop held the console for every attempt. The portable counter still
+     * counts each one; a boot refuses one or two. */
+    static uint32_t logged;
+    uint32_t n = __atomic_fetch_add(&logged, 1u, __ATOMIC_RELAXED);
 
+    if (n >= 32u) {
+        if (n == 32u) {
+            vibeos_x86_64_serial_puts("[EXEC] further refusals are counted, not logged\n");
+        }
+        return -1;
+    }
     vibeos_x86_64_serial_lock();
     vibeos_x86_64_serial_puts("[EXEC] refused reason=");
     vibeos_x86_64_serial_puts(name);
