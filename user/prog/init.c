@@ -58,8 +58,10 @@ static int64_t sys3(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3) {
 
 /* ---- writing without a library ------------------------------------------ */
 
-static unsigned put_str(char *dst, unsigned at, const char *s) {
-    while (*s) {
+/* Stops at `end`: a service name is a manifest token as long as its line,
+ * and say() built one into PID 1's stack with no bound (M-303). */
+static unsigned put_str(char *dst, unsigned at, const char *s, unsigned end) {
+    while (*s && at < end) {
         dst[at++] = *s++;
     }
     return at;
@@ -93,11 +95,14 @@ static unsigned put_dec(char *dst, unsigned at, int64_t value) {
 static void say(const char *a, const char *b, int64_t n1, int64_t n2) {
     char line[128];
     unsigned at = 0;
+    /* Room kept for two numbers of up to 20 digits and a sign, their
+     * spaces, and the newline: 2 * 22 + 1. */
+    const unsigned end = (unsigned)sizeof(line) - 45u;
 
-    at = put_str(line, at, a);
-    if (b) {
+    at = put_str(line, at, a, end);
+    if (b && at < end) {
         line[at++] = ' ';
-        at = put_str(line, at, b);
+        at = put_str(line, at, b, end);
     }
     if (n1 >= 0) {
         line[at++] = ' ';
