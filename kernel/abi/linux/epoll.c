@@ -48,10 +48,39 @@ typedef struct {
     uint32_t gen;          /* moves on every change, so a look's update is refused */
     uint8_t armed;          /* 0 once a one-shot entry has fired, until EPOLL_CTL_MOD */
     uint32_t noted;         /* the `heard` a suppressed edge was last logged at (M-162) */
+    uint32_t next;          /* the owner's next entry, plus one; the list is in index order */
 } linux_ep_entry_t;
 
 static linux_ep_entry_t g_ep[EP_MAX];
 static vibeos_lock_t g_ep_lock;
+
+/* An instance's entries are a list through `next`, from its description's
+ * `ep_first`, kept in index order so that a look resuming at an index finds
+ * its place by walking its own entries and never the pool's (#80, M-188).
+ * Under g_ep_lock. */
+#define EP_FIRST(ep) ((ep)->ep_first)
+
+static void ep_link(vibeos_file_t *ep, uint32_t at) {
+    uint32_t *link = &EP_FIRST(ep);
+
+    while (*link != 0u && *link - 1u < at) {
+        link = &g_ep[*link - 1u].next;
+    }
+    g_ep[at].next = *link;
+    *link = at + 1u;
+}
+
+static void ep_unlink(vibeos_file_t *ep, uint32_t at) {
+    uint32_t *link = &EP_FIRST(ep);
+
+    while (*link != 0u && *link != at + 1u) {
+        link = &g_ep[*link - 1u].next;
+    }
+    if (*link != 0u) {
+        *link = g_ep[at].next;
+    }
+    g_ep[at].next = 0u;
+}
 
 #define EP_FLAGS (LINUX_EPOLLET | LINUX_EPOLLONESHOT | LINUX_EPOLLWAKEUP | LINUX_EPOLLEXCLUSIVE)
 /* What may go with EPOLLEXCLUSIVE - Linux's EPOLLEXCLUSIVE_OK_BITS; ONESHOT may not. */
@@ -92,11 +121,16 @@ static uint32_t ep_snapshot(vibeos_file_t *ep, uint32_t from, linux_ep_snap_t *o
                             uint32_t *next) {
     uint32_t n = 0, i;
 
-    ks_lock(&g_ep_lock, __func__);
-    for (i = from; i < EP_MAX && n < cap; i++) {
-        linux_ep_entry_t *e = &g_ep[i];
+    uint32_t link;
 
-        if (e->owner != ep || !e->armed || !vibeos_file_try_get(e->file)) {
+    ks_lock(&g_ep_lock, __func__);
+    for (link = EP_FIRST(ep); link != 0u && link - 1u < from; link = g_ep[link - 1u].next) {
+    }
+    for (; link != 0u && n < cap; link = g_ep[link - 1u].next) {
+        linux_ep_entry_t *e = &g_ep[link - 1u];
+
+        i = link - 1u;
+        if (!e->armed || !vibeos_file_try_get(e->file)) {
             continue;
         }
         out[n].at = i;
@@ -109,7 +143,8 @@ static uint32_t ep_snapshot(vibeos_file_t *ep, uint32_t from, linux_ep_snap_t *o
         n++;
     }
     ks_unlock(&g_ep_lock);
-    *next = i;
+    /* The entry this look stopped before, or the end when the list ran out. */
+    *next = link != 0u ? link - 1u : EP_MAX;
     return n;
 }
 
@@ -183,6 +218,7 @@ static void ep_forget(vibeos_file_t *f) {
     ks_lock(&g_ep_lock, __func__);
     for (i = 0; i < EP_MAX; i++) {
         if (g_ep[i].owner != 0 && (g_ep[i].file == f || g_ep[i].owner == f)) {
+            ep_unlink(g_ep[i].owner, i);
             g_ep[i].owner = 0;
             g_ep[i].file = 0;
             g_ep[i].gen++;
@@ -212,6 +248,7 @@ void linux_epoll_init(void) {
     for (i = 0; i < EP_MAX; i++) {
         g_ep[i].owner = 0;
         g_ep[i].file = 0;
+        g_ep[i].next = 0;
     }
     __atomic_store_n(&g_ep_used, 0u, __ATOMIC_RELEASE);
     vibeos_file_on_release(ep_forget);
@@ -242,8 +279,11 @@ static long linux_sys_epoll_create(uint64_t size) {
 static int ep_find(vibeos_file_t *ep, vibeos_file_t *f, int32_t fd) {
     uint32_t i;
 
-    for (i = 0; i < EP_MAX; i++) {
-        if (g_ep[i].owner == ep && g_ep[i].file == f && g_ep[i].fd == fd) {
+    uint32_t link;
+
+    for (link = EP_FIRST(ep); link != 0u; link = g_ep[link - 1u].next) {
+        i = link - 1u;
+        if (g_ep[i].file == f && g_ep[i].fd == fd) {
             return (int)i;
         }
     }
@@ -258,8 +298,11 @@ static uint32_t ep_down(vibeos_file_t *ep, vibeos_file_t *outer, uint32_t depth)
     if (ep == outer || depth > EP_DEPTH) {
         return EP_DEPTH + 1u;
     }
-    for (i = 0; i < EP_MAX; i++) {
-        if (g_ep[i].owner == ep && g_ep[i].file->ops == &linux_fops_epoll &&
+    uint32_t link;
+
+    for (link = EP_FIRST(ep); link != 0u; link = g_ep[link - 1u].next) {
+        i = link - 1u;
+        if (g_ep[i].file->ops == &linux_fops_epoll &&
             (d = 1u + ep_down(g_ep[i].file, outer, depth + 1u)) > best) {
             best = d;
         }
@@ -319,6 +362,7 @@ static long ep_ctl_locked(vibeos_file_t *ep, uint64_t op, vibeos_file_t *f, int3
             g_ep[i].armed = 1;
             g_ep[i].gen++;
             g_ep[i].owner = ep;
+            ep_link(ep, i);
             __atomic_add_fetch(&g_ep_used, 1u, __ATOMIC_ACQ_REL);
             return 0;
         case LINUX_EPOLL_CTL_MOD:
@@ -339,6 +383,7 @@ static long ep_ctl_locked(vibeos_file_t *ep, uint64_t op, vibeos_file_t *f, int3
             if (at < 0) {
                 return -VIBEOS_ENOENT;
             }
+            ep_unlink(ep, (uint32_t)at);
             g_ep[at].owner = 0;
             g_ep[at].file = 0;
             g_ep[at].gen++;

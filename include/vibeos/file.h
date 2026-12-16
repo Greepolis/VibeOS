@@ -202,6 +202,10 @@ struct vibeos_file {
     uint64_t sk_sndtimeo;
     int ux;
     int pty;                      /* a pseudo-terminal's pair (pty.c) */
+    /* An epoll's first entry in epoll.c's pool, plus one (0: none), under
+     * that pool's lock: an instance's entries are a list in index order, so
+     * a readiness check visits its own and not the pool's 512 (#80). */
+    uint32_t ep_first;
     /* regular file or directory: which mount, and the absolute path - the
      * part inside the mount starts at path + tail (docs/abi/ A4) */
     vibeos_fsmount_t *mnt;

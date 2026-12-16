@@ -28,6 +28,10 @@
 #     on top was let in).
 # 12. an edge is only a rise. Expect "a second write into the readable eventfd
 #     is reported again" (FinalCommander's workers slept for good, S7).
+# 13. a removed entry stays in its owner's list (#80). Expect HUNG: the
+#     slot's next tenant links the list into a cycle.
+# 14. the per-epoll list is not kept in index order (#80). Expect HUNG: a look
+#     resuming at an index walks back to entries it already took.
 #
 # Target source: kernel/abi/linux/epoll.c
 # Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/abi/linux/epoll.c scripts/dev/cases/abi-epoll.txt
@@ -58,9 +62,9 @@
 
 ### an entry dies with a descriptor
 --- old
-        if (e->owner != ep || !e->armed || !vibeos_file_try_get(e->file)) {
+        if (!e->armed || !vibeos_file_try_get(e->file)) {
 +++ new
-        if (e->owner != ep || !e->armed || linux_file_get((uint64_t)(uint32_t)e->fd) != e->file ||
+        if (!e->armed || linux_file_get((uint64_t)(uint32_t)e->fd) != e->file ||
             !vibeos_file_try_get(e->file)) {
 
 ### an epoll can be put inside one it contains
@@ -106,3 +110,19 @@
     if (h != s->heard) {
 +++ new
     if (0 && h != s->heard) {
+
+### a removed entry stays listed
+--- old
+    if (*link != 0u) {
+        *link = g_ep[at].next;
+    }
++++ new
+    if (0) {
+        *link = g_ep[at].next;
+    }
+
+### the list is not in index order
+--- old
+    while (*link != 0u && *link - 1u < at) {
++++ new
+    while (0) {
