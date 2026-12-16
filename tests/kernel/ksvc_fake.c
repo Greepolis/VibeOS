@@ -415,10 +415,16 @@ void kf_fs_race_create(const char *path) {
     strncpy(g_kf_race, path, sizeof(g_kf_race) - 1u);
 }
 
+static uint32_t g_kf_last_create_mode;
+
+uint32_t kf_fs_last_create_mode(void) {
+    return g_kf_last_create_mode;
+}
+
 static int kf_fs_create(void *fs, const char *path, uint32_t mode, vibeos_fs_node_t *out) {
     int i;
     (void)fs;
-    (void)mode;
+    g_kf_last_create_mode = mode;
     if (g_kf_race[0] && strcmp(g_kf_race + (g_kf_race[0] == '/' && path[0] != '/'), path) == 0) {
         g_kf_race[0] = 0;
         kf_fs_add(path, "theirs", 6, 0);   /* the other task got there first */

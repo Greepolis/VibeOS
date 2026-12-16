@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-174 open in 2 registers.
+173 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 110
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 109
 
 | ID | What | Status |
 |---|---|---|
@@ -91,7 +91,6 @@ is [next-steps.md](next-steps.md).
 | M-283 | The default keyed event (handle 0) is one static object for every process with 16 key slots: 16 waiting threads deny it to all NT processes; keys are not ... | open |
 | M-284 | NT objects 256 (64 per process) and APCs 256 (32 per process) are global without per-uid quota: 4 and 8 processes exhaust them; IOCP is the exception (per-uid ... | open |
 | M-285 | One HKCU hive shared and writable by every user; one 16 MiB / 8192-key quota for the whole registry (a user denies root); save buffer ~1.06 MiB below the ... | open |
-| M-288 | Files created through NT get mode 0644 ignoring umask, owner set afterwards with the error ignored (root-owned window) (R-107) | open |
 | M-289 | nt_query_directory_file stats entries with kernel credentials (no x on the directory needed); FileName returns the global path to a chrooted process (R-108) | open |
 | M-290 | NT rename and setattr act on whatever is at the handle's path now, not on the handle's object (TOCTOU in sticky dirs) (R-109) | open |
 | M-291 | Hidden backing files /tmp/.ntsec-N (shared with memfd/shm) use a predictable counter with 8 O_EXCL attempts: pre-creating 8 names denies sections/shm/memfd to ... | open |

@@ -635,7 +635,14 @@ static long nt_file_open_or_create(uint64_t out, uint32_t want, uint64_t oa, uin
     /* The share check comes before the file is overwritten - a refused open
      * changes nothing - so the truncation waits for it. */
     trunc = (flags & VIBEOS_O_TRUNC) != 0u;
-    f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u, &err);
+    {
+        /* The process's umask, as Linux's open applies it: a file NT made was
+         * 0644 whatever the maker had asked of its others (M-288). */
+        vibeos_procstate_t *ps = ks_current() >= 0 ? ks_ps(ks_current()) : 0;
+        uint32_t umask = ps ? __atomic_load_n(&ps->umask, __ATOMIC_RELAXED) : 022u;
+
+        f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u & ~umask, &err);
+    }
     if (!f) {
         return NT_STATUS(nt_status_of_open(err));
     }
@@ -663,8 +670,13 @@ static long nt_file_open_or_create(uint64_t out, uint32_t want, uint64_t oa, uin
         own.valid = VIBEOS_ATTR_UID | VIBEOS_ATTR_GID;
         own.uid = who.fsuid;
         own.gid = who.fsgid;
-        if (vibeos_fs_resolve(f->path, &m, &tail) == 0) {
-            (void)vibeos_fs_setattr(m, *tail ? tail : "/", &own);
+        /* A file that could not be given to its maker is not handed out as
+         * root's: it goes again, with its name, and the open is refused
+         * (M-288). */
+        if (vibeos_fs_resolve(f->path, &m, &tail) != 0 || vibeos_fs_setattr(m, *tail ? tail : "/", &own) != 0) {
+            f->unlink_on_release = 1;
+            vibeos_file_put(f);
+            return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
         }
     }
     st = nt_handle_install(f, access, attributes, &h);

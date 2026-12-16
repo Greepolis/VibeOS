@@ -756,6 +756,12 @@ static void t_create_file(void) {
            create_file(&h, &info, rw, "\\??\\C:\\w4\\b.txt", 2, 0x41) == ST(VIBEOS_STATUS_INVALID_PARAMETER) &&
            create_file(&h, &info, rw, "\\??\\C:\\w4\\b.txt", 2, 0x1000) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
            "an unknown disposition, both kinds asked, DELETE_ON_CLOSE without DELETE");
+    ks_ps(ks_current())->umask = 077u;
+    expect(create_file(&h, &info, rw, "\\??\\C:\\w4\\u.txt", 2, 0x40) == ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               (kf_fs_last_create_mode() & 0777u) == 0600u,
+           "a file NT makes takes the process's umask (M-288)");
+    ks_ps(ks_current())->umask = 022u;
 }
 
 /* NtReadFile or NtWriteFile of `len` bytes at `buf`, at *offset when `offset`

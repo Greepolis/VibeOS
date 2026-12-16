@@ -207,9 +207,9 @@
 
 ### an overwrite comes before the share check (W4 step 7)
 --- old
-    f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u, &err);
+        f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u & ~umask, &err);
 +++ new
-    f = vibeos_open_path(&w, flags, 0644u, &err);
+        f = vibeos_open_path(&w, flags, 0644u & ~umask, &err);
 
 
 ### an NT lock is advisory (W4 step 7)
@@ -341,3 +341,9 @@
     i = 0;
     out[i++] = '/';
     out[i] = 0;
+
+### a file NT makes ignores the umask (M-288; "a file NT makes takes the process's umask")
+--- old
+        f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u & ~umask, &err);
++++ new
+        f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u, &err);
