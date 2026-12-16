@@ -3674,6 +3674,20 @@ static void t_io_completion(void) {
                *(uint64_t *)kf_uptr(key) == 9u && *(uint64_t *)kf_uptr(ctx) == 0x99u &&
                ((uint64_t *)kf_uptr(iosb))[1] == 5u,
            "and the single remove takes one");
+    /* #262: a completion the caller could not be given stays on the port. */
+    rest[0] = 7;
+    kf_next_sp(stack_args(rest, 1));
+    (void)nt(VIBEOS_NT_NR_NtSetIoCompletion, port, 11, 0x77, 0, 0);
+    kf_fault(ctx, 8);
+    kf_next_sp(stack_args(z1, 1));
+    expect(nt(VIBEOS_NT_NR_NtRemoveIoCompletion, port, key, ctx, iosb, 0) ==
+               ST(VIBEOS_STATUS_ACCESS_VIOLATION),
+           "a remove whose output faults says so");
+    kf_fault(0, 0);
+    kf_next_sp(stack_args(z1, 1));
+    expect(nt(VIBEOS_NT_NR_NtRemoveIoCompletion, port, key, ctx, iosb, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               *(uint64_t *)kf_uptr(key) == 11u && *(uint64_t *)kf_uptr(ctx) == 0x77u,
+           "and the completion it could not deliver is still there for the next (#262)");
     expect(nt(VIBEOS_NT_NR_NtClose, port, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS), "the port closes");
     /* A closed port's queue is free again: a process makes and closes many
      * more than its share, one at a time. */

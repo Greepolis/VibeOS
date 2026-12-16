@@ -1,0 +1,11 @@
+# Target source: kernel/abi/nt/iocp.c
+# #262: a completion a fault kept from the caller goes back on the port.
+# Host test: t_iocp in tests/kernel/nt_abi_tests.c, "and the completion it
+# could not deliver is still there for the next (#262)".
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/iocp.c scripts/dev/cases/nt-iocp-unget.txt
+
+### a completion that could not be delivered is dropped
+--- old
+        iocp_unget(h, &e, 1u);
++++ new
+        (void)e;

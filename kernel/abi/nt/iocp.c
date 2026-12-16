@@ -273,6 +273,31 @@ static uint32_t iocp_take(uint64_t h, nt_iocp_entry_t *out, uint32_t max, uint32
     return st;
 }
 
+/* Completions taken that the caller could not be given go back to the head
+ * of the queue, in their order (#262): a fault on the output used to lose
+ * them, the caller told neither what they were nor that they were gone.
+ * One that no longer fits - the port filled meanwhile - is lost as before. */
+static void iocp_unget(uint64_t h, const nt_iocp_entry_t *e, uint32_t n) {
+    vibeos_file_t *f;
+    nt_iocp_t *q;
+
+    if (nt_handle_ref(h, &g_nt_iocp_ops, VIBEOS_IO_COMPLETION_MODIFY_STATE, &f, 0) !=
+        VIBEOS_STATUS_SUCCESS) {
+        return;
+    }
+    nt_ob_lock();
+    q = port_of(nt_ob_of(f));
+    while (q && n != 0u && q->count < NT_IOCP_DEPTH) {
+        n--;
+        q->head = (q->head + NT_IOCP_DEPTH - 1u) % NT_IOCP_DEPTH;
+        q->e[q->head] = e[n];
+        q->count++;
+    }
+    nt_ob_unlock();
+    vibeos_file_put(f);
+    ks_wake_waiters();
+}
+
 /* NtRemoveIoCompletion(IoCompletionHandle, KeyContext, ApcContext,
  * IoStatusBlock, Timeout): GetQueuedCompletionStatus. A row declares three
  * pointers at most, so the key and the context are judged by nt_copy_out
@@ -290,7 +315,8 @@ static long nt_remove_io_completion(uint64_t h, uint64_t key_u, uint64_t ctx_u, 
     iosb.information = e.info;
     if (nt_copy_out(key_u, &e.key, 8u) != 0 || nt_copy_out(ctx_u, &e.ctx, 8u) != 0 ||
         nt_copy_out(iosb_u, &iosb, sizeof(iosb)) != 0) {
-        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);   /* taken, and nowhere to say so */
+        iocp_unget(h, &e, 1u);
+        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
 }
@@ -322,10 +348,12 @@ static long nt_remove_io_completion_ex(uint64_t h, uint64_t out_u, uint64_t coun
         rec[2] = e[i].status;
         rec[3] = e[i].info;
         if (nt_copy_out(out_u + 32u * i, rec, sizeof(rec)) != 0) {
+            iocp_unget(h, e, got);   /* no count says any arrived: all go back */
             return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
         }
     }
     if (nt_copy_out(removed_u, &got, sizeof(got)) != 0) {
+        iocp_unget(h, e, got);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
