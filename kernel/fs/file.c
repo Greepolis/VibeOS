@@ -2,6 +2,7 @@
 /* Open file descriptions. See include/vibeos/file.h. */
 
 #include "vibeos/file.h"
+#include "vibeos/procstate.h"
 #include "vibeos/mbz.h"
 #include "vibeos/filelock.h"
 #include "vibeos/abi_linux.h"   /* the kernel's errno values */
@@ -423,4 +424,28 @@ uint32_t vibeos_file_in_use(void) {
     }
     unlock();
     return n;
+}
+
+void vibeos_mm_files_clear(vibeos_mm_t *m) {
+    uint32_t i;
+
+    for (i = 0; i < VIBEOS_MM_MAPPED_FILES; i++) {
+        vibeos_file_t *f = m->mapped[i];
+
+        m->mapped[i] = 0;
+        if (f) {
+            vibeos_file_put(f);
+        }
+    }
+}
+
+void vibeos_mm_files_copy(vibeos_mm_t *dst, const vibeos_mm_t *src) {
+    uint32_t i;
+
+    for (i = 0; i < VIBEOS_MM_MAPPED_FILES; i++) {
+        dst->mapped[i] = src->mapped[i];
+        if (dst->mapped[i]) {
+            vibeos_file_get(dst->mapped[i]);
+        }
+    }
 }

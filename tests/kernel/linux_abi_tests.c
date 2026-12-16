@@ -8706,8 +8706,8 @@ int test_linux_gaps(void) {
         gap(25, at > 0 && r > 0, "mremap growing a shared mapping");
     }
 
-    /* madvise (28), L3: MADV_DONTNEED on a private page of a file shows the
-     * file's bytes again. */
+    /* madvise (28): MADV_DONTNEED on a private page of a file shows the
+     * file's bytes again (#74) - a gap until then, an expectation since. */
     fresh(63);
     {
         long fd = SYS3(2, ustr("/tmp/dn"), 0x42, 0644);
@@ -8721,7 +8721,11 @@ int test_linux_gaps(void) {
         (void)kf_poke((uint64_t)at, &c, 1);
         (void)SYS3(28, (uint64_t)at, 4096, 4);
         (void)kf_peek((uint64_t)at, &c, 1);
-        gap(28, at > 0 && c == 'f', "MADV_DONTNEED on a private page of a file brings the file back");
+        expect(at > 0 && c == 'f', "MADV_DONTNEED on a private page of a file brings the file back (#74)");
+        c = 'X';
+        (void)kf_poke((uint64_t)at, &c, 1);
+        expect(SYS2(11, (uint64_t)at, 4096) == 0 && sys(9, 0, 4096, 3, 2, (uint64_t)fd, 0, 0) > 0,
+               "and a fresh mapping of it after an munmap is the file's too");
     }
 
     /* memfd_create (319), L3: seals. */

@@ -18,11 +18,11 @@
 
 ### mmap ignores a region that could not be recorded
 --- old
-                          tag, 0) != 0) {
+                          file_id ? file_id : tag, file_id ? off | VIBEOS_MM_MAPPED_TAG : 0) != 0) {
         r = -VIBEOS_ENOMEM;
     }
 +++ new
-                          tag, 0) != 0) {
+                          file_id ? file_id : tag, file_id ? off | VIBEOS_MM_MAPPED_TAG : 0) != 0) {
     }
 
 ### the region list says 0 for a split it could not make

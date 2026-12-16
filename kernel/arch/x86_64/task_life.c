@@ -939,6 +939,13 @@ static vibeos_mm_t *hw_mm_new(void) {
             __atomic_store_n(&m->mmap_cur, 0ull, __ATOMIC_RELEASE);
             vibeos_vma_list_reset(&m->vmas);
             m->mlock_future = 0;
+            {
+                uint32_t k;
+
+                for (k = 0; k < VIBEOS_MM_MAPPED_FILES; k++) {
+                    m->mapped[k] = 0;   /* the last holder gave each back */
+                }
+            }
             return m;
         }
     }
@@ -961,6 +968,7 @@ static void hw_mm_put(vibeos_mm_t *m) {
         }
         if (r == 1u) {
             vibeos_vma_clear(&m->vmas);
+            vibeos_mm_files_clear(m);
         }
         if (__atomic_compare_exchange_n(&m->refs, &r, r - 1u, 0, __ATOMIC_ACQ_REL,
                                         __ATOMIC_RELAXED)) {

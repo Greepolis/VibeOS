@@ -70,6 +70,7 @@ static void kf_mm_put(vibeos_mm_t *m) {
     if (m && m->refs) {
         if (m->refs == 1u) {
             vibeos_vma_clear(&m->vmas);
+            vibeos_mm_files_clear(m);
         }
         m->refs--;
     }

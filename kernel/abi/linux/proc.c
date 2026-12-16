@@ -142,6 +142,9 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
     if (cps && share) {
         ks_mm_share(cps, pps);
     }
+    if (cps && !share) {
+        vibeos_mm_files_copy(cps->mm, pps->mm);   /* the child's regions name them too (#74) */
+    }
     if (!cps || (!share && vibeos_vma_clone(&cps->mm->vmas, &pps->mm->vmas) != 0)) {
         ks_mm_unlock(pps);
         ks_procstate_put(cps);

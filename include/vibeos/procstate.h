@@ -118,6 +118,11 @@ typedef struct vibeos_image {
  * other's list, which could then map over it, under a different lock.
  * Threads share the process state and so this; a CLONE_VM child shares this
  * alone; fork and exec make a new one. */
+#define VIBEOS_MM_MAPPED_FILES 64u
+/* Positional, as an image's HW_IMAGE_RVA_TAG (bit 62) is: a split or a merge
+ * adds to the offset and keeps the bit. */
+#define VIBEOS_MM_MAPPED_TAG (1ull << 61)
+
 typedef struct vibeos_mm {
     volatile uint32_t refs;      /* process states pointing here; 0 = free   */
     volatile uint32_t mm_busy;   /* one address-space mutation at a time; the */
@@ -133,6 +138,15 @@ typedef struct vibeos_mm {
      * as it is made. Not inherited by a child and forgotten by exec, as on
      * Linux - both make a new address space. Under the mm lock. */
     uint32_t mlock_future;
+    /* The files private file mappings were made from (#74), each held while
+     * a region may still name it: MADV_DONTNEED reads a discarded page back
+     * from its file, as Linux does, so the region has to say which file and
+     * where. A region names one by slot plus one in backing_id, with
+     * VIBEOS_MM_MAPPED_TAG in its backing_offset. A slot no region names is
+     * given back when the table is full; all are given back with the address
+     * space, and fork takes a reference to each for the child. Under the mm
+     * lock. */
+    vibeos_file_t *mapped[VIBEOS_MM_MAPPED_FILES];
 } vibeos_mm_t;
 
 typedef struct vibeos_procstate {
@@ -201,5 +215,11 @@ typedef struct vibeos_procstate {
      * starts with none and an exec forgets them - both start a new state. */
     uint32_t membarrier_reg;
 } vibeos_procstate_t;
+
+/* The mapped-file table of an address space (#74): every reference given
+ * back, for the last holder of the address space; and a copy for a forked
+ * child's, each file referenced again. In kernel/fs/file.c. */
+void vibeos_mm_files_clear(vibeos_mm_t *m);
+void vibeos_mm_files_copy(vibeos_mm_t *dst, const vibeos_mm_t *src);
 
 #endif

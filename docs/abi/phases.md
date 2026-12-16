@@ -1660,9 +1660,10 @@ anything below was fixed: 113 passed. The last: 131 passed, 10 failed, 177 broke
   page is given back and a zeroed one put in its place. A shared page is left
   as it is; a locked one refuses. Advice that would change what a later call
   does (`MADV_DONTFORK`, the huge-page pair, `MADV_REMOVE`) is EINVAL rather
-  than a promise not kept. **Gap, in the registry**: `MADV_DONTNEED` on a
-  private page of a file keeps what the program stored, where Linux shows the
-  file again.
+  than a promise not kept. `MADV_DONTNEED` on a private page of a file reads
+  the page back from the file, as Linux shows it again: since #74 the region
+  names its file through the address space's mapped-file table
+  (`vibeos_mm_t.mapped`), which holds each file while a region may name it.
 - **`mincore`**: a byte a page - in memory, or not (in swap, or a part of a
   mapping nothing backs).
 - **`mlock`, `mlock2`, `munlock`, `mlockall`, `munlockall`.** A locked page
@@ -1723,8 +1724,9 @@ anything below was fixed: 113 passed. The last: 131 passed, 10 failed, 177 broke
 
 **What L3 leaves open**, all in the registry or above: a region does not
 remember its file, which is one cause with three faces (a shared or file
-mapping does not grow under `mremap`, `MADV_DONTNEED` keeps a private page of
-a file, a page past the end of a mapped file is absent rather than SIGBUS); a
+mapping does not grow under `mremap`, `MADV_DONTNEED` kept a private page of
+a file - closed by #74 - and a page past the end of a mapped file is absent
+rather than SIGBUS); a
 shared mapping of a file needs a filesystem that keeps pages, so not FAT; a
 mapping is populated when it is made, so `mincore` never says "not yet";
 `MCL_FUTURE`; seals on a memfd.

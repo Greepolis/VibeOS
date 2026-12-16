@@ -179,6 +179,52 @@ static vibeos_prot_t linux_prot_of(uint64_t prot) {
  *
  * Runs under the process's mm lock, so a fork cloning the tables and the region
  * list, or a sibling's brk or munmap, cannot see it half-built. */
+/* A slot of the address space's mapped-file table holding `f`, plus one, for
+ * a private file mapping to name (#74); 0 when the table is full of files
+ * regions still name. A full table is first swept of slots no region names
+ * any more - an unmapped library, a closed mapping. Under the mm lock. */
+static uint32_t linux_mapped_id(vibeos_procstate_t *ps, vibeos_file_t *f) {
+    vibeos_mm_t *m = ps->mm;
+    uint32_t i, free_id = 0;
+
+    for (i = 0; i < VIBEOS_MM_MAPPED_FILES; i++) {
+        if (m->mapped[i] == f) {
+            return i + 1u;
+        }
+        if (!m->mapped[i] && free_id == 0u) {
+            free_id = i + 1u;
+        }
+    }
+    if (free_id == 0u) {
+        uint8_t named[VIBEOS_MM_MAPPED_FILES];
+        const vibeos_vma_t *v;
+
+        for (i = 0; i < VIBEOS_MM_MAPPED_FILES; i++) {
+            named[i] = 0;
+        }
+        for (v = m->vmas.head; v; v = v->next) {
+            if (v->backing == VIBEOS_BACKING_FILE && (v->backing_offset & VIBEOS_MM_MAPPED_TAG) &&
+                v->backing_id >= 1u && v->backing_id <= VIBEOS_MM_MAPPED_FILES) {
+                named[v->backing_id - 1u] = 1;
+            }
+        }
+        for (i = 0; i < VIBEOS_MM_MAPPED_FILES; i++) {
+            if (!named[i] && m->mapped[i]) {
+                vibeos_file_put(m->mapped[i]);
+                m->mapped[i] = 0;
+                if (free_id == 0u) {
+                    free_id = i + 1u;
+                }
+            }
+        }
+    }
+    if (free_id != 0u) {
+        vibeos_file_get(f);
+        m->mapped[free_id - 1u] = f;
+    }
+    return free_id;
+}
+
 static long linux_mmap_locked(int me, vibeos_procstate_t *ps, uint64_t addr, uint64_t len,
                               uint64_t prot, uint64_t flags, vibeos_file_t *f, uint64_t off, uint32_t tag) {
     const int shared = (flags & LINUX_MAP_TYPE) != LINUX_MAP_PRIVATE;
@@ -188,8 +234,22 @@ static long linux_mmap_locked(int me, vibeos_procstate_t *ps, uint64_t addr, uin
     const uint64_t pages = (len + 0xFFFull) / 4096ull, bytes = pages * 4096ull;
     vibeos_vmspace_t v = ks_vm(me);
     uint64_t base, i;
+    uint32_t file_id = 0;
     long r = 0;
 
+    /* Which file the region came from, before anything is mapped: with no
+     * slot to name it a discarded page could not be read back (#74), and a
+     * mapping that silently could not honour MADV_DONTNEED is what this
+     * replaced. Refused as Linux refuses past its mapping limit. */
+    if (f && !shared) {
+        if (off & (VIBEOS_MM_MAPPED_TAG | (VIBEOS_MM_MAPPED_TAG << 1))) {
+            return -VIBEOS_EINVAL;   /* an offset the region could not carry */
+        }
+        file_id = linux_mapped_id(ps, f);
+        if (file_id == 0u) {
+            return -VIBEOS_ENOMEM;
+        }
+    }
     if (flags & (LINUX_MAP_FIXED | LINUX_MAP_FIXED_NOREPLACE)) {
         if ((addr & 0xFFFull) != 0u) {
             return -VIBEOS_EINVAL;
@@ -277,7 +337,7 @@ static long linux_mmap_locked(int me, vibeos_procstate_t *ps, uint64_t addr, uin
                               ? (vibeos_prot_t)(access | VIBEOS_PROT_NOWRITE) : access,
                           shared ? VIBEOS_BACKING_SHARED
                                  : f ? VIBEOS_BACKING_FILE : VIBEOS_BACKING_ANON,
-                          tag, 0) != 0) {
+                          file_id ? file_id : tag, file_id ? off | VIBEOS_MM_MAPPED_TAG : 0) != 0) {
         r = -VIBEOS_ENOMEM;
     }
     if (r != 0) {
@@ -564,12 +624,39 @@ static long linux_sys_madvise(uint64_t addr, uint64_t len, uint64_t advice) {
     for (va = addr; discard && r == 0 && va < end; va += 4096ull) {
         const vibeos_vma_t *reg = vibeos_vma_find(&ps->mm->vmas, va);
 
-        if (!reg || reg->backing != VIBEOS_BACKING_ANON || !vibeos_vmspace_mapped(&v, va)) {
+        vibeos_file_t *file = 0;
+        uint64_t foff = 0;
+
+        if (!reg || !vibeos_vmspace_mapped(&v, va)) {
+            continue;
+        }
+        /* A private file mapping's page goes back to what the file holds,
+         * as Linux's does (#74): it used to be skipped, and a program read
+         * its own discarded stores back after being told they were gone. */
+        if (reg->backing == VIBEOS_BACKING_FILE && (reg->backing_offset & VIBEOS_MM_MAPPED_TAG) &&
+            reg->backing_id >= 1u && reg->backing_id <= VIBEOS_MM_MAPPED_FILES) {
+            file = ps->mm->mapped[reg->backing_id - 1u];
+            foff = (reg->backing_offset & ~VIBEOS_MM_MAPPED_TAG) + (va - reg->base);
+        }
+        if (reg->backing != VIBEOS_BACKING_ANON && !file) {
             continue;
         }
         (void)vibeos_vmspace_unmap(&v, va);
-        if (ks_map_anon(me, va, reg->prot) != 0) {
+        if (ks_map_anon(me, va, file ? (vibeos_prot_t)(VIBEOS_PROT_READ | VIBEOS_PROT_WRITE |
+                                                        VIBEOS_PROT_USER)
+                                     : reg->prot) != 0) {
             r = -VIBEOS_ENOMEM;   /* the page is gone and no new one could be had */
+        } else if (file) {
+            /* Filled writable, then given the region's protection, as mmap
+             * fills one. Past the file's end the page stays zeros. */
+            long n = file->ops->pread(file, va, 4096u, foff);
+
+            ks_tlb_flush_page(va);
+            if (n < 0) {
+                r = n;
+            }
+            (void)vibeos_vmspace_protect(&v, va, reg->prot);
+            ks_tlb_flush_page(va);
         }
     }
     if (discard) {

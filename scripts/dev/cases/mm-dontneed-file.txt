@@ -1,0 +1,17 @@
+# Target source: kernel/abi/linux/mm.c
+# #74: MADV_DONTNEED on a private file mapping reads the page back from the
+# file. Host test: linux_abi_tests.c, "MADV_DONTNEED on a private page of a
+# file brings the file back (#74)".
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/linux/mm.c scripts/dev/cases/mm-dontneed-file.txt
+
+### a discarded file page is left as zeros
+--- old
+            long n = file->ops->pread(file, va, 4096u, foff);
++++ new
+            long n = 0;
+
+### a private file mapping names no file
+--- old
+                          file_id ? file_id : tag, file_id ? off | VIBEOS_MM_MAPPED_TAG : 0) != 0) {
++++ new
+                          tag, 0) != 0) {

@@ -9,8 +9,8 @@ the registry, not this page; `check.sh` fails while the two differ.
 
 | State | Count | What the kernel answers |
 | --- | --- | --- |
-| done | 238 | through its row |
-| partial | 36 | through its row, with the gap named |
+| done | 239 | through its row |
+| partial | 35 | through its row, with the gap named |
 | missing | 15 | ENOSYS, and the boot gate fails naming the number |
 | deferred | 50 | ENOSYS, and the boot gate fails naming the number |
 | refused | 34 | its errno, counted as refused - expected, never a failure |
@@ -64,7 +64,7 @@ calls, outside the Linux number space, are listed last.
 | 25 | `mremap` | partial | L3 | - | `mm.c` | only a private anonymous mapping grows; a zero old length and MREMAP_DONTUNMAP are refused |
 | 26 | `msync` | done | - | - | `mm.c` |  |
 | 27 | `mincore` | done | - | - | `mm.c` |  |
-| 28 | `madvise` | partial | L3 | - | `mm.c` | MADV_DONTNEED leaves a private page of a file as the program left it, where Linux shows the file again |
+| 28 | `madvise` | done | - | - | `mm.c` |  |
 | 29 | `shmget` | done | - | - | `shm.c` |  |
 | 30 | `shmat` | done | - | - | `shm.c` |  |
 | 31 | `shmctl` | done | - | - | `shm.c` |  |
