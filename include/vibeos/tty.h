@@ -156,6 +156,9 @@ uint32_t vibeos_term_foreground(vibeos_term_t *t);
 void vibeos_term_register(vibeos_term_t *t);
 void vibeos_term_unregister(vibeos_term_t *t);
 vibeos_term_t *vibeos_term_of_session(uint32_t sid);
+/* How many terminals are registered: for the host test that every
+ * pseudo-terminal is (M-259). */
+uint32_t vibeos_term_registered(void);
 /* The caller, a session leader with no terminal, takes `t` if nobody holds it. */
 void vibeos_term_acquire(vibeos_term_t *t);
 /* The terminal goes from under its session: SIGHUP and SIGCONT to the

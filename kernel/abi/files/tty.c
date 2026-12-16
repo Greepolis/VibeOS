@@ -633,7 +633,10 @@ uint32_t vibeos_term_foreground(vibeos_term_t *t) {
 
 /* ---- which terminals there are (docs/shell/s1.md step 4) ------------------ */
 
-#define TTY_REGISTERED 16u
+/* Every pseudo-terminal and the console, with room for one more console: at
+ * 16 the seventeenth terminal went unregistered, so its hangup reached nobody
+ * and a session could take it beside another (M-259). */
+#define TTY_REGISTERED (VIBEOS_PTY_MAX + 2u)
 /* quota: none - an entry a terminal, and the terminals are bounded where they
  * are made (the console; pty.c's pool, which has the per-user share). */
 static vibeos_term_t *g_terms[TTY_REGISTERED];
@@ -668,6 +671,17 @@ void vibeos_term_unregister(vibeos_term_t *t) {
         }
     }
     ks_unlock(&g_terms_lock);
+}
+
+uint32_t vibeos_term_registered(void) {
+    uint32_t i, n = 0;
+
+    ks_lock(&g_terms_lock, "tty_terms");
+    for (i = 0; i < TTY_REGISTERED; i++) {
+        n += g_terms[i] != 0;
+    }
+    ks_unlock(&g_terms_lock);
+    return n;
 }
 
 vibeos_term_t *vibeos_term_of_session(uint32_t sid) {

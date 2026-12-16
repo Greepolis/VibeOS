@@ -27,3 +27,9 @@
     t->ops->rub(t->ctx);
 +++ new
     ks_con_puts("x");
+
+### the registry holds sixteen terminals (M-259; t_pty: "and every one of them is a registered terminal")
+--- old
+\#define TTY_REGISTERED (VIBEOS_PTY_MAX + 2u)
++++ new
+\#define TTY_REGISTERED 16u

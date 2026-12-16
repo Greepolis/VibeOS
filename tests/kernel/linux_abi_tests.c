@@ -6955,6 +6955,8 @@ static void t_pty(void) {
         }
         expect(got == VIBEOS_PTY_MAX && held[VIBEOS_PTY_MAX] == -VIBEOS_ENOSPC,
                "every pair taken, and one more is ENOSPC");
+        expect(vibeos_term_registered() >= VIBEOS_PTY_MAX,
+               "and every one of them is a registered terminal (M-259)");
         for (i = 0; i < VIBEOS_PTY_MAX; i++) {
             (void)SYS1(3, (uint64_t)held[i]);
         }
