@@ -401,6 +401,22 @@ uint32_t nt_mm_alloc_rw(nt_mm_t *m, uint64_t size, uint64_t *base) {
     return st;
 }
 
+/* An allocation whose base or size could not be told to the caller is taken
+ * back (#273): nobody else knows where it is, so a caller repeating the call
+ * with a bad pointer would fill its address space with reservations it can
+ * never release. Only a new allocation is undone - a commit inside one the
+ * caller already holds leaves an address the caller knows. */
+static void nt_allocate_undo(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_t want,
+                             uint32_t type, uint64_t start, uint64_t end) {
+    if ((type & (VIBEOS_NT_MEM_RESET | VIBEOS_NT_MEM_RESET_UNDO | VIBEOS_NT_MEM_REPLACE_PLACEHOLDER)) ||
+        !(want == 0u || (type & VIBEOS_NT_MEM_RESERVE))) {
+        return;
+    }
+    ks_mm_lock(ps);
+    (void)vibeos_umem_unmap_vm(v, ps, start, end);
+    ks_mm_unlock(ps);
+}
+
 void nt_mm_free(nt_mm_t *m, uint64_t base, uint64_t size) {
     if (base != 0u) {
         ks_mm_lock(m->ps);
@@ -445,6 +461,7 @@ static long nt_allocate_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t
         return NT_STATUS(st);
     }
     if (nt_put64(base_u, start) != 0 || nt_put64(size_u, end - start) != 0) {
+        nt_allocate_undo(ps, &m->v, want, (uint32_t)type, start, end);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
@@ -558,6 +575,7 @@ static long nt_allocate_virtual_memory_ex_in(nt_mm_t *m, uint64_t process, uint6
         return NT_STATUS(st);
     }
     if (nt_put64(base_u, start) != 0 || nt_put64(size_u, end - start) != 0) {
+        nt_allocate_undo(ps, &m->v, want, (uint32_t)type, start, end);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
