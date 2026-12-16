@@ -481,6 +481,15 @@ static long nt_map_view_of_section(uint64_t sec_h, uint64_t process, uint64_t ba
     }
     if (nt_copy_out(base_u, &base, sizeof(base)) != 0 ||
         nt_copy_out(size_u, &size, sizeof(size)) != 0) {
+        /* As a data view (#230): an image the caller cannot learn the
+         * address of is taken down, not left mapped where NtUnmapView-
+         * OfSection, which refuses a region with no allocation base,
+         * could never reach it (#265). */
+        vibeos_procstate_t *ps = ks_ps(me);
+
+        ks_mm_lock(ps);
+        (void)vibeos_umem_unmap(me, ps, base, base + size);
+        ks_mm_unlock(ps);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     /* Moved is a success with its own number: the loader then knows the
