@@ -1016,7 +1016,11 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
  * last unpin frees what was orphaned. Small: a pin lasts one system call. */
 
 
-#define HW_ASPACE_PINS 16
+/* Enough that it is never full (M-318): a task holds at most one pin at a
+ * time - one NT call's, or its exit's - and an exit's outlives the task only
+ * until its core drains it, one per core. At 16, a full table let a thread
+ * exit without a pin, and the tables it left were never freed. */
+#define HW_ASPACE_PINS ((int)(VIBEOS_HW_MAX_TASKS + VIBEOS_HW_MAX_CPUS))
 static struct {
     uint64_t *pml4;
     uint32_t pins;
