@@ -911,8 +911,12 @@ void vibeos_fs_set_privileged(int (*privileged)(void)) {
     g_privileged = privileged;
 }
 
+/* Unprivileged until somebody says otherwise (M-232): with no hook, the
+ * answer used to be yes, so a filesystem mounted before the hook - or by a
+ * build that forgot it - gave every caller the root reserve. The machine
+ * registers the hook before userland, and its own tasks answer yes there. */
 int vibeos_fs_privileged(void) {
-    return g_privileged ? g_privileged() : 1;
+    return g_privileged ? g_privileged() : 0;
 }
 
 uint64_t vibeos_fs_now_ns(void) {
