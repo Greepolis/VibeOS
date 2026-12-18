@@ -21,3 +21,9 @@
             continue;
         }
         /* One call, and it is the last page-table write
+
+### a hidden file is named by the counter alone (M-291; "eight hex digits nobody can predict")
+--- old
+            path[n++] = '-';
++++ new
+            break;

@@ -15,6 +15,7 @@
 #include "vibeos/abi_linux.h"   /* the kernel's errno values */
 #include "vibeos/fileops.h"
 #include "vibeos/vfs.h"
+#include "vibeos/random.h"
 
 /* Does any region of the process overlap [base, base + len)? The first one
  * that does, or null. Under the process's mm lock. */
@@ -253,7 +254,7 @@ static uint32_t g_memfd_seq;
  * interface, on the filesystem here that keeps its files in pages it can
  * share. Lifted out of the Linux personality's fs.c when NT needed it. */
 vibeos_file_t *vibeos_umem_hidden_file(const char *stem, long *err) {
-    char path[40];
+    char path[48];
     vibeos_path_t w;
     vibeos_file_t *f;
     uint32_t seq, n, k, tries;
@@ -273,6 +274,18 @@ vibeos_file_t *vibeos_umem_hidden_file(const char *stem, long *err) {
         }
         while (k > 0u) {
             path[n++] = digits[--k];
+        }
+        /* And eight hex digits nobody can predict (M-291): with the counter
+         * alone, a program that made the next eight names first denied every
+         * section, memfd and shm segment after it. */
+        {
+            uint32_t rnd = 0;
+
+            vibeos_random_read(&rnd, sizeof(rnd));
+            path[n++] = '-';
+            for (k = 0; k < 8u; k++, rnd >>= 4) {
+                path[n++] = "0123456789abcdef"[rnd & 15u];
+            }
         }
         path[n] = 0;
         *err = vibeos_path_walk("/", "/", path,

@@ -7752,17 +7752,19 @@ static void t_memory_calls(void) {
     fd = SYS2(319, ustr("results"), 1 /* MFD_CLOEXEC */);
     expect(fd >= 0 && SYS3(72, (uint64_t)fd, 1 /* F_GETFD */, 0) == 1 && SYS2(77, (uint64_t)fd, 4096) == 0,
            "memfd_create gives a descriptor, close-on-exec when asked, to a file that can be sized");
-    /* Its name is a stem and a number the whole kernel counts - NT's sections
-     * of memory alone take them too (W3) - so it is looked for, not assumed. */
+    /* Its name is a stem, a counter and eight random hex digits (M-291), so
+     * it is read off the description, not guessed. And it has to be one
+     * nobody could have made first: the random part is there. */
     {
-        unsigned k;
+        vibeos_file_t *mf = linux_file_get((uint64_t)fd);
 
-        for (k = 1; k < 1000u; k++) {
-            snprintf(path, sizeof(path), "/tmp/.memfd-%u", k);
-            if (tmp_stat(path, 1, &st) == 0) {
-                break;
-            }
+        snprintf(path, sizeof(path), "%.39s", mf ? mf->path : "");
+        if (mf) {
+            vibeos_file_put(mf);
         }
+        expect(strncmp(path, "/tmp/.memfd-", 12) == 0 && strchr(path + 12, '-') != 0 &&
+               strlen(strchr(path + 12, '-')) == 9u,
+               "a hidden file's name ends in eight hex digits nobody can predict (M-291)");
     }
     m = MMAP(0, 4096, 3, MAP_SH, fd, 0);
     expect(m > 0 && kf_poke((uint64_t)m + 5u, &x, 1) == 0 && SYS4(17, (uint64_t)fd, buf, 1, 5) == 1 &&
