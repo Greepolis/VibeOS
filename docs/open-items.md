@@ -94,7 +94,7 @@ is [next-steps.md](next-steps.md).
 | M-292 | Every unimplemented NT service prints a serial line under the console lock, unrated; NT waits poll every tick under the global objects lock; periodic timers ... | open (2026-12-16: the log is limited to the first 32 lines; the timer catch-up ... |
 | M-293 | NT limits: Get/SetContextThread and MapViewOfSection only on self, DuplicateObject only from self, Suspend via SIGSTOP (a Linux SIGCONT resumes), ... | open |
 | M-295 | AHCI has no error recovery: on a task-file error or timeout the port is not stopped, cleared and restarted, so on real HBAs one media error leaves the unit ... | open (2026-12-18: the error recovery - stop, clear and restart the port after ... |
-| M-296 | GPT readers use only the primary header with no fallback to the backup (a torn primary array reads as unpartitioned); the stale-write guard covers only LBA 0; ... | open |
+| M-296 | GPT readers use only the primary header with no fallback to the backup (a torn primary array reads as unpartitioned); the stale-write guard covers only LBA 0; ... | open, in part: the reader falls back to the backup GPT in the disk's last ... |
 | M-298 | Raw block device: partial-sector writes read-modify-write non-atomically, `busy` judged only at open, BLKROGET always 0, no BLKRRPART; BLKCUT test ioctl ... | open |
 | M-299 | read/write have no MAX_RW_COUNT clamp: /dev/zero, /dev/urandom and block devices loop the whole length in one non-preemptible syscall; ESC[2J/alt-screen on the ... | open (2026-12-18: a MAX_RW_COUNT clamp was tried and dropped - the dispatch ... |
 | M-300 | A non-boot disk whose LBA 0 starts with VIBEOS-KLOG-1 is adopted as the log disk and overwritten without confirmation; each INFO line is a synchronous sector ... | open |
