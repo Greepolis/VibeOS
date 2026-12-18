@@ -71,6 +71,8 @@ static long linux_sa_in(uint64_t uptr, uint64_t len64, vibeos_sockaddr_t *a, uin
     a->ip = 0;
     a->port = 0;
     a->path_len = 0;
+    a->mnt = 0;
+    a->node = 0;
     if (len < 0 || (uint32_t)len > LINUX_SA_MAX) {
         return -VIBEOS_EINVAL;
     }
@@ -218,7 +220,13 @@ static long linux_unix_target(vibeos_sockaddr_t *a) {
     if ((w.node.mode & VIBEOS_S_IFMT) != VIBEOS_S_IFSOCK) {
         return -VIBEOS_ECONNREFUSED;
     }
-    return linux_may(&w.node, VIBEOS_MAY_WRITE);
+    if ((r = linux_may(&w.node, VIBEOS_MAY_WRITE)) != 0) {
+        return r;
+    }
+    /* The node judged is the node used (M-312). */
+    a->mnt = w.mnt;
+    a->node = w.node.id;
+    return 0;
 }
 
 /* ---- descriptors ------------------------------------------------------------------- */
@@ -396,6 +404,8 @@ static long linux_sys_bind(uint64_t fd, uint64_t addr, uint64_t len) {
                 goto out;
             }
             linux_own_node(&w, &node);
+            a.mnt = w.mnt;
+            a.node = node.id;
         }
     }
     r = f->ops->sockops->bind(f, &a);

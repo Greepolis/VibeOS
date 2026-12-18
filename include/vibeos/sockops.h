@@ -35,6 +35,12 @@ typedef struct {
     uint16_t port;
     uint16_t path_len;
     char path[VIBEOS_SA_PATH_MAX];
+    /* The node the path named when the personality walked it as the caller,
+     * or a null mnt for none. A local socket uses it rather than walking the
+     * path again for itself: a component swapped in between reached a socket
+     * the caller could not (M-312). */
+    void *mnt;   /* a vibeos_fsmount_t *, which this header does not include */
+    uint64_t node;
 } vibeos_sockaddr_t;
 
 /* A piece of user memory. */

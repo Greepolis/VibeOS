@@ -258,6 +258,11 @@ static long ux_node(const vibeos_sockaddr_t *a, vibeos_fsmount_t **mnt, uint64_t
     uint32_t k;
     int r;
 
+    if (a->mnt) {
+        *mnt = (vibeos_fsmount_t *)a->mnt;
+        *node = a->node;
+        return 0;
+    }
     for (k = 0; k < a->path_len && k < VIBEOS_SA_PATH_MAX; k++) {
         path[k] = a->path[k];
     }
