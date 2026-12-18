@@ -8765,6 +8765,24 @@ int test_linux_gaps(void) {
         (void)kf_poke((uint64_t)at, &c, 1);
         expect(SYS2(11, (uint64_t)at, 4096) == 0 && sys(9, 0, 4096, 3, 2, (uint64_t)fd, 0, 0) > 0,
                "and a fresh mapping of it after an munmap is the file's too");
+        {
+            /* M-324: the table lets a file go when the last region naming it
+             * is unmapped, not when it next fills. */
+            const vibeos_mm_t *mm = ks_ps(ks_current())->mm;
+            uint32_t k, held = 0;
+            long again = sys(9, 0, 4096, 3, 2, (uint64_t)fd, 0, 0);
+
+            (void)SYS2(11, (uint64_t)at, 4096);
+            for (k = 0; k < VIBEOS_MM_MAPPED_FILES; k++) {
+                held += mm->mapped[k] != 0;
+            }
+            expect(again > 0 && held == 1u, "two mappings of one file hold one slot");
+            (void)SYS2(11, 0, 0x7fffffff000ull);
+            for (held = 0, k = 0; k < VIBEOS_MM_MAPPED_FILES; k++) {
+                held += mm->mapped[k] != 0;
+            }
+            expect(held == 0u, "and once nothing maps it, munmap lets the file go (M-324)");
+        }
     }
 
     /* memfd_create (319), L3: seals. */

@@ -15,3 +15,9 @@
                           file_id ? file_id : tag, file_id ? off | VIBEOS_MM_MAPPED_TAG : 0) != 0) {
 +++ new
                           tag, 0) != 0) {
+
+### munmap keeps a file nobody maps (M-324; "and once nothing maps it, munmap lets the file go")
+--- old
+            (void)linux_mapped_sweep(ks_ps(me)->mm);
++++ new
+            (void)0;

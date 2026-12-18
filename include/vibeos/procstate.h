@@ -118,7 +118,10 @@ typedef struct vibeos_image {
  * other's list, which could then map over it, under a different lock.
  * Threads share the process state and so this; a CLONE_VM child shares this
  * alone; fork and exec make a new one. */
-#define VIBEOS_MM_MAPPED_FILES 64u
+/* Distinct files one address space has private mappings of at once: a
+ * program with many shared libraries maps one each, and 64 was reachable
+ * (M-324). A slot is given back when no region names its file any more. */
+#define VIBEOS_MM_MAPPED_FILES 128u
 /* Positional, as an image's HW_IMAGE_RVA_TAG (bit 62) is: a split or a merge
  * adds to the offset and keeps the bit. */
 #define VIBEOS_MM_MAPPED_TAG (1ull << 61)
