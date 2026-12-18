@@ -250,6 +250,19 @@ static void load_manifest(void) {
                      (uint64_t)(sizeof(manifest_text) - 1u - (uint64_t)got))) > 0) {
         got += n;
     }
+    /* A manifest longer than the buffer used to be cut silently, its last
+     * line read as whatever part of it fitted (M-303). Said, and the cut
+     * line dropped: a service half-named is not started. */
+    if (got == (int64_t)sizeof(manifest_text) - 1) {
+        char more;
+
+        if (sys3(SYS_read, (uint64_t)fd, (uint64_t)(uintptr_t)&more, 1) > 0) {
+            say("NATIVE_INIT_MANIFEST truncated", 0, got, -1);
+            while (got > 0 && manifest_text[got - 1] != '\n') {
+                got--;
+            }
+        }
+    }
     sys3(SYS_close, (uint64_t)fd, 0, 0);
     manifest_text[got] = 0;
 
