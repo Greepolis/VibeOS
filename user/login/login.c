@@ -467,8 +467,22 @@ static void become(const account_t *a) {
     _exit(127);
 }
 
+/* Longer after each failure in a row, up to half a minute, and back to the
+ * start after a login that worked (M-304): a fixed two seconds let a guesser
+ * try thirty passwords a minute for ever. */
+static unsigned g_failures;
+
 static void pause_after_failure(void) {
     struct timespec t = {.tv_sec = 2, .tv_nsec = 0};
+    unsigned k;
+
+    for (k = 0; k < g_failures && t.tv_sec < 30; k++) {
+        t.tv_sec *= 2;
+    }
+    if (t.tv_sec > 30) {
+        t.tv_sec = 30;
+    }
+    g_failures++;
 
     while (nanosleep(&t, &t) != 0 && errno == EINTR) {
     }
@@ -528,6 +542,7 @@ int main(void) {
             say("Login incorrect\n");
             continue;
         }
+        g_failures = 0;
         child = fork();
         if (child == 0) {
             become(&a);
