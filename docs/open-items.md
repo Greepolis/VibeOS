@@ -97,7 +97,7 @@ is [next-steps.md](next-steps.md).
 | M-295 | AHCI has no error recovery: on a task-file error or timeout the port is not stopped, cleared and restarted, so on real HBAs one media error leaves the unit ... | open (2026-12-18: the error recovery - stop, clear and restart the port after ... |
 | M-296 | GPT readers use only the primary header with no fallback to the backup (a torn primary array reads as unpartitioned); the stale-write guard covers only LBA 0; ... | open |
 | M-298 | Raw block device: partial-sector writes read-modify-write non-atomically, `busy` judged only at open, BLKROGET always 0, no BLKRRPART; BLKCUT test ioctl ... | open |
-| M-299 | read/write have no MAX_RW_COUNT clamp: /dev/zero, /dev/urandom and block devices loop the whole length in one non-preemptible syscall; ESC[2J/alt-screen on the ... | open |
+| M-299 | read/write have no MAX_RW_COUNT clamp: /dev/zero, /dev/urandom and block devices loop the whole length in one non-preemptible syscall; ESC[2J/alt-screen on the ... | open (2026-12-18: a MAX_RW_COUNT clamp was tried and dropped - the dispatch ... |
 | M-300 | A non-boot disk whose LBA 0 starts with VIBEOS-KLOG-1 is adopted as the log disk and overwritten without confirmation; each INFO line is a synchronous sector ... | open |
 | M-301 | Block layer flags and stats not atomic, BLK_MAX_DEVICES 12, every non-ISA handler called for every vector (virtio ISR read-to-clear), virtio-blk legacy only ... | open |
 | M-302 | policy.c/security.c capability tokens and the user/ service, device, fs and net models are not called by any real path - simulations, not enforcement; ... | open |
