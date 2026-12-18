@@ -395,6 +395,19 @@ static long blk_ioctl(vibeos_file_t *f, uint64_t req, uint64_t arg) {
             seen = ks_disk_cut(i, n);
             return blk_put(arg, &seen, sizeof(seen));
         }
+        case VIBEOS_IOCTL_BLKRRPART: {
+            /* Read the table again (M-298): partitioning tools ask this after
+             * writing one, and since the table is kept (M-294) the answer
+             * matters - a table written by a path that is not a block device
+             * would otherwise stay unseen. The superuser's, as on Linux. */
+            vibeos_procstate_t *ps = ks_current() >= 0 ? ks_ps(ks_current()) : 0;
+
+            if (!ps || ps->cred.euid != 0u) {
+                return -VIBEOS_EACCES;
+            }
+            blk_table_changed(i);
+            return 0;
+        }
         case VIBEOS_IOCTL_BLKFLSBUF:
             /* Nothing is buffered here; what the device holds is flushed. */
             return ks_disk_flush(i) == 0 ? 0 : -VIBEOS_EIO;

@@ -33,6 +33,7 @@
 #define VIBEOS_IOCTL_SPTLCK 0x40045431u  /* TIOCSPTLCK: lock or unlock the slave    */
 /* And a disk's (F3 step 4), as e2fsprogs asks them. */
 #define VIBEOS_IOCTL_BLKROGET 0x125Eu        /* read-only? an int                  */
+#define VIBEOS_IOCTL_BLKRRPART 0x125Fu       /* read the partition table again     */
 #define VIBEOS_IOCTL_BLKGETSIZE 0x1260u      /* size in sectors, a long            */
 #define VIBEOS_IOCTL_BLKFLSBUF 0x1261u       /* write out what is buffered         */
 #define VIBEOS_IOCTL_BLKSSZGET 0x1268u       /* logical sector size, an int        */

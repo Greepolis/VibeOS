@@ -2956,7 +2956,17 @@ static void t_procdev(void) {
         disk[441] = 0xab;
         disk[442] = 0x34;
         disk[443] = 0x12;
-        vibeos_blkdev_forget_tables();
+        /* Asked the way a partitioning tool asks after writing a table
+         * (M-298): BLKRRPART on the disk, and the kept table is read again. */
+        {
+            long rfd = SYS2(2, ustr("/dev/vdb"), 0 /* O_RDONLY */);
+
+            expect(rfd >= 0 && SYS3(16, (uint64_t)rfd, 0x125Fu, 0) == 0,
+                   "BLKRRPART asks for the partition table to be read again (M-298)");
+            if (rfd >= 0) {
+                (void)SYS1(3, (uint64_t)rfd);
+            }
+        }
         expect(SYS3(89, ustr("/dev/disk/by-partuuid/1234abcd-03"), b, 64) == 10 &&
                memcmp(kf_uptr(b), "../../vdb3", 10) == 0 &&
                SYS3(89, ustr("/dev/disk/by-partuuid/1234abcd-02"), b, 64) == -VIBEOS_ENOENT,

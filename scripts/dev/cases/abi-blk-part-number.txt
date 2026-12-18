@@ -25,3 +25,10 @@
             g_blk_tables[i].valid = 1;
 +++ new
             g_blk_tables[i].valid = 0;
+
+### BLKRRPART answers and reads nothing again (M-298; "read again")
+--- old
+            blk_table_changed(i);
+            return 0;
++++ new
+            return 0;
