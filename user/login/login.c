@@ -404,6 +404,21 @@ static void become(const account_t *a) {
     char *argv[2], *none[1] = {0};
 
     set_signals(SIG_DFL);
+    /* What login itself carried that the session must not inherit (M-304):
+     * a blocked signal stays blocked across exec, a umask is kept, and any
+     * descriptor login held open - the shadow file among them, had one been
+     * left - would be the user's to read. */
+    {
+        sigset_t all;
+        int fd;
+
+        sigemptyset(&all);
+        (void)sigprocmask(SIG_SETMASK, &all, 0);
+        (void)umask(022);
+        for (fd = 3; fd < 256; fd++) {
+            (void)close(fd);
+        }
+    }
     if (setsid() < 0) {
         say("login: cannot give the session its terminal\n");
         _exit(1);
