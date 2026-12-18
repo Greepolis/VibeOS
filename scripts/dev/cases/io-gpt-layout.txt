@@ -27,3 +27,11 @@
         }
     }
     /* The stale check
+
+### the stale check reads sector 0 alone (M-296; "a view of a GPT since replaced")
+--- old
+    if (disk_sectors > 2ull) {
+        at[n++] = 1ull;
++++ new
+    if (0) {
+        at[n++] = 1ull;

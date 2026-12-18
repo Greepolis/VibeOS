@@ -35,18 +35,29 @@ static void wr32(uint8_t *p, uint32_t v) {
 int vibeos_parttab_checksum(vibeos_blockcache_t *bc, uint64_t disk_sectors,
                             uint32_t *out_checksum) {
     uint8_t sector[VIBEOS_BLOCK_SIZE];
+    uint64_t at[3];
+    uint32_t crc = 0xFFFFFFFFu, n = 0, k;
 
-    (void)disk_sectors;
     if (!bc || !out_checksum) {
         return -1;
     }
-    /* Sector 0 today. A GPT's header and entry array join this when the GPT
-     * writer lands; the function is shaped for it now so the callers that
-     * store a checksum do not have to change then. */
-    if (vibeos_blockcache_read(bc, 0, sector) != 0) {
-        return -1;
+    /* Sector 0, and both GPT headers - the primary at 1, the backup in the
+     * last sector (M-296). It covered sector 0 alone, so a GPT changed by
+     * somebody else since it was read was overwritten without a word: a
+     * protective MBR is the same bytes whatever the table behind it says.
+     * Each header carries its array's CRC, so the arrays are covered too. */
+    at[n++] = 0ull;
+    if (disk_sectors > 2ull) {
+        at[n++] = 1ull;
+        at[n++] = disk_sectors - 1ull;
     }
-    *out_checksum = vibeos_partition_crc32(sector, VIBEOS_BLOCK_SIZE);
+    for (k = 0; k < n; k++) {
+        if (vibeos_blockcache_read(bc, at[k], sector) != 0) {
+            return -1;
+        }
+        crc = vibeos_partition_crc32_update(crc, sector, VIBEOS_BLOCK_SIZE);
+    }
+    *out_checksum = crc ^ 0xFFFFFFFFu;
     return 0;
 }
 

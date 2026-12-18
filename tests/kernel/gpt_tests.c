@@ -360,6 +360,27 @@ static int test_gpt_refuses_a_stale_view(void) {
         printf("FAIL:gpt a stale view was accepted\n");
         return -1;
     }
+    /* A view taken of one GPT, and the GPT replaced by another behind it:
+     * the protective MBR in sector 0 is byte for byte the same, so a check
+     * of sector 0 alone let the old view write over the new table (M-296). */
+    {
+        uint32_t old_sum = 0;
+
+        if (vibeos_parttab_checksum(&bc, GT_SECTORS, &old_sum) != 0) {
+            return -1;
+        }
+        t.entry[0].sector_count -= 1u;
+        if (vibeos_parttab_write_gpt(&bc, GT_SECTORS, &t, &guard, g_gt_guid,
+                                     old_sum) != VIBEOS_PARTTAB_OK) {
+            printf("FAIL:gpt the second table did not go on\n");
+            return -1;
+        }
+        if (vibeos_parttab_write_gpt(&bc, GT_SECTORS, &t, &guard, g_gt_guid,
+                                     old_sum) != VIBEOS_PARTTAB_STALE) {
+            printf("FAIL:gpt a view of a GPT since replaced was accepted (M-296)\n");
+            return -1;
+        }
+    }
     return 0;
 }
 
