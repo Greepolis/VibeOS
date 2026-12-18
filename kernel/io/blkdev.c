@@ -147,7 +147,7 @@ const char *vibeos_blk_name(uint32_t device) {
  * rather than dropped. */
 static void count_result(vibeos_blk_result_t r) {
     if ((unsigned)r >= (unsigned)VIBEOS_BLK_RESULT_COUNT) {
-        g_stats.results[VIBEOS_BLK_BAD_REQUEST]++;
+        BLK_COUNT(g_stats.results[VIBEOS_BLK_BAD_REQUEST], 1);   /* atomic like the rest (M-301) */
         return;
     }
     BLK_COUNT(g_stats.results[r], 1);
