@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-169 open in 2 registers.
+168 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 105
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 104
 
 | ID | What | Status |
 |---|---|---|
@@ -91,7 +91,6 @@ is [next-steps.md](next-steps.md).
 | M-285 | One HKCU hive shared and writable by every user; one 16 MiB / 8192-key quota for the whole registry (a user denies root); save buffer ~1.06 MiB below the ... | open |
 | M-289 | nt_query_directory_file stats entries with kernel credentials (no x on the directory needed); FileName returns the global path to a chrooted process (R-108) | open |
 | M-290 | NT rename and setattr act on whatever is at the handle's path now, not on the handle's object (TOCTOU in sticky dirs) (R-109) | open |
-| M-291 | Hidden backing files /tmp/.ntsec-N (shared with memfd/shm) use a predictable counter with 8 O_EXCL attempts: pre-creating 8 names denies sections/shm/memfd to ... | open |
 | M-292 | Every unimplemented NT service prints a serial line under the console lock, unrated; NT waits poll every tick under the global objects lock; periodic timers ... | open (2026-12-16: the log is limited to the first 32 lines; the timer catch-up ... |
 | M-293 | NT limits: Get/SetContextThread and MapViewOfSection only on self, DuplicateObject only from self, Suspend via SIGSTOP (a Linux SIGCONT resumes), ... | open |
 | M-294 | Every /dev lookup of a non-static name (even a missing one) re-reads every disk's partition table sector by sector (~34 reads per GPT per disk) with no cache: ... | open |
