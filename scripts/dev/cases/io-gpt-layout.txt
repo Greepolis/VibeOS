@@ -15,3 +15,15 @@
                 e[56u + 2u * z] = (uint8_t)pp->name[z];
 +++ new
                 e[56u + z] = (uint8_t)pp->name[z];
+
+### write_mbr writes a start past 2^32 cut to 32 bits (M-296; "past 2^32 sectors")
+--- old
+            return VIBEOS_PARTTAB_PAST_END;
+        }
+    }
+    /* The stale check
++++ new
+            (void)0;
+        }
+    }
+    /* The stale check

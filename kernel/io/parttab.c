@@ -156,6 +156,18 @@ vibeos_parttab_result_t vibeos_parttab_write_mbr(
     if (rc != VIBEOS_PARTTAB_OK) {
         return rc;
     }
+    /* An MBR has four slots and 32-bit sector numbers. A fifth entry was
+     * dropped, and a start or a length past 2^32 was written cut to its low
+     * half - a partition somewhere else than the one asked for (M-296). Both
+     * are refused: a disk that large is GPT's. */
+    if (table->count > 4u) {
+        return VIBEOS_PARTTAB_BAD_ARGS;
+    }
+    for (i = 0; i < table->count; i++) {
+        if (table->entry[i].first_lba + table->entry[i].sector_count > 0xFFFFFFFFull) {
+            return VIBEOS_PARTTAB_PAST_END;
+        }
+    }
     /* The stale check comes after the table is validated and before anything
      * is written: a caller that hands over a table this layer will refuse
      * should be told why it was refused, not told its view is stale. */

@@ -109,6 +109,14 @@ int test_parttab(void) {
         return fail("a partition past the end of the disk was accepted", r);
     }
 
+    /* On a disk past 2^32 sectors an MBR cannot say where a partition
+     * starts: written cut to 32 bits it named a different range (M-296). */
+    one_entry(&t, 0x100000040ull, 128);
+    r = vibeos_parttab_write_mbr(&g_bc, 0x200000000ull, &t, &guard, sum);
+    if (r != VIBEOS_PARTTAB_PAST_END) {
+        return fail("an MBR entry past 2^32 sectors was written cut to 32 bits", r);
+    }
+
     memset(&t, 0, sizeof(t));
     t.count = 2;
     t.entry[0].first_lba = 64;  t.entry[0].sector_count = 128;
