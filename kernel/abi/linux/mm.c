@@ -1368,7 +1368,16 @@ uint32_t linux_shm_attached(uint32_t tag) {
 
         const vibeos_vma_t *prev = 0;
 
-        ks_mm_lock(held[k]);
+        /* Another process's lock, so a signal ends the wait (M-323): killed
+         * in it, this would have kept every hold above for ever. Interrupted,
+         * the count is unknown and is said to be one more - a segment is
+         * never reaped on a count that was cut short. */
+        if (ks_mm_lock_other(held[k]) != 0) {
+            for (; k < n; k++) {
+                ks_procstate_put(held[k]);
+            }
+            return count + 1u;
+        }
         /* An attachment is a run of the segment's regions, each going on where
          * the one before stopped. Counting the regions at offset 0 missed one
          * whose head had been unmapped - the rest starts further in - and a

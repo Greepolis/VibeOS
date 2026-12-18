@@ -81,8 +81,23 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
      * unavailable" and what a shell retries on. */
     /* RLIMIT_NPROC (L2 step 4) is the caller's, linux_fork_core below: it
      * holds a place for this creation for as long as this runs. */
+    pps = ks_ps(me);
+    if (!pps) {
+        /* A task that has let go of its process state is on its way out and
+         * has nothing to fork from. It cannot be here today - only exit lets
+         * go, and exit does not return - but everything below dereferences
+         * the pointer (code scanning, alert 147). */
+        return -VIBEOS_EINVAL;
+    }
+    /* The parent's address space, from here to the vma clone below: the page
+     * tables and the region list, which a sibling's brk, mmap, munmap or
+     * mprotect mutates. Taken before the child's slot, because a fatal signal
+     * ends this wait by ending the process, and a slot taken first was lost
+     * with it - one of 64, and a loop could take them all (M-323). */
+    ks_mm_lock(pps);
     idx = ks_task_alloc_for_user("fork");
     if (idx < 0) {
+        ks_mm_unlock(pps);
         /* DEBUG, not WARN. ks_task_alloc_for_user already prints a line
          * naming which rule refused, which is strictly more than this said -
          * and a warning that a service provokes on purpose is a warning people
@@ -94,23 +109,7 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
     }
     parent = ks_id(me);
     child = ks_id(idx);
-    pps = ks_ps(me);
     my_tenancy = ks_seq(idx);
-    if (!pps) {
-        /* A task that has let go of its process state is on its way out and
-         * has nothing to fork from. It cannot be here today - only exit lets
-         * go, and exit does not return - but everything below dereferences the
-         * pointer, and three callers in four of ks_ps check it (code scanning,
-         * alert 147). The slot is all that was taken. */
-        (void)ks_set_state(idx, VIBEOS_TASK_FREE, __func__);
-        return -VIBEOS_EINVAL;
-    }
-
-    /* From here to the vma clone below reads the parent's address space - the
-     * page tables and the region list - which a sibling thread's brk (and,
-     * once converted, mmap/munmap/mprotect) mutates. Held so fork sees one
-     * consistent state, not a walk racing a half-finished mapping. */
-    ks_mm_lock(pps);
     if (share) {
         ks_share_aspace(idx, me);
     } else if (ks_fork_aspace(idx, me) != 0) {

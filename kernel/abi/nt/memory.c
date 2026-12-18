@@ -161,6 +161,20 @@ void nt_mm_put(nt_mm_t *m) {
         ps = m->ps;                                      \
     } while (0)
 
+/* The address-space lock of the process a handle named. Its own is taken as
+ * every Linux call takes it; another's ends on a signal, so the caller gets
+ * back the hold nt_mm_get took instead of being killed in the middle of the
+ * wait with it (M-323). 0, or nonzero when the wait was interrupted. */
+static int nt_mm_lock(vibeos_procstate_t *ps) {
+    int me = ks_current();
+
+    if (me >= 0 && ks_ps(me) == ps) {
+        ks_mm_lock(ps);
+        return 0;
+    }
+    return ks_mm_lock_other(ps);
+}
+
 static int nt_get64(uint64_t uptr, uint64_t *v) {
     return nt_copy_in(v, uptr, sizeof(*v));
 }
@@ -275,7 +289,9 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
         return VIBEOS_STATUS_NO_MEMORY;
     }
 
-    ks_mm_lock(ps);
+    if (nt_mm_lock(ps) != 0) {
+        return VIBEOS_STATUS_ALERTED;
+    }
     if (type & (VIBEOS_NT_MEM_RESET | VIBEOS_NT_MEM_RESET_UNDO)) {
         start = want & ~0xFFFull;
         end = NT_PAGE_ROUND(want + size);
@@ -418,8 +434,7 @@ static void nt_allocate_undo(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64
 }
 
 void nt_mm_free(nt_mm_t *m, uint64_t base, uint64_t size) {
-    if (base != 0u) {
-        ks_mm_lock(m->ps);
+    if (base != 0u && nt_mm_lock(m->ps) == 0) {
         (void)vibeos_umem_unmap_vm(&m->v, m->ps, base, base + ((size + 0xFFFu) & ~0xFFFull));
         ks_mm_unlock(m->ps);
     }
@@ -685,7 +700,9 @@ static long nt_free_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t bas
     }
     start = want & ~0xFFFull;
 
-    ks_mm_lock(ps);
+    if (nt_mm_lock(ps) != 0) {
+        return NT_STATUS(VIBEOS_STATUS_ALERTED);
+    }
     r = vibeos_vma_find(&ps->mm->vmas, start);
     if (!r || r->alloc_base == 0u) {
         st = VIBEOS_STATUS_MEMORY_NOT_ALLOCATED;
@@ -784,7 +801,9 @@ static long nt_protect_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t 
     start = want & ~0xFFFull;
     end = NT_PAGE_ROUND(want + size);
 
-    ks_mm_lock(ps);
+    if (nt_mm_lock(ps) != 0) {
+        return NT_STATUS(VIBEOS_STATUS_ALERTED);
+    }
     r = vibeos_vma_find(&ps->mm->vmas, start);
     if (!r || !nt_in_alloc(ps, start, end, r->alloc_base, &reserved)) {
         st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;
@@ -861,7 +880,9 @@ static long nt_query_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t va
     }
     mbi.base_address = page;
 
-    ks_mm_lock(ps);
+    if (nt_mm_lock(ps) != 0) {
+        return NT_STATUS(VIBEOS_STATUS_ALERTED);
+    }
     r = vibeos_vma_find(&ps->mm->vmas, page);
     if (!r) {
         uint64_t next = ks_user_top();
@@ -960,7 +981,10 @@ static long nt_rw_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t base,
             st = VIBEOS_STATUS_ACCESS_VIOLATION;
             break;
         }
-        ks_mm_lock(ps);
+        if (nt_mm_lock(ps) != 0) {
+            st = VIBEOS_STATUS_ALERTED;
+            break;
+        }
         ok = nt_vm_reach(m, va, write) == 0 &&
              ks_vm_copy(&m->v, va, bounce, (uint32_t)chunk, write) == 0;
         ks_mm_unlock(ps);
@@ -993,7 +1017,9 @@ uint32_t nt_mm_write(nt_mm_t *m, uint64_t va, void *src, uint64_t len) {
         if (chunk > 4096u - ((va + done) & 0xFFFull)) {
             chunk = 4096u - ((va + done) & 0xFFFull);
         }
-        ks_mm_lock(m->ps);
+        if (nt_mm_lock(m->ps) != 0) {
+            return VIBEOS_STATUS_ALERTED;
+        }
         ok = nt_vm_reach(m, va + done, 1) == 0 &&
              ks_vm_copy(&m->v, va + done, b + done, (uint32_t)chunk, 1) == 0;
         ks_mm_unlock(m->ps);

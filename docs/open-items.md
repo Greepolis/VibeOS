@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-174 open in 2 registers.
+173 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 110
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 109
 
 | ID | What | Status |
 |---|---|---|
@@ -120,7 +120,6 @@ is [next-steps.md](next-steps.md).
 | M-320 | The gate's third boot - the one after the power cut, on the same disk - stopped once at `Calling ExitBootServices()...` with nothing from the kernel after it ... | open (one occurrence) |
 | M-321 | One gate boot of six (2026-12-11, the #259-#261 run, which changes only which close paths drop POSIX record locks and mq_notify) failed ... | open (one occurrence) |
 | M-322 | One gate boot of six (2026-12-11, the M-208 run, which only rate-limits a fault line) failed `nc_in_not_received`: the guest's `nc -l` printed ... | open (three occurrences; host side: reset by the guest) |
-| M-323 | (addendum eb360894, R-138) A fatal signal taken inside `mm_lock_wait` (the `!other` branch of `ks_mm_lock`) kills the group from the middle of the wait, so ... | open |
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 64
