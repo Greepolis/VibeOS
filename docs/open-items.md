@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-168 open in 2 registers.
+167 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 104
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 103
 
 | ID | What | Status |
 |---|---|---|
@@ -93,7 +93,6 @@ is [next-steps.md](next-steps.md).
 | M-290 | NT rename and setattr act on whatever is at the handle's path now, not on the handle's object (TOCTOU in sticky dirs) (R-109) | open |
 | M-292 | Every unimplemented NT service prints a serial line under the console lock, unrated; NT waits poll every tick under the global objects lock; periodic timers ... | open (2026-12-16: the log is limited to the first 32 lines; the timer catch-up ... |
 | M-293 | NT limits: Get/SetContextThread and MapViewOfSection only on self, DuplicateObject only from self, Suspend via SIGSTOP (a Linux SIGCONT resumes), ... | open |
-| M-294 | Every /dev lookup of a non-static name (even a missing one) re-reads every disk's partition table sector by sector (~34 reads per GPT per disk) with no cache: ... | open |
 | M-295 | AHCI has no error recovery: on a task-file error or timeout the port is not stopped, cleared and restarted, so on real HBAs one media error leaves the unit ... | open (2026-12-18: the error recovery - stop, clear and restart the port after ... |
 | M-296 | GPT readers use only the primary header with no fallback to the backup (a torn primary array reads as unpartitioned); the stale-write guard covers only LBA 0; ... | open |
 | M-298 | Raw block device: partial-sector writes read-modify-write non-atomically, `busy` judged only at open, BLKROGET always 0, no BLKRRPART; BLKCUT test ioctl ... | open |
