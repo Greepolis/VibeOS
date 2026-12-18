@@ -99,7 +99,7 @@ is [next-steps.md](next-steps.md).
 | M-301 | Block layer flags and stats not atomic, BLK_MAX_DEVICES 12, every non-ISA handler called for every vector (virtio ISR read-to-clear), virtio-blk legacy only ... | open, in part (2026-12-18): enumeration no longer stops at a failing adapter - ... |
 | M-302 | policy.c/security.c capability tokens and the user/ service, device, fs and net models are not called by any real path - simulations, not enforcement; ... | open |
 | M-303 | init's say() builds into line[128] unbounded (a long service name overflows PID 1's stack); manifest truncated at 2048 silently; empty manifest exits init; ... | open (2026-12-16: say() bounded - a name stops 45 bytes short of the line, ... |
-| M-304 | login: first boot reads /etc/shadow with one 8 KiB read and rewrites it truncated; become() resets little; no lockout or failed-login log; fgets(512) splits ... | open |
+| M-304 | login: first boot reads /etc/shadow with one 8 KiB read and rewrites it truncated; become() resets little; no lockout or failed-login log; fgets(512) splits ... | open, in part: the first-boot rewrite reads /etc/shadow to its end and refuses ... |
 | M-305 | vibeos-install auto overwrites the first free whole disk without confirmation; a failure after the GPT leaves a half-installed disk, dd not verified; ... | open |
 | M-306 | Kernel built -fno-stack-protector, -no-pie at a fixed 0x4000000, no -fcf-protection/-fstack-clash-protection, no -Werror on the core: every gadget's address is ... | open |
 | M-307 | check-pool-quota.py excludes kernel/arch, misses non-_t and non-static tables, passes on the word `quota:` and never checks a declared quota is enforced; its ... | open |
