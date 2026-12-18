@@ -342,6 +342,12 @@ SPECIAL_DIR_MODES = {"tmp": 0o1777, "var/tmp": 0o1777, "root": 0o700, "home/vibe
 EXECUTABLE_DIRS = ("usr/bin", "usr/lib", "win")
 
 
+# Files no other user may read (M-305). make-boot-disk.py used to be the only
+# thing that made /etc/shadow 0600, so any image built from this tree by
+# another route had every password hash readable by everybody.
+SPECIAL_FILE_MODES = {"etc/shadow": 0o600}
+
+
 def normalise_modes(out):
     for d, dirs, files in os.walk(out):
         rel = os.path.relpath(d, out).replace(os.sep, "/")
@@ -353,7 +359,8 @@ def normalise_modes(out):
                 continue
             executable = any(rel == x or rel.startswith(x + "/") for x in EXECUTABLE_DIRS) or \
                 rel.startswith("corpus")
-            os.chmod(p, 0o755 if executable else 0o644)
+            os.chmod(p, SPECIAL_FILE_MODES.get(rel + "/" + name if rel else name,
+                                               0o755 if executable else 0o644))
 
 
 # What the firmware and the kernel read from the ESP. The kernel's loop
