@@ -289,12 +289,22 @@ static int first_boot_one(void) {
     if (fd < 0) {
         return 0;
     }
-    r = read(fd, text, sizeof(text) - 1);
+    /* The whole file, or nothing (M-304): one read could come back short,
+     * and the rewrite below would then have stored only that much - every
+     * account after it gone. A file that does not fit is not rewritten. */
+    n = 0;
+    while (n < sizeof(text) - 1 && (r = read(fd, text + n, sizeof(text) - 1 - n)) > 0) {
+        n += (size_t)r;
+    }
+    if (n == sizeof(text) - 1 && read(fd, two, 1) > 0) {
+        close(fd);
+        say("login: /etc/shadow is too long to rewrite\n");
+        return -1;
+    }
     close(fd);
-    if (r <= 0) {
+    if (n == 0) {
         return 0;
     }
-    n = (size_t)r;
     text[n] = 0;
     mark = strstr(text, ":" FIRSTBOOT ":");
     if (!mark) {
