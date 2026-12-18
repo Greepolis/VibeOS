@@ -20,3 +20,9 @@
             (disk_sectors != 0u && end > disk_sectors)) {
 +++ new
             (0 && disk_sectors != 0u && end > disk_sectors)) {
+
+### a torn primary GPT is not recovered from the backup (M-296; "falls back to the backup GPT")
+--- old
+            (disk_sectors < 3u ||
++++ new
+            (1 ||

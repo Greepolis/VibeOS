@@ -7,6 +7,6 @@
 
 ### the streaming reader skips the entry array's CRC
 --- old
-        if ((crc ^ 0xFFFFFFFFu) != array_crc) {
+    if ((crc ^ 0xFFFFFFFFu) != array_crc) {
 +++ new
-        if (0) {
+    if (0) {

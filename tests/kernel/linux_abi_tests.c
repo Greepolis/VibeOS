@@ -2922,8 +2922,16 @@ static void t_procdev(void) {
          * change it - so the tables are forgotten by hand after each. */
         disk[2 * 512 + 40] ^= 1u;   /* the first entry's start, in the primary array */
         vibeos_blkdev_forget_tables();
+        /* The backup at the disk's end still checks, and is read instead
+         * (M-296): a torn primary used to read as no partitions at all. */
+        expect(SYS2(4, ustr("/dev/vdb1"), st) == 0,
+               "a primary entry array that fails its CRC falls back to the backup GPT (M-296)");
+        /* The backup array torn as well - the sector before its header, the
+         * disk's last 33 - and neither copy checks. */
+        disk[(KF_DISK_SECTORS - 33u) * 512u + 40u] ^= 1u;
+        vibeos_blkdev_forget_tables();
         expect(SYS2(4, ustr("/dev/vdb1"), st) == -VIBEOS_ENOENT,
-               "an entry array that fails its CRC names no partition");
+               "an entry array that fails its CRC in both copies names no partition");
         memset(disk, 0x22, 2 * 512);
         vibeos_blkdev_forget_tables();
         expect(SYS2(4, ustr("/dev/vdb1"), st) == -VIBEOS_ENOENT,

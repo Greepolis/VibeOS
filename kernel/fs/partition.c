@@ -355,11 +355,52 @@ int vibeos_partition_parse_gpt(const void *header, const void *entries,
     return 0;
 }
 
+/* One copy of the GPT - its header at `at` and the array it names - into
+ * `out`. 0, or -1 with out->count 0. */
+static int gpt_read_copy(vibeos_partition_read_fn read, void *ctx, uint64_t disk_sectors,
+                         uint64_t at, uint8_t *h, uint8_t *sec, vibeos_parttable_t *out) {
+    uint32_t count, size, array_crc, crc = 0xFFFFFFFFu, i, per;
+    uint64_t lba, bytes, done = 0;
+
+    out->count = 0;
+    if (read(ctx, at, h) != 0 || gpt_header(h, &count, &size, &array_crc, &lba) != 0) {
+        return -1;
+    }
+    /* Whole entries in whole sectors only: every tool writes 128-byte
+     * entries, and a size that does not divide a sector is refused rather
+     * than reassembled across sector boundaries. */
+    if (512u % size != 0u || count > 4096u || lba < 2u ||
+        (disk_sectors != 0u && lba + ((uint64_t)count * size + 511u) / 512u > disk_sectors)) {
+        return -1;
+    }
+    per = 512u / size;
+    bytes = (uint64_t)count * size;
+    while (done < bytes) {
+        uint32_t n = bytes - done < 512u ? (uint32_t)(bytes - done) : 512u;
+
+        if (read(ctx, lba + done / 512u, sec) != 0) {
+            out->count = 0;
+            return -1;
+        }
+        crc = vibeos_partition_crc32_update(crc, sec, n);
+        for (i = 0; i < per && i * size < n; i++) {
+            if (gpt_take(sec + i * size, (uint32_t)(done / size) + i + 1u, disk_sectors, out) != 0) {
+                out->count = 0;
+                return -1;
+            }
+        }
+        done += n;
+    }
+    if ((crc ^ 0xFFFFFFFFu) != array_crc) {
+        out->count = 0;
+        return -1;
+    }
+    return 0;
+}
+
 int vibeos_partition_read(vibeos_partition_read_fn read, void *ctx, uint64_t disk_sectors,
                           uint8_t scratch[1024], vibeos_parttable_t *out) {
     uint8_t *h, *sec;
-    uint32_t count, size, array_crc, crc = 0xFFFFFFFFu, i, per;
-    uint64_t lba, bytes, done = 0;
     int protective = 0;
 
     /* h and sec are derived after this check: arithmetic on a null scratch
@@ -376,36 +417,13 @@ int vibeos_partition_read(vibeos_partition_read_fn read, void *ctx, uint64_t dis
         return -1;
     }
     if (protective) {
-        out->count = 0;
         out->is_gpt = 0;
-        if (read(ctx, 1, h) != 0 || gpt_header(h, &count, &size, &array_crc, &lba) != 0) {
-            return -1;
-        }
-        /* Whole entries in whole sectors only: every tool writes 128-byte
-         * entries, and a size that does not divide a sector is refused rather
-         * than reassembled across sector boundaries. */
-        if (512u % size != 0u || count > 4096u || lba < 2u ||
-            (disk_sectors != 0u && lba + ((uint64_t)count * size + 511u) / 512u > disk_sectors)) {
-            return -1;
-        }
-        per = 512u / size;
-        bytes = (uint64_t)count * size;
-        while (done < bytes) {
-            uint32_t n = bytes - done < 512u ? (uint32_t)(bytes - done) : 512u;
-
-            if (read(ctx, lba + done / 512u, sec) != 0) {
-                return -1;
-            }
-            crc = vibeos_partition_crc32_update(crc, sec, n);
-            for (i = 0; i < per && i * size < n; i++) {
-                if (gpt_take(sec + i * size, (uint32_t)(done / size) + i + 1u, disk_sectors, out) != 0) {
-                    return -1;
-                }
-            }
-            done += n;
-        }
-        if ((crc ^ 0xFFFFFFFFu) != array_crc) {
-            out->count = 0;
+        /* The primary, and when it does not check the backup in the disk's
+         * last sector, as Linux and every firmware fall back (M-296): a torn
+         * primary array used to read as a disk with no partitions. */
+        if (gpt_read_copy(read, ctx, disk_sectors, 1u, h, sec, out) != 0 &&
+            (disk_sectors < 3u ||
+             gpt_read_copy(read, ctx, disk_sectors, disk_sectors - 1u, h, sec, out) != 0)) {
             return -1;
         }
         out->is_gpt = 1;
