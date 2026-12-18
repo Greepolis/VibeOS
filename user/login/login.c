@@ -222,9 +222,12 @@ static int same_hash(const char *a, const char *b) {
 static int check_password(const char *name, const char *password, account_t *a) {
     char hash[160];
     const char *got;
-    int usable = find_account(name, a) && shadow_hash(name, hash, sizeof(hash)) && hash[0] == '$';
+    int usable = find_account(name, a) && shadow_hash(name, hash, sizeof(hash)) && strncmp(hash, "$6$", 3) == 0;
 
-    /* "!", "*", an empty field and !firstboot are no password at all. */
+    /* "!", "*", an empty field and !firstboot are no password at all - and so
+     * is any scheme but SHA-512, the one new_hash writes (M-304): a C library
+     * accepts MD5 and DES too, and a shadow line carrying one is a password
+     * nobody here chose that strength for. */
     got = crypt(password, usable ? hash : DUMMY_HASH);
     usable = usable && got && same_hash(got, hash);
     explicit_bzero(hash, sizeof(hash));
