@@ -1233,6 +1233,15 @@ static long linux_sys_pageinfo(uint64_t va, uint64_t out_uptr) {
             info.frame = 0u;
         }
     }
+    /* A page that is not the program's is described by its bits only. A
+     * Linux program's low window lies over the kernel's identity map, whose
+     * pages are present and not user, so asking about one of them returned
+     * eight bytes of kernel memory and its sharing (M-265). */
+    if (!(info.flags & VIBEOS_PAGE_USER)) {
+        info.frame = 0u;
+        info.owners = 0u;
+        info.first_word = 0u;
+    }
 
     /* Through the fault-tolerant copy: the range was checked above, but a
      * sibling's munmap of the output buffer can land after the check. */

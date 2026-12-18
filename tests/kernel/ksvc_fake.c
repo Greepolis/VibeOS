@@ -1453,10 +1453,23 @@ void kf_share_page(int slot, uint64_t va, uint64_t frame) {
     }
 }
 
+static uint64_t g_kf_kernel_page;
+
+void kf_kernel_page(uint64_t va) {
+    g_kf_kernel_page = va & ~0xfffull;
+}
+
 void ks_pageinfo(int slot, uint64_t va, vibeos_pageinfo_t *out) {
     uint32_t i;
 
     memset(out, 0, sizeof(*out));
+    if (g_kf_kernel_page != 0u && (va & ~0xfffull) == g_kf_kernel_page) {
+        out->frame = 5u;
+        out->flags = VIBEOS_PAGE_PRESENT | VIBEOS_PAGE_WRITE;
+        out->owners = 1u;
+        out->first_word = 0x6b65726e656c2121ull;
+        return;
+    }
     for (i = 0; i < g_shared_count; i++) {
         if (g_shared_pages[i].slot == slot && g_shared_pages[i].page == (va & ~0xfffull)) {
             out->frame = g_shared_pages[i].frame;

@@ -4346,6 +4346,24 @@ static void t_futex_shared(void) {
     kf_share_page(-1, 0, 0);
 }
 
+/* pageinfo describes a page that is not the program's by its bits only: the
+ * low window of a Linux program lies over the kernel's identity map, and the
+ * call read eight bytes of it out to anybody (M-265). Asked as root, so the
+ * frame index's own rule (M-177) is not what hides anything. */
+static void t_pageinfo_kernel(void) {
+    uint64_t out;
+    const vibeos_pageinfo_t *pi;
+
+    (void)fresh(182);
+    out = kf_ualloc(sizeof(vibeos_pageinfo_t));
+    pi = (const vibeos_pageinfo_t *)kf_uptr(out);
+    kf_kernel_page(0x200000ull);
+    expect(SYS2(1001, 0x200000ull, out) == 0 && (pi->flags & VIBEOS_PAGE_PRESENT) &&
+               !(pi->flags & VIBEOS_PAGE_USER) && pi->first_word == 0u && pi->owners == 0u && pi->frame == 0u,
+           "pageinfo of a kernel page says present and nothing of its contents");
+    kf_kernel_page(0);
+}
+
 /* The rest of futex (docs/abi/ L6 step 1). Two processes on one shared page,
  * as t_futex_shared, so that a word is the same word to both: a blocked wait
  * stays in the table here, and the other process's calls act on it. */
@@ -8605,6 +8623,7 @@ static void (*const g_handler_groups[])(void) = {
     t_unix,
     t_inotify_ltp,
     t_futex_shared,
+    t_pageinfo_kernel,
     t_futex_l6,
     t_futex_share,
     t_sched_l6,

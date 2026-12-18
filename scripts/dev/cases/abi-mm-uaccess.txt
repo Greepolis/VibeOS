@@ -26,3 +26,9 @@
             r = -VIBEOS_EFAULT;
         }
         ks_mm_unlock(ps);
+
+### pageinfo reads a kernel page out (M-265; t_pageinfo_kernel: "pageinfo of a kernel page says present and nothing of its contents")
+--- old
+    if (!(info.flags & VIBEOS_PAGE_USER)) {
++++ new
+    if (0) {
