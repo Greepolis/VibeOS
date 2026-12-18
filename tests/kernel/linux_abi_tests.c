@@ -2818,6 +2818,20 @@ static void t_procdev(void) {
         (void)SYS1(3, (uint64_t)fd);
         expect(SYS2(2, ustr("/dev/vda"), 2) == -VIBEOS_EBUSY,
                "a disk the kernel is using refuses a writer");
+        /* And one that the kernel takes into use after a writer opened it
+         * refuses the writes that writer goes on making (M-298). */
+        {
+            extern void kf_disk_set_busy(int busy);
+            long wfd = SYS2(2, ustr("/dev/vdb"), 2);
+
+            kf_disk_set_busy(1);
+            expect(wfd >= 0 && SYS4(18, (uint64_t)wfd, b, 1, 0) == -VIBEOS_EBUSY,
+                   "a disk taken into use after the open refuses the writer's next write (M-298)");
+            kf_disk_set_busy(0);
+            if (wfd >= 0) {
+                (void)SYS1(3, (uint64_t)wfd);
+            }
+        }
         fd = SYS2(2, ustr("/dev/vda"), 0);
         expect(fd >= 0, "and takes a reader");
         {

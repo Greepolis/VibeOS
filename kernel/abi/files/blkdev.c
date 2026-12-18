@@ -259,6 +259,12 @@ static long blk_pio(vibeos_file_t *f, uint64_t ubuf, uint64_t len, uint64_t off,
     if (!write) {
         return blk_io(t.disk, t.first, t.sectors * BLK_SECTOR, ubuf, len, off, 0);
     }
+    /* Asked again at every write, not only at open (M-298): a writer opened
+     * before the kernel mounted the disk or made it swap went on writing
+     * under the filesystem that had taken it. */
+    if (t.busy) {
+        return -VIBEOS_EBUSY;
+    }
     ks_lock_preemptible(&g_blk_write_lock);
     r = blk_io(t.disk, t.first, t.sectors * BLK_SECTOR, ubuf, len, off, 1);
     ks_unlock_preemptible(&g_blk_write_lock);

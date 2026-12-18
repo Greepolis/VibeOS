@@ -32,3 +32,13 @@
             return 0;
 +++ new
             return 0;
+
+### a writer opened before the disk was taken goes on writing (M-298; "refuses the writer's next write")
+--- old
+    if (t.busy) {
+        return -VIBEOS_EBUSY;
+    }
++++ new
+    if (0) {
+        return -VIBEOS_EBUSY;
+    }

@@ -1951,6 +1951,13 @@ int kf_disk_write_cb(void *ctx, uint64_t lba, const void *buf) {
     return ks_disk_rw(1u, lba, 1u, (void *)buf, 1) == 0 ? 0 : -1;
 }
 
+/* vdb taken into use after a writer opened it (M-298). */
+static int g_kf_vdb_busy;
+
+void kf_disk_set_busy(int busy) {
+    g_kf_vdb_busy = busy;
+}
+
 int ks_disk_get(uint32_t i, ks_disk_t *out) {
     if (i >= 2u) {
         return -1;
@@ -1961,7 +1968,7 @@ int ks_disk_get(uint32_t i, ks_disk_t *out) {
     out->name[3] = 0;
     out->rdev = (254u << 8) | (i * 16u);
     out->sectors = KF_DISK_SECTORS;
-    out->busy = i == 0u;
+    out->busy = i == 0u || g_kf_vdb_busy;
     return 0;
 }
 
