@@ -195,9 +195,14 @@ case $D in *[0-9]) S=${D}p ;; *) S=$D ;; esac
 for n in 1 2 4; do
     [ -b $S$n ] || fail no_partition:$S$n
 done
+# Read back what was written (M-305): dd's status says the writes were
+# accepted, not that the partition holds the image.
+same() { sync; head -c "$(wc -c < "$1")" "$2" | cmp -s - "$1"; }
 dd if=$P/esp.img of=${S}1 bs=65536 2>/dev/null || fail esp
+same $P/esp.img ${S}1 || fail esp_differs
 say esp=ok
 dd if=$P/system.img of=${S}2 bs=65536 2>/dev/null || fail system
+same $P/system.img ${S}2 || fail system_differs
 say system=ok
 # By path: BusyBox's shell runs its own applet for a bare name it has, and
 # its mke2fs makes ext2 and knows no -t.
