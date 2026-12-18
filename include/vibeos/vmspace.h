@@ -406,6 +406,8 @@ void vibeos_vmspace_set_race_hook(void (*fn)(uint64_t phys));
  * resolving on another core would have stored - an interleaving a few
  * instructions wide, which a harness cannot otherwise reach. */
 void vibeos_vmspace_set_fork_race_hook(void (*fn)(uint64_t *pte));
+/* Between unmap's read of a present entry and its exchange (M-309). */
+void vibeos_vmspace_set_unmap_race_hook(void (*fn)(uint64_t *pte));
 
 
 int vibeos_vmspace_fault(vibeos_vmspace_t *as, uint64_t va, int write);

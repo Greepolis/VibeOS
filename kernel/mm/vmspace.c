@@ -660,6 +660,15 @@ int vibeos_vmspace_protect(vibeos_vmspace_t *as, uint64_t va,
     return 0;
 }
 
+/* Called between unmap's read of the entry and its exchange, as the fork and
+ * fault hooks are: a test changes the entry there the way the accessed bit
+ * or a swap-in on another core would (M-309). Null unless a test sets it. */
+static void (*g_unmap_race_hook)(uint64_t *pte);
+
+void vibeos_vmspace_set_unmap_race_hook(void (*fn)(uint64_t *pte)) {
+    g_unmap_race_hook = fn;
+}
+
 int vibeos_vmspace_unmap(vibeos_vmspace_t *as, uint64_t va) {
     uint64_t *pte;
     uint64_t entry;
@@ -672,6 +681,13 @@ int vibeos_vmspace_unmap(vibeos_vmspace_t *as, uint64_t va) {
     if (!pte) {
         return 0;
     }
+    /* A failed exchange is read again, not taken as "somebody else unmapped
+     * it" (M-309): the accessed and dirty bits, a clear_young or a sibling's
+     * swap-in change the entry without unmapping anything, and giving up left
+     * the page mapped with no region over it - its frame held to exit, and the
+     * old contents under the next mapping at that address. A second unmapper
+     * is still told apart: the entry it cleared reads back as not present. */
+again:
     entry = __atomic_load_n(pte, __ATOMIC_ACQUIRE);
     if ((entry & PTE_PRESENT) == 0u && (entry & VIBEOS_PTE_SWAPPED)) {
         /* A page in swap is unmapped like any other (M-063). It used to be
@@ -683,7 +699,7 @@ int vibeos_vmspace_unmap(vibeos_vmspace_t *as, uint64_t va) {
 
         if (!__atomic_compare_exchange_n(pte, &expected, 0ull, 0,
                                          __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-            return 0;   /* brought back in, or unmapped, by somebody else */
+            goto again;   /* brought back in, or unmapped, meanwhile */
         }
         if (g_be.swap_release) {
             g_be.swap_release((uint32_t)((entry & PTE_ADDR_MASK) >> 12), pte);
@@ -711,9 +727,12 @@ int vibeos_vmspace_unmap(vibeos_vmspace_t *as, uint64_t va) {
          * answer: the store decides who owns the release. */
         uint64_t expected = entry;
 
+        if (g_unmap_race_hook) {
+            g_unmap_race_hook(pte);
+        }
         if (!__atomic_compare_exchange_n(pte, &expected, 0ull, 0,
                                          __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-            return 0;   /* somebody else unmapped it; theirs to release */
+            goto again;   /* changed meanwhile; if unmapped, theirs to release */
         }
         if (g_be.invlpg) {
             g_be.invlpg(va);

@@ -25,6 +25,16 @@ int test_vmspace(void);
 #define VS_FRAMES 512u
 #define VS_BASE   0x200000ull
 
+/* Sets the accessed bit once, as the CPU does under unmap's feet (M-309). */
+static int g_unmap_race_armed;
+
+static void unmap_race_touch(uint64_t *pte) {
+    if (g_unmap_race_armed) {
+        g_unmap_race_armed = 0;
+        __atomic_or_fetch(pte, 1ull << 5, __ATOMIC_ACQ_REL);
+    }
+}
+
 static unsigned char *g_ram;
 
 static void *vs_map(uint64_t phys) {
@@ -205,7 +215,17 @@ int test_vmspace(void) {
     if (vibeos_vmspace_next_table(&as, 0x10000000000ull) != 0x18000000000ull) { goto fail; } /* no PDPT */
     if (vibeos_vmspace_next_table(&as, 0xFFFFFF8000001000ull) != 0ull) { goto fail; }        /* past the top */
 
-    if (vibeos_vmspace_unmap(&as, 0x8000000000ull) != 1) { goto fail; }
+    /* The entry changes between the read and the exchange - the accessed
+     * bit, here - and the unmap still happens (M-309): it used to give up
+     * and leave the page mapped with no region over it. */
+    g_unmap_race_armed = 1;
+    vibeos_vmspace_set_unmap_race_hook(unmap_race_touch);
+    if (vibeos_vmspace_unmap(&as, 0x8000000000ull) != 1) {
+        vibeos_vmspace_set_unmap_race_hook(0);
+        printf("FAIL:unmap gave up when the accessed bit moved under it\n");
+        goto fail;
+    }
+    vibeos_vmspace_set_unmap_race_hook(0);
     if (vibeos_frame_owners(f1) != 1u) { goto fail; }   /* the allocation's */
     if (vibeos_vmspace_unmap(&as, 0x8000000000ull) != 0) { goto fail; }
     if (vibeos_frame_owners(f1) != 1u) { goto fail; }   /* and not twice */

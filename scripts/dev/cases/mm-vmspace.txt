@@ -142,3 +142,9 @@
     if (write && !(__atomic_load_n(pte, __ATOMIC_ACQUIRE) & PTE_WRITE) &&
 +++ new
     if (0 && write && !(__atomic_load_n(pte, __ATOMIC_ACQUIRE) & PTE_WRITE) &&
+
+### unmap gives up when the entry changes under it (M-309; "unmap gave up when the accessed bit moved under it")
+--- old
+            goto again;   /* changed meanwhile; if unmapped, theirs to release */
++++ new
+            return 0;
