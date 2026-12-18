@@ -80,6 +80,10 @@ vibeos_file_t *vibeos_open_chrdev(uint32_t rdev, uint32_t flags, long *err);
 vibeos_file_t *vibeos_open_blkdev(uint32_t rdev, uint32_t flags, long *err);
 /* Tells /dev which disks there are; with the other files' reset. */
 void vibeos_blkdev_reset(void);
+/* Every disk's partition table is read again at the next question: for a
+ * writer that does not go through a block device - the kernel's own table
+ * writer (M-294). A write through a block device does this by itself. */
+void vibeos_blkdev_forget_tables(void);
 
 /* Pseudo-terminals (kernel/abi/files/pty.c, docs/shell/s1.md step 4). */
 extern const vibeos_file_ops_t vibeos_fops_ptmx;

@@ -19,3 +19,9 @@
     if (p->kind == VIBEOS_PART_EXTENDED || p->number == 0u || p->number > 15u) {
 +++ new
     if (p->number == 0u || p->number > 15u) {
+
+### a partition table is read again on every /dev question (M-294; "reads no partition table it has already read")
+--- old
+            g_blk_tables[i].valid = 1;
++++ new
+            g_blk_tables[i].valid = 0;

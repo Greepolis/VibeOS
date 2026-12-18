@@ -811,6 +811,7 @@ void hw_scratch_bringup(void) {
         } else {
             r = vibeos_parttab_write_mbr(&g_scratch_bc, HW_SCRATCH_SECTORS,
                                          &want, &guard, sum);
+            vibeos_blkdev_forget_tables();   /* not through a block device (M-294) */
             if (r != VIBEOS_PARTTAB_OK) {
                 verdict = vibeos_parttab_result_name(r);
             } else {

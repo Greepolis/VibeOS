@@ -2875,6 +2875,9 @@ static void t_procdev(void) {
                vibeos_parttab_checksum(&bc, KF_DISK_SECTORS, &sum) == 0 &&
                vibeos_parttab_write_gpt(&bc, KF_DISK_SECTORS, &t, &guard, guid, sum) == VIBEOS_PARTTAB_OK &&
                vibeos_blockcache_flush(&bc) == 0, "a GPT with two partitions goes onto vdb");
+        /* Written by the kernel's writer, not through /dev/vdb: the table /dev
+         * keeps is forgotten by whoever writes this way (M-294). */
+        vibeos_blkdev_forget_tables();
         expect(SYS2(4, ustr("/dev/vdb2"), st) == 0 && (memcpy(&sb, kf_uptr(st), sizeof(sb)), 1) &&
                sb.st_rdev == ((254u << 8) | 18u) && dir_type("/dev", "vdb1") == 6 &&
                dir_type("/dev", "vdb2") == 6 && SYS2(4, ustr("/dev/vdb3"), st) == -VIBEOS_ENOENT,
@@ -2902,10 +2905,27 @@ static void t_procdev(void) {
                SYS4(18, (uint64_t)fd, b, 1, 30 * 512) == -VIBEOS_ENOSPC,
                "a write at its end is short, and nothing lands past it");
         (void)SYS1(3, (uint64_t)fd);
+        /* Kept, the table is not read again for every name looked up
+         * (M-294): two lookups of a name that is not there read nothing. */
+        {
+            extern uint32_t vibeos_blkdev_table_reads;
+            uint32_t before;
+
+            (void)SYS2(4, ustr("/dev/vdb9"), st);
+            before = vibeos_blkdev_table_reads;
+            expect(SYS2(4, ustr("/dev/vdb9"), st) == -VIBEOS_ENOENT &&
+                   SYS2(4, ustr("/dev/nothing"), st) == -VIBEOS_ENOENT &&
+                   vibeos_blkdev_table_reads == before,
+                   "a /dev lookup reads no partition table it has already read (M-294)");
+        }
+        /* The disk changed under the kernel from here on, as no program can
+         * change it - so the tables are forgotten by hand after each. */
         disk[2 * 512 + 40] ^= 1u;   /* the first entry's start, in the primary array */
+        vibeos_blkdev_forget_tables();
         expect(SYS2(4, ustr("/dev/vdb1"), st) == -VIBEOS_ENOENT,
                "an entry array that fails its CRC names no partition");
         memset(disk, 0x22, 2 * 512);
+        vibeos_blkdev_forget_tables();
         expect(SYS2(4, ustr("/dev/vdb1"), st) == -VIBEOS_ENOENT,
                "a table that is gone takes its partitions with it");
 
@@ -2928,6 +2948,7 @@ static void t_procdev(void) {
         disk[441] = 0xab;
         disk[442] = 0x34;
         disk[443] = 0x12;
+        vibeos_blkdev_forget_tables();
         expect(SYS3(89, ustr("/dev/disk/by-partuuid/1234abcd-03"), b, 64) == 10 &&
                memcmp(kf_uptr(b), "../../vdb3", 10) == 0 &&
                SYS3(89, ustr("/dev/disk/by-partuuid/1234abcd-02"), b, 64) == -VIBEOS_ENOENT,

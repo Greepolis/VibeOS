@@ -44,17 +44,77 @@ static int blk_sector_read(void *ctx, uint64_t lba, void *buf) {
     return ks_disk_rw(*(const uint32_t *)ctx, lba, 1, buf, 0) == 0 ? 0 : -1;
 }
 
-/* Disk i's table, read now: nothing is kept, so a table the installer has
- * just written is what the next open sees. Zero partitions for a disk with
- * no table, or one that does not check. */
+/* Each disk's table as last read, kept until a write through a block device
+ * to that disk (M-294). It used to be read on every question - every /dev
+ * lookup of a name that was not a static one, a missing one included, read
+ * every disk's table a sector at a time, once per entry asked about - so any
+ * program could keep the root disk busy by looking up names. A table changes
+ * by a write through a block device, which forgets the disk's, or by the
+ * kernel's own writer, whose caller forgets them all. The generation says a write happened while the table was being read, and
+ * such a read is used but not kept. */
+#define BLK_TABLE_CACHED 8u
+
+static struct {
+    int valid;
+    uint32_t gen;
+    uint64_t sectors;
+    vibeos_parttable_t t;
+} g_blk_tables[BLK_TABLE_CACHED];
+static uint32_t g_blk_gen[BLK_TABLE_CACHED];
+static vibeos_lock_t g_blk_table_lock;
+
+uint32_t vibeos_blkdev_table_reads;   /* tables read from a disk: what the cache saves */
+
+static void blk_table_changed(uint32_t i) {
+    if (i < BLK_TABLE_CACHED) {
+        ks_lock(&g_blk_table_lock, __func__);
+        g_blk_gen[i]++;
+        g_blk_tables[i].valid = 0;
+        ks_unlock(&g_blk_table_lock);
+    }
+}
+
+void vibeos_blkdev_forget_tables(void) {
+    uint32_t i;
+
+    for (i = 0; i < BLK_TABLE_CACHED; i++) {
+        blk_table_changed(i);
+    }
+}
+
+/* Disk i's table. Zero partitions for a disk with no table, or one that does
+ * not check. Read outside the lock - a spinlock masks interrupts, and this is
+ * up to thirty-four disk reads. */
 static void blk_table(uint32_t i, uint64_t sectors, vibeos_parttable_t *t) {
     uint8_t scratch[1024];
+    uint32_t gen = 0;
 
+    if (i < BLK_TABLE_CACHED) {
+        ks_lock(&g_blk_table_lock, __func__);
+        if (g_blk_tables[i].valid && g_blk_tables[i].sectors == sectors) {
+            *t = g_blk_tables[i].t;
+            ks_unlock(&g_blk_table_lock);
+            return;
+        }
+        gen = g_blk_gen[i];
+        ks_unlock(&g_blk_table_lock);
+    }
+    __atomic_add_fetch(&vibeos_blkdev_table_reads, 1u, __ATOMIC_RELAXED);
     if (vibeos_partition_read(blk_sector_read, &i, sectors, scratch, t) != 0) {
         t->count = 0;
     }
     if (t->count > BLK_PART_MAX) {
         t->count = BLK_PART_MAX;
+    }
+    if (i < BLK_TABLE_CACHED) {
+        ks_lock(&g_blk_table_lock, __func__);
+        if (g_blk_gen[i] == gen) {
+            g_blk_tables[i].t = *t;
+            g_blk_tables[i].sectors = sectors;
+            g_blk_tables[i].gen = gen;
+            g_blk_tables[i].valid = 1;
+        }
+        ks_unlock(&g_blk_table_lock);
     }
 }
 
@@ -155,9 +215,15 @@ static long blk_io(uint32_t i, uint64_t base, uint64_t size, uint64_t ubuf, uint
             if (vibeos_uaccess_copy(run + skip, (const void *)(uintptr_t)(ubuf + done), n) != 0) {
                 return done > 0u ? (long)done : -VIBEOS_EFAULT;
             }
+            /* Whatever it wrote, the table may be part of it. Before the
+             * write as well as after: a read racing it must not keep the
+             * old one. */
+            blk_table_changed(i);
             if (ks_disk_rw(i, lba, sectors, run, 1) != 0) {
+                blk_table_changed(i);
                 return done > 0u ? (long)done : -VIBEOS_EIO;
             }
+            blk_table_changed(i);
         } else {
             if (ks_disk_rw(i, lba, sectors, run, 0) != 0) {
                 return done > 0u ? (long)done : -VIBEOS_EIO;
