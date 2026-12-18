@@ -46,9 +46,6 @@ ALLOWED = {
         "directory before it becomes the working directory (#181)",
     ("kernel/abi/mem/umem.c", "vibeos_umem_hidden_file"):
         "a kernel-made name for memfd's hidden file, which no program names",
-    ("kernel/abi/nt/file.c", "nt_case_resolve"):
-        "case folding of a name the NT layer then opens as the caller; the "
-        "walk only finds which spelling exists",
     ("kernel/abi/nt/file.c", "nt_parent_of"):
         "the parent of a path just walked as the caller, for its node",
     ("kernel/abi/nt/file.c", "nt_may_remove_path"):

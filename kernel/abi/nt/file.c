@@ -236,8 +236,13 @@ static void nt_root(char *out, uint32_t cap) {
 static void nt_case_resolve(char *path) {
     char root[VIBEOS_PATH_MAX];
     uint32_t start = 1, end;
+    vibeos_cred_t who;
 
     nt_root(root, sizeof(root));
+    /* Walked and listed as the caller (M-312): walked by the kernel for
+     * itself, the spelling of a name in a directory the caller may not read
+     * came back in the path it opened. */
+    nt_cred(&who);
     while (path[start]) {
         vibeos_path_t w, pw;
         char saved;
@@ -246,7 +251,7 @@ static void nt_case_resolve(char *path) {
         }
         saved = path[end];
         path[end] = 0;
-        if (vibeos_path_walk(root, root, path, 0u, &w) != 0 || !w.exists) {
+        if (vibeos_path_walk_as(root, root, path, 0u, &who, &w) != 0 || !w.exists) {
             vibeos_fsmount_t *m = 0;
             const char *tail = 0;
             char name[VIBEOS_NAME_MAX + 1u];
@@ -257,7 +262,8 @@ static void nt_case_resolve(char *path) {
             /* The parent, as the walk from the root finds it: its machine
              * path is what the mount table and the filesystem are asked by. */
             path[start - 1u] = 0;
-            if (vibeos_path_walk(root, root, start == 1u ? "/" : path, 0u, &pw) == 0 && pw.exists &&
+            if (vibeos_path_walk_as(root, root, start == 1u ? "/" : path, 0u, &who, &pw) == 0 && pw.exists &&
+                vibeos_cred_may(&who, 0, pw.node.mode, pw.node.uid, pw.node.gid, VIBEOS_MAY_READ) == 0 &&
                 vibeos_fs_resolve(pw.path, &m, &tail) == 0) {
                 while (*tail == '/') {
                     tail++;
