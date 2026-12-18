@@ -180,6 +180,10 @@ if [ "$D" = auto ]; then
         [ -b "$d" ] || continue
         ( : >> "$d" ) 2>/dev/null || continue
         [ "$(dd if=$d bs=11 count=1 2>/dev/null)" = VIBEOS-KLOG ] && continue
+        # Only a blank disk (M-305): unattended, nobody is there to say a disk
+        # with a partition table on it - an MBR or a GPT's protective one -
+        # holds nothing they want. Naming the disk is how to install over one.
+        [ "$(dd if=$d bs=1 skip=510 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 55aa ] && continue
         D=$d
         break
     done
