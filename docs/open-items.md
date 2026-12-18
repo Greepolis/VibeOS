@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-173 open in 2 registers.
+172 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 109
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 108
 
 | ID | What | Status |
 |---|---|---|
@@ -109,7 +109,6 @@ is [next-steps.md](next-steps.md).
 | M-306 | Kernel built -fno-stack-protector, -no-pie at a fixed 0x4000000, no -fcf-protection/-fstack-clash-protection, no -Werror on the core: every gadget's address is ... | open |
 | M-307 | check-pool-quota.py excludes kernel/arch, misses non-_t and non-static tables, passes on the word `quota:` and never checks a declared quota is enforced; its ... | open |
 | M-308 | apt packages unpinned in workflows and Dockerfile; SLSA generator referenced by tag; finding-to-discussion reads 100 discussions without paging (R-128) | open |
-| M-309 | vibeos_vmspace_unmap tries one compare-exchange and gives up if the entry changed (A/D bits, clear_young, a sibling's swap-in outside mm_busy): the page stays ... | open |
 | M-310 | mremap growth maps every new page eagerly (alloc+zero) instead of a DEMAND VMA, and moves page by page even where nothing is mapped, under the mm lock; ... | open, in part: the per-page cost is gone with H-049's walker for the parts that ... |
 | M-311 | Debug of historical bugs in hot paths: a 512-word fold before and after each COW copy, a page hash and six per-slot arrays per swap-out (same as R-v13-6) ... | open |
 | M-312 | unix connect/bind check permissions on one walk with credentials, then resolve the path again without credentials: a swapped component reaches a socket in a ... | open |
@@ -120,7 +119,7 @@ is [next-steps.md](next-steps.md).
 | M-320 | The gate's third boot - the one after the power cut, on the same disk - stopped once at `Calling ExitBootServices()...` with nothing from the kernel after it ... | open (one occurrence) |
 | M-321 | One gate boot of six (2026-12-11, the #259-#261 run, which changes only which close paths drop POSIX record locks and mq_notify) failed ... | open (one occurrence) |
 | M-322 | One gate boot of six (2026-12-11, the M-208 run, which only rate-limits a fault line) failed `nc_in_not_received`: the guest's `nc -l` printed ... | open (three occurrences; host side: reset by the guest) |
-| M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open |
+| M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 64
 
