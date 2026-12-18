@@ -138,6 +138,29 @@ static int same_name(const char *line, const char *name) {
     return n > 0 && strncmp(line, name, n) == 0 && line[n] == ':';
 }
 
+/* One whole line, or the next one if it does not fit (M-304). fgets hands
+ * an overlong line back in pieces, and the second piece is read as a line of
+ * its own - so a field a user may set (the comment in /etc/passwd) long
+ * enough to wrap could start a piece that looks like somebody's account. */
+static int whole_line(char *line, size_t cap, FILE *f) {
+    while (fgets(line, (int)cap, f)) {
+        size_t n = strlen(line);
+        int c;
+
+        if (n > 0 && line[n - 1] == '\n') {
+            return 1;
+        }
+        c = fgetc(f);
+        if (c == EOF) {
+            return 1;   /* the last line, without its newline */
+        }
+        while (c != EOF && c != '\n') {
+            c = fgetc(f);
+        }
+    }
+    return 0;
+}
+
 static int find_account(const char *name, account_t *a) {
     char line[512], num[16];
     FILE *f;
@@ -150,7 +173,7 @@ static int find_account(const char *name, account_t *a) {
     if (!f) {
         return 0;
     }
-    while (!found && fgets(line, sizeof(line), f)) {
+    while (!found && whole_line(line, sizeof(line), f)) {
         if (!same_name(line, name)) {
             continue;
         }
@@ -174,7 +197,7 @@ static int shadow_hash(const char *name, char *hash, size_t cap) {
     if (!f) {
         return 0;
     }
-    while (!found && fgets(line, sizeof(line), f)) {
+    while (!found && whole_line(line, sizeof(line), f)) {
         if (same_name(line, name)) {
             found = field(line, 1, hash, cap);
         }
