@@ -81,8 +81,17 @@ long vibeos_tty_job_check(uint32_t sig) { return vibeos_term_job_check(&g_consol
 /* Console writes whose leading bytes read as NUL. */
 uint64_t g_ring3_write_nul;
 
+/* How much of one write goes out under one hold of the console lock: to the
+ * first end of a line past the first number, or to the second. The whole write
+ * went out under one hold, interrupts masked, so a program writing a megabyte
+ * stopped every core that had a line to print (M-299). At an end of line,
+ * because the pieces are separate writes to whoever reads the log. */
+#define CON_HOLD_SOFT 2048u
+#define CON_HOLD_HARD 4096u
+
 static long console_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
     uint64_t i;
+    uint32_t held = 0;
     vibeos_tty_modes_t modes;
     int onlcr;
 
@@ -176,7 +185,7 @@ static long console_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
 
     /* User output goes to both consoles: the serial line (logs, CI) and the
      * display framebuffer (what a user in front of the machine sees). */
-    /* One critical section for the whole line, as before, with the bytes copied
+    /* One critical section for a line, of CON_HOLD_HARD bytes at most, with the bytes copied
      * in chunks inside it. That is safe under the console lock: a copy that
      * faults resumes at its recovery point before the trap handler prints
      * anything, so the fault path never asks for the lock this core holds. */
@@ -186,6 +195,7 @@ static long console_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
     for (i = 0; i < len; ) {
         char chunk[128];
         uint64_t n = len - i, k;
+        int cut = 0;
         if (n > sizeof(chunk)) {
             n = sizeof(chunk);
         }
@@ -195,15 +205,29 @@ static long console_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
             ks_con_unlock();
             return (i > 0u) ? (long)i : -VIBEOS_EFAULT;
         }
-        for (k = 0; k < n; k++) {
+        for (k = 0; k < n && !cut; k++) {
             char c = chunk[k];
             if (c == '\n' && onlcr) {
                 ks_con_putc('\r');
             }
             ks_con_putc(c);
             ks_console_echo(c);
+            held++;
+            cut = held >= CON_HOLD_HARD || (held >= CON_HOLD_SOFT && c == '\n');
         }
-        i += n;
+        i += k;
+        if (cut && i < len) {
+            ks_con_user_bytes(0);
+            ks_con_unlock();
+            if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
+                return (long)i;   /* what went out, as Linux's terminal says */
+            }
+            ks_breathe();
+            ks_con_lock();
+            ks_con_log_only("[HW][SYS] write(ring3): ");
+            ks_con_user_bytes(1);
+            held = 0;
+        }
     }
     ks_con_user_bytes(0);
     ks_con_unlock();

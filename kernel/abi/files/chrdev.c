@@ -40,6 +40,7 @@ static long chr_fill(uint64_t buf, uint64_t len, int random) {
             break;
         }
         done += n;
+        ks_breathe();
     }
     for (i = 0; i < CHR_CHUNK; i++) {
         ((volatile uint8_t *)chunk)[i] = 0;
@@ -92,6 +93,7 @@ static long chr_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         }
         vibeos_random_add(chunk, n, 0);
         done += n;
+        ks_breathe();
     }
     return (long)done;
 }

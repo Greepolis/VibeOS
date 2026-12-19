@@ -97,6 +97,7 @@ static long regular_pread(vibeos_file_t *f, uint64_t buf, uint64_t len, uint64_t
         if ((uint64_t)got < want) {
             break;   /* end of file */
         }
+        ks_breathe();
     }
     if (bounce != small) {
         ks_page_free(bounce, "read() bounce buffer");
@@ -292,6 +293,7 @@ static long regular_pwrite_direct(vibeos_file_t *f, uint64_t buf, uint64_t len, 
         if ((uint64_t)put < want) {
             break;   /* the filesystem is full: a short write, as Linux reports it */
         }
+        ks_breathe();
     }
     if (bounce != small) {
         ks_page_free(bounce, "write() bounce buffer");

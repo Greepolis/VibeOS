@@ -125,6 +125,12 @@ void ks_block_point(void);
 int ks_others_runnable(void);
 /* Give the core away until the clock has moved: what a wait with a deadline
  * does between looks at the time. Always returns, a tick later at most. */
+/* Let a pending interrupt in, and so the timer take the core from a task whose
+ * slice is over: between the pieces of a call that can be very long. A system
+ * call runs with interrupts masked, and one that neither waits nor returns
+ * holds its core for as long as it likes (M-299). Returns at once when nothing
+ * is pending; the caller holds no lock. */
+void ks_breathe(void);
 void ks_wait_tick(void);             /* a task giving up the core to wait: idle  */
 void ks_wake_waiters(void);            /* data, room or an end of file appeared    */
 int ks_signal_interrupts(int slot);    /* must a wait end, for a signal?           */

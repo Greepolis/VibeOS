@@ -69,6 +69,7 @@ static long nt_random(uint64_t buf, uint32_t len, uint64_t ret_len) {
             return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
         }
         done += n;
+        ks_breathe();
     }
     if (ret_len != 0u && nt_copy_out(ret_len, &done, sizeof(done)) != 0) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);

@@ -325,6 +325,7 @@ static long linux_sys_getrandom(uint64_t ubuf, uint64_t len, uint64_t flags) {
             break;
         }
         done += n;
+        ks_breathe();
     }
     for (i = 0; i < LINUX_RANDOM_CHUNK; i++) {
         ((volatile uint8_t *)chunk)[i] = 0;   /* what a caller asked for is theirs alone */

@@ -1033,6 +1033,8 @@ void ks_block_point(void) { kf_escape(KF_BLOCKED); }
 /* One task runs here at a time, and nothing else is ever waiting for it. */
 int ks_others_runnable(void) { return 0; }
 void ks_wait_tick(void) { ks_idle(); }
+/* One task runs here at a time: nothing to let in. */
+void ks_breathe(void) {}
 void ks_wake_waiters(void) {}
 int ks_signal_interrupts(int slot) {
     return (g_t[slot].id.sig_pending & ~g_t[slot].id.sig_blocked) != 0u;

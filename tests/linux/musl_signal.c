@@ -48,6 +48,7 @@
 #include <sys/mman.h>
 #include <termios.h>
 #include <poll.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -915,6 +916,81 @@ static void on_usr2(int s) {
     g_usr2 = 1;
 }
 
+/* M-299: one long system call that never waits does not keep its core. The
+ * reader and a watcher are held to the same core; a watcher that finds the
+ * buffer's first bytes written and its last ones not has run in the middle of
+ * the call. Not a counter read before and after: a whole slice fits between
+ * the call's end and the second look, and the first version of this passed
+ * with the kernel never giving the core away. A read can end inside one slice,
+ * so it is tried again. */
+static int breathe_check(void) {
+    const size_t len = 4u << 20;
+    char *p = mmap(0, len + 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    volatile uint32_t *seen = (volatile uint32_t *)(p + len);   /* [0] mid-call, [1] the watcher runs, [2] off its core */
+    volatile uint64_t *first = (volatile uint64_t *)p, *last = (volatile uint64_t *)(p + len - 8);
+    unsigned long one = 2, all = 0;
+    struct timespec a, b;
+    ssize_t got = 0;
+    pid_t c;
+    int fd = open("/dev/urandom", O_RDONLY), status, i;
+
+    if (p == MAP_FAILED || fd < 0 || syscall(SYS_sched_getaffinity, 0, sizeof(all), &all) < 0 ||
+        syscall(SYS_sched_setaffinity, 0, sizeof(one), &one) != 0) {
+        printf("SIG_FAIL: breathe: no pages or no core 1: errno=%d\n", errno);
+        return 0;
+    }
+    c = fork();   /* inherits the one core */
+    if (c == 0) {
+        for (;;) {
+            seen[1] = 1;
+            if (sched_getcpu() != 1) {
+                seen[2] = 1;
+            }
+            if (*last == 0 && *first != 0 && *last == 0) {
+                seen[0] = 1;
+            }
+        }
+    }
+    while (seen[1] == 0u) {
+        sched_yield();
+    }
+    /* Two busy tasks on core 1 while the other cores idle, for long enough to
+     * be switched between: what an idle core used to take one of (M-326), and
+     * the watcher then saw the read from outside. */
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    do {
+        if (sched_getcpu() != 1) {
+            seen[2] = 1;
+        }
+        clock_gettime(CLOCK_MONOTONIC, &b);
+    } while (seen[2] == 0u && (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000 < 300);
+    for (i = 0; i < 40 && seen[0] == 0u; i++) {
+        *first = 0;   /* this one first: the other order is what the watcher looks for */
+        *last = 0;
+        got = read(fd, p, len);
+        if (got != (ssize_t)len) {
+            break;
+        }
+    }
+    kill(c, SIGKILL);
+    waitpid(c, &status, 0);
+    syscall(SYS_sched_setaffinity, 0, sizeof(all), &all);
+    close(fd);
+    if (seen[2] != 0u) {
+        printf("SIG_FAIL: affinity: a process held to core 1 ran on another (M-326)\n");
+        status = 0;
+    } else {
+        status = seen[0] != 0u;
+    }
+    munmap(p, len + 4096);
+    printf("SIG_BREATHE: reads=%d seen=%d\n", i, status);
+    if (got != (ssize_t)len || !status) {
+        printf("SIG_FAIL: breathe: %d reads, the last %ld bytes, and nobody else ran during one\n", i, (long)got);
+        return 0;
+    }
+    return 1;
+}
+
 static int procdev_checks(void) {
     static char buf[8192];
     char path[64], want[32], link[256];
@@ -1012,6 +1088,8 @@ static int procdev_checks(void) {
         ok = 0;
     }
     close(fd);
+
+    ok &= breathe_check();
 
     /* A futex shared between two processes through a MAP_SHARED page of a
      * file, as LTP's checkpoint is; woken by the one, waited on by the other. */

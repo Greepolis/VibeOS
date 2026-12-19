@@ -103,6 +103,22 @@ void ks_block_point(void) {
     __asm__ __volatile__("sti; hlt" ::: "memory");
 }
 void ks_wait_tick(void) { ks_block_point(); }
+void ks_breathe(void) {
+    uint64_t rflags;
+
+    if (hw_current_task() < 0) {
+        return;
+    }
+    hw_sched_point("breathe");
+    /* Two instructions with interrupts on: the first after sti is still
+     * shadowed. The state comes back as it was, since a call that has waited
+     * already runs with them on. */
+    __asm__ __volatile__("pushfq; popq %0; sti; nop; nop; cli" : "=r"(rflags)::"memory");
+    hw_tlb_service_flush();
+    if (rflags & 0x200ull) {
+        __asm__ __volatile__("sti" ::: "memory");
+    }
+}
 int ks_others_runnable(void) {
     uint32_t i;
 
