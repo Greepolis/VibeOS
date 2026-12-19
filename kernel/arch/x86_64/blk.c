@@ -292,9 +292,16 @@ uint64_t vibeos_x86_64_blk_boot_rejected(void) {
     return g_boot_rejected;
 }
 
+/* Every disk's, not the boot disk's alone: the gate asserts this is zero, and
+ * a second disk that timed out was not in it (M-295). */
 uint64_t vibeos_x86_64_blk_timeouts(void) {
-    blk_adapter_t *a = blk_boot();
-    return a ? adapt_timeouts(a) : 0ull;
+    uint64_t total = 0;
+    uint32_t i;
+
+    for (i = 0; i < g_adapter_count; i++) {
+        total += adapt_timeouts(&g_adapters[i]);
+    }
+    return total;
 }
 
 /* How many disks came up, for a boot that wants to say so. */

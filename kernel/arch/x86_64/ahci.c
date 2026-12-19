@@ -327,9 +327,26 @@ static int ahci_err_recover(void) {
     return -1;
 }
 
+/* Can the controller reach every buffer? The upper halves of its pointers are
+ * written as zero, which is true while the kernel is linked low and would
+ * otherwise be a DMA into somebody else's page (M-295). */
+static int ahci_dma_below_4g(void) {
+    const uint64_t last = 0xFFFFFFFFull;
+
+    return (uint64_t)(uintptr_t)g_cmd_lists + sizeof(g_cmd_lists) - 1u <= last &&
+           (uint64_t)(uintptr_t)g_fises + sizeof(g_fises) - 1u <= last &&
+           (uint64_t)(uintptr_t)g_cmd_tables + sizeof(g_cmd_tables) - 1u <= last &&
+           (uint64_t)(uintptr_t)g_bounce + sizeof(g_bounce) - 1u <= last;
+}
+
 static int ahci_dev_init(void) {
     uint64_t abar = ahci_find();
     uint32_t ports, p;
+
+    if (!ahci_dma_below_4g()) {
+        vibeos_x86_64_serial_puts("[AHCI] a DMA buffer is above 4 GiB; driver not started\n");
+        return -1;
+    }
 
     if (abar == 0) {
         vibeos_x86_64_serial_puts("[AHCI] no AHCI controller on the PCI bus\n");
@@ -532,7 +549,7 @@ static void ahci_dev_irq(void) {
     }
 }
 
-static uint64_t g_timeouts;
+static uint64_t g_unit_timeouts[AHCI_UNITS];
 
 /* How long a command may take, in timer ticks: five seconds. The bound used to
  * be twenty million turns of the wait below, and once the wait halts each turn
@@ -570,10 +587,15 @@ static void ahci_report_timeout(uint8_t command, uint64_t lba, uint64_t waited) 
 }
 
 
-/* The controller's count: a timeout is the controller's to report, whichever
- * port it was on, and the line it prints names the lba and the port's state. */
+/* Each disk's own count (M-295). It was the controller's total, given for unit
+ * 0 alone: a timeout on any other disk moved nothing the block layer samples
+ * around that disk's requests, so it was reported as a medium error. */
 static uint64_t ahci_dev_timeouts(uint32_t unit) {
-    return unit == 0u ? g_timeouts : 0ull;
+    return unit < AHCI_UNITS ? __atomic_load_n(&g_unit_timeouts[unit], __ATOMIC_RELAXED) : 0ull;
+}
+
+static void ahci_count_timeout(void) {
+    (void)__atomic_add_fetch(&g_unit_timeouts[g_unit], 1ull, __ATOMIC_RELAXED);
 }
 
 /* Build and run one command. Returns 0 on success. */
@@ -599,7 +621,14 @@ static int ahci_cmd(uint8_t command, uint64_t lba, uint32_t sectors,
 
     if (g_unit_outstanding[g_unit]) {
         if ((port_read(PxCI) & 1u) != 0u) {
-            return -1;   /* the timed-out command still runs */
+            /* The timed-out command still holds the slot. Stopping the port is
+             * how it is taken back (M-295): refused for ever, one command a
+             * controller lost was a disk lost until the reboot. A port that
+             * will not stop keeps it, and this request is refused. */
+            (void)ahci_err_recover();
+            if ((port_read(PxCI) & 1u) != 0u) {
+                return -1;
+            }
         }
         g_unit_outstanding[g_unit] = 0;   /* it finished late; its result is nobody's */
     }
@@ -646,7 +675,7 @@ static int ahci_cmd(uint8_t command, uint64_t lba, uint32_t sectors,
     spin = 0;
     while ((port_read(PxTFD) & (ATA_DEV_BUSY | ATA_DEV_DRQ)) != 0u) {
         if (++spin > 1000000u) {
-            g_timeouts++;
+            ahci_count_timeout();
             return -1;
         }
     }
@@ -669,7 +698,7 @@ static int ahci_cmd(uint8_t command, uint64_t lba, uint32_t sectors,
         }
         if (++spin > 20000000u || g_timer_ticks - t0 > AHCI_CMD_TICKS || hw_tsc() - tsc0 > HW_DEV_WAIT_TSC) {
             ahci_report_timeout(command, lba, g_timer_ticks - t0);
-            g_timeouts++;
+            ahci_count_timeout();
             g_unit_outstanding[g_unit] = 1;
             return -1;
         }
@@ -847,7 +876,15 @@ static void ahci_dev_report(vibeos_dev_write_fn out, void *ctx) {
     vibeos_devline_start(&l, "[AHCI] ahci_irqs=");
     vibeos_devline_hex(&l, ahci_dev_irqs());
     vibeos_devline_str(&l, " timeouts=");
-    vibeos_devline_hex(&l, g_timeouts);
+    {
+        uint64_t total = 0;
+        uint32_t u;
+
+        for (u = 0; u < AHCI_UNITS; u++) {
+            total += ahci_dev_timeouts(u);
+        }
+        vibeos_devline_hex(&l, total);
+    }
     vibeos_devline_end(&l, out, ctx);
 }
 
