@@ -57,6 +57,6 @@
 
 ### one address space takes the whole region pool (M-127)
 --- old
-    if (list && list->count >= (quota ? quota : 1u)) {
+    if (list && list->count != 0u && (uint64_t)list->count * VIBEOS_VMA_POOL_SHARES >= g_pool_entries) {
 +++ new
     if (0) {

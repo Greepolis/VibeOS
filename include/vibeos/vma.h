@@ -134,6 +134,8 @@ int vibeos_vma_insert_like(vibeos_vma_list_t *list, uint64_t base, uint64_t len,
  * (RESERVED) - if it has VIBEOS_VMA_CHANGE_STATE; splitting as protect does.
  * The same all-or-nothing rule: every page of the range must be in a region,
  * or nothing changes and the answer is negative. */
+/* One address space holds at most one region in this many of the pool (M-127). */
+#define VIBEOS_VMA_POOL_SHARES 4u
 #define VIBEOS_VMA_CHANGE_PROT  1u
 #define VIBEOS_VMA_CHANGE_STATE 2u
 #define VIBEOS_VMA_CHANGE_ALLOC 4u   /* vibeos_vma_change_alloc's alone */

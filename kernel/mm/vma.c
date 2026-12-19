@@ -67,12 +67,11 @@ uint32_t vibeos_vma_live(void) {
  * The futex and record-lock tables bound a process the same way. */
 static vibeos_vma_t *vma_alloc(const vibeos_vma_list_t *list) {
     vibeos_vma_t *v = g_free;
-    uint32_t quota = g_pool_entries / 4u;
 
     if (!v) {
         return 0;
     }
-    if (list && list->count >= (quota ? quota : 1u)) {
+    if (list && list->count != 0u && (uint64_t)list->count * VIBEOS_VMA_POOL_SHARES >= g_pool_entries) {
         return 0;
     }
     g_free = v->next;

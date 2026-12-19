@@ -8179,7 +8179,8 @@ static void t_unix_connect_search(void) {
  * and one program could hold them all. */
 static void t_pool_shares(void) {
     int me = fresh(92);
-    uint64_t sv = kf_ualloc(8), ev = kf_ualloc(sizeof(linux_epoll_event_t)), sa = kf_ualloc(110);
+    uint64_t sv = kf_ualloc(8), sa = kf_ualloc(110), ev, attr;   /* ev, attr: after the fresh() that empties the arena */
+    char name[4] = "sh?";
     uint8_t *b = (uint8_t *)kf_uptr(sa);
     long fd[40], ep[20], r = 0, srv, cli;
     uint32_t n, i, k, added = 0;
@@ -8203,6 +8204,7 @@ static void t_pool_shares(void) {
            "a connect past the share is refused, not a wait nobody can end");
 
     me = fresh(94);
+    ev = kf_ualloc(sizeof(linux_epoll_event_t));
     ((linux_epoll_event_t *)kf_uptr(ev))->events = 1;
     for (i = 0; i < 20u; i++) {
         ep[i] = SYS1(291, 0);
@@ -8222,6 +8224,28 @@ static void t_pool_shares(void) {
     ks_id(me)->tgid = 94;
     expect(SYS4(233, (uint64_t)ep[0], 2 /* DEL */, (uint64_t)fd[0], ev) == 0 &&
            SYS4(233, (uint64_t)ep[19], 1, (uint64_t)fd[1], ev) == 0, "and one taken away makes room for one");
+
+    /* Small queues: a user's share runs out long before RLIMIT_MSGQUEUE. */
+    me = fresh(96);
+    attr = kf_ualloc(sizeof(linux_mq_attr_t));
+    ks_ps(me)->cred.uid = ks_ps(me)->cred.euid = 1000u;
+    ((linux_mq_attr_t *)kf_uptr(attr))->mq_maxmsg = ((linux_mq_attr_t *)kf_uptr(attr))->mq_msgsize = 1;
+    for (n = 0; n < 40u; n++) {
+        name[2] = (char)('A' + n);
+        if ((r = SYS4(240, ustr(name), 0x42u, 0600u, attr)) < 0) {
+            break;
+        }
+        (void)SYS1(3, (uint64_t)r);
+    }
+    expect(n == 24u && r == -VIBEOS_ENOSPC, "one user holds three quarters of the message queues, then ENOSPC");
+    ks_ps(me)->cred.uid = ks_ps(me)->cred.euid = 1001u;
+    expect(SYS4(240, ustr("sh-other"), 0x42u, 0600u, attr) >= 0, "and another user still makes one");
+    ks_ps(me)->cred.uid = ks_ps(me)->cred.euid = 0;
+    (void)SYS1(241, ustr("sh-other"));
+    for (i = 0; i < n; i++) {
+        name[2] = (char)('A' + i);
+        (void)SYS1(241, ustr(name));
+    }
 }
 
 /* #179: O_PATH names a file and does no I/O on it, whatever access mode came

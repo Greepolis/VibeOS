@@ -36,9 +36,10 @@
 
 ### queues_max binds the superuser too, and nobody else
 --- old
-        if (r == 0 && ((live >= (uint64_t)g_mq_queues_max && c.euid != 0u) || live >= LINUX_MQ_QUEUES)) {
+                       (c.euid != 0u && (live >= (uint64_t)g_mq_queues_max || mine >= LINUX_MQ_PER_USER)))) {
 +++ new
-        if (r == 0 && ((live >= (uint64_t)g_mq_queues_max && c.euid == 0u) || live >= LINUX_MQ_QUEUES)) {
+                       (c.euid != 0u && mine >= LINUX_MQ_PER_USER) ||
+                       (c.euid == 0u && live >= (uint64_t)g_mq_queues_max))) {
 
 ### anybody may unlink a queue
 --- old

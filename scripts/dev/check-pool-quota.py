@@ -46,7 +46,7 @@ COMPARED = re.compile(r"(?:[<>]=?)\s*\(?\s*([A-Z][A-Z0-9_]{3,})\b|\b([A-Z][A-Z0-
                       r"|rlim_cur\[LINUX_(RLIMIT_[A-Z]+)\]")
 
 # Open pools. The baseline may only go down.
-BASELINE = 3
+BASELINE = 1
 
 
 def is_table(line):

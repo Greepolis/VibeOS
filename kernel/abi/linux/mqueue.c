@@ -25,6 +25,7 @@
 #include "vibeos/cred.h"
 
 #define LINUX_MQ_QUEUES   32u
+#define LINUX_MQ_PER_USER (LINUX_MQ_QUEUES * 3u / 4u)   /* M-307: but root */
 #define LINUX_MQ_NAME_MAX 255u
 #define LINUX_MQ_TEXT_PAGES 500u    /* pointers a header page holds: 2 MB a message */
 /* The largest message this queue can hold, and so the most any limit on one
@@ -70,8 +71,8 @@ typedef struct {
     uint64_t notify_value;
 } linux_mq_t;
 
-/* quota: open - M-307: RLIMIT_MSGQUEUE bounds a user's bytes, not the count,
- * so enough small queues take every slot. */
+/* quota: LINUX_MQ_PER_USER queues a user but root, enforced in mq_open;
+ * RLIMIT_MSGQUEUE bounds the bytes, and small queues took every slot. */
 static linux_mq_t g_mq[LINUX_MQ_QUEUES];
 
 /* The /proc/sys/fs/mqueue tunables, as Linux starts them. queues_max is a
@@ -393,7 +394,7 @@ static long linux_sys_mq_open(uint64_t name_uptr, uint64_t oflag, uint64_t mode,
         r = -VIBEOS_ENOENT;
     } else {
         int64_t maxmsg = g_mq_msg_default, msgsize = g_mq_msgsize_default;
-        uint32_t live = 0, i;
+        uint32_t live = 0, mine = 0, i;
 
         r = 0;
         if (attr_uptr != 0u) {
@@ -411,8 +412,10 @@ static long linux_sys_mq_open(uint64_t name_uptr, uint64_t oflag, uint64_t mode,
         }
         for (i = 0; i < LINUX_MQ_QUEUES; i++) {
             live += g_mq[i].used;
+            mine += g_mq[i].used && g_mq[i].charge_uid == c.uid;
         }
-        if (r == 0 && ((live >= (uint64_t)g_mq_queues_max && c.euid != 0u) || live >= LINUX_MQ_QUEUES)) {
+        if (r == 0 && (live >= LINUX_MQ_QUEUES ||
+                       (c.euid != 0u && (live >= (uint64_t)g_mq_queues_max || mine >= LINUX_MQ_PER_USER)))) {
             r = -VIBEOS_ENOSPC;
         }
         /* RLIMIT_MSGQUEUE, for everybody as Linux has it: EMFILE when this
