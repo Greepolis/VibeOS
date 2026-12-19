@@ -78,6 +78,7 @@ typedef struct {
     volatile int woken_by;   /* the leader's: which entry's word woke it */
 } linux_futex_waiter_t;
 
+/* quota: LINUX_FUTEX_PER_PROCESS words a process, enforced where a wait is entered. */
 static linux_futex_waiter_t g_futex_waiters[LINUX_FUTEX_TABLE];
 /* One past the highest slot in use: nothing at or above it is held, so a wake,
  * a requeue and a count stop there instead of at the 512th (#100). A slot is

@@ -35,6 +35,7 @@
 #define CHAIN_PAYLOAD (PAGE - 8u)
 
 static const uint32_t g_class_size[CLASSES] = { 32u, 64u, 128u, 256u, 512u, 1024u, 2048u };
+/* quota: none - free lists, one a size class; the bytes are quota_ok's. */
 static void *g_class_free[CLASSES];
 static vibeos_reg_env_t g_env;
 static uint64_t g_bytes;
@@ -380,6 +381,8 @@ typedef struct {
     uint64_t last_write;
 } reg_key_t;
 
+/* quota: open - M-307: the registry's bytes are bounded for the machine, and
+ * a key outlives the process that made it, so a share has to be a user's. */
 static reg_key_t g_keys[VIBEOS_REG_KEYS_MAX];
 static uint32_t g_free_key;   /* the head of the free slots, through `child` */
 

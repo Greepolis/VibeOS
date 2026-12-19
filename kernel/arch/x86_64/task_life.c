@@ -930,10 +930,11 @@ uint64_t hw_proc_cr3(const hw_proc_t *p) {
  * the new process before it lets go of the old one. */
 #define HW_PROCSTATE_SLOTS (VIBEOS_HW_MAX_TASKS + VIBEOS_HW_MAX_CPUS)
 
+/* quota: none - one a process, which the task table bounds. */
 static hw_procstate_t g_procstate[HW_PROCSTATE_SLOTS];
 
 /* The address spaces' bookkeeping (M-100): one per process state at most, so
- * the same number of them. */
+ * the same number of them. quota: none - as g_procstate. */
 static vibeos_mm_t g_mm[HW_PROCSTATE_SLOTS];
 
 static vibeos_mm_t *hw_mm_new(void) {

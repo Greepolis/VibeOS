@@ -99,6 +99,7 @@ static int g_oversize_said;
  * Up to two megabytes; past that, given back. Under the core's lock, which is
  * the only caller's. */
 #define REG_PAGE_CACHE 512u
+/* quota: none - free pages kept for the next caller; nothing is held. */
 static void *g_page_cache[REG_PAGE_CACHE];
 static uint32_t g_page_cached;
 

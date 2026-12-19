@@ -70,6 +70,8 @@ typedef struct {
     uint64_t notify_value;
 } linux_mq_t;
 
+/* quota: open - M-307: RLIMIT_MSGQUEUE bounds a user's bytes, not the count,
+ * so enough small queues take every slot. */
 static linux_mq_t g_mq[LINUX_MQ_QUEUES];
 
 /* The /proc/sys/fs/mqueue tunables, as Linux starts them. queues_max is a

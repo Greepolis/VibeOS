@@ -510,7 +510,8 @@ static int hw_fsimage_read(void *ctx, uint64_t lba, void *buf) {
 
 /* Mounted by the driver's name, through the same table the volume scan uses
  * (C7). This used to name each driver - its state, a mount wrapper and its ops
- * - which made this file one of the four a new filesystem had to edit. */
+ * - which made this file one of the four a new filesystem had to edit.
+ * quota: none - the boot's list of images; no program adds one. */
 static hw_fsimage_t g_fsimages[] = {
     /* Mounted under /run/test, not at the top of the tree (hierarchy F1): a
      * test fixture is not a place in the system's namespace, and /run is
@@ -739,6 +740,7 @@ static int hw_scratch_flush(void *ctx) {
  * vibeos_partition_parse_mbr, with no shared state between them.
  */
 static uint8_t g_scratch_slot_data[8][512];
+/* quota: none - the boot exercise's own cache. */
 static vibeos_block_slot_t g_scratch_slots[8];
 static vibeos_blockdev_t g_scratch_dev;
 static vibeos_blockcache_t g_scratch_bc;
@@ -1008,7 +1010,9 @@ static vibeos_storage_t g_storage;
  * are and where; these are the instances it can have. Three is what the
  * default names (/tmp, /run, /dev/shm) plus one for a manifest's own. */
 #define HW_TMPFS_INSTANCES 4u
+/* quota: none - mounts of the boot manifest; no program adds one. */
 static vibeos_tmpfs_t g_tmpfs_pool[HW_TMPFS_INSTANCES];
+/* quota: none - as g_tmpfs_pool. */
 static vibeos_fsmount_t g_tmpfs_pool_mnt[HW_TMPFS_INSTANCES];
 static hw_lock_t g_tmpfs_lock;
 

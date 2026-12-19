@@ -67,6 +67,7 @@ static uint64_t adapt_timeouts(const blk_adapter_t *a) {
     return a->ops->timeouts ? a->ops->timeouts(a->unit) : 0ull;
 }
 
+/* quota: none - the machine's own hardware; no program adds one. */
 static blk_adapter_t g_adapters[BLK_MAX_ADAPTERS];
 static uint32_t g_adapter_count;
 

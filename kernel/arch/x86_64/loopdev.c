@@ -51,6 +51,7 @@ typedef struct {
     int      in_use;
 } loop_t;
 
+/* quota: none - the kernel attaches these at boot; no program adds one. */
 static loop_t g_loop[LOOP_MAX];
 static uint32_t g_loop_count;
 

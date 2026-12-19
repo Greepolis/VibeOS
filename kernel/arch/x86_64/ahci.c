@@ -174,8 +174,10 @@ typedef struct {
  * writes into them - and its own table; the lock, the bounce buffer and the
  * code that builds a command are shared, so one command runs at a time. */
 #define AHCI_UNITS 4u
+/* quota: none - the machine's own hardware; no program adds one. */
 static hba_cmd_header_t g_cmd_lists[AHCI_UNITS][32] __attribute__((aligned(1024)));
 static uint8_t g_fises[AHCI_UNITS][256] __attribute__((aligned(256)));
+/* quota: none - the machine's own hardware; no program adds one. */
 static hba_cmd_table_t g_cmd_tables[AHCI_UNITS] __attribute__((aligned(128)));
 static uint32_t g_unit_port[AHCI_UNITS];
 static int g_unit_outstanding[AHCI_UNITS];

@@ -192,6 +192,7 @@ typedef struct {
     int outstanding;
 } vblk_t;
 
+/* quota: none - the machine's own hardware; no program adds one. */
 static vblk_t g_vb[VBLK_MAX_UNITS];
 static uint32_t g_units;
 

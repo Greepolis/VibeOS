@@ -289,6 +289,8 @@ static uint32_t hw_page_owners(uint64_t phys) {
  * convenient. Sixteen per task is generous for what runs here; the boot gate
  * asserts the count returns to zero. */
 #define VIBEOS_HW_VMA_ENTRIES 2048u
+/* quota: open - M-307: one process can take every region, and the others'
+ * mmap, fork and exec are then refused. */
 static vibeos_vma_t g_vma_pool[VIBEOS_HW_VMA_ENTRIES];
 
 /* The page cache, and the small table that gives a path an identity.
@@ -311,7 +313,9 @@ static vibeos_vma_t g_vma_pool[VIBEOS_HW_VMA_ENTRIES];
  * needed. 8192 slots is 32 MiB of swap, which is a starting point rather than
  * a limit: it is one kilobyte of bitmap. */
 uint8_t g_swap_bitmap[(VIBEOS_HW_SWAP_SLOTS + 7u) / 8u];
+/* quota: none - a cache: an entry is evicted, never held for a program. */
 static vibeos_cache_entry_t g_cache_table[VIBEOS_HW_CACHE_ENTRIES];
+/* quota: none - a cache of names to identities, as g_cache_table. */
 hw_cached_file_t g_cached_files[VIBEOS_HW_CACHE_FILES];
 uint32_t g_cached_file_count;
 
@@ -412,6 +416,7 @@ typedef struct {
 } hw_tlbq_entry_t;
 
 static hw_lock_t g_tlbq_lock;
+/* quota: none - frames on their way out, drained by the timer; none is held. */
 static hw_tlbq_entry_t g_tlbq[HW_TLBQ_SLOTS];
 /* How many frames are waiting, as an atomic, so the timer can ask without
  * taking the lock in an interrupt handler.
@@ -890,6 +895,7 @@ typedef struct {
     uint64_t phys, word, found, tag, owners;
 } hw_poison_rec_t;
 
+/* quota: none - a diagnostic's records. */
 static hw_poison_rec_t g_poison_rec[8];
 static uint32_t g_poison_reported;      /* records filled, under the frame lock */
 static uint32_t g_poison_printed;       /* records printed, claimed atomically  */
@@ -2359,6 +2365,7 @@ static void hw_cache_audit(uint64_t *out_checked, uint64_t *out_bad) {
  * copy-on-write fault and fork's copy, and the walk that asks whether a frame
  * is still mapped by anyone. Moved without change. */
 
+/* quota: none - a diagnostic ring. */
 hw_cow_rec_t g_cow_ring[HW_COW_RING];
 static uint64_t g_cow_ring_at;
 /* Copy-on-write resolutions after which the page's contents changed.

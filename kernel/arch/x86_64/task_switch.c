@@ -246,6 +246,8 @@ void hw_drain_dead_kstack(void) {
     vibeos_task_stats()->dead_kstacks_freed++;
 }
 
+/* quota: RLIMIT_NPROC tasks a user, enforced at fork and clone (limits.c); its
+ * default is every slot, so it protects nobody until somebody lowers it. */
 hw_task_t g_tasks[VIBEOS_HW_MAX_TASKS];
 
 /* Recorded by hw_task_release when it finds a core still current on the slot it

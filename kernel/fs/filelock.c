@@ -16,6 +16,7 @@ typedef struct {
     uint64_t start, end;
 } flk_t;
 
+/* quota: VIBEOS_FLK_PER_PROCESS locks a process, enforced where one is set. */
 static flk_t g_flk[VIBEOS_FLK_MAX];
 static uint32_t g_flk_used;
 static struct {

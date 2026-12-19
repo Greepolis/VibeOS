@@ -71,6 +71,7 @@ typedef struct {
     uint32_t len;
     uint8_t relocs[HW_PE_RELOC_MAX];
 } hw_pe_rec_t;
+/* quota: none - a cache of parsed images; a slot is reused when no fault is in it. */
 static hw_pe_rec_t g_pe_rec[HW_PE_REC_SLOTS];
 static hw_lock_t g_pe_rec_lock;
 static uint64_t g_pe_rec_clock;

@@ -90,6 +90,7 @@ static uint32_t g_cpu_count;
 static uint64_t g_lapic_base = 0xFEE00000ull;
 static uint64_t g_ioapic_base;
 static uint32_t g_ioapic_gsi_base;
+/* quota: none - the machine's own hardware; no program adds one. */
 static apic_iso_t g_iso[VIBEOS_APIC_MAX_ISO];
 static uint32_t g_iso_count;
 static int g_acpi_ok;

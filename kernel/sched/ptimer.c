@@ -21,6 +21,7 @@ typedef struct {
     uint32_t missed;     /* periods gone by with no tick to fire them, not yet told */
 } pt_t;
 
+/* quota: VIBEOS_PTIMER_PER_PROCESS timers a process, enforced where one is made. */
 static pt_t g_pt[VIBEOS_PTIMER_MAX];
 /* Armed timers on a CPU-time clock. Read without the lock by every core's tick
  * to skip the table when there are none - which is nearly always - and only

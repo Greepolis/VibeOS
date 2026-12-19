@@ -52,7 +52,9 @@ typedef struct {
     uint32_t mask;           /* Linux's bits: events and IN_ONESHOT, IN_EXCL_UNLINK */
 } linux_in_watch_t;
 
+/* quota: IN_INSTANCES_EACH a process, enforced at inotify_init. */
 static linux_in_instance_t g_in[IN_INSTANCES];
+/* quota: IN_WATCHES_EACH a process, enforced at inotify_add_watch. */
 static linux_in_watch_t g_inw[IN_WATCHES];
 static vibeos_lock_t g_in_lock;
 /* What an instance holds while its description is being made: not a free slot,

@@ -19,6 +19,7 @@
 
 #include "nt_internal.h"
 
+/* quota: NT_OB_PER_PROCESS a process, enforced where one is made. */
 static nt_ob_t g_ob[NT_OB_MAX];
 static vibeos_lock_t g_ob_lock;
 

@@ -95,6 +95,7 @@ uint64_t vibeos_x86_64_ioapic_irq_count(uint32_t vector) {
     return (vector >= 33u && vector < 48u) ? g_ioapic_irqs[vector - 33u] : 0ull;
 }
 
+/* quota: none - the machine's own hardware; no program adds one. */
 hw_cpu_t g_cpus[VIBEOS_HW_MAX_CPUS];
 uint32_t g_cpu_online_count = 1u;
 
@@ -374,6 +375,7 @@ struct idt_pointer {
     uint64_t base;
 } __attribute__((packed));
 
+/* quota: none - the machine's own hardware; no program adds one. */
 static struct idt_entry g_idt[VIBEOS_HW_IDT_GATES];
 
 /* Populated by isr.S: one assembly stub entry point per wired vector. */

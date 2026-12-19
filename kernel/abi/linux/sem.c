@@ -50,6 +50,7 @@ typedef struct {
 static linux_ipc_obj_t g_sem_obj[LINUX_IPC_SLOTS];
 /* quota: none - as g_sem_obj, whose ids these are. */
 static linux_semset_t g_sem[LINUX_IPC_SLOTS];
+/* quota: LINUX_SEM_UNDOS_PER_PROCESS a process, enforced where one is made. */
 static linux_semundo_t g_undo[LINUX_SEM_UNDOS];
 static linux_ipc_ns_t g_sem_ns = {0, -1, LINUX_IPC_SLOTS, -1};
 
