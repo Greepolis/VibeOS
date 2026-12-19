@@ -151,8 +151,8 @@ static int whole_line(char *line, size_t cap, FILE *f) {
             return 1;
         }
         c = fgetc(f);
-        if (c == EOF) {
-            return 1;   /* the last line, without its newline */
+        if (c == EOF || c == '\n') {
+            return 1;   /* the last line, or one that fits to the byte */
         }
         while (c != EOF && c != '\n') {
             c = fgetc(f);
@@ -317,9 +317,22 @@ static int first_boot_one(void) {
     }
     /* The whole file, or nothing (M-304): one read could come back short,
      * and the rewrite below would then have stored only that much - every
-     * account after it gone. A file that does not fit is not rewritten. */
+     * account after it gone. A file that does not fit is not rewritten, and
+     * neither is one a read failed in: an error is not the end of the file. */
     n = 0;
-    while (n < sizeof(text) - 1 && (r = read(fd, text + n, sizeof(text) - 1 - n)) > 0) {
+    while (n < sizeof(text) - 1) {
+        r = read(fd, text + n, sizeof(text) - 1 - n);
+        if (r < 0 && errno == EINTR) {
+            continue;
+        }
+        if (r < 0) {
+            close(fd);
+            say("login: cannot read /etc/shadow\n");
+            return -1;
+        }
+        if (r == 0) {
+            break;
+        }
         n += (size_t)r;
     }
     if (n == sizeof(text) - 1 && read(fd, two, 1) > 0) {
