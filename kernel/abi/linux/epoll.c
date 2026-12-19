@@ -34,6 +34,7 @@
 #include "linux_internal.h"
 
 #define EP_MAX 512u      /* entries, in every instance together */
+#define EP_PER_PROCESS (EP_MAX / 2u)   /* M-307; past it ENOSPC, as Linux's max_user_watches */
 #define EP_DEPTH 5u      /* epolls in one chain: the top and Linux's EP_MAX_NESTS (4) below it */
 #define EP_WAIT_MAX (0x7fffffffu / (uint32_t)sizeof(linux_epoll_event_t))   /* Linux's EP_MAX_EVENTS */
 
@@ -46,11 +47,13 @@ typedef struct {
     uint32_t seen;          /* what `ready` said at the last look, for an edge */
     uint32_t heard;         /* the description's `happened` at the last look */
     uint32_t gen;          /* moves on every change, so a look's update is refused */
+    uint32_t maker;         /* the process that added it, for its share */
     uint8_t armed;          /* 0 once a one-shot entry has fired, until EPOLL_CTL_MOD */
     uint32_t noted;         /* the `heard` a suppressed edge was last logged at (M-162) */
     uint32_t next;          /* the owner's next entry, plus one; the list is in index order */
 } linux_ep_entry_t;
 
+/* quota: EP_PER_PROCESS entries a process, enforced in ep_ctl_locked. */
 static linux_ep_entry_t g_ep[EP_MAX];
 static vibeos_lock_t g_ep_lock;
 
@@ -338,7 +341,7 @@ static int ep_loops(vibeos_file_t *outer, vibeos_file_t *inner) {
 static long ep_ctl_locked(vibeos_file_t *ep, uint64_t op, vibeos_file_t *f, int32_t fd,
                           const linux_epoll_event_t *ev) {
     int at = ep_find(ep, f, fd);
-    uint32_t i;
+    uint32_t i, k, mine = 0, me;
 
     switch (op) {
         case LINUX_EPOLL_CTL_ADD:
@@ -350,9 +353,14 @@ static long ep_ctl_locked(vibeos_file_t *ep, uint64_t op, vibeos_file_t *f, int3
             }
             for (i = 0; i < EP_MAX && g_ep[i].owner != 0; i++) {
             }
-            if (i == EP_MAX) {
+            me = ks_id(ks_current())->tgid;
+            for (k = 0; k < EP_MAX; k++) {
+                mine += g_ep[k].owner != 0 && g_ep[k].maker == me;
+            }
+            if (i == EP_MAX || mine >= EP_PER_PROCESS) {
                 return -VIBEOS_ENOSPC;
             }
+            g_ep[i].maker = me;
             g_ep[i].file = f;
             g_ep[i].fd = fd;
             g_ep[i].events = ev->events;

@@ -8175,6 +8175,55 @@ static void t_unix_connect_search(void) {
            "a user who may not search the directory cannot connect to it: EACCES");
 }
 
+/* M-307: the endpoints are 32 and the epoll entries 512 for the whole machine,
+ * and one program could hold them all. */
+static void t_pool_shares(void) {
+    int me = fresh(92);
+    uint64_t sv = kf_ualloc(8), ev = kf_ualloc(sizeof(linux_epoll_event_t)), sa = kf_ualloc(110);
+    uint8_t *b = (uint8_t *)kf_uptr(sa);
+    long fd[40], ep[20], r = 0, srv, cli;
+    uint32_t n, i, k, added = 0;
+    kf_outcome_t how = KF_RETURNED;
+
+    for (n = 0; n < 40u && (fd[n] = SYS3(41, 1, 1, 0)) >= 0; n++) {
+    }
+    expect(n == 24u && fd[n] == -VIBEOS_ENOBUFS, "one process holds three quarters of the local sockets, then ENOBUFS");
+    ks_id(me)->tgid = 93;
+    expect(SYS4(53, 1, 1, 0, sv) == 0, "and another process still gets a pair");
+    ks_id(me)->tgid = 92;
+    (void)SYS1(3, (uint64_t)fd[0]);
+    (void)SYS1(3, (uint64_t)fd[1]);
+    srv = SYS3(41, 1, 1, 0);
+    cli = SYS3(41, 1, 1, 0);
+    memset(b, 0, 110);
+    b[0] = 1;
+    memcpy(b + 2, "\0share", 6);
+    expect(srv >= 0 && cli >= 0 && SYS3(49, (uint64_t)srv, sa, 8) == 0 && SYS2(50, (uint64_t)srv, 4) == 0 &&
+           sys(42, (uint64_t)cli, sa, 8, 0, 0, 0, &how) == -VIBEOS_ENOBUFS && how == KF_RETURNED,
+           "a connect past the share is refused, not a wait nobody can end");
+
+    me = fresh(94);
+    ((linux_epoll_event_t *)kf_uptr(ev))->events = 1;
+    for (i = 0; i < 20u; i++) {
+        ep[i] = SYS1(291, 0);
+    }
+    for (i = 0; i < 16u; i++) {
+        fd[i] = SYS2(290, 0, 0);
+    }
+    for (i = 0; i < 20u && r == 0; i++) {
+        for (k = 0; k < 16u && r == 0; k++) {
+            r = SYS4(233, (uint64_t)ep[i], 1, (uint64_t)fd[k], ev);
+            added += r == 0;
+        }
+    }
+    expect(added == 256u && r == -VIBEOS_ENOSPC, "one process holds half of epoll's entries, then ENOSPC");
+    ks_id(me)->tgid = 95;
+    expect(SYS4(233, (uint64_t)ep[19], 1, (uint64_t)fd[0], ev) == 0, "and another process still adds one");
+    ks_id(me)->tgid = 94;
+    expect(SYS4(233, (uint64_t)ep[0], 2 /* DEL */, (uint64_t)fd[0], ev) == 0 &&
+           SYS4(233, (uint64_t)ep[19], 1, (uint64_t)fd[1], ev) == 0, "and one taken away makes room for one");
+}
+
 /* #179: O_PATH names a file and does no I/O on it, whatever access mode came
  * with it. Opened O_PATH|O_RDWR by root and kept after the uid is dropped,
  * it read and wrote the file. */
@@ -8676,6 +8725,7 @@ static void (*const g_handler_groups[])(void) = {
     t_sockopt_linux,
     t_loopback,
     t_unix,
+    t_pool_shares,
     t_inotify_ltp,
     t_futex_shared,
     t_pageinfo_kernel,

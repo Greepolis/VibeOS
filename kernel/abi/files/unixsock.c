@@ -30,6 +30,7 @@
 #include "files_internal.h"
 
 #define UX_MAX       32u
+#define UX_PER_PROCESS (UX_MAX * 3u / 4u)   /* M-307: the rest are somebody else's */
 #define UX_BACKLOG   8u
 #define UX_RING      4096u          /* one page */
 #define UX_RIGHTS_Q  4u             /* messages with rights waiting at one endpoint */
@@ -63,11 +64,14 @@ typedef struct {
     uint32_t qlen, qmax;
     ux_rights_t rights[UX_RIGHTS_Q];
     uint32_t nrights;
+    uint32_t maker;                 /* the process charged for it: a connection's server end is the connector's */
     uint32_t cred_pid, cred_uid, cred_gid;        /* who made it, or who listened */
     uint32_t peer_pid, peer_uid, peer_gid;        /* SO_PEERCRED */
     uint8_t has_peer_cred;
 } ux_t;
 
+/* quota: UX_PER_PROCESS endpoints a process, enforced in ux_over_share. Not
+ * a user's share: processes a user forks each have their own. */
 static ux_t g_ux[UX_MAX];
 static vibeos_lock_t g_ux_lock;
 static uint32_t g_ux_gen;
@@ -84,11 +88,25 @@ static void ux_who(uint32_t *pid, uint32_t *uid, uint32_t *gid) {
     *gid = ps ? ps->cred.egid : 0u;
 }
 
-/* A new endpoint, its ring taken. Under the lock. -1 when the table is full or
- * no page is free. */
+/* Does the caller hold its share already? Under the lock. */
+static int ux_over_share(void) {
+    uint32_t i, mine = 0, me, uid, gid;
+
+    ux_who(&me, &uid, &gid);
+    for (i = 0; i < UX_MAX; i++) {
+        mine += g_ux[i].used && g_ux[i].maker == me;
+    }
+    return mine >= UX_PER_PROCESS;
+}
+
+/* A new endpoint, its ring taken. Under the lock. -1 when the table is full,
+ * the caller's share is, or no page is free. */
 static int ux_alloc(int type) {
     uint32_t i;
 
+    if (ux_over_share()) {
+        return -1;
+    }
     for (i = 0; i < UX_MAX; i++) {
         ux_t *u = &g_ux[i];
         uint8_t *ring;
@@ -114,6 +132,7 @@ static int ux_alloc(int type) {
         u->peer = -1;
         u->ring = ring;
         ux_who(&u->cred_pid, &u->cred_uid, &u->cred_gid);
+        u->maker = u->cred_pid;
         return (int)i;
     }
     return -1;
@@ -431,6 +450,11 @@ static long ux_connect(vibeos_file_t *f, const vibeos_sockaddr_t *a) {
             ks_unlock(&g_ux_lock);
             ks_wake_waiters();
             return 0;
+        }
+        if (ux_over_share()) {
+            /* Not a wait: what would end it is this process closing one. */
+            ks_unlock(&g_ux_lock);
+            return -VIBEOS_ENOBUFS;
         }
         ks_unlock(&g_ux_lock);
         if ((r = ux_wait(f, 0, -VIBEOS_EINTR)) != 0) {
