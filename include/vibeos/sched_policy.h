@@ -104,6 +104,10 @@ void vibeos_sched_policy_place(uint32_t slot, uint32_t cpu_mask, uint64_t runnab
  * waits is never moved, so weighting between busy tasks is untouched. */
 void vibeos_sched_policy_rejoin(uint32_t slot, uint64_t runnable, uint64_t allowance_ticks);
 uint32_t vibeos_sched_policy_affinity(uint32_t slot);
+/* May this slot run on this core? 1 for a slot the policy was never told
+ * about, which has no mask to break. Whatever picks a task without asking
+ * vibeos_sched_policy_pick asks this. */
+int vibeos_sched_policy_allows(uint32_t slot, uint32_t cpu);
 
 /* Move an admitted slot to another class, with a priority inside it (0 for
  * every class but REALTIME, 1 to VIBEOS_SCHED_RT_PRIO_MAX for it). Its virtual

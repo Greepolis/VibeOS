@@ -1891,7 +1891,7 @@ void vibeos_x86_64_hw_early_init(const vibeos_boot_info_t *boot_info) {
     (void)vibeos_task_table_init((uint32_t)VIBEOS_HW_MAX_TASKS);
     vibeos_task_view_set_source(hw_task_slots, hw_task_describe);
     (void)vibeos_runq_init(&g_runq, (uint32_t)VIBEOS_HW_MAX_TASKS,
-                           (uint32_t)VIBEOS_HW_MAX_CPUS, hw_task_runnable, 0);
+                           (uint32_t)VIBEOS_HW_MAX_CPUS, hw_task_may_run_on, 0);
     /* The policy that chooses among the runnable - classes, nice-weighted
      * fairness, affinity. It was never initialised, from the day it was
      * written (2026-09-02) to L2 step 4: every admission into a table of zero

@@ -492,6 +492,15 @@ int hw_task_runnable(void *ctx, uint32_t slot, uint32_t cpu) {
            !g_tasks[slot].id.is_idle && !g_tasks[slot].on_cpu;
 }
 
+/* The run queue's question, which is not only "could it run": the queue is asked
+ * when the policy picks nothing, and "nothing this core may run" is one of the
+ * ways that happens. It used to ask hw_task_runnable, so an idle core took a
+ * task pinned to another one and the mask held only while every core was busy
+ * (M-326). The task keeps its turn on its own core. */
+int hw_task_may_run_on(void *ctx, uint32_t slot, uint32_t cpu) {
+    return hw_task_runnable(ctx, slot, cpu) && vibeos_sched_policy_allows(slot, cpu);
+}
+
 vibeos_runq_t g_runq;
 
 /* Now a wrapper. The scan, the cursor and the idle fallback are in

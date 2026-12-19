@@ -1000,6 +1000,7 @@ typedef struct {
 void hw_schedule(vibeos_x86_64_isr_frame_t *frame);
 void hw_set_kernel_stack(uint64_t top);
 int hw_task_runnable(void *ctx, uint32_t slot, uint32_t cpu);
+int hw_task_may_run_on(void *ctx, uint32_t slot, uint32_t cpu);
 uint32_t hw_task_slots(void);
 extern volatile uint64_t g_relrace_rip;
 extern volatile int g_relrace_curcpu;

@@ -355,6 +355,10 @@ static int may_run_here(uint32_t slot, uint32_t cpu) {
     return mask == 0u || (mask & (1u << (cpu & 31u))) != 0u;
 }
 
+int vibeos_sched_policy_allows(uint32_t slot, uint32_t cpu) {
+    return !slot_ok(slot) || may_run_here(slot, cpu);
+}
+
 int vibeos_sched_policy_pick(uint32_t cpu, uint64_t runnable) {
     uint32_t i;
     int best = -1;

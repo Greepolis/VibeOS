@@ -285,6 +285,9 @@ int test_sched_policy(void) {
                vibeos_sched_policy_vruntime(2) == vibeos_sched_policy_vruntime(0),
                "a slot leaving REALTIME starts at NORMAL's floor, not at what it ran up");
     }
+    expect(vibeos_sched_policy_set_affinity(1, 0x4u) == 0 && vibeos_sched_policy_allows(1, 2) &&
+           !vibeos_sched_policy_allows(1, 0) && vibeos_sched_policy_allows(~0u, 0),
+           "a pinned slot is allowed on its own core alone, and one nobody admitted anywhere");
     expect(vibeos_sched_policy_set_affinity(1, 0x4u) == 0 && vibeos_sched_policy_affinity(1) == 0x4u,
            "the affinity set is the affinity read back");
 
