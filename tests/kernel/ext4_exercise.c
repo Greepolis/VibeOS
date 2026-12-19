@@ -405,6 +405,14 @@ static int say_no(void) {
     return 0;
 }
 
+/* The script runs as root unless it says otherwise, and has to say so: with
+ * nobody registered the filesystem layer answers no since M-232, and a full
+ * volume's reserved blocks were refused here with ENOSPC - the nightly's
+ * mkdir_errno_lost on 2026-12-18 and 19. */
+static int say_yes(void) {
+    return 1;
+}
+
 static int run(char **a, int n) {
     vibeos_fs_node_t node;
     vibeos_fs_attr_t at;
@@ -766,7 +774,7 @@ static int run(char **a, int n) {
     if ((strcmp(c, "unprivileged") == 0 || strcmp(c, "privileged") == 0) && n == 1) {
         /* Who the writer is, for the blocks the volume keeps for root
          * (M-159): what the machine registers from the caller's fsuid. */
-        vibeos_fs_set_privileged(strcmp(c, "privileged") == 0 ? 0 : say_no);
+        vibeos_fs_set_privileged(strcmp(c, "privileged") == 0 ? say_yes : say_no);
         return 0;
     }
     if (strcmp(c, "avail") == 0 && n == 2) {
@@ -1090,6 +1098,7 @@ int main(int argc, char **argv) {
     /* fs.img in the working directory, as fat_exercise does: a program
      * that opened a path from its arguments is a path-injection finding for
      * code scanning, and a test has no reason to take one. */
+    vibeos_fs_set_privileged(say_yes);
     g_writable_dev = argc >= 2 && (strcmp(argv[1], "apply") == 0 || strcmp(argv[1], "powercut") == 0 ||
                                    strcmp(argv[1], "recover") == 0 || strcmp(argv[1], "states") == 0 ||
                      strcmp(argv[1], "shutdown") == 0 || strcmp(argv[1], "cut") == 0 ||
