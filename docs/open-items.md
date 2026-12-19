@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-165 open in 2 registers.
+164 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 101
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 100
 
 | ID | What | Status |
 |---|---|---|
@@ -98,7 +98,6 @@ is [next-steps.md](next-steps.md).
 | M-300 | A non-boot disk whose LBA 0 starts with VIBEOS-KLOG-1 is adopted as the log disk and overwritten without confirmation; each INFO line is a synchronous sector ... | open, in part (2026-12-18): adopting a labelled disk is the design - the label ... |
 | M-301 | Block layer flags and stats not atomic, BLK_MAX_DEVICES 12, every non-ISA handler called for every vector (virtio ISR read-to-clear), virtio-blk legacy only ... | open, in part (2026-12-18): enumeration no longer stops at a failing adapter - ... |
 | M-302 | policy.c/security.c capability tokens and the user/ service, device, fs and net models are not called by any real path - simulations, not enforcement; ... | open |
-| M-303 | init's say() builds into line[128] unbounded (a long service name overflows PID 1's stack); manifest truncated at 2048 silently; empty manifest exits init; ... | open (2026-12-16: say() bounded - a name stops 45 bytes short of the line, ... |
 | M-304 | login: first boot reads /etc/shadow with one 8 KiB read and rewrites it truncated; become() resets little; no lockout or failed-login log; fgets(512) splits ... | open, in part: the first-boot rewrite reads /etc/shadow to its end and refuses ... |
 | M-305 | vibeos-install auto overwrites the first free whole disk without confirmation; a failure after the GPT leaves a half-installed disk, dd not verified; ... | open, in part: normalise_modes gives /etc/shadow 0600 itself ... |
 | M-306 | Kernel built -fno-stack-protector, -no-pie at a fixed 0x4000000, no -fcf-protection/-fstack-clash-protection, no -Werror on the core: every gadget's address is ... | open |
