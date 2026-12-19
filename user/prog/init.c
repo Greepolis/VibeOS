@@ -215,6 +215,19 @@ static service_t manifest[MANIFEST_MAX];
 static service_t *svcs = services;
 static int nsvcs = (int)(sizeof(services) / sizeof(services[0]));
 
+/* What runs when the root says nothing usable about what to run (M-303): the
+ * console's login, so whoever has root's password can repair it. PID 1 with
+ * no service has nothing to wait for and ends, and the machine with it. */
+static service_t recovery[] = {
+    {"login", "/usr/bin/login", 0, 8, 0, 0, -1, SVC_STOPPED, 0, 1},
+};
+
+static void run_recovery(void) {
+    say("NATIVE_INIT_MANIFEST recovery", 0, -1, -1);
+    svcs = recovery;
+    nsvcs = 1;
+}
+
 static int is_space(char c) {
     return c == ' ' || c == '\t' || c == '\r';
 }
@@ -242,6 +255,16 @@ static void load_manifest(void) {
     char *at, *end;
 
     if (fd < 0) {
+        /* The table above is the self-test, so it is only for a root that
+         * carries it. A system for people that lost its manifest started
+         * thirteen programs it does not have and stopped (M-303). The kernel
+         * decides what to type by the same rule (hw_production_root). */
+        fd = sys3(SYS_open, (uint64_t)(uintptr_t)services[0].path, 0, 0);
+        if (fd < 0) {
+            run_recovery();
+            return;
+        }
+        sys3(SYS_close, (uint64_t)fd, 0, 0);
         say("NATIVE_INIT_MANIFEST builtin", 0, -1, -1);
         return;
     }
@@ -316,8 +339,12 @@ static void load_manifest(void) {
         count++;
     }
     /* A file that names nothing usable is a broken system, not a reason to run
-     * the self-test on somebody's machine: say so, and run nothing. */
+     * the self-test on somebody's machine: say so, and run login alone. */
     say("NATIVE_INIT_MANIFEST file", 0, count, bad);
+    if (count == 0) {
+        run_recovery();
+        return;
+    }
     svcs = manifest;
     nsvcs = count;
 }
@@ -348,6 +375,17 @@ static int start_service(service_t *svc) {
     svc->state = SVC_RUNNING;
     say("SVC_START", svc->name, child, -1);
     return 0;
+}
+
+static void pause_s(int64_t seconds) {
+    struct {
+        int64_t sec;
+        int64_t nsec;
+    } t;
+
+    t.sec = seconds;
+    t.nsec = 0;
+    sys3(SYS_nanosleep, (uint64_t)(uintptr_t)&t, 0, 0);
 }
 
 static service_t *service_by_pid(int64_t pid) {
@@ -413,12 +451,8 @@ int vibeos_main(int argc, char **argv, char **envp) {
         if (killed == 0 && code == 0 && svc->respawn) {
             /* A second first, so that one which ends at once - a terminal
              * that answers nothing but end of file - is not a fork loop. */
-            static const struct {
-                int64_t sec;
-                int64_t nsec;
-            } pause_ts = {1, 0};
-
-            sys3(SYS_nanosleep, (uint64_t)(uintptr_t)&pause_ts, 0, 0);
+            pause_s(1);
+            svc->restarts = 0;   /* the limit counts failures in a row */
             say("SVC_RESPAWN", svc->name, -1, -1);
             (void)start_service(svc);
         } else if (killed == 0 && (code == 0 || svc->oneshot)) {
@@ -427,6 +461,12 @@ int vibeos_main(int argc, char **argv, char **envp) {
         } else if (svc->restarts < svc->restart_limit) {
             svc->restarts++;
             say("SVC_RESTART", svc->name, svc->restarts, -1);
+            (void)start_service(svc);
+        } else if (svc->respawn) {
+            /* Past its limit a login is slowed, not given up (M-303): eight
+             * abnormal ends left the console without one until a reboot. */
+            pause_s(10);
+            say("SVC_RESPAWN_SLOW", svc->name, -1, -1);
             (void)start_service(svc);
         } else {
             svc->state = SVC_FAILED;

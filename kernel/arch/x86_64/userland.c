@@ -128,12 +128,19 @@ static void hw_runtime_supervisor_init(void) {
 const vibeos_boot_info_t *g_saved_boot_info;
 
 /* A native root with /etc/vibeos/services: init runs that manifest rather
- * than the boot gate's self-test, and the kernel feeds it nothing. */
+ * than the boot gate's self-test, and the kernel feeds it nothing. So is one
+ * that lost the manifest and does not carry the self-test: init runs login
+ * there (M-303), and the script typed into it would be names and passwords. */
 static int hw_production_root(void) {
     vibeos_fs_node_t node;
 
-    return g_rootfs.fs != g_bootfs.fs &&
-           vibeos_fs_lookup(&g_rootfs, "/etc/vibeos/services", &node) == 0 && !node.is_dir;
+    if (g_rootfs.fs == g_bootfs.fs) {
+        return 0;
+    }
+    if (vibeos_fs_lookup(&g_rootfs, "/etc/vibeos/services", &node) == 0 && !node.is_dir) {
+        return 1;
+    }
+    return vibeos_fs_lookup(&g_rootfs, "/usr/lib/vibeos/test/SELFTEST.ELF", &node) != 0;
 }
 
 static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
