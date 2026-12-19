@@ -101,7 +101,7 @@ is [next-steps.md](next-steps.md).
 | M-304 | login: first boot reads /etc/shadow with one 8 KiB read and rewrites it truncated; become() resets little; no lockout or failed-login log; fgets(512) splits ... | open, in part: the first-boot rewrite reads /etc/shadow to its end and refuses ... |
 | M-305 | vibeos-install auto overwrites the first free whole disk without confirmation; a failure after the GPT leaves a half-installed disk, dd not verified; ... | open, in part: normalise_modes gives /etc/shadow 0600 itself ... |
 | M-306 | Kernel built -fno-stack-protector, -no-pie at a fixed 0x4000000, no -fcf-protection/-fstack-clash-protection, no -Werror on the core: every gadget's address is ... | open |
-| M-307 | check-pool-quota.py excludes kernel/arch, misses non-_t and non-static tables, passes on the word `quota:` and never checks a declared quota is enforced; its ... | open |
+| M-307 | check-pool-quota.py excludes kernel/arch, misses non-_t and non-static tables, passes on the word `quota:` and never checks a declared quota is enforced; its ... | open in part (2026-12-19): the check now reads `kernel/arch`, `struct x`, ... |
 | M-308 | apt packages unpinned in workflows and Dockerfile; SLSA generator referenced by tag; finding-to-discussion reads 100 discussions without paging (R-128) | open |
 | M-310 | mremap growth maps every new page eagerly (alloc+zero) instead of a DEMAND VMA, and moves page by page even where nothing is mapped, under the mm lock; ... | open, in part: the per-page cost is gone with H-049's walker for the parts that ... |
 | M-311 | Debug of historical bugs in hot paths: a 512-word fold before and after each COW copy, a page hash and six per-slot arrays per swap-out (same as R-v13-6) ... | open |
