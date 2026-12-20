@@ -96,10 +96,13 @@ jobs:
       - name: Find or create the master discussion
         run: |
           set -euo pipefail
-          did=$(gh api graphql \
-            -f query='query($o:String!,$n:String!){repository(owner:$o,name:$n){discussions(first:100){nodes{id title}}}}' \
+          # Every page: past a hundred discussions the thread was not found, and
+          # each finding would have opened a new one (M-308).
+          ids=$(gh api graphql --paginate \
+            -f query='query($o:String!,$n:String!,$endCursor:String){repository(owner:$o,name:$n){discussions(first:100,after:$endCursor){nodes{id title} pageInfo{hasNextPage endCursor}}}}' \
             -f o="$OWNER" -f n="$REPO" \
-            --jq ".data.repository.discussions.nodes[] | select(.title==\"$DISCUSSION_TITLE\") | .id" | head -n1)
+            --jq ".data.repository.discussions.nodes[] | select(.title==\"$DISCUSSION_TITLE\") | .id")
+          did=${ids%%$'\n'*}
           if [ -z "$did" ]; then
             intro=$'Thread automatico per le finding della security review.\n\nOgni finding arriva come commento, inviato dall'\''esterno via `repository_dispatch` (event_type `finding`).'
             did=$(gh api graphql \
