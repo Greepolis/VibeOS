@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* A model, with host tests: kmain initialises it and no running program's call
+ * is judged by it. What enforces access is cred.c and the handlers that ask it;
+ * docs/security.md lists both (M-302). */
 #include "vibeos/security_model.h"
 
 static int sec_audit_slot_for_index(const vibeos_security_audit_log_t *log, uint32_t index, uint32_t *out_slot) {

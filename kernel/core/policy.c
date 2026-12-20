@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* A model, with host tests: kmain initialises it and no running program's call
+ * is judged by it. What enforces access is cred.c and the handlers that ask it;
+ * docs/security.md lists both (M-302). */
 #include "vibeos/policy.h"
 
 static int policy_capability_target_valid(vibeos_policy_capability_target_t target) {
