@@ -39,7 +39,6 @@ is [next-steps.md](next-steps.md).
 | M-214 | The self-test script is injected whenever the root is not 'production', decided at run time (rootfs != bootfs and /etc/vibeos/services) not at build time; it ... | open |
 | M-219 | Every successful pipe read/write calls hw_keyboard_wake (g_sched_lock, 64 slots); blocking waits poll per tick, so a pipe handoff costs a tick; copies under ... | open |
 | M-222 | Pipe copies under g_pipe_lock with IF=0 can fault into the mm locks (pipe -> mm order); no reverse order found, not searched exhaustively (R-036) | open |
-| M-223 | AT_RANDOM comes from 16 RDTSC samples mixed with a constant, not from the ChaCha20 pool that exists (vibeos_random_read); the comment saying getrandom is ... | open: reading the pool in `hw_seed_at_random` (ce76ba53) turned 3 boots of 3 ... |
 | M-224 | AT_UID/EUID/GID/EGID are constant 0; AT_SECURE, AT_HWCAP, AT_CLKTCK, AT_EXECFN, AT_PLATFORM missing (a vulnerability the day setuid exec exists). The ... | open |
 | M-226 | When every user task ends (init killed) the kernel falls to an unauthenticated serial CLI instead of panicking; its read loop polls without hlt (R-040) | open |
 | M-227 | ELF: overlapping PT_LOADs allowed, entry need not be in an executable segment, a read error fills a page with zeros instead of SIGBUS, PT_GNU_STACK ignored ... | open |
