@@ -1,5 +1,7 @@
 # VibeOS — Experimental x86-64 Operating System
 
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18426/badge)](https://www.bestpractices.dev/projects/18426)
+
 VibeOS is an open-source operating system built from scratch for **x86-64 PCs**.
 It boots through **UEFI**, brings up multiple CPU cores (**SMP**), and runs
 ELF64 programs in **ring 3** through a Linux-compatible system-call ABI.
