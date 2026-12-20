@@ -70,7 +70,6 @@ is [next-steps.md](next-steps.md).
 | M-271 | Pending signals are one bit each: real-time signals not queued, siginfo lost; delivery polled at the tick (R-087) | open |
 | M-272 | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open |
 | M-273 | getrusage reports only utime, times() stime 0, ITIMER_VIRTUAL/PROF treated as real, personality stores anything, NOFILE max refused above MAX_FDS for root ... | open |
-| M-274 | ARP entries expire after 60 s, a miss returns -EAGAIN without queueing, tcp_flush returns before arming the retransmit timer: the first write after a minute ... | open |
 | M-275 | tcp_flush does not limit data in flight to the window (zero window sends the buffer in 1-byte segments); snd_wnd updated without the WL1/WL2 checks (R-093) | open |
 | M-276 | No window-update ACK after the application drains rx; no keepalive; process exit frees sockets without FIN/RST (R-094) | open |
 | M-277 | tcp_hold_ooo accepts any segment ahead of rcv_nxt without a window bound: off-path junk fills the 4 OOO slots (R-095) | open |
@@ -102,6 +101,7 @@ is [next-steps.md](next-steps.md).
 | M-321 | One gate boot of six (2026-12-11, the #259-#261 run, which changes only which close paths drop POSIX record locks and mq_notify) failed ... | open (one occurrence) |
 | M-322 | One gate boot of six (2026-12-11, the M-208 run, which only rate-limits a fault line) failed `nc_in_not_received`: the guest's `nc -l` printed ... | open (three occurrences; host side: reset by the guest) |
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
+| M-331 | (internal, 2026-12-20) Ubuntu's static BusyBox resolves names by loading glibc's `libnss_dns`, which a production root does not have, so its `wget` and `ping` ... | open |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 64
 
