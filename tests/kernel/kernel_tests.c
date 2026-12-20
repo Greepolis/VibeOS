@@ -4679,6 +4679,101 @@ static int test_inet_tcp_stale_window(void) {
     return ok ? 0 : -1;
 }
 
+/* M-275: what is in flight fits the peer's window, a shut one is probed and
+ * not given up on, and what waited goes when it opens. M-276: reading from a
+ * full buffer tells the peer there is room. */
+static int test_inet_tcp_send_window(void) {
+    static vibeos_inet_t net;
+    static inet_capture_t cap;
+    static uint8_t big[4096];
+    static uint8_t got[4096];
+    int s, i;
+    uint32_t our_isn, peer_isn = 0x50000000u, sent;
+    uint16_t our_port;
+    uint64_t now = 0;
+
+    memset(&cap, 0, sizeof(cap));
+    for (i = 0; i < 4096; i++) {
+        big[i] = (uint8_t)(i * 7);
+    }
+    if (vibeos_inet_init(&net, inet_test_local_mac, inet_capture_tx, &cap) != 0) {
+        return -1;
+    }
+    vibeos_inet_set_addr(&net, 0x0A00020Fu, 0xFFFFFF00u, 0x0A000202u, 0x0A000203u);
+    inet_seed_arp(&net);
+    s = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP);
+    cap.count = 0;
+    if (s < 0 || vibeos_inet_connect(&net, s, 0x0A000202u, 80) != 0) {
+        return -1;
+    }
+    our_isn = inet_rd32(cap.frame[0] + 14 + 20 + 4);
+    our_port = inet_rd16(cap.frame[0] + 14 + 20 + 0);
+    g_inet_test_window = 1500;
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn, our_isn + 1, 0x12, 0, 0);
+    cap.count = 0;
+    if (vibeos_inet_send(&net, s, big, 4000) != 4000) {
+        return -1;
+    }
+    sent = 0;
+    for (i = 0; i < (int)cap.count; i++) {
+        sent += cap.len[i] - 54u;
+    }
+    if (cap.count != 2 || sent != 1500u) {
+        return -1;                       /* all of 4000, before */
+    }
+    /* All of it acknowledged, and the window shut: nothing more goes... */
+    g_inet_test_window = 0;
+    cap.count = 0;
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1, our_isn + 1501, 0x10, 0, 0);
+    if (cap.count != 0) {
+        return -1;
+    }
+    /* ...but a byte at a time from the timer, for as long as it is answered. */
+    for (i = 0; i < 20; i++) {
+        net.arp[VIBEOS_INET_ARP_ENTRIES - 1u].expires_ms = now + 60000u;   /* lasts a minute, this two */
+        cap.count = 0;
+        now += 7000u;
+        vibeos_inet_poll(&net, now);
+        if (cap.count < 1 || cap.len[cap.count - 1u] != 55u ||
+            inet_rd32(cap.frame[cap.count - 1u] + 14 + 20 + 4) != our_isn + 1501u) {
+            return -1;
+        }
+        inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1, our_isn + 1501, 0x10, 0, 0);
+    }
+    if (net.sockets[s].state != VIBEOS_TCP_ESTABLISHED) {
+        return -1;
+    }
+    /* Open: everything from the byte the peer dropped, at once. */
+    g_inet_test_window = 4096;
+    cap.count = 0;
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1, our_isn + 1501, 0x10, 0, 0);
+    sent = 0;
+    for (i = 0; i < (int)cap.count; i++) {
+        sent += cap.len[i] - 54u;
+    }
+    if (sent != 2500u || inet_rd32(cap.frame[0] + 14 + 20 + 4) != our_isn + 1501u ||
+        memcmp(cap.frame[0] + 54, big + 1500, 1024) != 0) {
+        return -1;
+    }
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1, our_isn + 4001, 0x10, 0, 0);
+    if (net.sockets[s].tx_len != 0u) {
+        return -1;
+    }
+    /* Our own buffer, filled and then read. */
+    for (i = 0; i < 8; i++) {
+        inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1 + 512u * (uint32_t)i,
+                         our_isn + 4001, 0x18, big + 512 * i, 512);
+    }
+    cap.count = 0;
+    if (vibeos_inet_recv(&net, s, got, 1000) != 1000 || cap.count != 0 ||
+        vibeos_inet_recv(&net, s, got, 1000) != 1000 || cap.count != 1 ||
+        inet_rd16(cap.frame[0] + 14 + 20 + 14) != 2000u ||
+        vibeos_inet_recv(&net, s, got, 2096) != 2096 || cap.count != 1) {
+        return -1;
+    }
+    return 0;
+}
+
 /* #243, #232: a segment outside the receive window touches nothing. Its ACK
  * used to be applied first, so a stale segment with a plausible ACK freed
  * queued bytes; and a handshake's final ACK completed it whatever its
@@ -4690,6 +4785,7 @@ static int test_inet_tcp_unacceptable_segment(void) {
     uint32_t our_isn, child_isn, peer_isn = 0x48000000u;
     uint16_t our_port;
 
+    g_inet_test_window = 4096;           /* whatever the test before left */
     memset(&cap, 0, sizeof(cap));
     if (vibeos_inet_init(&net, inet_test_local_mac, inet_capture_tx, &cap) != 0) {
         return -1;
@@ -4713,6 +4809,11 @@ static int test_inet_tcp_unacceptable_segment(void) {
     /* The same ACK in the window is believed. */
     inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1u, our_isn + 7, 0x10, 0, 0);
     ok = ok && net.sockets[s].tx_len == 0u;
+    /* Data past the window takes none of the slots for what arrives early
+     * (M-277): four such segments from anybody used to fill them. */
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, peer_isn + 1u + 50000u, our_isn + 7, 0x18,
+                     (const uint8_t *)"junk", 4);
+    ok = ok && !net.sockets[s].ooo[0].used;
 
     /* #232: the final ACK of a handshake with the wrong sequence. */
     srv = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP);
@@ -11645,6 +11746,7 @@ int main(void) {
     RUN_TEST(test_inet_udp_datagram_queue);
     RUN_TEST(test_inet_tcp_out_of_order);
     RUN_TEST(test_inet_tcp_stale_window);
+    RUN_TEST(test_inet_tcp_send_window);
     RUN_TEST(test_inet_tcp_unacceptable_segment);
     RUN_TEST(test_inet_tcp_rst_needs_sequence);
     RUN_TEST(test_inet_tcp_isn_depends_on_secret);

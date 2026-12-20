@@ -1680,16 +1680,22 @@ static void tcp_fin_now(vibeos_inet_t *net, vibeos_inet_socket_t *s) {
  * neighbours for ever, holding the network lock: the machine stopped with one
  * core here and the others queued behind it. A close with data in flight could
  * always do it; nc, which writes and shuts down at once, did it every time
- * (docs/abi/ L4 step 7). */
+ * (docs/abi/ L4 step 7).
+ *
+ * No more is in flight than the peer said it has room for (M-275). The window
+ * used to bound each segment and not their sum, so a peer whose buffer was
+ * full was sent all of ours, a byte a segment, and dropped it. What does not
+ * fit waits for the window's update, or for the timer's probe. */
 static void tcp_flush(vibeos_inet_t *net, vibeos_inet_socket_t *s) {
     uint32_t flight = s->snd_nxt - s->snd_una;
     uint32_t unsent = flight < s->tx_len ? s->tx_len - flight : 0u;
+    uint32_t room = flight < s->snd_wnd ? s->snd_wnd - flight : 0u;
     uint32_t off, n;
 
-    while (unsent > 0u) {
+    while (unsent > 0u && room > 0u) {
         n = (unsent > TCP_MSS) ? TCP_MSS : unsent;
-        if (n > s->snd_wnd) {
-            n = s->snd_wnd ? s->snd_wnd : 1u;
+        if (n > room) {
+            n = room;
         }
         off = s->snd_nxt - s->snd_una;
         if (tcp_send_seg(net, s, TCP_ACK | TCP_PSH, s->snd_nxt, s->tx + s->tx_head + off, n) != 0) {
@@ -1697,6 +1703,7 @@ static void tcp_flush(vibeos_inet_t *net, vibeos_inet_socket_t *s) {
         }
         s->snd_nxt += n;
         unsent -= n;
+        room -= n;
     }
     if (s->fin_queued && !s->fin_sent && s->snd_nxt == s->snd_una + s->tx_len) {
         tcp_fin_now(net, s);
@@ -1850,7 +1857,16 @@ long vibeos_inet_recv_ex(vibeos_inet_t *net, int sock, void *buf, uint32_t len, 
         ((uint8_t *)buf)[i] = rx_at(s)[i];
     }
     if (!(flags & VIBEOS_INET_PEEK)) {
+        uint32_t had = VIBEOS_INET_RXBUF - s->rx_len;
+
         rx_take(s, n);
+        /* Room for a segment again, where there was none: say so, or a sender
+         * that respects the window waits for its own probe (M-276). */
+        if (had < TCP_MSS && had + n >= TCP_MSS && !s->fin_received && !s->reset &&
+            (s->state == VIBEOS_TCP_ESTABLISHED || s->state == VIBEOS_TCP_FIN_WAIT_1 ||
+             s->state == VIBEOS_TCP_FIN_WAIT_2)) {
+            (void)tcp_send_seg(net, s, TCP_ACK, s->snd_nxt, 0, 0);
+        }
     }
     return (long)n;
 }
@@ -2197,6 +2213,7 @@ static void tcp_ack_data(vibeos_inet_t *net, vibeos_inet_socket_t *s, uint32_t a
 
 static void tcp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
                       const uint8_t *t, uint32_t len) {
+    int reopened = 0;
     uint16_t sport, dport;
     uint32_t seq, ack;
     uint8_t flags;
@@ -2281,10 +2298,8 @@ static void tcp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
      * peer had reopened, or reopened one it had shut (#244). */
     if (!s->snd_wl_set || (int32_t)(seq - s->snd_wl1) > 0 ||
         (seq == s->snd_wl1 && (!(flags & TCP_ACK) || (int32_t)(ack - s->snd_wl2) >= 0))) {
+        reopened = s->snd_wnd == 0u && rd16(t + 14) != 0u;
         s->snd_wnd = rd16(t + 14);
-        if (s->snd_wnd == 0u) {
-            s->snd_wnd = 1u;   /* keep a one-byte probe possible */
-        }
         s->snd_wl1 = seq;
         s->snd_wl2 = ack;
         s->snd_wl_set = 1;
@@ -2421,6 +2436,17 @@ static void tcp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
 
     if (flags & TCP_ACK) {
         tcp_ack_data(net, s, ack);
+        if (s->snd_wnd == 0u) {
+            s->retries = 0;   /* full, and answering: not a peer that is gone */
+        }
+    }
+    /* What was sent into a shut window the peer dropped: it goes again from
+     * the first byte not acknowledged, now and not at the probe's next turn. */
+    if (reopened && s->tx_len > 0u && !s->fin_sent) {
+        s->snd_nxt = s->snd_una;
+        s->retries = 0;
+        s->rto_ms = TCP_RTO_MIN;
+        s->rto_deadline_ms = 0;
     }
 
     if (dlen > 0u) {
@@ -2746,8 +2772,17 @@ void vibeos_inet_poll(vibeos_inet_t *net, uint64_t now_ms) {
         } else if (s->state == VIBEOS_TCP_SYN_RECEIVED) {
             (void)tcp_send_seg(net, s, TCP_SYN | TCP_ACK, s->snd_una, 0, 0);
         } else if (s->tx_len > 0u) {
+            /* One byte into a shut window: the answer says whether it still
+             * is. It may be a byte never sent before, so it is counted as
+             * sent, or the ACK for it would be for nothing we know of. */
             uint32_t n = (s->tx_len > TCP_MSS) ? TCP_MSS : s->tx_len;
+            if (n > s->snd_wnd) {
+                n = s->snd_wnd ? s->snd_wnd : 1u;
+            }
             (void)tcp_send_seg(net, s, TCP_ACK | TCP_PSH, s->snd_una, s->tx + s->tx_head, n);
+            if (s->snd_nxt - s->snd_una < n) {
+                s->snd_nxt = s->snd_una + n;
+            }
         } else if (s->fin_sent) {
             (void)tcp_send_seg(net, s, TCP_ACK | TCP_FIN, s->snd_nxt - 1u, 0, 0);
         } else {

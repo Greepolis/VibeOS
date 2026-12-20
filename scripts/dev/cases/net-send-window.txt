@@ -1,0 +1,28 @@
+# What is in flight fits the peer's window (M-275), and a read that makes room
+# says so (M-276). Host test: test_inet_tcp_send_window in kernel_tests.c.
+#
+# Target source: kernel/net/inet.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/net/inet.c scripts/dev/cases/net-send-window.txt
+
+### the window bounds a segment and not their sum
+--- old
+        room -= n;
++++ new
+
+### a full peer that answers is given up on
+--- old
+            s->retries = 0;   /* full, and answering: not a peer that is gone */
++++ new
+
+### a window that opens sends nothing again
+--- old
+        s->snd_nxt = s->snd_una;
+        s->retries = 0;
++++ new
+        s->retries = 0;
+
+### a read makes room and nobody is told
+--- old
+        if (had < TCP_MSS && had + n >= TCP_MSS && !s->fin_received && !s->reset &&
++++ new
+        if (0 && had < TCP_MSS && had + n >= TCP_MSS && !s->fin_received && !s->reset &&
