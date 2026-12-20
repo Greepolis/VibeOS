@@ -2159,7 +2159,11 @@ static long linux_write_stat(uint64_t ubuf, const vibeos_file_stat_t *st, uint64
     k.st_gid = st->gid;
     k.st_rdev = st->rdev;   /* Linux's encoding of a small number is the kernel's */
     k.st_size = (int64_t)st->size;
-    k.st_blksize = 512;
+    /* The size a program should read and write in (M-262): a C library sizes
+     * its stdio buffer by it, and 512 made every buffered write a syscall per
+     * 512 bytes. A page, as Linux says for its own filesystems. st_blocks
+     * stays in 512-byte units, which is what that field always counts. */
+    k.st_blksize = 4096;
     k.st_blocks = (int64_t)vibeos_ceil_div_u64(st->size, 512ull);
     k.st_atime = st->atime_ns / 1000000000ull;
     k.st_atime_nsec = st->atime_ns % 1000000000ull;

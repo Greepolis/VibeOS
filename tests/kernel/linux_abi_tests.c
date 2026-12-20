@@ -1398,6 +1398,7 @@ static void t_metadata(void) {
     /* stat, lstat, statx. */
     expect(tmp_stat("/tmp/m", 1, &st) == 0 && st.st_mode == (VIBEOS_S_IFREG | 0644u) && st.st_size == 5,
            "stat reports a file");
+    expect(st.st_blksize == 4096 && st.st_blocks == 1, "in pages to read by, in sectors to count by (M-262)");
     expect(tmp_stat("/tmp/s", 1, &st2) == 0 && st2.st_ino == st.st_ino &&
            tmp_stat("/tmp/s", 0, &st2) == 0 && (st2.st_mode & VIBEOS_S_IFMT) == VIBEOS_S_IFLNK,
            "stat follows a link and lstat does not");
@@ -1405,7 +1406,8 @@ static void t_metadata(void) {
            "two filesystems are two devices");
     expect(SYS5(332, CWD, ustr("/tmp/m"), 0, 0x7ff, ubuf) == 0 && sx->stx_mask == 0x7ffu &&
            sx->stx_mode == (VIBEOS_S_IFREG | 0644u) && sx->stx_size == 5u && sx->stx_ino == st.st_ino &&
-           sx->stx_dev_minor == st.st_dev && sx->stx_nlink == 1u, "statx reports what stat does");
+           sx->stx_dev_minor == st.st_dev && sx->stx_nlink == 1u && sx->stx_blksize == 4096u,
+           "statx reports what stat does");
     expect(SYS5(332, CWD, ustr("/tmp/s"), 0x100, 0x7ff, ubuf) == 0 &&
            (sx->stx_mode & VIBEOS_S_IFMT) == VIBEOS_S_IFLNK, "and the link itself with AT_SYMLINK_NOFOLLOW");
     expect(SYS5(332, CWD, ustr("/tmp/m"), 0x6000, 0x7ff, ubuf) == -VIBEOS_EINVAL &&

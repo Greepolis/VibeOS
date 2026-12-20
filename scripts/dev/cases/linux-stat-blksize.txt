@@ -1,0 +1,15 @@
+# Target source: kernel/abi/linux/fs.c
+# M-262: stat's preferred I/O size is a page.
+# Verify: scripts/dev/verify-host-quick.sh (linux_abi_tests.c, "in pages to read by").
+
+### the preferred size is a sector again
+--- old
+    k.st_blksize = 4096;
++++ new
+    k.st_blksize = 512;
+
+### and st_blocks counts in it
+--- old
+    k.st_blocks = (int64_t)vibeos_ceil_div_u64(st->size, 512ull);
++++ new
+    k.st_blocks = (int64_t)vibeos_ceil_div_u64(st->size, 4096ull) * 8;
