@@ -127,6 +127,15 @@ OVF_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
         <Boot>
           <Order position="1" device="HardDisk"/>
         </Boot>
+        <!-- VirtualBox takes the adapter from here too. With none here it
+             ignored the virtio Item above and gave the machine an Am79C973,
+             which VibeOS has no driver for. This is what the .vbox holds after
+             "modifyvm nictype1 virtio". -->
+        <Network>
+          <Adapter slot="0" enabled="true" type="virtio">
+            <NAT/>
+          </Adapter>
+        </Network>
         <!-- VirtualBox takes its storage layout from here, not from the
              generic OVF hardware section, and it resolves the attachment by
              matching this uuid against vbox:uuid on the Disk element above -

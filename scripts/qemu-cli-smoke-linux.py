@@ -1677,7 +1677,10 @@ def main():
                 # from the built-in services, and 10.0.2.2 is the host.
                 "-netdev", "user,id=n0,hostfwd=tcp:127.0.0.1:%d-:8080,hostfwd=tcp:127.0.0.1:%d-:8081"
                            % (PROG_HTTP_PORT, PROG_NC_PORT),
-                "-device", "virtio-net-pci,netdev=n0",
+                # 1024 to receive and QEMU's 256 to send: VirtualBox's queues
+                # are longer than 256, and a driver that refused them had no
+                # network there while every boot here was green.
+                "-device", "virtio-net-pci,netdev=n0,rx_queue_size=1024",
                 "-no-reboot",
                 "-no-shutdown",
             ]

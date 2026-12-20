@@ -103,8 +103,13 @@ typedef struct {
 #define VNET_RX_BUFS 16u
 #define VNET_BUF 2048u
 
-static uint8_t g_rxq_mem[16384] __attribute__((aligned(4096)));
-static uint8_t g_txq_mem[16384] __attribute__((aligned(4096)));
+/* A legacy queue's size is the device's to choose and the driver's to accept.
+ * QEMU says 256 and VirtualBox says more, so a driver that stopped at 256 had
+ * no network there. 1024 entries need 28,678 bytes: 16 KB of descriptors, the
+ * available ring, and the used ring on the next page. */
+#define VNET_QUEUE_MAX 1024u
+static uint8_t g_rxq_mem[32768] __attribute__((aligned(4096)));
+static uint8_t g_txq_mem[32768] __attribute__((aligned(4096)));
 static uint8_t g_rx_buf[VNET_RX_BUFS][VNET_BUF] __attribute__((aligned(16)));
 static uint8_t g_tx_buf[VNET_BUF] __attribute__((aligned(16)));
 
@@ -166,7 +171,12 @@ static int vnet_queue_setup(vnet_queue_t *q, uint8_t *mem, uint32_t mem_len, uin
 
     vn_outw(g_net_io + VIRTIO_QUEUE_SELECT, index);
     q->size = vn_inw(g_net_io + VIRTIO_QUEUE_SIZE);
-    if (q->size == 0u || q->size > 256u) {
+    if (q->size == 0u || q->size > VNET_QUEUE_MAX) {
+        vibeos_x86_64_serial_lock();
+        vibeos_x86_64_serial_puts("[VNET] unsupported queue size=0x");
+        vibeos_x86_64_serial_print_hex(q->size);
+        vibeos_x86_64_serial_puts("\n");
+        vibeos_x86_64_serial_unlock();
         return -1;
     }
     for (i = 0; i < mem_len; i++) {
