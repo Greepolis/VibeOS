@@ -1,6 +1,11 @@
 # VibeOS — Experimental x86-64 Operating System
 
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18426/badge)](https://www.bestpractices.dev/projects/18426)
+[![VibeOS CI](https://github.com/Greepolis/VibeOS/actions/workflows/cmake-multi-platform.yml/badge.svg?branch=main)](https://github.com/Greepolis/VibeOS/actions/workflows/cmake-multi-platform.yml)
+[![CodeQL](https://github.com/Greepolis/VibeOS/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Greepolis/VibeOS/actions/workflows/codeql.yml)
+[![Static Analysis](https://github.com/Greepolis/VibeOS/actions/workflows/static-analysis.yml/badge.svg?branch=main)](https://github.com/Greepolis/VibeOS/actions/workflows/static-analysis.yml)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+[![SLSA 3](https://slsa.dev/images/gh-badge-level3.svg)](https://github.com/Greepolis/VibeOS/releases)
 
 VibeOS is an open-source operating system built from scratch for **x86-64 PCs**.
 It boots through **UEFI**, brings up multiple CPU cores (**SMP**), and runs
