@@ -1,0 +1,9 @@
+# Target source: boot/bootloader_core.c
+# M-195: the loader plans only an x86-64 executable.
+# Verify: scripts/dev/verify-host-quick.sh (test_bootloader in kernel_tests.c).
+
+### any type, any machine
+--- old
+    if (read_le16(&image[16]) != 2u || read_le16(&image[18]) != 62u) {
++++ new
+    if (0) {

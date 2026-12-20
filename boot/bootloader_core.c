@@ -568,6 +568,12 @@ int vibeos_bootloader_plan_elf_image(const uint8_t *image, uint64_t image_size, 
     if (image[4] != 2u || image[5] != 1u || image[6] != 1u) {
         return -1;
     }
+    /* An executable for this machine (M-195): a relocatable object or another
+     * architecture's kernel would otherwise be loaded at its addresses and
+     * jumped into. */
+    if (read_le16(&image[16]) != 2u || read_le16(&image[18]) != 62u) {
+        return -1;
+    }
     ph_offset = read_le64(&image[32]);
     ph_entry_size = read_le16(&image[54]);
     ph_count = read_le16(&image[56]);
