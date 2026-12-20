@@ -4,8 +4,8 @@
 
     scripts/dev/verify-first-boot.py <image.vdi>
 
-A shipped image has no password. The first boot must ask for root's and the
-user's before anybody can log in; the password must then work; and after the
+A shipped image has one account, root, and no password. The first boot must
+ask for one before anybody can log in, and for no other; the password must then work; and after the
 power is cut - no shutdown, the machine simply stops - the second boot must not
 ask again and must take the same password. Works on a copy: the image is left
 as it was. Keys go in through QEMU's monitor, because a console's input is the
@@ -139,14 +139,13 @@ def run(image, tmp):
 
     m = Machine(disk, tmp)
     try:
-        for who in ("root", "vibe"):
-            m.expect("New password for %s: " % who)
-            m.type("short\n")                       # refused: under eight characters
-            m.expect("At least 8 characters")
-            m.expect("New password for %s: " % who)
-            m.type(PASSWORD + "\n")
-            m.expect("Again: ")
-            m.type(PASSWORD + "\n")
+        m.expect("New password for root: ")
+        m.type("short\n")                           # refused: under eight characters
+        m.expect("At least 8 characters")
+        m.expect("New password for root: ")
+        m.type(PASSWORD + "\n")
+        m.expect("Again: ")
+        m.type(PASSWORD + "\n")
         m.expect("vibeos login: ")
         m.type("root\n")
         m.expect("Password: ")
@@ -167,12 +166,12 @@ def run(image, tmp):
         m.expect("vibeos login: ")
         if "New password" in m.text:
             raise RuntimeError("the second boot asked for a password again")
-        m.type("vibe\n")
+        m.type("root\n")
         m.expect("Password: ")
         m.type(PASSWORD + "\n")
-        m.expect("$ ")
+        m.expect("# ")
         m.type("id -u\n")
-        m.expect("ring3): 1000\n")
+        m.expect("ring3): 0\n")
     finally:
         m.cut_power()
 

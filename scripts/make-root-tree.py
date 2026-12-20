@@ -260,16 +260,24 @@ USER_ID = 1000
 
 
 def write_accounts(out, production):
+    """A production root has root alone, so the first boot asks for one
+    password. The second user is the gate's: what it is for is being refused
+    things, and somebody trying the system has nothing to do as it."""
     h = FIRST_BOOT_HASH if production else DEV_PASSWORD_HASH
+    user = not production
     with open(os.path.join(out, "etc", "passwd"), "w", newline="\n") as f:
         f.write("root:x:0:0:root:/root:/usr/bin/vsh\n")
-        f.write("%s:x:%d:%d:VibeOS user:/home/%s:/usr/bin/vsh\n" % (USER_NAME, USER_ID, USER_ID, USER_NAME))
+        if user:
+            f.write("%s:x:%d:%d:VibeOS user:/home/%s:/usr/bin/vsh\n" % (USER_NAME, USER_ID, USER_ID, USER_NAME))
     with open(os.path.join(out, "etc", "group"), "w", newline="\n") as f:
-        f.write("root:x:0:\n%s:x:%d:\n" % (USER_NAME, USER_ID))
+        f.write("root:x:0:\n")
+        if user:
+            f.write("%s:x:%d:\n" % (USER_NAME, USER_ID))
     with open(os.path.join(out, "etc", "shadow"), "w", newline="\n") as f:
         f.write("root:%s:20000:0:99999:7:::\n" % h)
-        f.write("%s:%s:20000:0:99999:7:::\n" % (USER_NAME, h))
-    os.makedirs(os.path.join(out, "home", USER_NAME), exist_ok=True)
+        if user:
+            f.write("%s:%s:20000:0:99999:7:::\n" % (USER_NAME, h))
+    os.makedirs(os.path.join(out, "home", USER_NAME) if user else os.path.join(out, "home"), exist_ok=True)
     # What runs a script with no #! (docs/shell/s5.md).
     with open(os.path.join(out, "etc", "vibeos", "binfmt"), "w", newline="\n") as f:
         sh = "/usr/bin/bash" if os.path.exists(os.path.join(out, "usr", "bin", "bash")) else "/bin/sh"
