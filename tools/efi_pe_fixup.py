@@ -166,7 +166,48 @@ def ensure_reloc_section(data, hdr):
     return True
 
 
-def fix_and_validate(path):
+def elf_sections_in_use(path):
+    """The ELF sections the running loader reads or writes: (name, start, end)."""
+    with open(path, "rb") as fp:
+        elf = fp.read()
+    if elf[0:6] != b"\x7fELF\x02\x01":
+        raise ValueError("intermediate image is not a little-endian ELF64")
+    table = struct.unpack_from("<Q", elf, 0x28)[0]
+    entry, count, names_index = struct.unpack_from("<HHH", elf, 0x3A)
+    headers = [struct.unpack_from("<IIQQQQ", elf, table + i * entry) for i in range(count)]
+    names = headers[names_index][4]
+    used = []
+    for name, _kind, flags, address, _offset, size in headers:
+        start = names + name
+        text = elf[start:elf.index(b"\0", start)].decode("ascii", "replace")
+        # SHF_WRITE 1, SHF_ALLOC 2, SHF_EXECINSTR 4. What is left out - notes,
+        # hash and unwind tables - nothing reads while the loader runs.
+        if flags & 2 and size and (flags & 5 or text.startswith(".rodata")):
+            used.append((text, address, address + size))
+    return used
+
+
+def check_covers_elf(data, hdr, elf_path):
+    """Every byte the loader uses must lie inside a section of the image: the
+    firmware allocates and clears what the image declares and nothing more."""
+    size_of_image = u32(data, hdr["opt"] + 56)
+    ranges = []
+    for i in range(hdr["sections"]):
+        sh = hdr["section_table"] + i * 40
+        start = u32(data, sh + 12)
+        # The virtual size: the size in the file is rounded up with padding.
+        ranges.append((section_name(data, sh), start, start + u32(data, sh + 8)))
+    for name, start, end in elf_sections_in_use(elf_path):
+        if end > size_of_image or not any(s <= start and end <= e for _, s, e in ranges):
+            raise ValueError(
+                f"{name} 0x{start:x}-0x{end:x} is not in the image (SizeOfImage 0x{size_of_image:x})")
+    ordered = sorted(ranges, key=lambda r: r[1])
+    for (a, _, a_end), (b, b_start, _) in zip(ordered, ordered[1:]):
+        if b_start < a_end:
+            raise ValueError(f"sections {a} and {b} overlap")
+
+
+def fix_and_validate(path, elf_path=None):
     with open(path, "rb") as fp:
         data = bytearray(fp.read())
 
@@ -209,6 +250,8 @@ def fix_and_validate(path):
     names = {section_name(data, hdr["section_table"] + i * 40) for i in range(hdr["sections"])}
     if ".reloc" not in names:
         raise ValueError(".reloc section missing")
+    if elf_path is not None:
+        check_covers_elf(data, hdr, elf_path)
 
 
 def u64_or_zero(data, offset):
@@ -220,9 +263,10 @@ def u64_or_zero(data, offset):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("image")
+    parser.add_argument("--elf", help="the ELF it was converted from, to check nothing was left out")
     args = parser.parse_args()
     try:
-        fix_and_validate(args.image)
+        fix_and_validate(args.image, args.elf)
     except Exception as exc:
         print(f"efi-pe-fixup: {exc}", file=sys.stderr)
         return 1

@@ -1189,6 +1189,7 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             DEPENDS
                 "${VIBEOS_BOOTLOADER_ELF}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/cmake/convert_efi_image.cmake"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/efi_pe_fixup.py"
             COMMENT "Converting bootloader intermediate image to validated EFI application"
             VERBATIM
         )

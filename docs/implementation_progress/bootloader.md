@@ -56,6 +56,8 @@ Last review: 2026-08-01
 ## Toolchain notes
 - **Clang UEFI images: resolved (2026-07-22)**. Previously the Clang `bootloader.efi`, produced by the ELF→PE `objcopy` path, was rejected by OVMF at `LoadImage` (`EFI_UNSUPPORTED`, `last_phase=none`) — Clang's `.data.rel.ro`/`.rela.data.rel.ro` layout did not survive the objcopy conversion. Fixed by giving Clang a **native PE link path**: compile the bootloader with `--target=x86_64-unknown-windows-msvc` (MS x64 ABI matches UEFI) and link with `-fuse-ld=lld -Wl,-subsystem:efi_application -Wl,-entry:efi_main -nostdlib`, emitting `bootloader.efi` directly (no objcopy). Also removed a spurious `<stdio.h>` include from `boot/uefi_serial.h` so the bootloader is fully freestanding. GCC keeps the ELF→objcopy path unchanged. Both toolchains are now verified booting to CLI under QEMU+OVMF and both are boot-gated in CI.
 
+- **The image declares all its memory (2026-12-20, M-328).** objcopy copies the sections it is told to and `.bss` was not among them, so a gcc loader's variables lay past the end of the image the firmware had allocated. It is copied with its contents now, 260 KB of zeros, and `tools/efi_pe_fixup.py --elf` compares the image with the ELF it came from. The Clang image never had the defect: LLD writes the section itself.
+
 ## Future Hardening
 - **Phase 4.1**: Secure Boot and Measured Boot policy path discovery via EFI GetVariable
   - Currently creates firmware tags with Phase 4 defaults (SecureBoot=0, MeasuredBoot=0)

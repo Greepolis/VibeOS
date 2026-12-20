@@ -28,7 +28,14 @@ get_filename_component(_output_dir "${OUTPUT_EFI}" DIRECTORY)
 file(MAKE_DIRECTORY "${_output_dir}")
 file(REMOVE "${OUTPUT_EFI}")
 
+# .bss is copied with its contents, as a section of the image. objcopy would
+# otherwise leave it out, and then nothing in the image says the loader has
+# 260 KB of variables past its last section: the firmware gave those pages to
+# itself, and reading the memory map wrote over its data. OVMF forgave it;
+# VirtualBox's firmware lost the loader's own volume and stopped.
 set(_objcopy_keep_sections
+    -j .bss
+    --set-section-flags .bss=alloc,load,contents,data
     -j .text
     -j .data
     -j .rodata
@@ -131,7 +138,7 @@ if(NOT EXISTS "${OUTPUT_EFI}")
 endif()
 
 execute_process(
-    COMMAND "${PYTHON_EXECUTABLE}" "${EFI_PE_FIXUP}" "${OUTPUT_EFI}"
+    COMMAND "${PYTHON_EXECUTABLE}" "${EFI_PE_FIXUP}" "${OUTPUT_EFI}" --elf "${INPUT_ELF}"
     RESULT_VARIABLE _fixup_rc
     OUTPUT_VARIABLE _fixup_stdout
     ERROR_VARIABLE _fixup_stderr
