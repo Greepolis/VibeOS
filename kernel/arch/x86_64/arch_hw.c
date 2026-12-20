@@ -1216,6 +1216,38 @@ void hw_wrmsr(uint32_t msr, uint64_t value) {
                          : : "c"(msr), "a"((uint32_t)value), "d"((uint32_t)(value >> 32)));
 }
 
+/* The bits of CR0 the kernel depends on, set by every core for itself (H-048).
+ *
+ * WP: a kernel store to a read-only page faults, which is how copy-on-write
+ * works for a buffer the kernel fills. The boot processor had it from the
+ * firmware. A core released from INIT does not, and nothing set it: on every
+ * other core a read() into a page shared by fork wrote the frame both
+ * processes were reading.
+ *
+ * CD and NW, which INIT sets: the core ran with its caches off. An emulator
+ * does not notice and real hardware is many times slower.
+ *
+ * NE: an x87 error is the #MF the trap handler knows, not an interrupt from
+ * an external chip.
+ *
+ * What was found is printed beside what was left, so the gate can ask every
+ * core rather than believe this comment. */
+void hw_cr0_setup(void) {
+    uint64_t found, now;
+
+    __asm__ __volatile__("movq %%cr0, %0" : "=r"(found));
+    now = (found | (1ull << 16) | (1ull << 5)) & ~((1ull << 30) | (1ull << 29));
+    __asm__ __volatile__("movq %0, %%cr0" :: "r"(now) : "memory");
+    __asm__ __volatile__("movq %%cr0, %0" : "=r"(now));
+    vibeos_x86_64_serial_lock();
+    vibeos_x86_64_serial_puts("[CPU] cr0 found=0x");
+    vibeos_x86_64_serial_print_hex(found);
+    vibeos_x86_64_serial_puts(" now=0x");
+    vibeos_x86_64_serial_print_hex(now);
+    vibeos_x86_64_serial_puts("\n");
+    vibeos_x86_64_serial_unlock();
+}
+
 /* Enable the `syscall`/`sysret` fast path. STAR selects the CS/SS pairs:
  * SYSCALL loads kernel CS=0x08 (SS=0x10); SYSRET loads user CS=0x20|3 and
  * SS=0x18|3 from base 0x10 - which matches the data-then-code user GDT order. */
@@ -1871,6 +1903,7 @@ void vibeos_x86_64_hw_early_init(const vibeos_boot_info_t *boot_info) {
         cr4 |= 0x600ull;                 /* OSFXSR | OSXMMEXCPT */
         __asm__ __volatile__("movq %0, %%cr4" :: "r"(cr4));
     }
+    hw_cr0_setup();
     vibeos_x86_64_serial_puts("[HW] early init: loading GDT\n");
     hw_load_gdt(0);
     vibeos_x86_64_serial_puts("[HW] GDT loaded (CS=0x08 DS=0x10)\n");

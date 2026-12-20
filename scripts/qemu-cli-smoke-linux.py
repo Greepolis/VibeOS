@@ -2640,6 +2640,14 @@ def main():
             mlc = re.search(r"LAPIC timer calibrated: count=0x([0-9a-f]+) ref=pm_timer", text)
             if mlc is None or abs(int(mlc.group(1), 16) - 625000) > 3125:
                 problems.append("tick_rate_wrong:" + (str(int(mlc.group(1), 16)) if mlc else "no_pm_timer"))
+            # Every core enforces read-only pages on the kernel's own stores
+            # (CR0.WP, bit 16), reports x87 errors as #MF (NE, bit 5) and has
+            # its caches on (CD and NW, 30 and 29, clear). INIT leaves an application
+            # processor the other way round, and copy-on-write then held on the
+            # boot processor alone (H-048).
+            cr0 = [int(v, 16) for v in re.findall(r"\[CPU\] cr0 found=0x[0-9a-f]{16} now=0x([0-9a-f]{16})", text)]
+            if len(cr0) != EXPECTED_CPUS or any(v & 0x60010020 != 0x10020 for v in cr0):
+                problems.append("cr0_not_set_up:" + (",".join(f"{v:x}" for v in cr0) or "not_reported"))
             mpc = re.search(r"policy_charged=0x([0-9a-f]{16})", text)
             if mpc is None or int(mpc.group(1), 16) == 0:
                 problems.append("sched_policy_never_charged")
