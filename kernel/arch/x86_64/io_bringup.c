@@ -1497,7 +1497,7 @@ void hw_volumes_bringup(void) {
         vibeos_x86_64_serial_puts("\n");
         vibeos_x86_64_serial_unlock();
         if (root >= 0 && vibeos_fs_attach("/", &g_storage.volume[root].mount) == 0) {
-            g_rootfs = g_storage.volume[root].mount;
+            g_rootfs = &g_storage.volume[root].mount;
         } else {
             root = -1;
         }
@@ -1547,7 +1547,7 @@ void hw_volumes_bringup(void) {
         const char *source = "default";
         uint32_t bad_line = 0, k, failed = 0;
         int why = VIBEOS_MOUNTTAB_OK;
-        long len = root >= 0 ? vibeos_fs_read_file(&g_rootfs, "etc/vibeos/mounts", text, sizeof(text) - 1u) : -1;
+        long len = root >= 0 ? vibeos_fs_read_file(g_rootfs, "etc/vibeos/mounts", text, sizeof(text) - 1u) : -1;
 
         vibeos_fs_set_clock(hw_fs_clock_ns);
         vibeos_fs_set_privileged(hw_fs_privileged);

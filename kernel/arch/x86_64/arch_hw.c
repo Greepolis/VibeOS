@@ -523,8 +523,14 @@ _Static_assert(VIBEOS_DEVICE_VECTOR_BASE + VIBEOS_DEVICE_VECTORS <= VIBEOS_HW_WI
 
 /* The root: what "/" is, and what exec, the page cache and every relative
  * path read. The boot volume until the storage scan finds the native root
- * (docs/filesystems/ext4/design.md step 4), then that ext4 partition. */
-vibeos_fsmount_t g_rootfs;
+ * (docs/filesystems/ext4/design.md step 4), then that ext4 partition.
+ *
+ * A pointer to the one mount, never a copy of it. It was a struct assigned
+ * from the volume's, lock word and all: exec and the page cache entered the
+ * volume under one lock and every system call under another, two cores
+ * captured a block into the same slot of ext4's log - a read writes there
+ * too, for atime - and inodes read back as another block's (M-174). */
+vibeos_fsmount_t *g_rootfs = &g_bootfs;
 /* The boot volume, the ESP, always FAT: what the kernel itself reads from it
  * - INIT.ELF, the swap file, the loop images, the write proof - stays here
  * whatever "/" becomes. They were one mount until the root moved off it. */
@@ -2165,7 +2171,7 @@ void vibeos_x86_64_hw_early_init(const vibeos_boot_info_t *boot_info) {
              * zero is that driver's "the boot volume" (C7). */
             const vibeos_fs_driver_t *fat = vibeos_storage_driver("fat");
             if (fat && fat->mount(&g_bootfs, 0, 0ull, 0ull, 0) == 0) {
-                g_rootfs = g_bootfs;   /* the root, until the scan finds the native one */
+                g_rootfs = &g_bootfs;   /* the root, until the scan finds the native one */
                 g_boot_disk_mounted = 1;
                 break;
             }
@@ -2219,7 +2225,7 @@ void vibeos_x86_64_hw_early_init(const vibeos_boot_info_t *boot_info) {
         /* init is a program like the others, so it comes from /usr/bin on the
          * root (E4-024). The ESP's copy is only for a disk with no native
          * root - a bare ESP, or the .iso - where the root *is* the ESP. */
-        int from_root = g_rootfs.fs != g_bootfs.fs;
+        int from_root = g_rootfs->fs != g_bootfs.fs;
         /* With no native root the init program is the ESP's INIT.ELF, which
          * the bootloader has already read and handed over as the initrd (#124).
          * Reading it again was a FAT walk and 64 KiB for a copy of bytes in
@@ -2231,7 +2237,7 @@ void vibeos_x86_64_hw_early_init(const vibeos_boot_info_t *boot_info) {
                           boot_info->initrd_size <= 0x100000000ull &&
                           boot_info->initrd_base + boot_info->initrd_size <= 0x100000000ull &&
                           *(const uint32_t *)(uintptr_t)boot_info->initrd_base == 0x464C457Fu;
-        long n = have_initrd ? 0 : from_root ? vibeos_fs_read_file(&g_rootfs, "/usr/lib/vibeos/init",
+        long n = have_initrd ? 0 : from_root ? vibeos_fs_read_file(g_rootfs, "/usr/lib/vibeos/init",
                                                   g_disk_init_elf, sizeof(g_disk_init_elf))
                            : vibeos_fs_read_file(&g_bootfs, "EFI/BOOT/INIT.ELF",
                                                   g_disk_init_elf, sizeof(g_disk_init_elf));

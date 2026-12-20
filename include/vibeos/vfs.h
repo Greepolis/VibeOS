@@ -272,6 +272,10 @@ typedef struct {
     /* Operations inside the driver now (M-161): an unmount with any is
      * EBUSY, or it could take a tmpfs away from under one. */
     volatile uint32_t inflight;
+    /* Itself, set at mount. The lock and the count above are this object's,
+     * so a copy of it is a second lock on the same volume (M-174): an
+     * operation through one is counted as mount_copied. */
+    const void *self;
 } vibeos_fsmount_t;
 
 /* Mount options (hierarchy F2 step 4), as the manifest names them. ro is

@@ -134,13 +134,13 @@ const vibeos_boot_info_t *g_saved_boot_info;
 static int hw_production_root(void) {
     vibeos_fs_node_t node;
 
-    if (g_rootfs.fs == g_bootfs.fs) {
+    if (g_rootfs->fs == g_bootfs.fs) {
         return 0;
     }
-    if (vibeos_fs_lookup(&g_rootfs, "/etc/vibeos/services", &node) == 0 && !node.is_dir) {
+    if (vibeos_fs_lookup(g_rootfs, "/etc/vibeos/services", &node) == 0 && !node.is_dir) {
         return 1;
     }
-    return vibeos_fs_lookup(&g_rootfs, "/usr/lib/vibeos/test/SELFTEST.ELF", &node) != 0;
+    return vibeos_fs_lookup(g_rootfs, "/usr/lib/vibeos/test/SELFTEST.ELF", &node) != 0;
 }
 
 static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {

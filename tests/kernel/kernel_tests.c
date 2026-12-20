@@ -7712,6 +7712,23 @@ static int test_vfs_serializes(void) {
         fprintf(stderr, "FAIL:vfs_serializes a driver that did not ask was locked\n");
         return 1;
     }
+    /* A copy of a mount carries a lock of its own, so two callers would be
+     * inside one volume at once: it is named, and the mount itself is not. */
+    {
+        vibeos_fsmount_t copy = m;
+        uint64_t before = vibeos_mbz_count(VIBEOS_MBZ_MOUNT_COPIED);
+
+        (void)vibeos_fs_lookup(&m, "/a", &n);
+        if (vibeos_mbz_count(VIBEOS_MBZ_MOUNT_COPIED) != before) {
+            fprintf(stderr, "FAIL:vfs_serializes the mount itself was called a copy\n");
+            return 1;
+        }
+        (void)vibeos_fs_lookup(&copy, "/a", &n);
+        if (vibeos_mbz_count(VIBEOS_MBZ_MOUNT_COPIED) != before + 1u) {
+            fprintf(stderr, "FAIL:vfs_serializes a copied mount went unnoticed\n");
+            return 1;
+        }
+    }
     return 0;
 }
 

@@ -1,0 +1,11 @@
+# A mount is one object (M-174): its lock is inside it, so an operation through
+# a copy is counted. Host test: test_vfs_serializes.
+#
+# Target source: kernel/fs/vfs.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/vfs.c scripts/dev/cases/vfs-mount-copied.txt build-gcc-Release
+
+### a copied mount is not noticed
+--- old
+    if (mnt->self != mnt) {
++++ new
+    if (mnt->self == 0) {

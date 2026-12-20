@@ -35,6 +35,7 @@ static const char *const g_name[VIBEOS_MBZ_COUNT] = {
     "sched_admit_refused",
     "random_unlocked",
     "pe_malformed",
+    "mount_copied",
 };
 
 void vibeos_mbz_hit(vibeos_mbz_id_t id, uint64_t witness) {

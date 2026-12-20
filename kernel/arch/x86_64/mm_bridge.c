@@ -1784,7 +1784,7 @@ static int hw_cache_read(void *ctx, uint32_t file_id, uint64_t offset,
     if (file_id == 0u || file_id > g_cached_file_count) {
         return -1;
     }
-    n = vibeos_fs_read_at(&g_rootfs, &g_cached_files[file_id - 1u].node,
+    n = vibeos_fs_read_at(g_rootfs, &g_cached_files[file_id - 1u].node,
                           offset, (void *)(uintptr_t)phys, 4096u);
     if (n < 0) {
         return -1;
@@ -2320,7 +2320,7 @@ static void hw_cache_audit(uint64_t *out_checked, uint64_t *out_bad) {
         if (e->file_id > g_cached_file_count) {
             continue;
         }
-        n = vibeos_fs_read_at(&g_rootfs, &g_cached_files[e->file_id - 1u].node,
+        n = vibeos_fs_read_at(g_rootfs, &g_cached_files[e->file_id - 1u].node,
                               e->offset, g_cache_audit_page,
                               sizeof(g_cache_audit_page));
         if ((int64_t)n <= 0) {

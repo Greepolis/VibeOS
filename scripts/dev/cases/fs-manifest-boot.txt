@@ -16,9 +16,9 @@
 
 ### the manifest is not found on the root
 --- old
-        long len = root >= 0 ? vibeos_fs_read_file(&g_rootfs, "etc/vibeos/mounts", text, sizeof(text) - 1u) : -1;
+        long len = root >= 0 ? vibeos_fs_read_file(g_rootfs, "etc/vibeos/mounts", text, sizeof(text) - 1u) : -1;
 +++ new
-        long len = root >= 0 ? vibeos_fs_read_file(&g_rootfs, "etc/vibeos/mount", text, sizeof(text) - 1u) : -1;
+        long len = root >= 0 ? vibeos_fs_read_file(g_rootfs, "etc/vibeos/mount", text, sizeof(text) - 1u) : -1;
 
 ### the ESP's line is logged without its UUID
 --- old

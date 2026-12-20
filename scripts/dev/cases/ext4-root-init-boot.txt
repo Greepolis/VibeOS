@@ -8,6 +8,6 @@
 
 ### init is read from the ESP although the disk has a root
 --- old
-        int from_root = g_rootfs.fs != g_bootfs.fs;
+        int from_root = g_rootfs->fs != g_bootfs.fs;
 +++ new
         int from_root = 0;

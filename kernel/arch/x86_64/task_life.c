@@ -246,7 +246,7 @@ static uint32_t hw_file_id(const char *path) {
     vibeos_fs_node_t node;
 
     /* Outside the identity lock: a lookup reads the disk. */
-    if (!path || vibeos_fs_lookup(&g_rootfs, path, &node) != 0 || node.is_dir) {
+    if (!path || vibeos_fs_lookup(g_rootfs, path, &node) != 0 || node.is_dir) {
         return 0;
     }
     return hw_file_id_node(path, &node);
@@ -283,9 +283,9 @@ long hw_read_file_node(vibeos_fsmount_t *m, const char *path, const vibeos_fs_no
         *out_id = 0u;
     }
     /* The cache keys the boot volume's files; another mount's is read whole. */
-    if (!m || m->ops != g_rootfs.ops || m->fs != g_rootfs.fs ||
+    if (!m || m->ops != g_rootfs->ops || m->fs != g_rootfs->fs ||
         (id = hw_file_id_node(path, node)) == 0u) {
-        return hw_read_node_whole(m ? m : &g_rootfs, node, buf, cap);
+        return hw_read_node_whole(m ? m : g_rootfs, node, buf, cap);
     }
     for (off = 0; off < node->size; off += 4096ull) {
         uint64_t phys = 0, take = node->size - off < 4096ull ? node->size - off : 4096ull, k;
@@ -359,7 +359,7 @@ long hw_read_file_cached(const char *path, void *buf, uint32_t cap,
         if (vibeos_fs_resolve(path, &m, &tail) != 0 || !m) {
             return -1;
         }
-        if (m->ops != g_rootfs.ops || m->fs != g_rootfs.fs) {
+        if (m->ops != g_rootfs->ops || m->fs != g_rootfs->fs) {
             while (*tail == '/') {
                 tail++;
             }
@@ -368,7 +368,7 @@ long hw_read_file_cached(const char *path, void *buf, uint32_t cap,
     }
     id = hw_file_id(path);
     if (id == 0u) {
-        return vibeos_fs_read_file(&g_rootfs, path, buf, cap);
+        return vibeos_fs_read_file(g_rootfs, path, buf, cap);
     }
     size = g_cached_files[id - 1u].node.size;
 
@@ -408,7 +408,7 @@ long hw_read_file_cached(const char *path, void *buf, uint32_t cap,
             if (size > (uint64_t)cap) {
                 return -1;
             }
-            return vibeos_fs_read_file(&g_rootfs, path, buf, cap);
+            return vibeos_fs_read_file(g_rootfs, path, buf, cap);
         }
         if (off >= (uint64_t)cap) {
             (void)vibeos_frame_put(phys);

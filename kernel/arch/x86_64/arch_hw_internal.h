@@ -311,7 +311,7 @@ void hw_membarrier(int global);
  * line below is a static that had to stop being one, which is the real price
  * of splitting a file where everything could reach everything.
  */
-extern vibeos_fsmount_t g_rootfs;
+extern vibeos_fsmount_t *g_rootfs;   /* the mount itself, never a copy (M-174) */
 extern vibeos_fsmount_t g_bootfs;   /* the ESP: INIT.ELF, swap, loop images */
 extern uint64_t g_boot_fat_lba;   /* where the boot volume starts on its disk */
 /* Moved out of arch_hw.c with the bitmap it sizes: a constant that describes a
