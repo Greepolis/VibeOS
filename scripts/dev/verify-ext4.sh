@@ -326,6 +326,14 @@ e2fsck -fn "$L/fs.img" > "$L/fsck.log" 2>&1 \
 printf 'mkdir\t/dx\nfail\tEEXIST\tmkdir\t/dx\nfail\tENOENT\tmkdir\t/nowhere/dy\nfail\tENOTDIR\tmkdir\t/a/dz\n' > "$L/script.txt"
 (cd "$L" && "$EX" apply) > "$L/a3.out" 2> "$L/a3.err" || fail "$(grep -m1 FAIL "$L/a3.err" || head -1 "$L/a3.err")" mkdir_errno_lost
 
+# A directory and a link are born with their owner, high halves included (M-263).
+printf 'mkdiras\t/own\t700\t70000\t70001\nsymlinkas\t/a\t/lown\t70000\t70001\n' > "$L/script.txt"
+(cd "$L" && "$EX" apply) > "$L/a4.out" 2> "$L/a4.err" || fail "$(head -1 "$L/a4.err")" made_owned_refused
+for f in own lown; do
+    debugfs -R "stat /$f" "$L/fs.img" 2>/dev/null | grep -Eq "User: +70000 +Group: +70001" || fail "/$f is not its maker's" made_owner_wrong
+done
+debugfs -R "stat /own" "$L/fs.img" 2>/dev/null | grep -Eq "Mode: +0700" || fail "/own is not 0700" made_mode_wrong
+
 # A write that fails half-way through a run it took: the rest of the run must
 # leave the file, or a file grown over it later reads whatever those blocks
 # last held - here a deleted file's bytes. e2fsck calls both outcomes clean.

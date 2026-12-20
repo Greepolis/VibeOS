@@ -304,15 +304,12 @@ long linux_rmdir_at(uint64_t dirfd, uint64_t path_uptr) {
     uint32_t n = 0, s;
     long r;
 
-    r = linux_walk_at(dirfd, path_uptr, VIBEOS_PATH_NOFOLLOW, &w);
+    r = linux_walk_named(dirfd, path_uptr, VIBEOS_PATH_NOFOLLOW, raw, &w);
     if (r != 0) {
         return r;
     }
     if (!w.node.is_dir) {
         return -VIBEOS_ENOTDIR;
-    }
-    if (ks_copy_user_string(path_uptr, raw, (int)VIBEOS_PATH_MAX + 1) != 0) {
-        return -VIBEOS_EFAULT;
     }
     while (raw[n]) {
         n++;
@@ -399,6 +396,7 @@ static long linux_link_at(uint64_t olddir, uint64_t old_uptr, uint64_t newdir, u
  * and is not looked at here beyond its length. */
 static long linux_symlink_at(uint64_t target_uptr, uint64_t newdir, uint64_t new_uptr) {
     char target[VIBEOS_PATH_MAX + 1u];
+    vibeos_fs_attr_t as;
     vibeos_path_t w;
     uint32_t n = 0;
     long r;
@@ -425,11 +423,9 @@ static long linux_symlink_at(uint64_t target_uptr, uint64_t newdir, uint64_t new
     if ((r = linux_may_add(&w)) != 0) {
         return r;
     }
-    r = vibeos_fs_symlink(w.mnt, target, w.tail);
-    if (r == 0) {
-        linux_own_new(&w);
-    }
-    return r;
+    /* Born the caller's, as mkdir's directory is (M-263). */
+    linux_made_as(0777u, &as);
+    return vibeos_fs_symlink_as(w.mnt, target, w.tail, &as);
 }
 
 /* ---- mknod and openat2 --------------------------------------------------------------- */
@@ -469,7 +465,7 @@ static long linux_mknod_at(uint64_t dirfd, uint64_t path_uptr, uint64_t mode) {
             ? vibeos_fs_mknod(w.mnt, w.tail, VIBEOS_S_IFSOCK | ((uint32_t)mode & 07777u & ~linux_umask()), &node)
             : vibeos_fs_create(w.mnt, w.tail, (uint32_t)mode & 07777u & ~linux_umask(), &node);
     if (r == 0) {
-        linux_own_node(&w, &node);
+        r = linux_own_node(&w, &node);
     }
     return r;
 }

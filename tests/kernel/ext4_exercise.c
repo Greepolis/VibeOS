@@ -735,6 +735,16 @@ static int run(char **a, int n) {
     if (strcmp(c, "mkdir") == 0 && n == 2) {
         return vibeos_fs_mkdir(&g_mnt, a[1]);
     }
+    if ((strcmp(c, "mkdiras") == 0 && n == 5) || (strcmp(c, "symlinkas") == 0 && n == 5)) {
+        /* mkdiras path mode uid gid; symlinkas target path uid gid (M-263) */
+        vibeos_fs_attr_t as;
+
+        memset(&as, 0, sizeof(as));
+        as.mode = c[0] == 'm' ? (uint32_t)strtoul(a[2], NULL, 8) : 0777u;
+        as.uid = (uint32_t)strtoul(a[3], NULL, 10);
+        as.gid = (uint32_t)strtoul(a[4], NULL, 10);
+        return c[0] == 'm' ? vibeos_fs_mkdir_as(&g_mnt, a[1], &as) : vibeos_fs_symlink_as(&g_mnt, a[1], a[2], &as);
+    }
     if (strcmp(c, "rmdir") == 0 && n == 2) {
         return vibeos_fs_rmdir(&g_mnt, a[1]);
     }

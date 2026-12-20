@@ -23,6 +23,6 @@
 
 ### symlinkat stores the requested target in the new link
 --- old
-    r = vibeos_fs_symlink(w.mnt, target, w.tail);
+    return vibeos_fs_symlink_as(w.mnt, target, w.tail, &as);
 +++ new
-    r = -VIBEOS_EPERM;
+    return -VIBEOS_EPERM;

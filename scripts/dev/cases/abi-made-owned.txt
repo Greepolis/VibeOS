@@ -1,0 +1,22 @@
+# A directory and a symbolic link are born their maker's (M-263): given the
+# owner afterwards, by name, the caller could be handed a root file put at the
+# name in between. Host test: t_made_owned.
+#
+# Target source: kernel/fs/tmpfs.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/tmpfs.c scripts/dev/cases/abi-made-owned.txt build-gcc-Release
+
+### a directory is made root's
+--- old
+    if (r == 0 && as) {
+        T->inode[ino].uid = as->uid;
++++ new
+    if (r == 0 && as) {
+        T->inode[ino].uid = 0;
+
+### a symbolic link is made root's
+--- old
+        if (as) {
+            T->inode[ino].uid = as->uid;
++++ new
+        if (as) {
+            T->inode[ino].uid = 0;

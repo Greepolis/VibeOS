@@ -7665,6 +7665,7 @@ static long vl_write_at(void *fs, const vibeos_fs_node_t *n, uint64_t off, const
     (void)fs; (void)n; (void)off; (void)b; vl_check(); return (long)l;
 }
 static int vl_path(void *fs, const char *p) { (void)fs; (void)p; vl_check(); return 0; }
+static int vl_mkdir(void *fs, const char *p, const vibeos_fs_attr_t *as) { (void)as; return vl_path(fs, p); }
 static int vl_create(void *fs, const char *p, uint32_t m, vibeos_fs_node_t *o) {
     (void)fs; (void)p; (void)m; vl_check(); o->id = 2; return 0;
 }
@@ -7676,7 +7677,7 @@ static int vl_sync(void *fs) { (void)fs; vl_check(); return 0; }
 static int test_vfs_serializes(void) {
     static vibeos_fs_ops_t ops = {
         .lookup = vl_lookup, .read_at = vl_read_at, .write_at = vl_write_at, .unlink = vl_path,
-        .mkdir = vl_path, .rmdir = vl_path, .create = vl_create, .rename = vl_rename,
+        .mkdir = vl_mkdir, .rmdir = vl_path, .create = vl_create, .rename = vl_rename,
         .truncate = vl_truncate, .statfs = vl_statfs, .sync = vl_sync, .serialize = 1,
     };
     vibeos_fsmount_t m;

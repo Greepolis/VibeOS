@@ -114,7 +114,7 @@
 
 ### mkdirat creates the requested directory through its parent dirfd
 --- old
-    r = vibeos_fs_mkdir(w.mnt, w.tail);
+    r = vibeos_fs_mkdir_as(w.mnt, w.tail, &as);
     if (r < -1) {
 +++ new
     r = -VIBEOS_EIO;

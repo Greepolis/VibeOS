@@ -348,8 +348,9 @@ static int kf_fs_unlink(void *fs, const char *path) {
     return 0;
 }
 
-static int kf_fs_mkdir(void *fs, const char *path) {
+static int kf_fs_mkdir(void *fs, const char *path, const vibeos_fs_attr_t *as) {
     (void)fs;
+    (void)as;
     kf_fs_add(path, 0, 0, 1);
     return 0;
 }

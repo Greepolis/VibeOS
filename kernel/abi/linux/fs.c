@@ -267,6 +267,14 @@ static long linux_walk_inputs(uint64_t dirfd, uint64_t upath, char *raw, char *r
 
 long linux_walk_at(uint64_t dirfd, uint64_t upath, uint32_t flags, vibeos_path_t *w) {
     char raw[VIBEOS_PATH_MAX + 1u];
+
+    return linux_walk_named(dirfd, upath, flags, raw, w);
+}
+
+/* The same, leaving the path as the program wrote it in `raw`
+ * (VIBEOS_PATH_MAX + 1 bytes) for a caller that has to look at it: read from
+ * the program a second time, it could be another path (M-263). */
+long linux_walk_named(uint64_t dirfd, uint64_t upath, uint32_t flags, char *raw, vibeos_path_t *w) {
     char base[VIBEOS_PATH_MAX], root[VIBEOS_PATH_MAX];
     long r = linux_walk_inputs(dirfd, upath, raw, root, base);
 
@@ -780,27 +788,36 @@ long linux_may_remove(const vibeos_path_t *w) {
 /* The new file `node` - the one the creation made, when the filesystem said
  * which - is the caller's. Given to whatever stood at the name by now, the
  * caller was handed a replacement somebody else had put there (issue #195);
- * by node, the file that was made. A filesystem that cannot be asked by node,
- * or a creation that did not say, falls back to the name. */
-void linux_own_node(const vibeos_path_t *w, const vibeos_fs_node_t *node) {
+ * by node, the file that was made. Never by name: a filesystem that cannot be
+ * asked by node keeps no owners. An error is the caller's to answer with - the
+ * file is there and is root's (M-263). */
+long linux_own_node(const vibeos_path_t *w, const vibeos_fs_node_t *node) {
     vibeos_fs_attr_t attr;
     vibeos_cred_t c;
 
     linux_cred(&c);
     if (c.fsuid == 0u && c.fsgid == 0u) {
-        return;   /* a filesystem makes its files root's */
+        return 0;   /* a filesystem makes its files root's */
+    }
+    if (!w->mnt->ops->setattr_node) {
+        return 0;
     }
     attr.valid = VIBEOS_ATTR_UID | VIBEOS_ATTR_GID;
     attr.uid = c.fsuid;
     attr.gid = c.fsgid;
-    if (node && vibeos_fs_setattr_node(w->mnt, node, *w->tail ? w->tail : "/", &attr) != -VIBEOS_ENOSYS) {
-        return;
-    }
-    (void)vibeos_fs_setattr(w->mnt, *w->tail ? w->tail : "/", &attr);
+    return vibeos_fs_setattr_node(w->mnt, node, *w->tail ? w->tail : "/", &attr);
 }
 
-void linux_own_new(const vibeos_path_t *w) {
-    linux_own_node(w, 0);
+/* What a directory or a symbolic link is made with: the caller's, and `mode`. */
+void linux_made_as(uint32_t mode, vibeos_fs_attr_t *as) {
+    vibeos_cred_t c;
+
+    linux_cred(&c);
+    as->valid = VIBEOS_ATTR_MODE | VIBEOS_ATTR_UID | VIBEOS_ATTR_GID;
+    as->mode = mode;
+    as->uid = c.fsuid;
+    as->gid = c.fsgid;
+    as->atime_ns = as->mtime_ns = 0;
 }
 
 /* The descriptor a path names through /dev/fd or /proc/<self>/fd, or -1. */
@@ -944,7 +961,10 @@ again:
         vibeos_fs_node_t made = { 0 };
 
         made.id = f->node;   /* the description holds the file it made */
-        linux_own_node(&w, f->node != 0u ? &made : 0);
+        if ((err = linux_own_node(&w, &made)) != 0) {
+            vibeos_file_put(f);
+            return err;
+        }
     }
     return linux_fd_install(f, (flags & VIBEOS_O_CLOEXEC) ? VIBEOS_FD_CLOEXEC : 0u, 0);
 }
@@ -2579,10 +2599,9 @@ static long linux_sys_unlinkat(uint64_t dirfd, uint64_t path_uptr, uint64_t flag
     if ((r = linux_may_remove(&w)) != 0) {
         return r;
     }
-    /* EROFS is the mount's answer (hierarchy F2 step 4) and is passed on;
-     * any other refusal from the filesystem is an I/O error here. */
+    /* The filesystem's reason as it gave it; -1 is a driver that has none. */
     r = vibeos_fs_unlink(w.mnt, w.tail);
-    return r == 0 ? 0 : (r == -VIBEOS_EROFS ? r : -VIBEOS_EIO);
+    return r == -1 ? -VIBEOS_EIO : r;
 }
 
 static long linux_sys_unlink(uint64_t path_uptr) {
@@ -2595,7 +2614,7 @@ static long linux_sys_unlink(uint64_t path_uptr) {
  * stands as it made it, which is what mounting such a volume on Linux gives. */
 static long linux_sys_mkdirat(uint64_t dirfd, uint64_t path_uptr, uint64_t mode) {
     vibeos_path_t w;
-    vibeos_fs_attr_t attr;
+    vibeos_fs_attr_t as;
     long r;
 
     /* Not followed: a dangling symbolic link at the name is EEXIST, as on
@@ -2610,25 +2629,17 @@ static long linux_sys_mkdirat(uint64_t dirfd, uint64_t path_uptr, uint64_t mode)
     if ((r = linux_may_add(&w)) != 0) {
         return r;
     }
-    r = vibeos_fs_mkdir(w.mnt, w.tail);
+    /* Made with its mode and owner, in one step (M-263): they were set after,
+     * by name, and whoever may write in the directory above could put another
+     * file at the name in between and be given it. */
+    linux_made_as((uint32_t)mode & 01777u & ~linux_umask(), &as);
+    r = vibeos_fs_mkdir_as(w.mnt, w.tail, &as);
     if (r < -1) {
         return r;   /* the filesystem said why (#282) */
     }
     if (r != 0) {
         return vibeos_fs_writable(w.mnt) ? -VIBEOS_EIO : -VIBEOS_EROFS;
     }
-    attr.valid = VIBEOS_ATTR_MODE;
-    attr.mode = (uint32_t)mode & 01777u & ~linux_umask();
-    /* A filesystem that keeps modes and could not set this one leaves a
-     * directory everybody may read where 0700 was asked for (M-159): taken
-     * away again, and the error said. One with no modes - FAT - has no
-     * setattr, and its directory is what it always is. */
-    r = vibeos_fs_setattr(w.mnt, w.tail, &attr);
-    if (r != 0 && w.mnt->ops->setattr) {
-        (void)vibeos_fs_rmdir(w.mnt, w.tail);
-        return r;
-    }
-    linux_own_new(&w);
     return 0;
 }
 

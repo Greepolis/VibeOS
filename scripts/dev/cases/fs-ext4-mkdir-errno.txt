@@ -4,6 +4,6 @@
 
 ### every refusal becomes -1 again
 --- old
-    return node_create((vibeos_ext2_t *)fsv, path, VIBEOS_S_IFDIR | 0755u, 0, 0, &ino);
+    return node_create((vibeos_ext2_t *)fsv, path, mode, 0, 0, as, &ino);
 +++ new
-    return node_create((vibeos_ext2_t *)fsv, path, VIBEOS_S_IFDIR | 0755u, 0, 0, &ino) == 0 ? 0 : -1;
+    return node_create((vibeos_ext2_t *)fsv, path, mode, 0, 0, as, &ino) == 0 ? 0 : -1;

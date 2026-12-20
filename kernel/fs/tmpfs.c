@@ -853,7 +853,7 @@ static int tf_op_unlink(void *fs, const char *path) {
     return r;
 }
 
-static int tf_op_mkdir(void *fs, const char *path) {
+static int tf_op_mkdir(void *fs, const char *path, const vibeos_fs_attr_t *as) {
     uint32_t ino;
     int r;
 
@@ -861,7 +861,11 @@ static int tf_op_mkdir(void *fs, const char *path) {
 
     tf_ctx_fill(T, &cx, 2u);
     T->lock();
-    r = tf_make(T, path, VIBEOS_S_IFDIR | 0755u, &ino, &cx);
+    r = tf_make(T, path, VIBEOS_S_IFDIR | (as ? as->mode & 07777u : 0755u), &ino, &cx);
+    if (r == 0 && as) {
+        T->inode[ino].uid = as->uid;
+        T->inode[ino].gid = as->gid;
+    }
     T->unlock();
     tf_ctx_drain(T, &cx);
     return r;
@@ -1062,7 +1066,7 @@ static int tf_op_link(void *fs, const char *existing, const char *path) {
     return r;
 }
 
-static int tf_op_symlink(void *fs, const char *target, const char *path) {
+static int tf_op_symlink(void *fs, const char *target, const char *path, const vibeos_fs_attr_t *as) {
     uint32_t ino, len = 0;
     long w;
     int r;
@@ -1081,6 +1085,10 @@ static int tf_op_symlink(void *fs, const char *target, const char *path) {
     T->lock();
     r = tf_make(T, path, VIBEOS_S_IFLNK | 0777u, &ino, &cx);
     if (r == 0) {
+        if (as) {
+            T->inode[ino].uid = as->uid;
+            T->inode[ino].gid = as->gid;
+        }
         w = tf_write(T, &T->inode[ino], 0, target, len, &cx);
         if (w != (long)len) {
             /* No page for the target: the link must not exist half-made. */

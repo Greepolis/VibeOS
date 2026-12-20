@@ -3051,7 +3051,8 @@ static int fat_op_unlink(void *fs, const char *path) {
     return vibeos_fat_unlink_on(fs, path);
 }
 
-static int fat_op_mkdir(void *fs, const char *path) {
+static int fat_op_mkdir(void *fs, const char *path, const vibeos_fs_attr_t *as) {
+    (void)as;   /* FAT keeps neither a directory's mode nor an owner */
     return vibeos_fat_mkdir_on(fs, path);
 }
 

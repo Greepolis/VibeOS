@@ -142,8 +142,10 @@ typedef struct {
 
     int (*unlink)(void *fs, const char *path);
     /* 0, -1 for "refused" from a driver that predates errnos, or a negated
-     * errno a caller passes on (#282). */
-    int (*mkdir)(void *fs, const char *path);
+     * errno a caller passes on (#282). `as` is the mode and owner it is made
+     * with, 0 for root's 0755: set afterwards by name, they went to whatever
+     * stood at the name by then (M-263). */
+    int (*mkdir)(void *fs, const char *path, const vibeos_fs_attr_t *as);
 
     /* ---- L1: every one optional, 0 or a negated errno ---- */
 
@@ -167,8 +169,9 @@ typedef struct {
     int (*rename)(void *fs, const char *from, const char *to, uint32_t flags);
     /* A second name for an existing file. */
     int (*link)(void *fs, const char *existing, const char *path);
-    /* A symbolic link at `path` whose contents are `target`, unresolved. */
-    int (*symlink)(void *fs, const char *target, const char *path);
+    /* A symbolic link at `path` whose contents are `target`, unresolved, owned
+     * as `as` says (its mode means nothing), 0 for root. */
+    int (*symlink)(void *fs, const char *target, const char *path, const vibeos_fs_attr_t *as);
     /* A symbolic link's contents, not terminated; bytes copied. */
     long (*readlink)(void *fs, const char *path, char *buf, uint32_t cap);
     int (*setattr)(void *fs, const char *path, const vibeos_fs_attr_t *attr);
@@ -312,6 +315,7 @@ int vibeos_fs_list(vibeos_fsmount_t *mnt, const char *path, uint32_t index,
                     int *out_is_dir);
 int vibeos_fs_unlink(vibeos_fsmount_t *mnt, const char *path);
 int vibeos_fs_mkdir(vibeos_fsmount_t *mnt, const char *path);
+int vibeos_fs_mkdir_as(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_attr_t *as);
 
 /* ---- L1's operations, through wrappers that answer for a missing one ----
  *
@@ -343,6 +347,7 @@ int vibeos_fs_rmdir(vibeos_fsmount_t *mnt, const char *path);
 int vibeos_fs_rename(vibeos_fsmount_t *mnt, const char *from, const char *to, uint32_t flags);
 int vibeos_fs_link(vibeos_fsmount_t *mnt, const char *existing, const char *path);
 int vibeos_fs_symlink(vibeos_fsmount_t *mnt, const char *target, const char *path);
+int vibeos_fs_symlink_as(vibeos_fsmount_t *mnt, const char *target, const char *path, const vibeos_fs_attr_t *as);
 /* -EINVAL when the filesystem has no symbolic links: nothing on it is one. */
 long vibeos_fs_readlink(vibeos_fsmount_t *mnt, const char *path, char *buf, uint32_t cap);
 int vibeos_fs_setattr(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_attr_t *attr);

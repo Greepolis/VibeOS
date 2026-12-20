@@ -8280,6 +8280,37 @@ static void t_o_path(void) {
            "while a plain open of it is refused");
 }
 
+/* M-263: a directory and a symbolic link are made with their owner and mode.
+ * They were given them afterwards, by name, and whoever could write in the
+ * directory above could have put a root file there by then. The filesystem
+ * here cannot change attributes at all, so only being born with them passes. */
+static void t_made_owned(void) {
+    static vibeos_fs_ops_t ops;
+    const vibeos_fs_ops_t *was;
+    vibeos_fsmount_t *m;
+    const char *tail;
+    linux_stat_t st;
+    int me;
+
+    fresh(101);
+    me = ks_current();
+    expect(vibeos_fs_resolve("/tmp", &m, &tail) == 0, "the tmpfs is there");
+    was = m->ops;
+    ops = *was;
+    ops.setattr = 0;
+    ops.setattr_node = 0;
+    m->ops = &ops;
+    ks_ps(me)->cred.uid = ks_ps(me)->cred.euid = ks_ps(me)->cred.suid = ks_ps(me)->cred.fsuid = 1000u;
+    ks_ps(me)->cred.gid = ks_ps(me)->cred.egid = ks_ps(me)->cred.sgid = ks_ps(me)->cred.fsgid = 1001u;
+    expect(SYS2(83 /* mkdir */, ustr("/tmp/mine"), 0700) == 0, "a directory of the caller's");
+    expect(SYS2(88 /* symlink */, ustr("mine"), ustr("/tmp/lmine")) == 0, "and a link");
+    m->ops = was;
+    expect(tmp_stat("/tmp/mine", 1, &st) == 0 && st.st_uid == 1000u && st.st_gid == 1001u &&
+           st.st_mode == (VIBEOS_S_IFDIR | 0700u), "a directory is born its maker's, with its mode");
+    expect(tmp_stat("/tmp/lmine", 0, &st) == 0 && st.st_uid == 1000u && st.st_gid == 1001u,
+           "a symbolic link is born its maker's");
+}
+
 /* #181: a directory descriptor whose directory was removed and another made
  * at its name. A relative walk through the descriptor used its path, and so
  * created in the newcomer. */
@@ -8700,6 +8731,7 @@ static void (*const g_handler_groups[])(void) = {
     t_term_instances,
     t_pty,
     t_rmdir_and_links,
+    t_made_owned,
     t_metadata,
     t_mknod_and_openat2,
     t_record_locks,

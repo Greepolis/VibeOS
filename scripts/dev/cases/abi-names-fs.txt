@@ -24,15 +24,15 @@
 
 ### mkdir does not tell the filesystem the mode
 --- old
-    r = vibeos_fs_setattr(w.mnt, w.tail, &attr);
+    r = vibeos_fs_mkdir_as(w.mnt, w.tail, &as);
 +++ new
-    r = 0;
+    r = vibeos_fs_mkdir(w.mnt, w.tail);
 
 ### mkdir does not apply the umask
 --- old
-    attr.mode = (uint32_t)mode & 01777u & ~linux_umask();
+    linux_made_as((uint32_t)mode & 01777u & ~linux_umask(), &as);
 +++ new
-    attr.mode = (uint32_t)mode & 01777u;
+    linux_made_as((uint32_t)mode & 01777u, &as);
 
 ### unlinkat refuses AT_REMOVEDIR
 --- old

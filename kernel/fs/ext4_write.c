@@ -3527,7 +3527,7 @@ static void orphans_at_mount(vibeos_ext2_t *fs) {
 
 /* mkdir, create and symlink: a name in a directory for a new inode of `mode`. */
 static int node_create(vibeos_ext2_t *fs, const char *path, uint32_t mode, const char *target, uint32_t tlen,
-                       uint32_t *out_ino) {
+                       const vibeos_fs_attr_t *as, uint32_t *out_ino) {
     uint8_t parent[EXT2_MAX_INODE_SIZE], inode[EXT2_MAX_INODE_SIZE];
     uint32_t plen, nlen, pino, ino, bs = fs->block_size, got;
     const char *name;
@@ -3590,6 +3590,12 @@ static int node_create(vibeos_ext2_t *fs, const char *path, uint32_t mode, const
         int special = t == VIBEOS_S_IFIFO || t == VIBEOS_S_IFSOCK || t == VIBEOS_S_IFCHR || t == VIBEOS_S_IFBLK;
 
         inode_init(fs, ino, inode, mode, !fast && !special);
+    }
+    if (as) {   /* the owner it is born with (M-263) */
+        st16(inode + 0x02u, as->uid);
+        st16(inode + 0x78u, as->uid >> 16);
+        st16(inode + 0x18u, as->gid);
+        st16(inode + 0x7Au, as->gid >> 16);
     }
     /* A directory made in a casefolded one is casefolded too (E4-030). */
     if (is_dir && (le32(parent + 0x20u) & INODE_FLAG_CASEFOLD) != 0u) {
@@ -4327,7 +4333,7 @@ static int x_create(void *fsv, const char *path, uint32_t mode, vibeos_fs_node_t
     vibeos_ext2_t *fs = (vibeos_ext2_t *)fsv;
     uint8_t inode[EXT2_MAX_INODE_SIZE];
     uint32_t ino = 0;
-    int rc = node_create(fs, path, VIBEOS_S_IFREG | (mode & 07777u), 0, 0, &ino);
+    int rc = node_create(fs, path, VIBEOS_S_IFREG | (mode & 07777u), 0, 0, 0, &ino);
 
     if (rc != 0) {
         return rc;
@@ -4351,7 +4357,7 @@ static int x_mknod(void *fsv, const char *path, uint32_t mode, vibeos_fs_node_t 
     if (t != VIBEOS_S_IFIFO && t != VIBEOS_S_IFSOCK && t != VIBEOS_S_IFCHR && t != VIBEOS_S_IFBLK) {
         return -VIBEOS_EINVAL;
     }
-    rc = node_create(fs, path, mode, 0, 0, &ino);
+    rc = node_create(fs, path, mode, 0, 0, 0, &ino);
     if (rc != 0) {
         return rc;
     }
@@ -4362,18 +4368,19 @@ static int x_mknod(void *fsv, const char *path, uint32_t mode, vibeos_fs_node_t 
     return 0;
 }
 
-static int x_mkdir(void *fsv, const char *path) {
-    uint32_t ino;
+static int x_mkdir(void *fsv, const char *path, const vibeos_fs_attr_t *as) {
+    uint32_t ino, mode = VIBEOS_S_IFDIR | (as ? as->mode & 07777u : 0755u);
 
     /* node_create's errno as it is (#282): EEXIST, ENOSPC, ENOTDIR and EIO
      * were all -1, and the Linux handler could only guess EIO. */
-    return node_create((vibeos_ext2_t *)fsv, path, VIBEOS_S_IFDIR | 0755u, 0, 0, &ino);
+    return node_create((vibeos_ext2_t *)fsv, path, mode, 0, 0, as, &ino);
 }
 
-static int x_symlink(void *fsv, const char *target, const char *path) {
+static int x_symlink(void *fsv, const char *target, const char *path, const vibeos_fs_attr_t *as) {
     uint32_t ino;
 
-    return node_create((vibeos_ext2_t *)fsv, path, VIBEOS_S_IFLNK | 0777u, target, cstr_len(target), &ino);
+    return node_create((vibeos_ext2_t *)fsv, path, VIBEOS_S_IFLNK | 0777u, target, cstr_len(target), as,
+                       &ino);
 }
 
 /* unlink and rmdir: the name goes, the link count drops, and a last name takes
@@ -4757,11 +4764,12 @@ J_OP_LONG(write_at, (void *fsv, const vibeos_fs_node_t *node, uint64_t off, cons
           (fsv, node, off, buf, len))
 J_OP_INT(truncate, (void *fsv, const vibeos_fs_node_t *node, uint64_t new_size), (fsv, node, new_size))
 J_OP_INT(create, (void *fsv, const char *path, uint32_t mode, vibeos_fs_node_t *out), (fsv, path, mode, out))
-J_OP_INT(mkdir, (void *fsv, const char *path), (fsv, path))
+J_OP_INT(mkdir, (void *fsv, const char *path, const vibeos_fs_attr_t *as), (fsv, path, as))
 J_OP_INT(mknod, (void *fsv, const char *path, uint32_t mode, vibeos_fs_node_t *out), (fsv, path, mode, out))
 J_OP_INT(fallocate, (void *fsv, const vibeos_fs_node_t *node, uint32_t mode, uint64_t off, uint64_t len),
          (fsv, node, mode, off, len))
-J_OP_INT(symlink, (void *fsv, const char *target, const char *path), (fsv, target, path))
+J_OP_INT(symlink, (void *fsv, const char *target, const char *path, const vibeos_fs_attr_t *as),
+         (fsv, target, path, as))
 J_OP_INT(unlink, (void *fsv, const char *path), (fsv, path))
 J_OP_INT(rmdir, (void *fsv, const char *path), (fsv, path))
 J_OP_INT(link, (void *fsv, const char *existing, const char *path), (fsv, existing, path))
