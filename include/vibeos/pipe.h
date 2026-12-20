@@ -38,6 +38,7 @@
 #define VIBEOS_PIPE_MAX 256u
 #define VIBEOS_PIPE_BYTES 65536u          /* a new pipe's capacity     */
 #define VIBEOS_PIPE_MAX_BYTES 1048576u    /* the largest one may become */
+#define VIBEOS_PIPE_BUF 4096u             /* a write this short goes in whole or not at all */
 #define VIBEOS_PIPE_PAGES (VIBEOS_PIPE_MAX_BYTES / 4096u)
 
 typedef enum {

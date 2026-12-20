@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-158 open in 2 registers.
+157 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 94
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 93
 
 | ID | What | Status |
 |---|---|---|
@@ -37,7 +37,6 @@ is [next-steps.md](next-steps.md).
 | M-211 | A stack/demand fault taken while the task holds its own mm_busy panics; no site found in the paths read (procsrc.c not read) - to verify (R-024) | open |
 | M-213 | Swap pages written in clear and not cleared on release; owner count saturates at 0xFFFF and leaks the frame; poison check covers 16 of 512 words; reclaim on ... | open |
 | M-214 | The self-test script is injected whenever the root is not 'production', decided at run time (rootfs != bootfs and /etc/vibeos/services) not at build time; it ... | open |
-| M-217 | Pipe writes up to PIPE_BUF are not atomic: the loop writes what fits, O_NONBLOCK returns a short count instead of EAGAIN, concurrent writers interleave (R-030) | open |
 | M-219 | Every successful pipe read/write calls hw_keyboard_wake (g_sched_lock, 64 slots); blocking waits poll per tick, so a pipe handoff costs a tick; copies under ... | open |
 | M-222 | Pipe copies under g_pipe_lock with IF=0 can fault into the mm locks (pipe -> mm order); no reverse order found, not searched exhaustively (R-036) | open |
 | M-223 | AT_RANDOM comes from 16 RDTSC samples mixed with a constant, not from the ChaCha20 pool that exists (vibeos_random_read); the comment saying getrandom is ... | open: reading the pool in `hw_seed_at_random` (ce76ba53) turned 3 boots of 3 ... |

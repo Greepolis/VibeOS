@@ -414,6 +414,17 @@ long vibeos_pipe_write(int slot, const void *src, uint64_t len, vibeos_pipe_copy
         }
         return 0;
     }
+    /* POSIX: a write of at most PIPE_BUF bytes is atomic - all of it, or none (M-217).
+     * Filling what fits and returning a short count let a second writer put its bytes
+     * between the two halves, and made O_NONBLOCK return a short count where Linux
+     * returns EAGAIN. Room is read under the lock that enqueues, so it cannot shrink. */
+    if (len > 0u && len <= VIBEOS_PIPE_BUF && p->cap - p->count < len) {
+        unlock();
+        if (status) {
+            *status = VIBEOS_PIPE_FULL;
+        }
+        return 0;
+    }
     while (written < len && p->count < p->cap) {
         uint64_t room = p->cap - p->count;
         uint64_t run;

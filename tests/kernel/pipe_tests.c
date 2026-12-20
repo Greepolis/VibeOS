@@ -202,6 +202,23 @@ int test_pipe(void) {
     if (!expect(n == 8192 && memcmp(in, out, 8192) == 0 && vibeos_pipe_resize(a, VIBEOS_PIPE_BYTES) == (long)VIBEOS_PIPE_BYTES,
                 "and back to its first size")) { return -1; }
 
+    /* ---- a write of at most PIPE_BUF is all or nothing (M-217) ---------------------- */
+    vibeos_pipe_release_end(a, 0);
+    vibeos_pipe_release_end(a, 1);
+    a = vibeos_pipe_create();
+    (void)vibeos_pipe_write(a, out, VIBEOS_PIPE_BYTES - 10, t_copy, &st);
+    n = vibeos_pipe_write(a, out, 100, t_copy, &st);
+    if (!expect(n == 0 && st == VIBEOS_PIPE_FULL && vibeos_pipe_pending(a) == VIBEOS_PIPE_BYTES - 10u,
+                "a write of PIPE_BUF or less that does not fit moves nothing (FULL)")) { return -1; }
+    n = vibeos_pipe_write(a, out, 10, t_copy, &st);
+    if (!expect(n == 10 && st == VIBEOS_PIPE_OK, "and one that fits exactly goes in whole")) { return -1; }
+    (void)vibeos_pipe_read(a, in, 100, t_copy, &st);
+    n = vibeos_pipe_write(a, out, VIBEOS_PIPE_BUF + 1u, t_copy, &st);
+    if (!expect(n == 100 && st == VIBEOS_PIPE_OK, "past PIPE_BUF a short count is still allowed")) { return -1; }
+    vibeos_pipe_release_end(a, 0);
+    vibeos_pipe_release_end(a, 1);
+    a = vibeos_pipe_create();
+
     /* ---- a fault in the copy ---------------------------------------------------- */
     g_fail_after = 0;
     n = vibeos_pipe_write(a, out, 8, t_copy, &st);
