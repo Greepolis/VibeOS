@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-157 open in 2 registers.
+156 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 93
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 92
 
 | ID | What | Status |
 |---|---|---|
