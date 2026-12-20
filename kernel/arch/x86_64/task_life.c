@@ -865,6 +865,22 @@ stack:
     sd.phentsize = img.phentsize;
     hw_seed_at_random(at_random);
     sd.random16 = at_random;
+    /* The ids the process has now, not root's: AT_UID is what a C library
+     * trusts to decide whether it may honour an environment variable. */
+    hw_spin_lock_named(&ps->files_lock, __func__);
+    sd.uid = ps->cred.uid;
+    sd.euid = ps->cred.euid;
+    sd.gid = ps->cred.gid;
+    sd.egid = ps->cred.egid;
+    hw_spin_unlock(&ps->files_lock);
+    {
+        uint32_t cr[4];
+        __asm__ __volatile__("cpuid" : "=a"(cr[0]), "=b"(cr[1]), "=c"(cr[2]), "=d"(cr[3])
+                             : "a"(1u), "c"(0u));
+        sd.hwcap = cr[3];
+    }
+    sd.execfn = path;
+    sd.platform = "x86_64";
     p->user_sp = vibeos_elf_build_stack(top_page, 4096ull,
                                         VIBEOS_HW_USER_STACK_TOP, &sd);
     if (p->user_sp == 0) {

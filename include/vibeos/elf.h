@@ -221,9 +221,12 @@ uint32_t vibeos_elf_page_flags(const vibeos_elf_image_t *img, uint64_t page_va);
 #define VIBEOS_AT_EUID 12u
 #define VIBEOS_AT_GID 13u
 #define VIBEOS_AT_EGID 14u
+#define VIBEOS_AT_HWCAP 16u
 #define VIBEOS_AT_CLKTCK 17u
 #define VIBEOS_AT_SECURE 23u
 #define VIBEOS_AT_RANDOM 25u
+#define VIBEOS_AT_EXECFN 31u
+#define VIBEOS_AT_PLATFORM 15u
 #define VIBEOS_USER_HZ 100u
 
 typedef struct {
@@ -241,6 +244,13 @@ typedef struct {
      * omitted rather than written as 0 for a static program, because 0 is a
      * legal load address and would be believed. */
     uint64_t interp_base;
+
+    /* The process's ids at exec: AT_UID, AT_EUID, AT_GID, AT_EGID. A zeroed
+     * descriptor is root, which is what a boot's programs are. */
+    uint32_t uid, euid, gid, egid;
+    uint64_t hwcap;            /* AT_HWCAP: CPUID.1:EDX on x86 */
+    const char *execfn;        /* AT_EXECFN: the path exec was given, NULL to omit */
+    const char *platform;      /* AT_PLATFORM, NULL to omit */
 } vibeos_elf_stack_desc_t;
 
 /* Build the startup stack into `buf`, which represents the `buf_len` bytes

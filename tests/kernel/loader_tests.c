@@ -528,6 +528,10 @@ static void case_startup_block(void) {
     sd.phnum = 9;
     sd.phentsize = (uint16_t)PHDR_SIZE;
     sd.random16 = random16;
+    sd.uid = 1000u; sd.euid = 1001u; sd.gid = 2000u; sd.egid = 2001u;
+    sd.hwcap = 0xBFEBFBFFull;
+    sd.execfn = "/bin/prog";
+    sd.platform = "x86_64";
     sd.interp_base = 0x424000ull;     /* an interpreter was mapped */
 
     sp = vibeos_elf_build_stack(buf, sizeof(buf), STACK_TOP, &sd);
@@ -587,6 +591,26 @@ static void case_startup_block(void) {
     v = auxv_find(aux, VIBEOS_AT_PHENT);
     if (expect(v != 0, "AT_PHENT is missing")) {
         expect(*v == PHDR_SIZE, "AT_PHENT is wrong");
+    }
+    v = auxv_find(aux, VIBEOS_AT_UID);
+    if (expect(v != 0, "AT_UID is missing")) { expect(*v == 1000ull, "AT_UID is not the process's uid"); }
+    v = auxv_find(aux, VIBEOS_AT_EUID);
+    if (expect(v != 0, "AT_EUID is missing")) { expect(*v == 1001ull, "AT_EUID is not the process's euid"); }
+    v = auxv_find(aux, VIBEOS_AT_GID);
+    if (expect(v != 0, "AT_GID is missing")) { expect(*v == 2000ull, "AT_GID is not the process's gid"); }
+    v = auxv_find(aux, VIBEOS_AT_EGID);
+    if (expect(v != 0, "AT_EGID is missing")) { expect(*v == 2001ull, "AT_EGID is not the process's egid"); }
+    v = auxv_find(aux, VIBEOS_AT_HWCAP);
+    if (expect(v != 0, "AT_HWCAP is missing")) { expect(*v == 0xBFEBFBFFull, "AT_HWCAP is wrong"); }
+    v = auxv_find(aux, VIBEOS_AT_EXECFN);
+    if (expect(v != 0, "AT_EXECFN is missing")) {
+        expect(strcmp((const char *)(const void *)(buf + (*v - (STACK_TOP - sizeof(buf)))), "/bin/prog") == 0,
+               "AT_EXECFN does not point at the path given");
+    }
+    v = auxv_find(aux, VIBEOS_AT_PLATFORM);
+    if (expect(v != 0, "AT_PLATFORM is missing")) {
+        expect(strcmp((const char *)(const void *)(buf + (*v - (STACK_TOP - sizeof(buf)))), "x86_64") == 0,
+               "AT_PLATFORM does not point at the string given");
     }
     v = auxv_find(aux, VIBEOS_AT_CLKTCK);
     if (expect(v != 0, "AT_CLKTCK is missing")) {

@@ -553,11 +553,18 @@ uint64_t vibeos_elf_build_stack(void *buf, uint64_t buf_len, uint64_t stack_top,
     if (desc->random16) {
         strings_bytes += 16u;
     }
+    if (desc->execfn) {
+        strings_bytes += str_len(desc->execfn) + 1u;
+    }
+    if (desc->platform) {
+        strings_bytes += str_len(desc->platform) + 1u;
+    }
 
-    /* PAGESZ, ENTRY, UID, EUID, GID, EGID, CLKTCK, SECURE, NULL, plus PHDR/PHENT/PHNUM,
+    /* PAGESZ, ENTRY, UID, EUID, GID, EGID, CLKTCK, SECURE, HWCAP, NULL, plus PHDR/PHENT/PHNUM,
      * RANDOM and BASE when they apply. */
-    aux_pairs = 9u + (desc->phdr_vaddr ? 3u : 0u) + (desc->random16 ? 1u : 0u)
-              + (desc->interp_base ? 1u : 0u);
+    aux_pairs = 10u + (desc->phdr_vaddr ? 3u : 0u) + (desc->random16 ? 1u : 0u)
+              + (desc->interp_base ? 1u : 0u) + (desc->execfn ? 1u : 0u)
+              + (desc->platform ? 1u : 0u);
 
     need = strings_bytes + 16u                     /* strings + alignment slack */
          + 8u                                      /* argc                      */
@@ -594,6 +601,22 @@ uint64_t vibeos_elf_build_stack(void *buf, uint64_t buf_len, uint64_t stack_top,
         if (desc->random16) {
             for (i = 0; i < 16u; i++) {
                 base[(at + i) - (stack_top - buf_len)] = desc->random16[i];
+            }
+            at += 16u;
+        }
+        if (desc->execfn) {
+            uint64_t n = str_len(desc->execfn) + 1u;
+            uint64_t k;
+            for (k = 0; k < n; k++) {
+                base[(at + k) - (stack_top - buf_len)] = (uint8_t)desc->execfn[k];
+            }
+            at += n;
+        }
+        if (desc->platform) {
+            uint64_t n = str_len(desc->platform) + 1u;
+            uint64_t k;
+            for (k = 0; k < n; k++) {
+                base[(at + k) - (stack_top - buf_len)] = (uint8_t)desc->platform[k];
             }
         }
     }
@@ -635,10 +658,11 @@ uint64_t vibeos_elf_build_stack(void *buf, uint64_t buf_len, uint64_t stack_top,
         }
         *slot++ = VIBEOS_AT_PAGESZ; *slot++ = VIBEOS_ELF_PAGE_SIZE;
         *slot++ = VIBEOS_AT_ENTRY;  *slot++ = desc->entry;
-        *slot++ = VIBEOS_AT_UID;    *slot++ = 0;
-        *slot++ = VIBEOS_AT_EUID;   *slot++ = 0;
-        *slot++ = VIBEOS_AT_GID;    *slot++ = 0;
-        *slot++ = VIBEOS_AT_EGID;   *slot++ = 0;
+        *slot++ = VIBEOS_AT_UID;    *slot++ = desc->uid;
+        *slot++ = VIBEOS_AT_EUID;   *slot++ = desc->euid;
+        *slot++ = VIBEOS_AT_GID;    *slot++ = desc->gid;
+        *slot++ = VIBEOS_AT_EGID;   *slot++ = desc->egid;
+        *slot++ = VIBEOS_AT_HWCAP;  *slot++ = desc->hwcap;
         /* USER_HZ is 100 on Linux whatever the timer does; a program that
          * reads AT_CLKTCK to scale times() must not fall back to a guess. */
         *slot++ = VIBEOS_AT_CLKTCK; *slot++ = VIBEOS_USER_HZ;
@@ -646,6 +670,14 @@ uint64_t vibeos_elf_build_stack(void *buf, uint64_t buf_len, uint64_t stack_top,
         *slot++ = VIBEOS_AT_SECURE; *slot++ = 0;
         if (desc->random16) {
             *slot++ = VIBEOS_AT_RANDOM; *slot++ = at;
+            at += 16u;
+        }
+        if (desc->execfn) {
+            *slot++ = VIBEOS_AT_EXECFN; *slot++ = at;
+            at += str_len(desc->execfn) + 1u;
+        }
+        if (desc->platform) {
+            *slot++ = VIBEOS_AT_PLATFORM; *slot++ = at;
         }
         *slot++ = VIBEOS_AT_NULL;   *slot++ = 0;
     }
