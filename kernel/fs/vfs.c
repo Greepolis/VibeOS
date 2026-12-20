@@ -298,6 +298,21 @@ static int guard_holds(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_
     return 0;
 }
 
+int vibeos_fs_list_at(vibeos_fsmount_t *mnt, const char *path, uint32_t index, char *name, uint32_t name_cap,
+                      uint64_t *out_size, int *out_is_dir, const vibeos_fs_guard_t *g) {
+    int r;
+
+    if (!vibeos_fs_is_mounted(mnt) || !path) {
+        return -1;
+    }
+    names_enter(mnt);
+    if ((r = guard_holds(mnt, path, g)) == 0) {
+        r = vibeos_fs_list(mnt, path, index, name, name_cap, out_size, out_is_dir);
+    }
+    names_leave(mnt);
+    return r;
+}
+
 int vibeos_fs_unlink_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_guard_t *g) {
     vibeos_fs_node_t n;
     int had = 0, r;

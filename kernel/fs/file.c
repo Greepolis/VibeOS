@@ -190,13 +190,26 @@ static int same_file(const vibeos_file_t *f, const vibeos_fs_node_t *node) {
     return node->id == f->node && node->gen == f->node_gen;
 }
 
+uint32_t vibeos_file_path_copy(const vibeos_file_t *f, char *out) {
+    uint32_t n;
+
+    lock();
+    for (n = 0; n + 1u < VIBEOS_FILE_PATH && f->path[n]; n++) {
+        out[n] = f->path[n];
+    }
+    unlock();
+    out[n] = 0;
+    return n;
+}
+
 int vibeos_file_still_at_path(const vibeos_file_t *f) {
+    char path[VIBEOS_FILE_PATH];
     vibeos_fsmount_t *m = 0;
     const char *tail = 0;
     vibeos_fs_node_t node;
 
-    if (!f || !f->mnt || f->path[0] != '/' || vibeos_fs_resolve(f->path, &m, &tail) != 0 ||
-        m != f->mnt) {
+    if (!f || !f->mnt || vibeos_file_path_copy(f, path) == 0u || path[0] != '/' ||
+        vibeos_fs_resolve(path, &m, &tail) != 0 || m != f->mnt) {
         return 0;
     }
     while (*tail == '/') {
@@ -205,21 +218,32 @@ int vibeos_file_still_at_path(const vibeos_file_t *f) {
     return vibeos_fs_lookup(m, tail, &node) == 0 && same_file(f, &node);
 }
 
-int vibeos_file_dir_moved(const vibeos_file_t *f) {
+int vibeos_file_dir_path(const vibeos_file_t *f, char *out) {
     vibeos_fsmount_t *m = 0;
     const char *tail = 0;
     vibeos_fs_node_t node;
 
-    if (!f || !f->mnt || f->node == 0u) {
+    if (!f) {
+        out[0] = 0;
+        return -1;
+    }
+    (void)vibeos_file_path_copy(f, out);
+    if (!f->mnt || f->node == 0u) {
         return 0;   /* nothing to compare with: as it always was */
     }
-    if (f->path[0] != '/' || vibeos_fs_resolve(f->path, &m, &tail) != 0 || m != f->mnt) {
-        return 1;
+    if (out[0] != '/' || vibeos_fs_resolve(out, &m, &tail) != 0 || m != f->mnt) {
+        return -1;
     }
     while (*tail == '/') {
         tail++;
     }
-    return vibeos_fs_lookup(m, *tail ? tail : "/", &node) != 0 || !same_file(f, &node);
+    return vibeos_fs_lookup(m, *tail ? tail : "/", &node) == 0 && same_file(f, &node) ? 0 : -1;
+}
+
+int vibeos_file_dir_moved(const vibeos_file_t *f) {
+    char path[VIBEOS_FILE_PATH];
+
+    return vibeos_file_dir_path(f, path) != 0;
 }
 
 int vibeos_file_node(const vibeos_file_t *f, vibeos_fs_node_t *out) {

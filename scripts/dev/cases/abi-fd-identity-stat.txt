@@ -18,7 +18,9 @@ static int regular_stat(vibeos_file_t *f, vibeos_file_stat_t *out) {
     int r = vibeos_fs_getattr(f->mnt, &held, &node);
 
     if (r == -VIBEOS_ENOSYS) {
-        r = vibeos_fs_lookup(f->mnt, tail_of(f), &node);
+        char path[VIBEOS_FILE_PATH];
+
+        r = vibeos_fs_lookup(f->mnt, tail_of(f, path), &node);
         if (r == 0 && f->node != 0u && node.id != f->node) {
 +++ new
 static int regular_stat(vibeos_file_t *f, vibeos_file_stat_t *out) {
@@ -26,7 +28,9 @@ static int regular_stat(vibeos_file_t *f, vibeos_file_stat_t *out) {
     int r = -VIBEOS_ENOSYS;
 
     if (r == -VIBEOS_ENOSYS) {
-        r = vibeos_fs_lookup(f->mnt, tail_of(f), &node);
+        char path[VIBEOS_FILE_PATH];
+
+        r = vibeos_fs_lookup(f->mnt, tail_of(f, path), &node);
         if (0) {
 
 ### a delete-on-close removes whatever is at the path now (v7 review)

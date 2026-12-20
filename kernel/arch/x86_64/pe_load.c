@@ -466,6 +466,7 @@ static int hw_range_free(const vibeos_vma_list_t *l, uint64_t base, uint64_t len
 /* The image a description holds, by its node (M-106): whatever its path names
  * now, these are the bytes of the file that was opened. */
 static long hw_ntmap_read(const vibeos_file_t *f, uint32_t *id) {
+    char path[VIBEOS_FILE_PATH];
     vibeos_fs_node_t node;
     long n;
 
@@ -478,7 +479,8 @@ static long hw_ntmap_read(const vibeos_file_t *f, uint32_t *id) {
     if (vibeos_file_node(f, &node) != 0) {
         return -VIBEOS_ENOENT;
     }
-    n = hw_read_file_node(f->mnt, f->path, &node, g_ntmap_hdr, HW_NTMAP_WINDOW, id);
+    (void)vibeos_file_path_copy(f, path);
+    n = hw_read_file_node(f->mnt, path, &node, g_ntmap_hdr, HW_NTMAP_WINDOW, id);
     return n > 0 ? n : -VIBEOS_ENOENT;
 }
 
@@ -508,6 +510,7 @@ int hw_map_pe_image(int slot, const vibeos_file_t *f, uint64_t *base, uint64_t *
     hw_procstate_t *ps = t->ps;
     vibeos_pe_image_t *pe = &g_ntmap_pe;
     uint32_t id = 0;
+    char path[VIBEOS_FILE_PATH];
     uint64_t window, place = 0, b, span, image_base;
     int64_t delta;
     long n;
@@ -547,9 +550,10 @@ int hw_map_pe_image(int slot, const vibeos_file_t *f, uint64_t *base, uint64_t *
         ks_unlock_preemptible(&g_ntmap_lock);
         return -VIBEOS_ENOMEM;
     }
+    (void)vibeos_file_path_copy(f, path);
     rc = hw_pe_map_one(&t->proc, ps, g_ntmap_hdr, window, (uint64_t)n, id,
                        place, place + span, place, place + span,
-                       (pe->characteristics & VIBEOS_PE_FILE_DLL) ? 1 : 0, f->path, pe,
+                       (pe->characteristics & VIBEOS_PE_FILE_DLL) ? 1 : 0, path, pe,
                        g_ntmap_relocs);
     /* Read out before the lock goes: the next caller reuses the description. */
     image_base = pe->image_base;

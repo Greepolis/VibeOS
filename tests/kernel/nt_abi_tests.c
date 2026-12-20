@@ -1674,6 +1674,28 @@ static void t_names_swapped(void) {
     expect(vibeos_fs_lookup(m, "held", &n) == 0 && n.mtime_ns == r0.mtime_ns, "nor do its times go to it");
     (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
 
+    /* Every description of the file follows a rename made through one. */
+    {
+        uint64_t h1 = 0, h2 = 0;
+        vibeos_file_t *f1, *f2;
+        char p1[VIBEOS_FILE_PATH], p2[VIBEOS_FILE_PATH];
+
+        (void)create_file(&h1, &info, VIBEOS_GENERIC_READ | VIBEOS_DELETE, "\\??\\C:\\tmp\\two", 2, 0x40);
+        (void)create_file(&h2, &info, VIBEOS_GENERIC_READ | VIBEOS_DELETE, "\\??\\C:\\tmp\\two", 1, 0x40);
+        f1 = vibeos_fdtable_get(&ks_ps(me)->files, (int)(h1 / 4u) - 1);
+        f2 = vibeos_fdtable_get(&ks_ps(me)->files, (int)(h2 / 4u) - 1);
+        expect(f1 && f2 && f1 != f2, "one file opened twice");
+        len = rename_info(buf, "\\??\\C:\\tmp\\both", 0);
+        if (f1 && f2) {
+            expect(file_info(1, h1, buf, len, 10, &got) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       vibeos_file_path_copy(f1, p1) == 9u && vibeos_file_path_copy(f2, p2) == 9u &&
+                       strcmp(p1, "/tmp/both") == 0 && strcmp(p2, "/tmp/both") == 0,
+                   "renamed through one handle, the other's path follows");
+        }
+        (void)nt(VIBEOS_NT_NR_NtClose, h1, 0, 0, 0, 0);
+        (void)nt(VIBEOS_NT_NR_NtClose, h2, 0, 0, 0, 0);
+    }
+
     /* Where a rename goes is where its path leads, a link in it included. */
     expect(lsys(83, lstr("/tmp/real"), 0755, 0) == 0 &&
                lsys(88 /* symlink */, lstr("/tmp/real"), lstr("/tmp/via"), 0) == 0 &&

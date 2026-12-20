@@ -329,7 +329,10 @@ static long src_fd_name(const vibeos_file_t *f, char *buf, uint32_t cap) {
     uint32_t n = 0, k;
 
     if (f->path[0]) {
-        return src_copy(buf, cap, f->path);
+        char path[VIBEOS_FILE_PATH];
+
+        (void)vibeos_file_path_copy(f, path);
+        return src_copy(buf, cap, path);
     }
     if (f->ops == &vibeos_fops_pipe) {
         kind = "pipe:[";
@@ -343,7 +346,7 @@ static long src_fd_name(const vibeos_file_t *f, char *buf, uint32_t cap) {
     } else if (f->ops == &vibeos_fops_console) {
         return src_copy(buf, cap, "/dev/console");
     } else if (f->ops == &vibeos_fops_pts || f->ops == &vibeos_fops_ptmx) {
-        return src_copy(buf, cap, f->path);   /* what ttyname() compares with fstat */
+        return src_copy(buf, cap, "");   /* its path was answered above; what ttyname() compares with fstat */
     } else {
         return src_copy(buf, cap, f->ops == &vibeos_fops_pidfd ? "anon_inode:[pidfd]"
                                   : f->ops == &vibeos_fops_eventfd ? "anon_inode:[eventfd]"

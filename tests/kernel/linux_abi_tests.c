@@ -8434,6 +8434,67 @@ static void t_cwd_replaced(void) {
 /* #195: the directory a name was judged in, swapped for another between the
  * walk and the change. The lookup below does the swap the moment the walk has
  * seen the victim, which is what another thread would have to win. */
+/* #181: a description's path is copied under the lock a rename rewrites it
+ * with. The lock here does the rename as it is taken, which is the latest a
+ * rename can come before the copy: what is copied is one name or the other. */
+static vibeos_file_t *g_moving;
+static int g_file_locks;
+
+static void moving_lock(void) {
+    uint32_t i;
+    static const char to[] = "/tmp/pc/longer-name";
+
+    g_file_locks++;
+    if (g_moving) {
+        for (i = 0; i < sizeof(to); i++) {
+            g_moving->path[i] = to[i];
+        }
+        g_moving = 0;
+    }
+}
+
+static void moving_unlock(void) {
+    g_file_locks--;
+}
+
+static void t_path_copied(void) {
+    uint64_t buf;
+    char path[VIBEOS_FILE_PATH];
+    vibeos_file_t *f;
+    long fd, n;
+
+    fresh(106);
+    buf = kf_ualloc(4096);
+    expect(SYS2(83 /* mkdir */, ustr("/tmp/pc"), 0755u) == 0 &&
+               SYS2(133 /* mknod */, ustr("/tmp/pc/aaaa"), 0100644u) == 0 &&
+               SYS2(133, ustr("/tmp/pc/bbbb"), 0100644u) == 0 && SYS2(133, ustr("/tmp/pc/cccc"), 0100644u) == 0,
+           "a directory of three files");
+    fd = SYS4(257 /* openat */, (uint64_t)-100, ustr("/tmp/pc/aaaa"), 0, 0);
+    f = fd >= 0 ? vibeos_fdtable_get(&ks_ps(ks_current())->files, (int)fd) : 0;
+    expect(f != 0, "one of them opened");
+    if (!f) {
+        return;
+    }
+    vibeos_file_set_lock(moving_lock, moving_unlock);
+    g_moving = f;
+    expect(vibeos_file_path_copy(f, path) == 19u && strcmp(path, "/tmp/pc/longer-name") == 0 && g_file_locks == 0,
+           "a path is read holding the lock it is rewritten under");
+    g_moving = 0;
+    vibeos_file_set_lock(0, 0);
+    expect(SYS1(3, (uint64_t)fd) == 0, "closed");
+
+    /* And a listing stays in its directory to the end, not only at the start. */
+    fd = SYS4(257, (uint64_t)-100, ustr("/tmp/pc"), 0x10000u /* O_DIRECTORY */, 0);
+    n = SYS3(217 /* getdents64 */, (uint64_t)fd, buf, 80);
+    expect(fd >= 0 && n > 0, "a listing begun");
+    expect(SYS1(87, ustr("/tmp/pc/aaaa")) == 0 && SYS1(87, ustr("/tmp/pc/bbbb")) == 0 &&
+               SYS1(87, ustr("/tmp/pc/cccc")) == 0 && SYS1(84 /* rmdir */, ustr("/tmp/pc")) == 0 &&
+               SYS2(83, ustr("/tmp/pc"), 0700u) == 0 && SYS2(133, ustr("/tmp/pc/dddd"), 0100600u) == 0 &&
+               SYS2(133, ustr("/tmp/pc/eeee"), 0100600u) == 0 && SYS2(133, ustr("/tmp/pc/ffff"), 0100600u) == 0,
+           "and the directory replaced");
+    expect(SYS3(217, (uint64_t)fd, buf, 4096) == 0, "it ends there: the other's names are not read out");
+}
+
 static const vibeos_fs_ops_t *g_swap_was;
 static const char *g_swap_on;
 static int g_swap_skip;
@@ -8986,6 +9047,7 @@ static void (*const g_handler_groups[])(void) = {
     t_cwd_replaced,
     t_dir_swapped,
     t_release_swapped,
+    t_path_copied,
     t_parent_gone,
     t_clone_during_exit_group,
     t_nproc_concurrent,

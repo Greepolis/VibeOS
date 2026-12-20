@@ -333,6 +333,9 @@ typedef struct {
 #define VIBEOS_FS_GUARD_IS   1u   /* the name is `node`                      */
 #define VIBEOS_FS_GUARD_FREE 2u   /* nothing has the name                    */
 
+/* An entry of the directory `g` names, or of none. */
+int vibeos_fs_list_at(vibeos_fsmount_t *mnt, const char *path, uint32_t index, char *name, uint32_t name_cap,
+                      uint64_t *out_size, int *out_is_dir, const vibeos_fs_guard_t *g);
 int vibeos_fs_unlink_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_guard_t *g);
 int vibeos_fs_rmdir_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_guard_t *g);
 int vibeos_fs_mkdir_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_attr_t *as,

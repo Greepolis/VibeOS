@@ -79,6 +79,7 @@ run path-authority         python3 scripts/dev/check-path-authority.py
 # The NT personality: every copy judged, every change to a directory asked (v7 review).
 run nt-user-copy           python3 scripts/dev/check-nt-user-copy.py
 run nt-fs-permission       python3 scripts/dev/check-nt-fs-permission.py
+run file-path-copy         python3 scripts/dev/check-file-path-copy.py
 # Every socket call that waits re-verifies its socket (M-020).
 run net-stable             python3 scripts/dev/check-net-stable.py
 # docs/abi/ A2: a personality reaches the kernel only through vibeos/ksvc.h.

@@ -1,0 +1,23 @@
+# A description's path is copied under the lock a rename rewrites it with
+# (issue #181). Host test: t_path_copied in linux_abi_tests.c.
+#
+# Target source: kernel/fs/file.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/file.c scripts/dev/cases/fs-path-copy.txt
+
+### the path is copied with no lock
+--- old
+    lock();
+    for (n = 0; n + 1u < VIBEOS_FILE_PATH && f->path[n]; n++) {
+        out[n] = f->path[n];
+    }
+    unlock();
++++ new
+    for (n = 0; n + 1u < VIBEOS_FILE_PATH && f->path[n]; n++) {
+        out[n] = f->path[n];
+    }
+
+### a directory is used by a path that no longer reaches it
+--- old
+    return vibeos_fs_lookup(m, *tail ? tail : "/", &node) == 0 && same_file(f, &node) ? 0 : -1;
++++ new
+    return vibeos_fs_lookup(m, *tail ? tail : "/", &node) == 0 ? 0 : -1;

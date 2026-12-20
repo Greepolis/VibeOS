@@ -314,6 +314,16 @@ int vibeos_file_still_at_path(const vibeos_file_t *f);
  * (issue #181). 0 for a description with no identity to compare. */
 int vibeos_file_dir_moved(const vibeos_file_t *f);
 
+/* A description's path, whole, into VIBEOS_FILE_PATH bytes: its length. A
+ * rename rewrites it under the file layer's lock (vibeos_file_paths_moved), so
+ * read in place it could be half the old name and half the new (issue #181).
+ * Everything outside the file layer reads it through this;
+ * check-file-path-copy.py refuses the rest. */
+uint32_t vibeos_file_path_copy(const vibeos_file_t *f, char *out);
+/* The same, for a directory that will be used by its path: 0, or -1 when that
+ * path no longer reaches it. What was compared is what is given out. */
+int vibeos_file_dir_path(const vibeos_file_t *f, char *out);
+
 /* The node a regular file's description holds, as the filesystem says it is
  * now (getattr) - or as the description last saw it, from a filesystem that
  * cannot say. Never looked up by its name: the point of asking is to read the

@@ -102,11 +102,11 @@ static long linux_sys_preadv2(uint64_t fd, uint64_t iov, uint64_t cnt, uint64_t 
 
 ### a relative walk goes through a directory descriptor whose directory is gone (#181)
 --- old
-        if (vibeos_file_dir_moved(f)) {
+        if (vibeos_file_dir_path(f, base) != 0) {
             vibeos_file_put(f);
             return -VIBEOS_ENOENT;   /* its directory is not at its path now (#181) */
 +++ new
-        if (0) {
+        if (vibeos_file_dir_path(f, base) != 0 && 0) {
             vibeos_file_put(f);
             return -VIBEOS_ENOENT;   /* its directory is not at its path now (#181) */
 

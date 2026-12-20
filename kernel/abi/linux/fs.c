@@ -286,7 +286,7 @@ static long linux_walk_inputs(uint64_t dirfd, uint64_t upath, char *raw, char *r
         /* A relative path against a directory descriptor: the directory it
          * was opened on, which its description remembers whole. */
         vibeos_file_t *f = linux_file_get(dirfd);
-        uint32_t i;
+
         if (!f) {
             return -VIBEOS_EBADF;
         }
@@ -294,14 +294,10 @@ static long linux_walk_inputs(uint64_t dirfd, uint64_t upath, char *raw, char *r
             vibeos_file_put(f);
             return -VIBEOS_ENOTDIR;
         }
-        if (vibeos_file_dir_moved(f)) {
+        if (vibeos_file_dir_path(f, base) != 0) {
             vibeos_file_put(f);
             return -VIBEOS_ENOENT;   /* its directory is not at its path now (#181) */
         }
-        for (i = 0; i + 1u < VIBEOS_PATH_MAX && f->path[i]; i++) {
-            base[i] = f->path[i];
-        }
-        base[i] = 0;
         vibeos_file_put(f);
     }
     return 0;
@@ -405,10 +401,7 @@ long linux_walk_fd(uint64_t fd, vibeos_path_t *w) {
         r = vibeos_fs_getattr(f->mnt, &held, &w->node);
         if (r != -VIBEOS_ENOSYS) {
             if (r == 0) {
-                for (i = 0; f->path[i] && i + 1u < sizeof(w->path); i++) {
-                    w->path[i] = f->path[i];
-                }
-                w->path[i] = 0;
+                i = vibeos_file_path_copy(f, w->path);
                 w->mnt = f->mnt;
                 w->tail = w->path + (f->tail < i ? f->tail : i);
                 w->exists = 1;
@@ -424,7 +417,12 @@ long linux_walk_fd(uint64_t fd, vibeos_path_t *w) {
             return r;
         }
     }
-    r = vibeos_path_walk("/", "/", f->path, VIBEOS_PATH_NOFOLLOW, w);
+    {
+        char path[VIBEOS_FILE_PATH];
+
+        (void)vibeos_file_path_copy(f, path);
+        r = vibeos_path_walk("/", "/", path, VIBEOS_PATH_NOFOLLOW, w);
+    }
     if (r == 0 && w->exists && (w->mnt != f->mnt || w->node.id != f->node)) {
         r = -VIBEOS_ESTALE;
     }
@@ -2767,6 +2765,7 @@ static long linux_sys_chdir(uint64_t path_uptr) {
 
 static long linux_sys_fchdir(uint64_t fd) {
     vibeos_file_t *f = linux_file_get(fd);
+    char path[VIBEOS_FILE_PATH];
     vibeos_path_t w;
     long r;
 
@@ -2780,11 +2779,11 @@ static long linux_sys_fchdir(uint64_t fd) {
     /* Walked again from its path: the directory may have gone since it was
      * opened, and a working directory is only set to one that exists - and
      * is this descriptor's, not another put at its name (#181). */
-    if (vibeos_file_dir_moved(f)) {
+    if (vibeos_file_dir_path(f, path) != 0) {
         vibeos_file_put(f);
         return -VIBEOS_ENOENT;
     }
-    r = vibeos_path_walk("/", "/", f->path, 0u, &w);
+    r = vibeos_path_walk("/", "/", path, 0u, &w);
     vibeos_file_put(f);
     return r != 0 ? r : linux_set_cwd(&w);
 }

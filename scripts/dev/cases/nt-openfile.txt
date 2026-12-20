@@ -82,7 +82,7 @@
 
 ### a rename says it moved and did not (W4 step 3)
 --- old
-        r = vibeos_fs_rename_at(f->mnt, f->path + f->tail, &from, tw.tail, &tw.guard,
+        r = vibeos_fs_rename_at(f->mnt, was + f->tail, &from, tw.tail, &tw.guard,
                                 replace ? 0u : VIBEOS_RENAME_NOREPLACE);
 +++ new
         r = 0;
@@ -363,18 +363,24 @@
 
 ### a rename does not look at where it goes (#195)
 --- old
-        r = vibeos_fs_rename_at(f->mnt, f->path + f->tail, &from, tw.tail, &tw.guard,
+        r = vibeos_fs_rename_at(f->mnt, was + f->tail, &from, tw.tail, &tw.guard,
 +++ new
-        r = vibeos_fs_rename_at(f->mnt, f->path + f->tail, &from, tw.tail, 0,
+        r = vibeos_fs_rename_at(f->mnt, was + f->tail, &from, tw.tail, 0,
 
 ### a rename moves whatever has the handle's name (#195)
 --- old
-        r = vibeos_fs_rename_at(f->mnt, f->path + f->tail, &from, tw.tail, &tw.guard,
+        r = vibeos_fs_rename_at(f->mnt, was + f->tail, &from, tw.tail, &tw.guard,
 +++ new
-        r = vibeos_fs_rename_at(f->mnt, f->path + f->tail, 0, tw.tail, &tw.guard,
+        r = vibeos_fs_rename_at(f->mnt, was + f->tail, 0, tw.tail, &tw.guard,
 
 ### times go to whatever has the handle's name (#195)
 --- old
             if (a.valid != 0u && nt_node_stable(f)) {
 +++ new
             if (0) {
+
+### a rename through a handle leaves the other descriptions behind (#181)
+--- old
+        vibeos_file_paths_moved(was, tw.path);
++++ new
+        vibeos_file_paths_moved(f->path, tw.path);

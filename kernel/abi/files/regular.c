@@ -22,16 +22,21 @@ void vibeos_files_on_write_back(void (*fn)(void)) {
 }
 
 /* The path inside the file's mount. A mount point itself leaves nothing, and
- * drivers spell their own root "/". */
-static const char *tail_of(const vibeos_file_t *f) {
-    const char *t = f->path + f->tail;
+ * drivers spell their own root "/". Copied into `buf` (VIBEOS_FILE_PATH):
+ * see vibeos_file_path_copy. */
+static const char *tail_of(const vibeos_file_t *f, char *buf) {
+    const char *t = buf + f->tail;
+
+    (void)vibeos_file_path_copy(f, buf);
     return *t ? t : "/";
 }
 
 /* What happened to this file, for whoever listens (vibeos_fs_notify). */
 static void file_notify(const vibeos_file_t *f, uint32_t event) {
     if (f->mnt && vibeos_fs_notify_active()) {
-        vibeos_fs_notify(f->mnt, tail_of(f), f->node, event, 0, f->isdir);
+        char path[VIBEOS_FILE_PATH];
+
+        vibeos_fs_notify(f->mnt, tail_of(f, path), f->node, event, 0, f->isdir);
     }
 }
 
@@ -216,7 +221,9 @@ static uint64_t regular_size(vibeos_file_t *f) {
      * a description moved further than its path can follow reported the
      * size of whatever was put at the old name (issue #182). */
     if (r == -VIBEOS_ENOSYS) {
-        r = vibeos_fs_lookup(f->mnt, tail_of(f), &node);
+        char path[VIBEOS_FILE_PATH];
+
+        r = vibeos_fs_lookup(f->mnt, tail_of(f, path), &node);
         if (r == 0 && f->node != 0u && node.id != f->node) {
             r = -VIBEOS_ENOENT;
         }
@@ -446,7 +453,9 @@ static int regular_stat(vibeos_file_t *f, vibeos_file_stat_t *out) {
     int r = vibeos_fs_getattr(f->mnt, &held, &node);
 
     if (r == -VIBEOS_ENOSYS) {
-        r = vibeos_fs_lookup(f->mnt, tail_of(f), &node);
+        char path[VIBEOS_FILE_PATH];
+
+        r = vibeos_fs_lookup(f->mnt, tail_of(f, path), &node);
         if (r == 0 && f->node != 0u && node.id != f->node) {
             r = -VIBEOS_ENOENT;   /* another file at the name now (#182) */
         }
@@ -495,11 +504,13 @@ static void release_name(vibeos_file_t *f) {
         /* Still its file when the name goes, and not only when it was asked:
          * another put there in between was removed in its place (#195). */
         vibeos_fs_guard_t g = {0};
+        char path[VIBEOS_FILE_PATH];
+        const char *tail = tail_of(f, path);
 
         g.has_node = VIBEOS_FS_GUARD_IS;
         g.node = f->node;
         g.node_gen = f->node_gen;
-        (void)(f->isdir ? vibeos_fs_rmdir_at(f->mnt, tail_of(f), &g) : vibeos_fs_unlink_at(f->mnt, tail_of(f), &g));
+        (void)(f->isdir ? vibeos_fs_rmdir_at(f->mnt, tail, &g) : vibeos_fs_unlink_at(f->mnt, tail, &g));
     }
 }
 
@@ -532,10 +543,11 @@ static int regular_share_page(vibeos_file_t *f, uint64_t off, void **page) {
  * Until docs/abi/ L1 step 6 names were cut at 15 bytes and every entry was a
  * file or a directory with inode 0. */
 static int dir_readdir(vibeos_file_t *f, uint64_t index, vibeos_dirent_t *out) {
-    char path[VIBEOS_PATH_MAX];
+    char path[VIBEOS_PATH_MAX], own[VIBEOS_FILE_PATH];
     vibeos_fs_node_t node;
     vibeos_file_stat_t st;
-    const char *tail = tail_of(f);
+    const char *tail;
+    vibeos_fs_guard_t g = {0};
     uint64_t size = 0;
     uint32_t n = 0, k;
     int is_dir = 0;
@@ -546,9 +558,10 @@ static int dir_readdir(vibeos_file_t *f, uint64_t index, vibeos_dirent_t *out) {
     /* A listing starts from the directory this description opened, or not at
      * all: listed by its path, a removed or moved one was served the
      * entries of whatever stood at the name next (issue #181). */
-    if (index == 0u && vibeos_file_dir_moved(f)) {
+    if (index < 2u ? vibeos_file_dir_path(f, own) != 0 : vibeos_file_path_copy(f, own) == 0u) {
         return VIBEOS_READDIR_END;
     }
+    tail = own[f->tail] ? own + f->tail : "/";
     vibeos_file_stat_clear(&st);
     if (index < 2u) {
         vibeos_path_t w;
@@ -559,12 +572,12 @@ static int dir_readdir(vibeos_file_t *f, uint64_t index, vibeos_dirent_t *out) {
         if (index == 1u) {
             /* The parent, which may be on another mount: walked, as a program
              * naming "dir/.." would have it walked. */
-            while (f->path[n]) {
+            while (own[n]) {
                 n++;
             }
             if (n + 4u <= sizeof(path)) {
                 for (k = 0; k < n; k++) {
-                    path[k] = f->path[k];
+                    path[k] = own[k];
                 }
                 path[n] = '/';
                 path[n + 1u] = '.';
@@ -579,8 +592,15 @@ static int dir_readdir(vibeos_file_t *f, uint64_t index, vibeos_dirent_t *out) {
         out->mode = st.mode;
         return 0;
     }
-    if (vibeos_fs_list(f->mnt, tail, (uint32_t)(index - 2u), out->name, sizeof(out->name),
-                       &size, &is_dir) != 0) {
+    /* And at every entry, not only the first: one replaced half-way through
+     * had the rest of the other's read out of it. */
+    if (f->node != 0u) {
+        g.has_node = VIBEOS_FS_GUARD_IS;
+        g.node = f->node;
+        g.node_gen = f->node_gen;
+    }
+    if (vibeos_fs_list_at(f->mnt, tail, (uint32_t)(index - 2u), out->name, sizeof(out->name),
+                          &size, &is_dir, &g) != 0) {
         return VIBEOS_READDIR_END;
     }
     if (out->name[0] == '.' && (out->name[1] == 0 || (out->name[1] == '.' && out->name[2] == 0))) {

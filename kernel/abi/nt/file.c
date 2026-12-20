@@ -691,6 +691,9 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
     if (info == NT_FILE_CREATED && !isdir && (who.fsuid != 0u || who.fsgid != 0u)) {
         vibeos_fs_attr_t own;
         vibeos_fs_node_t made = {0};
+        char now[VIBEOS_FILE_PATH];
+
+        (void)vibeos_file_path_copy(f, now);
 
         own.valid = VIBEOS_ATTR_UID | VIBEOS_ATTR_GID;
         own.uid = who.fsuid;
@@ -701,7 +704,7 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
          * now (#195). */
         made.id = f->node;
         made.gen = f->node_gen;
-        if (vibeos_fs_setattr_node(f->mnt, &made, f->path + f->tail, &own) != 0) {
+        if (vibeos_fs_setattr_node(f->mnt, &made, now + f->tail, &own) != 0) {
             f->unlink_on_release = 1;
             vibeos_file_put(f);
             return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
@@ -908,7 +911,11 @@ static uint32_t nt_utf16_put(const char *s, uint8_t *b, uint32_t at, uint32_t ca
 }
 
 static uint32_t nt_name_info(uint8_t *b, uint32_t at, uint32_t cap, const vibeos_file_t *f) {
-    uint32_t n = nt_utf16_put(f->path, b, at + 4u, cap);
+    char path[VIBEOS_FILE_PATH];
+    uint32_t n;
+
+    (void)vibeos_file_path_copy(f, path);
+    n = nt_utf16_put(path, b, at + 4u, cap);
 
     if (cap >= at + 4u) {
         put32(b, at, 2u * n);
@@ -942,6 +949,7 @@ static int nt_node_stable(const vibeos_file_t *f) {
  * on that and nothing else (#195). The kernel's own walk: the path is a
  * description's, already the file's. */
 static uint32_t nt_may_remove_path(const vibeos_file_t *f, const vibeos_cred_t *who, vibeos_fs_guard_t *g) {
+    char path[VIBEOS_FILE_PATH];
     vibeos_path_t w;
     vibeos_fs_node_t dir;
 
@@ -954,7 +962,8 @@ static uint32_t nt_may_remove_path(const vibeos_file_t *f, const vibeos_cred_t *
     if (who->fsuid == 0u) {
         return VIBEOS_STATUS_SUCCESS;
     }
-    if (vibeos_path_walk("/", "/", f->path, VIBEOS_PATH_NOFOLLOW, &w) != 0 || !w.exists ||
+    (void)vibeos_file_path_copy(f, path);
+    if (vibeos_path_walk("/", "/", path, VIBEOS_PATH_NOFOLLOW, &w) != 0 || !w.exists ||
         nt_parent_of(&w, &dir) != 0) {
         return VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;
     }
@@ -970,7 +979,7 @@ static uint32_t nt_may_remove_path(const vibeos_file_t *f, const vibeos_cred_t *
  * second time, with no credentials and through no link, so what was judged and
  * what was replaced could be two files (#195). */
 static uint32_t nt_rename(vibeos_file_t *f, const char *to, int replace) {
-    char root[VIBEOS_PATH_MAX];
+    char root[VIBEOS_PATH_MAX], was[VIBEOS_FILE_PATH];
     vibeos_fs_guard_t from;
     vibeos_cred_t who;
     vibeos_path_t tw;
@@ -999,11 +1008,14 @@ static uint32_t nt_rename(vibeos_file_t *f, const char *to, int replace) {
         if (f->mnt != tw.mnt) {
             return VIBEOS_STATUS_NOT_SAME_DEVICE;
         }
-        r = vibeos_fs_rename_at(f->mnt, f->path + f->tail, &from, tw.tail, &tw.guard,
+        (void)vibeos_file_path_copy(f, was);
+        r = vibeos_fs_rename_at(f->mnt, was + f->tail, &from, tw.tail, &tw.guard,
                                 replace ? 0u : VIBEOS_RENAME_NOREPLACE);
     }
     if (r == 0) {
-        vibeos_file_paths_moved(f->path, tw.path);
+        /* Not f->path: rewriting it in the middle, the descriptions after it
+         * in the table were compared with the new name and left behind. */
+        vibeos_file_paths_moved(was, tw.path);
         return VIBEOS_STATUS_SUCCESS;
     }
     return r == -VIBEOS_EEXIST ? VIBEOS_STATUS_OBJECT_NAME_COLLISION
@@ -1259,6 +1271,9 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
             const char *tail = 0;
             vibeos_fs_attr_t a;
             uint64_t at = get64(b, 8), wt = get64(b, 16);
+            char now[VIBEOS_FILE_PATH];
+
+            (void)vibeos_file_path_copy(f, now);
 
             a.valid = 0;
             a.atime_ns = a.mtime_ns = 0;
@@ -1274,9 +1289,9 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
                 held.id = f->node;
                 held.gen = f->node_gen;
                 held.is_dir = f->isdir;
-                st = vibeos_fs_setattr_node(f->mnt, &held, f->path[f->tail] ? f->path + f->tail : "/", &a) == 0
+                st = vibeos_fs_setattr_node(f->mnt, &held, now[f->tail] ? now + f->tail : "/", &a) == 0
                          ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_ACCESS_DENIED;
-            } else if (a.valid != 0u && (vibeos_fs_resolve(f->path, &m, &tail) != 0 ||
+            } else if (a.valid != 0u && (vibeos_fs_resolve(now, &m, &tail) != 0 ||
                                          vibeos_fs_setattr(m, *tail ? tail : "/", &a) != 0)) {
                 st = VIBEOS_STATUS_ACCESS_DENIED;
             }
@@ -1457,6 +1472,7 @@ static long nt_query_volume_information_file(uint64_t file, uint64_t iosb_u, uin
     uint32_t need, done, i, st = VIBEOS_STATUS_SUCCESS;
     vibeos_fsmount_t *m = 0;
     const char *tail = 0, *type;
+    char path[VIBEOS_FILE_PATH];
     vibeos_fs_statfs_t sf;
     vibeos_file_t *f;
 
@@ -1481,7 +1497,8 @@ static long nt_query_volume_information_file(uint64_t file, uint64_t iosb_u, uin
     sf.block_size = 512u;
     sf.blocks = sf.blocks_free = 0;
     type = "VibeFS";
-    if (f->path[0] == '/' && vibeos_fs_resolve(f->path, &m, &tail) == 0 && m) {
+    (void)vibeos_file_path_copy(f, path);
+    if (path[0] == '/' && vibeos_fs_resolve(path, &m, &tail) == 0 && m) {
         (void)vibeos_fs_statfs(m, &sf);
         type = (m->type && m->type[0] == 'f') ? "FAT" : "NTFS";
     }
@@ -1727,13 +1744,9 @@ static long nt_query_directory_file(uint64_t file, uint64_t event, uint64_t apc,
         {
             /* What stat would say of it: its size and times, by its path. */
             char child[VIBEOS_FILE_PATH];
-            uint32_t p = 0, q = 0;
+            uint32_t p = vibeos_file_path_copy(f, child), q = 0;
             vibeos_path_t w;
 
-            while (f->path[p] && p + 1u < sizeof(child)) {
-                child[p] = f->path[p];
-                p++;
-            }
             if (p > 1u && p + 1u < sizeof(child)) {
                 child[p++] = '/';
             }
