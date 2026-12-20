@@ -1256,25 +1256,10 @@ typedef struct {
 } hw_load_ctx_t;
 
 
-/* Sixteen bytes for AT_RANDOM.
- *
- * This is not a random number generator and must not be used as one. There is
- * no entropy source in this system yet, so the bytes come from mixing the
- * timestamp counter - which differs between boots and between processes, and
- * is nothing better than that.
- *
- * It exists because AT_RANDOM is not optional in practice. A C runtime reads
- * the pointer the kernel puts there and dereferences it to seed the
- * stack-protector canary before it runs any of the program. Omitting the entry
- * leaves that pointer NULL, and the program dies on its own canary setup with
- * a null read - which is exactly how this was found.
- *
- * Supplying zeros would avoid the crash and be worse than the crash: every
- * process would run with an identical, known canary while appearing protected.
- * A varying value is honest about what it is. getrandom() still returns ENOSYS
- * for the same reason - this is good enough to make canaries differ, and not
- * good enough for anything a program would call getrandom for. */
-void hw_seed_at_random(uint8_t out[16]) {
+/* Sixteen bytes of timestamp counter, mixed: what seeds the pool on a machine
+ * with no RDRAND, and nothing better than that. Not from the pool, which it
+ * feeds. */
+static void hw_tsc_mix(uint8_t out[16]) {
     uint32_t i;
     uint64_t mix = 0x9E3779B97F4A7C15ull;
 
@@ -1285,6 +1270,22 @@ void hw_seed_at_random(uint8_t out[16]) {
         mix *= 0xFF51AFD7ED558CCDull;
         mix ^= mix >> 33;
         out[i] = (uint8_t)(mix >> 24);
+    }
+}
+
+/* Sixteen bytes for AT_RANDOM: a C runtime's stack-protector canary, and what
+ * it hides its saved pointers with. From the pool getrandom reads (M-223): the
+ * timestamp mix alone could be guessed by a program that knew roughly when
+ * another had started. An exec does not wait for the pool to be ready - a
+ * program that never starts is worse - so the mix is folded in. */
+void hw_seed_at_random(uint8_t out[16]) {
+    uint8_t mix[16];
+    uint32_t i;
+
+    vibeos_random_read(out, 16u);
+    hw_tsc_mix(mix);
+    for (i = 0; i < 16u; i++) {
+        out[i] ^= mix[i];
     }
 }
 
@@ -1412,11 +1413,12 @@ static void hw_random_unlock(void) {
 }
 
 /* Every core's timer interrupt: the timestamp it arrived at, folded into this
- * core's own word, and every sixteenth tick the word into the pool. One bit
- * believed per tick - the low bits of when a timer interrupt is taken, which
- * is Linux's own credit for the same jitter when it has nothing better - so
- * four cores make the pool ready in well under a second. Only this core
- * touches its word, from its own interrupt, so the word needs no lock. */
+ * core's own word, and every sixteenth tick the word into the pool. A quarter
+ * of a bit believed per tick: a periodic timer arrives nearly on time, and only
+ * the last bits of when are unknown. A whole bit was believed, which a regular
+ * clock does not give (M-223). Four cores make the pool ready in under three
+ * seconds, one in ten. Only this core touches its word, from its own
+ * interrupt, so the word needs no lock. */
 void hw_random_tick(void) {
     uint32_t c = hw_this_cpu()->index, lo, hi;
 
@@ -1427,7 +1429,7 @@ void hw_random_tick(void) {
     g_random_acc[c] = ((g_random_acc[c] << 7) | (g_random_acc[c] >> 57)) ^ (((uint64_t)hi << 32) | lo);
     if (++g_random_ticks[c] % 16u == 0u) {
         uint64_t v = g_random_acc[c];
-        vibeos_random_add(&v, (uint32_t)sizeof(v), 16u);
+        vibeos_random_add(&v, (uint32_t)sizeof(v), 4u);
     }
 }
 
@@ -1456,7 +1458,7 @@ static void hw_random_init(void) {
             seed[i] = v;
         }
     }
-    hw_seed_at_random(mix);
+    hw_tsc_mix(mix);
     vibeos_random_add(mix, (uint32_t)sizeof(mix), 0);
     if (from_rdrand) {
         vibeos_random_add(seed, (uint32_t)sizeof(seed), 256u);
