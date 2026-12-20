@@ -193,6 +193,12 @@ typedef struct vibeos_procstate {
      * and written under files_lock, so a chdir in one thread cannot hand
      * another half a path. */
     char cwd[VIBEOS_PATH_MAX];
+    /* Which directory that was when it was entered: another one made at its
+     * path since is not where this process works (issue #181). Node 0 is not
+     * known, and not asked about. Carried by fork and exec with the path. */
+    vibeos_fsmount_t *cwd_mnt;
+    uint64_t cwd_node;
+    uint32_t cwd_gen;
     char root[VIBEOS_PATH_MAX];
     /* The permission bits a created file does not get (L1). Under files_lock,
      * inherited by fork and exec like the two paths above. */

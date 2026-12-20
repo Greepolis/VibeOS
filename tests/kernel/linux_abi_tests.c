@@ -8358,6 +8358,19 @@ static void t_dirfd_replaced(void) {
     expect(SYS2(83 /* mkdir */, ustr("/tmp/dirfd-old"), 0755u) == 0, "a directory");
     dfd = SYS4(257 /* openat */, (uint64_t)-100, ustr("/tmp/dirfd-old"), 0x10000u /* O_DIRECTORY */, 0);
     expect(dfd >= 0, "and a descriptor for it");
+    {
+        /* ext4 hands a freed inode's number to the next file made, with
+         * another generation; tmpfs never does, so it is said here. */
+        vibeos_file_t *f = vibeos_fdtable_get(&ks_ps(ks_current())->files, (uint32_t)dfd);
+
+        expect(f && !vibeos_file_dir_moved(f) && vibeos_file_still_at_path(f), "which is at its path");
+        if (f) {
+            f->node_gen++;
+            expect(vibeos_file_dir_moved(f) && !vibeos_file_still_at_path(f),
+                   "another life of the same inode is not the same directory");
+            f->node_gen--;
+        }
+    }
     expect(SYS1(84 /* rmdir */, ustr("/tmp/dirfd-old")) == 0 &&
                SYS2(83, ustr("/tmp/dirfd-old"), 0755u) == 0,
            "removed, and another made at the name");
@@ -8368,6 +8381,54 @@ static void t_dirfd_replaced(void) {
                vibeos_fs_lookup(m, tail[0] == '/' ? tail + 1 : tail, &n) != 0,
            "and nothing was made in the new directory");
     expect(SYS1(81 /* fchdir */, (uint64_t)dfd) == -VIBEOS_ENOENT, "nor does fchdir go to the new one");
+}
+
+/* #181: the working directory, removed and made again by somebody else. The
+ * path was all that was kept, so a relative name went into the newcomer. */
+static void t_cwd_replaced(void) {
+    vibeos_procstate_t *ps;
+    vibeos_fsmount_t *m = 0;
+    const char *tail = 0;
+    vibeos_fs_node_t n;
+    uint64_t b;
+    long pid;
+
+    (void)fresh(90);
+    b = kf_ualloc(256);
+    expect(SYS2(83 /* mkdir */, ustr("/tmp/cwd-old"), 0755u) == 0 &&
+               SYS1(80 /* chdir */, ustr("/tmp/cwd-old")) == 0 &&
+               SYS2(83, ustr("inside"), 0755u) == 0 && SYS1(84 /* rmdir */, ustr("inside")) == 0,
+           "a working directory, used");
+    expect(SYS2(82 /* rename */, ustr("/tmp/cwd-old"), ustr("/tmp/cwd-new")) == 0 &&
+               SYS2(79 /* getcwd */, b, 256) == 13 && SYS2(83, ustr("after"), 0755u) == 0 &&
+               SYS1(84, ustr("after")) == 0,
+           "renamed, it is still where the process works");
+    expect(SYS1(84, ustr("/tmp/cwd-new")) == 0, "removed");
+    expect(SYS2(79, b, 256) == -VIBEOS_ENOENT, "getcwd is ENOENT");
+    expect(SYS2(83, ustr("/tmp/cwd-new"), 0755u) == 0, "and another made at the name");
+    expect(SYS4(257 /* openat */, (uint64_t)-100, ustr("made-here"), 0x42u /* O_CREAT | O_RDWR */, 0600u) ==
+               -VIBEOS_ENOENT,
+           "a relative name does not go into the new directory");
+    expect(vibeos_fs_resolve("/tmp/cwd-new/made-here", &m, &tail) != 0 ||
+               vibeos_fs_lookup(m, tail[0] == '/' ? tail + 1 : tail, &n) != 0,
+           "and nothing was made there");
+    pid = SYS0(57 /* fork */);
+    ps = pid > 0 ? ks_ps(ks_current()) : 0;
+    expect(ps != 0, "a child");
+    if (ps) {
+        vibeos_procstate_t *cps = 0;
+        uint32_t s;
+
+        for (s = 0; s < ks_slots(); s++) {
+            if (ks_ps((int)s) && ks_ps((int)s) != ps && ks_ps((int)s)->cwd_node == ps->cwd_node) {
+                cps = ks_ps((int)s);
+            }
+        }
+        expect(cps && cps->cwd_mnt == ps->cwd_mnt && cps->cwd_gen == ps->cwd_gen,
+               "starts in the same directory, not only at the same path");
+    }
+    expect(SYS1(80, ustr("/tmp/cwd-new")) == 0 && SYS2(83, ustr("inside"), 0755u) == 0,
+           "entered again by name, it is the new one");
 }
 
 /* #182: a descriptor whose file moved where its path does not follow, with
@@ -8793,6 +8854,7 @@ static void (*const g_handler_groups[])(void) = {
     t_mq_rlimit,
     t_unix_connect_search,
     t_dirfd_replaced,
+    t_cwd_replaced,
     t_parent_gone,
     t_clone_during_exit_group,
     t_nproc_concurrent,

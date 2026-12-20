@@ -110,6 +110,12 @@ static long linux_sys_preadv2(uint64_t fd, uint64_t iov, uint64_t cnt, uint64_t 
             vibeos_file_put(f);
             return -VIBEOS_ENOENT;   /* its directory is not at its path now (#181) */
 
+### the working directory is wherever its path leads now (#181)
+--- old
+    if (vibeos_fs_lookup(m, *tail ? tail : "/", &node) != 0 || node.id != id || node.gen != gen) {
++++ new
+    if (vibeos_fs_lookup(m, *tail ? tail : "/", &node) != 0) {
+
 ### an O_PATH descriptor of a file does I/O like any other (#179)
 --- old
             f->ops = &vibeos_fops_path;

@@ -183,6 +183,13 @@ void vibeos_file_get(vibeos_file_t *f) {
     }
 }
 
+/* The file this description was opened on, and not another in its inode: ext4
+ * gives a freed number to the next file made, so the number alone said a file
+ * removed and made again was still the same one. */
+static int same_file(const vibeos_file_t *f, const vibeos_fs_node_t *node) {
+    return node->id == f->node && node->gen == f->node_gen;
+}
+
 int vibeos_file_still_at_path(const vibeos_file_t *f) {
     vibeos_fsmount_t *m = 0;
     const char *tail = 0;
@@ -195,7 +202,7 @@ int vibeos_file_still_at_path(const vibeos_file_t *f) {
     while (*tail == '/') {
         tail++;
     }
-    return vibeos_fs_lookup(m, tail, &node) == 0 && node.id == f->node;
+    return vibeos_fs_lookup(m, tail, &node) == 0 && same_file(f, &node);
 }
 
 int vibeos_file_dir_moved(const vibeos_file_t *f) {
@@ -212,7 +219,7 @@ int vibeos_file_dir_moved(const vibeos_file_t *f) {
     while (*tail == '/') {
         tail++;
     }
-    return vibeos_fs_lookup(m, *tail ? tail : "/", &node) != 0 || node.id != f->node;
+    return vibeos_fs_lookup(m, *tail ? tail : "/", &node) != 0 || !same_file(f, &node);
 }
 
 int vibeos_file_node(const vibeos_file_t *f, vibeos_fs_node_t *out) {

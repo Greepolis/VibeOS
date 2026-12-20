@@ -24,6 +24,8 @@
 
 ### a directory descriptor is ignored
 --- old
-    if (raw[0] == '/' || VIBEOS_ARG_INT(dirfd) == LINUX_AT_FDCWD) {
+    } else if (VIBEOS_ARG_INT(dirfd) == LINUX_AT_FDCWD) {
+        long r = linux_cwd(ps, base);
 +++ new
-    if (1) {
+    } else if (1) {
+        long r = linux_cwd(ps, base);

@@ -173,9 +173,12 @@ static long linux_unix_walk(vibeos_sockaddr_t *a, int create, vibeos_path_t *w) 
     ks_lock(&ps->files_lock, __func__);
     for (k = 0; k < sizeof(root); k++) {
         root[k] = ps->root[k];
-        cwd[k] = ps->cwd[k];
+        cwd[k] = 0;
     }
     ks_unlock(&ps->files_lock);
+    if (path[0] != '/' && (r = (int)linux_cwd(ps, cwd)) != 0) {
+        return r;
+    }
     if ((r = vibeos_path_normalize(root, cwd, path, abs, sizeof(abs))) != 0) {
         return r;
     }

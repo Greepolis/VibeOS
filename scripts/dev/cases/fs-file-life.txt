@@ -1,0 +1,11 @@
+# A description's file against another in the same inode (#181, kernel/fs/file.c).
+# Host test: t_dirfd_replaced in linux_abi_tests.c.
+#
+# Target source: kernel/fs/file.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/file.c scripts/dev/cases/fs-file-life.txt
+
+### an inode number alone says it is the same file
+--- old
+    return node->id == f->node && node->gen == f->node_gen;
++++ new
+    return node->id == f->node;

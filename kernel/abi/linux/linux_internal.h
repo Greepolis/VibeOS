@@ -185,6 +185,7 @@ long linux_own_node(const vibeos_path_t *w, const vibeos_fs_node_t *node);
 long linux_rmdir_at(uint64_t dirfd, uint64_t path_uptr);
 /* A directory renamed from `from` to `to` (absolute): working directories, roots
  * and open descriptions under it follow (names.c). */
+long linux_cwd(vibeos_procstate_t *ps, char *out);
 void linux_paths_moved(const char *from, const char *to);
 
 /* The release uname reports and /proc/version repeats: one string, so the two

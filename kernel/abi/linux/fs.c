@@ -208,6 +208,42 @@ static void linux_ps_path(vibeos_procstate_t *ps, int which_root, char *out) {
     ks_unlock(&ps->files_lock);
 }
 
+/* The working directory, for a path that starts from it: -ENOENT when what
+ * stands at its path is not the directory that was entered - removed, and
+ * perhaps made again by somebody else (issue #181). The path alone was
+ * followed into the newcomer. "/" is not asked about, so a process nobody
+ * moved looks nothing up. */
+long linux_cwd(vibeos_procstate_t *ps, char *out) {
+    vibeos_fsmount_t *mnt, *m = 0;
+    vibeos_fs_node_t node;
+    const char *tail = 0;
+    uint64_t id;
+    uint32_t gen, i;
+
+    ks_lock(&ps->files_lock, __func__);
+    for (i = 0; i + 1u < VIBEOS_PATH_MAX && ps->cwd[i]; i++) {
+        out[i] = ps->cwd[i];
+    }
+    out[i] = 0;
+    mnt = ps->cwd_mnt;
+    id = ps->cwd_node;
+    gen = ps->cwd_gen;
+    ks_unlock(&ps->files_lock);
+    if (id == 0u) {
+        return 0;
+    }
+    if (vibeos_fs_resolve(out, &m, &tail) != 0 || m != mnt) {
+        return -VIBEOS_ENOENT;
+    }
+    while (*tail == '/') {
+        tail++;
+    }
+    if (vibeos_fs_lookup(m, *tail ? tail : "/", &node) != 0 || node.id != id || node.gen != gen) {
+        return -VIBEOS_ENOENT;
+    }
+    return 0;
+}
+
 /* What a walk starts from: the path as the program wrote it, the process's root,
  * and the directory a relative path is relative to. */
 static long linux_walk_inputs(uint64_t dirfd, uint64_t upath, char *raw, char *root,
@@ -238,8 +274,14 @@ static long linux_walk_inputs(uint64_t dirfd, uint64_t upath, char *raw, char *r
         return -VIBEOS_ENOENT;
     }
     linux_ps_path(ps, 1, root);
-    if (raw[0] == '/' || VIBEOS_ARG_INT(dirfd) == LINUX_AT_FDCWD) {
-        linux_ps_path(ps, 0, base);
+    if (raw[0] == '/') {
+        base[0] = '/';   /* not looked at */
+        base[1] = 0;
+    } else if (VIBEOS_ARG_INT(dirfd) == LINUX_AT_FDCWD) {
+        long r = linux_cwd(ps, base);
+        if (r != 0) {
+            return r;
+        }
     } else {
         /* A relative path against a directory descriptor: the directory it
          * was opened on, which its description remembers whole. */
@@ -293,12 +335,17 @@ long linux_walk_as_caller(const char *path, vibeos_path_t *w) {
     vibeos_procstate_t *ps = linux_cur_ps();
     char base[VIBEOS_PATH_MAX], root[VIBEOS_PATH_MAX];
     vibeos_cred_t c;
+    long r;
 
     if (!ps) {
         return -VIBEOS_EINVAL;
     }
     linux_ps_path(ps, 1, root);
-    linux_ps_path(ps, 0, base);
+    if (path[0] == '/') {
+        linux_ps_path(ps, 0, base);
+    } else if ((r = linux_cwd(ps, base)) != 0) {
+        return r;
+    }
     linux_cred(&c);
     return vibeos_path_walk_as(root, base, path, 0u, &c, w);
 }
@@ -335,7 +382,9 @@ long linux_walk_fd(uint64_t fd, vibeos_path_t *w) {
         if (!ps) {
             return -VIBEOS_EINVAL;
         }
-        linux_ps_path(ps, 0, cwd);
+        if ((r = linux_cwd(ps, cwd)) != 0) {
+            return r;
+        }
         return vibeos_path_walk("/", "/", cwd, 0u, w);
     }
     if (!(f = linux_file_get(fd))) {
@@ -2670,6 +2719,11 @@ static long linux_set_cwd(const vibeos_path_t *w) {
         ps->cwd[i] = abs[i];
     }
     ps->cwd[i] = 0;
+    /* Only where a number stays with its directory: a FAT one is the slot of
+     * its entry, which a rename changes under a process still inside it. */
+    ps->cwd_mnt = w->mnt;
+    ps->cwd_node = i > 1u && w->mnt->ops->release_node ? w->node.id : 0u;
+    ps->cwd_gen = w->node.gen;
     ks_unlock(&ps->files_lock);
     return 0;
 }
@@ -2712,11 +2766,14 @@ static long linux_sys_getcwd(uint64_t ubuf, uint64_t size) {
     vibeos_procstate_t *ps = linux_cur_ps();
     char cwd[VIBEOS_PATH_MAX];
     uint64_t n = 0;
+    long r;
 
     if (!ps) {
         return -VIBEOS_EINVAL;
     }
-    linux_ps_path(ps, 0, cwd);
+    if ((r = linux_cwd(ps, cwd)) != 0) {
+        return r;   /* ENOENT, as Linux says of one that was removed */
+    }
     while (cwd[n]) {
         n++;
     }

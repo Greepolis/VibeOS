@@ -1046,6 +1046,7 @@ hw_procstate_t *hw_procstate_new(void) {
          * previous tenant's. */
         vibeos_fdtable_init(&ps->files);
         ps->cwd[0] = '/'; ps->cwd[1] = 0;     /* a new process starts at the root */
+        ps->cwd_mnt = 0; ps->cwd_node = 0; ps->cwd_gen = 0;
         ps->root[0] = '/'; ps->root[1] = 0;
         ps->umask = 022u;                     /* what init starts with on Linux */
         /* Linux's starting limits and personality (L2 step 4) - one of the

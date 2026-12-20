@@ -178,6 +178,9 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
             cps->cwd[i] = pps->cwd[i];
             cps->root[i] = pps->root[i];
         }
+        cps->cwd_mnt = pps->cwd_mnt;
+        cps->cwd_node = pps->cwd_node;
+        cps->cwd_gen = pps->cwd_gen;
         cps->umask = pps->umask;
         cps->cred = pps->cred;   /* a child is who its parent was (L2) */
         /* And has its limits and personality (L2 step 4). */
@@ -1716,6 +1719,9 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
                 nps->cwd[i] = ops->cwd[i];
                 nps->root[i] = ops->root[i];
             }
+            nps->cwd_mnt = ops->cwd_mnt;
+            nps->cwd_node = ops->cwd_node;
+            nps->cwd_gen = ops->cwd_gen;
             nps->umask = ops->umask;
             /* Nor who is running it (L2). The first version copied this in
              * fork and not here, so a program was whoever had the slot before
