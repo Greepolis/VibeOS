@@ -561,6 +561,8 @@ if(VIBEOS_BUILD_TESTS)
         boot/uefi_boot_info.c
         boot/uefi_boot_handoff.c
         boot/uefi_firmware.c
+        boot/uefi_auth.c
+        boot/ed25519.c
     )
     target_include_directories(vibeos_bootloader_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -1057,6 +1059,33 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
         COMMENT "Copying kernel ELF image to artifacts/"
     )
     
+    # The key the loader checks the kernel and INIT.ELF against (#168). Given
+    # none, a build makes its own, so that no private key is in the tree and
+    # none is shared: a loader built here believes only what was built with it.
+    # An image meant to be updated needs a key that outlives its build.
+    set(VIBEOS_BOOT_KEY "" CACHE FILEPATH
+        "Ed25519 private key (PEM) that signs the kernel; empty: one made for this build directory")
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    if(VIBEOS_BOOT_KEY)
+        set(VIBEOS_BOOT_KEY_FILE "${VIBEOS_BOOT_KEY}")
+        set(VIBEOS_BOOT_KEY_GIVEN --given)
+    else()
+        set(VIBEOS_BOOT_KEY_FILE "${CMAKE_BINARY_DIR}/boot-signing-key.pem")
+        set(VIBEOS_BOOT_KEY_GIVEN "")
+    endif()
+    set(VIBEOS_BOOT_KEY_HEADER "${CMAKE_BINARY_DIR}/generated/boot/boot_key.h")
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated/boot")
+    # At configure time, when it costs nothing and a missing openssl is said
+    # before an hour's build rather than after it.
+    execute_process(
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/boot-sign.py"
+                key "${VIBEOS_BOOT_KEY_FILE}" "${VIBEOS_BOOT_KEY_HEADER}.new" ${VIBEOS_BOOT_KEY_GIVEN}
+        RESULT_VARIABLE VIBEOS_BOOT_KEY_RC)
+    if(NOT VIBEOS_BOOT_KEY_RC EQUAL 0)
+        message(FATAL_ERROR "no boot signing key: tools/boot-sign.py failed (openssl is needed)")
+    endif()
+    configure_file("${VIBEOS_BOOT_KEY_HEADER}.new" "${VIBEOS_BOOT_KEY_HEADER}" COPYONLY)
+
     # UEFI Bootloader (M2 bring-up)
     add_executable(vibeos_bootloader_uefi
         boot/uefi_main.c
@@ -1068,11 +1097,14 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
         boot/uefi_pe_loader.c
         boot/uefi_boot_info.c
         boot/uefi_boot_handoff.c
+        boot/uefi_auth.c
+        boot/ed25519.c
         boot/freestanding_runtime.c
         boot/bootloader_core.c
     )
     
     target_include_directories(vibeos_bootloader_uefi PRIVATE
+        ${CMAKE_BINARY_DIR}/generated/boot
         ${CMAKE_CURRENT_SOURCE_DIR}/boot
         ${CMAKE_CURRENT_SOURCE_DIR}/include
     )
@@ -1458,6 +1490,7 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
         COMMAND ${CMAKE_COMMAND} -E echo "Creating EFI media layout..."
         COMMAND ${CMAKE_COMMAND}
             -DVIBEOS_USE_NATIVE_INIT=${VIBEOS_USE_NATIVE_INIT}
+            -DVIBEOS_BOOT_KEY_FILE=${VIBEOS_BOOT_KEY_FILE}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/create_boot_image.cmake
         DEPENDS vibeos_kernel_elf vibeos_bootloader_efi vibeos_user_hello vibeos_user_init vibeos_user_task vibeos_user_sh vibeos_user_net
         COMMENT "Generating bootable kernel image"

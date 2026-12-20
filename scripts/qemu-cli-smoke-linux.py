@@ -2037,6 +2037,14 @@ def main():
             elif int(cpus.group(1), 16) != EXPECTED_CPUS:
                 problems.append(f"cpus_online={int(cpus.group(1), 16)}_expected={EXPECTED_CPUS}")
 
+            # The loader checked what it loaded against the build's signature
+            # (#168). This firmware enforces nothing, so a file it could not
+            # verify is used all the same, and only this says so; what an
+            # enforcing firmware does is secure-boot-test.py's.
+            for f in ("VIBEOSKR.ELF", "INIT.ELF"):
+                if f"[BOOT] AUTH file={f} result=ok action=use" not in text:
+                    problems.append("boot_file_not_verified")
+
             # The wall clock (E4-029): read from the CMOS at boot, and QEMU's is
             # the host's in UTC. Within a day: the clock is wrong by years when
             # it is wrong.

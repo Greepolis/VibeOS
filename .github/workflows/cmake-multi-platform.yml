@@ -191,6 +191,16 @@ jobs:
           # for a hang.
           ./scripts/qemu-smoke-cli-linux.sh build 900
 
+      # The same loader in a firmware that enforces Secure Boot (#168): it
+      # starts what the build signed, and refuses a changed kernel or INIT.ELF,
+      # a missing signature and somebody else's. Both compilers: Clang's image
+      # is another format path. SKIPPED is a failure here.
+      - name: Secure Boot Refuses What Was Not Signed (Required Gate)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 scripts/dev/secure-boot-test.py build
+
       - name: Build Importable VM Images (esp.img/.vdi/.vmdk/.iso, GCC)
         if: matrix.compiler == 'gcc'
         run: |

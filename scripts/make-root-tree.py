@@ -55,7 +55,7 @@ ALIASES = (("lib", "usr/lib"), ("lib64", "usr/lib"), ("bin", "usr/bin"),
 
 # What the firmware and the kernel read from the ESP themselves, so not a
 # program for /usr/bin.
-ESP_ONLY = ("VIBEOSKR.ELF", "SWAPFILE.BIN")
+ESP_ONLY = ("VIBEOSKR.ELF", "VIBEOS.SIG", "SWAPFILE.BIN")
 
 # Where each program lives on the root (docs/shell/s3.md, E4-021). The ESP's
 # names are 8.3 and stay; on the root, the system's programs have the names
@@ -388,7 +388,7 @@ def normalise_modes(out):
 
 # What the firmware and the kernel read from the ESP. The kernel's loop
 # images (*.IMG) are the boot gate's, and only --test-images keeps them.
-ESP_FILES = ("BOOTX64.EFI", "VIBEOSKR.ELF", "INIT.ELF", "SWAPFILE.BIN")
+ESP_FILES = ("BOOTX64.EFI", "VIBEOSKR.ELF", "VIBEOS.SIG", "INIT.ELF", "SWAPFILE.BIN")
 
 
 def make_esp(efi_root, out, test_images):

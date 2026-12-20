@@ -10,6 +10,8 @@
 #include "uefi_file_io.h"
 #include "uefi_boot_info.h"
 #include "uefi_boot_handoff.h"
+#include "uefi_auth.h"
+#include "boot_key.h"   /* generated: the public half of the build's key */
 
 #define BOOT_INFO_MAX_REGIONS 192  /* the firmware map (which can be long) plus the framebuffer MMIO range */
 #define MEMORY_MAP_MAX_ATTEMPTS 3u
@@ -65,6 +67,22 @@ static int uefi_load_kernel_image(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st,
         }
     }
     return -1;
+}
+
+/* Whether this buffer may be used, and one line saying what was decided. */
+static int uefi_authenticate(vibeos_secure_boot_t secure_boot, const void *sig, uint64_t sig_size,
+                             const char *name, const void *data, uint64_t size) {
+    vibeos_auth_t result = vibeos_boot_auth_check(sig, sig_size, vibeos_boot_key, name, data, size);
+    int allowed = vibeos_boot_auth_allows(secure_boot, result);
+
+    uefi_serial_puts(allowed ? "[BOOT] AUTH file=" : "[ERROR] AUTH file=");
+    uefi_serial_puts(name);
+    uefi_serial_puts(" result=");
+    uefi_serial_puts(vibeos_boot_auth_name(result));
+    uefi_serial_puts(result == VIBEOS_AUTH_OK ? " action=use\n"
+                     : allowed                ? " action=use_unverified\n"
+                                              : " action=refuse\n");
+    return allowed;
 }
 
 /* Entry point for UEFI bootloader */
@@ -143,7 +161,8 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     /* Discover Security Settings (Secure Boot, Measured Boot) */
     vibeos_firmware_tag_t security_tags[4];
     uint32_t security_tag_count = 0;
-    if (uefi_firmware_discover_security_settings(SystemTable, security_tags, 4u, &security_tag_count) != 0) {
+    vibeos_secure_boot_t secure_boot = uefi_firmware_secure_boot(SystemTable);
+    if (uefi_firmware_discover_security_settings(secure_boot, security_tags, 4u, &security_tag_count) != 0) {
         uefi_serial_puts("[WARN] Security settings discovery had issues\n");
     }
     
@@ -157,6 +176,19 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     /* PHASE 3: Load and Parse Kernel Image */
     uefi_serial_puts("\n[BOOT] === PHASE 3: Kernel Loading ===\n");
 
+    /* The signed list of what may be loaded (#168). Its absence is not an
+     * error here: what follows from it is decided per file, below. */
+    static const uint16_t sig_path[] = {
+        '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'V', 'I', 'B', 'E', 'O', 'S', '.', 'S', 'I', 'G', 0
+    };
+    void *sig_buffer = 0;
+    uint64_t sig_size = 0;
+    if (uefi_file_read_all(ImageHandle, SystemTable, sig_path, &sig_buffer, &sig_size) != 0) {
+        uefi_serial_puts("[WARN] VIBEOS.SIG not found; nothing on this volume can be verified\n");
+        sig_buffer = 0;
+        sig_size = 0;
+    }
+
     if (uefi_load_kernel_image(ImageHandle, SystemTable, &kernel_image_buffer, &kernel_image_size) != 0) {
         uefi_serial_puts("[ERROR] Kernel image could not be loaded from EFI filesystem\n");
         return EFI_VIBEOS_ERR_KERNEL_FILE;
@@ -166,6 +198,14 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         uefi_serial_puts("[BOOT] Kernel image size (bytes): 0x");
         uefi_log_u64(kernel_image_size);
         uefi_serial_puts("\n");
+
+        /* Before the first field of it is read: an ELF header is input too. */
+        if (!uefi_authenticate(secure_boot, sig_buffer, sig_size, VIBEOS_BOOT_NAME_KERNEL,
+                               kernel_image, kernel_image_size)) {
+            uefi_serial_puts("[ERROR] Kernel refused: not signed for this loader\n");
+            uefi_file_free_buffer(SystemTable, kernel_image_buffer, kernel_image_size);
+            return EFI_SECURITY_VIOLATION;
+        }
 
         if (uefi_kernel_plan_load(kernel_image, kernel_image_size, &kernel_plan) != 0) {
             uefi_serial_puts("[ERROR] Kernel image parsing failed\n");
@@ -270,6 +310,13 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
 
         if (uefi_file_read_all(ImageHandle, SystemTable, init_path, &init_buffer, &init_size) == 0 &&
             init_buffer != 0 && init_size > 0) {
+            /* Refused like the kernel, not skipped: a machine that enforces
+             * does not start around a file somebody changed. */
+            if (!uefi_authenticate(secure_boot, sig_buffer, sig_size, VIBEOS_BOOT_NAME_INIT,
+                                   init_buffer, init_size)) {
+                uefi_serial_puts("[ERROR] INIT.ELF refused: not signed for this loader\n");
+                return EFI_SECURITY_VIOLATION;
+            }
             if (vibeos_bootloader_set_initrd(boot_info, (uint64_t)(uintptr_t)init_buffer, init_size) == 0) {
                 uefi_serial_puts("[BOOT] init program loaded from filesystem (INIT.ELF), size: ");
                 uefi_log_u64(init_size);
@@ -331,10 +378,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     
     /* Phase 4 telemetry: Log security settings summary */
     {
-        uint32_t secure_boot_enabled = (boot_info->flags & VIBEOS_BOOT_FLAG_SECURE_BOOT) ? 1u : 0u;
         uint32_t measured_boot_enabled = (boot_info->flags & VIBEOS_BOOT_FLAG_MEASURED_BOOT) ? 1u : 0u;
         uefi_serial_puts("[BOOT] Security telemetry: SecureBoot=");
-        uefi_serial_puts(secure_boot_enabled ? "enabled" : "disabled");
+        uefi_serial_puts((boot_info->flags & VIBEOS_BOOT_FLAG_SECURE_BOOT) ? "enabled"
+                         : secure_boot == VIBEOS_SECURE_BOOT_UNKNOWN       ? "unknown"
+                                                                           : "disabled");
         uefi_serial_puts(", MeasuredBoot=");
         uefi_serial_puts(measured_boot_enabled ? "enabled" : "disabled");
         uefi_serial_puts("\n");

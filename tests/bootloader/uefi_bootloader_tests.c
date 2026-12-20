@@ -14,6 +14,8 @@
 #include "uefi_boot_handoff.h"
 #include "uefi_firmware.h"
 #include "uefi_file_io.h"
+#include "uefi_auth.h"
+#include "boot_sig_fixture.h"
 
 /* The firmware protocol types come from uefi_file_io.h. The tests used to
  * declare look-alike structs, which made every mock call go through a
@@ -463,7 +465,8 @@ static int test_exit_boot_services_retry_policy(void) {
     ctx.map_keys[0] = 77u;
     ctx.map_keys[1] = 78u;
     ctx.map_key_count = 2u;
-    ctx.exit_statuses[0] = EFI_INVALID_PARAMETER;
+    /* The firmware's own value and not the loader's name for it (M-332). */
+    ctx.exit_statuses[0] = 0x8000000000000002ull;
     ctx.exit_statuses[1] = EFI_SUCCESS;
     ctx.exit_status_count = 2u;
 
@@ -809,6 +812,277 @@ static int test_framebuffer_fits(void) {
     return 0;
 }
 
+/* M-332: what firmware returns, written out, as the specification has it. The
+ * mocks above return the loader's own constants, so a wrong one agreed with
+ * itself for as long as it existed. */
+static int test_firmware_status_values(void) {
+    if (EFI_INVALID_PARAMETER != 0x8000000000000002ull ||
+        EFI_BUFFER_TOO_SMALL != 0x8000000000000005ull ||
+        EFI_NOT_FOUND != 0x800000000000000eull ||
+        EFI_SECURITY_VIOLATION != 0x800000000000001aull) {
+        return -1;
+    }
+    return 0;
+}
+
+static struct {
+    EFI_STATUS status;
+    size_t size;
+    uint8_t value;
+} g_variable[2];   /* SecureBoot, SetupMode */
+
+static EFI_STATUS EFIAPI mock_get_variable(const uint16_t *name, const EFI_GUID *vendor,
+                                           uint32_t *attributes, size_t *size, void *data) {
+    /* 8be4df61-93ca-11d2-aa0d-00e098032b8c as it lies in memory. */
+    static const uint8_t global[16] = {0x61, 0xdf, 0xe4, 0x8b, 0xca, 0x93, 0xd2, 0x11,
+                                       0xaa, 0x0d, 0x00, 0xe0, 0x98, 0x03, 0x2b, 0x8c};
+    static const char *const names[2] = {"SecureBoot", "SetupMode"};
+    size_t which;
+
+    (void)attributes;
+    if (memcmp(vendor, global, sizeof(global)) != 0) {
+        return 0x800000000000000eull;
+    }
+    for (which = 0; which < 2u; which++) {
+        size_t i = 0;
+        while (names[which][i] != '\0' && name[i] == (uint16_t)names[which][i]) {
+            i++;
+        }
+        if (names[which][i] != '\0' || name[i] != 0u) {
+            continue;
+        }
+        if (g_variable[which].status == 0u) {
+            if (*size < g_variable[which].size) {
+                *size = g_variable[which].size;
+                return 0x8000000000000005ull;
+            }
+            *size = g_variable[which].size;
+            memcpy(data, &g_variable[which].value, 1);
+        }
+        return g_variable[which].status;
+    }
+    return 0x800000000000000eull;
+}
+
+static vibeos_secure_boot_t secure_boot_with(EFI_STATUS status, size_t size, uint8_t value) {
+    static mock_uefi_ctx_t ctx;
+    static EFI_RUNTIME_SERVICES runtime;
+
+    init_mock(&ctx);
+    memset(&runtime, 0, sizeof(runtime));
+    runtime.GetVariable = mock_get_variable;
+    ctx.system_table.RuntimeServices = &runtime;
+    g_variable[0].status = status;
+    g_variable[0].size = size;
+    g_variable[0].value = value;
+    g_variable[1].status = 0u;
+    g_variable[1].size = 1u;
+    g_variable[1].value = 0u;
+    g_serial_log_len = 0;
+    g_serial_log[0] = '\0';
+    return uefi_firmware_secure_boot(&ctx.system_table);
+}
+
+static int test_secure_boot_variable(void) {
+    static mock_uefi_ctx_t ctx;
+    vibeos_firmware_tag_t tags[4];
+    uint32_t count = 0;
+
+    if (secure_boot_with(0u, 1u, 1u) != VIBEOS_SECURE_BOOT_ON ||
+        strstr(g_serial_log, "firmware=on setup_mode=off") == NULL) {
+        return -1;
+    }
+    if (secure_boot_with(0u, 1u, 0u) != VIBEOS_SECURE_BOOT_OFF) {
+        return -1;
+    }
+    /* Firmware with no Secure Boot has no such variable. */
+    if (secure_boot_with(0x800000000000000eull, 0u, 0u) != VIBEOS_SECURE_BOOT_OFF) {
+        return -1;
+    }
+    /* Everything else is not an answer: a device error, a value that is
+     * neither, a variable of another size, no runtime services. */
+    if (secure_boot_with(0x8000000000000007ull, 0u, 0u) != VIBEOS_SECURE_BOOT_UNKNOWN ||
+        strstr(g_serial_log, "firmware=unknown") == NULL ||
+        secure_boot_with(0u, 1u, 2u) != VIBEOS_SECURE_BOOT_UNKNOWN ||
+        secure_boot_with(0u, 4u, 0u) != VIBEOS_SECURE_BOOT_UNKNOWN ||
+        secure_boot_with(0u, 0u, 0u) != VIBEOS_SECURE_BOOT_UNKNOWN) {
+        return -1;
+    }
+    init_mock(&ctx);
+    if (uefi_firmware_secure_boot(&ctx.system_table) != VIBEOS_SECURE_BOOT_UNKNOWN) {
+        return -1;
+    }
+
+    /* And the kernel is told what was read. */
+    if (uefi_firmware_discover_security_settings(VIBEOS_SECURE_BOOT_ON, tags, 4u, &count) != 0 ||
+        count != 2u || tags[0].type != VIBEOS_FIRMWARE_TAG_SECURE_BOOT || tags[0].value != 1u) {
+        return -1;
+    }
+    if (uefi_firmware_discover_security_settings(VIBEOS_SECURE_BOOT_OFF, tags, 4u, &count) != 0 ||
+        tags[0].value != 0u) {
+        return -1;
+    }
+    return 0;
+}
+
+static void from_hex(uint8_t *out, const char *hex) {
+    size_t i;
+    for (i = 0; hex[2u * i] != '\0'; i++) {
+        char pair[3] = {hex[2u * i], hex[2u * i + 1u], '\0'};
+        out[i] = (uint8_t)strtoul(pair, NULL, 16);
+    }
+}
+
+static int test_sha512_and_ed25519_vectors(void) {
+    /* RFC 8032, 7.1: tests 1 to 3. */
+    static const struct {
+        const char *key;
+        const char *message;
+        const char *sig;
+    } v[3] = {
+        {"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "",
+         "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46b"
+         "d25bf5f0595bbe24655141438e7a100b"},
+        {"3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72",
+         "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c"
+         "387b2eaeb4302aeeb00d291612bb0c00"},
+        {"fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", "af82",
+         "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc659"
+         "4a7c15e9716ed28dc027beceea1ec40a"}};
+    static const uint8_t order[32] = {0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58,
+                                      0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+                                      0,    0,    0,    0,    0,    0,    0,    0,
+                                      0,    0,    0,    0,    0,    0,    0,    0x10};
+    uint8_t want[64];
+    uint8_t got[64];
+    uint8_t million[1000];
+    vibeos_sha512_t h;
+    size_t i;
+
+    /* FIPS 180-4's own examples: "abc", and a million times 'a' in pieces that
+     * do not divide the block. */
+    from_hex(want, "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"
+                   "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
+    vibeos_sha512_init(&h);
+    vibeos_sha512_update(&h, "abc", 3);
+    vibeos_sha512_final(&h, got);
+    if (memcmp(want, got, 64) != 0) {
+        return -1;
+    }
+    from_hex(want, "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973eb"
+                   "de0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b");
+    memset(million, 'a', sizeof(million));
+    vibeos_sha512_init(&h);
+    for (i = 0; i < 1000u; i++) {
+        vibeos_sha512_update(&h, million, sizeof(million));
+    }
+    vibeos_sha512_final(&h, got);
+    if (memcmp(want, got, 64) != 0) {
+        return -1;
+    }
+
+    for (i = 0; i < 3u; i++) {
+        uint8_t key[32];
+        uint8_t message[2];
+        uint8_t sig[64];
+        size_t size = strlen(v[i].message) / 2u;
+        unsigned carry = 0;
+        unsigned j;
+
+        from_hex(key, v[i].key);
+        from_hex(message, v[i].message);
+        from_hex(sig, v[i].sig);
+        if (vibeos_ed25519_verify(sig, key, message, size) != 0) {
+            return -1;
+        }
+        for (j = 0; j < 64u; j++) {
+            sig[j] ^= 4u;
+            if (vibeos_ed25519_verify(sig, key, message, size) == 0) {
+                return -1;
+            }
+            sig[j] ^= 4u;
+        }
+        key[7] ^= 1u;
+        if (vibeos_ed25519_verify(sig, key, message, size) == 0) {
+            return -1;
+        }
+        key[7] ^= 1u;
+        /* The same signature with the group's order added to S: the equation
+         * still holds, and it is not a signature anybody made. */
+        for (j = 0; j < 32u; j++) {
+            carry += (unsigned)sig[32u + j] + order[j];
+            sig[32u + j] = (uint8_t)carry;
+            carry >>= 8;
+        }
+        if (vibeos_ed25519_verify(sig, key, message, size) == 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+#define AUTH(sig, key, name, text) \
+    vibeos_boot_auth_check(sig, sizeof(sig), key, name, text, sizeof(text) - 1u)
+
+static int test_boot_auth(void) {
+    uint8_t sig[sizeof(fixture_sig)];
+    char kernel[sizeof(fixture_kernel)];
+    size_t i;
+
+    if (AUTH(fixture_sig, fixture_key, "VIBEOSKR.ELF", fixture_kernel) != VIBEOS_AUTH_OK ||
+        AUTH(fixture_sig, fixture_key, "INIT.ELF", fixture_init) != VIBEOS_AUTH_OK) {
+        return -1;
+    }
+    /* A changed byte, a byte less, and the other file under this name. */
+    memcpy(kernel, fixture_kernel, sizeof(kernel));
+    kernel[sizeof(kernel) - 2u] ^= 1;
+    if (AUTH(fixture_sig, fixture_key, "VIBEOSKR.ELF", kernel) != VIBEOS_AUTH_MISMATCH ||
+        vibeos_boot_auth_check(fixture_sig, sizeof(fixture_sig), fixture_key, "VIBEOSKR.ELF",
+                               fixture_kernel, sizeof(fixture_kernel) - 2u) != VIBEOS_AUTH_MISMATCH ||
+        AUTH(fixture_sig, fixture_key, "VIBEOSKR.ELF", fixture_init) != VIBEOS_AUTH_MISMATCH) {
+        return -1;
+    }
+    /* A name that is the beginning of a listed one, or goes on past it. */
+    if (AUTH(fixture_sig, fixture_key, "VIBEOSKR", fixture_kernel) != VIBEOS_AUTH_NOT_LISTED ||
+        AUTH(fixture_sig, fixture_key, "VIBEOSKR.ELF2", fixture_kernel) != VIBEOS_AUTH_NOT_LISTED ||
+        AUTH(fixture_sig_kernel_only, fixture_key, "INIT.ELF", fixture_init) != VIBEOS_AUTH_NOT_LISTED) {
+        return -1;
+    }
+    if (AUTH(fixture_sig, fixture_other_key, "VIBEOSKR.ELF", fixture_kernel) !=
+        VIBEOS_AUTH_BAD_SIGNATURE) {
+        return -1;
+    }
+    if (vibeos_boot_auth_check(NULL, 0, fixture_key, "VIBEOSKR.ELF", fixture_kernel,
+                               sizeof(fixture_kernel) - 1u) != VIBEOS_AUTH_NO_SIGNATURE ||
+        vibeos_boot_auth_check(fixture_sig, sizeof(fixture_sig) - 1u, fixture_key, "VIBEOSKR.ELF",
+                               fixture_kernel, sizeof(fixture_kernel) - 1u) != VIBEOS_AUTH_MALFORMED ||
+        AUTH(fixture_sig_three, fixture_key, "VIBEOSKR.ELF", fixture_kernel) != VIBEOS_AUTH_MALFORMED) {
+        return -1;
+    }
+    /* No byte of the list can be changed, the padding included. */
+    for (i = 0; i < sizeof(sig); i++) {
+        memcpy(sig, fixture_sig, sizeof(sig));
+        sig[i] ^= 0x10u;
+        if (AUTH(sig, fixture_key, "VIBEOSKR.ELF", fixture_kernel) == VIBEOS_AUTH_OK) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int test_boot_auth_policy(void) {
+    int r;
+    for (r = VIBEOS_AUTH_OK; r <= VIBEOS_AUTH_MISMATCH; r++) {
+        int verified = r == VIBEOS_AUTH_OK;
+        if (vibeos_boot_auth_allows(VIBEOS_SECURE_BOOT_OFF, (vibeos_auth_t)r) != 1 ||
+            vibeos_boot_auth_allows(VIBEOS_SECURE_BOOT_ON, (vibeos_auth_t)r) != verified ||
+            vibeos_boot_auth_allows(VIBEOS_SECURE_BOOT_UNKNOWN, (vibeos_auth_t)r) != verified) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 int main(void) {
     int failures = 0;
 
@@ -826,6 +1100,11 @@ int main(void) {
     RUN_TEST(test_file_read_all_alloc_failure);
     RUN_TEST(test_file_read_all_short_read);
     RUN_TEST(test_framebuffer_fits);
+    RUN_TEST(test_firmware_status_values);
+    RUN_TEST(test_secure_boot_variable);
+    RUN_TEST(test_sha512_and_ed25519_vectors);
+    RUN_TEST(test_boot_auth);
+    RUN_TEST(test_boot_auth_policy);
 #undef RUN_TEST
 
     if (failures != 0) {

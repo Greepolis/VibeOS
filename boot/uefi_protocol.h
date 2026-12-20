@@ -116,6 +116,26 @@ struct _EFI_BOOT_SERVICES {
     void *CreateEventEx;
 };
 
+/* EFI Runtime Services, as far as the one entry the loader calls. */
+typedef EFI_STATUS(EFIAPI *EFI_GET_VARIABLE)(
+    const uint16_t *VariableName,
+    const EFI_GUID *VendorGuid,
+    uint32_t *Attributes,
+    size_t *DataSize,
+    void *Data
+);
+
+struct _EFI_RUNTIME_SERVICES {
+    EFI_TABLE_HEADER Hdr;
+    void *GetTime;
+    void *SetTime;
+    void *GetWakeupTime;
+    void *SetWakeupTime;
+    void *SetVirtualAddressMap;
+    void *ConvertPointer;
+    EFI_GET_VARIABLE GetVariable;
+};
+
 /* EFI Configuration Table Entry */
 typedef struct {
     EFI_GUID VendorGuid;

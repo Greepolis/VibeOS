@@ -158,7 +158,57 @@ int uefi_firmware_discover_tables(EFI_SYSTEM_TABLE *st, uint64_t *out_acpi_rsdp,
     return 0;
 }
 
-int uefi_firmware_discover_security_settings(EFI_SYSTEM_TABLE *st __attribute__((unused)), 
+/* EFI_GLOBAL_VARIABLE: 8be4df61-93ca-11d2-aa0d-00e098032b8c */
+static const EFI_GUID global_variable_guid = {
+    0x8be4df61,
+    0x93ca,
+    0x11d2,
+    {0xaa, 0x0d, 0x00, 0xe0, 0x98, 0x03, 0x2b, 0x8c}
+};
+
+/* One of the global variables that are a single byte, 0 or 1. Absent is an
+ * answer - the firmware has no Secure Boot - and any other failure is not. */
+static vibeos_secure_boot_t read_global_flag(EFI_SYSTEM_TABLE *st, const uint16_t *name) {
+    uint8_t value = 0;
+    size_t size = sizeof(value);
+    EFI_STATUS status;
+
+    if (!st || !st->RuntimeServices || !st->RuntimeServices->GetVariable) {
+        return VIBEOS_SECURE_BOOT_UNKNOWN;
+    }
+    status = st->RuntimeServices->GetVariable(name, &global_variable_guid, 0, &size, &value);
+    if (status == EFI_NOT_FOUND) {
+        return VIBEOS_SECURE_BOOT_OFF;
+    }
+    if (status != EFI_SUCCESS || size != sizeof(value) || value > 1u) {
+        return VIBEOS_SECURE_BOOT_UNKNOWN;
+    }
+    return value ? VIBEOS_SECURE_BOOT_ON : VIBEOS_SECURE_BOOT_OFF;
+}
+
+/* Not a table of names: a table of pointers needs relocating, and the image
+ * has no section for it. */
+static const char *flag_name(vibeos_secure_boot_t flag) {
+    return flag == VIBEOS_SECURE_BOOT_OFF ? "off" : flag == VIBEOS_SECURE_BOOT_ON ? "on" : "unknown";
+}
+
+vibeos_secure_boot_t uefi_firmware_secure_boot(EFI_SYSTEM_TABLE *st) {
+    static const uint16_t secure_boot_name[] = {'S', 'e', 'c', 'u', 'r', 'e', 'B', 'o', 'o', 't', 0};
+    static const uint16_t setup_mode_name[] = {'S', 'e', 't', 'u', 'p', 'M', 'o', 'd', 'e', 0};
+    vibeos_secure_boot_t secure_boot = read_global_flag(st, secure_boot_name);
+    vibeos_secure_boot_t setup_mode = read_global_flag(st, setup_mode_name);
+
+    /* SecureBoot decides. SetupMode only says why it is off: the machine has
+     * no keys yet, or somebody turned it off with the keys in place. */
+    uefi_serial_puts("[BOOT] SECURE_BOOT firmware=");
+    uefi_serial_puts(flag_name(secure_boot));
+    uefi_serial_puts(" setup_mode=");
+    uefi_serial_puts(flag_name(setup_mode));
+    uefi_serial_puts("\n");
+    return secure_boot;
+}
+
+int uefi_firmware_discover_security_settings(vibeos_secure_boot_t secure_boot,
                                               vibeos_firmware_tag_t *out_tags,
                                               uint32_t max_tags,
                                               uint32_t *out_tag_count) {
@@ -177,12 +227,9 @@ int uefi_firmware_discover_security_settings(EFI_SYSTEM_TABLE *st __attribute__(
     {
         out_tags[tag_index].type = VIBEOS_FIRMWARE_TAG_SECURE_BOOT;
         out_tags[tag_index].reserved = 0;
-        /* Phase 4: Default value (0 = not enabled) */
-        /* TODO: Future integration with GetVariable("SecureBoot") */
-        out_tags[tag_index].value = 0;
-        uefi_serial_puts("[BOOT] SECURE_BOOT tag: value=");
-        uefi_serial_putc('0' + (out_tags[tag_index].value ? 1 : 0));
-        uefi_serial_puts(" (phase 4: default, GetVariable pending)\n");
+        /* The kernel's flag says "on", so "unknown" is not it; the log says
+         * which of the two it was. */
+        out_tags[tag_index].value = secure_boot == VIBEOS_SECURE_BOOT_ON;
         tag_index++;
     }
 
@@ -190,12 +237,8 @@ int uefi_firmware_discover_security_settings(EFI_SYSTEM_TABLE *st __attribute__(
     if (tag_index < max_tags) {
         out_tags[tag_index].type = VIBEOS_FIRMWARE_TAG_MEASURED_BOOT;
         out_tags[tag_index].reserved = 0;
-        /* Phase 4: Default value (0 = not enabled) */
-        /* TODO: Future integration with TCG GetVariable("MeasuredBoot") */
+        /* Zero because nothing here measures: the loader extends no PCR. */
         out_tags[tag_index].value = 0;
-        uefi_serial_puts("[BOOT] MEASURED_BOOT tag: value=");
-        uefi_serial_putc('0' + (out_tags[tag_index].value ? 1 : 0));
-        uefi_serial_puts(" (phase 4: default, GetVariable pending)\n");
         tag_index++;
     } else {
         uefi_serial_puts("[WARN] Out of tag space for MEASURED_BOOT\n");

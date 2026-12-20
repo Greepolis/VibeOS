@@ -144,6 +144,20 @@ else()
     message(STATUS "Init program not found at ${USER_INIT_ELF}; kernel will use its built-in copy")
 endif()
 
+# The list the loader checks them against (#168), over the files as staged and
+# so after both. A kernel put here by hand afterwards is not signed: a machine
+# without Secure Boot starts it and says so, one with it refuses.
+if(NOT Python3_Interpreter_FOUND)
+    message(FATAL_ERROR "python3 not found: the kernel cannot be signed")
+endif()
+execute_process(
+    COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_LIST_DIR}/../tools/boot-sign.py"
+            sign "${VIBEOS_BOOT_KEY_FILE}" "${EFI_BOOT_DIR}"
+    RESULT_VARIABLE _sign_rc)
+if(NOT _sign_rc EQUAL 0)
+    message(FATAL_ERROR "signing the kernel failed (rc=${_sign_rc})")
+endif()
+
 set(NATIVE_INIT_ELF "${CMAKE_BINARY_DIR}/vibeos_user_init")
 if(EXISTS "${NATIVE_INIT_ELF}")
     file(COPY_FILE "${NATIVE_INIT_ELF}" "${EFI_BOOT_DIR}/NATIVE_INIT.ELF" ONLY_IF_DIFFERENT)

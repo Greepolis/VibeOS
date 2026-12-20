@@ -1,0 +1,46 @@
+# Target source: boot/uefi_auth.c
+# #168: what the loader may hand the machine to. 
+# Verify: scripts/dev/verify-bootloader.sh (tests/bootloader/uefi_bootloader_tests.c).
+
+
+### the signature on the list is not asked
+--- old
+    if (vibeos_ed25519_verify(p + VIBEOS_BOOT_SIG_SIGNED, key, p, VIBEOS_BOOT_SIG_SIGNED) != 0) {
++++ new
+    if (0) {
+
+### the content is not compared
+--- old
+        return memcmp(digest, entry + SIG_NAME_SIZE + 8u, sizeof(digest)) == 0 ? VIBEOS_AUTH_OK
++++ new
+        return 1 ? VIBEOS_AUTH_OK
+
+### the size is the list's and not the file's
+--- old
+        if (read_le64(entry + SIG_NAME_SIZE) != size) {
+            return VIBEOS_AUTH_MISMATCH;
+        }
++++ new
+        size = read_le64(entry + SIG_NAME_SIZE);
+
+### a list may claim more entries than it holds
+--- old
+    if (count == 0 || count > VIBEOS_BOOT_SIG_MAX_ENTRIES) {
++++ new
+    if (count == 0) {
+
+### a name is whatever begins like it
+--- old
+        if (field[i] != (uint8_t)name[i]) {
+            return 0;
+        }
++++ new
+        if (name[i] != '\0' && field[i] != (uint8_t)name[i]) {
+            return 0;
+        }
+
+### firmware that could not answer enforces nothing
+--- old
+    return result == VIBEOS_AUTH_OK || secure_boot == VIBEOS_SECURE_BOOT_OFF;
++++ new
+    return result == VIBEOS_AUTH_OK || secure_boot != VIBEOS_SECURE_BOOT_ON;

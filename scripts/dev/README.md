@@ -46,6 +46,8 @@ are for:
 | `verify-boot.sh [dir]` | Building and booting; prints the gate's own reason. |
 | `verify-boot-keep.sh [dir]` | The same, keeping each case's serial log as `.boot-evidence/sab-<n>.log` - the log of a case that went red for the wrong reason is the one to read. |
 | `verify-host.sh [dir]` | The host suite and short runs of the memory-manager, GUI and file-lock tortures. |
+| `verify-bootloader.sh [dir]` | The loader's host tests alone: the verifier for a sabotage case in `boot/`. |
+| `secure-boot-test.py <dir> [case ...]` | Boot the loader in a firmware with Secure Boot on: as built, with each signed thing changed, and unsigned. Fifteen seconds; logs in `<dir>/secure-boot-<case>.log`. |
 | `verify-host-quick.sh [dir]` | The host suite alone, in a third of the time: the verifier for a sabotage case aimed at a test in it. |
 | `verify-fat-mtools.sh [dir]` | mformat makes a FAT volume, the driver works on it, mdir and mcopy say what is there, `fat-fsck.py` says whether it is consistent. Run by `check.sh`; skips without mtools. |
 | `fat-fsck.py <image>` | An independent consistency check of a FAT volume - lost and cross-linked clusters, chains against sizes, "..", orphaned long names. The boot gate runs it on the volume the guest left behind. `--dirty` overwrites what follows each directory's end marker. |

@@ -1,0 +1,10 @@
+# Target source: cmake/create_boot_image.cmake
+# #168: the boot gate sees an image nobody signed. Verify: a boot (verify-boot.sh).
+# Expect boot_file_not_verified.
+
+### the kernel is staged and not signed
+--- old
+    COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_LIST_DIR}/../tools/boot-sign.py"
+            sign "${VIBEOS_BOOT_KEY_FILE}" "${EFI_BOOT_DIR}"
++++ new
+    COMMAND ${CMAKE_COMMAND} -E true

@@ -1,0 +1,24 @@
+# Target source: boot/uefi_firmware.c
+# #168, M-186: what the firmware says of Secure Boot.
+# Verify: scripts/dev/verify-bootloader.sh (tests/bootloader/uefi_bootloader_tests.c).
+
+
+### a failed read is off
+--- old
+    if (status != EFI_SUCCESS || size != sizeof(value) || value > 1u) {
+        return VIBEOS_SECURE_BOOT_UNKNOWN;
++++ new
+    if (status != EFI_SUCCESS || size != sizeof(value) || value > 1u) {
+        return VIBEOS_SECURE_BOOT_OFF;
+
+### a variable that is not there is a failure
+--- old
+    if (status == EFI_NOT_FOUND) {
++++ new
+    if (0) {
+
+### the kernel is told off whatever was read
+--- old
+        out_tags[tag_index].value = secure_boot == VIBEOS_SECURE_BOOT_ON;
++++ new
+        out_tags[tag_index].value = 0;

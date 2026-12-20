@@ -1,0 +1,30 @@
+# Target source: boot/ed25519.c
+# #168: the verifier, against RFC 8032 and FIPS 180-4.
+# Verify: scripts/dev/verify-bootloader.sh (tests/bootloader/uefi_bootloader_tests.c).
+
+
+### S is not held below the group's order
+--- old
+    if (!sc_below_order(sig + 32) || ge_unpack_negated(q, key) != 0) {
++++ new
+    if (ge_unpack_negated(q, key) != 0) {
+
+### the key is left out of the hash
+--- old
+    vibeos_sha512_update(&hash, key, VIBEOS_ED25519_KEY_SIZE);
+
++++ new
+
+
+### the point is computed and not compared
+--- old
+    return memcmp(sig, t, sizeof(t)) == 0 ? 0 : -1;
++++ new
+    return 0;
+
+### a full block waits for one more byte
+--- old
+        if (have == 128u) {
+            sha512_block(s->h, s->block);
++++ new
+        if (have == 128u) {
