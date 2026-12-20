@@ -1373,8 +1373,10 @@ uint32_t linux_shm_attached(uint32_t tag) {
          * the count is unknown and is said to be one more - a segment is
          * never reaped on a count that was cut short. */
         if (ks_mm_lock_other(held[k]) != 0) {
-            for (; k < n; k++) {
-                ks_procstate_put(held[k]);
+            uint32_t rest;
+
+            for (rest = k; rest < n; rest++) {
+                ks_procstate_put(held[rest]);
             }
             return count + 1u;
         }

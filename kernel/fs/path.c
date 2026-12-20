@@ -248,7 +248,7 @@ int vibeos_path_walk_as(const char *root, const char *base, const char *path, ui
             vibeos_fsmount_t *dm = 0;
             const char *dt = out->path;
 
-            int r = walk_lookup(out->path, &dm, &dt, &dir);
+            r = walk_lookup(out->path, &dm, &dt, &dir);
 
             /* A directory whose mode could not be read is not one the
              * caller may search (#280): the error ends the walk, EIO as

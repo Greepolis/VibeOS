@@ -2821,7 +2821,6 @@ static void t_procdev(void) {
         /* And one that the kernel takes into use after a writer opened it
          * refuses the writes that writer goes on making (M-298). */
         {
-            extern void kf_disk_set_busy(int busy);
             long wfd = SYS2(2, ustr("/dev/vdb"), 2);
 
             kf_disk_set_busy(1);

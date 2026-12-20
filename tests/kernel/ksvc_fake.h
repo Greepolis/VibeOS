@@ -64,6 +64,7 @@ int kf_disk_read_cb(void *ctx, uint64_t lba, void *buf);
 int kf_disk_write_cb(void *ctx, uint64_t lba, const void *buf);
 #define KF_DISK_SECTORS 160u   /* room for a GPT and two partitions (F4 step 2) */
 uint8_t *kf_disk(uint32_t i);
+void kf_disk_set_busy(int busy);   /* the kernel takes a disk into use */
 uint32_t kf_disk_flushes(uint32_t i);
 uint32_t kf_disk_cut_armed(uint32_t i);
 /* Kernel stacks allocated and not freed (#141). */

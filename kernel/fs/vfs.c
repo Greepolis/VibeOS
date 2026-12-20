@@ -24,7 +24,7 @@ void vibeos_fs_set_mount_lock(void (*lock)(volatile uint32_t *word), void (*unlo
 
 static void fs_enter(vibeos_fsmount_t *mnt) {
     if (mnt->self != mnt) {
-        vibeos_mbz_hit(VIBEOS_MBZ_MOUNT_COPIED, (uint64_t)(uintptr_t)mnt);   /* see vfs.h */
+        vibeos_mbz_hit(VIBEOS_MBZ_MOUNT_COPIED, mnt->flags);   /* see vfs.h */
     }
     __atomic_add_fetch(&mnt->inflight, 1u, __ATOMIC_ACQ_REL);
     if (mnt->ops->serialize && g_mlock) {
