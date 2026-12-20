@@ -221,7 +221,10 @@ uint32_t vibeos_elf_page_flags(const vibeos_elf_image_t *img, uint64_t page_va);
 #define VIBEOS_AT_EUID 12u
 #define VIBEOS_AT_GID 13u
 #define VIBEOS_AT_EGID 14u
+#define VIBEOS_AT_CLKTCK 17u
+#define VIBEOS_AT_SECURE 23u
 #define VIBEOS_AT_RANDOM 25u
+#define VIBEOS_USER_HZ 100u
 
 typedef struct {
     const char *const *argv;   /* NULL-terminated, may be NULL for none */

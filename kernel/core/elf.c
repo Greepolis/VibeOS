@@ -554,9 +554,9 @@ uint64_t vibeos_elf_build_stack(void *buf, uint64_t buf_len, uint64_t stack_top,
         strings_bytes += 16u;
     }
 
-    /* PAGESZ, ENTRY, UID, EUID, GID, EGID, NULL, plus PHDR/PHENT/PHNUM,
+    /* PAGESZ, ENTRY, UID, EUID, GID, EGID, CLKTCK, SECURE, NULL, plus PHDR/PHENT/PHNUM,
      * RANDOM and BASE when they apply. */
-    aux_pairs = 7u + (desc->phdr_vaddr ? 3u : 0u) + (desc->random16 ? 1u : 0u)
+    aux_pairs = 9u + (desc->phdr_vaddr ? 3u : 0u) + (desc->random16 ? 1u : 0u)
               + (desc->interp_base ? 1u : 0u);
 
     need = strings_bytes + 16u                     /* strings + alignment slack */
@@ -639,6 +639,11 @@ uint64_t vibeos_elf_build_stack(void *buf, uint64_t buf_len, uint64_t stack_top,
         *slot++ = VIBEOS_AT_EUID;   *slot++ = 0;
         *slot++ = VIBEOS_AT_GID;    *slot++ = 0;
         *slot++ = VIBEOS_AT_EGID;   *slot++ = 0;
+        /* USER_HZ is 100 on Linux whatever the timer does; a program that
+         * reads AT_CLKTCK to scale times() must not fall back to a guess. */
+        *slot++ = VIBEOS_AT_CLKTCK; *slot++ = VIBEOS_USER_HZ;
+        /* No setuid exec exists, so no exec is ever a secure-mode one. */
+        *slot++ = VIBEOS_AT_SECURE; *slot++ = 0;
         if (desc->random16) {
             *slot++ = VIBEOS_AT_RANDOM; *slot++ = at;
         }

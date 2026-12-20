@@ -38,7 +38,7 @@ is [next-steps.md](next-steps.md).
 | M-214 | The self-test script is injected whenever the root is not 'production', decided at run time (rootfs != bootfs and /etc/vibeos/services) not at build time; it ... | open |
 | M-219 | Every successful pipe read/write calls hw_keyboard_wake (g_sched_lock, 64 slots); blocking waits poll per tick, so a pipe handoff costs a tick; copies under ... | open |
 | M-222 | Pipe copies under g_pipe_lock with IF=0 can fault into the mm locks (pipe -> mm order); no reverse order found, not searched exhaustively (R-036) | open |
-| M-224 | AT_UID/EUID/GID/EGID are constant 0; AT_SECURE, AT_HWCAP, AT_CLKTCK, AT_EXECFN, AT_PLATFORM missing (a vulnerability the day setuid exec exists). The ... | open |
+| M-224 | AT_UID/EUID/GID/EGID are constant 0; AT_HWCAP, AT_EXECFN, AT_PLATFORM missing (a vulnerability the day setuid exec exists). The argument-size part is R-084 ... | open (2026-12-20: AT_CLKTCK=100 and AT_SECURE=0 are passed now; the rest ... |
 | M-226 | When every user task ends (init killed) the kernel falls to an unauthenticated serial CLI instead of panicking; its read loop polls without hlt (R-040) | open |
 | M-227 | ELF: overlapping PT_LOADs allowed, entry need not be in an executable segment, a read error fills a page with zeros instead of SIGBUS, PT_GNU_STACK ignored ... | open |
 | M-228 | Mount lifetime unprotected: resolve returns mnt without a reference, unmount clears ops/fs without waiting, file_mount_busy ignores descriptions whose release ... | open |

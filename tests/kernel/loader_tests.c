@@ -588,6 +588,14 @@ static void case_startup_block(void) {
     if (expect(v != 0, "AT_PHENT is missing")) {
         expect(*v == PHDR_SIZE, "AT_PHENT is wrong");
     }
+    v = auxv_find(aux, VIBEOS_AT_CLKTCK);
+    if (expect(v != 0, "AT_CLKTCK is missing")) {
+        expect(*v == 100ull, "AT_CLKTCK is not USER_HZ");
+    }
+    v = auxv_find(aux, VIBEOS_AT_SECURE);
+    if (expect(v != 0, "AT_SECURE is missing")) {
+        expect(*v == 0ull, "AT_SECURE is set for a non-setuid exec");
+    }
     v = auxv_find(aux, VIBEOS_AT_RANDOM);
     if (expect(v != 0, "AT_RANDOM is missing")) {
         /* Not a diagnostic. A C library builds its stack canary from these
