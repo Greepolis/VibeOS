@@ -126,6 +126,8 @@ void vibeos_task_print_stats(void) {
     view_hex(s->dead_kstacks_freed);
     vibeos_x86_64_serial_puts(" slice_ended_asleep=0x");
     view_hex(s->slice_ended_asleep);
+    vibeos_x86_64_serial_puts(" slice_kept_alone=0x");
+    view_hex(s->slice_kept_alone);
     vibeos_x86_64_serial_puts(" kept_for_mount_lock=0x");
     view_hex(s->kept_for_mount_lock);
     vibeos_x86_64_serial_puts(" exit_migrated=0x");

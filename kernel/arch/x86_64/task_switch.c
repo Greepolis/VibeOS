@@ -953,6 +953,16 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
     hw_spin_lock_named(&g_sched_lock, __func__);
     cur = cpu->current_task;
     next = hw_pick_next(cpu);
+    /* Only the idle task to switch to, and the one here could go on: it does.
+     * The queue's own "keep the current one" asks whether it is READY, which
+     * a running task is not, so a program alone on its core gave up a tick to
+     * the idle task at the end of every slice (M-327). */
+    if (next >= 0 && next != cur && next == cpu->idle_task && !asleep && cur >= 0 &&
+        hw_slot_state(cur) == HW_TASK_RUNNING &&
+        vibeos_sched_policy_allows((uint32_t)cur, (uint32_t)cpu->index)) {
+        vibeos_task_stats()->slice_kept_alone++;
+        next = cur;
+    }
     if (next < 0 || next == cur) {
         hw_spin_unlock(&g_sched_lock);
         return; /* nothing else runnable: keep running the current task */
