@@ -109,10 +109,37 @@ Early phases should support local user and service identities with secure creden
 
 ## Secure boot and integrity
 
+What is enforced (issue #168, 2026-12-20):
+
+- The build signs a list of the kernel and `INIT.ELF` (size and SHA-512) with
+  an Ed25519 key, in `EFI/BOOT/VIBEOS.SIG` (`tools/boot-sign.py`,
+  `boot/uefi_auth.h` has the format). The loader carries the public half and
+  checks its own copy of each file, in memory, before it reads a field of it.
+- The loader reads the firmware's `SecureBoot` and `SetupMode` variables. With
+  Secure Boot on, or with firmware that could not say, a file that does not
+  verify stops the boot. With it off the file is used and the log says
+  `action=use_unverified`: whoever could change it could change the loader.
+- Without `-DVIBEOS_BOOT_KEY=<key.pem>` each build directory makes its own key,
+  so its loader believes only what was built with it. An image that a later
+  build must be able to update needs a key kept outside the tree.
+- `scripts/dev/secure-boot-test.py` boots it under OVMF with Secure Boot on:
+  the image as built starts; a changed kernel, a changed `INIT.ELF`, no
+  signature, somebody else's signature and an unsigned loader do not.
+
+What it does not cover:
+
+- The published images carry a loader that is not signed for Secure Boot: a
+  machine that enforces it refuses them until its owner signs the loader
+  (`tools/efi-sign.py`) with a key the machine has.
+- The root partition is not verified: the programs on it, `init` included, are
+  as trusted as the disk.
+- An older kernel signed with the same key still verifies; nothing refuses a
+  step back.
+- Nothing is measured into a TPM.
+
 The design should permit:
 
 - measured boot
-- signed kernel and core service images
 - verified system partitions
 - runtime attestation experiments in later phases
 

@@ -1,7 +1,7 @@
 # Bootloader Progress
 
 Status: Completed (Phase 4 boot-to-CLI verified)
-Last review: 2026-08-01
+Last review: 2026-12-20
 
 ## Implemented
 - UEFI entry path and protocol wrappers in `boot/uefi_main.c` and `boot/uefi_protocol.c`.
@@ -58,13 +58,11 @@ Last review: 2026-08-01
 
 - **The image declares all its memory (2026-12-20, M-328).** objcopy copies the sections it is told to and `.bss` was not among them, so a gcc loader's variables lay past the end of the image the firmware had allocated. It is copied with its contents now, 260 KB of zeros, and `tools/efi_pe_fixup.py --elf` compares the image with the ELF it came from. The Clang image never had the defect: LLD writes the section itself.
 
+- **What is loaded is verified (2026-12-20, #168).** `boot/uefi_auth.c` checks the kernel and INIT.ELF against the signed list the build leaves beside them, with the verifier in `boot/ed25519.c`; the firmware's SecureBoot variable decides whether a failure stops the boot. [security.md](../security.md) says what that covers and what it does not.
+- **Firmware's errors are recognised (2026-12-20, M-332).** The `EFI_*` error constants lacked the top bit every UEFI error has, so `ExitBootServices`' retry (M-193) and the larger file-information buffer never ran on a real firmware. The host tests returned the same wrong constants and agreed.
+
 ## Future Hardening
-- **Phase 4.1**: Secure Boot and Measured Boot policy path discovery via EFI GetVariable
-  - Currently creates firmware tags with Phase 4 defaults (SecureBoot=0, MeasuredBoot=0)
-  - TODO: Implement actual GetVariable calls to detect real firmware capabilities
-  - Target: May 2026 sprint close
 - **Phase 4.2**: Richer fault telemetry around boot failures (handoff errors, security policy rejections).
 
 ## Next checkpoint
-- Implement GetVariable integration for real Secure Boot detection in Phase 4.1.
 - Start the next kernel/userland milestone on top of the verified boot-to-CLI baseline.
