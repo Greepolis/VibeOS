@@ -476,11 +476,17 @@ uint32_t nt_image_present(const char *path) {
     return w.node.is_dir ? VIBEOS_STATUS_FILE_IS_A_DIRECTORY : VIBEOS_STATUS_SUCCESS;
 }
 
+#define NT_WALK_TRIES 8u
+
 static int nt_parent_of(const vibeos_path_t *w, vibeos_fs_node_t *dir) {
     char parent[VIBEOS_PATH_MAX];
     vibeos_path_t pw;
     uint32_t cut = 0, i;
 
+    if (w->dir_known) {
+        *dir = w->dir;   /* the one the walk searched, not another by its name (#195) */
+        return 0;
+    }
     for (i = 0; w->path[i]; i++) {
         if (w->path[i] == '/') {
             cut = i;
@@ -508,7 +514,7 @@ static int nt_parent_of(const vibeos_path_t *w, vibeos_fs_node_t *dir) {
  * the kind of file the options asked for, then permission. A refusal leaves
  * the file as it was - an OVERWRITE refused for permission must not have
  * truncated anything. */
-static long nt_file_open_or_create(uint64_t out, uint32_t want, uint64_t oa, uint64_t iosb_u,
+static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa, uint64_t iosb_u,
                              uint32_t share, uint32_t disposition, uint32_t options) {
     nt_name_t name;
     uint32_t attributes = 0, st, access, flags, info, may;
@@ -521,6 +527,10 @@ static long nt_file_open_or_create(uint64_t out, uint32_t want, uint64_t oa, uin
     int rc, isdir;
     uint64_t h;
     int trunc;
+    /* The process's umask, as Linux's open applies it: a file NT made was
+     * 0644 whatever the maker had asked of its others (M-288). */
+    vibeos_procstate_t *ps = ks_current() >= 0 ? ks_ps(ks_current()) : 0;
+    const uint32_t umask = ps ? __atomic_load_n(&ps->umask, __ATOMIC_RELAXED) : 022u;
 
     if (disposition > NT_FILE_OVERWRITE_IF || (share & ~7u) != 0u ||
         ((options & NT_FILE_DIRECTORY_FILE) && (options & NT_FILE_NON_DIRECTORY_FILE))) {
@@ -626,12 +636,26 @@ static long nt_file_open_or_create(uint64_t out, uint32_t want, uint64_t oa, uin
             return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
         }
         if (isdir) {
-            if (vibeos_fs_mkdir(w.mnt, w.tail) != 0) {
-                return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
+            vibeos_fs_attr_t as;
+
+            /* Born its maker's (M-263), in the directory just judged (#195). */
+            as.valid = VIBEOS_ATTR_MODE | VIBEOS_ATTR_UID | VIBEOS_ATTR_GID;
+            as.mode = 0755u & ~umask;
+            as.uid = who.fsuid;
+            as.gid = who.fsgid;
+            as.atime_ns = as.mtime_ns = 0;
+            rc = vibeos_fs_mkdir_at(w.mnt, w.tail, &as, &w.guard);
+            if (rc != 0) {
+                return rc == -VIBEOS_ESTALE ? rc : NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
             }
             rc = vibeos_path_walk_as(root, root, path, vibeos_open_walk_flags(VIBEOS_O_RDONLY), &who, &w);
             if (rc != 0) {
                 return NT_STATUS(nt_status_of_open(rc));
+            }
+            /* Found again by name: somebody else's directory there by now is
+             * not the one that was made, and nobody was asked about it. */
+            if (!w.node.is_dir || (who.fsuid != 0u && w.node.uid != who.fsuid)) {
+                return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
             }
         } else {
             flags |= VIBEOS_O_CREAT;
@@ -641,15 +665,11 @@ static long nt_file_open_or_create(uint64_t out, uint32_t want, uint64_t oa, uin
     /* The share check comes before the file is overwritten - a refused open
      * changes nothing - so the truncation waits for it. */
     trunc = (flags & VIBEOS_O_TRUNC) != 0u;
-    {
-        /* The process's umask, as Linux's open applies it: a file NT made was
-         * 0644 whatever the maker had asked of its others (M-288). */
-        vibeos_procstate_t *ps = ks_current() >= 0 ? ks_ps(ks_current()) : 0;
-        uint32_t umask = ps ? __atomic_load_n(&ps->umask, __ATOMIC_RELAXED) : 022u;
-
-        f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u & ~umask, &err);
-    }
+    f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u & ~umask, &err);
     if (!f) {
+        if (err == -VIBEOS_ESTALE) {
+            return err;   /* another directory there now: from the walk again */
+        }
         return NT_STATUS(nt_status_of_open(err));
     }
     if (vibeos_file_share_claim(f, ((access & (NT_FILE_READ_DATA | NT_FILE_EXECUTE)) ? VIBEOS_SHARE_READ : 0u) |
@@ -668,18 +688,20 @@ static long nt_file_open_or_create(uint64_t out, uint32_t want, uint64_t oa, uin
     }
     /* A file made here is its maker's, as Linux's open makes it (v7 review:
      * every one was root's). */
-    if (info == NT_FILE_CREATED && (who.fsuid != 0u || who.fsgid != 0u)) {
+    if (info == NT_FILE_CREATED && !isdir && (who.fsuid != 0u || who.fsgid != 0u)) {
         vibeos_fs_attr_t own;
-        vibeos_fsmount_t *m = 0;
-        const char *tail = 0;
+        vibeos_fs_node_t made = {0};
 
         own.valid = VIBEOS_ATTR_UID | VIBEOS_ATTR_GID;
         own.uid = who.fsuid;
         own.gid = who.fsgid;
         /* A file that could not be given to its maker is not handed out as
          * root's: it goes again, with its name, and the open is refused
-         * (M-288). */
-        if (vibeos_fs_resolve(f->path, &m, &tail) != 0 || vibeos_fs_setattr(m, *tail ? tail : "/", &own) != 0) {
+         * (M-288). The file that was made, never whatever has its name by
+         * now (#195). */
+        made.id = f->node;
+        made.gen = f->node_gen;
+        if (vibeos_fs_setattr_node(f->mnt, &made, f->path + f->tail, &own) != 0) {
             f->unlink_on_release = 1;
             vibeos_file_put(f);
             return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
@@ -697,6 +719,22 @@ static long nt_file_open_or_create(uint64_t out, uint32_t want, uint64_t oa, uin
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
+}
+
+/* Again from the walk while the directory that was asked is not the one there
+ * (#195); a path that never holds still names nothing. */
+static long nt_file_open_or_create(uint64_t out, uint32_t want, uint64_t oa, uint64_t iosb_u,
+                             uint32_t share, uint32_t disposition, uint32_t options) {
+    uint32_t tries;
+
+    for (tries = 0; tries < NT_WALK_TRIES; tries++) {
+        long r = nt_file_open_or_create_once(out, want, oa, iosb_u, share, disposition, options);
+
+        if (r != -VIBEOS_ESTALE) {
+            return r;
+        }
+    }
+    return NT_STATUS(VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND);
 }
 
 /* NtOpenFile(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock,
@@ -892,22 +930,85 @@ static uint32_t nt_set_needs(uint32_t cls) {
          : cls == NT_FI_ALLOCATION || cls == NT_FI_END_OF_FILE ? 0x2u : 0u;
 }
 
-/* May the caller take the name `path` away - delete it or move it from its
- * directory - as the credentials' shared rule says (sticky bit included)? A
- * status. The kernel's own walk: `path` is a description's, already the
- * file's. */
-static uint32_t nt_may_remove_path(const char *path, const vibeos_cred_t *who) {
+/* Does this filesystem's number for a file stay the file's? FAT's is where
+ * its entry sits, which a rename moves. */
+static int nt_node_stable(const vibeos_file_t *f) {
+    return f->mnt && f->mnt->ops && f->mnt->ops->release_node != 0 && f->node != 0u;
+}
+
+/* May the caller take the name of the file `f` holds away - delete it or move
+ * it from its directory - as the credentials' shared rule says (sticky bit
+ * included)? A status, and in `g` what was judged, for the change to be made
+ * on that and nothing else (#195). The kernel's own walk: the path is a
+ * description's, already the file's. */
+static uint32_t nt_may_remove_path(const vibeos_file_t *f, const vibeos_cred_t *who, vibeos_fs_guard_t *g) {
     vibeos_path_t w;
     vibeos_fs_node_t dir;
 
+    *g = (vibeos_fs_guard_t){0};
+    if (nt_node_stable(f)) {
+        g->has_node = VIBEOS_FS_GUARD_IS;
+        g->node = f->node;
+        g->node_gen = f->node_gen;
+    }
     if (who->fsuid == 0u) {
         return VIBEOS_STATUS_SUCCESS;
     }
-    if (vibeos_path_walk("/", "/", path, 0u, &w) != 0 || !w.exists || nt_parent_of(&w, &dir) != 0) {
+    if (vibeos_path_walk("/", "/", f->path, VIBEOS_PATH_NOFOLLOW, &w) != 0 || !w.exists ||
+        nt_parent_of(&w, &dir) != 0) {
         return VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;
     }
+    g->has_dir = 1;
+    g->dir = dir.id;
+    g->dir_gen = dir.gen;
     return vibeos_cred_may_remove(who, dir.mode, dir.uid, dir.gid, w.node.uid) == 0
                ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_ACCESS_DENIED;
+}
+
+/* FILE_RENAME_INFORMATION's move of the file `f` holds to the path `to`. Where
+ * it goes is where the walk as the caller ended: the name was resolved a
+ * second time, with no credentials and through no link, so what was judged and
+ * what was replaced could be two files (#195). */
+static uint32_t nt_rename(vibeos_file_t *f, const char *to, int replace) {
+    char root[VIBEOS_PATH_MAX];
+    vibeos_fs_guard_t from;
+    vibeos_cred_t who;
+    vibeos_path_t tw;
+    vibeos_fs_node_t dir;
+    uint32_t st, tries;
+    int r = -VIBEOS_ESTALE;
+
+    nt_cred(&who);
+    nt_root(root, sizeof(root));
+    for (tries = 0; tries < NT_WALK_TRIES && r == -VIBEOS_ESTALE; tries++) {
+        if ((st = nt_may_remove_path(f, &who, &from)) != VIBEOS_STATUS_SUCCESS) {
+            return st;
+        }
+        /* A link at the new name is the name, and is what gets replaced. */
+        if (vibeos_path_walk_as(root, root, to, VIBEOS_PATH_CREATE | VIBEOS_PATH_NOFOLLOW, &who, &tw) != 0) {
+            return VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND;
+        }
+        if (who.fsuid != 0u && (nt_parent_of(&tw, &dir) != 0 ||
+            vibeos_cred_may_add(&who, dir.mode, dir.uid, dir.gid) != 0 ||
+             (tw.exists && vibeos_cred_may_remove(&who, dir.mode, dir.uid, dir.gid, tw.node.uid) != 0))) {
+            return VIBEOS_STATUS_ACCESS_DENIED;
+        }
+        if (!f->mnt) {
+            return VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND;
+        }
+        if (f->mnt != tw.mnt) {
+            return VIBEOS_STATUS_NOT_SAME_DEVICE;
+        }
+        r = vibeos_fs_rename_at(f->mnt, f->path + f->tail, &from, tw.tail, &tw.guard,
+                                replace ? 0u : VIBEOS_RENAME_NOREPLACE);
+    }
+    if (r == 0) {
+        vibeos_file_paths_moved(f->path, tw.path);
+        return VIBEOS_STATUS_SUCCESS;
+    }
+    return r == -VIBEOS_EEXIST ? VIBEOS_STATUS_OBJECT_NAME_COLLISION
+         : r == -VIBEOS_ESTALE ? VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND
+         : nt_status_of_open(r);
 }
 
 /* The terminal a description is, or null: the console, or either end of a
@@ -1142,9 +1243,10 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
             /* The name goes with the last handle - and the release unlinks
              * with the kernel's authority, so the caller's is asked now. */
             vibeos_cred_t who;
+            vibeos_fs_guard_t g;   /* the release looks for its own file again */
 
             nt_cred(&who);
-            if (b[0] && (st = nt_may_remove_path(f->path, &who)) != VIBEOS_STATUS_SUCCESS) {
+            if (b[0] && (st = nt_may_remove_path(f, &who, &g)) != VIBEOS_STATUS_SUCCESS) {
                 break;
             }
             f->unlink_on_release = b[0] ? 1 : 0;
@@ -1165,8 +1267,17 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
                 st = VIBEOS_STATUS_INVALID_PARAMETER;
                 break;
             }
-            if (a.valid != 0u && (vibeos_fs_resolve(f->path, &m, &tail) != 0 ||
-                                  vibeos_fs_setattr(m, *tail ? tail : "/", &a) != 0)) {
+            if (a.valid != 0u && nt_node_stable(f)) {
+                /* The file the handle was granted the right on (#195). */
+                vibeos_fs_node_t held = {0};
+
+                held.id = f->node;
+                held.gen = f->node_gen;
+                held.is_dir = f->isdir;
+                st = vibeos_fs_setattr_node(f->mnt, &held, f->path[f->tail] ? f->path + f->tail : "/", &a) == 0
+                         ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_ACCESS_DENIED;
+            } else if (a.valid != 0u && (vibeos_fs_resolve(f->path, &m, &tail) != 0 ||
+                                         vibeos_fs_setattr(m, *tail ? tail : "/", &a) != 0)) {
                 st = VIBEOS_STATUS_ACCESS_DENIED;
             }
             break;
@@ -1179,8 +1290,6 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
             uint32_t nl = (uint32_t)b[16] | (uint32_t)b[17] << 8 | (uint32_t)b[18] << 16 |
                           (uint32_t)b[19] << 24, i;
             char to[VIBEOS_FILE_PATH];
-            vibeos_fsmount_t *m1 = 0, *m2 = 0;
-            const char *t1 = 0, *t2 = 0;
 
             if (get64(b, 8) != 0u || nl == 0u || (nl & 1u) || 20u + nl > (uint32_t)len ||
                 nl / 2u > sizeof(name.chars) / sizeof(name.chars[0])) {
@@ -1193,44 +1302,8 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
                 name.chars[i] = (uint16_t)(b[20u + 2u * i] | (uint16_t)b[21u + 2u * i] << 8);
             }
             st = nt_vfs_path(&name, to, sizeof(to));
-            if (st != VIBEOS_STATUS_SUCCESS) {
-                break;
-            }
-            {
-                vibeos_cred_t who;
-                vibeos_path_t tw;
-                vibeos_fs_node_t dir;
-
-                nt_cred(&who);
-                if ((st = nt_may_remove_path(f->path, &who)) != VIBEOS_STATUS_SUCCESS) {
-                    break;
-                }
-                char root[VIBEOS_PATH_MAX];
-
-                nt_root(root, sizeof(root));
-                if (vibeos_path_walk_as(root, root, to, vibeos_open_walk_flags(VIBEOS_O_CREAT), &who, &tw) != 0) {
-                    st = VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND;
-                    break;
-                }
-                if (who.fsuid != 0u && (nt_parent_of(&tw, &dir) != 0 ||
-                    vibeos_cred_may_add(&who, dir.mode, dir.uid, dir.gid) != 0 ||
-                     (tw.exists && vibeos_cred_may_remove(&who, dir.mode, dir.uid, dir.gid, tw.node.uid) != 0))) {
-                    st = VIBEOS_STATUS_ACCESS_DENIED;
-                    break;
-                }
-            }
-            if (vibeos_fs_resolve(f->path, &m1, &t1) != 0 || vibeos_fs_resolve(to, &m2, &t2) != 0) {
-                st = VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND;
-            } else if (m1 != m2) {
-                st = VIBEOS_STATUS_NOT_SAME_DEVICE;
-            } else {
-                int r = vibeos_fs_rename(m1, t1, t2, b[0] ? 0u : VIBEOS_RENAME_NOREPLACE);
-                st = r == 0 ? VIBEOS_STATUS_SUCCESS
-                   : r == -VIBEOS_EEXIST ? VIBEOS_STATUS_OBJECT_NAME_COLLISION
-                   : nt_status_of_open(r);
-                if (r == 0) {
-                    vibeos_file_paths_moved(f->path, to);
-                }
+            if (st == VIBEOS_STATUS_SUCCESS) {
+                st = nt_rename(f, to, b[0] != 0u);
             }
             break;
         }
@@ -1305,23 +1378,26 @@ static long nt_delete_file(uint64_t oa) {
     vibeos_path_t w;
     vibeos_cred_t who;
     vibeos_fs_node_t dir;
-    uint32_t st = nt_walk_attributes(oa, &w);
-    int r;
+    uint32_t st, tries;
+    int r = -VIBEOS_ESTALE;
 
-    if (st != VIBEOS_STATUS_SUCCESS) {
-        return NT_STATUS(st);
-    }
     nt_cred(&who);
-    if (nt_parent_of(&w, &dir) != 0 ||
-        vibeos_cred_may_remove(&who, dir.mode, dir.uid, dir.gid, w.node.uid) != 0) {
-        return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);   /* the sticky bit too: /tmp */
+    for (tries = 0; tries < NT_WALK_TRIES && r == -VIBEOS_ESTALE; tries++) {
+        if ((st = nt_walk_attributes(oa, &w)) != VIBEOS_STATUS_SUCCESS) {
+            return NT_STATUS(st);
+        }
+        if (nt_parent_of(&w, &dir) != 0 ||
+            vibeos_cred_may_remove(&who, dir.mode, dir.uid, dir.gid, w.node.uid) != 0) {
+            return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);   /* the sticky bit too: /tmp */
+        }
+        r = w.node.is_dir ? vibeos_fs_rmdir_at(w.mnt, w.tail, &w.guard) : vibeos_fs_unlink_at(w.mnt, w.tail, &w.guard);
     }
-    r = w.node.is_dir ? vibeos_fs_rmdir(w.mnt, w.tail) : vibeos_fs_unlink(w.mnt, w.tail);
     if (r == -VIBEOS_ENOTEMPTY) {
         return NT_STATUS(VIBEOS_STATUS_DIRECTORY_NOT_EMPTY);
     }
     return NT_STATUS(r == 0 ? VIBEOS_STATUS_SUCCESS
                      : r == -VIBEOS_EBUSY || r == -VIBEOS_EPERM ? VIBEOS_STATUS_CANNOT_DELETE
+                     : r == -VIBEOS_ESTALE ? VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND
                      : nt_status_of_open(r));
 }
 

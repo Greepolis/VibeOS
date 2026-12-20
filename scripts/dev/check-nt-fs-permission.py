@@ -24,7 +24,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 AREA = os.path.join(ROOT, "kernel", "abi", "nt")
-MUTATE = re.compile(r"\bvibeos_fs_(unlink|rmdir|rename|setattr|mkdir|create|link|symlink|truncate|mknod)\s*\(")
+MUTATE = re.compile(r"\bvibeos_fs_(unlink|rmdir|rename|setattr|mkdir|create|link|symlink|truncate|mknod)(?:_\w+)?\s*\(")
 ASK = re.compile(r"\b(vibeos_cred_may\w*|nt_may_remove_path|vibeos_path_walk_as)\s*\(")
 FUNC = re.compile(r"^(?:static\s+)?[A-Za-z_][A-Za-z0-9_ \*]*?\b([A-Za-z_][A-Za-z0-9_]*)\s*\(")
 

@@ -1562,6 +1562,131 @@ static void t_write_permissions(void) {
            "its own file it deletes");
 }
 
+/* #195 on this personality: a directory swapped for one of root's the moment
+ * the walk has seen the name in it, and a handle whose name is somebody
+ * else's file now. */
+static const vibeos_fs_ops_t *g_swap_was;
+static const char *g_swap_on;
+static int g_swap_skip;   /* a name asked for without case is looked up once before the walk */
+
+static int swap_lookup(void *fs, const char *path, vibeos_fs_node_t *out) {
+    int r = g_swap_was->lookup(fs, path, out);
+
+    if (g_swap_on && strcmp(path, g_swap_on) == 0 && g_swap_skip-- == 0) {
+        g_swap_on = 0;
+        (void)g_swap_was->rename(fs, "sw", "sw-mine", 0);
+        (void)g_swap_was->rename(fs, "sw-root", "sw", 0);
+    }
+    return r;
+}
+
+static uint32_t rename_info(uint64_t buf, const char *to, int replace) {
+    uint8_t *b = (uint8_t *)kf_uptr(buf);
+    uint32_t i;
+
+    memset(b, 0, 256);
+    b[0] = (uint8_t)replace;
+    *(uint32_t *)(b + 16) = (uint32_t)(2u * strlen(to));
+    for (i = 0; to[i]; i++) {
+        b[20u + 2u * i] = (uint8_t)to[i];
+    }
+    return 20u + 2u * (uint32_t)strlen(to);
+}
+
+static void t_names_swapped(void) {
+    static vibeos_fs_ops_t ops;
+    vibeos_fsmount_t *m;
+    const char *tail;
+    vibeos_fs_node_t n, r0;
+    vibeos_cred_t root;
+    uint64_t h = 0, info = 0, got = 0, buf = kf_ualloc(256);
+    uint32_t len;
+    int me = fresh(55), k;
+
+    root = ks_ps(me)->cred;
+    expect(vibeos_fs_resolve("/tmp", &m, &tail) == 0, "the tmpfs is there");
+    for (k = 0; k < 4; k++) {
+        static const char *const what[4] = { "delete", "directory", "file", "rename" };
+        long r = 0;
+
+        expect(lsys(83 /* mkdir */, lstr("/tmp/sw"), 0755, 0) == 0 &&
+                   lsys(85 /* creat */, lstr("/tmp/sw/f"), 0644, 0) >= 0 &&
+                   lsys(85, lstr("/tmp/swsrc"), 0644, 0) >= 0 &&
+                   lsys(92 /* chown */, lstr("/tmp/sw"), 1000, 1000) == 0 &&
+                   lsys(92, lstr("/tmp/sw/f"), 1000, 1000) == 0 &&
+                   lsys(92, lstr("/tmp/swsrc"), 1000, 1000) == 0 &&
+                   lsys(83, lstr("/tmp/sw-root"), 0755, 0) == 0 &&
+                   lsys(85, lstr("/tmp/sw-root/f"), 0644, 0) >= 0,
+               "the caller's directory, and one of root's with the same name in it");
+        ks_ps(me)->cred.euid = ks_ps(me)->cred.fsuid = 1000u;
+        ks_ps(me)->cred.egid = ks_ps(me)->cred.fsgid = 1000u;
+        if (k == 3) {
+            expect(create_file(&h, &info, VIBEOS_GENERIC_READ | VIBEOS_DELETE, "\\??\\C:\\tmp\\swsrc", 1, 0x40) ==
+                       ST(VIBEOS_STATUS_SUCCESS), "a handle on the source");
+        }
+        len = rename_info(buf, "\\??\\C:\\tmp\\sw\\new", 1);
+        g_swap_was = m->ops;
+        ops = *g_swap_was;
+        ops.lookup = swap_lookup;
+        m->ops = &ops;
+        g_swap_on = k == 0 ? "sw/f" : "sw/new";
+        g_swap_skip = k == 0 ? 0 : 1;
+        if (k == 0) {
+            r = nt(VIBEOS_NT_NR_NtDeleteFile, oattr("\\??\\C:\\tmp\\sw\\f", 0), 0, 0, 0, 0);
+        } else if (k < 3) {
+            r = create_file(&h, &info, VIBEOS_GENERIC_READ, "\\??\\C:\\tmp\\sw\\new", 2, k == 1 ? 0x1 : 0x40);
+        } else {
+            r = file_info(1, h, buf, len, 10, &got);
+        }
+        expect(g_swap_on == 0, "the directory was swapped during the call");
+        m->ops = g_swap_was;
+        g_swap_on = 0;
+        if (k == 3) {
+            (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
+        }
+        ks_ps(me)->cred = root;
+        if (r != ST(VIBEOS_STATUS_ACCESS_DENIED)) {
+            printf("  %s answered %lx\n", what[k], r);
+        }
+        expect(r == ST(VIBEOS_STATUS_ACCESS_DENIED) && vibeos_fs_lookup(m, "sw/f", &n) == 0 &&
+                   vibeos_fs_lookup(m, "sw/new", &n) != 0,
+               "what is there now was asked and refused, and root's directory is as it was");
+        (void)lsys(87 /* unlink */, lstr("/tmp/sw/f"), 0, 0);
+        (void)lsys(84 /* rmdir */, lstr("/tmp/sw"), 0, 0);
+        (void)lsys(87, lstr("/tmp/sw-mine/f"), 0, 0);
+        (void)lsys(87, lstr("/tmp/swsrc"), 0, 0);
+        expect(lsys(84, lstr("/tmp/sw-mine"), 0, 0) == 0, "cleared for the next");
+    }
+
+    /* The handle's own file, not the one that has its name. */
+    expect(create_file(&h, &info, VIBEOS_GENERIC_READ | VIBEOS_DELETE | 0x100u, "\\??\\C:\\tmp\\held", 2, 0x40) ==
+                   ST(VIBEOS_STATUS_SUCCESS) &&
+               lsys(87, lstr("/tmp/held"), 0, 0) == 0 && lsys(85, lstr("/tmp/held"), 0644, 0) >= 0 &&
+               vibeos_fs_lookup(m, "held", &r0) == 0,
+           "a handle, and another file at its name");
+    len = rename_info(buf, "\\??\\C:\\tmp\\taken", 1);
+    expect(file_info(1, h, buf, len, 10, &got) != ST(VIBEOS_STATUS_SUCCESS) &&
+               vibeos_fs_lookup(m, "held", &n) == 0 && n.id == r0.id && vibeos_fs_lookup(m, "taken", &n) != 0,
+           "its rename does not move that other file");
+    memset(kf_uptr(buf), 0, 256);
+    *(uint64_t *)((uint8_t *)kf_uptr(buf) + 16) = 0x01D9000000000000ull;
+    (void)file_info(1, h, buf, 40, 4, &got);
+    expect(vibeos_fs_lookup(m, "held", &n) == 0 && n.mtime_ns == r0.mtime_ns, "nor do its times go to it");
+    (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
+
+    /* Where a rename goes is where its path leads, a link in it included. */
+    expect(lsys(83, lstr("/tmp/real"), 0755, 0) == 0 &&
+               lsys(88 /* symlink */, lstr("/tmp/real"), lstr("/tmp/via"), 0) == 0 &&
+               create_file(&h, &info, VIBEOS_GENERIC_READ | VIBEOS_DELETE, "\\??\\C:\\tmp\\goes", 2, 0x40) ==
+                   ST(VIBEOS_STATUS_SUCCESS),
+           "a directory, a link to it, and a file");
+    len = rename_info(buf, "\\??\\C:\\tmp\\via\\there", 0);
+    expect(file_info(1, h, buf, len, 10, &got) == ST(VIBEOS_STATUS_SUCCESS) &&
+               vibeos_fs_lookup(m, "real/there", &n) == 0,
+           "a rename through the link lands in the directory");
+    (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
+}
+
 /* v7 review: a delete-on-close follows its file. Renamed away by a Linux
  * call, with another file made at the old name, the close takes the file it
  * was opened on and leaves the newcomer; and a directory marked for deletion
@@ -3934,6 +4059,7 @@ int test_nt_abi(void) {
     t_handle_rights();
     t_write_permissions();
     t_delete_follows_file();
+    t_names_swapped();
     t_nt_chroot();
     t_create_thread();
     t_thread_nproc();

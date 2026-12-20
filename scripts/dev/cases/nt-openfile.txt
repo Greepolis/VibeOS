@@ -82,9 +82,10 @@
 
 ### a rename says it moved and did not (W4 step 3)
 --- old
-                int r = vibeos_fs_rename(m1, t1, t2, b[0] ? 0u : VIBEOS_RENAME_NOREPLACE);
+        r = vibeos_fs_rename_at(f->mnt, f->path + f->tail, &from, tw.tail, &tw.guard,
+                                replace ? 0u : VIBEOS_RENAME_NOREPLACE);
 +++ new
-                int r = 0;
+        r = 0;
 
 ### FileDispositionInformation is ignored (W4 step 3)
 --- old
@@ -100,9 +101,9 @@
 
 ### NtDeleteFile removes nothing (W4 step 4)
 --- old
-    r = w.node.is_dir ? vibeos_fs_rmdir(w.mnt, w.tail) : vibeos_fs_unlink(w.mnt, w.tail);
+        r = w.node.is_dir ? vibeos_fs_rmdir_at(w.mnt, w.tail, &w.guard) : vibeos_fs_unlink_at(w.mnt, w.tail, &w.guard);
 +++ new
-    r = 0;
+        r = 0;
 
 ### NtQueryFullAttributesFile leaves out the size (W4 step 4)
 --- old
@@ -207,9 +208,9 @@
 
 ### an overwrite comes before the share check (W4 step 7)
 --- old
-        f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u & ~umask, &err);
+    f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u & ~umask, &err);
 +++ new
-        f = vibeos_open_path(&w, flags, 0644u & ~umask, &err);
+    f = vibeos_open_path(&w, flags, 0644u & ~umask, &err);
 
 
 ### an NT lock is advisory (W4 step 7)
@@ -280,21 +281,21 @@
 
 ### NtDeleteFile ignores the sticky bit (v7 review)
 --- old
-        vibeos_cred_may_remove(&who, dir.mode, dir.uid, dir.gid, w.node.uid) != 0) {
-        return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);   /* the sticky bit too: /tmp */
+            vibeos_cred_may_remove(&who, dir.mode, dir.uid, dir.gid, w.node.uid) != 0) {
+            return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);   /* the sticky bit too: /tmp */
 +++ new
-        vibeos_cred_may_add(&who, dir.mode, dir.uid, dir.gid) != 0) {
-        return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);   /* the sticky bit too: /tmp */
+            vibeos_cred_may_add(&who, dir.mode, dir.uid, dir.gid) != 0) {
+            return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);   /* the sticky bit too: /tmp */
 
 ### a rename replaces what the caller may not remove (v7 review)
 --- old
-                     (tw.exists && vibeos_cred_may_remove(&who, dir.mode, dir.uid, dir.gid, tw.node.uid) != 0))) {
+             (tw.exists && vibeos_cred_may_remove(&who, dir.mode, dir.uid, dir.gid, tw.node.uid) != 0))) {
 +++ new
-                     0)) {
+             0)) {
 
 ### a file NT makes is root's whoever made it (v7 review)
 --- old
-    if (info == NT_FILE_CREATED && (who.fsuid != 0u || who.fsgid != 0u)) {
+    if (info == NT_FILE_CREATED && !isdir && (who.fsuid != 0u || who.fsgid != 0u)) {
 +++ new
     if (0) {
 
@@ -344,6 +345,36 @@
 
 ### a file NT makes ignores the umask (M-288; "a file NT makes takes the process's umask")
 --- old
-        f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u & ~umask, &err);
+    f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u & ~umask, &err);
 +++ new
-        f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u, &err);
+    f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u, &err);
+
+### a delete does not look again at what it judged (#195)
+--- old
+        r = w.node.is_dir ? vibeos_fs_rmdir_at(w.mnt, w.tail, &w.guard) : vibeos_fs_unlink_at(w.mnt, w.tail, &w.guard);
++++ new
+        r = w.node.is_dir ? vibeos_fs_rmdir_at(w.mnt, w.tail, 0) : vibeos_fs_unlink_at(w.mnt, w.tail, 0);
+
+### a directory is made wherever the path leads by then (#195)
+--- old
+            rc = vibeos_fs_mkdir_at(w.mnt, w.tail, &as, &w.guard);
++++ new
+            rc = vibeos_fs_mkdir_at(w.mnt, w.tail, &as, 0);
+
+### a rename does not look at where it goes (#195)
+--- old
+        r = vibeos_fs_rename_at(f->mnt, f->path + f->tail, &from, tw.tail, &tw.guard,
++++ new
+        r = vibeos_fs_rename_at(f->mnt, f->path + f->tail, &from, tw.tail, 0,
+
+### a rename moves whatever has the handle's name (#195)
+--- old
+        r = vibeos_fs_rename_at(f->mnt, f->path + f->tail, &from, tw.tail, &tw.guard,
++++ new
+        r = vibeos_fs_rename_at(f->mnt, f->path + f->tail, 0, tw.tail, &tw.guard,
+
+### times go to whatever has the handle's name (#195)
+--- old
+            if (a.valid != 0u && nt_node_stable(f)) {
++++ new
+            if (0) {
