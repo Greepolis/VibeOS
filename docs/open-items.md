@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-156 open in 2 registers.
+155 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 92
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 91
 
 | ID | What | Status |
 |---|---|---|
@@ -25,7 +25,6 @@ is [next-steps.md](next-steps.md).
 | M-186 | (review v12 2.5) `boot/uefi_firmware.c` reports SECURE_BOOT and MEASURED_BOOT as fixed 0 (TODO GetVariable): no chain of trust, and "off" even when the ... | open |
 | M-187 | (review v12 2.6/2.7, structure) Seven functions over 300 lines (`hw_sched_bringup` 583, `linux_sys_execve` 578 with eight manual unlocks of `g_exec_lock` - all ... | open |
 | M-188 | (review v12 2.8, performance) Linear scans of fixed tables on hot paths: epoll's 512 on every `epoll_ctl`/`epoll_wait` since the high-water mark was withdrawn ... | open (2026-12-16, #80: epoll walks only its own entries now - a list per ... |
-| H-048 | (to verify at run time) CR0.WP is never set by the kernel: the BSP inherits it from firmware, APs leave the trampoline with WP=0, so on an AP a kernel store ... | open |
 | H-054 | One gate boot of six (2026-12-10, the #233 run, three at a time) wedged at `busybox_cat` while a run of BusyBox processes were exiting: CPU#0 stopped in ... | open (one window closed, instrumented). 2026-12-10, the fix leaked: counting a ... |
 | M-195 | Kernel and INIT.ELF are not hashed or signed; e_machine/e_type unchecked (F4 step 4 covers signing) (R-004) | open |
 | M-198 | BootServices memory stays reserved; Unaccepted/Persistent memory become RESERVED (confidential VMs never get their RAM) (R-007) | open |
