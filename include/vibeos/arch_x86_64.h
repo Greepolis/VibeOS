@@ -57,6 +57,8 @@ void vibeos_x86_64_console_interrupt(void);
 void vibeos_x86_64_mark_uncacheable(uint64_t phys, uint64_t len);
 
 /* Fixed-delivery IPI to every core but this one. */
+/* The TSC's rate, measured on the clock named (arch_hw.c). */
+void vibeos_x86_64_tsc_hz_set(uint64_t hz, const char *ref);
 void vibeos_x86_64_lapic_ipi_all_but_self(uint8_t vector);
 void vibeos_x86_64_lapic_ipi_one(uint32_t lapic_id, uint8_t vector);
 

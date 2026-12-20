@@ -747,27 +747,40 @@ hw_perf_t g_perf_switch;
 
 volatile uint64_t g_tsc_hz = 2000000000ull;
 
-/* By the clock owner on its ticks: the TSC across a hundred of them, from the
- * hundredth on, is a second's worth of cycles (M-171). Once; a measurement
- * far from anything a machine runs at is refused and the default kept. */
+static int g_tsc_measured;
+
+/* Once; a measurement far from anything a machine runs at is refused and the
+ * default kept. `ref` is the clock it was measured on. */
+void vibeos_x86_64_tsc_hz_set(uint64_t hz, const char *ref) {
+    g_tsc_measured = 1;
+    if (hz >= 100000000ull && hz <= 20000000000ull) {
+        g_tsc_hz = hz;
+    }
+    vibeos_x86_64_serial_lock();
+    vibeos_x86_64_serial_puts("[HW] TSC_HZ measured=0x");
+    vibeos_x86_64_serial_print_hex(hz);
+    vibeos_x86_64_serial_puts(" used=0x");
+    vibeos_x86_64_serial_print_hex(g_tsc_hz);
+    vibeos_x86_64_serial_puts(" ref=");
+    vibeos_x86_64_serial_puts(ref);
+    vibeos_x86_64_serial_puts("\n");
+    vibeos_x86_64_serial_unlock();
+}
+
+/* By the clock owner on its ticks, for a machine with no ACPI PM timer: the
+ * TSC across a hundred of them is a second's worth of cycles (M-171), if the
+ * ticks arrive on time. The PM timer measures it at bring-up (apic.c). */
 void hw_tsc_calibrate(uint64_t ticks) {
     static uint64_t from;
+
+    if (g_tsc_measured) {
+        return;
+    }
 
     if (ticks == VIBEOS_HW_TIMER_HZ) {
         from = hw_tsc();
     } else if (ticks == 2u * VIBEOS_HW_TIMER_HZ && from != 0u) {
-        uint64_t hz = hw_tsc() - from;
-
-        if (hz >= 100000000ull && hz <= 20000000000ull) {
-            g_tsc_hz = hz;
-        }
-        vibeos_x86_64_serial_lock();
-        vibeos_x86_64_serial_puts("[HW] TSC_HZ measured=0x");
-        vibeos_x86_64_serial_print_hex(hz);
-        vibeos_x86_64_serial_puts(" used=0x");
-        vibeos_x86_64_serial_print_hex(g_tsc_hz);
-        vibeos_x86_64_serial_puts("\n");
-        vibeos_x86_64_serial_unlock();
+        vibeos_x86_64_tsc_hz_set(hw_tsc() - from, "ticks");
     }
 }
 

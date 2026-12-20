@@ -103,8 +103,8 @@ static inline uint64_t hw_tsc(void) {
  * seconds of TSC on any machine this runs on, as the mount lock's patience
  * is a second (HW_MNT_WAIT_TSC). */
 #define HW_DEV_WAIT_TSC (5u * g_tsc_hz)
-/* TSC cycles a second, measured against the timer by the clock owner once it
- * has run a second (hw_tsc_calibrate); 2 GHz until then. A bound written as a
+/* TSC cycles a second, measured on the ACPI PM timer at bring-up, or by the
+ * clock owner's ticks without one (hw_tsc_calibrate); 2 GHz until then. A bound written as a
  * cycle count was two seconds on a 5 GHz machine and ten on a 1 GHz one
  * (M-171). */
 extern volatile uint64_t g_tsc_hz;

@@ -1,14 +1,22 @@
-# The TSC measured against the timer (M-171): hw_tsc_calibrate in
-# kernel/arch/x86_64/arch_hw.c, from the clock owner's tick. The disk waits'
+# The tick and the TSC measured on the PM timer (M-171, M-190):
+# vibeos_x86_64_lapic_timer_start in kernel/arch/x86_64/apic.c. The disk waits'
 # bound (HW_DEV_WAIT_TSC) and the mount lock's patience are seconds through it.
 #
-#  1. the clock owner never measures it. Expect tsc_not_calibrated.
+#  1. the tick is calibrated on the delay asked for, not the one that passed.
+#     Expect tick_rate_wrong.
+#  2. the TSC is measured over nothing. Expect tsc_not_calibrated.
 #
-# Target source: kernel/arch/x86_64/arch_hw.c
-# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/arch_hw.c scripts/dev/cases/arch-tsc-calibrate.txt
+# Target source: kernel/arch/x86_64/apic.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/apic.c scripts/dev/cases/arch-tsc-calibrate.txt
 
-### the clock owner never measures it
+### the tick is calibrated on the delay asked for
 --- old
-                    hw_tsc_calibrate(g_timer_ticks);             /* M-171 */
+                                       ((uint64_t)pm * (hz ? hz : 100u)));
 +++ new
-                    (void)0;
+                                       (35795ull * (hz ? hz : 100u)));
+
+### the TSC is measured over nothing
+--- old
+            vibeos_x86_64_tsc_hz_set(((to.tsc - from.tsc) * PM_TIMER_HZ) / pm, "pm_timer");
++++ new
+            vibeos_x86_64_tsc_hz_set(((to.tsc - to.tsc) * PM_TIMER_HZ) / pm, "pm_timer");

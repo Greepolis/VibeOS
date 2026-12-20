@@ -2634,6 +2634,12 @@ def main():
             mts = re.search(r"\[HW\] TSC_HZ measured=0x([0-9a-f]+) used=0x([0-9a-f]+)", text)
             if mts is None or mts.group(1) != mts.group(2):
                 problems.append("tsc_not_calibrated")
+            # QEMU's APIC timer counts at 1 GHz, 62.5 MHz after the divisor:
+            # 625000 to a 10 ms tick, whatever the host was doing while it was
+            # calibrated (M-190). Anything else is a clock at the wrong rate.
+            mlc = re.search(r"LAPIC timer calibrated: count=0x([0-9a-f]+) ref=pm_timer", text)
+            if mlc is None or abs(int(mlc.group(1), 16) - 625000) > 3125:
+                problems.append("tick_rate_wrong:" + (str(int(mlc.group(1), 16)) if mlc else "no_pm_timer"))
             mpc = re.search(r"policy_charged=0x([0-9a-f]{16})", text)
             if mpc is None or int(mpc.group(1), 16) == 0:
                 problems.append("sched_policy_never_charged")

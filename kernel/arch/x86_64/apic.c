@@ -444,20 +444,73 @@ static void apic_udelay(uint32_t us) {
     }
 }
 
-/* Calibrate the LAPIC timer against the PIT, then run it periodically at `hz`
- * delivering `vector`. The calibration result is cached so APs reuse it. */
+static inline uint64_t ap_tsc(void) {
+    uint32_t lo, hi;
+    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((uint64_t)hi << 32) | lo;
+}
+
+typedef struct {
+    uint64_t tsc;
+    uint32_t pm;
+    uint32_t lapic;
+} clock_sample_t;
+
+/* The three clocks at one instant: of eight readings, the one the TSC says
+ * took least. A guest's host can stop it between two reads. */
+static void clock_sample(clock_sample_t *out) {
+    uint64_t best = ~0ull;
+    uint32_t i;
+
+    for (i = 0; i < 8u; i++) {
+        uint64_t before = ap_tsc();
+        uint32_t pm = ap_inl(g_pm_port);
+        uint32_t lapic = lapic_read(LAPIC_TIMER_CUR);
+        uint64_t took = ap_tsc() - before;
+
+        if (took < best) {
+            best = took;
+            out->tsc = before;
+            out->pm = pm;
+            out->lapic = lapic;
+        }
+    }
+}
+
+/* Calibrate the LAPIC timer, then run it periodically at `hz` delivering
+ * `vector`. The calibration result is cached so APs reuse it.
+ *
+ * Against what the PM timer says went by, not the ten milliseconds asked for:
+ * the delay ends late whenever the host runs something else, and the count it
+ * gave was the late one - up to half as much again under QEMU, so every tick
+ * of that boot was half as long again, and the TSC measured across a hundred
+ * of them came out anywhere from 3 to 23 GHz on one machine (M-190). The TSC
+ * is measured over the same interval. */
 void vibeos_x86_64_lapic_timer_start(uint32_t hz, uint32_t vector) {
     lapic_write(LAPIC_TIMER_DIV, 0x3);      /* divide by 16 */
 
     if (g_timer_count == 0u) {
-        uint32_t elapsed;
+        uint32_t elapsed, pm = 0;
+        clock_sample_t from = {0, 0, 0}, to = {0, 0, 0};
+
         lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASKED);
         lapic_write(LAPIC_TIMER_INIT, 0xFFFFFFFFu);
+        if (g_pm_port != 0u) {
+            clock_sample(&from);
+        }
         apic_udelay(10000u);                /* 10 ms */
+        if (g_pm_port != 0u) {
+            clock_sample(&to);
+            pm = (to.pm - from.pm) & g_pm_mask;
+        }
         elapsed = 0xFFFFFFFFu - lapic_read(LAPIC_TIMER_CUR);
         lapic_write(LAPIC_TIMER_INIT, 0);
         /* elapsed counts per 10 ms -> counts per tick at `hz`. */
         g_timer_count = (elapsed * 100u) / (hz ? hz : 100u);
+        if (pm != 0u) {
+            g_timer_count = (uint32_t)(((uint64_t)(from.lapic - to.lapic) * PM_TIMER_HZ) /
+                                       ((uint64_t)pm * (hz ? hz : 100u)));
+        }
         if (g_timer_count < 1000u) {
             g_timer_count = 1000u;          /* implausibly slow read: use a floor */
         }
@@ -466,6 +519,9 @@ void vibeos_x86_64_lapic_timer_start(uint32_t hz, uint32_t vector) {
         vibeos_x86_64_serial_print_hex(g_timer_count);
         vibeos_x86_64_serial_puts(g_pm_port != 0u ? " ref=pm_timer\n" : " ref=pit\n");
         vibeos_x86_64_serial_unlock();
+        if (pm != 0u) {
+            vibeos_x86_64_tsc_hz_set(((to.tsc - from.tsc) * PM_TIMER_HZ) / pm, "pm_timer");
+        }
     }
 
     lapic_write(LAPIC_LVT_TIMER, LAPIC_TIMER_PERIODIC | (vector & 0xFFu));
