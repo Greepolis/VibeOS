@@ -1,0 +1,29 @@
+# A packet waits for its neighbour's ARP reply (M-274).
+# Host test: test_inet_arp_and_icmp in tests/kernel/kernel_tests.c.
+#
+# Target source: kernel/net/inet.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/net/inet.c scripts/dev/cases/net-arp-hold.txt
+
+### the first datagram to a neighbour is refused, as it was
+--- old
+            arp_hold(net, hop, total);
+            arp_request(net, hop);
+            return 0;
++++ new
+            arp_request(net, hop);
+            return -VIBEOS_INET_EAGAIN;
+
+### the reply comes and what waited stays
+--- old
+            arp_release(net, spa);
++++ new
+
+### the packet is kept after the request has overwritten it
+--- old
+            arp_hold(net, hop, total);
+            arp_request(net, hop);
+            return 0;
++++ new
+            arp_request(net, hop);
+            arp_hold(net, hop, total);
+            return 0;

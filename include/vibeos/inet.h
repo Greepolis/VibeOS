@@ -32,6 +32,7 @@
 #define VIBEOS_INET_OOO_SLOTS 4u     /* out-of-order TCP segments held per socket */
 #define VIBEOS_INET_TCP_MSS 1024u
 #define VIBEOS_INET_DNS_PENDING 4u   /* concurrent DNS queries                    */
+#define VIBEOS_INET_HOLD_SLOTS 4u    /* packets waiting for a neighbour's address */
 #define VIBEOS_INET_LOOP_SLOTS 16u   /* loopback packets waiting for the next poll */
 
 /* How long a closing connection is kept before its slot is reclaimed. Real
@@ -199,6 +200,16 @@ typedef struct vibeos_inet {
      * hardware address of a neighbour it already knows (M-008). */
     uint32_t arp_pending_ip;
     uint64_t arp_pending_until_ms;
+    /* Packets for a neighbour whose hardware address has been asked for and
+     * not yet heard, sent when the reply comes (M-274). Past `until_ms` one is
+     * lost, as on a wire; a full table loses its oldest. */
+    struct {
+        uint32_t hop;          /* 0 for a free slot */
+        uint16_t len;
+        uint64_t until_ms;
+        uint8_t pkt[VIBEOS_INET_MTU];
+    } hold[VIBEOS_INET_HOLD_SLOTS];
+    uint32_t hold_next;
     vibeos_inet_socket_t sockets[VIBEOS_INET_MAX_SOCKETS];
 
     /* One in-flight ICMP echo, so `ping` can report a round trip. */

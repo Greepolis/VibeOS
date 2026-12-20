@@ -379,6 +379,39 @@ static void arp_request(vibeos_inet_t *net, uint32_t target) {
     (void)eth_send(net, g_broadcast_mac, ETH_TYPE_ARP, 28u);
 }
 
+/* Keep the packet in scratch until `hop` answers: before this, the first
+ * datagram to a neighbour was refused with EAGAIN, on a blocking socket too,
+ * and a resolver's first question never left (M-274). Copied before the
+ * request is made, which builds its own frame in scratch. */
+static void arp_hold(vibeos_inet_t *net, uint32_t hop, uint32_t len) {
+    uint32_t at = net->hold_next;
+
+    net->hold_next = (at + 1u) % VIBEOS_INET_HOLD_SLOTS;
+    net->hold[at].hop = hop;
+    net->hold[at].len = (uint16_t)len;
+    net->hold[at].until_ms = net->now_ms + 2000ull;
+    bcopy_n(net->hold[at].pkt, net->scratch + ETH_HDR, len);
+}
+
+/* `hop` is known now: what waited for it goes, oldest first. */
+static void arp_release(vibeos_inet_t *net, uint32_t hop) {
+    uint32_t k;
+
+    for (k = 0; k < VIBEOS_INET_HOLD_SLOTS; k++) {
+        uint32_t at = (net->hold_next + k) % VIBEOS_INET_HOLD_SLOTS;
+        const uint8_t *mac = arp_find(net, hop);
+
+        if (!mac || net->hold[at].hop != hop) {
+            continue;
+        }
+        net->hold[at].hop = 0;
+        if (net->now_ms < net->hold[at].until_ms) {
+            bcopy_n(net->scratch + ETH_HDR, net->hold[at].pkt, net->hold[at].len);
+            (void)eth_send(net, mac, ETH_TYPE_IP, net->hold[at].len);
+        }
+    }
+}
+
 /* Next hop for a destination: the host itself if on-link, else the gateway. */
 static uint32_t next_hop(const vibeos_inet_t *net, uint32_t dst) {
     if (net->netmask != 0u && ((dst ^ net->ip) & net->netmask) == 0u) {
@@ -428,8 +461,8 @@ static int loop_queue(vibeos_inet_t *net, const uint8_t *ip, uint32_t len) {
 /* ---- IPv4 output --------------------------------------------------------- */
 
 /* Build an IPv4 packet in the scratch buffer and transmit it. The payload must
- * already be at scratch + ETH_HDR + IP_HDR. Returns -VIBEOS_INET_EAGAIN if the
- * destination MAC is not known yet (an ARP request is sent). */
+ * already be at scratch + ETH_HDR + IP_HDR. If the destination's MAC is not known
+ * yet, an ARP request is sent and the packet follows its reply. */
 /* The source address is an explicit argument rather than always net->ip.
  *
  * A DHCP client has to source from 0.0.0.0 before it holds a lease. Doing that
@@ -475,8 +508,12 @@ static int ip_send_from(vibeos_inet_t *net, uint32_t src, uint32_t dst, uint8_t 
         hop = next_hop(net, dst);
         mac = arp_find(net, hop);
         if (!mac) {
+            if ((uint32_t)total + ETH_HDR > VIBEOS_INET_MTU) {
+                return -VIBEOS_INET_EINVAL;
+            }
+            arp_hold(net, hop, total);
             arp_request(net, hop);
-            return -VIBEOS_INET_EAGAIN;
+            return 0;
         }
         /* A stale entry is used and refreshed at once, not dropped: the reply to
          * this request is the only thing that may change it now (M-008), so a
@@ -1656,7 +1693,7 @@ static void tcp_flush(vibeos_inet_t *net, vibeos_inet_socket_t *s) {
         }
         off = s->snd_nxt - s->snd_una;
         if (tcp_send_seg(net, s, TCP_ACK | TCP_PSH, s->snd_nxt, s->tx + s->tx_head + off, n) != 0) {
-            return;   /* ARP pending: the retransmit timer will try again */
+            return;   /* refused below: the retransmit timer will try again */
         }
         s->snd_nxt += n;
         unsent -= n;
@@ -2456,6 +2493,7 @@ static void arp_input(vibeos_inet_t *net, const uint8_t *a, uint32_t len) {
         if (solicited) {
             arp_insert(net, spa, a + 8);
             net->arp_pending_ip = 0;
+            arp_release(net, spa);
         } else if (op == 1u && net->ip != 0u && tpa == net->ip && !known && spa != 0u) {
             arp_insert(net, spa, a + 8);
         }

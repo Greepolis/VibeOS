@@ -3487,6 +3487,43 @@ static int test_inet_arp_and_icmp(void) {
     if (cap.count != 1) {
         return -1;
     }
+    /* Datagrams to a neighbour not yet known wait for its ARP reply and then
+     * go, in order (M-274): refused, a resolver's first question was lost. */
+    if (vibeos_inet_init(&net, inet_test_local_mac, inet_capture_tx, &cap) != 0) {
+        return -1;
+    }
+    vibeos_inet_set_addr(&net, 0x0A00020Fu, 0xFFFFFF00u, 0x0A000202u, 0x08080808u);
+    vibeos_inet_poll(&net, 1000);
+    cap.count = 0;
+    {
+        int s = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_UDP);
+        uint8_t f[64];
+
+        if (vibeos_inet_sendto(&net, s, "one", 3, 0x08080808u, 53) != 3 ||
+            vibeos_inet_sendto(&net, s, "two", 3, 0x08080808u, 53) != 3 ||
+            cap.count != 2 || inet_rd16(cap.frame[0] + 12) != 0x0806 ||
+            inet_rd16(cap.frame[1] + 12) != 0x0806) {
+            return -1;
+        }
+        inet_wr16(arp + 6, 2);                               /* the gateway's reply */
+        memcpy(arp + 18, inet_test_local_mac, 6);
+        memcpy(f, inet_test_local_mac, 6);
+        memcpy(f + 6, inet_test_peer_mac, 6);
+        inet_wr16(f + 12, 0x0806);
+        memcpy(f + 14, arp, 28);
+        (void)vibeos_inet_input(&net, f, 14 + 28);
+        if (cap.count != 4 || inet_rd16(cap.frame[2] + 12) != 0x0800 ||
+            memcmp(cap.frame[2], inet_test_peer_mac, 6) != 0 ||
+            memcmp(cap.frame[2] + 14 + 28, "one", 3) != 0 ||
+            memcmp(cap.frame[3] + 14 + 28, "two", 3) != 0 ||
+            vibeos_inet_checksum(cap.frame[2] + 14, 20) != 0) {
+            return -1;
+        }
+        (void)vibeos_inet_input(&net, f, 14 + 28);           /* and each goes once */
+        if (cap.count != 4) {
+            return -1;
+        }
+    }
     return 0;
 }
 
@@ -3531,10 +3568,10 @@ static int test_inet_udp(void) {
         return -1;
     }
 
-    /* Sending needs ARP first: the datagram is deferred behind a request. */
+    /* Sending needs ARP first: the datagram is taken and waits behind a
+     * request. This test held the refusal M-274 is about. */
     cap.count = 0;
-    if (vibeos_inet_sendto(&net, s, "pong", 4, 0x0A000202u, 9999) !=
-        -VIBEOS_INET_EAGAIN) {
+    if (vibeos_inet_sendto(&net, s, "pong", 4, 0x0A000202u, 9999) != 4) {
         return -1;
     }
     if (cap.count != 1 || inet_rd16(cap.frame[0] + 12) != 0x0806) {
