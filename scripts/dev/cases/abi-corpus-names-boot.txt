@@ -11,7 +11,7 @@
 
 ### rename reports success and does nothing
 --- old
-    r = vibeos_fs_rename(a.mnt, a.tail, b.tail,
+    r = vibeos_fs_rename_at(a.mnt, a.tail, &a.guard, b.tail, &b.guard,
                          (flags & LINUX_RENAME_NOREPLACE) ? VIBEOS_RENAME_NOREPLACE : 0u);
 +++ new
     r = 0;

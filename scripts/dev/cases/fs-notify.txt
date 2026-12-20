@@ -27,14 +27,18 @@
 
 ### a mkdir is not told
 --- old
-    r = mnt->ops->mkdir(mnt->fs, path, as);
-    fs_leave(mnt);
+        r = mnt->ops->mkdir(mnt->fs, path, as);
+        fs_leave(mnt);
+    }
+    names_leave(mnt);
     if (r == 0) {
         fs_notify_made(mnt, path);
     }
 +++ new
-    r = mnt->ops->mkdir(mnt->fs, path, as);
-    fs_leave(mnt);
+        r = mnt->ops->mkdir(mnt->fs, path, as);
+        fs_leave(mnt);
+    }
+    names_leave(mnt);
 
 ### chmod is not told
 --- old

@@ -61,9 +61,9 @@
 
 ### a new file ignores the mode it was given
 --- old
-        r = vibeos_fs_create(mnt, tail, mode & 07777u, &node);
+        r = vibeos_fs_create_at(mnt, tail, mode & 07777u, &node, &w->guard);
 +++ new
-        r = vibeos_fs_create(mnt, tail, 0644u, &node);
+        r = vibeos_fs_create_at(mnt, tail, 0644u, &node, &w->guard);
 
 ### pwrite under O_APPEND writes at its offset
 --- old

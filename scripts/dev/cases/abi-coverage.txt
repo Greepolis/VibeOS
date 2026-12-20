@@ -102,7 +102,8 @@
 
 ### readlinkat returns the stored symbolic-link target bytes
 --- old
-    t = vibeos_fs_readlink(w.mnt, *w.tail ? w.tail : "/", raw, sizeof(raw));
+    t = vibeos_fs_readlink_at(w.mnt, *w.tail ? w.tail : "/", raw, sizeof(raw),
+                              w.guard.has_dir ? &w.guard : 0);
 +++ new
     t = -VIBEOS_EINVAL;
 
@@ -114,7 +115,7 @@
 
 ### mkdirat creates the requested directory through its parent dirfd
 --- old
-    r = vibeos_fs_mkdir_as(w.mnt, w.tail, &as);
+    r = vibeos_fs_mkdir_at(w.mnt, w.tail, &as, &w.guard);
     if (r < -1) {
 +++ new
     r = -VIBEOS_EIO;
@@ -122,7 +123,7 @@
 
 ### unlinkat removes the named non-directory entry
 --- old
-    r = vibeos_fs_unlink(w.mnt, w.tail);
+    r = vibeos_fs_unlink_at(w.mnt, w.tail, &w.guard);
 +++ new
     r = -VIBEOS_EPERM;
 

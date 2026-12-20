@@ -52,6 +52,13 @@ typedef struct {
     const char *tail;             /* the path inside it, into `path`; "" is its root */
     vibeos_fs_node_t node;        /* valid when `exists`                      */
     int exists;
+    /* The directory the last component was looked up in, when the walk was
+     * made by somebody who can be refused and the path ends in a name: what a
+     * permission to add or remove it is asked of. `guard` is it and `node`
+     * together, for the operation that then makes the change (issue #195). */
+    int dir_known;
+    vibeos_fs_node_t dir;
+    vibeos_fs_guard_t guard;
     int trailing_slash;           /* the caller wrote "name/"                 */
     /* `node` is a descriptor's own file, asked of the filesystem by node
      * rather than found at `path` (M-080): a change goes to the node, which

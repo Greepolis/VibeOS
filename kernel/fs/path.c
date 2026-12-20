@@ -153,6 +153,22 @@ static int walk_lookup(const char *abs, vibeos_fsmount_t **mnt, const char **tai
  * it. Twice a path, because a link can be a path long and name more path. */
 #define WALK_PENDING (2u * VIBEOS_PATH_MAX)
 
+/* What the walk saw, for the operation that will act on it. A mount's root is
+ * in no directory of its own mount, and nothing changes its name. */
+static void walk_guard(vibeos_path_t *out, const vibeos_fsmount_t *dir_mnt) {
+    if (!out->dir_known || dir_mnt != out->mnt) {
+        return;
+    }
+    out->guard.has_dir = 1;
+    out->guard.dir = out->dir.id;
+    out->guard.dir_gen = out->dir.gen;
+    out->guard.has_node = out->exists ? VIBEOS_FS_GUARD_IS : VIBEOS_FS_GUARD_FREE;
+    if (out->exists) {
+        out->guard.node = out->node.id;
+        out->guard.node_gen = out->node.gen;
+    }
+}
+
 int vibeos_path_walk(const char *root, const char *base, const char *path,
                      uint32_t flags, vibeos_path_t *out) {
     return vibeos_path_walk_as(root, base, path, flags, 0, out);
@@ -166,6 +182,7 @@ int vibeos_path_walk_as(const char *root, const char *base, const char *path, ui
     uint32_t n, floor, links = 0, i, plen;
     const char *p;
     int looked = 0, r;
+    const vibeos_fsmount_t *dir_mnt = 0;
 
     if (!path || !out) {
         return -VIBEOS_EINVAL;
@@ -178,6 +195,9 @@ int vibeos_path_walk_as(const char *root, const char *base, const char *path, ui
     out->tail = out->path;
     out->trailing_slash = 0;
     out->by_node = 0;
+    out->name_stale = 0;
+    out->dir_known = 0;
+    out->guard = (vibeos_fs_guard_t){0};
     for (plen = 0; path[plen]; plen++) {
     }
     if (plen >= VIBEOS_PATH_MAX) {
@@ -260,8 +280,12 @@ int vibeos_path_walk_as(const char *root, const char *base, const char *path, ui
             if (vibeos_cred_may(who, 0, dir.mode, dir.uid, dir.gid, VIBEOS_MAY_EXEC) != 0) {
                 return -VIBEOS_EACCES;
             }
+            out->dir_known = 1;
+            out->dir = dir;
+            dir_mnt = dm;
         }
         if (len == 1u && start[0] == '.') {
+            out->dir_known = 0;   /* no name in a directory */
             continue;
         }
         if (len == 2u && start[0] == '.' && start[1] == '.') {
@@ -273,6 +297,7 @@ int vibeos_path_walk_as(const char *root, const char *base, const char *path, ui
                 return r;
             }
             looked = 0;
+            out->dir_known = 0;
             continue;
         }
         saved = n;
@@ -287,6 +312,7 @@ int vibeos_path_walk_as(const char *root, const char *base, const char *path, ui
             if (r == -VIBEOS_ENOENT && last && (flags & VIBEOS_PATH_CREATE) && mnt) {
                 out->mnt = mnt;
                 out->tail = tail;
+                walk_guard(out, dir_mnt);
                 return 0;   /* exists = 0: where it would be */
             }
             return r;
@@ -353,6 +379,7 @@ int vibeos_path_walk_as(const char *root, const char *base, const char *path, ui
             }
             p = pending;
             looked = 0;
+            out->dir_known = 0;
             continue;
         }
         if (!last && !node.is_dir) {
@@ -372,6 +399,7 @@ int vibeos_path_walk_as(const char *root, const char *base, const char *path, ui
         }
     }
     out->exists = 1;
+    walk_guard(out, dir_mnt);
     if (out->trailing_slash && !out->node.is_dir) {
         return -VIBEOS_ENOTDIR;
     }

@@ -24,7 +24,7 @@
 
 ### mkdir does not tell the filesystem the mode
 --- old
-    r = vibeos_fs_mkdir_as(w.mnt, w.tail, &as);
+    r = vibeos_fs_mkdir_at(w.mnt, w.tail, &as, &w.guard);
 +++ new
     r = vibeos_fs_mkdir(w.mnt, w.tail);
 

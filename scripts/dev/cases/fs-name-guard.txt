@@ -1,0 +1,32 @@
+# A name is changed only where permission was asked (issue #195): the directory
+# and the file the walk judged are looked at again with the mount's names held.
+# Host tests: t_dir_swapped and t_release_swapped in linux_abi_tests.c,
+# test_vfs_serializes in kernel_tests.c.
+#
+# Target source: kernel/fs/vfs.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/vfs.c scripts/dev/cases/fs-name-guard.txt
+
+### the directory is not looked at again
+--- old
+    if (g && g->has_dir) {
++++ new
+    if (0 && g && g->has_dir) {
+
+### the file is not looked at again
+--- old
+    if (g && g->has_node) {
++++ new
+    if (0 && g && g->has_node) {
+
+### the names are not held
+--- old
+    if (g_mlock) {
+        g_mlock(&mnt->names_word);
+    }
++++ new
+
+### a rename does not look at where it goes
+--- old
+    if ((r = guard_holds(mnt, from, gf)) == 0 && (r = guard_holds(mnt, to, gt)) == 0) {
++++ new
+    if ((r = guard_holds(mnt, from, gf)) == 0) {

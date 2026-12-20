@@ -185,6 +185,18 @@ long linux_own_node(const vibeos_path_t *w, const vibeos_fs_node_t *node);
 long linux_rmdir_at(uint64_t dirfd, uint64_t path_uptr);
 /* A directory renamed from `from` to `to` (absolute): working directories, roots
  * and open descriptions under it follow (names.c). */
+/* A call made by name, again from its walk while what was judged is not what
+ * stands there (issue #195). One that never holds still is a name that is
+ * gone. */
+#define LINUX_WALK_AGAIN(r, call) \
+    do { \
+        uint32_t t_ = 0; \
+        while (((r) = (call)) == -VIBEOS_ESTALE && ++t_ < 8u) { \
+        } \
+        if ((r) == -VIBEOS_ESTALE) { \
+            (r) = -VIBEOS_ENOENT; \
+        } \
+    } while (0)
 long linux_cwd(vibeos_procstate_t *ps, char *out);
 void linux_paths_moved(const char *from, const char *to);
 

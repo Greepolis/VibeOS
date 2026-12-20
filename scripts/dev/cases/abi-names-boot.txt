@@ -20,6 +20,6 @@
 
 ### link reports success and makes no name
 --- old
-    return vibeos_fs_link(a.mnt, a.tail, b.tail);
+    return vibeos_fs_link_at(a.mnt, a.tail, &a.guard, b.tail, &b.guard);
 +++ new
     return 0;

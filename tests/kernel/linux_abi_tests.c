@@ -8431,6 +8431,135 @@ static void t_cwd_replaced(void) {
            "entered again by name, it is the new one");
 }
 
+/* #195: the directory a name was judged in, swapped for another between the
+ * walk and the change. The lookup below does the swap the moment the walk has
+ * seen the victim, which is what another thread would have to win. */
+static const vibeos_fs_ops_t *g_swap_was;
+static const char *g_swap_on;
+static int g_swap_skip;
+
+static int swap_lookup(void *fs, const char *path, vibeos_fs_node_t *out) {
+    int r = g_swap_was->lookup(fs, path, out);
+
+    if (g_swap_on && strcmp(path, g_swap_on) == 0 && g_swap_skip-- == 0) {
+        g_swap_on = 0;
+        (void)g_swap_was->rename(fs, "sw", "sw-mine", 0);
+        (void)g_swap_was->rename(fs, "sw-root", "sw", 0);
+    }
+    return r;
+}
+
+static void t_dir_swapped(void) {
+    static vibeos_fs_ops_t ops;
+    vibeos_fsmount_t *m;
+    const char *tail;
+    vibeos_fs_node_t n;
+    vibeos_cred_t root;
+    int me, k;
+
+    fresh(104);
+    me = ks_current();
+    root = ks_ps(me)->cred;
+    expect(vibeos_fs_resolve("/tmp", &m, &tail) == 0, "the tmpfs is there");
+    for (k = 0; k < 6; k++) {
+        static const char *const what[6] = { "unlink", "rmdir", "open", "mkdir", "rename", "symlink" };
+        long r = 0;
+
+        expect(SYS2(83 /* mkdir */, ustr("/tmp/sw"), 0755u) == 0 &&
+                   SYS2(83, ustr("/tmp/sw/d"), 0755u) == 0 &&
+                   SYS3(92 /* chown */, ustr("/tmp/sw"), 1000u, 1000u) == 0 &&
+                   SYS2(133 /* mknod */, ustr("/tmp/sw/f"), 0100644u) == 0 &&
+                   SYS3(92, ustr("/tmp/sw/f"), 1000u, 1000u) == 0 &&
+                   SYS3(92, ustr("/tmp/sw/d"), 1000u, 1000u) == 0 &&
+                   SYS2(133, ustr("/tmp/swsrc"), 0100644u) == 0 &&
+                   SYS3(92, ustr("/tmp/swsrc"), 1000u, 1000u) == 0 &&
+                   SYS2(83, ustr("/tmp/sw-root"), 0755u) == 0 &&
+                   SYS2(83, ustr("/tmp/sw-root/d"), 0755u) == 0 &&
+                   SYS2(133, ustr("/tmp/sw-root/f"), 0100644u) == 0,
+               "the caller's directory, and one of root's with the same names in it");
+        g_swap_was = m->ops;
+        ops = *g_swap_was;
+        ops.lookup = swap_lookup;
+        m->ops = &ops;
+        ks_ps(me)->cred.uid = ks_ps(me)->cred.euid = ks_ps(me)->cred.suid = ks_ps(me)->cred.fsuid = 1000u;
+        g_swap_skip = 0;
+        if (k == 0) {
+            g_swap_on = "sw/f";
+            r = SYS1(87 /* unlink */, ustr("/tmp/sw/f"));
+        } else if (k == 1) {
+            g_swap_on = "sw/d";
+            r = SYS1(84 /* rmdir */, ustr("/tmp/sw/d"));
+        } else if (k == 2) {
+            g_swap_on = "sw/new";
+            r = SYS4(257 /* openat */, (uint64_t)-100, ustr("/tmp/sw/new"), 0x41u /* O_CREAT | O_WRONLY */, 0600u);
+        } else if (k == 3) {
+            g_swap_on = "sw/new";
+            r = SYS2(83, ustr("/tmp/sw/new"), 0700u);
+        } else if (k == 4) {
+            g_swap_on = "sw/new";
+            /* From elsewhere, so that only where it goes was swapped. */
+            r = SYS2(82 /* rename */, ustr("/tmp/swsrc"), ustr("/tmp/sw/new"));
+        } else {
+            g_swap_on = "sw/new";
+            r = SYS2(88 /* symlink */, ustr("x"), ustr("/tmp/sw/new"));
+        }
+        expect(g_swap_on == 0, "the directory was swapped during the call");
+        m->ops = g_swap_was;
+        ks_ps(me)->cred = root;
+        g_swap_on = 0;
+        if (r != -VIBEOS_EACCES) {
+            printf("  %s answered %ld\n", what[k], r);
+        }
+        expect(r == -VIBEOS_EACCES, "what is there now was asked, and refused");
+        expect(vibeos_fs_lookup(m, "sw/f", &n) == 0 && vibeos_fs_lookup(m, "sw/d", &n) == 0 &&
+                   vibeos_fs_lookup(m, "sw/new", &n) != 0,
+               "and root's directory is as it was");
+        expect(SYS1(87, ustr("/tmp/swsrc")) == 0, "the source did not move");
+        (void)SYS1(87, ustr("/tmp/sw/f"));
+        (void)SYS1(84, ustr("/tmp/sw/d"));
+        (void)SYS1(84, ustr("/tmp/sw"));
+        (void)SYS1(87, ustr("/tmp/sw-mine/f"));
+        (void)SYS1(84, ustr("/tmp/sw-mine/d"));
+        expect(SYS1(84, ustr("/tmp/sw-mine")) == 0, "cleared for the next");
+    }
+}
+
+/* #195: a file whose name goes with its last descriptor, and another put at
+ * the name between the question "is it still mine?" and the removal. */
+static void t_release_swapped(void) {
+    static vibeos_fs_ops_t ops;
+    vibeos_fsmount_t *m;
+    const char *tail;
+    vibeos_fs_node_t was, now;
+    vibeos_file_t *f;
+    long fd;
+
+    fresh(105);
+    expect(vibeos_fs_resolve("/tmp", &m, &tail) == 0, "the tmpfs is there");
+    fd = SYS4(257 /* openat */, (uint64_t)-100, ustr("/tmp/sw"), 0x42u /* O_CREAT | O_RDWR */, 0600u);
+    expect(fd >= 0 && SYS2(133 /* mknod */, ustr("/tmp/sw-root"), 0100644u) == 0 &&
+               vibeos_fs_lookup(m, "sw-root", &was) == 0, "a file, and another");
+    f = vibeos_fdtable_get(&ks_ps(ks_current())->files, (int)fd);
+    expect(f != 0, "its description");
+    if (!f) {
+        return;
+    }
+    f->unlink_on_release = 1;
+    g_swap_was = m->ops;
+    ops = *g_swap_was;
+    ops.lookup = swap_lookup;
+    m->ops = &ops;
+    g_swap_skip = 0;
+    g_swap_on = "sw";
+    expect(SYS1(3 /* close */, (uint64_t)fd) == 0 && g_swap_on == 0, "closed, with the swap during it");
+    m->ops = g_swap_was;
+    g_swap_on = 0;
+    expect(vibeos_fs_lookup(m, "sw", &now) == 0 && now.id == was.id && now.gen == was.gen,
+           "the file put at the name is not the one removed");
+    (void)SYS1(87, ustr("/tmp/sw"));
+    (void)SYS1(87, ustr("/tmp/sw-mine"));
+}
+
 /* #182: a descriptor whose file moved where its path does not follow, with
  * another file put at the old name. linkat(AT_EMPTY_PATH) links by name, and
  * must refuse rather than link the stranger. The move is made below the
@@ -8855,6 +8984,8 @@ static void (*const g_handler_groups[])(void) = {
     t_unix_connect_search,
     t_dirfd_replaced,
     t_cwd_replaced,
+    t_dir_swapped,
+    t_release_swapped,
     t_parent_gone,
     t_clone_during_exit_group,
     t_nproc_concurrent,

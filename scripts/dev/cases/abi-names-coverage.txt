@@ -17,12 +17,12 @@
 
 ### linkat creates a second name for the same inode
 --- old
-    return vibeos_fs_link(a.mnt, a.tail, b.tail);
+    return vibeos_fs_link_at(a.mnt, a.tail, &a.guard, b.tail, &b.guard);
 +++ new
     return -VIBEOS_EPERM;
 
 ### symlinkat stores the requested target in the new link
 --- old
-    return vibeos_fs_symlink_as(w.mnt, target, w.tail, &as);
+    return vibeos_fs_symlink_at(w.mnt, target, w.tail, &as, &w.guard);
 +++ new
     return -VIBEOS_EPERM;

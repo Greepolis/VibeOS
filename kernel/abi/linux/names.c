@@ -172,7 +172,7 @@ static int linux_path_inside(const char *dir, const char *path) {
  * directory and a file only over a file, a directory never into itself.
  * RENAME_EXCHANGE and RENAME_WHITEOUT are EINVAL, which is what Linux answers
  * from a filesystem that has neither. */
-static long linux_rename_at(uint64_t olddir, uint64_t old_uptr, uint64_t newdir, uint64_t new_uptr,
+static long linux_rename_at_once(uint64_t olddir, uint64_t old_uptr, uint64_t newdir, uint64_t new_uptr,
                             uint64_t flags) {
     vibeos_path_t a, b;
     long r;
@@ -220,7 +220,7 @@ static long linux_rename_at(uint64_t olddir, uint64_t old_uptr, uint64_t newdir,
     if ((r = linux_may_remove(&a)) != 0 || (r = b.exists ? linux_may_remove(&b) : linux_may_add(&b)) != 0) {
         return r;
     }
-    r = vibeos_fs_rename(a.mnt, a.tail, b.tail,
+    r = vibeos_fs_rename_at(a.mnt, a.tail, &a.guard, b.tail, &b.guard,
                          (flags & LINUX_RENAME_NOREPLACE) ? VIBEOS_RENAME_NOREPLACE : 0u);
     if (r == 0 && a.node.is_dir) {
         linux_paths_moved(a.path, b.path);
@@ -229,6 +229,14 @@ static long linux_rename_at(uint64_t olddir, uint64_t old_uptr, uint64_t newdir,
          * removed whatever came to be there on a delete-on-close (v7 review). */
         vibeos_file_paths_moved(a.path, b.path);
     }
+    return r;
+}
+
+static long linux_rename_at(uint64_t olddir, uint64_t old_uptr, uint64_t newdir, uint64_t new_uptr,
+                            uint64_t flags) {
+    long r;
+
+    LINUX_WALK_AGAIN(r, linux_rename_at_once(olddir, old_uptr, newdir, new_uptr, flags));
     return r;
 }
 
@@ -298,7 +306,7 @@ void linux_paths_moved(const char *from, const char *to) {
  * what the program wrote as its last component is read from the string: Linux
  * refuses "." as EINVAL - a directory is removed by its name in its parent -
  * and ".." as ENOTEMPTY. */
-long linux_rmdir_at(uint64_t dirfd, uint64_t path_uptr) {
+static long linux_rmdir_at_once(uint64_t dirfd, uint64_t path_uptr) {
     char raw[VIBEOS_PATH_MAX + 1u];
     vibeos_path_t w;
     uint32_t n = 0, s;
@@ -334,7 +342,14 @@ long linux_rmdir_at(uint64_t dirfd, uint64_t path_uptr) {
             return may;
         }
     }
-    return vibeos_fs_rmdir(w.mnt, w.tail);
+    return vibeos_fs_rmdir_at(w.mnt, w.tail, &w.guard);
+}
+
+long linux_rmdir_at(uint64_t dirfd, uint64_t path_uptr) {
+    long r;
+
+    LINUX_WALK_AGAIN(r, linux_rmdir_at_once(dirfd, path_uptr));
+    return r;
 }
 
 /* ---- links --------------------------------------------------------------------------- */
@@ -342,7 +357,7 @@ long linux_rmdir_at(uint64_t dirfd, uint64_t path_uptr) {
 /* link and linkat: a second name for a file. Never for a directory (EPERM),
  * never across mounts (EXDEV). The existing name is not followed unless
  * AT_SYMLINK_FOLLOW says so, which is Linux's default and not POSIX's. */
-static long linux_link_at(uint64_t olddir, uint64_t old_uptr, uint64_t newdir, uint64_t new_uptr,
+static long linux_link_at_once(uint64_t olddir, uint64_t old_uptr, uint64_t newdir, uint64_t new_uptr,
                           uint64_t flags) {
     vibeos_path_t a, b;
     long r;
@@ -388,13 +403,21 @@ static long linux_link_at(uint64_t olddir, uint64_t old_uptr, uint64_t newdir, u
     if (a.by_node && a.name_stale) {
         return -VIBEOS_ENOENT;
     }
-    return vibeos_fs_link(a.mnt, a.tail, b.tail);
+    return vibeos_fs_link_at(a.mnt, a.tail, &a.guard, b.tail, &b.guard);
+}
+
+static long linux_link_at(uint64_t olddir, uint64_t old_uptr, uint64_t newdir, uint64_t new_uptr,
+                          uint64_t flags) {
+    long r;
+
+    LINUX_WALK_AGAIN(r, linux_link_at_once(olddir, old_uptr, newdir, new_uptr, flags));
+    return r;
 }
 
 /* symlink and symlinkat: a name whose contents are a path, kept as written and
  * resolved only when somebody walks through it - so the target need not exist,
  * and is not looked at here beyond its length. */
-static long linux_symlink_at(uint64_t target_uptr, uint64_t newdir, uint64_t new_uptr) {
+static long linux_symlink_at_once(uint64_t target_uptr, uint64_t newdir, uint64_t new_uptr) {
     char target[VIBEOS_PATH_MAX + 1u];
     vibeos_fs_attr_t as;
     vibeos_path_t w;
@@ -425,7 +448,14 @@ static long linux_symlink_at(uint64_t target_uptr, uint64_t newdir, uint64_t new
     }
     /* Born the caller's, as mkdir's directory is (M-263). */
     linux_made_as(0777u, &as);
-    return vibeos_fs_symlink_as(w.mnt, target, w.tail, &as);
+    return vibeos_fs_symlink_at(w.mnt, target, w.tail, &as, &w.guard);
+}
+
+static long linux_symlink_at(uint64_t target_uptr, uint64_t newdir, uint64_t new_uptr) {
+    long r;
+
+    LINUX_WALK_AGAIN(r, linux_symlink_at_once(target_uptr, newdir, new_uptr));
+    return r;
 }
 
 /* ---- mknod and openat2 --------------------------------------------------------------- */
@@ -434,7 +464,7 @@ static long linux_symlink_at(uint64_t target_uptr, uint64_t newdir, uint64_t new
  * no type and S_IFREG both ask for. A FIFO, a socket or a device node is EPERM:
  * no filesystem here has anywhere to keep one, and a name that looked like a
  * FIFO and opened as an empty file would be worse than a refusal. */
-static long linux_mknod_at(uint64_t dirfd, uint64_t path_uptr, uint64_t mode) {
+static long linux_mknod_at_once(uint64_t dirfd, uint64_t path_uptr, uint64_t mode) {
     vibeos_path_t w;
     vibeos_fs_node_t node;
     uint32_t type = (uint32_t)mode & VIBEOS_S_IFMT;
@@ -462,11 +492,19 @@ static long linux_mknod_at(uint64_t dirfd, uint64_t path_uptr, uint64_t mode) {
     }
     /* A socket node is the filesystem's to keep, if it can (docs/abi/ L5). */
     r = type == VIBEOS_S_IFSOCK
-            ? vibeos_fs_mknod(w.mnt, w.tail, VIBEOS_S_IFSOCK | ((uint32_t)mode & 07777u & ~linux_umask()), &node)
-            : vibeos_fs_create(w.mnt, w.tail, (uint32_t)mode & 07777u & ~linux_umask(), &node);
+            ? vibeos_fs_mknod_at(w.mnt, w.tail, VIBEOS_S_IFSOCK | ((uint32_t)mode & 07777u & ~linux_umask()), &node,
+                                 &w.guard)
+            : vibeos_fs_create_at(w.mnt, w.tail, (uint32_t)mode & 07777u & ~linux_umask(), &node, &w.guard);
     if (r == 0) {
         r = linux_own_node(&w, &node);
     }
+    return r;
+}
+
+static long linux_mknod_at(uint64_t dirfd, uint64_t path_uptr, uint64_t mode) {
+    long r;
+
+    LINUX_WALK_AGAIN(r, linux_mknod_at_once(dirfd, path_uptr, mode));
     return r;
 }
 

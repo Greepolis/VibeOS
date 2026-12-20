@@ -275,6 +275,10 @@ typedef struct {
     /* Operations inside the driver now (M-161): an unmount with any is
      * EBUSY, or it could take a tmpfs away from under one. */
     volatile uint32_t inflight;
+    /* Held across a change to names and the look at them before it, for every
+     * filesystem, whether or not it serialises itself (issue #195). Taken
+     * before the lock above, never inside it. */
+    volatile uint32_t names_word;
     /* Itself, set at mount. The lock and the count above are this object's,
      * so a copy of it is a second lock on the same volume (M-174): an
      * operation through one is counted as mount_copied. */
@@ -313,6 +317,38 @@ long vibeos_fs_write_file(vibeos_fsmount_t *mnt, const char *path,
 int vibeos_fs_list(vibeos_fsmount_t *mnt, const char *path, uint32_t index,
                     char *name, uint32_t name_cap, uint64_t *out_size,
                     int *out_is_dir);
+/* Who a change to a name was judged on: the directory it is in and the file
+ * it named, as the walk found them (issue #195). Permission was asked about
+ * those and the change then made by path, so a directory or a file swapped in
+ * between was changed without having been asked about. Each _at operation
+ * below looks again holding the mount's names still, and answers -ESTALE -
+ * walk again, and ask again - when either is another now. Null, or a zeroed
+ * one, asks nothing: the kernel's own names, and the superuser's. */
+typedef struct {
+    uint8_t has_dir;
+    uint8_t has_node;             /* VIBEOS_FS_GUARD_*                       */
+    uint32_t dir_gen, node_gen;
+    uint64_t dir, node;
+} vibeos_fs_guard_t;
+#define VIBEOS_FS_GUARD_IS   1u   /* the name is `node`                      */
+#define VIBEOS_FS_GUARD_FREE 2u   /* nothing has the name                    */
+
+int vibeos_fs_unlink_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_guard_t *g);
+int vibeos_fs_rmdir_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_guard_t *g);
+int vibeos_fs_mkdir_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_attr_t *as,
+                       const vibeos_fs_guard_t *g);
+int vibeos_fs_create_at(vibeos_fsmount_t *mnt, const char *path, uint32_t mode, vibeos_fs_node_t *out,
+                        const vibeos_fs_guard_t *g);
+int vibeos_fs_mknod_at(vibeos_fsmount_t *mnt, const char *path, uint32_t mode, vibeos_fs_node_t *out,
+                       const vibeos_fs_guard_t *g);
+int vibeos_fs_symlink_at(vibeos_fsmount_t *mnt, const char *target, const char *path,
+                         const vibeos_fs_attr_t *as, const vibeos_fs_guard_t *g);
+int vibeos_fs_link_at(vibeos_fsmount_t *mnt, const char *existing, const vibeos_fs_guard_t *ge,
+                      const char *path, const vibeos_fs_guard_t *g);
+int vibeos_fs_rename_at(vibeos_fsmount_t *mnt, const char *from, const vibeos_fs_guard_t *gf,
+                        const char *to, const vibeos_fs_guard_t *gt, uint32_t flags);
+long vibeos_fs_readlink_at(vibeos_fsmount_t *mnt, const char *path, char *buf, uint32_t cap,
+                           const vibeos_fs_guard_t *g);
 int vibeos_fs_unlink(vibeos_fsmount_t *mnt, const char *path);
 int vibeos_fs_mkdir(vibeos_fsmount_t *mnt, const char *path);
 int vibeos_fs_mkdir_as(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_attr_t *as);

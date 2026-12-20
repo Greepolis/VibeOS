@@ -492,7 +492,14 @@ static int regular_sync(vibeos_file_t *f) {
  * have their own release, which did not look at the mark at all. */
 static void release_name(vibeos_file_t *f) {
     if (f->unlink_on_release && f->mnt && vibeos_file_still_at_path(f)) {
-        (void)(f->isdir ? vibeos_fs_rmdir(f->mnt, tail_of(f)) : vibeos_fs_unlink(f->mnt, tail_of(f)));
+        /* Still its file when the name goes, and not only when it was asked:
+         * another put there in between was removed in its place (#195). */
+        vibeos_fs_guard_t g = {0};
+
+        g.has_node = VIBEOS_FS_GUARD_IS;
+        g.node = f->node;
+        g.node_gen = f->node_gen;
+        (void)(f->isdir ? vibeos_fs_rmdir_at(f->mnt, tail_of(f), &g) : vibeos_fs_unlink_at(f->mnt, tail_of(f), &g));
     }
 }
 
@@ -755,7 +762,7 @@ vibeos_file_t *vibeos_open_path(const vibeos_path_t *w, uint32_t flags, uint32_t
             *err = -VIBEOS_EISDIR;   /* "name/" cannot become a file */
             return 0;
         }
-        r = vibeos_fs_create(mnt, tail, mode & 07777u, &node);
+        r = vibeos_fs_create_at(mnt, tail, mode & 07777u, &node, &w->guard);
         if (r != 0) {
             *err = r;
             return 0;

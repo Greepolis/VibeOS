@@ -7786,8 +7786,26 @@ static int g_vl_held;
 static int g_vl_taken;
 static int g_vl_unheld_calls;
 
-static void vl_lock(volatile uint32_t *w) { *w = 1u; g_vl_held++; g_vl_taken++; }
-static void vl_unlock(volatile uint32_t *w) { *w = 0u; g_vl_held--; }
+/* The names' word (#195) is counted apart: taken around every change to a
+ * name, and always before the driver's. */
+static const volatile uint32_t *g_vl_names;
+static int g_vl_names_taken, g_vl_names_wrong;
+
+static void vl_lock(volatile uint32_t *w) {
+    if (w == g_vl_names) {
+        g_vl_names_wrong += *w != 0u || g_vl_held != 0;
+        g_vl_names_taken++;
+    } else {
+        g_vl_held++;
+        g_vl_taken++;
+    }
+    *w = 1u;
+}
+static void vl_unlock(volatile uint32_t *w) {
+    g_vl_names_wrong += w == g_vl_names && g_vl_held != 0;
+    g_vl_held -= w != g_vl_names;
+    *w = 0u;
+}
 
 static void vl_check(void) {
     if (g_vl_held != 1) {
@@ -7826,6 +7844,8 @@ static int test_vfs_serializes(void) {
 
     vibeos_fs_set_mount_lock(vl_lock, vl_unlock);
     g_vl_held = g_vl_taken = g_vl_unheld_calls = 0;
+    g_vl_names = &m.names_word;
+    g_vl_names_taken = g_vl_names_wrong = 0;
     ok &= vibeos_fs_mount(&m, &ops, 0, "serialised") == 0;
     ok &= vibeos_fs_lookup(&m, "/a", &n) == 0;
     ok &= vibeos_fs_read_at(&m, &n, 0, buf, 4) == 4;
@@ -7838,6 +7858,12 @@ static int test_vfs_serializes(void) {
     if (!ok || g_vl_unheld_calls != 0 || g_vl_held != 0 || g_vl_taken != 12) {   /* read_file of an empty file is a lookup alone */
         fprintf(stderr, "FAIL:vfs_serializes ok=%d unheld=%d held=%d taken=%d\n", ok, g_vl_unheld_calls,
                 g_vl_held, g_vl_taken);
+        vibeos_fs_set_mount_lock(0, 0);
+        return 1;
+    }
+    /* create, mkdir, rmdir, rename, unlink */
+    if (g_vl_names_taken != 5 || g_vl_names_wrong != 0 || m.names_word != 0u) {
+        fprintf(stderr, "FAIL:vfs_serializes names taken=%d wrong=%d\n", g_vl_names_taken, g_vl_names_wrong);
         vibeos_fs_set_mount_lock(0, 0);
         return 1;
     }

@@ -1736,7 +1736,8 @@ static void hw_fat_unlock(void) {
  * is counted. */
 /* One for every mount the table can hold: sixteen left the seventeenth
  * mount's lock unnamed and so unguarded by the scheduler (M-167). */
-#define HW_MNT_HOLDERS VIBEOS_FS_MOUNTS_MAX
+/* And two words to a mount since #195: its driver's and its names'. */
+#define HW_MNT_HOLDERS (2u * VIBEOS_FS_MOUNTS_MAX)
 typedef struct {
     volatile uint32_t *word;
     int32_t slot;

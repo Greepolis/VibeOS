@@ -186,9 +186,9 @@
 
 ### mknod does not apply the umask
 --- old
-            : vibeos_fs_create(w.mnt, w.tail, (uint32_t)mode & 07777u & ~linux_umask(), &node);
+            : vibeos_fs_create_at(w.mnt, w.tail, (uint32_t)mode & 07777u & ~linux_umask(), &node, &w.guard);
 +++ new
-            : vibeos_fs_create(w.mnt, w.tail, (uint32_t)mode & 07777u, &node);
+            : vibeos_fs_create_at(w.mnt, w.tail, (uint32_t)mode & 07777u, &node, &w.guard);
 
 ### mknod makes an empty file for a FIFO
 --- old

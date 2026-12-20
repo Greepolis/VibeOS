@@ -414,6 +414,8 @@ long linux_walk_fd(uint64_t fd, vibeos_path_t *w) {
                 w->exists = 1;
                 w->trailing_slash = 0;
                 w->by_node = 1;
+                w->dir_known = 0;
+                w->guard = (vibeos_fs_guard_t){0};
                 w->name_stale = !vibeos_file_still_at_path(f);
             } else if (r != -VIBEOS_EIO) {
                 r = -VIBEOS_ENOENT;
@@ -812,6 +814,9 @@ long linux_may_add(const vibeos_path_t *w) {
     /* A parent that cannot be found again is not a parent that allows: it
      * was answered as permission, so a directory swapped out from under the
      * walk let anybody create in whatever stood there next (issue #195). */
+    if (w->dir_known) {
+        return vibeos_cred_may_add(&c, w->dir.mode, w->dir.uid, w->dir.gid);
+    }
     if ((r = linux_parent_of(w, &dir)) != 0) {
         return r;
     }
@@ -827,6 +832,9 @@ long linux_may_remove(const vibeos_path_t *w) {
     linux_cred(&c);
     if (c.fsuid == 0u) {
         return 0;
+    }
+    if (w->dir_known) {
+        return vibeos_cred_may_remove(&c, w->dir.mode, w->dir.uid, w->dir.gid, w->node.uid);
     }
     if ((r = linux_parent_of(w, &dir)) != 0) {
         return r;   /* not a yes: see linux_may_add (issue #195) */
@@ -1003,6 +1011,13 @@ again:
     if (!f && err == -VIBEOS_EEXIST && !w.exists && !(flags & VIBEOS_O_EXCL) && ++tries < 4u) {
         goto again;
     }
+    /* And when the directory that was asked is not the one there now (#195). */
+    if (!f && err == -VIBEOS_ESTALE) {
+        if (++tries < 8u) {
+            goto again;
+        }
+        err = -VIBEOS_ENOENT;
+    }
     if (!f) {
         return err;
     }
@@ -1010,6 +1025,7 @@ again:
         vibeos_fs_node_t made = { 0 };
 
         made.id = f->node;   /* the description holds the file it made */
+        made.gen = f->node_gen;
         if ((err = linux_own_node(&w, &made)) != 0) {
             vibeos_file_put(f);
             return err;
@@ -2627,7 +2643,7 @@ static long linux_sys_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {
 
 /* unlinkat(dirfd, path, flags) and unlink(path). A directory is EISDIR, as
  * Linux answers unlink on one; AT_REMOVEDIR asks for rmdir (names.c). */
-static long linux_sys_unlinkat(uint64_t dirfd, uint64_t path_uptr, uint64_t flags) {
+static long linux_sys_unlinkat_once(uint64_t dirfd, uint64_t path_uptr, uint64_t flags) {
     vibeos_path_t w;
     long r;
 
@@ -2649,8 +2665,15 @@ static long linux_sys_unlinkat(uint64_t dirfd, uint64_t path_uptr, uint64_t flag
         return r;
     }
     /* The filesystem's reason as it gave it; -1 is a driver that has none. */
-    r = vibeos_fs_unlink(w.mnt, w.tail);
+    r = vibeos_fs_unlink_at(w.mnt, w.tail, &w.guard);
     return r == -1 ? -VIBEOS_EIO : r;
+}
+
+static long linux_sys_unlinkat(uint64_t dirfd, uint64_t path_uptr, uint64_t flags) {
+    long r;
+
+    LINUX_WALK_AGAIN(r, linux_sys_unlinkat_once(dirfd, path_uptr, flags));
+    return r;
 }
 
 static long linux_sys_unlink(uint64_t path_uptr) {
@@ -2661,7 +2684,7 @@ static long linux_sys_unlink(uint64_t path_uptr) {
  * directory and is then told the mode, less the umask: a filesystem with
  * nowhere to keep one (FAT, beyond its read-only bit) says so and the directory
  * stands as it made it, which is what mounting such a volume on Linux gives. */
-static long linux_sys_mkdirat(uint64_t dirfd, uint64_t path_uptr, uint64_t mode) {
+static long linux_sys_mkdirat_once(uint64_t dirfd, uint64_t path_uptr, uint64_t mode) {
     vibeos_path_t w;
     vibeos_fs_attr_t as;
     long r;
@@ -2682,7 +2705,7 @@ static long linux_sys_mkdirat(uint64_t dirfd, uint64_t path_uptr, uint64_t mode)
      * by name, and whoever may write in the directory above could put another
      * file at the name in between and be given it. */
     linux_made_as((uint32_t)mode & 01777u & ~linux_umask(), &as);
-    r = vibeos_fs_mkdir_as(w.mnt, w.tail, &as);
+    r = vibeos_fs_mkdir_at(w.mnt, w.tail, &as, &w.guard);
     if (r < -1) {
         return r;   /* the filesystem said why (#282) */
     }
@@ -2690,6 +2713,13 @@ static long linux_sys_mkdirat(uint64_t dirfd, uint64_t path_uptr, uint64_t mode)
         return vibeos_fs_writable(w.mnt) ? -VIBEOS_EIO : -VIBEOS_EROFS;
     }
     return 0;
+}
+
+static long linux_sys_mkdirat(uint64_t dirfd, uint64_t path_uptr, uint64_t mode) {
+    long r;
+
+    LINUX_WALK_AGAIN(r, linux_sys_mkdirat_once(dirfd, path_uptr, mode));
+    return r;
 }
 
 static long linux_sys_mkdir(uint64_t path_uptr, uint64_t mode) {
@@ -2796,7 +2826,7 @@ static long linux_sys_getcwd(uint64_t ubuf, uint64_t size) {
  * since L2 step 6; until then it was answered here from its spelling, there
  * being no /proc to hold it. Anything else is not a link, which is what EINVAL
  * means. */
-static long linux_sys_readlinkat(uint64_t dirfd, uint64_t path_uptr, uint64_t ubuf,
+static long linux_sys_readlinkat_once(uint64_t dirfd, uint64_t path_uptr, uint64_t ubuf,
                                  uint64_t bufsz) {
     char raw[VIBEOS_PATH_MAX];
     vibeos_path_t w;
@@ -2815,7 +2845,8 @@ static long linux_sys_readlinkat(uint64_t dirfd, uint64_t path_uptr, uint64_t ub
     if ((int64_t)bufsz <= 0) {
         return -VIBEOS_EINVAL;   /* as Linux answers a buffer of no size */
     }
-    t = vibeos_fs_readlink(w.mnt, *w.tail ? w.tail : "/", raw, sizeof(raw));
+    t = vibeos_fs_readlink_at(w.mnt, *w.tail ? w.tail : "/", raw, sizeof(raw),
+                              w.guard.has_dir ? &w.guard : 0);
     if (t < 0) {
         return t;
     }
@@ -2827,6 +2858,14 @@ static long linux_sys_readlinkat(uint64_t dirfd, uint64_t path_uptr, uint64_t ub
         return -VIBEOS_EFAULT;
     }
     return (long)n;   /* not terminated, as Linux does not terminate it */
+}
+
+static long linux_sys_readlinkat(uint64_t dirfd, uint64_t path_uptr, uint64_t ubuf,
+                                 uint64_t bufsz) {
+    long r;
+
+    LINUX_WALK_AGAIN(r, linux_sys_readlinkat_once(dirfd, path_uptr, ubuf, bufsz));
+    return r;
 }
 
 static long linux_sys_readlink(uint64_t path_uptr, uint64_t ubuf, uint64_t bufsz) {

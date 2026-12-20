@@ -393,6 +393,8 @@ static long linux_sys_bind(uint64_t fd, uint64_t addr, uint64_t len) {
         if (a.path_len != 0u && a.path[0] != 0) {
             /* A path is a socket node, made here as any file is: the walk, the
              * permission to add a name, the umask, the owner. */
+            uint32_t tries = 0;
+again:
             if ((r = linux_unix_walk(&a, 1, &w)) != 0) {
                 goto out;
             }
@@ -403,7 +405,12 @@ static long linux_sys_bind(uint64_t fd, uint64_t addr, uint64_t len) {
             if ((r = linux_may_add(&w)) != 0) {
                 goto out;
             }
-            if ((r = vibeos_fs_mknod(w.mnt, w.tail, VIBEOS_S_IFSOCK | (0777u & ~linux_umask()), &node)) != 0) {
+            if ((r = vibeos_fs_mknod_at(w.mnt, w.tail, VIBEOS_S_IFSOCK | (0777u & ~linux_umask()), &node,
+                                        &w.guard)) != 0) {
+                if (r == -VIBEOS_ESTALE && ++tries < 8u) {
+                    goto again;   /* another directory there now: asked again (#195) */
+                }
+                r = r == -VIBEOS_ESTALE ? -VIBEOS_ENOENT : r;
                 goto out;
             }
             if ((r = linux_own_node(&w, &node)) != 0) {

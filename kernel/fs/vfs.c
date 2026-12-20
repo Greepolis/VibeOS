@@ -9,6 +9,7 @@
  */
 
 #include "vibeos/vfs.h"
+#include "vibeos/path.h"
 #include "vibeos/mbz.h"
 #include "vibeos/abi_linux.h"
 
@@ -248,9 +249,58 @@ static void fs_notify_made(vibeos_fsmount_t *mnt, const char *path) {
     }
 }
 
-int vibeos_fs_unlink(vibeos_fsmount_t *mnt, const char *path) {
+/* The names of a mount, held still (issue #195), and the look at them a guard
+ * asks for: 0, or -ESTALE when the directory or the file is not the one that
+ * was judged. Entered with the names held. */
+static void names_enter(vibeos_fsmount_t *mnt) {
+    __atomic_add_fetch(&mnt->inflight, 1u, __ATOMIC_ACQ_REL);
+    if (g_mlock) {
+        g_mlock(&mnt->names_word);
+    }
+}
+
+static void names_leave(vibeos_fsmount_t *mnt) {
+    if (g_munlock) {
+        g_munlock(&mnt->names_word);
+    }
+    __atomic_sub_fetch(&mnt->inflight, 1u, __ATOMIC_ACQ_REL);
+}
+
+static int guard_holds(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_guard_t *g) {
     vibeos_fs_node_t n;
-    int had, r;
+    int r;
+
+    if (g && g->has_dir) {
+        char dir[VIBEOS_PATH_MAX];
+        uint32_t i, cut = 0;
+
+        for (i = 0; path[i] && i + 1u < sizeof(dir); i++) {
+            dir[i] = path[i];
+            if (path[i] == '/') {
+                cut = i;
+            }
+        }
+        if (cut == 0u) {
+            dir[cut++] = '/';
+        }
+        dir[cut] = 0;
+        if (vibeos_fs_lookup(mnt, dir, &n) != 0 || n.id != g->dir || n.gen != g->dir_gen) {
+            return -VIBEOS_ESTALE;
+        }
+    }
+    if (g && g->has_node) {
+        r = vibeos_fs_lookup(mnt, path, &n);
+        if (g->has_node == VIBEOS_FS_GUARD_FREE ? r == 0
+                                                : (r != 0 || n.id != g->node || n.gen != g->node_gen)) {
+            return -VIBEOS_ESTALE;
+        }
+    }
+    return 0;
+}
+
+int vibeos_fs_unlink_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_guard_t *g) {
+    vibeos_fs_node_t n;
+    int had = 0, r;
 
     if (fs_ro(mnt)) {
         return -VIBEOS_EROFS;
@@ -258,14 +308,22 @@ int vibeos_fs_unlink(vibeos_fsmount_t *mnt, const char *path) {
     if (!vibeos_fs_is_mounted(mnt) || !path || !mnt->ops->unlink) {
         return -1;
     }
-    had = fs_peek(mnt, path, &n);
-    fs_enter(mnt);
-    r = mnt->ops->unlink(mnt->fs, path);
-    fs_leave(mnt);
+    names_enter(mnt);
+    if ((r = guard_holds(mnt, path, g)) == 0) {
+        had = fs_peek(mnt, path, &n);
+        fs_enter(mnt);
+        r = mnt->ops->unlink(mnt->fs, path);
+        fs_leave(mnt);
+    }
+    names_leave(mnt);
     if (r == 0 && had) {
         fs_notify_gone(mnt, path, &n);
     }
     return r;
+}
+
+int vibeos_fs_unlink(vibeos_fsmount_t *mnt, const char *path) {
+    return vibeos_fs_unlink_at(mnt, path, 0);
 }
 
 static int (*g_open_query)(const void *fs, uint64_t id);
@@ -419,7 +477,8 @@ int vibeos_fs_mkdir(vibeos_fsmount_t *mnt, const char *path) {
     return vibeos_fs_mkdir_as(mnt, path, 0);
 }
 
-int vibeos_fs_mkdir_as(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_attr_t *as) {
+int vibeos_fs_mkdir_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_attr_t *as,
+                       const vibeos_fs_guard_t *g) {
     int r;
 
     if (fs_ro(mnt)) {
@@ -428,13 +487,21 @@ int vibeos_fs_mkdir_as(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_
     if (!vibeos_fs_is_mounted(mnt) || !path || !mnt->ops->mkdir) {
         return -1;
     }
-    fs_enter(mnt);
-    r = mnt->ops->mkdir(mnt->fs, path, as);
-    fs_leave(mnt);
+    names_enter(mnt);
+    if ((r = guard_holds(mnt, path, g)) == 0) {
+        fs_enter(mnt);
+        r = mnt->ops->mkdir(mnt->fs, path, as);
+        fs_leave(mnt);
+    }
+    names_leave(mnt);
     if (r == 0) {
         fs_notify_made(mnt, path);
     }
     return r;
+}
+
+int vibeos_fs_mkdir_as(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_attr_t *as) {
+    return vibeos_fs_mkdir_at(mnt, path, as, 0);
 }
 
 /* ---- L1's operations ----------------------------------------------------------- */
@@ -531,8 +598,8 @@ int vibeos_fs_share_page(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, ui
     }
 }
 
-int vibeos_fs_create(vibeos_fsmount_t *mnt, const char *path, uint32_t mode,
-                     vibeos_fs_node_t *out) {
+int vibeos_fs_create_at(vibeos_fsmount_t *mnt, const char *path, uint32_t mode, vibeos_fs_node_t *out,
+                        const vibeos_fs_guard_t *g) {
     int r;
 
     if (!vibeos_fs_is_mounted(mnt) || !path || !out) {
@@ -545,9 +612,13 @@ int vibeos_fs_create(vibeos_fsmount_t *mnt, const char *path, uint32_t mode,
         return vibeos_fs_writable(mnt) ? -VIBEOS_EOPNOTSUPP : -VIBEOS_EROFS;
     }
     fs_node_clear(out);
-    fs_enter(mnt);
-    r = mnt->ops->create(mnt->fs, path, mode, out);
-    fs_leave(mnt);
+    names_enter(mnt);
+    if ((r = guard_holds(mnt, path, g)) == 0) {
+        fs_enter(mnt);
+        r = mnt->ops->create(mnt->fs, path, mode, out);
+        fs_leave(mnt);
+    }
+    names_leave(mnt);
     if (r == 0) {
         fs_node_complete(mnt, out);
         vibeos_fs_notify(mnt, path, out->id, VIBEOS_FSN_CREATE, 0, out->is_dir);
@@ -555,7 +626,13 @@ int vibeos_fs_create(vibeos_fsmount_t *mnt, const char *path, uint32_t mode,
     return r;
 }
 
-int vibeos_fs_mknod(vibeos_fsmount_t *mnt, const char *path, uint32_t mode, vibeos_fs_node_t *out) {
+int vibeos_fs_create(vibeos_fsmount_t *mnt, const char *path, uint32_t mode,
+                     vibeos_fs_node_t *out) {
+    return vibeos_fs_create_at(mnt, path, mode, out, 0);
+}
+
+int vibeos_fs_mknod_at(vibeos_fsmount_t *mnt, const char *path, uint32_t mode, vibeos_fs_node_t *out,
+                       const vibeos_fs_guard_t *g) {
     int r;
 
     if (!vibeos_fs_is_mounted(mnt) || !path || !out) {
@@ -568,9 +645,13 @@ int vibeos_fs_mknod(vibeos_fsmount_t *mnt, const char *path, uint32_t mode, vibe
         return vibeos_fs_writable(mnt) ? -VIBEOS_EPERM : -VIBEOS_EROFS;
     }
     fs_node_clear(out);
-    fs_enter(mnt);
-    r = mnt->ops->mknod(mnt->fs, path, mode, out);
-    fs_leave(mnt);
+    names_enter(mnt);
+    if ((r = guard_holds(mnt, path, g)) == 0) {
+        fs_enter(mnt);
+        r = mnt->ops->mknod(mnt->fs, path, mode, out);
+        fs_leave(mnt);
+    }
+    names_leave(mnt);
     if (r == 0) {
         fs_node_complete(mnt, out);
         vibeos_fs_notify(mnt, path, out->id, VIBEOS_FSN_CREATE, 0, 0);
@@ -578,9 +659,13 @@ int vibeos_fs_mknod(vibeos_fsmount_t *mnt, const char *path, uint32_t mode, vibe
     return r;
 }
 
-int vibeos_fs_rmdir(vibeos_fsmount_t *mnt, const char *path) {
+int vibeos_fs_mknod(vibeos_fsmount_t *mnt, const char *path, uint32_t mode, vibeos_fs_node_t *out) {
+    return vibeos_fs_mknod_at(mnt, path, mode, out, 0);
+}
+
+int vibeos_fs_rmdir_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_guard_t *g) {
     vibeos_fs_node_t n;
-    int had, r;
+    int had = 0, r;
 
     if (!vibeos_fs_is_mounted(mnt) || !path) {
         return -VIBEOS_EINVAL;
@@ -591,21 +676,30 @@ int vibeos_fs_rmdir(vibeos_fsmount_t *mnt, const char *path) {
     if (!mnt->ops->rmdir) {
         return fs_missing(mnt);
     }
-    had = fs_peek(mnt, path, &n);
-    fs_enter(mnt);
-    r = mnt->ops->rmdir(mnt->fs, path);
-    fs_leave(mnt);
+    names_enter(mnt);
+    if ((r = guard_holds(mnt, path, g)) == 0) {
+        had = fs_peek(mnt, path, &n);
+        fs_enter(mnt);
+        r = mnt->ops->rmdir(mnt->fs, path);
+        fs_leave(mnt);
+    }
+    names_leave(mnt);
     if (r == 0 && had) {
         fs_notify_gone(mnt, path, &n);
     }
     return r;
 }
 
+int vibeos_fs_rmdir(vibeos_fsmount_t *mnt, const char *path) {
+    return vibeos_fs_rmdir_at(mnt, path, 0);
+}
+
 /* A rename is two records with one cookie, the source's then the target's, and
  * the node's own MOVE_SELF; a node the target replaced is gone. */
-int vibeos_fs_rename(vibeos_fsmount_t *mnt, const char *from, const char *to, uint32_t flags) {
+int vibeos_fs_rename_at(vibeos_fsmount_t *mnt, const char *from, const vibeos_fs_guard_t *gf,
+                        const char *to, const vibeos_fs_guard_t *gt, uint32_t flags) {
     vibeos_fs_node_t n, old;
-    int had, had_old, r;
+    int had = 0, had_old = 0, r;
 
     if (!vibeos_fs_is_mounted(mnt) || !from || !to || (flags & ~VIBEOS_RENAME_NOREPLACE)) {
         return -VIBEOS_EINVAL;
@@ -616,11 +710,15 @@ int vibeos_fs_rename(vibeos_fsmount_t *mnt, const char *from, const char *to, ui
     if (!mnt->ops->rename) {
         return fs_missing(mnt);
     }
-    had = fs_peek(mnt, from, &n);
-    had_old = fs_peek(mnt, to, &old);
-    fs_enter(mnt);
-    r = mnt->ops->rename(mnt->fs, from, to, flags);
-    fs_leave(mnt);
+    names_enter(mnt);
+    if ((r = guard_holds(mnt, from, gf)) == 0 && (r = guard_holds(mnt, to, gt)) == 0) {
+        had = fs_peek(mnt, from, &n);
+        had_old = fs_peek(mnt, to, &old);
+        fs_enter(mnt);
+        r = mnt->ops->rename(mnt->fs, from, to, flags);
+        fs_leave(mnt);
+    }
+    names_leave(mnt);
     if (r == 0 && had) {
         uint32_t cookie = __atomic_add_fetch(&g_notify_cookie, 1u, __ATOMIC_ACQ_REL);
 
@@ -637,7 +735,12 @@ int vibeos_fs_rename(vibeos_fsmount_t *mnt, const char *from, const char *to, ui
     return r;
 }
 
-int vibeos_fs_link(vibeos_fsmount_t *mnt, const char *existing, const char *path) {
+int vibeos_fs_rename(vibeos_fsmount_t *mnt, const char *from, const char *to, uint32_t flags) {
+    return vibeos_fs_rename_at(mnt, from, 0, to, 0, flags);
+}
+
+int vibeos_fs_link_at(vibeos_fsmount_t *mnt, const char *existing, const vibeos_fs_guard_t *ge,
+                      const char *path, const vibeos_fs_guard_t *g) {
     int r;
 
     if (!vibeos_fs_is_mounted(mnt) || !existing || !path) {
@@ -649,9 +752,13 @@ int vibeos_fs_link(vibeos_fsmount_t *mnt, const char *existing, const char *path
     if (!mnt->ops->link) {
         return fs_missing(mnt);
     }
-    fs_enter(mnt);
-    r = mnt->ops->link(mnt->fs, existing, path);
-    fs_leave(mnt);
+    names_enter(mnt);
+    if ((r = guard_holds(mnt, existing, ge)) == 0 && (r = guard_holds(mnt, path, g)) == 0) {
+        fs_enter(mnt);
+        r = mnt->ops->link(mnt->fs, existing, path);
+        fs_leave(mnt);
+    }
+    names_leave(mnt);
     if (r == 0 && vibeos_fs_notify_active()) {
         vibeos_fs_node_t n;
 
@@ -663,11 +770,16 @@ int vibeos_fs_link(vibeos_fsmount_t *mnt, const char *existing, const char *path
     return r;
 }
 
+int vibeos_fs_link(vibeos_fsmount_t *mnt, const char *existing, const char *path) {
+    return vibeos_fs_link_at(mnt, existing, 0, path, 0);
+}
+
 int vibeos_fs_symlink(vibeos_fsmount_t *mnt, const char *target, const char *path) {
     return vibeos_fs_symlink_as(mnt, target, path, 0);
 }
 
-int vibeos_fs_symlink_as(vibeos_fsmount_t *mnt, const char *target, const char *path, const vibeos_fs_attr_t *as) {
+int vibeos_fs_symlink_at(vibeos_fsmount_t *mnt, const char *target, const char *path,
+                         const vibeos_fs_attr_t *as, const vibeos_fs_guard_t *g) {
     int r;
 
     if (!vibeos_fs_is_mounted(mnt) || !target || !path) {
@@ -679,16 +791,25 @@ int vibeos_fs_symlink_as(vibeos_fsmount_t *mnt, const char *target, const char *
     if (!mnt->ops->symlink) {
         return fs_missing(mnt);
     }
-    fs_enter(mnt);
-    r = mnt->ops->symlink(mnt->fs, target, path, as);
-    fs_leave(mnt);
+    names_enter(mnt);
+    if ((r = guard_holds(mnt, path, g)) == 0) {
+        fs_enter(mnt);
+        r = mnt->ops->symlink(mnt->fs, target, path, as);
+        fs_leave(mnt);
+    }
+    names_leave(mnt);
     if (r == 0) {
         fs_notify_made(mnt, path);
     }
     return r;
 }
 
-long vibeos_fs_readlink(vibeos_fsmount_t *mnt, const char *path, char *buf, uint32_t cap) {
+int vibeos_fs_symlink_as(vibeos_fsmount_t *mnt, const char *target, const char *path, const vibeos_fs_attr_t *as) {
+    return vibeos_fs_symlink_at(mnt, target, path, as, 0);
+}
+
+long vibeos_fs_readlink_at(vibeos_fsmount_t *mnt, const char *path, char *buf, uint32_t cap,
+                           const vibeos_fs_guard_t *g) {
     if (!vibeos_fs_is_mounted(mnt) || !path || !buf) {
         return -VIBEOS_EINVAL;
     }
@@ -698,11 +819,25 @@ long vibeos_fs_readlink(vibeos_fsmount_t *mnt, const char *path, char *buf, uint
     {
         long r;
 
-        fs_enter(mnt);
-        r = mnt->ops->readlink(mnt->fs, path, buf, cap);
-        fs_leave(mnt);
+        if (!g) {
+            fs_enter(mnt);   /* a read nobody judged needs no name held */
+            r = mnt->ops->readlink(mnt->fs, path, buf, cap);
+            fs_leave(mnt);
+            return r;
+        }
+        names_enter(mnt);
+        if ((r = guard_holds(mnt, path, g)) == 0) {
+            fs_enter(mnt);
+            r = mnt->ops->readlink(mnt->fs, path, buf, cap);
+            fs_leave(mnt);
+        }
+        names_leave(mnt);
         return r;
     }
+}
+
+long vibeos_fs_readlink(vibeos_fsmount_t *mnt, const char *path, char *buf, uint32_t cap) {
+    return vibeos_fs_readlink_at(mnt, path, buf, cap, 0);
 }
 
 int vibeos_fs_setattr(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_attr_t *attr) {
