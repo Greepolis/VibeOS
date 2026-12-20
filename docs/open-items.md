@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-161 open in 2 registers.
+160 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 97
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 96
 
 | ID | What | Status |
 |---|---|---|
@@ -66,7 +66,6 @@ is [next-steps.md](next-steps.md).
 | M-258 | getdents cursor is an entry index: listing is O(N^2) plus a full-path lookup per entry, >1M entries truncated, and deleting read entries skips the same number ... | open |
 | M-261 | umount2 never calls vibeos_fs_shutdown for ext4/FAT/NTFS: the volume stays marked not clean (next mount replays, e2fsck -n says dirty); the UMOUNT_SYNC line ... | open |
 | M-262 | VIBEOS_PATH_MAX 256 for cwd/root and the rename rewriter (silently stale over 255), st_blksize 512, setuid/setgid ignored by exec, a bounce page allocated per ... | open |
-| M-263 | mkdir creates with default mode and owner, then setattr/chown (window); linux_own_* ignore errors; rmdir re-reads the user string (double fetch); unlink maps ... | open |
 | M-264 | Anonymous mmap allocates frames eagerly, RLIMIT_AS defaults to infinity, no per-process RSS cap or OOM victim: one process takes every frame down to the low ... | open |
 | M-266 | Global pools with only per-process quotas: epoll 512 with none (one process fills it), futex 512/128, sem undo 512/128, inotify 8/2 and 128/32 - forking ... | open |
 | M-267 | Nested epoll bounded in depth but not in paths: ep_ready/ep_down have no visited set, ~12^4 paths per evaluation, inside a non-preemptible syscall with IF ... | open |
