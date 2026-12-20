@@ -236,6 +236,16 @@ running and new threads enter at the minimum. The failing boots were the same
 event on a slower host. When a failure is intermittent, look at what the
 passing boots are doing just short of it.
 
+**A lock inside a struct is copied with it.** `g_rootfs = volume->mount` gave
+the root a second mount object, with its own lock word over the same ext4: exec
+and the page cache took one, every system call the other. Two cores then took
+the same slot of the journal and an inode table block read back as another
+block's, about one boot in eight for twelve days (M-174). Each reading of the
+log code found one lock and was right about the code it read. What named it was
+asking *whose* the wrong bytes were - another block's, so two writers - and
+then looking for a second lock instead of a missing one. Share such an object
+by pointer; `mount_copied` counts an operation through a copy.
+
 ## Sharp edges in the code
 
 **A syscall handler reaches the kernel through `vibeos/ksvc.h` and nothing

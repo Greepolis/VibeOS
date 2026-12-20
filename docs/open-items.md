@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-164 open in 2 registers.
+162 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 100
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 98
 
 | ID | What | Status |
 |---|---|---|
@@ -17,7 +17,6 @@ is [next-steps.md](next-steps.md).
 | M-146 | One boot of 3d735038 wedged on 2026-11-21 in `userland_running`, right after `svc-press` stopped, with a game loading the host: CPU 0 spinning in ... | open, instrumented (2026-11-27): a mount's lock records its holder - task slot, ... |
 | M-162 | FinalCommander's Linux build, under boots three at a time (2026-11-30): an asynchronous job of the program never finished in two boots of six - the panel still ... | open (starvation fixed 2026-12-05; watch for the epoll shape) |
 | M-172 | Proposed gates (B): `check-path-authority.py` failing on a kernel-authority walk outside a written list, as `check-user-access.py` does; a host test "same ... | open |
-| M-174 | One boot of six (F3 step 4, 2026-12-08, three at a time): the root ext4 reported a bad checksum on inode 28 right after `/usr/bin/fcmd` ran and went read-only ... | open (instrumented, journal-side) 2026-12-10, a fourth occurrence ... |
 | M-176 | (review v13 2.2) No CPU or image hardening: CR4 gets only OSFXSR/OSXMMEXCPT (no SMEP, SMAP, UMIP), the kernel builds `-fno-stack-protector`, no ASLR (stack, ... | open (to the security roadmap) |
 | M-178 | (review v13 2.4) No gate on kernel stack depth: M-142 was measured once with `-fstack-usage`; largest frame `ext2_map_indirect` 4,192 B, 4 KiB buffers in ... | open |
 | M-179 | (review v13 2.5, performance) `hw_user_range_why` walks three page-table levels per 4 KiB page of every pointer argument before the copy walks them again: 256 ... | open |
@@ -111,7 +110,6 @@ is [next-steps.md](next-steps.md).
 | M-321 | One gate boot of six (2026-12-11, the #259-#261 run, which changes only which close paths drop POSIX record locks and mq_notify) failed ... | open (one occurrence) |
 | M-322 | One gate boot of six (2026-12-11, the M-208 run, which only rate-limits a fault line) failed `nc_in_not_received`: the guest's `nc -l` printed ... | open (three occurrences; host side: reset by the guest) |
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
-| M-327 | (internal, 2026-12-19, read and not measured) When a slice ends and nothing else is runnable, `vibeos_runq_pick` asks whether the current task is runnable, and ... | open: measure first |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 64
 
