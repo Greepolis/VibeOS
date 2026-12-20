@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-160 open in 2 registers.
+158 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 96
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 94
 
 | ID | What | Status |
 |---|---|---|
@@ -93,12 +93,10 @@ is [next-steps.md](next-steps.md).
 | M-295 | AHCI has no error recovery: on a task-file error or timeout the port is not stopped, cleared and restarted, so on real HBAs one media error leaves the unit ... | open (2026-12-18: the error recovery - stop, clear and restart the port after ... |
 | M-300 | A non-boot disk whose LBA 0 starts with VIBEOS-KLOG-1 is adopted as the log disk and overwritten without confirmation; each INFO line is a synchronous sector ... | open, in part (2026-12-18): adopting a labelled disk is the design - the label ... |
 | M-301 | Block layer flags and stats not atomic, BLK_MAX_DEVICES 12, every non-ISA handler called for every vector (virtio ISR read-to-clear), virtio-blk legacy only ... | open, in part (2026-12-18): enumeration no longer stops at a failing adapter - ... |
-| M-302 | policy.c/security.c capability tokens and the user/ service, device, fs and net models are not called by any real path - simulations, not enforcement; ... | open |
 | M-304 | login: first boot reads /etc/shadow with one 8 KiB read and rewrites it truncated; become() resets little; no lockout or failed-login log; fgets(512) splits ... | open, in part: the first-boot rewrite reads /etc/shadow to its end and refuses ... |
 | M-305 | vibeos-install auto overwrites the first free whole disk without confirmation; a failure after the GPT leaves a half-installed disk, dd not verified; ... | open, in part: normalise_modes gives /etc/shadow 0600 itself ... |
 | M-306 | Kernel built -fno-stack-protector, -no-pie at a fixed 0x4000000, no -fcf-protection/-fstack-clash-protection, no -Werror on the core: every gadget's address is ... | open |
 | M-307 | check-pool-quota.py excludes kernel/arch, misses non-_t and non-static tables, passes on the word `quota:` and never checks a declared quota is enforced; its ... | open in part (2026-12-19): the check now reads `kernel/arch`, `struct x`, ... |
-| M-308 | apt packages unpinned in workflows and Dockerfile; SLSA generator referenced by tag; finding-to-discussion reads 100 discussions without paging (R-128) | open |
 | M-310 | mremap growth maps every new page eagerly (alloc+zero) instead of a DEMAND VMA, and moves page by page even where nothing is mapped, under the mm lock; ... | open, in part: the per-page cost is gone with H-049's walker for the parts that ... |
 | M-311 | Debug of historical bugs in hot paths: a 512-word fold before and after each COW copy, a page hash and six per-slot arrays per swap-out (same as R-v13-6) ... | open |
 | M-313 | One gate boot of six (2026-12-10, three TCG guests at once, TSC calibrated at 4.2 GHz) had a virtio-blk write time out during the boot volume's mount, before ... | open |
