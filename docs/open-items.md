@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-148 open in 2 registers.
+147 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 84
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 83
 
 | ID | What | Status |
 |---|---|---|
@@ -42,7 +42,6 @@ is [next-steps.md](next-steps.md).
 | M-229 | Open file descriptions are a global pool of 2048 while RLIMIT_NOFILE is 1024 per process: two unprivileged processes exhaust it for everyone, root included; no ... | open |
 | M-230 | The block cache holds one global lock with IF=0 across driver reads/writes: a slow device stalls the CPU and spins every other CPU on any cache, and past ... | open |
 | M-233 | The driver mount API has no read-only flag: ext4 replays the journal, bumps mount count and frees orphans on every mount, `ro` and the boot probe included - an ... | open |
-| M-234 | The bad-inode-checksum path reads the device directly, bypassing the block cache lock, and costs three extra reads plus log lines per bad inode (diagnostic ... | open |
 | M-235 | ext4's open-unlinked table has 32 slots per volume; the 33rd unlink of an open file releases its blocks at once - any user with write access can make every ... | open |
 | M-236 | ext4 extent lookups walk the tree from the root per block, linearly, re-CRCing the leaf each time; reads map one block at a time (R-050) | open |
 | M-238 | Journal open maps every log block (up to 4 Mi) and is repeated several times per mount (R-052) | open |
@@ -58,7 +57,7 @@ is [next-steps.md](next-steps.md).
 | M-254 | munmap and the NT frees pay a per-page cost over sparse reservations (64 GiB = 16 M PTE visits under the mm lock with IF=0) (R-069) | open |
 | M-258 | getdents cursor is an entry index: listing is O(N^2) plus a full-path lookup per entry, >1M entries truncated, and deleting read entries skips the same number ... | open |
 | M-261 | umount2 never calls vibeos_fs_shutdown for ext4/FAT/NTFS: the volume stays marked not clean (next mount replays, e2fsck -n says dirty); the UMOUNT_SYNC line ... | open |
-| M-262 | VIBEOS_PATH_MAX 256 for cwd/root and the rename rewriter (silently stale over 255), st_blksize 512, setuid/setgid ignored by exec, a bounce page allocated per ... | open |
+| M-262 | VIBEOS_PATH_MAX 256 for cwd/root and the rename rewriter (silently stale over 255), st_blksize 512, setuid/setgid ignored by exec, a bounce page allocated per ... | open, in part (2026-12-20): st_blksize and stx_blksize are 4096, so a C library ... |
 | M-264 | Anonymous mmap allocates frames eagerly, RLIMIT_AS defaults to infinity, no per-process RSS cap or OOM victim: one process takes every frame down to the low ... | open |
 | M-266 | Global pools with only per-process quotas: epoll 512 with none (one process fills it), futex 512/128, sem undo 512/128, inotify 8/2 and 128/32 - forking ... | open |
 | M-267 | Nested epoll bounded in depth but not in paths: ep_ready/ep_down have no visited set, ~12^4 paths per evaluation, inside a non-preemptible syscall with IF ... | open |
