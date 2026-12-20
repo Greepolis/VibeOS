@@ -74,3 +74,9 @@
 +++ new
         after = batch[n - 1].end;
         n = 0;
+
+### the name server's octets are written backwards
+--- old
+        pf_u(o, (ip >> (24u - 8u * i)) & 255u);
++++ new
+        pf_u(o, (ip >> (8u * i)) & 255u);

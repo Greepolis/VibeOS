@@ -223,6 +223,21 @@ static void pf_uptime(const vibeos_procfs_t *pf, pf_out_t *o) {
     pf_str(o, " 0.00\n");
 }
 
+/* Linux's net/pnp: what the network's own configuration said of names, in the
+ * format /etc/resolv.conf has. Empty while nobody has named a server. */
+static void pf_pnp(const vibeos_procfs_t *pf, pf_out_t *o) {
+    uint32_t ip = pf->nameserver ? pf->nameserver() : 0u, i;
+
+    if (ip == 0u) {
+        return;
+    }
+    pf_str(o, "#PROTO: DHCP\nnameserver ");
+    for (i = 0; i < 4u; i++) {
+        pf_u(o, (ip >> (24u - 8u * i)) & 255u);
+        pf_char(o, i < 3u ? '.' : '\n');
+    }
+}
+
 /* The load averages are not computed here, so they are zero; the rest of the
  * line is true: processes running, processes in all, the newest pid. */
 static void pf_loadavg(const vibeos_procfs_t *pf, pf_out_t *o) {
@@ -297,6 +312,7 @@ static const pf_file_t g_files[] = {
     {"cpuinfo", pf_cpuinfo},
     {"loadavg", pf_loadavg},
     {"meminfo", pf_meminfo},
+    {"net/pnp", pf_pnp},
     {"uptime", pf_uptime},
     {"version", pf_version},
     {"sys/kernel/pid_max", pf_pid_max},

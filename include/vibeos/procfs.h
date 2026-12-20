@@ -20,6 +20,8 @@
  *   self/mounts, as in Linux), sys/kernel/pid_max,
  *   sys/kernel/random/entropy_avail, sys/fs/inotify/max_queued_events,
  *   max_user_instances and max_user_watches
+ *   net/pnp         the name server DHCP gave, in resolv.conf's own format:
+ *                   Linux's file for it, and what /etc/resolv.conf links to
  *   self            a link to the asking process's directory
  *   <pid>/          one per process: stat, statm, status, cmdline, comm,
  *                   maps, mounts, the links exe, cwd and root, and fd/ - a
@@ -134,6 +136,8 @@ typedef struct {
      * holds before its overflow record, the instances and the watches there may
      * be. All three are the whole machine's here, where Linux's are a user's. */
     uint32_t inotify_queued, inotify_instances, inotify_watches;
+    /* The name server, first octet highest; 0 for none known. */
+    uint32_t (*nameserver)(void);
     const char *version;               /* /proc/version's line, without the newline */
 
     /* The process asking, by pid; 0 for none (the kernel, for itself). */

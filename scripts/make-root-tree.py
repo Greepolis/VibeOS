@@ -321,6 +321,12 @@ def make(efi_root, out, marker, production):
         path = os.path.join(out, link)
         if not os.path.lexists(path):
             os.symlink(target, path)
+    # Whichever server DHCP named, not the one address QEMU's network has: the
+    # EFI tree's file says 10.0.2.3, and under VirtualBox nothing answers there.
+    resolv = os.path.join(out, "etc", "resolv.conf")
+    if os.path.lexists(resolv):
+        os.remove(resolv)
+    os.symlink("/proc/net/pnp", resolv)
     # The names fsck and mkfs look for, as e2fsprogs installs them - before
     # BusyBox's links, which take only a name nobody has.
     for link, target in (("fsck.ext4", "e2fsck"), ("fsck.ext2", "e2fsck"),

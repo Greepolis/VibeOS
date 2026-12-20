@@ -542,6 +542,18 @@ static int src_may_inspect(uint32_t pid) {
     return vibeos_cred_may_inspect(&me, me.fsuid, me.fsgid, &them);
 }
 
+static uint32_t src_nameserver(void) {
+    uint32_t dns;
+
+    if (!ks_net()) {
+        return 0;
+    }
+    ks_lock(ks_net_lock(), __func__);
+    dns = ks_net()->dns;
+    ks_unlock(ks_net_lock());
+    return dns;
+}
+
 void linux_procfs_bind(vibeos_procfs_t *pf) {
     pf->may_inspect = src_may_inspect;
     pf->self = src_self;
@@ -554,6 +566,7 @@ void linux_procfs_bind(vibeos_procfs_t *pf) {
     pf->next_fd = src_next_fd;
     pf->maps = src_maps;
     pf->uptime_ms = src_uptime_ms;
+    pf->nameserver = src_nameserver;
     pf->entropy_avail = linux_entropy_avail;
     linux_inotify_limits(&pf->inotify_queued, &pf->inotify_instances, &pf->inotify_watches);
     pf->extra = linux_ipc_proc_files(&pf->extras);

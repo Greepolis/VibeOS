@@ -2472,6 +2472,22 @@ static void t_procfs(void) {
     fd = SYS2(2, ustr("/proc/sys/kernel/pid_max"), 0);
     n = fd >= 0 ? SYS3(0, (uint64_t)fd, buf, 599) : -1;
     expect(n == 8 && memcmp(kf_uptr(buf), "4194304\n", 8) == 0, "/proc/sys/kernel/pid_max is a number and a newline");
+    {
+        static const char want[] = "#PROTO: DHCP\nnameserver 8.9.10.11\n";
+        uint32_t was;
+
+        kf_net_up(0x0A00020Fu, 0x0A000202u);
+        was = ks_net()->dns;
+        ks_net()->dns = 0x08090A0Bu;
+        fd = SYS2(2, ustr("/proc/net/pnp"), 0);
+        n = fd >= 0 ? SYS3(0, (uint64_t)fd, buf, 599) : -1;
+        expect(n == (long)sizeof(want) - 1 && memcmp(kf_uptr(buf), want, sizeof(want) - 1u) == 0,
+               "/proc/net/pnp is the name server the network gave, as resolv.conf writes one");
+        ks_net()->dns = 0;
+        fd = SYS2(2, ustr("/proc/net/pnp"), 0);
+        expect(fd >= 0 && SYS3(0, (uint64_t)fd, buf, 599) == 0, "and empty while none is known");
+        ks_net()->dns = was;
+    }
     fd = SYS2(2, ustr("/proc/sys/kernel/tainted"), 0);
     n = fd >= 0 ? SYS3(0, (uint64_t)fd, buf, 599) : -1;
     expect(n == 2 && memcmp(kf_uptr(buf), "0\n", 2) == 0, "/proc/sys/kernel/tainted: nothing taints this kernel");
