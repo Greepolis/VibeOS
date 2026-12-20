@@ -1,0 +1,10 @@
+# Target source: boot/uefi_boot.h
+# M-332: an EFI error has its top bit set.
+# Verify: scripts/dev/verify-bootloader.sh (tests/bootloader/uefi_bootloader_tests.c).
+
+
+### the changed map is an error nobody recognises
+--- old
+\#define EFI_INVALID_PARAMETER 0x8000000000000002ULL
++++ new
+\#define EFI_INVALID_PARAMETER 0x0000000000000002ULL
