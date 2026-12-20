@@ -33,12 +33,11 @@ administration), in this order:
    manager in the kernel, Wine's conformance tests as the oracle.
 2. **The filesystem's hierarchy** - what lives where, from the boot volume to
    `/tmp`, `/proc` and `/dev`, decided rather than accumulated. With it, the
-   VFS hands out references to directories and files, not paths (issues #181
-   and #195): the working directory is a string, so a removed and recreated
-   one is entered, and most creations, removals and renames are made by name
-   after the permission check, so a name swapped in between is acted on. The
-   identity checks of 2026-11-06 refuse the stale cases they can see; the
-   reference is what removes the window.
+   VFS hands out references to directories and files, not paths (issue #181).
+   Since 2026-12-20 a name is changed only where permission was asked (#195)
+   and a working directory is the one entered, but both are still paths
+   checked against an identity: a rename that rewrites a path while somebody
+   copies it is the window left, and the reference is what removes it.
 3. **The user interface** - designed, not grown from the boot console.
 4. **Security, all of it** - isolation, privilege, sandboxing; L9's
    capabilities, seccomp and Landlock are its Linux-facing part. The NT
