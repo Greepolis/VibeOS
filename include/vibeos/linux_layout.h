@@ -306,6 +306,16 @@ typedef struct {
 #define LINUX_CLONE_PIDFD          0x00001000u
 #define LINUX_CLONE_INTO_CGROUP    0x200000000ull
 #define LINUX_CLONE_NEWNS          0x00020000u
+/* The namespace flags. This kernel has none, so a call that asks for one is
+ * refused (M-270) rather than run as if the program were isolated. NEWTIME is
+ * clone3's only: in clone() its bit is part of the exit signal. */
+#define LINUX_CLONE_NEWTIME        0x00000080u
+#define LINUX_CLONE_NEWCGROUP      0x02000000u
+#define LINUX_CLONE_NEWUTS         0x04000000u
+#define LINUX_CLONE_NEWIPC         0x08000000u
+#define LINUX_CLONE_NEWUSER        0x10000000u
+#define LINUX_CLONE_NEWPID         0x20000000u
+#define LINUX_CLONE_NEWNET         0x40000000u
 /* clone()'s low byte: the signal the parent is sent when the child ends. */
 #define LINUX_CSIGNAL              0x000000ffu
 #define LINUX_CLONE_ARGS_SIZE_VER0 64u

@@ -4317,6 +4317,25 @@ static void t_clone3_checks(void) {
     expect(SYS2(435, a, sizeof(*ca)) == -VIBEOS_EINVAL, "handlers shared without the memory they point into are EINVAL");
     ca->flags = LINUX_CLONE_FS | LINUX_CLONE_NEWNS;
     expect(SYS2(435, a, sizeof(*ca)) == -VIBEOS_EINVAL, "a filesystem view both shared and new is EINVAL");
+    {
+        /* M-270: no namespaces exist, so asking for one is refused - each flag,
+         * alone and with a thread, as clone3 (NEWTIME included) and clone. */
+        static const uint64_t ns[] = {LINUX_CLONE_NEWNS, LINUX_CLONE_NEWCGROUP, LINUX_CLONE_NEWUTS,
+                                      LINUX_CLONE_NEWIPC, LINUX_CLONE_NEWUSER, LINUX_CLONE_NEWPID,
+                                      LINUX_CLONE_NEWNET, LINUX_CLONE_NEWTIME};
+        unsigned k;
+
+        for (k = 0; k < sizeof(ns) / sizeof(ns[0]); k++) {
+            ca->flags = ns[k];
+            expect(SYS2(435, a, sizeof(*ca)) == -VIBEOS_EINVAL, "clone3 refuses a namespace flag instead of ignoring it");
+            ca->flags = ns[k] | LINUX_CLONE_VM | LINUX_CLONE_SIGHAND | LINUX_CLONE_THREAD;
+            expect(SYS2(435, a, sizeof(*ca)) == -VIBEOS_EINVAL, "and a thread that asks for one");
+            if (ns[k] != LINUX_CLONE_NEWTIME) {
+                expect(sys(56, ns[k] | 17u, 0, 0, 0, 0, 0, 0) == -VIBEOS_EINVAL, "and so does clone");
+            }
+        }
+        ca->flags = 0;
+    }
     ca->flags = LINUX_CLONE_PIDFD | LINUX_CLONE_PARENT_SETTID;
     ca->pidfd = ca->parent_tid = kf_ualloc(8);
     expect(SYS2(435, a, sizeof(*ca)) == -VIBEOS_EINVAL, "a pidfd and a tid written to one place are EINVAL");

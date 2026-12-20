@@ -2309,6 +2309,14 @@ static long linux_sys_exit_group(uint64_t code) {
     return 0;
 }
 
+/* Every namespace a clone can ask for. There are none here, so asking is
+ * refused instead of granted in name only: a program that unshares its pids or
+ * its network believes it is isolated, and is not (M-270). NEWTIME is clone3's
+ * alone; in clone() its bit is the exit signal's. */
+#define LINUX_CLONE_NS_MASK                                                        \
+    (LINUX_CLONE_NEWNS | LINUX_CLONE_NEWCGROUP | LINUX_CLONE_NEWUTS |             \
+     LINUX_CLONE_NEWIPC | LINUX_CLONE_NEWUSER | LINUX_CLONE_NEWPID | LINUX_CLONE_NEWNET)
+
 /* A C library does not call fork(); it calls clone() with the flags that happen to
  * mean fork - a new address space, a new process, SIGCHLD to the parent. Sharing
  * the address space *and* being a thread is a thread; a private address space is a
@@ -2359,15 +2367,18 @@ static long linux_sys_clone3(const vibeos_call_t *c) {
             return -VIBEOS_E2BIG;
         }
     }
+    if ((a.flags & (LINUX_CLONE_NS_MASK | LINUX_CLONE_NEWTIME)) != 0u) {
+        return -VIBEOS_EINVAL;
+    }
     if ((a.flags >> 32) != 0u || a.exit_signal > VIBEOS_SIG_MAX ||
         a.set_tid != 0u || a.set_tid_size != 0u || (a.flags & LINUX_CLONE_INTO_CGROUP)) {
         return -VIBEOS_EINVAL;
     }
     /* Linux's rules between the flags: handlers are shared only with the
-     * memory they point into, a filesystem view is not both shared and new,
-     * and the pidfd and the parent's tid are not written to one place. */
+     * memory they point into, and the pidfd and the parent's tid are not written
+     * to one place (a filesystem view both shared and new is refused above, with
+     * every namespace). */
     if (((a.flags & LINUX_CLONE_SIGHAND) && !(a.flags & LINUX_CLONE_VM)) ||
-        ((a.flags & LINUX_CLONE_FS) && (a.flags & LINUX_CLONE_NEWNS)) ||
         ((a.flags & LINUX_CLONE_PIDFD) && (a.flags & LINUX_CLONE_PARENT_SETTID) &&
          a.pidfd == a.parent_tid)) {
         return -VIBEOS_EINVAL;
@@ -2404,6 +2415,9 @@ static long linux_sys_clone3(const vibeos_call_t *c) {
 static long linux_sys_clone(const vibeos_call_t *c) {
     uint64_t flags = ARG(0);
 
+    if ((flags & LINUX_CLONE_NS_MASK) != 0u) {
+        return -VIBEOS_EINVAL;
+    }
     if ((flags & LINUX_CLONE_THREAD) != 0u) {
         if ((flags & LINUX_CLONE_VM) == 0u) {
             return -VIBEOS_ENOSYS;
