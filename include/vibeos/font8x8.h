@@ -17,7 +17,8 @@
 #define VIBEOS_FONT8X8_WIDTH 8u
 #define VIBEOS_FONT8X8_HEIGHT 8u
 
-/* 8x8 font, ASCII 0x20..0x7E, one byte per row (LSB = leftmost pixel). */
+/* 8x8 font, ASCII 0x20..0x7E, one byte per row (LSB = leftmost pixel). The
+ * glyphs are those of font8x8_basic by Daniel Hepper, in the public domain. */
 static const uint8_t vibeos_font8x8[95][8] = {
 {0,0,0,0,0,0,0,0},{24,24,24,24,0,0,24,0},{54,54,20,0,0,0,0,0},{54,54,127,54,127,54,54,0},
 {12,63,3,31,48,63,12,0},{0,99,51,24,12,102,99,0},{28,54,28,110,59,51,110,0},{6,6,3,0,0,0,0,0},

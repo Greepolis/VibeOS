@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # The installer end to end in VirtualBox (docs/filesystems/hierarchy/f4.md
 # step 2): a machine boots an install medium with a blank disk beside it,
 # installs onto that disk by itself, and then boots the installed disk alone.

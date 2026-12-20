@@ -1,0 +1,11 @@
+version = 1
+
+# What has no header of its own is the project's: documents, test data and
+# case files, which are read line by line by the tools that use them. A file
+# that names its own licence or holder keeps it (precedence "closest"), so
+# code that came from elsewhere says so in its header, not here.
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 The VibeOS contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"

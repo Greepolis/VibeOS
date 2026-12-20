@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # The installed disk's GPT, written by the kernel's writer from
 # scripts/disk-layout.txt, read back by sfdisk and checked by sgdisk
 # (hierarchy F4 step 1). Usage: verify-gpt-layout.sh <build-dir>

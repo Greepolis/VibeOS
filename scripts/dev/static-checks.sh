@@ -66,6 +66,8 @@ if [ -n "$d" ]; then
 else
     echo "subsystem=skip reason=no_build_dir"
 fi
+# Every file says its licence and the text of each is in LICENSES/.
+run licences               python3 scripts/dev/check-licences.py
 # How many existing files an extension costs.
 run blast-radius           python3 scripts/dev/check-blast-radius.py
 # One definition of what a task is (C5).
