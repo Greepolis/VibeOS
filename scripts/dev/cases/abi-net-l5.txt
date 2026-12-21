@@ -103,7 +103,7 @@
 ### netctl waits for a ping that never started (#51)
 --- old
             if (r < 0) {
-                netctl_give();
+                netctl_give(NETCTL_PING);
                 return -VIBEOS_EINVAL;
             }
             deadline = ks_ticks() + (ks_hz() * 4u);

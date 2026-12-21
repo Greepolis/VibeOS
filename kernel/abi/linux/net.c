@@ -1289,13 +1289,18 @@ long linux_socket_vec(vibeos_file_t *f, const vibeos_uiov_t *iov, uint32_t n, in
  * request, and each could be handed the other's answer (#48, #49). So a ping
  * or a lookup is one caller's from start to answer; the next waits its turn,
  * as a regular file's offset is waited for. */
-static volatile uint32_t g_netctl_busy;
+/* One flag each (M-279): the stack keeps a ping and a lookup apart already,
+ * and with one flag for both a ping to a silent address held every name
+ * lookup in the system for its four seconds. */
+#define NETCTL_PING 0u
+#define NETCTL_RESOLVE 1u
+static volatile uint32_t g_netctl_busy[2];
 
-static int netctl_take(void) {
+static int netctl_take(uint32_t which) {
     for (;;) {
         uint32_t zero = 0;
 
-        if (__atomic_compare_exchange_n(&g_netctl_busy, &zero, 1u, 0, __ATOMIC_ACQ_REL,
+        if (__atomic_compare_exchange_n(&g_netctl_busy[which], &zero, 1u, 0, __ATOMIC_ACQ_REL,
                                         __ATOMIC_RELAXED)) {
             return 0;
         }
@@ -1307,8 +1312,8 @@ static int netctl_take(void) {
     }
 }
 
-static void netctl_give(void) {
-    __atomic_store_n(&g_netctl_busy, 0u, __ATOMIC_RELEASE);
+static void netctl_give(uint32_t which) {
+    __atomic_store_n(&g_netctl_busy[which], 0u, __ATOMIC_RELEASE);
 }
 
 static long linux_sys_netctl(uint64_t op, uint64_t arg) {
@@ -1336,7 +1341,7 @@ static long linux_sys_netctl(uint64_t op, uint64_t arg) {
                        ? 0 : -VIBEOS_EFAULT;
         }
         case 1: {
-            if ((r = netctl_take()) != 0) {
+            if ((r = netctl_take(NETCTL_PING)) != 0) {
                 return r;
             }
             ks_lock(ks_net_lock(), __func__);
@@ -1345,7 +1350,7 @@ static long linux_sys_netctl(uint64_t op, uint64_t arg) {
             /* A ping that did not start has no answer to wait for: the last
              * one's was what this used to return (#51). */
             if (r < 0) {
-                netctl_give();
+                netctl_give(NETCTL_PING);
                 return -VIBEOS_EINVAL;
             }
             deadline = ks_ticks() + (ks_hz() * 4u);
@@ -1356,11 +1361,11 @@ static long linux_sys_netctl(uint64_t op, uint64_t arg) {
                 got = vibeos_inet_ping_result(ks_net(), &rtt);
                 ks_unlock(ks_net_lock());
                 if (got == 0) {
-                    netctl_give();
+                    netctl_give(NETCTL_PING);
                     return (long)rtt;
                 }
                 if (ks_ticks() > deadline) {
-                    netctl_give();
+                    netctl_give(NETCTL_PING);
                     return -VIBEOS_EIO;
                 }
                 ks_idle();
@@ -1371,14 +1376,14 @@ static long linux_sys_netctl(uint64_t op, uint64_t arg) {
             if (ks_copy_user_string(arg, name, sizeof(name)) != 0) {
                 return -VIBEOS_EFAULT;
             }
-            if ((r = netctl_take()) != 0) {
+            if ((r = netctl_take(NETCTL_RESOLVE)) != 0) {
                 return r;
             }
             ks_lock(ks_net_lock(), __func__);
             r = vibeos_inet_resolve(ks_net(), name);
             ks_unlock(ks_net_lock());
             if (r < 0) {
-                netctl_give();
+                netctl_give(NETCTL_RESOLVE);
                 return -VIBEOS_EINVAL;   /* no server to ask, or no name: as for ping (#51) */
             }
             deadline = ks_ticks() + (ks_hz() * 5u);
@@ -1389,11 +1394,11 @@ static long linux_sys_netctl(uint64_t op, uint64_t arg) {
                 got = vibeos_inet_resolve_result(ks_net(), &ip);
                 ks_unlock(ks_net_lock());
                 if (got == 0) {
-                    netctl_give();
+                    netctl_give(NETCTL_RESOLVE);
                     return (long)ip;
                 }
                 if (got != -VIBEOS_INET_EAGAIN || ks_ticks() > deadline) {
-                    netctl_give();
+                    netctl_give(NETCTL_RESOLVE);
                     return -VIBEOS_ENOENT;
                 }
                 ks_idle();
