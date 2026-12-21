@@ -26,7 +26,7 @@ is [next-steps.md](next-steps.md).
 | M-188 | (review v12 2.8, performance) Linear scans of fixed tables on hot paths: epoll's 512 on every `epoll_ctl`/`epoll_wait` since the high-water mark was withdrawn ... | open (2026-12-16, #80: epoll walks only its own entries now - a list per ... |
 | H-054 | One gate boot of six (2026-12-10, the #233 run, three at a time) wedged at `busybox_cat` while a run of BusyBox processes were exiting: CPU#0 stopped in ... | open (one window closed, instrumented). 2026-12-10, the fix leaked: counting a ... |
 | M-198 | BootServices memory stays reserved; Unaccepted/Persistent memory become RESERVED (confidential VMs never get their RAM) (R-007) | open |
-| M-201 | ACPI tables taken without checksums or signature checks; MADT ignores x2APIC and LAPIC override, 8 CPUs, first IO-APIC only, GSI not bounded by the IO-APIC's ... | open |
+| M-201 | ACPI tables taken without checksums or signature checks; MADT ignores x2APIC and LAPIC override, 8 CPUs, first IO-APIC only, GSI not bounded by the IO-APIC's ... | open, in part (2026-12-21): tables are checksummed and the 64-bit local APIC ... |
 | M-203 | CR3 reloaded on every switch without PCID; picker scans 64 slots under one lock; 64 tasks, 8 CPUs, FXSAVE only (no AVX for programs) (R-015) | open |
 | M-205 | PCI: CF8/CFC only (no ECAM), silent truncation at HW_PCI_MAX, config accesses unlocked (R-017) | open |
 | M-210 | VMA pool global with a 1/4 per-list cap (four processes exhaust it), one global vma_lock, linear searches (R-023) | open |
