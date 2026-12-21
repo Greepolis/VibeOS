@@ -1,0 +1,15 @@
+# Target source: kernel/abi/linux/proc.c
+# M-270: CLONE_FILES and CLONE_FS for a process are refused, not ignored.
+# Verify: scripts/dev/verify-host-quick.sh (t_clone3_checks).
+
+### clone3 takes them and makes a copy
+--- old
+    if ((a.flags & LINUX_CLONE_SHARE_MASK) != 0u) {
++++ new
+    if (0) {
+
+### clone takes them
+--- old
+    if ((flags & LINUX_CSIGNAL) > VIBEOS_SIG_MAX || (flags & LINUX_CLONE_SHARE_MASK) != 0u) {
++++ new
+    if ((flags & LINUX_CSIGNAL) > VIBEOS_SIG_MAX) {

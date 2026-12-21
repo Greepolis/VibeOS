@@ -2323,6 +2323,12 @@ static long linux_sys_exit_group(uint64_t code) {
     (LINUX_CLONE_NEWNS | LINUX_CLONE_NEWCGROUP | LINUX_CLONE_NEWUTS |             \
      LINUX_CLONE_NEWIPC | LINUX_CLONE_NEWUSER | LINUX_CLONE_NEWPID | LINUX_CLONE_NEWNET)
 
+/* A descriptor table or a filesystem view shared by two processes (M-270):
+ * here a process's table and its working directory are its own, so a process
+ * clone that asks for either would get a copy and believe it had a share. A
+ * thread shares both already, which is what it asked for. */
+#define LINUX_CLONE_SHARE_MASK (LINUX_CLONE_FILES | LINUX_CLONE_FS)
+
 /* A C library does not call fork(); it calls clone() with the flags that happen to
  * mean fork - a new address space, a new process, SIGCHLD to the parent. Sharing
  * the address space *and* being a thread is a thread; a private address space is a
@@ -2408,6 +2414,9 @@ static long linux_sys_clone3(const vibeos_call_t *c) {
         }
         return linux_sys_clone_thread(FRAME, a.flags, top, a.parent_tid, a.child_tid, a.tls);
     }
+    if ((a.flags & LINUX_CLONE_SHARE_MASK) != 0u) {
+        return -VIBEOS_EINVAL;
+    }
     /* Where the pidfd goes is judged before there is a child, as Linux writes
      * it before its point of no return: EFAULT, and nothing made (clone302). */
     if ((a.flags & LINUX_CLONE_PIDFD) && !linux_user_ok(a.pidfd, sizeof(int), 1)) {
@@ -2435,7 +2444,7 @@ static long linux_sys_clone(const vibeos_call_t *c) {
     if ((flags & LINUX_CLONE_SIGHAND) && !(flags & LINUX_CLONE_VM)) {
         return -VIBEOS_EINVAL;
     }
-    if ((flags & LINUX_CSIGNAL) > VIBEOS_SIG_MAX) {
+    if ((flags & LINUX_CSIGNAL) > VIBEOS_SIG_MAX || (flags & LINUX_CLONE_SHARE_MASK) != 0u) {
         return -VIBEOS_EINVAL;
     }
     /* x86-64's clone: flags, stack, parent_tid, child_tid, tls. */

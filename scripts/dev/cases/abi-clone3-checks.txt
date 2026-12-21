@@ -36,9 +36,9 @@
 
 ### clone takes any exit signal
 --- old
-    if ((flags & LINUX_CSIGNAL) > VIBEOS_SIG_MAX) {
+    if ((flags & LINUX_CSIGNAL) > VIBEOS_SIG_MAX || (flags & LINUX_CLONE_SHARE_MASK) != 0u) {
 +++ new
-    if (0) {
+    if ((flags & LINUX_CLONE_SHARE_MASK) != 0u) {
 
 ### where the pidfd goes is not judged before the child is made
 --- old

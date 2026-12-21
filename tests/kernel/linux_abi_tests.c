@@ -4354,6 +4354,16 @@ static void t_clone3_checks(void) {
         }
         ca->flags = 0;
     }
+    /* M-270: a process cannot share a descriptor table or a working directory
+     * here; asking is refused, by either call. A thread has both already. */
+    ca->flags = LINUX_CLONE_FILES;
+    expect(SYS2(435, a, sizeof(*ca)) == -VIBEOS_EINVAL, "clone3 refuses CLONE_FILES for a process");
+    ca->flags = LINUX_CLONE_FS;
+    expect(SYS2(435, a, sizeof(*ca)) == -VIBEOS_EINVAL, "and CLONE_FS");
+    ca->flags = 0;
+    expect(sys(56, LINUX_CLONE_FILES | 17u, 0, 0, 0, 0, 0, 0) == -VIBEOS_EINVAL &&
+               sys(56, LINUX_CLONE_FS | 17u, 0, 0, 0, 0, 0, 0) == -VIBEOS_EINVAL,
+           "and so does clone");
     ca->flags = LINUX_CLONE_PIDFD | LINUX_CLONE_PARENT_SETTID;
     ca->pidfd = ca->parent_tid = kf_ualloc(8);
     expect(SYS2(435, a, sizeof(*ca)) == -VIBEOS_EINVAL, "a pidfd and a tid written to one place are EINVAL");

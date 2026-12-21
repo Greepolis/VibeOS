@@ -49,6 +49,6 @@
     if ((flags & LINUX_CLONE_SIGHAND) && !(flags & LINUX_CLONE_VM)) {
         return -VIBEOS_EINVAL;
     }
-    if ((flags & LINUX_CSIGNAL) > VIBEOS_SIG_MAX) {
+    if ((flags & LINUX_CSIGNAL) > VIBEOS_SIG_MAX || (flags & LINUX_CLONE_SHARE_MASK) != 0u) {
 +++ new
-    if ((flags & LINUX_CSIGNAL) > VIBEOS_SIG_MAX) {
+    if ((flags & LINUX_CSIGNAL) > VIBEOS_SIG_MAX || (flags & LINUX_CLONE_SHARE_MASK) != 0u) {
