@@ -16,7 +16,8 @@ The project explores kernel architecture, memory management, preemptive
 multitasking, Linux userspace compatibility, filesystems, and TCP/IP networking.
 It can be booted and tested with **QEMU + OVMF**, without physical hardware.
 
-> **Project status:** experimental and actively developed. This is not a
+> **Project status:** alpha - the first release, `v0.1.0-alpha.1`, boots to
+> a working command line. Experimental and actively developed. This is not a
 > general-purpose replacement for Linux or Windows; see [What runs today](#what-runs-today)
 > for implemented features and [Current Focus](#current-focus) for work in progress.
 
@@ -94,6 +95,10 @@ copy-on-write fork · filesystems · TCP/IP · QEMU
   exceptions, processes, another process's memory, the registry with hives on
   the volume). user32 and gdi32 have their objects but no window system yet.
   A kernel built without the personality holds none of it.
+- **Verified boot**: the UEFI loader checks the kernel and `INIT.ELF` against
+  an Ed25519 signature before running them, and under Secure Boot refuses
+  anything unsigned or changed - gated by booting six tampered variants under
+  OVMF with Secure Boot on.
 - **Storage drivers**: virtio-blk and AHCI (SATA), so the importable
   VirtualBox and VMware images read their disk too.
 - **Shells and a terminal**: pseudo-terminals and job control, a login, and
@@ -116,12 +121,12 @@ than asserted.
 The live order is [docs/next-steps.md](docs/next-steps.md); everything still
 open is gathered in [docs/open-items.md](docs/open-items.md).
 
-- **The production root (F3)**: the writable ext4 root made fit to keep - a
-  second boot on the same disk and a clean shutdown are done; faults reported
-  and acted on, `e2fsck` inside the guest, power cuts during boot and the
-  root's identity are next ([f3.md](docs/filesystems/hierarchy/f3.md))
-- **The installer**: F3's root put on a disk - partitions, the ESP, the root
-  by UUID
+- **Clearing the open review findings**: every row still open in the
+  tracker, before the installer ([open-items.md](docs/open-items.md))
+- **The installer and verified boot (F4)**: the system put on a disk with A/B
+  slots and a data volume on GPT; the loader already verifies the kernel and
+  `INIT.ELF` against a signature and refuses them under Secure Boot
+  ([f4.md](docs/filesystems/hierarchy/f4.md))
 - **A desktop from Linux**: an existing Wayland compositor on a minimal
   DRM/KMS and evdev, rather than a GUI of our own; the desktop and the shell
   stay ours. Then Windows' window system, user32 as a client of it
@@ -210,6 +215,16 @@ The ESP image is built by a self-contained FAT16 writer (`scripts/make_esp_image
 
 What to install and what each thing is for - including the tools used to answer
 questions rather than to build: [docs/development_tools.md](docs/development_tools.md).
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=greepolis%2Fvibeos&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=greepolis/vibeos&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=greepolis/vibeos&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=greepolis/vibeos&type=date&legend=top-left" />
+ </picture>
+</a>
 
 ## License
 
