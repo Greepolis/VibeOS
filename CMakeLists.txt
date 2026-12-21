@@ -656,13 +656,13 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
         -g
         # A kernel stack is a few pages with a guard below it, so a
         # frame that grows unseen is a panic somebody can reach (M-178). The
-        # largest frame today is NTFS's, 8384 bytes with gcc; the limit sits
-        # just above it, so a new one larger than any there is now is a
-        # warning, and the warning count is read like rc. Six frames are over
-        # 4.5 KiB (ntfs, exfat twice, NT's file.c, unixsock, io_bringup) and
-        # the tracker row names them; lower this as they move their buffers
-        # off the stack.
-        -Wframe-larger-than=8448
+        # largest frame today is NT's file.c at 5360 bytes with gcc; the limit
+        # sits just above it, so a new one larger than any there is now is a
+        # warning, and the warning count is read like rc. Five frames are over
+        # 4.5 KiB (exfat twice, NT's file.c, unixsock, io_bringup) and the
+        # tracker row names them; lower this as they move their buffers off
+        # the stack.
+        -Wframe-larger-than=5376
         -Wall
         -Wextra
         -Wpedantic

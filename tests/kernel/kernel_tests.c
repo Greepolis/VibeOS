@@ -9768,6 +9768,21 @@ static int test_ntfs_mount_and_read(void) {
         node.size != 5u * VIBEOS_BLOCK_SIZE) {
         return -1;
     }
+    /* M-178: clusters are read a sector at a time, from where the chunk
+     * starts inside one. Cluster 0 gets bytes that differ by position (its
+     * first stays 0xE0 for the check below), and a read from the middle has
+     * to come back as those bytes and not the sector's first ones. */
+    for (i = 1; i < VIBEOS_BLOCK_SIZE; i++) {
+        nt_sec(100u)[i] = (uint8_t)(i * 7u + 3u);
+    }
+    if (vibeos_fs_read_at(&mnt, &node, 37u, buf, 300u) != 300) {
+        return -1;
+    }
+    for (i = 0; i < 300u; i++) {
+        if (buf[i] != (uint8_t)((37u + i) * 7u + 3u)) {
+            return -1;
+        }
+    }
     if (vibeos_fs_read_at(&mnt, &node, 0, buf, sizeof(buf)) != (long)sizeof(buf)) {
         return -1;
     }

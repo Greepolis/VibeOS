@@ -1,0 +1,12 @@
+# Target source: kernel/fs/ntfs.c
+# M-178: a non-resident read takes its clusters a sector at a time.
+# Verify: scripts/dev/verify-host-quick.sh (test_ntfs_mount_and_read).
+# Not a case: the sector index inside a cluster (at / 512). The host image's
+# clusters are one sector, so that term is always zero there; nor the cut
+# at the sector's end, since a chunk never outruns a one-sector cluster.
+
+### the chunk is copied from the sector's start
+--- old
+                        dst[done + (at - within) + i] = sec[s_off + i];
++++ new
+                        dst[done + (at - within) + i] = sec[i];

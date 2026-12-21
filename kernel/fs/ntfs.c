@@ -815,7 +815,10 @@ static long ntfs_op_read_at(void *fsv, const vibeos_fs_node_t *node,
                             uint64_t offset, void *buf, uint32_t len) {
     vibeos_ntfs_t *fs = (vibeos_ntfs_t *)fsv;
     uint8_t rec[VIBEOS_NTFS_MFT_RECORD_MAX];
-    uint8_t cluster[VIBEOS_NTFS_MFT_RECORD_MAX];
+    /* One sector, not one cluster: a cluster can be 4 KiB, and two of them
+     * on a kernel stack made this the largest frame in the kernel (M-178).
+     * Only the sectors the chunk covers are read. */
+    uint8_t sec[512];
     uint8_t *dst = (uint8_t *)buf;
     const uint8_t *data;
     ntfs_data_attr_t attr;
@@ -891,12 +894,23 @@ static long ntfs_op_read_at(void *fsv, const vibeos_fs_node_t *node,
                     dst[done + i] = 0;
                 }
             } else {
-                if (ntfs_read_sectors(fs, (uint64_t)lcn * fs->sectors_per_cluster,
-                                      cluster, fs->sectors_per_cluster) != 0) {
-                    return (done > 0u) ? (long)done : -1;
-                }
-                for (i = 0; i < chunk; i++) {
-                    dst[done + i] = cluster[within + i];
+                uint32_t at = within;
+
+                while (at < within + chunk) {
+                    uint32_t s_off = at % 512u;
+                    uint32_t n = 512u - s_off;
+
+                    if (n > within + chunk - at) {
+                        n = within + chunk - at;
+                    }
+                    if (ntfs_read_sectors(fs, (uint64_t)lcn * fs->sectors_per_cluster + at / 512u,
+                                          sec, 1u) != 0) {
+                        return (done > 0u) ? (long)done : -1;
+                    }
+                    for (i = 0; i < n; i++) {
+                        dst[done + (at - within) + i] = sec[s_off + i];
+                    }
+                    at += n;
                 }
             }
             done += chunk;
