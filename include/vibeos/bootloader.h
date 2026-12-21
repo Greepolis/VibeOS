@@ -64,6 +64,11 @@ int vibeos_bootloader_find_region_type_for_range(const vibeos_boot_info_t *boot_
 int vibeos_bootloader_extract_firmware_tags(const vibeos_firmware_tag_t *tags, uint32_t tag_count, uint64_t *out_acpi_rsdp, uint64_t *out_smbios_entry, uint32_t *out_secure_boot, uint32_t *out_measured_boot);
 int vibeos_bootloader_apply_firmware_tags(vibeos_boot_info_t *boot_info, const vibeos_firmware_tag_t *tags, uint32_t tag_count);
 int vibeos_bootloader_plan_elf_image(const uint8_t *image, uint64_t image_size, vibeos_boot_image_plan_t *out_plan);
+/* Does [base, base + size) share a page with any segment's destination
+ * (M-200)? 1 if it does. The file is read before its segments are known, so
+ * the firmware may have put the buffer where a segment is to be loaded. */
+int vibeos_bootloader_image_overlaps(const vibeos_boot_image_segment_t *segments, uint32_t count,
+                                     uint64_t base, uint64_t size);
 int vibeos_bootloader_plan_pe_image(const uint8_t *image, uint64_t image_size, vibeos_boot_image_plan_t *out_plan);
 
 #endif

@@ -1540,6 +1540,31 @@ static int test_bootloader_firmware_tags_and_pe_plan(void) {
         return -1;
     }
 
+    /* M-200: the file buffer against the segments' destinations, by page. */
+    {
+        vibeos_boot_image_segment_t s[2];
+
+        memset(s, 0, sizeof(s));
+        s[0].image_address = 0x100000u;
+        s[0].mem_size = 0x1800u;          /* pages 0x100000 and 0x101000 */
+        s[1].image_address = 0x200000u;
+        s[1].mem_size = 0;                /* nothing to load: never in the way */
+        if (vibeos_bootloader_image_overlaps(s, 2, 0x101800u, 16u) != 1 ||
+            vibeos_bootloader_image_overlaps(s, 2, 0x0FF000u, 0x1001u) != 1 ||
+            vibeos_bootloader_image_overlaps(s, 2, 0x102000u, 0x1000u) != 0 ||
+            vibeos_bootloader_image_overlaps(s, 2, 0x0FF000u, 0x1000u) != 0 ||
+            vibeos_bootloader_image_overlaps(s, 2, 0x200000u, 0x1000u) != 0 ||
+            /* past the segment's last byte, inside its last page */
+            vibeos_bootloader_image_overlaps(s, 2, 0x101C00u, 16u) != 1) {
+            return -1;
+        }
+        s[0].image_address = 0x100800u;   /* starts mid-page: the page from 0x100000 is taken */
+        s[0].mem_size = 0x100u;
+        if (vibeos_bootloader_image_overlaps(s, 2, 0x100000u, 0x100u) != 1) {
+            return -1;
+        }
+    }
+
     /* M-034: a valid segment table with an entry point outside every
      * executable segment must be refused, not jumped to. */
     memcpy(elf_invalid, elf_image, sizeof(elf_invalid));

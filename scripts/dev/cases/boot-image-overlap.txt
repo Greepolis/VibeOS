@@ -1,0 +1,21 @@
+# Target source: boot/bootloader_core.c
+# M-200: the kernel file buffer is checked against the segments' pages.
+# Verify: scripts/dev/verify-host-quick.sh (test_bootloader_firmware_tags_and_pe_plan).
+
+### a segment's start is not rounded down to its page
+--- old
+        s = segments[i].image_address & ~4095ull;
++++ new
+        s = segments[i].image_address;
+
+### a segment's end is not rounded up to its page
+--- old
+        e = (segments[i].image_address + segments[i].mem_size + 4095u) & ~4095ull;
++++ new
+        e = segments[i].image_address + segments[i].mem_size;
+
+### the ranges are compared one way only
+--- old
+        if (base < e && s < end) {
++++ new
+        if (base >= s && base < e) {

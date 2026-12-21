@@ -214,6 +214,33 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         }
         uefi_serial_puts("[BOOT] BL_PLAN_OK\n");
 
+        /* M-200: the file was read before its segments were known, and the
+         * firmware may have put it where one is to be loaded - the segment's
+         * fixed allocation then fails, or the copy reads what it is writing.
+         * Move it once, while it is still held, so the new pages cannot be the
+         * old ones. */
+        if (vibeos_bootloader_image_overlaps(kernel_plan.segments, kernel_plan.segment_count,
+                                             (uint64_t)(uintptr_t)kernel_image_buffer, kernel_image_size)) {
+            uint64_t moved = 0, k;
+            uint64_t pages = (kernel_image_size + 4095u) / 4096u;
+
+            if (SystemTable->BootServices->AllocatePages(AllocateAnyPages, EfiLoaderData, (size_t)pages, &moved) !=
+                    EFI_SUCCESS ||
+                vibeos_bootloader_image_overlaps(kernel_plan.segments, kernel_plan.segment_count, moved,
+                                                 kernel_image_size)) {
+                uefi_serial_puts("[ERROR] Kernel file buffer lies where the kernel is to be loaded\n");
+                uefi_file_free_buffer(SystemTable, kernel_image_buffer, kernel_image_size);
+                return EFI_VIBEOS_ERR_KERNEL_SEGMENTS;
+            }
+            for (k = 0; k < kernel_image_size; k++) {
+                ((uint8_t *)(uintptr_t)moved)[k] = kernel_image[k];
+            }
+            uefi_file_free_buffer(SystemTable, kernel_image_buffer, kernel_image_size);
+            kernel_image_buffer = (void *)(uintptr_t)moved;
+            kernel_image = (const uint8_t *)kernel_image_buffer;
+            uefi_serial_puts("[BOOT] Kernel file buffer moved off the load address\n");
+        }
+
         if (uefi_kernel_load_segments(SystemTable, kernel_image, kernel_image_size, &kernel_plan) != 0) {
             uefi_serial_puts("[ERROR] Kernel segment loading failed\n");
             uefi_file_free_buffer(SystemTable, kernel_image_buffer, kernel_image_size);

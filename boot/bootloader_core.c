@@ -551,6 +551,28 @@ int vibeos_bootloader_apply_firmware_tags(vibeos_boot_info_t *boot_info, const v
     return vibeos_bootloader_validate_boot_info(boot_info);
 }
 
+int vibeos_bootloader_image_overlaps(const vibeos_boot_image_segment_t *segments, uint32_t count,
+                                     uint64_t base, uint64_t size) {
+    uint32_t i;
+    uint64_t end = base + size;
+
+    /* The segments' pages are what AllocateAddress takes, so it is they that
+     * are rounded out; the buffer is compared byte for byte against them. */
+    for (i = 0; i < count; i++) {
+        uint64_t s, e;
+
+        if (segments[i].mem_size == 0u) {
+            continue;
+        }
+        s = segments[i].image_address & ~4095ull;
+        e = (segments[i].image_address + segments[i].mem_size + 4095u) & ~4095ull;
+        if (base < e && s < end) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int vibeos_bootloader_plan_elf_image(const uint8_t *image, uint64_t image_size, vibeos_boot_image_plan_t *out_plan) {
     uint64_t ph_offset;
     uint16_t ph_entry_size;
