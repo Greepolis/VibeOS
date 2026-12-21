@@ -67,7 +67,7 @@ is [next-steps.md](next-steps.md).
 | M-276 | No window-update ACK after the application drains rx; no keepalive; process exit frees sockets without FIN/RST (R-094) | open in part: since 2026-12-20 a read that makes room for a segment again ... |
 | M-278 | No per-uid quota on sockets: 16 inet (TCP+UDP+accepted children) and 32 unix for the whole system; 8 ARP entries replaceable by a LAN flood, evicting slot 0 ... | open, in part (2026-12-21): a full ARP cache evicts the entry that expires ... |
 | M-280 | net_policy (firewall) has no caller - no firewall is active; if wired, EGRESS adds a flow per packet without dedup (R-098) | open |
-| M-281 | Echo to broadcast answered, no martian filter, predictable ip_id, no MSS option, DHCP from anyone, slirp static fallback, backlog ignored, SO_*BUF only stored, ... | open |
+| M-281 | Echo to broadcast answered, no martian filter, predictable ip_id, no MSS option, DHCP from anyone, slirp static fallback, backlog ignored, SO_*BUF only stored, ... | open, in part (2026-12-21): an echo to a broadcast was already left unanswered ... |
 | M-282 | The NT object namespace is one flat namespace with no owner or security descriptor: any uid opens any named Event/Mutant/Section and gets the rights it asks - ... | open |
 | M-283 | The default keyed event (handle 0) is one static object for every process with 16 key slots: 16 waiting threads deny it to all NT processes; keys are not ... | open |
 | M-284 | NT objects 256 (64 per process) and APCs 256 (32 per process) are global without per-uid quota: 4 and 8 processes exhaust them; IOCP is the exception (per-uid ... | open |
