@@ -552,7 +552,8 @@ void vibeos_x86_64_irq_probe(uint8_t gsi) {
     uint32_t svr = 0;
     uint8_t m1 = 0xFFu, m2 = 0xFFu;
 
-    if (g_ioapic_base != 0u && gsi >= g_ioapic_gsi_base) {
+    if (g_ioapic_base != 0u && gsi >= g_ioapic_gsi_base &&
+        (uint32_t)(gsi - g_ioapic_gsi_base) <= ((ioapic_read(0x01u) >> 16) & 0xFFu)) {
         reg = 0x10u + (gsi - g_ioapic_gsi_base) * 2u;
         lo = ioapic_read(reg);
         hi = ioapic_read(reg + 1u);
@@ -583,6 +584,25 @@ static void ioapic_write(uint32_t reg, uint32_t val) {
     mmio_write32(g_ioapic_base + 0x10, val);
 }
 
+/* The redirection register pair for `gsi`, or -1 when this IO-APIC has no pin
+ * for it (M-201). A GSI past the last pin used to become a register index
+ * past the table, and the IO-APIC's answer to that is its own business - on
+ * some, a write to whatever the index wraps onto. The pin count is the
+ * chip's own: IOAPICVER, bits 16-23, the last entry's number. */
+static int ioapic_pin(uint32_t gsi, uint32_t *reg) {
+    uint32_t pins;
+
+    if (g_ioapic_base == 0u || gsi < g_ioapic_gsi_base) {
+        return -1;
+    }
+    pins = ((ioapic_read(0x01u) >> 16) & 0xFFu) + 1u;
+    if (gsi - g_ioapic_gsi_base >= pins) {
+        return -1;
+    }
+    *reg = 0x10u + (gsi - g_ioapic_gsi_base) * 2u;
+    return 0;
+}
+
 /* Route an ISA IRQ to `vector` on the CPU with `dest` local-APIC id, honouring
  * any ACPI interrupt source override for polarity/trigger and GSI remapping. */
 /* Route a PCI interrupt line.
@@ -602,13 +622,9 @@ int vibeos_x86_64_ioapic_route_pci(uint8_t irq, uint8_t vector, uint32_t dest) {
     uint32_t gsi = irq;
     uint32_t low, high, reg;
 
-    if (g_ioapic_base == 0u) {
+    if (ioapic_pin(gsi, &reg) != 0) {
         return -1;
     }
-    if (gsi < g_ioapic_gsi_base) {
-        return -1;
-    }
-    reg = 0x10u + (gsi - g_ioapic_gsi_base) * 2u;
 
     low = vector | 0x2000u | 0x8000u;   /* active low, level triggered */
     high = dest << 24;
@@ -633,10 +649,9 @@ int vibeos_x86_64_ioapic_route(uint8_t irq, uint8_t vector, uint32_t dest) {
             break;
         }
     }
-    if (gsi < g_ioapic_gsi_base) {
+    if (ioapic_pin(gsi, &reg) != 0) {
         return -1;
     }
-    reg = 0x10u + (gsi - g_ioapic_gsi_base) * 2u;
 
     low = vector;                       /* fixed delivery, physical dest, unmasked */
     if ((flags & 0x3u) == 0x3u) {

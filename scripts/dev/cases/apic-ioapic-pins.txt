@@ -1,0 +1,12 @@
+# Target source: kernel/arch/x86_64/apic.c
+# M-201: a GSI is routed only to a pin the IO-APIC has.
+# Verify: a boot (boots.sh build-gcc-Release 1 1 600). Every routed line is a
+# pin QEMU's IO-APIC has, so only a bound that is wrong in the other
+# direction can be seen: a pin count of one leaves the timer and the disk
+# unrouted, and the boot goes red.
+
+### the pin count read as one
+--- old
+    pins = ((ioapic_read(0x01u) >> 16) & 0xFFu) + 1u;
++++ new
+    pins = 1u;
