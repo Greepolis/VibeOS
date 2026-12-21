@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-147 open in 2 registers.
+146 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 83
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 82
 
 | ID | What | Status |
 |---|---|---|
@@ -62,7 +62,6 @@ is [next-steps.md](next-steps.md).
 | M-266 | Global pools with only per-process quotas: epoll 512 with none (one process fills it), futex 512/128, sem undo 512/128, inotify 8/2 and 128/32 - forking ... | open |
 | M-267 | Nested epoll bounded in depth but not in paths: ep_ready/ep_down have no visited set, ~12^4 paths per evaluation, inside a non-preemptible syscall with IF ... | open |
 | M-268 | execve caps argv and envp at 16 entries and 512 bytes each and the path at 127 chars; g_exec_lock serialises every exec in the system across the image read ... | open |
-| M-270 | clone/clone3 silently ignore CLONE_NEW*, CLONE_FILES and CLONE_FS instead of refusing: a program asking for a namespace believes it is isolated (R-086) | open (2026-12-20: every CLONE_NEW flag, clone3's NEWTIME included, is EINVAL in ... |
 | M-271 | Pending signals are one bit each: real-time signals not queued, siginfo lost; delivery polled at the tick (R-087) | open |
 | M-272 | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open |
 | M-273 | getrusage reports only utime, times() stime 0, ITIMER_VIRTUAL/PROF treated as real, personality stores anything, NOFILE max refused above MAX_FDS for root ... | open |
