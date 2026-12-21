@@ -1,0 +1,10 @@
+# Target source: kernel/net/inet.c
+# M-281: the IPv4 identification is offset per destination.
+# Verify: scripts/dev/verify-host-quick.sh (test_inet_arp_and_icmp).
+
+### one counter for every destination
+--- old
+        wr16(ip + 4, (uint16_t)(net->ip_id++ + (uint16_t)siphash24(net->secret[0], net->secret[1], d, 4u)));
++++ new
+        (void)d;
+        wr16(ip + 4, net->ip_id++);

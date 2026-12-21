@@ -3510,6 +3510,29 @@ static int test_inet_arp_and_icmp(void) {
     if (vibeos_inet_checksum(cap.frame[0] + 14, 20) != 0) {          /* valid IP header */
         return -1;
     }
+    /* M-281: the identification is not one counter for every destination.
+     * A reply to another peer (through the gateway, whose address is known)
+     * does not carry the next number after the first reply's. */
+    {
+        uint16_t id1 = inet_rd16(cap.frame[0] + 14 + 4), id2;
+        uint8_t icmp[16];
+
+        cap.count = 0;
+        memset(icmp, 0, sizeof(icmp));
+        icmp[0] = 8;
+        inet_wr16(icmp + 4, 0x1234);
+        inet_wr16(icmp + 6, 3);
+        inet_wr16(icmp + 2, vibeos_inet_checksum(icmp, sizeof(icmp)));
+        inet_deliver(&net, 0x08080808u, 0x0A00020Fu, 1, icmp, sizeof(icmp));
+        if (cap.count != 1) {
+            return -1;
+        }
+        id2 = inet_rd16(cap.frame[0] + 14 + 4);
+        if ((uint16_t)(id2 - id1) == 1u) {
+            return -1;
+        }
+        /* cap.count stays 1: the broadcast check below counts on it. */
+    }
     /* The same request to the limited broadcast goes unanswered (M-182). */
     {
         uint8_t icmp[16];

@@ -506,7 +506,14 @@ static int ip_send_from(vibeos_inet_t *net, uint32_t src, uint32_t dst, uint8_t 
     ip[0] = 0x45;                       /* IPv4, 20-byte header */
     ip[1] = 0;
     wr16(ip + 2, total);
-    wr16(ip + 4, net->ip_id++);
+    /* The identification is a counter, offset per destination by a keyed
+     * hash (M-281, RFC 7739 3.4): a plain global counter told any peer how
+     * many datagrams this host sent to everybody else between two of its own. */
+    {
+        uint8_t d[4] = { (uint8_t)(dst >> 24), (uint8_t)(dst >> 16), (uint8_t)(dst >> 8), (uint8_t)dst };
+
+        wr16(ip + 4, (uint16_t)(net->ip_id++ + (uint16_t)siphash24(net->secret[0], net->secret[1], d, 4u)));
+    }
     wr16(ip + 6, 0x4000u);              /* don't fragment */
     ip[8] = 64;                         /* TTL */
     ip[9] = proto;
