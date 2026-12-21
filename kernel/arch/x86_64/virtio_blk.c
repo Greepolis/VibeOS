@@ -52,21 +52,13 @@ static inline uint32_t vb_inl(uint16_t p) { uint32_t v; __asm__ __volatile__("in
 
 /* ---- PCI config space ---------------------------------------------------- */
 
-#define PCI_ADDR 0xCF8u
-#define PCI_DATA 0xCFCu
 
 static uint32_t pci_read32(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off) {
-    uint32_t addr = 0x80000000u | ((uint32_t)bus << 16) | ((uint32_t)dev << 11) |
-                    ((uint32_t)fn << 8) | (off & 0xFCu);
-    vb_outl(PCI_ADDR, addr);
-    return vb_inl(PCI_DATA);
+    return hw_pci_cfg_read(bus, dev, fn, off);   /* one lock for 0xCF8 (M-205) */
 }
 
 static void pci_write32(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off, uint32_t val) {
-    uint32_t addr = 0x80000000u | ((uint32_t)bus << 16) | ((uint32_t)dev << 11) |
-                    ((uint32_t)fn << 8) | (off & 0xFCu);
-    vb_outl(PCI_ADDR, addr);
-    vb_outl(PCI_DATA, val);
+    hw_pci_cfg_write(bus, dev, fn, off, val);
 }
 
 /* ---- legacy virtio register offsets (from BAR0 I/O base) ----------------- */

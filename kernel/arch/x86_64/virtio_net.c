@@ -27,21 +27,13 @@ static inline uint8_t  vn_inb(uint16_t p) { uint8_t v;  __asm__ __volatile__("in
 static inline uint16_t vn_inw(uint16_t p) { uint16_t v; __asm__ __volatile__("inw %1,%0":"=a"(v):"Nd"(p)); return v; }
 static inline uint32_t vn_inl(uint16_t p) { uint32_t v; __asm__ __volatile__("inl %1,%0":"=a"(v):"Nd"(p)); return v; }
 
-#define PCI_ADDR 0xCF8u
-#define PCI_DATA 0xCFCu
 
 static uint32_t vn_pci_read32(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off) {
-    uint32_t addr = 0x80000000u | ((uint32_t)bus << 16) | ((uint32_t)dev << 11) |
-                    ((uint32_t)fn << 8) | (off & 0xFCu);
-    vn_outl(PCI_ADDR, addr);
-    return vn_inl(PCI_DATA);
+    return hw_pci_cfg_read(bus, dev, fn, off);   /* one lock for 0xCF8 (M-205) */
 }
 
 static void vn_pci_write32(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off, uint32_t val) {
-    uint32_t addr = 0x80000000u | ((uint32_t)bus << 16) | ((uint32_t)dev << 11) |
-                    ((uint32_t)fn << 8) | (off & 0xFCu);
-    vn_outl(PCI_ADDR, addr);
-    vn_outl(PCI_DATA, val);
+    hw_pci_cfg_write(bus, dev, fn, off, val);
 }
 
 /* ---- legacy virtio registers --------------------------------------------- */

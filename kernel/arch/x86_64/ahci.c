@@ -26,8 +26,6 @@
 
 /* ---- PCI config space ---------------------------------------------------- */
 
-#define PCI_ADDR 0xCF8u
-#define PCI_DATA 0xCFCu
 
 static inline void ah_outl(uint16_t p, uint32_t v) {
     __asm__ __volatile__("outl %0,%1" :: "a"(v), "Nd"(p));
@@ -39,17 +37,11 @@ static inline uint32_t ah_inl(uint16_t p) {
 }
 
 static uint32_t pci_read32(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off) {
-    uint32_t addr = 0x80000000u | ((uint32_t)bus << 16) | ((uint32_t)dev << 11) |
-                    ((uint32_t)fn << 8) | (off & 0xFCu);
-    ah_outl(PCI_ADDR, addr);
-    return ah_inl(PCI_DATA);
+    return hw_pci_cfg_read(bus, dev, fn, off);   /* one lock for 0xCF8 (M-205) */
 }
 
 static void pci_write32(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off, uint32_t val) {
-    uint32_t addr = 0x80000000u | ((uint32_t)bus << 16) | ((uint32_t)dev << 11) |
-                    ((uint32_t)fn << 8) | (off & 0xFCu);
-    ah_outl(PCI_ADDR, addr);
-    ah_outl(PCI_DATA, val);
+    hw_pci_cfg_write(bus, dev, fn, off, val);
 }
 
 /* ---- HBA and port registers ---------------------------------------------- */
