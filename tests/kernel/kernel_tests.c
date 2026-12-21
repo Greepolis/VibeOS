@@ -3533,6 +3533,30 @@ static int test_inet_arp_and_icmp(void) {
         }
         /* cap.count stays 1: the broadcast check below counts on it. */
     }
+    /* M-281: a request from a source no host can have is a martian, and goes
+     * unanswered - a multicast group, this network's broadcast, our own
+     * address, 0.0.0.0. */
+    {
+        static const uint32_t martian[] = {0xE0000001u, 0x0A0002FFu, 0x0A00020Fu, 0x00000000u};
+        uint32_t k;
+
+        for (k = 0; k < sizeof(martian) / sizeof(martian[0]); k++) {
+            uint8_t icmp[16];
+            uint64_t dropped = net.rx_dropped;
+
+            memset(icmp, 0, sizeof(icmp));
+            icmp[0] = 8;
+            inet_wr16(icmp + 4, 0x1234);
+            inet_wr16(icmp + 6, 4);
+            inet_wr16(icmp + 2, vibeos_inet_checksum(icmp, sizeof(icmp)));
+            inet_deliver(&net, martian[k], 0x0A00020Fu, 1, icmp, sizeof(icmp));
+            /* Dropped at the door, counted: a reply to our own address would
+             * go round the loopback and never reach the capture. */
+            if (cap.count != 1 || net.rx_dropped != dropped + 1u) {
+                return -1;
+            }
+        }
+    }
     /* The same request to the limited broadcast goes unanswered (M-182). */
     {
         uint8_t icmp[16];

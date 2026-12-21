@@ -2602,6 +2602,16 @@ static void ip_input(vibeos_inet_t *net, const uint8_t *ip, uint32_t len, int lo
         net->rx_dropped++;
         return;
     }
+    /* Nor is any source no host can have (M-281, RFC 1812 5.3.7): "this
+     * network", a multicast group, the reserved class E and the broadcasts.
+     * Answering one sends the reply to everybody, or to nobody that asked;
+     * a packet from the wire bearing this host's own address is a forgery. */
+    if (!looped && ((src >> 24) == 0u || (src >> 28) >= 0xEu ||
+                    (net->netmask != 0u && src == (net->ip | ~net->netmask)) ||
+                    (net->ip != 0u && src == net->ip))) {
+        net->rx_dropped++;
+        return;
+    }
     if (net->ip != 0u && dst != net->ip && dst != 0xFFFFFFFFu && (dst >> 24) != 127u &&
         (net->netmask == 0u || dst != (net->ip | ~net->netmask))) {
         return;

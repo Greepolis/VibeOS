@@ -1,0 +1,21 @@
+# Target source: kernel/net/inet.c
+# M-281: a packet from a source no host can have is dropped.
+# Verify: scripts/dev/verify-host-quick.sh (test_inet_arp_and_icmp).
+
+### no martian source is dropped
+--- old
+    if (!looped && ((src >> 24) == 0u || (src >> 28) >= 0xEu ||
++++ new
+    if (0 && ((src >> 24) == 0u || (src >> 28) >= 0xEu ||
+
+### a multicast source is taken
+--- old
+    if (!looped && ((src >> 24) == 0u || (src >> 28) >= 0xEu ||
++++ new
+    if (!looped && ((src >> 24) == 0u || (src >> 28) >= 0xFu ||
+
+### this host's own address from the wire is taken
+--- old
+                    (net->ip != 0u && src == net->ip))) {
++++ new
+                    0)) {
