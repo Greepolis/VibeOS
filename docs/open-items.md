@@ -18,7 +18,7 @@ is [next-steps.md](next-steps.md).
 | M-162 | FinalCommander's Linux build, under boots three at a time (2026-11-30): an asynchronous job of the program never finished in two boots of six - the panel still ... | open (starvation fixed 2026-12-05; watch for the epoll shape) |
 | M-172 | Proposed gates (B): `check-path-authority.py` failing on a kernel-authority walk outside a written list, as `check-user-access.py` does; a host test "same ... | open |
 | M-176 | (review v13 2.2) No CPU or image hardening: CR4 gets only OSFXSR/OSXMMEXCPT (no SMEP, SMAP, UMIP), the kernel builds `-fno-stack-protector`, no ASLR (stack, ... | open (to the security roadmap) |
-| M-178 | (review v13 2.4) No gate on kernel stack depth: M-142 was measured once with `-fstack-usage`; largest frame `ext2_map_indirect` 4,192 B, 4 KiB buffers in ... | open |
+| M-178 | (review v13 2.4) No gate on kernel stack depth: M-142 was measured once with `-fstack-usage`; largest frame `ext2_map_indirect` 4,192 B, 4 KiB buffers in ... | open, in part (2026-12-21): the kernel image is built with ... |
 | M-179 | (review v13 2.5, performance) `hw_user_range_why` walks three page-table levels per 4 KiB page of every pointer argument before the copy walks them again: 256 ... | open |
 | M-181 | (review v13 3.1, proposed gate) Every structure copied out to user space is zeroed or `{0}`-initialised: today a convention (14 of 34 padded sites zeroed ... | open (proposal) |
 | M-184 | (review v12 2.3) TCP sends no options: fixed MSS 1024, no window scale (64 KiB window), no SACK, no congestion control (`cwnd`/`ssthresh`). First throughput ... | open (to the network roadmap) |
