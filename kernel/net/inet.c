@@ -321,6 +321,7 @@ uint32_t vibeos_inet_parse_ip(const char *s) {
 static void arp_insert(vibeos_inet_t *net, uint32_t ip, const uint8_t *mac) {
     uint32_t i;
     uint32_t victim = 0;
+    int have_free = 0;
     for (i = 0; i < VIBEOS_INET_ARP_ENTRIES; i++) {
         if (net->arp[i].valid && net->arp[i].ip == ip) {
             bcopy_n(net->arp[i].mac, mac, 6);
@@ -329,10 +330,25 @@ static void arp_insert(vibeos_inet_t *net, uint32_t ip, const uint8_t *mac) {
         }
         if (!net->arp[i].valid) {
             victim = i;
+            have_free = 1;
         }
     }
-    if (net->arp[victim].valid) {
-        victim = 0; /* nothing free: evict the first slot */
+    if (!have_free) {
+        /* Nothing free: the entry that expires first goes, and never the
+         * gateway's - evicting a fixed slot let a LAN that sent requests from
+         * nine addresses choose to lose it (M-278). Eight slots and one
+         * gateway leave a victim every time. */
+        int found = 0;
+
+        for (i = 0; i < VIBEOS_INET_ARP_ENTRIES; i++) {
+            if (net->arp[i].ip == net->gateway) {
+                continue;
+            }
+            if (!found || net->arp[i].expires_ms < net->arp[victim].expires_ms) {
+                victim = i;
+                found = 1;
+            }
+        }
     }
     net->arp[victim].ip = ip;
     bcopy_n(net->arp[victim].mac, mac, 6);

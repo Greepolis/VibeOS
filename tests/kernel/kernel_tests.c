@@ -3538,6 +3538,65 @@ static int test_inet_arp_and_icmp(void) {
     return 0;
 }
 
+/* A request for this host from `ip` teaches the cache that neighbour. */
+static void inet_arp_learn(vibeos_inet_t *net, uint32_t ip) {
+    uint8_t f[14 + 28];
+
+    memset(f, 0, sizeof(f));
+    memcpy(f, inet_test_local_mac, 6);
+    memcpy(f + 6, inet_test_peer_mac, 6);
+    inet_wr16(f + 12, 0x0806);
+    inet_wr16(f + 14 + 0, 1);
+    inet_wr16(f + 14 + 2, 0x0800);
+    f[14 + 4] = 6;
+    f[14 + 5] = 4;
+    inet_wr16(f + 14 + 6, 1);
+    memcpy(f + 14 + 8, inet_test_peer_mac, 6);
+    inet_wr32(f + 14 + 14, ip);
+    inet_wr32(f + 14 + 24, 0x0A00020Fu);
+    (void)vibeos_inet_input(net, f, sizeof(f));
+}
+
+/* A full cache evicts what expires first, never the gateway (M-278): it
+ * evicted slot 0, and a LAN that sent requests from nine addresses could make
+ * that the gateway, so the next datagram out waited for an ARP reply that the
+ * same host could keep from arriving. */
+static int test_inet_arp_keeps_gateway(void) {
+    static vibeos_inet_t net;
+    static inet_capture_t cap;
+    uint32_t k;
+    int s;
+
+    memset(&cap, 0, sizeof(cap));
+    if (vibeos_inet_init(&net, inet_test_local_mac, inet_capture_tx, &cap) != 0) {
+        return -1;
+    }
+    vibeos_inet_set_addr(&net, 0x0A00020Fu, 0xFFFFFF00u, 0x0A000202u, 0x08080808u);
+    vibeos_inet_poll(&net, 1000);
+    /* Seven neighbours, then the gateway as the eighth: slot 0 is the last
+     * the cache fills. */
+    for (k = 0; k < 7u; k++) {
+        inet_arp_learn(&net, 0x0A000264u + k);
+    }
+    inet_arp_learn(&net, 0x0A000202u);
+    vibeos_inet_poll(&net, 2000);
+    inet_arp_learn(&net, 0x0A0002C8u);
+    inet_arp_learn(&net, 0x0A0002C9u);
+
+    s = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_UDP);
+    cap.count = 0;
+    if (s < 0 || vibeos_inet_sendto(&net, s, "x", 1, 0x08080808u, 53) != 1) {
+        return -1;
+    }
+    /* Known gateway: the datagram goes out as IP, to its MAC. An evicted one
+     * sends an ARP request and holds the datagram. */
+    if (cap.count != 1 || inet_rd16(cap.frame[0] + 12) != 0x0800 ||
+        memcmp(cap.frame[0], inet_test_peer_mac, 6) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
 static int test_inet_udp(void) {
     static vibeos_inet_t net;
     static inet_capture_t cap;
@@ -11766,6 +11825,7 @@ int main(void) {
     RUN_TEST(test_inet_checksum);
     RUN_TEST(test_tls_dependency);
     RUN_TEST(test_inet_arp_and_icmp);
+    RUN_TEST(test_inet_arp_keeps_gateway);
     RUN_TEST(test_inet_udp);
     RUN_TEST(test_inet_dhcp_and_dns);
     RUN_TEST(test_inet_l4_checksum_rejection);

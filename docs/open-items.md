@@ -67,7 +67,7 @@ is [next-steps.md](next-steps.md).
 | M-272 | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open |
 | M-273 | getrusage reports only utime, times() stime 0, ITIMER_VIRTUAL/PROF treated as real, personality stores anything, NOFILE max refused above MAX_FDS for root ... | open |
 | M-276 | No window-update ACK after the application drains rx; no keepalive; process exit frees sockets without FIN/RST (R-094) | open in part: since 2026-12-20 a read that makes room for a segment again ... |
-| M-278 | No per-uid quota on sockets: 16 inet (TCP+UDP+accepted children) and 32 unix for the whole system; 8 ARP entries replaceable by a LAN flood, evicting slot 0 ... | open |
+| M-278 | No per-uid quota on sockets: 16 inet (TCP+UDP+accepted children) and 32 unix for the whole system; 8 ARP entries replaceable by a LAN flood, evicting slot 0 ... | open, in part (2026-12-21): a full ARP cache evicts the entry that expires ... |
 | M-279 | netctl (syscall 1000) serialises ping (4 s) and resolve (5 s) behind one busy flag: pinging a silent IP in a loop blocks DNS for everyone (R-097) | open |
 | M-280 | net_policy (firewall) has no caller - no firewall is active; if wired, EGRESS adds a flow per packet without dedup (R-098) | open |
 | M-281 | Echo to broadcast answered, no martian filter, predictable ip_id, no MSS option, DHCP from anyone, slirp static fallback, backlog ignored, SO_*BUF only stored, ... | open |
