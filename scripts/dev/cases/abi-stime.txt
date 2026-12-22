@@ -1,0 +1,23 @@
+# System time told apart from user time (M-273), broken three ways. Caught by the
+# host tests: t_timers charges ticks of both kinds to a process and to a child.
+#
+# Target source: kernel/abi/linux/timer.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/abi/linux/timer.c scripts/dev/cases/abi-stime.txt build-gcc-Release
+
+### every tick is called user time
+--- old
+    uint64_t user = a && a->user > base ? a->user - base : 0u;
++++ new
+    uint64_t user = a && a->user > base ? total : 0u;
+
+### a thread that ends takes its time with it
+--- old
+    ks_id(to)->gone_cpu += cpu + t->gone_cpu;
++++ new
+    ks_id(to)->gone_cpu += 0u;
+
+### the children's kernel time is dropped
+--- old
+        t.tms_cstime = (int64_t)linux_user_hz(cpu - user);
++++ new
+        t.tms_cstime = 0;

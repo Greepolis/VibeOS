@@ -131,15 +131,15 @@ int test_task(void) {
     /* ---- the tick a task became runnable: stamped by the transition ------------- */
     vibeos_task_stats_reset();
     if (vibeos_task_table_init(SLOTS) != 0 || vibeos_account_init(SLOTS, 1u) != 0) { goto fail; }
-    vibeos_account_tick(0, 0, 1);
-    vibeos_account_tick(0, 0, 1);
-    vibeos_account_tick(0, 0, 1);   /* three ticks have been seen */
+    vibeos_account_tick(0, 0, 1, 0);
+    vibeos_account_tick(0, 0, 1, 0);
+    vibeos_account_tick(0, 0, 1, 0);   /* three ticks have been seen */
     if (vibeos_task_transition(1, VIBEOS_TASK_SETUP, "alloc") != 0) { goto fail; }
     if (!expect(vibeos_task_ready_at(1) == 0u, "a slot still being set up has no ready time")) { goto fail; }
     if (vibeos_task_transition(1, VIBEOS_TASK_READY, "spawn") != 0) { goto fail; }
     if (!expect(vibeos_task_ready_at(1) == 3u,
                 "becoming READY stamps the tick (a path that forgot to would read as no wait)")) { goto fail; }
-    vibeos_account_tick(0, 0, 1);
+    vibeos_account_tick(0, 0, 1, 0);
     if (vibeos_task_transition(1, VIBEOS_TASK_RUNNING, "sched") != 0) { goto fail; }
     if (!expect(vibeos_task_ready_at(1) == 3u, "running does not restamp it: the wait is measured to the pick")) { goto fail; }
     if (vibeos_task_transition(1, VIBEOS_TASK_READY, "preempt") != 0) { goto fail; }

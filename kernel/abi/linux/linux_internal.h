@@ -55,9 +55,12 @@ int64_t linux_ticks_of(const linux_timespec_t *ts);
 int64_t linux_clock_read(uint64_t clk);
 int linux_clock_is_wall(uint64_t clk);
 uint64_t linux_abs_to_boot_ticks(uint64_t clk, uint64_t t);
-uint64_t linux_cpu_of_process(uint32_t tgid);
 uint64_t linux_cpu_of_thread(int slot);
 uint64_t linux_cpu_slot(int slot);
+/* Of that time, what was spent in user code; never more than `total`, which is
+ * read separately while the task may be running. The rest is stime. */
+uint64_t linux_ucpu_of_thread(int slot, uint64_t total);
+uint64_t linux_cpu_of_children(const vibeos_procstate_t *ps, uint64_t *user);
 
 /* What a description can do now, in Linux's poll bits, for `events` - with the
  * hangup and the error whether asked or not (poll.c, docs/abi/ L4). */

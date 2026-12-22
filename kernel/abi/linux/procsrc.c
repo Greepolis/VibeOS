@@ -111,6 +111,7 @@ static int src_proc(uint32_t pid, vibeos_procfs_proc_t *out) {
     vibeos_procstate_t *ps;
     const vibeos_task_t *t, *th;
     int s, ts, me = ks_current();
+    uint64_t cpu, user;
     uint32_t i, threads = 0;
     int running = 0, stopped = 0, nice;
 
@@ -188,7 +189,10 @@ static int src_proc(uint32_t pid, vibeos_procfs_proc_t *out) {
     nice = ks_task_nice(ts);
     out->nice = nice;
     /* A thread's own time for <tid>/, the process's for <pid>/, as Linux. */
-    out->utime = src_user_hz(pid != t->tgid ? linux_cpu_of_thread(ts) : linux_cpu_of_process(t->tgid));
+    cpu = pid != t->tgid ? linux_cpu_of_thread(ts) : linux_cpu_of_process(t->tgid);
+    user = pid != t->tgid ? linux_ucpu_of_thread(ts, cpu) : linux_ucpu_of_process(t->tgid, cpu);
+    out->utime = src_user_hz(user);
+    out->stime = src_user_hz(cpu - user);
     ks_unlock(ks_sched_lock());
 
     out->tty = VIBEOS_DEV_CONSOLE;   /* the one terminal, every process's */
@@ -197,7 +201,9 @@ static int src_proc(uint32_t pid, vibeos_procfs_proc_t *out) {
     if (!ps) {
         return 0;   /* ended: what a zombie still has */
     }
-    out->cutime = src_user_hz(__atomic_load_n(&ps->cpu_children, __ATOMIC_RELAXED));
+    cpu = linux_cpu_of_children(ps, &user);
+    out->cutime = src_user_hz(user);
+    out->cstime = src_user_hz(cpu - user);
     /* Limits and dispositions are written under files_lock (setrlimit,
      * rt_sigaction): read them under it too (#248). */
     ks_lock(&ps->files_lock, __func__);

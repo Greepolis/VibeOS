@@ -129,6 +129,7 @@ void linux_siginfo_from(linux_siginfo_t *o, uint32_t sig, const vibeos_siginfo_t
             o->uid = in->uid;
             linux_si_set_status(o, in->status);
             o->utime = (int64_t)in->utime;
+            o->stime = (int64_t)in->stime;
             break;
         case VIBEOS_SIG_FROM_TIMER:
             /* si_timerid and si_overrun lie where si_pid and si_uid do. */

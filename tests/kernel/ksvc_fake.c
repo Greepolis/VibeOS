@@ -1009,7 +1009,7 @@ void kf_cpu(uint32_t ticks, int user) {
         g_ticks_v++;
         vibeos_ptimer_tick(g_ticks_v, kf_ptimer_fire);
         if (g_cur >= 0 && g_t[g_cur].id.is_user) {
-            vibeos_account_tick(0u, g_cur, 0);
+            vibeos_account_tick(0u, g_cur, 0, user);
             vibeos_ptimer_charge(g_t[g_cur].id.tgid, g_t[g_cur].id.pid, user, kf_ptimer_fire);
         }
     }

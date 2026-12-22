@@ -372,14 +372,20 @@ static double now_mono(void) {
     return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
 }
 
-/* Run on the CPU until `flag` moves or `limit` seconds of wall time pass. */
+/* Run on the CPU until `flag` moves or `limit` seconds of wall time pass. The
+ * clock is a system call, so it is read once in a while: a loop that did little
+ * else ran in the kernel, and ITIMER_VIRTUAL counts what the program runs. */
 static void spin_until(volatile sig_atomic_t *flag, double limit) {
     double end = now_mono() + limit;
     volatile unsigned long x = 0;
     sig_atomic_t start = *flag;
 
     while (*flag == start && now_mono() < end) {
-        x++;
+        unsigned long stop = x + 100000ul;
+
+        while (*flag == start && x != stop) {
+            x++;
+        }
     }
 }
 
@@ -562,6 +568,25 @@ static int timer_checks(void) {
         clock_gettime(CLOCK_REALTIME, &rt);
         if (rt.tv_sec - tv.tv_sec > 1 || tv.tv_sec > rt.tv_sec) {
             printf("SIG_FAIL: gettimeofday %ld and CLOCK_REALTIME %ld disagree\n", (long)tv.tv_sec, (long)rt.tv_sec);
+            ok = 0;
+        }
+    }
+    /* A process that does nothing but call the kernel is charged system time.
+     * A call runs with interrupts off, so the tick it was in arrives on the way
+     * back to this program and used to be called user time (M-273). */
+    {
+        struct tms t0, t1;
+        struct timespec from, now;
+
+        times(&t0);
+        clock_gettime(CLOCK_MONOTONIC, &from);
+        do {
+            times(&t1);
+            clock_gettime(CLOCK_MONOTONIC, &now);
+        } while (t1.tms_stime < t0.tms_stime + 3 && now.tv_sec - from.tv_sec < 5);
+        if (t1.tms_stime < t0.tms_stime + 3) {
+            printf("SIG_FAIL: five seconds of system calls: utime +%ld stime +%ld\n",
+                   (long)(t1.tms_utime - t0.tms_utime), (long)(t1.tms_stime - t0.tms_stime));
             ok = 0;
         }
     }

@@ -256,7 +256,7 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
         child->exit_sig_other = exit_sig == VIBEOS_SIGCHLD ? 0u
                                 : exit_sig == 0u ? (uint8_t)VIBEOS_EXIT_SIG_NONE : (uint8_t)exit_sig;
         child->start_tick = ks_ticks();
-        child->cpu_base = linux_cpu_slot(idx);   /* its own CPU time starts now */
+        linux_cpu_begin(idx);
         child->sig_pending = 0;   /* pending signals are not inherited */
         child->sig_blocked = parent->sig_blocked;
         child->sig_saved_valid = 0;
@@ -492,7 +492,7 @@ static long linux_clone_body(const ks_regs_t *frame,
     child->stop_sig = 0;
     child->stop_report = 0;
     child->is_thread = 1;
-    child->cpu_base = linux_cpu_slot(idx);
+    linux_cpu_begin(idx);
     child->start_tick = ks_ticks();
     linux_sched_inherit(idx, me);   /* a thread starts with its creator's scheduling */
     child->is_user = 1;
@@ -598,6 +598,7 @@ typedef struct {
     uint32_t signal;      /* the signal that ended it, or 0                     */
     uint32_t code;        /* the exit code, when it exited                      */
     uint64_t cpu;         /* the ticks it ran, for rusage and times()           */
+    uint64_t ucpu;        /* of those, in user code                             */
     uint32_t event;       /* VIBEOS_STOP_REPORT_*: NONE for an end               */
 } linux_waited_t;
 
@@ -660,7 +661,7 @@ static long linux_wait_child(uint32_t kind, uint32_t id, uint64_t options, int r
                 out->event = t->stop_report;
                 out->signal = out->event == VIBEOS_STOP_REPORT_STOPPED ? t->stop_sig : VIBEOS_SIGCONT;
                 out->code = 0;
-                out->cpu = 0;
+                out->cpu = out->ucpu = 0;
                 out->status = out->event == VIBEOS_STOP_REPORT_STOPPED ? (int)(0x7fu | ((uint32_t)t->stop_sig << 8))
                                                                        : 0xffff;
                 if (reap) {
@@ -675,8 +676,6 @@ static long linux_wait_child(uint32_t kind, uint32_t id, uint64_t options, int r
                 continue;
             }
             {
-                const vibeos_task_account_t *acct = vibeos_account_task((uint32_t)i);
-
                 out->pid = t->tgid;
                 out->uid = t->exit_uid;
                 out->event = VIBEOS_STOP_REPORT_NONE;
@@ -686,7 +685,8 @@ static long linux_wait_child(uint32_t kind, uint32_t id, uint64_t options, int r
                  * code, and an init that read only the code byte reported a
                  * segfault as a clean stop. */
                 out->status = vibeos_wait_status_make((uint32_t)t->exit_code, t->exit_signal);
-                out->cpu = acct && acct->ticks > t->cpu_base ? acct->ticks - t->cpu_base : 0u;
+                out->cpu = linux_cpu_of_process(t->tgid);
+                out->ucpu = linux_ucpu_of_process(t->tgid, out->cpu);
             }
             if (reap) {
                 /* Publishing the slot as FREE is the last thing done to it, and
@@ -706,6 +706,7 @@ static long linux_wait_child(uint32_t kind, uint32_t id, uint64_t options, int r
                 vibeos_procstate_t *mps = ks_ps(ks_current());
                 if (mps) {
                     __atomic_add_fetch(&mps->cpu_children, out->cpu, __ATOMIC_RELAXED);
+                    __atomic_add_fetch(&mps->ucpu_children, out->ucpu, __ATOMIC_RELAXED);
                 }
             }
             return 1;
@@ -738,15 +739,19 @@ static long linux_wait_child(uint32_t kind, uint32_t id, uint64_t options, int r
 
 /* 0, or -EFAULT: Linux answers a rusage it could not write with EFAULT, the
  * child reaped all the same (#72). */
-static long linux_rusage_of(uint64_t ticks, uint64_t uptr) {
+static long linux_rusage_of(const linux_waited_t *w, uint64_t uptr) {
+    const uint64_t per = 1000000ull / ks_hz();
+    uint64_t sys = w->cpu - w->ucpu;
     linux_rusage_t ru;
     uint32_t i;
 
     for (i = 0; i < sizeof(ru); i++) {
         ((unsigned char *)&ru)[i] = 0;
     }
-    ru.ru_utime.tv_sec = (int64_t)(ticks / ks_hz());
-    ru.ru_utime.tv_usec = (int64_t)((ticks % ks_hz()) * (1000000ull / ks_hz()));
+    ru.ru_utime.tv_sec = (int64_t)(w->ucpu / ks_hz());
+    ru.ru_utime.tv_usec = (int64_t)((w->ucpu % ks_hz()) * per);
+    ru.ru_stime.tv_sec = (int64_t)(sys / ks_hz());
+    ru.ru_stime.tv_usec = (int64_t)((sys % ks_hz()) * per);
     if (!linux_user_ok(uptr, sizeof(ru), 1) ||
         vibeos_uaccess_copy((void *)(uintptr_t)uptr, &ru, sizeof(ru)) != 0) {
         return -VIBEOS_EFAULT;
@@ -804,7 +809,7 @@ static long linux_sys_waitpid(uint64_t want_pid, uint64_t status_ptr, uint64_t o
         int st = w.status;
         (void)vibeos_uaccess_copy((void *)(uintptr_t)status_ptr, &st, sizeof(st));
     }
-    if (rusage_ptr != 0 && linux_rusage_of(w.cpu, rusage_ptr) != 0) {
+    if (rusage_ptr != 0 && linux_rusage_of(&w, rusage_ptr) != 0) {
         return -VIBEOS_EFAULT;
     }
     return (long)w.pid;
@@ -886,7 +891,7 @@ static long linux_sys_waitid(uint64_t idtype, uint64_t id, uint64_t info_ptr, ui
         vibeos_uaccess_copy((void *)(uintptr_t)info_ptr, &si, sizeof(si)) != 0) {
         return -VIBEOS_EFAULT;
     }
-    if (r > 0 && rusage_ptr != 0u && linux_rusage_of(w.cpu, rusage_ptr) != 0) {
+    if (r > 0 && rusage_ptr != 0u && linux_rusage_of(&w, rusage_ptr) != 0) {
         return -VIBEOS_EFAULT;
     }
     return 0;
@@ -1737,6 +1742,7 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
             nps->cred.suid = nps->cred.fsuid = nps->cred.euid;
             nps->cred.sgid = nps->cred.fsgid = nps->cred.egid;
             nps->cpu_children = ops->cpu_children;   /* times() survives exec too */
+            nps->ucpu_children = ops->ucpu_children;
             {
                 uint32_t lim;   /* limits and personality too (L2 step 4) */
                 for (lim = 0; lim < VIBEOS_RLIM_COUNT; lim++) {

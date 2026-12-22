@@ -42,7 +42,7 @@ static int64_t linux_ticks_of_tv(const linux_timeval_t *tv) {
     return (int64_t)((uint64_t)tv->tv_sec * ks_hz() + ((uint64_t)tv->tv_usec + per - 1u) / per);
 }
 
-/* CPU ticks of a process: the threads it has now. */
+/* CPU ticks of a process: the threads it has, and those it had. */
 uint64_t linux_cpu_of_process(uint32_t tgid) {
     uint64_t sum = 0;
     uint32_t i;
@@ -54,6 +54,7 @@ uint64_t linux_cpu_of_process(uint32_t tgid) {
             ks_id((int)i)->tgid != tgid) {
             continue;
         }
+        sum += ks_id((int)i)->gone_cpu;
         a = vibeos_account_task(i);
         if (a && a->ticks > ks_id((int)i)->cpu_base) {
             sum += a->ticks - ks_id((int)i)->cpu_base;
@@ -65,6 +66,84 @@ uint64_t linux_cpu_of_process(uint32_t tgid) {
 uint64_t linux_cpu_of_thread(int slot) {
     uint64_t now = linux_cpu_slot(slot);
     return now > ks_id(slot)->cpu_base ? now - ks_id(slot)->cpu_base : 0u;
+}
+
+uint64_t linux_ucpu_of_thread(int slot, uint64_t total) {
+    const vibeos_task_account_t *a = vibeos_account_task((uint32_t)slot);
+    uint64_t base = ks_id(slot)->ucpu_base;
+    uint64_t user = a && a->user > base ? a->user - base : 0u;
+
+    return user < total ? user : total;
+}
+
+uint64_t linux_ucpu_of_process(uint32_t tgid, uint64_t total) {
+    uint64_t sum = 0;
+    uint32_t i;
+
+    for (i = 0; i < ks_slots(); i++) {
+        if (vibeos_task_state(i) != VIBEOS_TASK_FREE && ks_id((int)i)->is_user && ks_id((int)i)->tgid == tgid) {
+            sum += linux_ucpu_of_thread((int)i, ~0ull) + ks_id((int)i)->gone_ucpu;
+        }
+    }
+    return sum < total ? sum : total;
+}
+
+/* The reaped children's, and of it the user part. */
+uint64_t linux_cpu_of_children(const vibeos_procstate_t *ps, uint64_t *user) {
+    uint64_t cpu = ps ? __atomic_load_n(&ps->cpu_children, __ATOMIC_RELAXED) : 0u;
+
+    *user = ps ? __atomic_load_n(&ps->ucpu_children, __ATOMIC_RELAXED) : 0u;
+    if (*user > cpu) {
+        *user = cpu;   /* a sibling thread is reaping between the two */
+    }
+    return cpu;
+}
+
+/* A new task's own CPU time starts now. */
+void linux_cpu_begin(int slot) {
+    const vibeos_task_account_t *a = vibeos_account_task((uint32_t)slot);
+
+    ks_id(slot)->cpu_base = linux_cpu_slot(slot);
+    ks_id(slot)->ucpu_base = a ? a->user : 0u;
+    ks_id(slot)->gone_cpu = ks_id(slot)->gone_ucpu = 0u;
+}
+
+/* A thread's time used to leave with its slot, and a process whose workers had
+ * all finished reported next to nothing. It goes to the leader's slot, which
+ * outlives every thread. A leader an exec has demoted (is_thread) hands its own
+ * and what it held to a thread still running, which is the one that called
+ * exec or passes it on in turn. */
+void linux_cpu_leave(int slot) {
+    vibeos_task_t *t = ks_id(slot);
+    uint64_t cpu, user;
+    int i, to = -1;
+
+    if (!t->is_thread) {
+        return;
+    }
+    for (i = 0; i < (int)ks_slots(); i++) {
+        vibeos_task_state_t st = vibeos_task_state((uint32_t)i);
+
+        if (i == slot || !ks_id(i)->is_user || ks_id(i)->tgid != t->tgid || st == VIBEOS_TASK_FREE ||
+            st == VIBEOS_TASK_SETUP) {
+            continue;
+        }
+        if (!ks_id(i)->is_thread) {
+            to = i;
+            break;
+        }
+        if (st != VIBEOS_TASK_ZOMBIE) {
+            to = i;
+        }
+    }
+    if (to < 0) {
+        return;
+    }
+    cpu = linux_cpu_of_thread(slot);
+    user = linux_ucpu_of_thread(slot, cpu);
+    ks_id(to)->gone_cpu += cpu + t->gone_cpu;
+    ks_id(to)->gone_ucpu += user + t->gone_ucpu;
+    linux_cpu_begin(slot);   /* and it is not counted twice while it goes */
 }
 
 /* The slot's count, every tenant's: what a new task's cpu_base is taken from. */
@@ -396,16 +475,20 @@ static uint64_t linux_user_hz(uint64_t ticks) {
 static long linux_sys_times(uint64_t buf_uptr) {
     linux_tms_t t;
     const vibeos_procstate_t *ps;
+    uint64_t cpu, user;
 
     if (ks_current() < 0) {
         return -VIBEOS_EINVAL;
     }
     if (buf_uptr != 0u) {
         ps = ks_ps(ks_current());
-        t.tms_utime = (int64_t)linux_user_hz(linux_cpu_of_process(linux_my_tgid()));
-        t.tms_stime = 0;
-        t.tms_cutime = (int64_t)linux_user_hz(ps ? __atomic_load_n(&ps->cpu_children, __ATOMIC_RELAXED) : 0u);
-        t.tms_cstime = 0;
+        cpu = linux_cpu_of_process(linux_my_tgid());
+        user = linux_ucpu_of_process(linux_my_tgid(), cpu);
+        t.tms_utime = (int64_t)linux_user_hz(user);
+        t.tms_stime = (int64_t)linux_user_hz(cpu - user);
+        cpu = linux_cpu_of_children(ps, &user);
+        t.tms_cutime = (int64_t)linux_user_hz(user);
+        t.tms_cstime = (int64_t)linux_user_hz(cpu - user);
         if (vibeos_uaccess_copy((void *)(uintptr_t)buf_uptr, &t, sizeof(t)) != 0) {
             return -VIBEOS_EFAULT;
         }

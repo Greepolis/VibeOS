@@ -36,7 +36,8 @@ typedef struct vibeos_siginfo {
     uint32_t trapno;      /* FAULT: the exception vector                          */
     uint64_t fault_err;   /* FAULT: the error code the CPU pushed                 */
     uint64_t addr;        /* FAULT: the address; QUEUE: the value                 */
-    uint64_t utime;       /* CHILD: ticks it ran                                  */
+    uint64_t utime;       /* CHILD: ticks it ran in its own code                  */
+    uint64_t stime;       /* CHILD: ticks the kernel worked for it                */
 } vibeos_siginfo_t;
 
 #endif

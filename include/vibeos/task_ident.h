@@ -109,6 +109,10 @@ typedef struct vibeos_task {
      * now minus this. Without it every process in a recycled slot was born
      * with the time of everybody who had held the slot before. */
     uint64_t cpu_base;
+    uint64_t ucpu_base;     /* and of those, the ones in user code */
+    /* What threads of this process had run when they ended: kept in the slot
+     * that outlives them (linux_cpu_leave). */
+    uint64_t gone_cpu, gone_ucpu;
 
     /* Its real user when it ended, for waitid's si_uid: the process state
      * that holds the credentials is let go of before the parent reaps. */

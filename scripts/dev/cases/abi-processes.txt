@@ -89,9 +89,9 @@
 
 ### wait4 drops a rusage it cannot write (#72)
 --- old
-    if (rusage_ptr != 0 && linux_rusage_of(w.cpu, rusage_ptr) != 0) {
+    if (rusage_ptr != 0 && linux_rusage_of(&w, rusage_ptr) != 0) {
 +++ new
-    if (rusage_ptr != 0 && linux_rusage_of(w.cpu, rusage_ptr) != 0 && 0) {
+    if (rusage_ptr != 0 && linux_rusage_of(&w, rusage_ptr) != 0 && 0) {
 
 ### getsid reads all 64 bits of its pid for zero (#73)
 --- old

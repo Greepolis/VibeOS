@@ -9,8 +9,8 @@ the registry, not this page; `check.sh` fails while the two differ.
 
 | State | Count | What the kernel answers |
 | --- | --- | --- |
-| done | 239 | through its row |
-| partial | 35 | through its row, with the gap named |
+| done | 240 | through its row |
+| partial | 34 | through its row, with the gap named |
 | missing | 15 | ENOSYS, and the boot gate fails naming the number |
 | deferred | 50 | ENOSYS, and the boot gate fails naming the number |
 | refused | 34 | its errno, counted as refused - expected, never a failure |
@@ -134,9 +134,9 @@ calls, outside the Linux number space, are listed last.
 | 95 | `umask` | done | - | - | `fs.c` |  |
 | 96 | `gettimeofday` | done | - | - | `timer.c` |  |
 | 97 | `getrlimit` | done | - | - | `limits.c` |  |
-| 98 | `getrusage` | partial | L2 | - | `limits.c` | CPU time only, all of it user time; no RSS, faults or switches |
+| 98 | `getrusage` | partial | L2 | - | `limits.c` | CPU time only: no RSS, faults or switches |
 | 99 | `sysinfo` | done | - | - | `misc.c` |  |
-| 100 | `times` | partial | L2 | - | `timer.c` | all CPU time is user time, and a thread that has exited takes its time with it |
+| 100 | `times` | done | L2 | - | `timer.c` |  |
 | 101 | `ptrace` | deferred | D | ENOSYS |  | no program in the corpus asks; revisit when one does |
 | 102 | `getuid` | done | - | - | `proc.c` |  |
 | 103 | `syslog` | missing | L8 | ENOSYS |  |  |

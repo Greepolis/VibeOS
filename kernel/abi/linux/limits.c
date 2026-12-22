@@ -279,12 +279,11 @@ static void linux_tv_of_ticks(uint64_t ticks, linux_timeval_t *tv) {
     tv->tv_usec = (int64_t)((ticks % ks_hz()) * (1000000ull / ks_hz()));
 }
 
-/* The CPU time, all of it user time, and nothing else counted: the scheduler
- * knows how long a task ran and not what it did meanwhile. */
+/* The CPU time, in user code and in the kernel; nothing else is counted. */
 static long linux_sys_getrusage(uint64_t who, uint64_t uptr) {
     linux_rusage_t ru;
     const vibeos_procstate_t *ps;
-    uint64_t ticks;
+    uint64_t ticks, user;
     uint32_t i;
 
     if (ks_current() < 0) {
@@ -293,13 +292,15 @@ static long linux_sys_getrusage(uint64_t who, uint64_t uptr) {
     switch ((int32_t)(uint32_t)who) {
         case LINUX_RUSAGE_SELF:
             ticks = linux_cpu_of_process(ks_id(ks_current())->tgid);
+            user = linux_ucpu_of_process(ks_id(ks_current())->tgid, ticks);
             break;
         case LINUX_RUSAGE_THREAD:
             ticks = linux_cpu_of_thread(ks_current());
+            user = linux_ucpu_of_thread(ks_current(), ticks);
             break;
         case LINUX_RUSAGE_CHILDREN:
             ps = ks_ps(ks_current());
-            ticks = ps ? __atomic_load_n(&ps->cpu_children, __ATOMIC_RELAXED) : 0u;
+            ticks = linux_cpu_of_children(ps, &user);
             break;
         default:
             return -VIBEOS_EINVAL;
@@ -307,7 +308,8 @@ static long linux_sys_getrusage(uint64_t who, uint64_t uptr) {
     for (i = 0; i < sizeof(ru); i++) {
         ((unsigned char *)&ru)[i] = 0;
     }
-    linux_tv_of_ticks(ticks, &ru.ru_utime);
+    linux_tv_of_ticks(user, &ru.ru_utime);
+    linux_tv_of_ticks(ticks - user, &ru.ru_stime);
     return vibeos_uaccess_copy((void *)(uintptr_t)uptr, &ru, sizeof(ru)) == 0 ? 0 : -VIBEOS_EFAULT;
 }
 

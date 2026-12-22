@@ -12,6 +12,6 @@
 
 ### fork does not record where the child's time starts
 --- old
-        child->cpu_base = linux_cpu_slot(idx);   /* its own CPU time starts now */
+        linux_cpu_begin(idx);
 +++ new
         (void)0;

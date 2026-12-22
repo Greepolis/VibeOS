@@ -42,9 +42,9 @@ int test_account(void) {
     }
 
     /* ---- a tick goes to exactly one place -------------------------------- */
-    vibeos_account_tick(0, 1, 0);
-    vibeos_account_tick(0, 1, 0);
-    vibeos_account_tick(1, 2, 0);
+    vibeos_account_tick(0, 1, 0, 0);
+    vibeos_account_tick(0, 1, 0, 0);
+    vibeos_account_tick(1, 2, 0, 0);
     if (vibeos_account_balance(&charged, &idle, &seen) != 0) {
         expect(0, "three ticks charged to tasks did not balance");
     }
@@ -60,8 +60,8 @@ int test_account(void) {
      * would report a machine doing nothing as fully busy, and every ratio built
      * on that would be wrong in the same direction - the direction that hides a
      * problem. */
-    vibeos_account_tick(2, 5, 1);       /* slot 5 is that core's idle task */
-    vibeos_account_tick(3, -1, 0);      /* no current task at all          */
+    vibeos_account_tick(2, 5, 1, 0);       /* slot 5 is that core's idle task */
+    vibeos_account_tick(3, -1, 0, 0);      /* no current task at all          */
     (void)vibeos_account_balance(&charged, &idle, &seen);
     expect(charged == 3ull, "an idle task's tick was charged as work");
     expect(idle == 2ull, "idle ticks were not counted");
@@ -80,7 +80,7 @@ int test_account(void) {
     for (i = 0; i < 10000u; i++) {
         uint32_t cpu = i % CPUS;
         int slot = (int)(i % SLOTS);
-        vibeos_account_tick(cpu, slot, (i % 7u) == 0u);
+        vibeos_account_tick(cpu, slot, (i % 7u) == 0u, 0);
     }
     if (vibeos_account_balance(&charged, &idle, &seen) != 0) {
         expect(0, "ten thousand ticks did not balance");
@@ -92,14 +92,14 @@ int test_account(void) {
      * vanishes breaks the identity, which is the one thing this layer promises.
      * An out-of-range cpu is refused outright, because there is no idle counter
      * to put it in and inventing one would be worse than losing the tick. */
-    vibeos_account_tick(0, (int)SLOTS + 3, 0);
+    vibeos_account_tick(0, (int)SLOTS + 3, 0, 0);
     (void)vibeos_account_balance(&charged, &idle, &seen);
     expect(seen == 10006ull, "a tick for an impossible slot was dropped");
     expect(idle > 0ull, "an impossible slot was charged as work");
 
     {
         uint64_t before = seen;
-        vibeos_account_tick(CPUS + 1u, 1, 0);
+        vibeos_account_tick(CPUS + 1u, 1, 0, 0);
         (void)vibeos_account_balance(&charged, &idle, &seen);
         expect(seen == before, "a tick on a cpu that does not exist was counted");
     }
@@ -109,7 +109,7 @@ int test_account(void) {
         return -1;
     }
     for (i = 0; i < 100u; i++) {
-        vibeos_account_tick(0, 1, 0);
+        vibeos_account_tick(0, 1, 0, 0);
     }
     vibeos_account_switch(0, 1, 40ull);     /* ready at 40, running at 100 */
     a = vibeos_account_task(1);
@@ -120,7 +120,7 @@ int test_account(void) {
     /* A shorter wait must not replace a longer one: the number is the worst
      * case, which is the only version of it a starvation check can use. */
     for (i = 0; i < 10u; i++) {
-        vibeos_account_tick(0, 1, 0);
+        vibeos_account_tick(0, 1, 0, 0);
     }
     vibeos_account_switch(0, 1, 105ull);    /* waited 5 */
     a = vibeos_account_task(1);
@@ -140,6 +140,13 @@ int test_account(void) {
     expect(a && a->max_wait == 0ull, "a ready time in the future underflowed");
 
     expect(vibeos_account_task(SLOTS) == 0, "a slot past the end was described");
+
+    /* ---- the kernel's part of a task's time is told apart (M-273) --------- */
+    a = vibeos_account_task(4);
+    vibeos_account_tick(1, 4, 0, 0);
+    expect(a && a->ticks == 1ull && a->user == 0ull, "a tick in the kernel was called user time");
+    vibeos_account_tick(1, 4, 0, 1);
+    expect(a && a->ticks == 2ull && a->user == 1ull, "a tick in user code was not told apart");
 
     return g_fail ? -1 : 0;
 }

@@ -440,6 +440,9 @@ typedef struct hw_cpu {
      * spinning with interrupts off and cannot take one, by the spin itself
      * (hw_tlb_service_flush). */
     volatile uint32_t flush_req;
+    /* Where the last system call on this core returned to, until a tick has
+     * asked: see hw_tick_was_user. */
+    uint64_t syscall_rip;
     struct tss64 tss;
 } hw_cpu_t;
 /* The scheduler state below is shared by every core; `g_current_task` is not.

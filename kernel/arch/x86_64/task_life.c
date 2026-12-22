@@ -1057,6 +1057,7 @@ hw_procstate_t *hw_procstate_new(void) {
          * last tenant had become. */
         vibeos_cred_root(&ps->cred);
         ps->cpu_children = 0;
+        ps->ucpu_children = 0;
         ps->files_lock.locked = 0;
         ps->files_lock.owner_cpu = -1;
         ps->files_lock.owner_fn = 0;
@@ -1594,7 +1595,6 @@ static void hw_notify_parent(int leader) {
             g_tasks[i].id.pid == g_tasks[i].id.tgid) {
             vibeos_siginfo_t why;
             uint32_t k;
-            const vibeos_task_account_t *acct = vibeos_account_task((uint32_t)leader);
 
             for (k = 0; k < sizeof(why); k++) {
                 ((unsigned char *)&why)[k] = 0;
@@ -1609,8 +1609,9 @@ static void hw_notify_parent(int leader) {
                 why.code = (int32_t)VIBEOS_CHILD_EXITED;
                 why.status = (int32_t)(g_tasks[leader].id.exit_code & 0xFFu);
             }
-            why.utime = acct && acct->ticks > g_tasks[leader].id.cpu_base
-                        ? acct->ticks - g_tasks[leader].id.cpu_base : 0u;
+            why.stime = linux_cpu_of_process(g_tasks[leader].id.tgid);
+            why.utime = linux_ucpu_of_process(g_tasks[leader].id.tgid, why.stime);
+            why.stime -= why.utime;
             /* SIGCHLD unless clone or clone3 named another, or none
              * (exit_sig_other; LTP's clone301 found it ignored). */
             if (g_tasks[leader].id.exit_sig_other != VIBEOS_EXIT_SIG_NONE) {
@@ -1707,6 +1708,9 @@ void hw_task_exit(uint64_t code) {
          * instruction that loads it, with no kernel mapped to report from. */
         hw_spin_lock_named(&g_sched_lock, __func__);
         g_tasks[dying].id.exit_code = code;
+        if (g_tasks[dying].id.is_user) {
+            linux_cpu_leave(dying);
+        }
         hw_spin_unlock(&g_sched_lock);
         vibeos_x86_64_serial_lock();
         hw_log(VIBEOS_LOG_DEBUG, 40u, (uint64_t)g_tasks[dying].id.pid, code,

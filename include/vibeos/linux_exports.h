@@ -43,6 +43,16 @@ int linux_fds_copy(vibeos_procstate_t *dst, vibeos_procstate_t *src);
  * nothing else set them for (limits.c, L2 step 4): the architecture's
  * hw_procstate_new calls it, fork and exec copy instead. */
 void linux_procstate_defaults(vibeos_procstate_t *ps);
+/* CPU ticks the process has run, and how many of `total` were in its own
+ * code: SIGCHLD's si_utime and si_stime (timer.c). */
+uint64_t linux_cpu_of_process(uint32_t tgid);
+uint64_t linux_ucpu_of_process(uint32_t tgid, uint64_t total);
+/* Slot `slot` has a new task: its CPU time counts from here, not from its last
+ * tenant's. */
+void linux_cpu_begin(int slot);
+/* The task in `slot` is ending: what it ran stays with its process. Under the
+ * scheduler's lock, and before anybody joining it is woken. */
+void linux_cpu_leave(int slot);
 int linux_files_leave(vibeos_procstate_t *ps);
 /* A process has ended: the record locks it held end with it (L1 step 6). */
 void linux_locks_exit(uint32_t tgid);

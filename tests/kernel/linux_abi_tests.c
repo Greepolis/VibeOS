@@ -6425,6 +6425,57 @@ static void t_timers(void) {
     r = SYS1(100, tms);
     expect(r == (long)ks_ticks() && ((linux_tms_t *)kf_uptr(tms))->tms_utime == 7,
            "times: the clock in USER_HZ, and the CPU time the process ran");
+    /* The kernel's part of it is told apart (M-273), the process's own and a
+     * reaped child's. */
+    {
+        const linux_tms_t *t = (const linux_tms_t *)kf_uptr(tms);
+        uint64_t ru = kf_ualloc(sizeof(linux_rusage_t));
+        const linux_rusage_t *u = (const linux_rusage_t *)kf_uptr(ru);
+        long cpid;
+        int cslot;
+
+        kf_cpu(3, 0);
+        expect(SYS1(100, tms) >= 0 && t->tms_utime == 7 && t->tms_stime == 3 && t->tms_cstime == 0,
+               "times: what the kernel spent on the process is stime, not utime");
+        expect(SYS2(98, 0, ru) == 0 && u->ru_utime.tv_usec == 70000 && u->ru_stime.tv_usec == 30000,
+               "getrusage: the same split");
+        expect(SYS2(98, LINUX_RUSAGE_THREAD, ru) == 0 && u->ru_utime.tv_usec == 70000 && u->ru_stime.tv_usec == 30000,
+               "and for the thread alone");
+        cpid = SYS0(57);
+        cslot = ks_task_by_pid((uint32_t)cpid);
+        expect(cpid > 0 && cslot >= 0, "fork made a child");
+        if (cpid > 0 && cslot >= 0) {
+            kf_set_current(cslot);
+            kf_cpu(4, 1);
+            kf_cpu(6, 0);
+            (void)vibeos_task_transition((uint32_t)cslot, VIBEOS_TASK_ZOMBIE, "test");
+            kf_set_current(me);
+            expect(SYS4(61, cpid, 0, 0, ru) == cpid && u->ru_utime.tv_usec == 40000 && u->ru_stime.tv_usec == 60000,
+                   "wait4: a child's usage, split");
+            expect(SYS1(100, tms) >= 0 && t->tms_cutime == 4 && t->tms_cstime == 6 && t->tms_stime == 3,
+                   "times: the reaped child's, split too");
+            expect(SYS2(98, LINUX_RUSAGE_CHILDREN, ru) == 0 && u->ru_utime.tv_usec == 40000 && u->ru_stime.tv_usec == 60000,
+                   "and getrusage's children");
+        }
+        /* A thread that ends leaves its time with the process, once. */
+        cslot = kf_spawn(499, 1);
+        ks_id(cslot)->tgid = ks_id(me)->tgid;
+        ks_id(cslot)->is_thread = 1;
+        linux_cpu_begin(cslot);
+        kf_set_current(cslot);
+        kf_cpu(2, 1);
+        kf_cpu(1, 0);
+        kf_set_current(me);
+        expect(SYS1(100, tms) >= 0 && t->tms_utime == 9 && t->tms_stime == 4, "times: every thread's time");
+        linux_cpu_leave(cslot);
+        expect(SYS1(100, tms) >= 0 && t->tms_utime == 9 && t->tms_stime == 4, "and not twice while a thread is ending");
+        (void)vibeos_task_transition((uint32_t)cslot, VIBEOS_TASK_ZOMBIE, "test");
+        (void)vibeos_task_transition((uint32_t)cslot, VIBEOS_TASK_FREE, "test");
+        expect(SYS1(100, tms) >= 0 && t->tms_utime == 9 && t->tms_stime == 4,
+               "nor lost once it has ended");
+        expect(SYS2(98, LINUX_RUSAGE_THREAD, ru) == 0 && u->ru_utime.tv_usec == 70000,
+               "and it is the process's, not the leader's own");
+    }
     expect(SYS2(227, LINUX_CLOCK_REALTIME, ts) == -VIBEOS_EPERM, "setting the clock is refused");
 
     /* A timer that outlives its process is counted, and goes to nobody else:
@@ -9371,16 +9422,6 @@ int test_linux_gaps(void) {
     {
         uint64_t many = kf_ualloc(40u * 4u);
         gap(116, SYS2(116, 40, many) == 0, "setgroups with forty groups");
-    }
-
-    /* times (100), L2: time spent in the kernel is system time. */
-    {
-        uint64_t tms;
-        fresh(71);
-        tms = kf_ualloc(32);
-        kf_cpu(10, 0);
-        (void)SYS1(100, tms);
-        gap(100, ((linux_tms_t *)kf_uptr(tms))->tms_stime > 0, "times reports time spent in the kernel");
     }
 
     /* rt_sigqueueinfo (129) and rt_tgsigqueueinfo (297), L2: a real-time

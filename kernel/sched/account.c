@@ -45,6 +45,7 @@ int vibeos_account_init(uint32_t slots, uint32_t cpus) {
     }
     for (i = 0; i < VIBEOS_ACCOUNT_MAX_SLOTS; i++) {
         g_task[i].ticks = 0;
+        g_task[i].user = 0;
         g_task[i].switches = 0;
         g_task[i].last_ran = 0;
         g_task[i].max_wait = 0;
@@ -61,7 +62,7 @@ int vibeos_account_init(uint32_t slots, uint32_t cpus) {
     return 0;
 }
 
-void vibeos_account_tick(uint32_t cpu, int slot, int slot_is_idle) {
+void vibeos_account_tick(uint32_t cpu, int slot, int slot_is_idle, int user) {
     if (g_slots == 0u) {
         return;
     }
@@ -87,6 +88,9 @@ void vibeos_account_tick(uint32_t cpu, int slot, int slot_is_idle) {
         return;
     }
     g_task[slot].ticks++;   /* one core runs one task */
+    if (user) {
+        g_task[slot].user++;
+    }
     bump(&g_charged);
 }
 

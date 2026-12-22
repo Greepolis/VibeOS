@@ -15,6 +15,7 @@
  * never by the slot alone. */
 
 #include "nt_internal.h"
+#include "vibeos/linux_exports.h"
 
 #define NT_THREAD_ALL_ACCESS        0x001FFFFFu
 #define NT_THREAD_TERMINATE         0x0001u
@@ -240,6 +241,7 @@ static uint32_t thread_spawn_body(nt_mm_t *m, ks_regs_t *frame, uint64_t start, 
         return VIBEOS_STATUS_INVALID_PARAMETER;
     }
     child = ks_id(idx);
+    linux_cpu_begin(idx);
     child->pid = ks_next_pid();
     /* The process's ids from the task they were taken through, while that
      * task is still the one asked for: ks_thread_regs_of checked its tenancy

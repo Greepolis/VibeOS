@@ -213,6 +213,7 @@ typedef struct vibeos_procstate {
     /* CPU ticks of the children this process has reaped: times()'s cutime
      * (docs/abi/ L2 step 3). Kept across exec, as Linux keeps it. */
     uint64_t cpu_children;
+    uint64_t ucpu_children;   /* of those, in user code: cstime is the rest */
     /* Limits, soft and hard (VIBEOS_RLIM_*), and the execution domain a
      * program asked for with personality(). A child has its parent's; exec
      * keeps them. Under files_lock. */

@@ -86,9 +86,11 @@
 
 ### times reports no CPU time
 --- old
-        t.tms_utime = (int64_t)linux_user_hz(linux_cpu_of_process(linux_my_tgid()));
+        t.tms_utime = (int64_t)linux_user_hz(user);
+        t.tms_stime = (int64_t)linux_user_hz(cpu - user);
 +++ new
         t.tms_utime = 0;
+        t.tms_stime = (int64_t)linux_user_hz(cpu - user);
 
 ### timer_settime accepts a flag it does not know
 --- old

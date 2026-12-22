@@ -811,6 +811,19 @@ static inline void hw_perf_add(hw_perf_t *p, uint64_t started) {
 }
 void vibeos_x86_64_syscall_dispatch(vibeos_x86_64_isr_frame_t *frame);
 
+/* Did this tick find the task in its own code? The privilege level says so but
+ * for one case: a system call runs with interrupts off, so a tick that falls
+ * in one waits for the iretq and arrives before a single instruction of the
+ * program has run. Such a tick is the kernel's, and what tells it is that the
+ * program stands exactly where the call returned to. Without this a program
+ * that only made system calls had no system time at all (M-273). */
+static int hw_tick_was_user(hw_cpu_t *cpu, const vibeos_x86_64_isr_frame_t *frame) {
+    uint64_t back = cpu->syscall_rip;
+
+    cpu->syscall_rip = 0;
+    return (frame->cs & 3u) == 3u && frame->rip != back;
+}
+
 /* Called from the assembly common stub with a pointer to the saved frame. */
 void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
     vibeos_trap_frame_t tf;
@@ -896,6 +909,7 @@ void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
                 hw_cpu_t *acpu = hw_this_cpu();
                 int cur = acpu->current_task;
                 int idle = 0;
+                int user = hw_tick_was_user(acpu, frame);
 
                 /* Bounded before it indexes the table, not after. This runs on
                  * every timer interrupt on every core, including before the
@@ -907,7 +921,7 @@ void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
                 } else {
                     idle = g_tasks[cur].id.is_idle;
                 }
-                vibeos_account_tick(acpu->index, cur, idle);
+                vibeos_account_tick(acpu->index, cur, idle, user);
                 /* And the policy's virtual time, which is what it picks by.
                  * Never charged before L2 step 4 either: with every task at
                  * the same virtual time, the policy would pick the lowest slot
@@ -917,7 +931,7 @@ void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
                 }
                 /* And to the CPU-time timers of whatever it was running. */
                 if (cur >= 0 && !idle) {
-                    hw_ptimer_charge_current(cur, (frame->cs & 3u) == 3u);
+                    hw_ptimer_charge_current(cur, user);
                 }
             }
             hw_pic_send_eoi((uint32_t)frame->vector);
@@ -1586,6 +1600,7 @@ void vibeos_x86_64_syscall_dispatch(vibeos_x86_64_isr_frame_t *frame) {
     if (hw_task_hold_while_stopped()) {
         (void)linux_signal_deliver((struct ks_regs *)frame);
     }
+    hw_this_cpu()->syscall_rip = frame->rip;
 }
 
 /* Bring the scheduler up: spawn the initial user tasks, adopt the kernel as a

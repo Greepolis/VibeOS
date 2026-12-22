@@ -24,6 +24,7 @@
 
 typedef struct vibeos_task_account {
     uint64_t ticks;      /* ticks this task was the one running        */
+    uint64_t user;       /* of those, in its own code and not the kernel */
     uint64_t switches;   /* times it was picked to run                 */
     uint64_t last_ran;   /* tick at which it most recently started     */
     uint64_t max_wait;   /* longest gap between being ready and running */
@@ -41,8 +42,11 @@ int vibeos_account_init(uint32_t slots, uint32_t cpus);
  * is a machine nobody can size.
  *
  * A negative slot is a core with no current task at all - early boot, or a core
- * between tasks - and is charged to idle. */
-void vibeos_account_tick(uint32_t cpu, int slot, int slot_is_idle);
+ * between tasks - and is charged to idle.
+ *
+ * `user` says the tick found the task in its own code; the rest of what it is
+ * charged is the kernel working for it. */
+void vibeos_account_tick(uint32_t cpu, int slot, int slot_is_idle, int user);
 
 /* A task has just been picked to run on `cpu`. Records the stamp and the wait,
  * where `ready_since` is the tick it became runnable (0 if unknown, which
