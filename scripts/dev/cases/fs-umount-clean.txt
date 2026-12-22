@@ -1,0 +1,32 @@
+# An unmount lets go of its volume and a mount takes it back (M-261):
+# w_reopen and w_shutdown in kernel/fs/ext4_write.c. Verified by
+# scripts/dev/verify-ext4-shutdown.sh, which asks dumpe2fs.
+#
+#  1. the reopened volume stays stopped. Expect reopen_exercise_failed.
+#  2. the reopened volume does not say it is in use, so a cut would read as
+#     clean. Expect reopen_reads_clean.
+#  3. a sync of a volume that was let go of is an error. Expect
+#     reopen_exercise_failed.
+#
+# Target source: kernel/fs/ext4_write.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-ext4-shutdown.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/ext4_write.c scripts/dev/cases/fs-umount-clean.txt
+
+### the reopened volume stays stopped
+--- old
+    fs->shut = 0;
+    fs->j.dead = 0;
++++ new
+    fs->shut = 0;
+
+### the reopened volume does not say it is in use
+--- old
+    mount_count(fs);
+    return w_sync(fsv);
++++ new
+    return w_sync(fsv);
+
+### a sync of a volume that was let go of is an error
+--- old
+        return 0;   /* everything went out with the shutdown */
++++ new
+        return -VIBEOS_EIO;

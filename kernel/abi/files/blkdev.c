@@ -553,6 +553,26 @@ static int blk_devfs_partuuid(uint32_t i, char *uuid, uint32_t ucap, char *dev, 
     return -1;
 }
 
+int vibeos_blkdev_find(const char *name, uint32_t *disk, uint64_t *first) {
+    uint32_t i, k, rdev;
+    char have[16];
+    blk_target_t d;
+
+    for (i = 0; blk_devfs_disk(i, have, sizeof(have), &rdev) == 0; i++) {
+        for (k = 0; have[k] && have[k] == name[k]; k++) {
+        }
+        if (have[k] == 0 && name[k] == 0) {
+            if (blk_resolve(rdev, &d) != 0) {
+                return -1;
+            }
+            *disk = d.disk;
+            *first = d.first;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 void vibeos_blkdev_reset(void) {
     vibeos_devfs_set_disks(blk_devfs_disk);
     vibeos_devfs_set_partuuids(blk_devfs_partuuid);

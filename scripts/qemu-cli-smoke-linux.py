@@ -1161,6 +1161,32 @@ REPAIR_HOST = None
 REPAIR_DEV_GUEST = "/dev/vdb"
 
 
+def add_data_partition(disk_img, mib=8):
+    """A third partition on the boot disk: a small ext4 labelled vibeos-data
+    that no manifest mounts, for the self-test to mount, unmount and mount again
+    (M-261). The root is in use from the first second to the last, so without
+    this no boot ever let go of a writable volume."""
+    sector = 512
+    end = (os.path.getsize(disk_img) + (1 << 20) - 1) >> 20 << 20
+    with tempfile.TemporaryDirectory(prefix="vibeos-data-") as tmp:
+        img = os.path.join(tmp, "data.img")
+        with open(img, "wb") as f:
+            f.truncate(mib << 20)
+        subprocess.run([shutil.which("mkfs.ext4"), "-q", "-F", "-b", "1024", "-L", "vibeos-data", img],
+                       check=True, stdout=subprocess.DEVNULL)
+        with open(img, "rb") as f:
+            data = f.read()
+    with open(disk_img, "r+b") as f:
+        f.seek(446 + 2 * 16)
+        if f.read(16) != bytes(16):
+            raise SystemExit("qemu-cli-smoke: the boot disk already has a third partition")
+        f.seek(446 + 2 * 16)
+        f.write(bytes([0, 0xFE, 0xFF, 0xFF, 0x83, 0xFE, 0xFF, 0xFF]) +
+                (end // sector).to_bytes(4, "little") + (len(data) // sector).to_bytes(4, "little"))
+        f.seek(end)
+        f.write(data)
+
+
 def make_repair_disk(path):
     global REPAIR_HOST
     REPAIR_HOST = None
@@ -1571,6 +1597,7 @@ def main():
                            capture_output=True, text=True)
         shutil.rmtree(root_tree, ignore_errors=True)
         if r.returncode == 0:
+            add_data_partition(disk_img)
             esp_drive = f"if=none,id=esp,format=raw,file={disk_img}"
         else:
             raise SystemExit("make-boot-disk.py: " + (r.stdout + r.stderr).strip())
@@ -3848,6 +3875,12 @@ def main():
                 # detached volume's journal and cache were never written again.
                 elif not re.search(r"\[IO\] UMOUNT_SYNC at=/mnt rc=0\r?\n", text):
                     problems.append("umount_did_not_sync")
+                # A writable volume unmounted and mounted again (M-261): shut
+                # down each time, and written to in between.
+                if disk_img and not re.search(r"write\(ring3\): DATA_16_one_two_\r?\n", text):
+                    problems.append("volume_not_usable_after_remount")
+                elif disk_img and len(re.findall(r"\[IO\] UMOUNT_CLEAN at=/mnt rc=0\r?\n", text)) < 2:
+                    problems.append("umount_did_not_shut_the_volume")
                 # Job control (docs/shell/s1.md step 1): a background sleep
                 # stopped by SIGTSTP, which ash's jobs calls Stopped - plain,
                 # not "Stopped (signal)", which is SIGSTOP's - then continued

@@ -581,6 +581,10 @@ int hw_map_user_pages(vibeos_hw_aspace_t *as, uint64_t va, uint64_t pages);
 uint64_t hw_proc_cr3(const hw_proc_t *p);
 void hw_pipe_init(void);
 void hw_mount_table_init(void);
+/* The kind of lock a mount has: its holder may do disk I/O and sleep in it,
+ * and the scheduler knows it (M-146). A second user is mount(2)'s own. */
+void hw_vfs_mount_lock(volatile uint32_t *word);
+void hw_vfs_mount_unlock(volatile uint32_t *word);
 uint64_t hw_alloc_kstack(uint64_t *out_base, uint32_t *out_pages);
 /* The word at the base of every kernel stack, and the check that it is still
  * there (task_switch.c): a stack has no guard page below it, so running past

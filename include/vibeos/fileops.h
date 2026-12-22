@@ -81,6 +81,9 @@ vibeos_file_t *vibeos_open_chrdev(uint32_t rdev, uint32_t flags, long *err);
 vibeos_file_t *vibeos_open_blkdev(uint32_t rdev, uint32_t flags, long *err);
 /* Tells /dev which disks there are; with the other files' reset. */
 void vibeos_blkdev_reset(void);
+/* The disk (a ks_disk index) and first sector of the device /dev calls `name`
+ * - "vda3", "sda" - for a mount given a device's path. -1 if there is none. */
+int vibeos_blkdev_find(const char *name, uint32_t *disk, uint64_t *first);
 /* Every disk's partition table is read again at the next question: for a
  * writer that does not go through a block device - the kernel's own table
  * writer (M-294). A write through a block device does this by itself. */

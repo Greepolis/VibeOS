@@ -2924,6 +2924,16 @@ static void t_procdev(void) {
                    dir_type("/dev/disk/by-partuuid", "04030203-0605-0807-090a-0b0c0d0e0f10") == 10 &&
                    dir_type("/dev/disk", "by-partuuid") == 4 && dir_type("/dev", "disk") == 4,
                    "/dev/disk/by-partuuid names a GPT partition by its unique GUID, a link to ../../vdb2 (M-297)");
+            {
+                uint32_t dk = 9u, dk2 = 9u;
+                uint64_t whole = 9u, part = 0u;
+
+                expect(vibeos_blkdev_find("vdb", &dk, &whole) == 0 && dk == 1u && whole == 0u &&
+                       vibeos_blkdev_find("vdb2", &dk2, &part) == 0 && dk2 == 1u && part == 70u &&
+                       vibeos_blkdev_find("vdb9", &dk, &whole) == -1 && vibeos_blkdev_find("vd", &dk, &whole) == -1 &&
+                       vibeos_blkdev_find("vdb22", &dk, &whole) == -1,
+                       "a device's path is its disk and first sector, and a name no device has is none (M-261)");
+            }
             expect(SYS3(89, ustr("/dev/disk/by-partuuid/04030203-0605-0807-090a-0b0c0d0e0f11"), b, 64) == -VIBEOS_ENOENT,
                    "a PARTUUID nobody has is ENOENT (M-297)");
         }

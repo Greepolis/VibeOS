@@ -299,6 +299,14 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
                                    * The answers are the shell's arithmetic. */
                                   "mount -t tmpfs -o size=64k none /mnt && echo MNT_$((2*3)) > /mnt/m && "
                                   "cat /mnt/m && umount /mnt && [ ! -e /mnt/m ] && echo UMNT_$((3*3))\n"
+                                  /* A volume let go of and taken back (M-261):
+                                   * the gate's disk has a small ext4 one. The
+                                   * second write is the check - an unmounted
+                                   * volume was shut down, and takes writes
+                                   * again only if the mount reopened it. */
+                                  "mount -t ext4 LABEL=vibeos-data /mnt && echo one > /mnt/a && umount /mnt && "
+                                  "mount -t ext4 LABEL=vibeos-data /mnt && echo two >> /mnt/a && "
+                                  "echo DATA_$((4*4))_$(cat /mnt/a | tr '\\n' _) && umount /mnt\n"
                                   /* Job control (docs/shell/s1.md step 1): a
                                    * background job stopped by SIGTSTP, which
                                    * ash's jobs must call Stopped, then

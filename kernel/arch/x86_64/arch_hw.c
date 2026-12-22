@@ -1777,7 +1777,7 @@ static hw_mnt_holder_t *hw_mnt_holder(volatile uint32_t *word, int take) {
  * with nothing printed). */
 #define HW_MNT_WAIT_TSC g_tsc_hz
 
-static void hw_vfs_mount_lock(volatile uint32_t *word) {
+void hw_vfs_mount_lock(volatile uint32_t *word) {
     uint64_t start = hw_tsc();
     int said = 0;
     hw_mnt_holder_t *h;
@@ -1827,7 +1827,7 @@ static void hw_vfs_mount_lock(volatile uint32_t *word) {
     }
 }
 
-static void hw_vfs_mount_unlock(volatile uint32_t *word) {
+void hw_vfs_mount_unlock(volatile uint32_t *word) {
     hw_mnt_holder_t *h = hw_mnt_holder(word, 0);
     uint64_t flags = vibeos_x86_64_irq_save();   /* unnamed and released in one step (M-167) */
 

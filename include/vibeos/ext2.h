@@ -148,6 +148,9 @@ typedef struct {
      * a name that does not fold, which the writer does not do yet. */
     uint8_t casefold;
     uint8_t casefold_strict;
+    /* Let go of cleanly (w_shutdown): stopped, and w_reopen may start it
+     * again - which it may not a volume stopped for a fault. */
+    uint8_t shut;
     uint32_t orphan_n;
     uint32_t orphan[32];
     /* Faults the driver met (hierarchy F3 step 3): metadata it read and found

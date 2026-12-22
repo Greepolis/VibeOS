@@ -248,6 +248,10 @@ typedef struct {
      * tell a clean stop from a cut. Nothing is written after it. Optional:
      * settle is asked instead. */
     int (*shutdown)(void *fs);
+    /* A volume that was shut down is mounted again (M-261): it takes writes,
+     * and says on the volume that it is in use. 0 for one that was not shut.
+     * Optional, for a driver whose shutdown leaves nothing to undo. */
+    int (*reopen)(void *fs);
     /* Faults the driver met in what it read (hierarchy F3 step 3): the count,
      * and bit 31 when the volume was stopped for them. Optional. */
     uint32_t (*errors)(void *fs);
@@ -408,6 +412,10 @@ void vibeos_fs_settle_all(void);
  * mounts were asked and how many answered 0. */
 void vibeos_fs_shutdown_all(uint32_t *asked, uint32_t *clean);
 int vibeos_fs_shutdown(vibeos_fsmount_t *mnt);
+int vibeos_fs_reopen(vibeos_fsmount_t *mnt);
+/* How many paths a mount is attached at: a volume may be reached by two, and
+ * is let go of with the last. */
+uint32_t vibeos_fs_attached(const vibeos_fsmount_t *mnt);
 /* The mount's faults, as the driver's errors operation says them; 0 if it has none. */
 uint32_t vibeos_fs_errors(const vibeos_fsmount_t *mnt);
 void vibeos_fs_tick_all(void);

@@ -23,6 +23,7 @@
 #include "vibeos/arch_x86_64.h"
 #include "vibeos/blkdev.h"
 #include "vibeos/exfat.h"
+#include "vibeos/fileops.h"
 #include "vibeos/fat.h"
 #include "vibeos/ext2.h"
 #include "vibeos/anon.h"
@@ -1367,14 +1368,53 @@ static void hw_mount_line(const char *what, const char *at, const char *result) 
  * that is already the root is not mounted a second time; a volume no line
  * names is not mounted at all - there is no /vol<N> since F2 step 3. */
 static int g_mnt_root = -1, g_mnt_boot = -1;
-static hw_lock_t g_mount_op_lock;
+/* A mount's kind of lock, not a spinlock: letting go of a volume and taking it
+ * back are disk I/O, and a spinlock's holder has its interrupts off. */
+static volatile uint32_t g_mount_op_word;
+
+/* The scanned volume a device's path names, or -1. BusyBox's mount looks up
+ * LABEL= and UUID= for itself and passes the device it found, so without this
+ * no program could mount a volume by any name. Only the boot disk is scanned:
+ * a partition of another is not a volume here. */
+static int hw_volume_of_device(const char *path) {
+    uint32_t disk, i;
+    uint64_t first;
+
+    if (vibeos_blkdev_find(path + 5, &disk, &first) != 0 ||
+        vibeos_x86_64_blk_adapter_device(disk) != vibeos_x86_64_blk_device()) {
+        return -1;
+    }
+    for (i = 0; i < g_storage.volume_count && i < VIBEOS_STORAGE_MAX_VOLUMES; i++) {
+        if (g_storage.volume[i].fs_name && g_storage.volume[i].first_lba == first) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
 
 static const char *hw_mount_entry(const vibeos_mounttab_entry_t *e, int root, int boot) {
-    if (e->is_volume || hw_streq(e->what, "boot")) {
+    static const char dev[] = "/dev/";
+    uint32_t p = 0;
+
+    while (dev[p] && e->what[p] == dev[p]) {
+        p++;
+    }
+    /* A path in front of a pseudo filesystem's type is only a name. */
+    if (dev[p] == 0 && !hw_streq(e->type, "tmpfs") && !hw_streq(e->type, "proc") && !hw_streq(e->type, "devtmpfs")) {
+        p = 1;
+    } else {
+        p = 0;
+    }
+    if (p || e->is_volume || hw_streq(e->what, "boot")) {
         int why = 0, idx;
         vibeos_fsmount_t *mnt;
 
-        if (e->is_volume) {
+        if (p) {
+            idx = hw_volume_of_device(e->what);
+            if (idx < 0) {
+                return "not_found";
+            }
+        } else if (e->is_volume) {
             uint32_t n = 0;
             while (e->what[n]) {
                 n++;
@@ -1408,6 +1448,12 @@ static const char *hw_mount_entry(const vibeos_mounttab_entry_t *e, int root, in
                 vibeos_fs_set_flags(mnt, old_flags);
                 vibeos_fs_set_umask(mnt, old_umask);
                 return "attach";
+            }
+            /* Let go of by an earlier unmount: back in use (M-261). Mounted
+             * read-only it stays as it was left, clean. */
+            if ((e->options & VIBEOS_MNT_RO) == 0u && vibeos_fs_reopen(mnt) != 0) {
+                (void)vibeos_fs_detach(e->at);
+                return "io";
             }
             return 0;
         }
@@ -1911,15 +1957,18 @@ void hw_swap_bringup(void) {
 int hw_mount_one(const vibeos_mounttab_entry_t *e) {
     const char *r;
 
-    hw_spin_lock(&g_mount_op_lock);
+    hw_vfs_mount_lock(&g_mount_op_word);
     r = hw_mount_entry(e, g_mnt_root, g_mnt_boot);
-    hw_spin_unlock(&g_mount_op_lock);
+    hw_vfs_mount_unlock(&g_mount_op_word);
     hw_mount_line(e->what, e->at, r ? r : "ok");
     if (!r) {
         return 0;
     }
     if (r[0] == 'n' && r[1] == 'o' && r[2] == 't') {
         return -VIBEOS_ENOENT;   /* not_found: no volume carries that name */
+    }
+    if (r[0] == 'i' && r[1] == 'o') {
+        return -VIBEOS_EIO;      /* io: the volume could not be taken back */
     }
     if (r[0] == 'u') {
         return -VIBEOS_ENODEV;   /* unknown_type: no such filesystem */
@@ -1947,9 +1996,8 @@ int hw_umount_one(const char *path) {
 
     /* What the volume holds goes to it first (M-156): it stays mounted where
      * the scan made it but nothing reaches it once it is detached, so the
-     * shutdown's sync never wrote its journal or its cache again. Before the
-     * lock, which masks interrupts: a sync is disk I/O. A write landing
-     * between the two is synced by the volume's own commit, as any other. */
+     * shutdown's sync never wrote its journal or its cache again. A write
+     * landing between this and the unmount goes out with the shutdown below. */
     if (vibeos_fs_resolve(path, &mnt, &tail) == 0 && *tail == 0 && mnt) {
         int sr = vibeos_fs_sync(mnt);
 
@@ -1963,7 +2011,7 @@ int hw_umount_one(const char *path) {
     mnt = 0;
     tail = 0;
 
-    hw_spin_lock(&g_mount_op_lock);
+    hw_vfs_mount_lock(&g_mount_op_word);
     if (vibeos_fs_resolve(path, &mnt, &tail) != 0 || *tail != 0) {
         mnt = 0;
     }
@@ -1971,17 +2019,31 @@ int hw_umount_one(const char *path) {
     if (r == 0 && mnt) {
         /* What a pseudo filesystem held goes with it, so that it can be
          * mounted again; a volume stays mounted where the scan made it, and
-         * is only no longer reachable. */
+         * is let go of: shut down, so that it says it is clean and the next
+         * mount - or another machine's e2fsck - has nothing to replay
+         * (M-261). Not one still attached somewhere else. */
+        int pseudo = mnt == &g_procfs_mnt || mnt == &g_devfs_mnt;
+
         for (k = 0; k < HW_TMPFS_INSTANCES; k++) {
             if (mnt == &g_tmpfs_pool_mnt[k]) {
                 vibeos_fs_unmount(mnt);
                 vibeos_tmpfs_destroy(&g_tmpfs_pool[k]);
+                pseudo = 1;
             }
         }
         if (mnt == &g_procfs_mnt || mnt == &g_devfs_mnt) {
             vibeos_fs_unmount(mnt);
         }
+        if (!pseudo && vibeos_fs_attached(mnt) == 0u) {
+            int sr = vibeos_fs_shutdown(mnt);
+
+            vibeos_x86_64_serial_lock();
+            vibeos_x86_64_serial_puts("[IO] UMOUNT_CLEAN at=");
+            vibeos_x86_64_serial_puts_name(path);
+            vibeos_x86_64_serial_puts(sr == 0 ? " rc=0\n" : " rc=failed\n");
+            vibeos_x86_64_serial_unlock();
+        }
     }
-    hw_spin_unlock(&g_mount_op_lock);
+    hw_vfs_mount_unlock(&g_mount_op_word);
     return r;
 }

@@ -1115,6 +1115,7 @@ int main(int argc, char **argv) {
     g_writable_dev = argc >= 2 && (strcmp(argv[1], "apply") == 0 || strcmp(argv[1], "powercut") == 0 ||
                                    strcmp(argv[1], "recover") == 0 || strcmp(argv[1], "states") == 0 ||
                      strcmp(argv[1], "shutdown") == 0 || strcmp(argv[1], "cut") == 0 ||
+                     strcmp(argv[1], "reopen") == 0 || strcmp(argv[1], "reclose") == 0 ||
                      strcmp(argv[1], "fault") == 0 || strcmp(argv[1], "marked") == 0 ||
                      strcmp(argv[1], "bitmap") == 0 || strcmp(argv[1], "readonly-mount") == 0);
     if (argc == 3 && strcmp(argv[1], "powercut") == 0) {
@@ -1206,6 +1207,27 @@ int main(int argc, char **argv) {
         }
         if (vibeos_fs_create(&g_mnt, "/after-shutdown", 0644, &n) == 0) {
             fprintf(stderr, "FAIL:ext4_exercise a create after the shutdown was taken\n");
+            return 1;
+        }
+        return save_image();
+    }
+    /* An unmount and a mount again (M-261): the volume takes writes after the
+     * reopen and says it is in use - "reopen" stops there, settled, as a cut -
+     * and "reclose" shuts it down a second time. */
+    if ((strcmp(argv[1], "reopen") == 0 || strcmp(argv[1], "reclose") == 0) && argc == 2) {
+        vibeos_fs_node_t n;
+
+        if (vibeos_fs_create(&g_mnt, "/before", 0644, &n) != 0 || vibeos_fs_shutdown(&g_mnt) != 0 ||
+            vibeos_fs_sync(&g_mnt) != 0 || vibeos_fs_errors(&g_mnt) != 0u) {
+            fprintf(stderr, "FAIL:ext4_exercise create, shutdown and a quiet sync before the reopen\n");
+            return 1;
+        }
+        if (vibeos_fs_reopen(&g_mnt) != 0 || vibeos_fs_create(&g_mnt, "/after", 0644, &n) != 0) {
+            fprintf(stderr, "FAIL:ext4_exercise the reopened volume takes no writes\n");
+            return 1;
+        }
+        if ((argv[1][2] == 'o' ? vibeos_fs_settle(&g_mnt) : vibeos_fs_shutdown(&g_mnt)) != 0) {
+            fprintf(stderr, "FAIL:ext4_exercise settling the reopened volume\n");
             return 1;
         }
         return save_image();

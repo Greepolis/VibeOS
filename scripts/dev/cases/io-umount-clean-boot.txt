@@ -1,0 +1,22 @@
+# The machine's half of M-261: hw_umount_one shuts the volume down, and
+# hw_mount_entry reopens it. The boot's self-test mounts the gate disk's
+# vibeos-data volume, writes, unmounts, mounts again and writes again.
+#
+#  1. the unmount does not shut the volume down. Expect
+#     umount_did_not_shut_the_volume.
+#  2. the mount does not take it back. Expect volume_not_usable_after_remount.
+#
+# Target source: kernel/arch/x86_64/io_bringup.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/io_bringup.c scripts/dev/cases/io-umount-clean-boot.txt
+
+### the unmount does not shut the volume down
+--- old
+        if (!pseudo && vibeos_fs_attached(mnt) == 0u) {
++++ new
+        if (0 && !pseudo && vibeos_fs_attached(mnt) == 0u) {
+
+### the mount does not take it back
+--- old
+            if ((e->options & VIBEOS_MNT_RO) == 0u && vibeos_fs_reopen(mnt) != 0) {
++++ new
+            if (0 && (e->options & VIBEOS_MNT_RO) == 0u && vibeos_fs_reopen(mnt) != 0) {

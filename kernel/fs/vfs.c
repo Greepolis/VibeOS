@@ -1004,6 +1004,21 @@ int vibeos_fs_shutdown(vibeos_fsmount_t *mnt) {
     return r;
 }
 
+int vibeos_fs_reopen(vibeos_fsmount_t *mnt) {
+    int r;
+
+    if (!vibeos_fs_is_mounted(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
+    if (!mnt->ops->reopen) {
+        return 0;
+    }
+    fs_enter(mnt);
+    r = mnt->ops->reopen(mnt->fs);
+    fs_leave(mnt);
+    return r;
+}
+
 void vibeos_fs_shutdown_all(uint32_t *asked, uint32_t *clean) {
     uint32_t i, n = 0, ok = 0;
 
@@ -1238,6 +1253,17 @@ int vibeos_fs_detach(const char *path) {
     }
     mt_unlock();
     return -1;
+}
+
+uint32_t vibeos_fs_attached(const vibeos_fsmount_t *mnt) {
+    uint32_t i, n = 0;
+
+    mt_lock();
+    for (i = 0; i < g_mount_count; i++) {
+        n += g_mounts[i].mnt == mnt ? 1u : 0u;
+    }
+    mt_unlock();
+    return n;
 }
 
 static vibeos_fs_busy_query_t g_busy_query;

@@ -111,6 +111,7 @@ void ext4_w_mount(vibeos_ext2_t *fs) {
     uint32_t compat, known_ro;
 
     fs->writable = 0;
+    fs->shut = 0;
     fs->orphan_n = 0;
     pa_drop(fs, 0);
     fs->pa_next = 0;
@@ -3723,6 +3724,9 @@ static int w_statfs(void *fsv, vibeos_fs_statfs_t *out) {
 static int w_sync(void *fsv) {
     vibeos_ext2_t *fs = (vibeos_ext2_t *)fsv;
 
+    if (fs->shut) {
+        return 0;   /* everything went out with the shutdown */
+    }
     if (ext4_j_sync(fs) != 0) {
         return -VIBEOS_EIO;
     }
@@ -3732,6 +3736,9 @@ static int w_sync(void *fsv) {
 static int w_settle(void *fsv) {
     vibeos_ext2_t *fs = (vibeos_ext2_t *)fsv;
 
+    if (fs->shut) {
+        return 0;
+    }
     if (ext4_j_settle(fs) != 0) {
         return -VIBEOS_EIO;
     }
@@ -3808,7 +3815,7 @@ void ext4_w_fault_apply(vibeos_ext2_t *fs) {
 static uint32_t w_errors(void *fsv) {
     const vibeos_ext2_t *fs = (const vibeos_ext2_t *)fsv;
 
-    return (__atomic_load_n(&fs->fault_n, __ATOMIC_RELAXED) & 0x7FFFFFFFu) | (fs->j.dead ? 0x80000000u : 0u);
+    return (__atomic_load_n(&fs->fault_n, __ATOMIC_RELAXED) & 0x7FFFFFFFu) | (fs->j.dead && !fs->shut ? 0x80000000u : 0u);
 }
 
 /* Clean, and said so: VALID_FS back in the superblock through the journal,
@@ -3839,7 +3846,25 @@ static int w_shutdown(void *fsv) {
      * journal answers that with EROFS. */
     fs->writable = 0;
     fs->j.dead = 1;
+    fs->shut = rc == 0;
     return rc;
+}
+
+/* An unmounted volume mounted again (M-261). The driver's state was kept, and
+ * the log is empty, so what a mount does and this does not have to is read;
+ * what it does have to is take VALID_FS off before the first write, or a cut
+ * after it would read as clean. */
+static int w_reopen(void *fsv) {
+    vibeos_ext2_t *fs = (vibeos_ext2_t *)fsv;
+
+    if (!fs->shut) {
+        return 0;
+    }
+    fs->shut = 0;
+    fs->j.dead = 0;
+    fs->writable = 1;
+    mount_count(fs);
+    return w_sync(fsv);
 }
 
 static int w_tick(void *fsv) {
@@ -4858,6 +4883,7 @@ static const vibeos_fs_ops_t g_ext4_rw = {
     .settle = w_settle,
     .tick = w_tick,
     .shutdown = w_shutdown,
+    .reopen = w_reopen,
     .errors = w_errors,
     .release_node = w_release_node,
     .serialize = 1,

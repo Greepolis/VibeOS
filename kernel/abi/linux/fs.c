@@ -1309,8 +1309,8 @@ static long linux_sys_sync(void) {
  * program's mount and the boot's obey one set of rules: the source is a
  * volume's UUID= or LABEL=, or anything at all for a filesystem with no
  * volume (tmpfs, proc, devtmpfs); the data is the manifest's options (mode=,
- * size=, ro, ...). A device path names no volume here - there are no block
- * device nodes - and is ENODEV for a disk filesystem's type. MS_REMOUNT,
+ * size=, ro, ...). A device's path names the volume the boot's scan found on
+ * it: BusyBox's mount turns LABEL= into one before it calls. MS_REMOUNT,
  * MS_BIND, MS_MOVE and the propagation flags are EINVAL: none of them is
  * implemented, and a flag ignored would be a mount other than the one asked
  * for. */

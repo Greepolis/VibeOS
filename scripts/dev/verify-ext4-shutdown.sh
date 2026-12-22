@@ -13,7 +13,9 @@
 #     dumpe2fs must say "not clean" - the volume was never let go of - and
 #     still need no replay, because the log was emptied.
 #
-# dumpe2fs is the judge because it is not ours. Prints ext4_shutdown=ok,
+# The last two modes shut it down and reopen it, as an unmount and a mount do
+# (M-261): "not clean" while in use, "clean" once shut down again, both files
+# there. dumpe2fs is the judge because it is not ours. Prints ext4_shutdown=ok,
 # =skip reason=..., or =FAILED reason=...
 
 set -u
@@ -26,7 +28,7 @@ fail() {
     echo "ext4_shutdown=FAILED reason=$2"
     exit 1
 }
-for tool in mkfs.ext4 e2fsck dumpe2fs; do
+for tool in mkfs.ext4 e2fsck dumpe2fs debugfs; do
     command -v "$tool" > /dev/null 2>&1 || { echo "ext4_shutdown=skip reason=no_$tool"; exit 0; }
 done
 cmake --build "$B" --target vibeos_ext4_exercise > /dev/null 2>&1 || true
@@ -42,7 +44,7 @@ features_of() {
     dumpe2fs -h "$1" 2> /dev/null | sed -n 's/^Filesystem features: *//p'
 }
 
-for mode in shutdown cut; do
+for mode in shutdown cut reopen reclose; do
     mkdir -p "$T/$mode"
     truncate -s 16M "$T/$mode/fs.img"
     mkfs.ext4 -q -F -b 4096 -O metadata_csum "$T/$mode/fs.img" > "$T/mkfs.log" 2>&1 ||
@@ -60,5 +62,17 @@ s="$(state_of "$T/shutdown/fs.img")"
 e2fsck -fn "$T/shutdown/fs.img" > "$T/fsck.log" 2>&1 || fail "$(sed -n 2p "$T/fsck.log")" shutdown_fsck
 s="$(state_of "$T/cut/fs.img")"
 [ "$s" = "not clean" ] || fail "after a cut the state is '$s'" cut_reads_clean
+
+s="$(state_of "$T/reopen/fs.img")"
+[ "$s" = "not clean" ] || fail "reopened and in use, the state is '$s'" reopen_reads_clean
+s="$(state_of "$T/reclose/fs.img")"
+[ "$s" = "clean" ] || fail "shut down a second time, the state is '$s'" reclose_not_clean
+for mode in reopen reclose; do
+    e2fsck -fn "$T/$mode/fs.img" > "$T/fsck.log" 2>&1 || fail "$(sed -n 2p "$T/fsck.log")" "${mode}_fsck"
+    for f in before after; do
+        debugfs -R "stat /$f" "$T/$mode/fs.img" 2> /dev/null | grep -q '^Inode:' ||
+            fail "/$f is not on the volume" "${mode}_lost_a_file"
+    done
+done
 
 echo "ext4_shutdown=ok"
