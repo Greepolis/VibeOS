@@ -41,20 +41,20 @@ copy-on-write fork · filesystems · TCP/IP · QEMU
   storage works: `arch_prctl(ARCH_SET_FS)` writes the MSR and the base is
   restored on every context switch.
 - **Unmodified static Linux programs**: a static musl binary and a static
-  BusyBox, neither built by this project, run from the boot volume. BusyBox
+  BusyBox, neither built by this project, run from the root volume. BusyBox
   dispatches on its own name, reads and lists files, and its shell parses
   scripts, searches `PATH`, forks and execs.
 - **Copy-on-write fork**: `fork` shares the parent's pages read-only instead of
-  copying them, and a write faults and duplicates just that page. Measured at
-  boot: 1221 pages shared, 24 later copied.
+  copying them, and a write faults and duplicates just that page. The boot
+  reports how many were shared and how many copied, a small part of them.
 - **Signals**: raised, masked, queued, and delivered on the way back to user
   space with the frame built on the process's own stack below the red zone;
   `rt_sigreturn` restores it. Verified by a program built against a real C
   library, so the handler returns through that library's own trampoline.
 - **Pipes**: `pipe2`, `dup`, `dup2`, descriptors inherited across `fork` and
   released on exit, and `SIGPIPE` for a write with no reader. The boot
-  self-test runs `ls /EFI/BOOT | wc -l` in BusyBox's shell - 13 on a full
-  build - and the gate fails if the pipeline does not complete.
+  self-test runs `ls /usr/bin | wc -l` in BusyBox's shell, and the gate fails
+  if the pipeline does not complete.
 - **Linux programs, including dynamic ones**: static, position-independent and
   dynamically linked binaries all run - the last of those has its interpreter
   mapped alongside it and entered first, which is what lets ordinary Linux
@@ -160,7 +160,7 @@ ctest --test-dir build --output-on-failure
 Notes:
 - CI uses required boot gates: host tests + OVMF smoke + boot-to-CLI smoke, while the direct-loader probe is informational. Filesystem-sensitive changes additionally run the targeted Filesystem Runtime Gate.
 - The boot-to-CLI gate (`scripts/qemu-cli-smoke-linux.py`) is not a token grep: it boots four vCPUs under pure TCG, asserts state invariants (a non-zero DHCP lease, all cores online, no unexpected fault, no panic) and completes a TCP round trip to a host echo server. It also asserts that the programs did their work: the unmodified Linux binary ran with the right `argv`, BusyBox dispatched an applet and touched files, its interactive shell ran a builtin and exec'd through `PATH`, a pipeline completed, signals were delivered, and the on-screen terminal was not empty. It distinguishes "produced nothing", "went quiet" and "still talking" so a hang is diagnosable from the log alone.
-- Beyond the boot gates, CI runs a gcc/clang x Debug/Release matrix, the host suites under AddressSanitizer and UndefinedBehaviorSanitizer, CodeQL static analysis, a libFuzzer harness over the network receive path, and a nightly job that boots repeatedly and fuzzes for longer. Dependabot tracks the actions and the submodules.
+- Beyond the boot gates, CI runs a gcc/clang x Debug/Release matrix, the host suites under AddressSanitizer and UndefinedBehaviorSanitizer, five static analysers (CodeQL, clang's analyzer, Semgrep, Cppcheck, clang-tidy), a libFuzzer harness over the network receive path, and a nightly job that boots repeatedly and fuzzes for longer. Dependabot tracks the actions and the submodules.
 - `qemu-system-x86_64 -kernel` has known compatibility limits with ELF64/Multiboot2 images in newer QEMU builds. The direct-loader probe classifies these loader-side incompatibilities separately from real boot regressions.
 - Bootloader artifacts use a validated EFI conversion flow (`bootloader.elf` -> `bootloader.efi`) with fail-fast PE32+ and relocation checks.
 - OVMF smoke emits structured diagnostics (`qemu-ovmf-summary.txt`) with explicit status reasons, selected boot profile, and last observed boot phase.
@@ -203,13 +203,24 @@ The ESP image is built by a self-contained FAT16 writer (`scripts/make_esp_image
 ## Project Structure
 
 - `boot/`: bootloader and firmware handoff code (UEFI path + helpers)
-- `kernel/`: kernel subsystems (`core`, `sched`, `mm`, `ipc`, `proc`, `arch`)
-- `user/`: user-space services/runtime scaffolding (`init`, `servicemgr`, `fs`, `net`, `drivers`, `compat`)
+- [`kernel/`](kernel/README.md): the kernel - the x86-64 layer (`arch`), memory
+  (`mm`), tasks (`sched`), filesystems (`fs`), block devices and the terminal
+  (`io`), the network (`net`), and the Linux and NT personalities (`abi`)
+- [`user/`](user/README.md): the native programs (`prog`), the login, the
+  VibeOS shell (`vsh`) and the Windows DLLs (`win`)
 - `include/`: public/internal subsystem headers
-- `tests/`: host-side integration and subsystem regression suite
+- [`tests/`](tests/README.md): the host suite, fuzzers, guest programs and the
+  corpus compared with Linux
+- `scripts/`: building images and booting them; [`scripts/dev/`](scripts/dev/README.md)
+  is what a developer runs
+- [`tools/`](tools/README.md): programs the build calls (signing, embedding)
+- `third_party/`: vendored dependencies, each under its own licence
 - `docs/`: architecture specs and progress tracking, published as a site by
   the Pages workflow (its table of contents is generated from the directory, so
   a new document appears without anyone remembering to list it)
+
+Some directories hold host-tested models that nothing on the machine runs; the
+README in each says so.
 
 ## Development Tools
 
