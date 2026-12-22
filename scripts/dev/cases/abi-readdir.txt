@@ -44,6 +44,6 @@
 
 ### names are cut at fifteen bytes
 --- old
-    if (vibeos_fs_list_at(f->mnt, tail, (uint32_t)(index - 2u), out->name, sizeof(out->name),
+    if (vibeos_fs_list_at(f->mnt, tail, index - 2u, out->name, sizeof(out->name), &is_dir, &next, &g) != 0) {
 +++ new
-    if (vibeos_fs_list_at(f->mnt, tail, (uint32_t)(index - 2u), out->name, 16u,
+    if (vibeos_fs_list_at(f->mnt, tail, index - 2u, out->name, 16u, &is_dir, &next, &g) != 0) {

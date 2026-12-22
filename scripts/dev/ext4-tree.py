@@ -236,6 +236,9 @@ def scenario(which="main"):
     c(("unlink", "/fillme/f00007"))
     c(("unlink", "/fillme/f00150"))
     c(("create", "/fillme/f99999", "644"))                        # into a record one of those left behind
+    c(("mkdir", "/emptied"))
+    c(("fill", "/emptied", 300, 3100))
+    c(("empty", "/emptied"))                                      # removed while it is listed, as rm -r does
     # --- attributes ----------------------------------------------------------
     c(("chmod", "/b", "600"))
     c(("chmod", "/d1", "700"))
@@ -297,6 +300,9 @@ def apply_one(root, cmd, meta):
         os.chmod(hp(cmd[1]), 0o755)  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
     elif name == "rmdir":
         os.rmdir(hp(cmd[1]))
+    elif name == "empty":
+        for entry in os.listdir(hp(cmd[1])):
+            os.unlink(os.path.join(hp(cmd[1]), entry))
     elif name == "unlink":
         os.unlink(hp(cmd[1]))
     elif name in ("rename", "renamenx"):

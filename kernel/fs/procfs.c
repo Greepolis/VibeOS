@@ -1148,6 +1148,60 @@ static int pf_list(void *fs, const char *path, uint32_t index, char *name, uint3
     return -VIBEOS_ENOTDIR;   /* a file, not a directory: nothing to list */
 }
 
+/* The same by position. A process, a thread and a descriptor stand where their
+ * own number puts them, as on Linux: `ps` reads /proc while processes end, and
+ * counted from the first pid each time, one that ended moved every later one
+ * down and a live process was left out of the list (M-334). */
+static int pf_list_from(void *fs, const char *path, uint64_t pos, char *name, uint32_t cap, int *out_is_dir,
+                        uint64_t *next) {
+    const vibeos_procfs_t *pf = (const vibeos_procfs_t *)fs;
+    pf_where_t w;
+    pf_out_t o = {name, cap - 1u, 0, 0};
+    uint64_t fixed = 0, size;
+    uint32_t id = 0;
+    int r = cap == 0u ? -1 : pf_parse(pf, path, &w), dir = 1;
+
+    if (r != 0) {
+        return r;
+    }
+    while (*path == '/') {
+        path++;
+    }
+    if (w.kind == PF_K_DIR && *path == 0) {
+        while (pf_static_entry(pf, path, (uint32_t)fixed, name, cap, 0, 0) == 0) {
+            fixed++;
+        }
+        fixed += 2u;   /* self and mounts */
+        if (pos >= fixed) {
+            id = pf->next_pid && pos - fixed < 0xFFFFFFFFull ? pf->next_pid((uint32_t)(pos - fixed)) : 0u;
+        }
+    } else if (w.kind == PF_K_ENTRY && g_pid_files[w.arg].type == PF_E_TASKS) {
+        id = pf->next_tid && pos < 0xFFFFFFFFull ? pf->next_tid(w.p.tgid ? w.p.tgid : w.p.pid, (uint32_t)pos) : 0u;
+    } else if (w.kind == PF_K_ENTRY && g_pid_files[w.arg].type == PF_E_DIR) {
+        if (!pf->next_fd || pos >= 0xFFFFFFFFull || pf->next_fd(w.pid, (uint32_t)pos, &id) != 0) {
+            return -1;
+        }
+        dir = 0;
+        fixed = 1;   /* a descriptor is numbered from nought: the next is one on */
+    } else {
+        fixed = ~0ull;
+    }
+    if (pos < fixed && dir) {
+        *next = pos + 1u;
+        return pos < (1u << 20) ? pf_list(fs, path, (uint32_t)pos, name, cap, &size, out_is_dir) : -1;
+    }
+    if (dir && id == 0u) {
+        return -1;
+    }
+    pf_u(&o, id);
+    name[o.len < cap - 1u ? o.len : cap - 1u] = 0;
+    if (out_is_dir) {
+        *out_is_dir = dir;
+    }
+    *next = fixed + id;
+    return 0;
+}
+
 /* Writing (docs/abi/ L7). A tunable takes what is written as its new value;
  * any other file opens for writing, as Linux's do for the superuser, and
  * refuses the write itself with EIO. A write of nothing is the open asking
@@ -1212,6 +1266,7 @@ static const vibeos_fs_ops_t g_procfs_ops = {
     .truncate = pf_truncate,
     .create = pf_create,
     .list = pf_list,
+    .list_from = pf_list_from,
     .readlink = pf_readlink,
     .statfs = pf_statfs,
 };

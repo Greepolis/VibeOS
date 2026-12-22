@@ -298,16 +298,26 @@ static int guard_holds(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_
     return 0;
 }
 
-int vibeos_fs_list_at(vibeos_fsmount_t *mnt, const char *path, uint32_t index, char *name, uint32_t name_cap,
-                      uint64_t *out_size, int *out_is_dir, const vibeos_fs_guard_t *g) {
+int vibeos_fs_list_at(vibeos_fsmount_t *mnt, const char *path, uint64_t pos, char *name, uint32_t name_cap,
+                      int *out_is_dir, uint64_t *next, const vibeos_fs_guard_t *g) {
+    uint64_t size = 0;
     int r;
 
-    if (!vibeos_fs_is_mounted(mnt) || !path) {
+    if (!vibeos_fs_is_mounted(mnt) || !path || !name || name_cap == 0u) {
         return -1;
     }
     names_enter(mnt);
     if ((r = guard_holds(mnt, path, g)) == 0) {
-        r = vibeos_fs_list(mnt, path, index, name, name_cap, out_size, out_is_dir);
+        if (mnt->ops->list_from) {
+            fs_enter(mnt);
+            r = mnt->ops->list_from(mnt->fs, path, pos, name, name_cap, out_is_dir, next);
+            fs_leave(mnt);
+        } else if (pos >= (1u << 20)) {
+            r = -1;   /* no directory here is this long: a cursor gone wrong */
+        } else {
+            *next = pos + 1u;
+            r = vibeos_fs_list(mnt, path, (uint32_t)pos, name, name_cap, &size, out_is_dir);
+        }
     }
     names_leave(mnt);
     return r;

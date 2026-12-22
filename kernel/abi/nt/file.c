@@ -233,6 +233,23 @@ static void nt_root(char *out, uint32_t cap) {
     out[i] = 0;
 }
 
+/* A description's path - the machine's - as the process rooted at `root` would
+ * write it, or 0 for one outside it: a handle that came in from a parent. */
+static const char *nt_in_root(const char *path, const char *root) {
+    uint32_t n = 0;
+
+    if (root[0] == '/' && root[1] == 0) {
+        return path;
+    }
+    while (root[n]) {
+        if (path[n] != root[n]) {
+            return 0;
+        }
+        n++;
+    }
+    return path[n] == '/' ? path + n : path[n] == 0 ? "/" : 0;
+}
+
 static void nt_case_resolve(char *path) {
     char root[VIBEOS_PATH_MAX];
     uint32_t start = 1, end;
@@ -911,11 +928,21 @@ static uint32_t nt_utf16_put(const char *s, uint8_t *b, uint32_t at, uint32_t ca
 }
 
 static uint32_t nt_name_info(uint8_t *b, uint32_t at, uint32_t cap, const vibeos_file_t *f) {
-    char path[VIBEOS_FILE_PATH];
+    char path[VIBEOS_FILE_PATH], root[VIBEOS_PATH_MAX];
+    const char *name;
     uint32_t n;
 
     (void)vibeos_file_path_copy(f, path);
-    n = nt_utf16_put(path, b, at + 4u, cap);
+    /* From the process's root: a program in a chroot was told where on the
+     * machine it is (M-289). Of a file outside, its own name and no more. */
+    nt_root(root, sizeof(root));
+    name = nt_in_root(path, root);
+    if (!name) {
+        for (name = path, n = 0; path[n]; n++) {
+            name = path[n] == '/' ? path + n : name;
+        }
+    }
+    n = nt_utf16_put(name, b, at + 4u, cap);
 
     if (cap >= at + 4u) {
         put32(b, at, 2u * n);
@@ -1634,11 +1661,13 @@ static uint32_t nt_dir_name_at(uint32_t cls) {
 static long nt_query_directory_file(uint64_t file, uint64_t event, uint64_t apc, uint64_t iosb_u,
                                     uint64_t out, uint64_t len, uint64_t cls, uint64_t single,
                                     uint64_t mask_u, uint64_t restart) {
-    uint8_t b[4096];
+    uint8_t b[3584];   /* what does not fit comes with the next call; the frame has a limit */
     uint32_t name_at = nt_dir_name_at((uint32_t)cls), used = 0, last = 0, st, cap, entries = 0, k0;
     vibeos_file_t *f;
     int first, short_of = 0;
     uint64_t pos0;
+    char root[VIBEOS_PATH_MAX];
+    vibeos_cred_t who;
     char mask0[sizeof(((vibeos_file_t *)0)->nt_mask)];
 
     if (apc != 0u) {
@@ -1707,6 +1736,8 @@ static long nt_query_directory_file(uint64_t file, uint64_t event, uint64_t apc,
         f->nt_mask[0] = 0;
     }
     cap = len < sizeof(b) ? (uint32_t)len : (uint32_t)sizeof(b);
+    nt_cred(&who);
+    nt_root(root, sizeof(root));
     /* All of it, once: the gaps that align each entry to eight bytes are
      * copied out with the entries, and were the kernel's stack (v7 review). */
     for (k0 = 0; k0 < cap; k0++) {
@@ -1722,7 +1753,7 @@ static long nt_query_directory_file(uint64_t file, uint64_t event, uint64_t apc,
             break;
         }
         if (got == VIBEOS_READDIR_SKIP || !nt_mask_match(f->nt_mask, de.name)) {
-            f->pos++;
+            f->pos = de.next;
             continue;
         }
         nl = nt_utf16_put(de.name, b, 0u, 0u);   /* its length in UTF-16 units */
@@ -1742,8 +1773,13 @@ static long nt_query_directory_file(uint64_t file, uint64_t event, uint64_t apc,
         s.mode = de.mode;
         s.ino = de.ino;
         {
-            /* What stat would say of it: its size and times, by its path. */
+            /* What stat would say of it to the caller: its size and times, by
+             * its path. The walk was the kernel's own, so it went through a
+             * link to a file the caller may not reach, or out of its root,
+             * and said how large that was (M-289). Refused, the entry keeps
+             * its name and its kind. */
             char child[VIBEOS_FILE_PATH];
+            const char *inside;
             uint32_t p = vibeos_file_path_copy(f, child), q = 0;
             vibeos_path_t w;
 
@@ -1754,7 +1790,8 @@ static long nt_query_directory_file(uint64_t file, uint64_t event, uint64_t apc,
                 child[p++] = de.name[q++];
             }
             child[p] = 0;
-            if (vibeos_path_walk("/", "/", child, 0u, &w) == 0) {
+            inside = nt_in_root(child, root);
+            if (inside && vibeos_path_walk_as(root, root, inside, 0u, &who, &w) == 0 && w.exists) {
                 vibeos_file_stat_from_node(&s, &w.node);
             }
         }
@@ -1785,7 +1822,7 @@ static long nt_query_directory_file(uint64_t file, uint64_t event, uint64_t apc,
         last = at;
         used = at + rec;
         entries++;
-        f->pos++;
+        f->pos = de.next;
         if (single) {
             break;
         }

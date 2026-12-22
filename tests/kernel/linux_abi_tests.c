@@ -1774,6 +1774,92 @@ static const linux_dirent64_t *dent_named(uint64_t buf, long n, const char *name
     return 0;
 }
 
+/* A process that ends while /proc is read takes nobody else out of the listing
+ * (M-334): `ps` left out a shell that was running, one boot in many. */
+static void t_proc_listing(void) {
+    uint64_t buf;
+    int slot[4], k;
+    uint32_t seen[4] = {0, 0, 0, 0};
+    long fd, n, off;
+    int64_t at = 0;
+
+    fresh(120);
+    buf = kf_ualloc(4096);
+    for (k = 0; k < 4; k++) {
+        slot[k] = kf_spawn(601u + (uint32_t)k, 120);
+    }
+    fd = SYS4(257, (uint64_t)-100, ustr("/proc"), 0x10000u /* O_DIRECTORY */, 0);
+    expect(fd >= 0, "/proc opens");
+    /* One entry at a time; the first two processes end once they are read. */
+    while ((n = SYS3(217, (uint64_t)fd, buf, 32)) > 0) {
+        for (off = 0; off < n; off += dent(buf, off)->d_reclen) {
+            const linux_dirent64_t *d = dent(buf, off);
+
+            expect(d->d_off > at, "and every position is past the one before");
+            at = d->d_off;
+            for (k = 0; k < 4; k++) {
+                if (atoi(d->d_name) != 601 + k) {
+                    continue;
+                }
+                seen[k]++;
+                if (k < 2) {
+                    (void)vibeos_task_transition((uint32_t)slot[k], VIBEOS_TASK_ZOMBIE, "test");
+                    (void)vibeos_task_transition((uint32_t)slot[k], VIBEOS_TASK_FREE, "test");
+                }
+            }
+        }
+    }
+    expect(n == 0 && seen[0] == 1u && seen[1] == 1u && seen[2] == 1u && seen[3] == 1u,
+           "each process is listed once, those after one that ended too");
+    expect(SYS1(3, (uint64_t)fd) == 0, "closed");
+    /* fd/ keeps its places the same way: rm of what is listed, for a closer. */
+    {
+        long a = SYS4(257, (uint64_t)-100, ustr("/proc"), 0, 0), b = SYS4(257, (uint64_t)-100, ustr("/proc"), 0, 0);
+        int saw_b = 0;
+
+        fd = SYS4(257, (uint64_t)-100, ustr("/proc/self/fd"), 0x10000u, 0);
+        expect(a >= 0 && b > a && fd >= 0, "two descriptors and their directory");
+        while ((n = SYS3(217, (uint64_t)fd, buf, 32)) > 0) {
+            int num = atoi(dent(buf, 0)->d_name);
+
+            if (dent(buf, 0)->d_name[0] != '.' && num == (int)a) {
+                (void)SYS1(3, (uint64_t)a);
+            }
+            saw_b += dent(buf, 0)->d_name[0] != '.' && num == (int)b;
+        }
+        expect(saw_b == 1, "a descriptor closed while they are listed hides no other");
+        (void)SYS1(3, (uint64_t)b);
+        (void)SYS1(3, (uint64_t)fd);
+    }
+}
+
+/* rm -r: every entry removed as it is read, and none is stepped over (M-258). */
+static void t_listing_removes(void) {
+    char path[64];
+    uint64_t buf;
+    long fd, n, off, removed = 0;
+    int i;
+
+    fresh(121);
+    buf = kf_ualloc(4096);
+    (void)SYS2(83, ustr("/tmp/rmr"), 0755);
+    for (i = 0; i < 60; i++) {
+        snprintf(path, sizeof(path), "/tmp/rmr/f%02d", i);
+        tmp_put(path, "x");
+    }
+    fd = SYS4(257, (uint64_t)-100, ustr("/tmp/rmr"), 0x10000u /* O_DIRECTORY */, 0);
+    while ((n = SYS3(217, (uint64_t)fd, buf, 256)) > 0) {
+        for (off = 0; off < n; off += dent(buf, off)->d_reclen) {
+            if (dent(buf, off)->d_name[0] != '.') {
+                snprintf(path, sizeof(path), "/tmp/rmr/%s", dent(buf, off)->d_name);
+                removed += SYS1(87, ustr(path)) == 0;
+            }
+        }
+    }
+    expect(removed == 60 && SYS1(3, (uint64_t)fd) == 0 && SYS1(84 /* rmdir */, ustr("/tmp/rmr")) == 0,
+           "a directory emptied while it is listed is empty at the end");
+}
+
 static void t_directories(void) {
     static const char longname[] = "a name far longer than fifteen bytes, with spaces.txt";
     char path[96];
@@ -6457,6 +6543,18 @@ static void t_timers(void) {
             expect(SYS2(98, LINUX_RUSAGE_CHILDREN, ru) == 0 && u->ru_utime.tv_usec == 40000 && u->ru_stime.tv_usec == 60000,
                    "and getrusage's children");
         }
+        /* A child that had waited for children of its own passes theirs on. */
+        cpid = SYS0(57);
+        cslot = ks_task_by_pid((uint32_t)cpid);
+        if (cpid > 0 && cslot >= 0) {
+            ks_ps(cslot)->cpu_children = 50;
+            ks_ps(cslot)->ucpu_children = 20;
+            linux_cpu_children_leave(cslot, ks_ps(cslot));
+            (void)vibeos_task_transition((uint32_t)cslot, VIBEOS_TASK_ZOMBIE, "test");
+            expect(SYS4(61, cpid, 0, 0, ru) == cpid && u->ru_utime.tv_usec == 200000 && u->ru_stime.tv_usec == 300000 &&
+                       SYS1(100, tms) >= 0 && t->tms_cutime == 24 && t->tms_cstime == 36,
+                   "wait4 and times: a grandchild's time, waited for by the child");
+        }
         /* A thread that ends leaves its time with the process, once. */
         cslot = kf_spawn(499, 1);
         ks_id(cslot)->tgid = ks_id(me)->tgid;
@@ -8328,7 +8426,62 @@ static void t_pool_shares(void) {
     expect(added == 256u && r == -VIBEOS_ENOSPC, "one process holds half of epoll's entries, then ENOSPC");
     ks_id(me)->tgid = 95;
     expect(SYS4(233, (uint64_t)ep[19], 1, (uint64_t)fd[0], ev) == 0, "and another process still adds one");
-    ks_id(me)->tgid = 94;
+    {
+        /* M-267: 1 + 8 + 8 + 8 epolls, each watching the whole level below. No
+         * chain is longer than four. A look at the top asks 8 + 64 + 512
+         * entries, and 64 more for each one the last level watches: six fit
+         * in 1024 and the seventh does not. */
+        long lv[4][8], v = 0;
+        uint32_t l, before = 0;
+        int built = 1;
+
+        for (i = 0; i < 20u; i++) {
+            (void)SYS1(3, (uint64_t)ep[i]);
+        }
+        me = fresh(94);
+        ev = kf_ualloc(sizeof(linux_epoll_event_t));
+        ((linux_epoll_event_t *)kf_uptr(ev))->events = 1;
+        fd[0] = SYS2(290, 0, 0);
+        for (l = 0; l < 4u; l++) {
+            for (i = 0; i < (l == 0u ? 1u : 8u); i++) {
+                built &= (lv[l][i] = SYS1(291, 0)) >= 0;
+            }
+        }
+        for (l = 0; l < 3u; l++) {
+            for (i = 0; i < (l == 0u ? 1u : 8u); i++) {
+                for (k = 0; k < 8u; k++) {
+                    built &= SYS4(233, (uint64_t)lv[l][i], 1, (uint64_t)lv[l + 1u][k], ev) == 0;
+                }
+            }
+        }
+        for (i = 0; i < 6u; i++) {
+            built &= SYS4(233, (uint64_t)lv[3][i], 1, (uint64_t)fd[0], ev) == 0;
+        }
+        before = linux_epoll_entries();
+        v = SYS4(233, (uint64_t)lv[3][6], 1, (uint64_t)fd[0], ev);
+        expect(built && v == -VIBEOS_EINVAL && linux_epoll_entries() == before,
+               "epolls that multiply a look past its bound: EINVAL, and nothing is added");
+        expect(SYS4(233, (uint64_t)lv[0][0], 1, (uint64_t)fd[0], ev) == 0 &&
+               SYS4(232, (uint64_t)lv[0][0], kf_ualloc(128), 8, 0) == 0,
+               "one more at the top is one more, and the look ends");
+        for (l = 0; l < 4u; l++) {
+            for (i = 0; i < (l == 0u ? 1u : 8u); i++) {
+                (void)SYS1(3, (uint64_t)lv[l][i]);
+            }
+        }
+        for (i = 0; i < 20u; i++) {
+            ep[i] = SYS1(291, 0);
+        }
+        for (i = 0; i < 16u; i++) {
+            fd[i] = i == 0u ? fd[0] : SYS2(290, 0, 0);
+        }
+        for (i = 0, added = 0; i < 16u; i++) {
+            for (k = 0; k < 16u; k++) {
+                added += SYS4(233, (uint64_t)ep[i], 1, (uint64_t)fd[k], ev) == 0;
+            }
+        }
+        expect(added == 256u, "and the share is whole again");
+    }
     expect(SYS4(233, (uint64_t)ep[0], 2 /* DEL */, (uint64_t)fd[0], ev) == 0 &&
            SYS4(233, (uint64_t)ep[19], 1, (uint64_t)fd[1], ev) == 0, "and one taken away makes room for one");
 
@@ -9095,6 +9248,8 @@ static void (*const g_handler_groups[])(void) = {
     t_record_locks,
     t_description_locks,
     t_directories,
+    t_proc_listing,
+    t_listing_removes,
     t_xattr_and_unshare,
     t_terminal_modes,
     t_descriptor_requests_and_poll,

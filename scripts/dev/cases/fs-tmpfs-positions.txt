@@ -1,0 +1,16 @@
+# Positions in a tmpfs listing (M-258). Caught by linux_abi_tests.c's
+# t_listing_removes: each entry is removed as it is read, as `rm -r` does.
+#
+# Target source: kernel/fs/tmpfs.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/tmpfs.c scripts/dev/cases/fs-tmpfs-positions.txt build-gcc-Release
+
+### an entry's position is its index again
+--- old
+    .list_from = tf_op_list_from,
++++ new
+
+### the last entry left is not listed
+--- old
+            r = left == 0u ? -1 : 0;
++++ new
+            r = left <= 1u ? -1 : 0;

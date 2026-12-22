@@ -1214,11 +1214,11 @@ static void t_query_directory(void) {
 
         kf_fault(bad, 512);
         expect(query_dir(h, buf, 512, 12, 1, "*.txt", 1, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
-                   b[12] == 'a', "one at a time from the start: a.txt");
+                   b[12] == 'c', "one at a time from the start: c.TXT (tmpfs lists the newest first)");
         expect(query_dir(h, bad, 512, 12, 1, 0, 0, &n) == ST(VIBEOS_STATUS_ACCESS_VIOLATION),
                "the next into a buffer that faults: ACCESS_VIOLATION");
         expect(query_dir(h, buf, 512, 12, 1, 0, 0, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
-                   b[12] == 'c', "and the retry still gets c.TXT");
+                   b[12] == 'a', "and the retry still gets a.txt");
     }
     {
         /* v7 review: a mask whose buffer is not the program's is not read -
@@ -1768,6 +1768,45 @@ static void t_nt_chroot(void) {
         expect(up == ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND) &&
                    (abs == ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND) || abs == ST(VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND)),
                "and nothing outside: not by .., not by the machine's path");
+    }
+    /* Nor is it told where it is, nor what a link out of it leads to (M-289). */
+    {
+        uint64_t buf = kf_ualloc(512), n = 0;
+        const uint8_t *b = (const uint8_t *)kf_uptr(buf);
+        static const char want[] = "\\In.txt";
+        uint32_t k = 0;
+        vibeos_cred_t was;
+        long fd;
+
+        expect(create_file(&h, &info, VIBEOS_GENERIC_READ, "\\??\\C:\\In.txt", 1, 0x40) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   file_info(0, h, buf, 200, 9 /* FileNameInformation */, &n) == ST(VIBEOS_STATUS_SUCCESS),
+               "the file's name is asked for");
+        while (want[k] && b[4u + 2u * k] == (uint8_t)want[k]) {
+            k++;
+        }
+        expect(want[k] == 0 && *(const uint32_t *)b == 2u * k, "and starts at the process's root");
+        (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
+
+        strcpy(ks_ps(me)->root, "/");
+        fd = lsys(85, lstr("/tmp/big.txt"), 0644, 0);
+        expect(fd >= 0 && lsys(77 /* ftruncate */, (uint64_t)fd, 777, 0) == 0 &&
+                   lsys(83, lstr("/tmp/shut"), 0700, 0) == 0 &&
+                   lsys(82 /* rename */, lstr("/tmp/big.txt"), lstr("/tmp/shut/big.txt"), 0) == 0 &&
+                   lsys(83, lstr("/tmp/open"), 0755, 0) == 0 &&
+                   lsys(88 /* symlink */, lstr("/tmp/shut/big.txt"), lstr("/tmp/open/link"), 0) == 0,
+               "a link in an open directory to a file in root's own");
+        expect(create_file(&h, &info, VIBEOS_GENERIC_READ, "\\??\\C:\\tmp\\open", 1, 0x1) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   query_dir(h, buf, 512, 1, 1, "link", 1, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   *(const uint64_t *)(b + 40) == 777u,
+               "root is told its size");
+        was = ks_ps(me)->cred;
+        ks_ps(me)->cred.uid = ks_ps(me)->cred.euid = ks_ps(me)->cred.fsuid = 1000u;
+        ks_ps(me)->cred.gid = ks_ps(me)->cred.egid = ks_ps(me)->cred.fsgid = 1000u;
+        expect(query_dir(h, buf, 512, 1, 1, "link", 1, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   *(const uint64_t *)(b + 40) != 777u,
+               "somebody who cannot reach the file is told its name only");
+        ks_ps(me)->cred = was;
+        (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
     }
 }
 

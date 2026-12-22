@@ -2334,7 +2334,7 @@ static long linux_getdents(uint64_t fd, uint64_t buf, uint64_t len, int old) {
             break;
         }
         if (got == VIBEOS_READDIR_SKIP) {
-            f->pos++;
+            f->pos = de.next;
             continue;
         }
         if (got < 0) {
@@ -2360,7 +2360,7 @@ static long linux_getdents(uint64_t fd, uint64_t buf, uint64_t len, int old) {
         if (old) {
             linux_dirent_t *d = (linux_dirent_t *)(void *)rec;
             d->d_ino = de.ino;
-            d->d_off = f->pos + 1u;
+            d->d_off = de.next;
             d->d_reclen = (uint16_t)reclen;
             for (k = 0; k < n; k++) {
                 d->d_name[k] = de.name[k];
@@ -2369,7 +2369,7 @@ static long linux_getdents(uint64_t fd, uint64_t buf, uint64_t len, int old) {
         } else {
             linux_dirent64_t *d = (linux_dirent64_t *)(void *)rec;
             d->d_ino = de.ino;
-            d->d_off = (int64_t)(f->pos + 1u);
+            d->d_off = (int64_t)de.next;
             d->d_reclen = (uint16_t)reclen;
             d->d_type = (uint8_t)LINUX_DT_OF(de.mode);
             for (k = 0; k < n; k++) {
@@ -2381,7 +2381,7 @@ static long linux_getdents(uint64_t fd, uint64_t buf, uint64_t len, int old) {
             break;
         }
         used += reclen;
-        f->pos++;
+        f->pos = de.next;
     }
     vibeos_file_pos_give(f);
     vibeos_file_put(f);

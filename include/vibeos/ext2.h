@@ -82,6 +82,11 @@ typedef struct {
     uint32_t list_index;
     uint32_t list_bi;
     uint32_t list_off;
+    /* The same for a listing by position (list_from): the last position given
+     * out is a record's start while nothing has been written since. */
+    uint32_t at_dir;
+    uint32_t at_gen;
+    uint64_t at_pos;
 
     /* ---- the writer's (docs/filesystems/ext4/design.md step 2) ----
      * Kept here, in the volume's state, so the driver needs no allocator and

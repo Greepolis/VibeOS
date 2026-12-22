@@ -139,6 +139,13 @@ typedef struct {
     /* One directory entry by index. Returns 0 while entries remain. */
     int (*list)(void *fs, const char *path, uint32_t index,
                 char *name, uint32_t name_cap, uint64_t *out_size, int *out_is_dir);
+    /* The first entry at or after the position `pos`, and in *next the one to
+     * ask for after it. For a directory whose entries come and go while it is
+     * read: counted from the start, one that went moved all the later ones
+     * down a place, and the next call stepped over one still there (M-334).
+     * Optional; without it an entry's position is its index. */
+    int (*list_from)(void *fs, const char *path, uint64_t pos, char *name, uint32_t name_cap,
+                     int *out_is_dir, uint64_t *next);
 
     int (*unlink)(void *fs, const char *path);
     /* 0, -1 for "refused" from a driver that predates errnos, or a negated
@@ -337,9 +344,10 @@ typedef struct {
 #define VIBEOS_FS_GUARD_IS   1u   /* the name is `node`                      */
 #define VIBEOS_FS_GUARD_FREE 2u   /* nothing has the name                    */
 
-/* An entry of the directory `g` names, or of none. */
-int vibeos_fs_list_at(vibeos_fsmount_t *mnt, const char *path, uint32_t index, char *name, uint32_t name_cap,
-                      uint64_t *out_size, int *out_is_dir, const vibeos_fs_guard_t *g);
+/* The entry at position `pos` of the directory `g` names, or of none, and in
+ * *next the position after it. */
+int vibeos_fs_list_at(vibeos_fsmount_t *mnt, const char *path, uint64_t pos, char *name, uint32_t name_cap,
+                      int *out_is_dir, uint64_t *next, const vibeos_fs_guard_t *g);
 int vibeos_fs_unlink_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_guard_t *g);
 int vibeos_fs_rmdir_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_guard_t *g);
 int vibeos_fs_mkdir_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_attr_t *as,

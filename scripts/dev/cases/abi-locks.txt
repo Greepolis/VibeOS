@@ -113,7 +113,7 @@
 
 ### a record does not carry the position after it
 --- old
-            d->d_off = (int64_t)(f->pos + 1u);
+            d->d_off = (int64_t)de.next;
 +++ new
             d->d_off = 0;
 

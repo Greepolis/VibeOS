@@ -1651,11 +1651,82 @@ int ext2_op_list(void *fsv, const char *path, uint32_t index, char *name,
     return -1;   /* past the last entry */
 }
 
+/* The same by position, which is the byte in the directory where the record
+ * starts (M-258): removing an entry moves no other, so `rm -r` meets them all,
+ * and a call reads on from where the last one stopped instead of counting from
+ * the first. A record that went is part of the one before it now, and `pos` is
+ * then inside that: the block is walked from its start to the first record at
+ * or past `pos`, as ext4_readdir does when the directory changed. */
+int ext2_op_list_from(void *fsv, const char *path, uint64_t pos, char *name, uint32_t name_cap, int *out_is_dir,
+                      uint64_t *next) {
+    vibeos_ext2_t *fs = (vibeos_ext2_t *)fsv;
+    uint8_t dir[EXT2_MAX_INODE_SIZE], child[EXT2_MAX_INODE_SIZE];
+    uint32_t nblocks, bi, dir_ino, want;
+
+    if (!fs || !fs->mounted || name_cap == 0u || (dir_ino = ext2_resolve(fs, path, dir)) == 0u ||
+        dir_ino == EXT2_DIR_ERROR || !ext2_inode_is_dir(dir)) {
+        return -1;
+    }
+    nblocks = ext2_dir_blocks(fs, dir);
+    if (pos / fs->block_size >= nblocks) {
+        return -1;
+    }
+    want = (uint32_t)(pos % fs->block_size);
+    for (bi = (uint32_t)(pos / fs->block_size); bi < nblocks; bi++, want = 0) {
+        uint64_t phys = 0;
+        uint32_t off = 0, ino, reclen, nlen;
+        int r;
+
+        if (fs->at_dir == dir_ino && fs->at_gen == fs->meta_gen &&
+            fs->at_pos == (uint64_t)bi * fs->block_size + want) {
+            off = want;
+        }
+        /* Unmappable is an error, not the end (M-144). */
+        if (ext2_map_block(fs, dir_ino, dir, bi, &phys) != 0) {
+            return -1;
+        }
+        if (phys == 0u) {
+            continue;
+        }
+        if (dir_block_ok(fs, dir_ino, dir, phys) != 0) {
+            return -1;
+        }
+        for (; (r = dir_entry_at(fs, phys, off, &ino, &reclen, &nlen)) == 1; off += reclen) {
+            uint32_t take = nlen < name_cap - 1u ? nlen : name_cap - 1u;
+            int listable = off >= want && ino != 0u && nlen > 0u ? dir_name_listable(fs, phys, off, nlen) : 0;
+
+            if (listable < 0) {
+                return -1;
+            }
+            if (!listable) {
+                continue;
+            }
+            if (ext2_read_part(fs, phys, off + 8u, (uint8_t *)name, take) != 0) {
+                return -1;
+            }
+            name[take] = 0;
+            *next = (uint64_t)bi * fs->block_size + off + reclen;
+            fs->at_dir = dir_ino;
+            fs->at_gen = fs->meta_gen;
+            fs->at_pos = *next;
+            if (out_is_dir && ext2_read_inode(fs, ino, child) == 0) {
+                *out_is_dir = ext2_inode_is_dir(child);
+            }
+            return 0;
+        }
+        if (r < 0) {
+            return -1;
+        }
+    }
+    return -1;   /* past the last entry */
+}
+
 /* Read-only: every writing operation is absent, and the wrappers say EROFS. */
 static const vibeos_fs_ops_t g_ext2_ops = {
     .lookup = ext2_op_lookup,
     .read_at = ext2_op_read_at,
     .list = ext2_op_list,
+    .list_from = ext2_op_list_from,
     .serialize = 1,   /* the listing cursor is the volume's (#88) */
 };
 

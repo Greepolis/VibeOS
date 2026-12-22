@@ -1,0 +1,18 @@
+# Positions in an ext4 listing (M-258). Caught by verify-ext4.sh: the exerciser
+# lists every volume by position, and its `empty` removes each entry as it is
+# read; the tree is then compared with the host's.
+#
+# Target source: kernel/fs/ext2.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-ext4-built.sh" python3 scripts/dev/sabotage.py kernel/fs/ext2.c scripts/dev/cases/ext4-positions.txt build-gcc-Release
+
+### a block is entered at its first record, wherever the listing was
+--- old
+            int listable = off >= want && ino != 0u
++++ new
+            int listable = ino != 0u
+
+### the position after an entry skips a record
+--- old
+            *next = (uint64_t)bi * fs->block_size + off + reclen;
++++ new
+            *next = (uint64_t)bi * fs->block_size + off + reclen + 4u;

@@ -92,6 +92,7 @@ typedef struct {
     char name[VIBEOS_NAME_MAX + 1u];
     uint64_t ino;
     uint32_t mode;       /* VIBEOS_S_IF*, and the permission bits when known */
+    uint64_t next;      /* the position after this one: what to ask for next */
 } vibeos_dirent_t;
 
 #define VIBEOS_READDIR_END  1   /* no entry at this position or after it       */

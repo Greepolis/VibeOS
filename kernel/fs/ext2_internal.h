@@ -86,6 +86,8 @@ int ext2_csum_bad_at(vibeos_ext2_t *fs, uint64_t what, const char *func, uint32_
 void ext4_w_fault_apply(vibeos_ext2_t *fs);
 int ext2_op_lookup(void *fsv, const char *path, vibeos_fs_node_t *out);
 long ext2_op_read_at(void *fsv, const vibeos_fs_node_t *node, uint64_t offset, void *buf, uint32_t len);
+int ext2_op_list_from(void *fsv, const char *path, uint64_t pos, char *name, uint32_t name_cap, int *out_is_dir,
+                      uint64_t *next);
 int ext2_op_list(void *fsv, const char *path, uint32_t index, char *name, uint32_t name_cap,
                  uint64_t *out_size, int *out_is_dir);
 /* `n` bytes at byte `off` inside a block, read through the sectors under them: a piece

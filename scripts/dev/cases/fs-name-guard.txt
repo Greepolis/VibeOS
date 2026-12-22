@@ -34,7 +34,7 @@
 ### a listing goes on in the directory put at its name (#181)
 --- old
     if ((r = guard_holds(mnt, path, g)) == 0) {
-        r = vibeos_fs_list(mnt, path, index, name, name_cap, out_size, out_is_dir);
+        if (mnt->ops->list_from) {
 +++ new
     if ((r = guard_holds(mnt, path, 0)) == 0) {
-        r = vibeos_fs_list(mnt, path, index, name, name_cap, out_size, out_is_dir);
+        if (mnt->ops->list_from) {

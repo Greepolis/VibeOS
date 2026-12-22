@@ -535,7 +535,8 @@ static int regular_share_page(vibeos_file_t *f, uint64_t off, void **page) {
  * them in every directory but its root - so they are made here and whatever the
  * filesystem lists under those names is passed over: a position with no entry,
  * which the caller steps past. After them, position n is the filesystem's
- * entry n - 2.
+ * n - 2: an entry's index, or whatever keeps its place where entries come and
+ * go (list_from).
  *
  * Each entry is looked up for what stat would say of it. The type is why: a
  * program that walks a tree trusts the type in the entry and does not stat, so
@@ -548,13 +549,11 @@ static int dir_readdir(vibeos_file_t *f, uint64_t index, vibeos_dirent_t *out) {
     vibeos_file_stat_t st;
     const char *tail;
     vibeos_fs_guard_t g = {0};
-    uint64_t size = 0;
+    uint64_t next = 0;
     uint32_t n = 0, k;
     int is_dir = 0;
 
-    if (index >= (1u << 20)) {
-        return VIBEOS_READDIR_END;   /* no directory here is this long: a cursor gone wrong */
-    }
+    out->next = index + 1u;
     /* A listing starts from the directory this description opened, or not at
      * all: listed by its path, a removed or moved one was served the
      * entries of whatever stood at the name next (issue #181). */
@@ -599,10 +598,10 @@ static int dir_readdir(vibeos_file_t *f, uint64_t index, vibeos_dirent_t *out) {
         g.node = f->node;
         g.node_gen = f->node_gen;
     }
-    if (vibeos_fs_list_at(f->mnt, tail, (uint32_t)(index - 2u), out->name, sizeof(out->name),
-                          &size, &is_dir, &g) != 0) {
+    if (vibeos_fs_list_at(f->mnt, tail, index - 2u, out->name, sizeof(out->name), &is_dir, &next, &g) != 0) {
         return VIBEOS_READDIR_END;
     }
+    out->next = next + 2u;
     if (out->name[0] == '.' && (out->name[1] == 0 || (out->name[1] == '.' && out->name[2] == 0))) {
         return VIBEOS_READDIR_SKIP;
     }

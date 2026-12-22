@@ -1,0 +1,18 @@
+# Positions in a listing (M-334, M-258: ext2.c and tmpfs.c have their own files).
+# In /proc (M-334), broken two ways. Caught by
+# linux_abi_tests.c's t_proc_listing: processes and descriptors go while they
+# are being listed, and the ones after them must still be there.
+#
+# Target source: kernel/fs/procfs.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/procfs.c scripts/dev/cases/fs-proc-positions.txt build-gcc-Release
+
+### an entry's position is its index again
+--- old
+    .list_from = pf_list_from,
++++ new
+
+### a descriptor is asked for from the one after next
+--- old
+        fixed = 1;   /* a descriptor is numbered from nought: the next is one on */
++++ new
+        fixed = 2;

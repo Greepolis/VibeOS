@@ -280,10 +280,10 @@ static int walk(const char *dir) {
      * kilobyte were cut to a path that is not there - read as a file the
      * driver had lost (seed 156874, the nightly of 2026-12-22). */
     char name[256], path[4096];
-    uint64_t size;
+    uint64_t at = 0;
     int is_dir, bad = 0;
 
-    for (uint32_t i = 0; g_ops->list(&g_fs, dir, i, name, sizeof(name), &size, &is_dir) == 0; i++) {
+    while (g_ops->list_from(&g_fs, dir, at, name, sizeof(name), &is_dir, &at) == 0) {
         vibeos_fs_node_t node = {0};
 
         if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || strcmp(name, "lost+found") == 0) {
@@ -307,6 +307,7 @@ static int walk(const char *dir) {
             printf("\n");
             bad |= walk(path);
         } else {
+            uint64_t size = node.size;
             long long crc = file_crc(path, size);
 
             if (crc < 0) {
@@ -806,6 +807,23 @@ static int run(char **a, int n) {
     }
     if (strcmp(c, "unlink") == 0 && n == 2) {
         return vibeos_fs_unlink(&g_mnt, a[1]);
+    }
+    if (strcmp(c, "empty") == 0 && n == 2) {
+        /* As rm -r does it: each entry goes as soon as it is read (M-258). */
+        char name[256], path[4096];
+        uint64_t at = 0;
+        int is_dir, r;
+
+        while (vibeos_fs_list_at(&g_mnt, a[1], at, name, sizeof(name), &is_dir, &at, 0) == 0) {
+            if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+                continue;
+            }
+            snprintf(path, sizeof(path), "%s/%s", a[1], name);
+            if ((r = vibeos_fs_unlink(&g_mnt, path)) != 0) {
+                return r;
+            }
+        }
+        return 0;
     }
     if (strcmp(c, "rename") == 0 && n == 3) {
         return vibeos_fs_rename(&g_mnt, a[1], a[2], 0);

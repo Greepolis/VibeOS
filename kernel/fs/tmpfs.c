@@ -781,8 +781,15 @@ static long tf_op_write_file(void *fs, const char *path, const void *buf, uint32
     return r != 0 ? r : tf_write_steps(T, id, 0, buf, len);
 }
 
-static int tf_op_list(void *fs, const char *path, uint32_t index, char *name, uint32_t cap,
-                      uint64_t *out_size, int *out_is_dir) {
+/* An entry by its index, or - with `next` - by a position that keeps its place
+ * while entries go (M-258): after the two dots, how many records are still to
+ * be read, from the last down. The last record moves into a removed one's place
+ * (tf_remove), so read upwards an `rm -r` stepped over it; read downwards, what
+ * moves has been read already. It is also the order Linux's tmpfs lists in. 2
+ * is "from the end", and TF_POS_END - n is n left, so that positions rise. */
+#define TF_POS_END (1ull << 30)
+static int tf_list(void *fs, const char *path, uint64_t index, char *name, uint32_t cap,
+                   uint64_t *out_size, int *out_is_dir, uint64_t *next) {
     uint32_t dir, k, ino;
     const char *src;
     uint32_t len;
@@ -793,11 +800,26 @@ static int tf_op_list(void *fs, const char *path, uint32_t index, char *name, ui
     if (r == 0 && !tf_is(&T->inode[dir], VIBEOS_S_IFDIR)) {
         r = -VIBEOS_ENOTDIR;
     }
+    if (r == 0 && next) {
+        *next = index + 1u;
+        if (index >= 2u) {
+            uint64_t left = T->inode[dir].size;
+
+            if (index >= TF_POS_END) {
+                left = 0;
+            } else if (index > 2u && TF_POS_END - index < left) {
+                left = TF_POS_END - index;
+            }
+            *next = TF_POS_END - left + 1u;
+            index = left + 1u;
+            r = left == 0u ? -1 : 0;
+        }
+    }
     if (r == 0) {
         /* "." and ".." first, as Linux lists them. */
         if (index < 2u) {
             src = index == 0u ? "." : "..";
-            len = index + 1u;
+            len = (uint32_t)index + 1u;
             ino = index == 0u ? dir : T->inode[dir].parent;
         } else if (index - 2u < T->inode[dir].size) {
             tf_dirent_t *e = tf_dirent(T, &T->inode[dir], index - 2u, 0);
@@ -828,6 +850,16 @@ static int tf_op_list(void *fs, const char *path, uint32_t index, char *name, ui
     }
     T->unlock();
     return r == 0 ? 0 : -1;
+}
+
+static int tf_op_list(void *fs, const char *path, uint32_t index, char *name, uint32_t cap,
+                      uint64_t *out_size, int *out_is_dir) {
+    return tf_list(fs, path, index, name, cap, out_size, out_is_dir, 0);
+}
+
+static int tf_op_list_from(void *fs, const char *path, uint64_t pos, char *name, uint32_t cap, int *out_is_dir,
+                           uint64_t *next) {
+    return tf_list(fs, path, pos, name, cap, 0, out_is_dir, next);
 }
 
 static int tf_op_unlink(void *fs, const char *path) {
@@ -1224,6 +1256,7 @@ static const vibeos_fs_ops_t g_tmpfs_ops = {
     .read_at = tf_op_read_at,
     .write_file = tf_op_write_file,
     .list = tf_op_list,
+    .list_from = tf_op_list_from,
     .unlink = tf_op_unlink,
     .mkdir = tf_op_mkdir,
     .write_at = tf_op_write_at,

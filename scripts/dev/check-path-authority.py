@@ -51,9 +51,6 @@ ALLOWED = {
     ("kernel/abi/nt/file.c", "nt_may_remove_path"):
         "the node a credential question is then put to: the walk feeds the "
         "check, it does not replace it",
-    ("kernel/abi/nt/file.c", "nt_query_directory_file"):
-        "an entry of a directory the handle was opened on as the caller, for "
-        "its attributes",
     ("kernel/arch/x86_64/task_life.c", "hw_proc_create"):
         "the interpreter's path execve's check resolved as the caller, walked "
         "again to confirm the same node before and after the read (M-163); "
