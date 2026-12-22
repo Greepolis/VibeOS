@@ -1,4 +1,4 @@
-# System time told apart from user time (M-273), broken three ways. Caught by the
+# System time told apart from user time (M-273), broken four ways. Caught by the
 # host tests: t_timers charges ticks of both kinds to a process and to a child.
 #
 # Target source: kernel/abi/linux/timer.c
@@ -15,6 +15,12 @@
     ks_id(to)->gone_cpu += cpu + t->gone_cpu;
 +++ new
     ks_id(to)->gone_cpu += 0u;
+
+### a child takes its own children's time with it
+--- old
+            ks_id(i)->kids_cpu = cpu;
++++ new
+            ks_id(i)->kids_cpu = 0u;
 
 ### the children's kernel time is dropped
 --- old

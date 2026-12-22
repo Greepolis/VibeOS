@@ -53,6 +53,9 @@ void linux_cpu_begin(int slot);
 /* The task in `slot` is ending: what it ran stays with its process. Under the
  * scheduler's lock, and before anybody joining it is woken. */
 void linux_cpu_leave(int slot);
+/* And its process's last thread, with the state `ps` still attached: what the
+ * children it waited for ran is left for its parent to count (M-333). */
+void linux_cpu_children_leave(int slot, const vibeos_procstate_t *ps);
 int linux_files_leave(vibeos_procstate_t *ps);
 /* A process has ended: the record locks it held end with it (L1 step 6). */
 void linux_locks_exit(uint32_t tgid);

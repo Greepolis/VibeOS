@@ -146,6 +146,22 @@ void linux_cpu_leave(int slot) {
     linux_cpu_begin(slot);   /* and it is not counted twice while it goes */
 }
 
+void linux_cpu_children_leave(int slot, const vibeos_procstate_t *ps) {
+    uint32_t tgid = ks_id(slot)->tgid;
+    uint64_t cpu, user;
+    int i;
+
+    cpu = linux_cpu_of_children(ps, &user);
+    for (i = 0; i < (int)ks_slots(); i++) {
+        if (ks_id(i)->is_user && ks_id(i)->tgid == tgid && !ks_id(i)->is_thread &&
+            vibeos_task_state((uint32_t)i) != VIBEOS_TASK_FREE) {
+            ks_id(i)->kids_cpu = cpu;
+            ks_id(i)->kids_ucpu = user;
+            return;
+        }
+    }
+}
+
 /* The slot's count, every tenant's: what a new task's cpu_base is taken from. */
 uint64_t linux_cpu_slot(int slot) {
     const vibeos_task_account_t *a = vibeos_account_task((uint32_t)slot);

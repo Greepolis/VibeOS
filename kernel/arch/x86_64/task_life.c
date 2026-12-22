@@ -1680,6 +1680,9 @@ void hw_task_exit(uint64_t code) {
      * released the sockets its whole process was still using. Done before the
      * task is retired, while the table is still reachable through it. */
     if (dying >= 0 && g_tasks[dying].ps != 0 && linux_files_leave(g_tasks[dying].ps)) {
+        hw_spin_lock_named(&g_sched_lock, __func__);
+        linux_cpu_children_leave(dying, g_tasks[dying].ps);
+        hw_spin_unlock(&g_sched_lock);
         linux_locks_exit(g_tasks[dying].id.tgid);
         /* And its System V semaphore adjustments, SEM_UNDO's (L7). */
         linux_ipc_exit(g_tasks[dying].id.tgid);

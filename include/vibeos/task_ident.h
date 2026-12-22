@@ -113,6 +113,9 @@ typedef struct vibeos_task {
     /* What threads of this process had run when they ended: kept in the slot
      * that outlives them (linux_cpu_leave). */
     uint64_t gone_cpu, gone_ucpu;
+    /* And what the children this process waited for had, left here by its last
+     * thread: the process state that counted them goes before the parent reaps. */
+    uint64_t kids_cpu, kids_ucpu;
 
     /* Its real user when it ended, for waitid's si_uid: the process state
      * that holds the credentials is let go of before the parent reaps. */

@@ -687,6 +687,10 @@ static long linux_wait_child(uint32_t kind, uint32_t id, uint64_t options, int r
                 out->status = vibeos_wait_status_make((uint32_t)t->exit_code, t->exit_signal);
                 out->cpu = linux_cpu_of_process(t->tgid);
                 out->ucpu = linux_ucpu_of_process(t->tgid, out->cpu);
+                /* And its own children's, as Linux: rusage and cutime cover
+                 * every descendant that was waited for (M-333). */
+                out->cpu += t->kids_cpu;
+                out->ucpu += t->kids_ucpu;
             }
             if (reap) {
                 /* Publishing the slot as FREE is the last thing done to it, and
