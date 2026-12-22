@@ -20,17 +20,39 @@ cd "$(dirname "$0")/../.." || exit 1
 
 d="${1:-}"
 bad=0
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+n=0
+names=()
 
-run() {   # run <verdict-name> <command...>: print the verdict line, judge it
-    local name="$1" line
+# run <verdict-name> <command...>: start it, four at a time - each only reads
+# the tree, and none reads what another prints. judge_all prints the verdict
+# lines in the order they were started; a check that left none is judged by
+# its empty line, as one that printed nothing.
+run() {
+    local name="$1"
     shift
-    line=$("$@" 2>&1 | tail -1)
-    echo "$line"
-    case "$line" in
-        "$name"=ok*|"$name"=skip*) ;;
-        *) bad=1
-           case "$line" in "$name"=*) ;; *) echo "  $name printed no verdict" ;; esac ;;
-    esac
+    while [ "$(jobs -rp | wc -l)" -ge 4 ]; do
+        wait -n || true
+    done
+    names[n]="$name"
+    "$@" > "$out/$n" 2>&1 &
+    n=$((n + 1))
+}
+
+judge_all() {
+    local i name line
+    wait
+    for ((i = 0; i < n; i++)); do
+        name="${names[i]}"
+        line=$(tail -1 "$out/$i")
+        echo "$line"
+        case "$line" in
+            "$name"=ok*|"$name"=skip*) ;;
+            *) bad=1
+               case "$line" in "$name"=*) ;; *) echo "  $name printed no verdict" ;; esac ;;
+        esac
+    done
 }
 
 # The memory manager's layering, checked by the build rather than by review:
@@ -89,6 +111,7 @@ run linux-layout           python3 scripts/dev/check-linux-layout.py
 # The open rows of every register, gathered beside next-steps.md; a register
 # changed without re-running the generator is red here.
 run open-items             python3 scripts/dev/make-open-items.py --check
+judge_all
 # A deliberate fault planted to test the panic path once got committed,
 # because removing it was a separate step that a change of plan skipped.
 if grep -rn 'TEMPORARY' kernel/ --include=*.c > /dev/null 2>&1; then

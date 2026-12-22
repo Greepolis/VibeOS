@@ -133,6 +133,13 @@ def main():
         except OSError:
             text[f] = ""
 
+    # Each word of the tree and the files it is in, once: a search of every
+    # file for every function took a minute and a half.
+    named_in = {}
+    for g, t in text.items():
+        for w in set(re.findall(r"\w+", t)):
+            named_in.setdefault(w, set()).add(g)
+
     unreached = []
     for f in c_files(SCOPE):
         if not f.endswith(".c"):
@@ -142,14 +149,7 @@ def main():
             name = m.group(1)
             if name in ("if", "for", "while", "switch", "return", "sizeof"):
                 continue
-            named_elsewhere = False
-            for g, t in text.items():
-                if g == f:
-                    continue
-                if re.search(r"\b" + re.escape(name) + r"\b", t):
-                    named_elsewhere = True
-                    break
-            if not named_elsewhere:
+            if not named_in.get(name, set()) - {f}:
                 unreached.append((os.path.relpath(f, ROOT), name))
 
     fenced = fence_violations(text)
