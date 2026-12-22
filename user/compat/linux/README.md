@@ -1,3 +1,7 @@
-# Linux Compatibility
+# Linux translation model
 
-Reserved for the Linux personality runtime, ELF loading support, and Linux ABI translation components.
+`linux_compat.c` maps a few Linux system-call numbers for the model in
+[`user/compat`](..). It does not run on the machine.
+
+Linux programs run on [`kernel/abi/linux`](../../../kernel/abi/linux); which
+calls exist is in [docs/abi/syscalls.md](../../../docs/abi/syscalls.md).

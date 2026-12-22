@@ -1,3 +1,6 @@
-# macOS and Darwin Compatibility
+# macOS translation model
 
-Reserved for Darwin-oriented runtime experiments, guest integration helpers, and macOS-adjacent compatibility work.
+`macos_compat.c` maps a few Darwin system-call numbers for the model in
+[`user/compat`](..), tested on the host. **VibeOS does not run macOS programs**,
+and no work on it is planned now; see
+[the progress note](../../../docs/implementation_progress/macos_compatibility.md).
