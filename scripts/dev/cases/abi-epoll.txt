@@ -69,9 +69,22 @@
 
 ### an epoll can be put inside one it contains
 --- old
-            if (f->ops == &linux_fops_epoll && ep_loops(ep, f)) {
+        if (depth[was][i] > EP_DEPTH) {
 +++ new
-            if (0) {
+        if (0) {
+
+### a look may ask through as many paths as there are (M-267)
+--- old
+        if (reach[was][i] > EP_REACH) {
++++ new
+        if (0) {
+
+### a refused entry stays in the set
+--- old
+                ep_drop(ep, i);
+                return r;
++++ new
+                return r;
 
 ### a regular file can be added
 --- old
@@ -99,11 +112,10 @@
 +++ new
     return ms < 0 ? -1 : (int64_t)(((uint64_t)ms * ks_hz()) / 2000u);
 
-### only the chain below counts
+### an entry in a watched epoll is not checked
 --- old
-    return ep_down(inner, outer, 0) + ep_up(outer, 0) > EP_DEPTH;
+                nested |= g_ep[k].owner != 0 && g_ep[k].file == ep;
 +++ new
-    return ep_down(inner, outer, 0) + 1u > EP_DEPTH;
 
 ### an edge is only a rise
 --- old

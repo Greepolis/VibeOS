@@ -293,69 +293,97 @@ static int ep_find(vibeos_file_t *ep, vibeos_file_t *f, int32_t fd) {
     return -1;
 }
 
-/* The longest chain of epolls from `ep` down through what it watches, `ep`
- * counted; more than EP_DEPTH if it reaches `outer`, which is a cycle. */
-static uint32_t ep_down(vibeos_file_t *ep, vibeos_file_t *outer, uint32_t depth) {
-    uint32_t i, best = 1, d;
+/* The entries one look may come to ask, through every epoll below it: Linux
+ * bounds the same thing by counting the paths to a file (EINVAL there too).
+ * Depth alone did not: twelve epolls a level, five levels, and a look asked a
+ * quarter of a million entries in one system call, interrupts masked (M-267).
+ * Above the pool's size, so a set with no epoll in it is never refused. */
+#define EP_REACH 1024u
+_Static_assert(EP_REACH > EP_MAX, "a plain set always fits");
 
-    if (ep == outer || depth > EP_DEPTH) {
-        return EP_DEPTH + 1u;
+/* Is every instance still within bounds, with the entry just linked? -ELOOP for
+ * a cycle or a chain longer than Linux allows: five epolls is the most -
+ * EP_MAX_NESTS is four levels below the top - and LTP's epoll_ctl04 builds
+ * exactly five and asks for a sixth. -EINVAL for a look that would ask too many.
+ *
+ * Every instance's depth and reach at once, from those a level shorter, in
+ * EP_DEPTH passes over the pool: walking the chains instead took as long as
+ * there are paths, which is what this is here to refuse. An instance is known
+ * by its first entry; one with none is a chain of one that reaches nothing.
+ * A cycle never settles, so it comes out too deep. Under the lock. */
+static long ep_bounds(void) {
+    static uint16_t depth[2][EP_MAX + 1u], reach[2][EP_MAX + 1u];
+    uint32_t pass, i, was = 0, now = 1;
+
+    for (i = 0; i <= EP_MAX; i++) {
+        depth[0][i] = depth[1][i] = 1;
+        reach[0][i] = reach[1][i] = 0;
     }
-    uint32_t link;
+    for (pass = 0; pass < EP_DEPTH; pass++) {
+        for (i = 0; i <= EP_MAX; i++) {
+            depth[now][i] = 1;
+            reach[now][i] = 0;
+        }
+        for (i = 0; i < EP_MAX; i++) {
+            uint32_t top, r = 1;
 
-    for (link = EP_FIRST(ep); link != 0u; link = g_ep[link - 1u].next) {
-        i = link - 1u;
-        if (g_ep[i].file->ops == &linux_fops_epoll &&
-            (d = 1u + ep_down(g_ep[i].file, outer, depth + 1u)) > best) {
-            best = d;
+            if (g_ep[i].owner == 0) {
+                continue;
+            }
+            top = EP_FIRST(g_ep[i].owner);
+            if (g_ep[i].file->ops == &linux_fops_epoll) {
+                uint32_t in = EP_FIRST(g_ep[i].file);
+
+                r += reach[was][in];
+                if (depth[was][in] + 1u > depth[now][top]) {
+                    depth[now][top] = (uint16_t)(depth[was][in] + 1u);
+                }
+            }
+            r += reach[now][top];
+            reach[now][top] = (uint16_t)(r > EP_REACH ? EP_REACH + 1u : r);
+        }
+        was = now;
+        now ^= 1u;
+    }
+    for (i = 1; i <= EP_MAX; i++) {
+        if (depth[was][i] > EP_DEPTH) {
+            return -VIBEOS_ELOOP;
         }
     }
-    return best;
-}
-
-/* The longest chain of epolls from `ep` up through those that watch it. */
-static uint32_t ep_up(vibeos_file_t *ep, uint32_t depth) {
-    uint32_t i, best = 1, d;
-
-    if (depth > EP_DEPTH) {
-        return EP_DEPTH + 1u;
-    }
-    for (i = 0; i < EP_MAX; i++) {
-        if (g_ep[i].owner != 0 && g_ep[i].file == ep && (d = 1u + ep_up(g_ep[i].owner, depth + 1u)) > best) {
-            best = d;
+    for (i = 1; i <= EP_MAX; i++) {
+        if (reach[was][i] > EP_REACH) {
+            return -VIBEOS_EINVAL;
         }
     }
-    return best;
+    return 0;
 }
 
-/* Would `inner` in `outer`'s set make a cycle, or a chain longer than Linux
- * allows? The chain is the whole of it once joined: what `inner` reaches below
- * and what reaches `outer` above. Five epolls is the most - EP_MAX_NESTS is four
- * levels below the top - and LTP's epoll_ctl04 builds exactly five and asks for
- * a sixth. It counted only the chain below at first, and let the sixth in.
- * Under the lock. */
-static int ep_loops(vibeos_file_t *outer, vibeos_file_t *inner) {
-    return ep_down(inner, outer, 0) + ep_up(outer, 0) > EP_DEPTH;
+static void ep_drop(vibeos_file_t *ep, uint32_t at) {
+    ep_unlink(ep, at);
+    g_ep[at].owner = 0;
+    g_ep[at].file = 0;
+    g_ep[at].gen++;
+    __atomic_sub_fetch(&g_ep_used, 1u, __ATOMIC_ACQ_REL);
 }
 
 static long ep_ctl_locked(vibeos_file_t *ep, uint64_t op, vibeos_file_t *f, int32_t fd,
                           const linux_epoll_event_t *ev) {
     int at = ep_find(ep, f, fd);
-    uint32_t i, k, mine = 0, me;
+    uint32_t i, k, mine = 0, me, nested;
+    long r;
 
     switch (op) {
         case LINUX_EPOLL_CTL_ADD:
             if (at >= 0) {
                 return -VIBEOS_EEXIST;
             }
-            if (f->ops == &linux_fops_epoll && ep_loops(ep, f)) {
-                return -VIBEOS_ELOOP;
-            }
             for (i = 0; i < EP_MAX && g_ep[i].owner != 0; i++) {
             }
             me = ks_id(ks_current())->tgid;
+            nested = f->ops == &linux_fops_epoll;
             for (k = 0; k < EP_MAX; k++) {
                 mine += g_ep[k].owner != 0 && g_ep[k].maker == me;
+                nested |= g_ep[k].owner != 0 && g_ep[k].file == ep;
             }
             if (i == EP_MAX || mine >= EP_PER_PROCESS) {
                 return -VIBEOS_ENOSPC;
@@ -372,6 +400,12 @@ static long ep_ctl_locked(vibeos_file_t *ep, uint64_t op, vibeos_file_t *f, int3
             g_ep[i].owner = ep;
             ep_link(ep, i);
             __atomic_add_fetch(&g_ep_used, 1u, __ATOMIC_ACQ_REL);
+            /* Only an epoll in another makes a chain, or an entry in one that
+             * others look through. */
+            if (nested && (r = ep_bounds()) != 0) {
+                ep_drop(ep, i);
+                return r;
+            }
             return 0;
         case LINUX_EPOLL_CTL_MOD:
             if (at < 0) {
@@ -391,11 +425,7 @@ static long ep_ctl_locked(vibeos_file_t *ep, uint64_t op, vibeos_file_t *f, int3
             if (at < 0) {
                 return -VIBEOS_ENOENT;
             }
-            ep_unlink(ep, (uint32_t)at);
-            g_ep[at].owner = 0;
-            g_ep[at].file = 0;
-            g_ep[at].gen++;
-            __atomic_sub_fetch(&g_ep_used, 1u, __ATOMIC_ACQ_REL);
+            ep_drop(ep, (uint32_t)at);
             return 0;
         default:
             return -VIBEOS_EINVAL;
