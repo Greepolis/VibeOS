@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-142 open in 2 registers.
+141 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 78
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 77
 
 | ID | What | Status |
 |---|---|---|
@@ -41,7 +41,6 @@ is [next-steps.md](next-steps.md).
 | M-229 | Open file descriptions are a global pool of 2048 while RLIMIT_NOFILE is 1024 per process: two unprivileged processes exhaust it for everyone, root included; no ... | open |
 | M-230 | The block cache holds one global lock with IF=0 across driver reads/writes: a slow device stalls the CPU and spins every other CPU on any cache, and past ... | open |
 | M-233 | The driver mount API has no read-only flag: ext4 replays the journal, bumps mount count and frees orphans on every mount, `ro` and the boot probe included - an ... | open |
-| M-235 | ext4's open-unlinked table has 32 slots per volume; the 33rd unlink of an open file releases its blocks at once - any user with write access can make every ... | open |
 | M-236 | ext4 extent lookups walk the tree from the root per block, linearly, re-CRCing the leaf each time; reads map one block at a time (R-050) | open |
 | M-238 | Journal open maps every log block (up to 4 Mi) and is repeated several times per mount (R-052) | open |
 | M-241 | Per-mount serialize lock is an unfair TAS spin with no sleep: writers to one volume busy-wait through each other's journal commits (R-055) | open |
