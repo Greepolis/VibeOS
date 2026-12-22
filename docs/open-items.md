@@ -60,7 +60,6 @@ is [next-steps.md](next-steps.md).
 | M-268 | execve caps argv and envp at 16 entries and 512 bytes each and the path at 127 chars; g_exec_lock serialises every exec in the system across the image read ... | open |
 | M-271 | Pending signals are one bit each: real-time signals not queued, siginfo lost; delivery polled at the tick (R-087) | open |
 | M-272 | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open |
-| M-273 | getrusage reports only utime, times() stime 0, ITIMER_VIRTUAL/PROF treated as real, personality stores anything, NOFILE max refused above MAX_FDS for root ... | open |
 | M-276 | No window-update ACK after the application drains rx; no keepalive; process exit frees sockets without FIN/RST (R-094) | open in part: since 2026-12-20 a read that makes room for a segment again ... |
 | M-278 | No per-uid quota on sockets: 16 inet (TCP+UDP+accepted children) and 32 unix for the whole system; 8 ARP entries replaceable by a LAN flood, evicting slot 0 ... | open, in part (2026-12-21): a full ARP cache evicts the entry that expires ... |
 | M-280 | net_policy (firewall) has no caller - no firewall is active; if wired, EGRESS adds a flow per packet without dedup (R-098) | open |
@@ -89,6 +88,7 @@ is [next-steps.md](next-steps.md).
 | M-322 | One gate boot of six (2026-12-11, the M-208 run, which only rate-limits a fault line) failed `nc_in_not_received`: the guest's `nc -l` printed ... | open (three occurrences; host side: reset by the guest) |
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
 | M-331 | (internal, 2026-12-20) Ubuntu's static BusyBox resolves names by loading glibc's `libnss_dns`, which a production root does not have, so its `wget` and `ping` ... | open |
+| M-333 | A reaped child's CPU time counts what it ran and not what its own reaped children had: `cpu_children` is let go of with the process state, before the parent ... | open |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 64
 
