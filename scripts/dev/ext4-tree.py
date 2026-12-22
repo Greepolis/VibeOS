@@ -231,14 +231,15 @@ def scenario(which="main"):
     c(("create", "/many/zzz-new-entry", "644"))                   # the first change to an htree directory
     c(("unlink", "/many/entry-0000 with a longer name.txt"))
     c(("rename", "/many/entry-0001 with a longer name.txt", "/many/renamed within"))
+    # Emptied before the next one is filled: the volume has 1024 inodes.
+    c(("mkdir", "/emptied"))
+    c(("fill", "/emptied", 300, 3100))
+    c(("empty", "/emptied"))                                      # removed while it is listed, as rm -r does
     c(("mkdir", "/fillme"))
     c(("fill", "/fillme", 300, 3000))                             # more entries than a block holds; inodes in the next group
     c(("unlink", "/fillme/f00007"))
     c(("unlink", "/fillme/f00150"))
     c(("create", "/fillme/f99999", "644"))                        # into a record one of those left behind
-    c(("mkdir", "/emptied"))
-    c(("fill", "/emptied", 300, 3100))
-    c(("empty", "/emptied"))                                      # removed while it is listed, as rm -r does
     # --- attributes ----------------------------------------------------------
     c(("chmod", "/b", "600"))
     c(("chmod", "/d1", "700"))
