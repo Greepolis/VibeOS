@@ -9747,8 +9747,10 @@ static void nt_build(void) {
     (void)chars;
 }
 
+static int g_nt_unheld_reads;   /* device reads made with the volume's lock free (M-247) */
 static int nt_dev_read(void *ctx, uint64_t lba, void *buf) {
     (void)ctx;
+    g_nt_unheld_reads += g_vl_held != 1;
     if (lba >= NT_SECTORS) {
         return -1;
     }
@@ -9919,6 +9921,25 @@ static int test_ntfs_list(void) {
     if (vibeos_fs_list(&mnt, "/sub", 0, name, sizeof(name), &size, &is_dir) != 0 ||
         strcmp(name, "INNER.DAT") != 0) {
         return -1;
+    }
+    /* The index block is the volume's, so nothing reads it - or anything
+     * else - outside the volume's lock (M-247). */
+    {
+        vibeos_fs_node_t node;
+        uint8_t buf[16];
+        int ok;
+
+        g_vl_names = 0;
+        g_vl_held = g_vl_taken = g_nt_unheld_reads = 0;
+        vibeos_blockcache_invalidate(&bc);
+        vibeos_fs_set_mount_lock(vl_lock, vl_unlock);
+        ok = vibeos_fs_list(&mnt, "/sub", 0, name, sizeof(name), &size, &is_dir) == 0 &&
+             vibeos_fs_lookup(&mnt, "/BIG.BIN", &node) == 0 &&
+             vibeos_fs_read_at(&mnt, &node, 0, buf, sizeof(buf)) == (long)sizeof(buf);
+        vibeos_fs_set_mount_lock(0, 0);
+        if (!ok || g_vl_taken != 3 || g_nt_unheld_reads != 0) {
+            return -1;
+        }
     }
     return 0;
 }

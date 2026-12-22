@@ -946,6 +946,10 @@ static const vibeos_fs_ops_t g_ntfs_ops = {
     .lookup = ntfs_op_lookup,
     .read_at = ntfs_op_read_at,
     .list = ntfs_op_list,
+    /* A directory's index is walked in the volume's one index_block: two
+     * lookups at once overwrote it, and one could be answered from the other's
+     * directory (M-247). */
+    .serialize = 1,
 };
 
 const vibeos_fs_ops_t *vibeos_ntfs_ops(void) {
