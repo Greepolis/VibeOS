@@ -268,7 +268,10 @@ static void attrs(const vibeos_fs_node_t *node) {
 }
 
 static int walk(const char *dir) {
-    char name[256], path[1024];
+    /* PATH_MAX: the torture nests names of 255 bytes, and four of them in a
+     * kilobyte were cut to a path that is not there - read as a file the
+     * driver had lost (seed 156874, the nightly of 2026-12-22). */
+    char name[256], path[4096];
     uint64_t size;
     int is_dir, bad = 0;
 
