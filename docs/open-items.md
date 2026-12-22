@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-143 open in 2 registers.
+142 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 79
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 78
 
 | ID | What | Status |
 |---|---|---|
@@ -46,7 +46,6 @@ is [next-steps.md](next-steps.md).
 | M-238 | Journal open maps every log block (up to 4 Mi) and is repeated several times per mount (R-052) | open |
 | M-241 | Per-mount serialize lock is an unfair TAS spin with no sleep: writers to one volume busy-wait through each other's journal commits (R-055) | open |
 | M-246 | exFAT and NTFS with clusters > 4 KiB refused (Windows defaults for SDXC and large NTFS volumes) (R-060) | open |
-| M-247 | NTFS reads INDX blocks into a buffer shared by the volume with no .serialize: concurrent lookups overwrite it and can return the wrong file; 8 KiB of stack in ... | open |
 | M-248 | NTFS assumes $MFT contiguous (its runs never read), does not check record number, IN_USE or sequence, no $ATTRIBUTE_LIST, only the first fragment of ... | open |
 | M-249 | NTFS names ASCII-only and case-folded ASCII only; whole-directory scans per lookup capped at 4096 INDX blocks, entries past it invisible (R-063) | open |
 | M-250 | A FAT node is its entry's position without a generation: rename leaves open descriptors on a deleted entry, an unlinked open file's entry reused by a create is ... | open |
