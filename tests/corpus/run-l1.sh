@@ -284,7 +284,13 @@ w_trap() {
     kill -l TERM
 }
 
+# A background child's death is announced only if the shell learns of it at the
+# right moment: Linux left the line out of one nightly (2026-12-22), and out of
+# one local run in three. So w_children and w_ps throw the shell's notices away
+# and print the status wait returned; "Terminated" itself is still asked for
+# where the child is in the foreground, in w_trap and w_timeout.
 w_children() {
+    exec 2> /dev/null
     sleep 5 &
     p=$!
     kill -0 $p && echo "the child is there"
@@ -354,8 +360,10 @@ w_ps() {
     awk -v p=$p '$1 == p { print "the child:", $4 }' ps.txt
     awk -v p=$p -v pp=$pp '$1 == p { g = $3 } $1 == pp { pg = $3; print "its parent:", $4 } END { print (g == pg ? "one group" : "two groups") }' ps.txt
     head -n 1 ps.txt
+    exec 2> /dev/null # the notice: see w_children
     kill $p
     wait $p
+    echo "ended: $?"
     ps -o pid | awk -v p=$p '$1 == p' | wc -l
 }
 

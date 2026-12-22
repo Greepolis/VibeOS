@@ -167,13 +167,10 @@ C:bb-trap: TERM
 C:bb-trap: 15
 C:bb-trap: rc=0
 C:bb-kill-wait: the child is there
-C:bb-kill-wait: Terminated
 C:bb-kill-wait: ended by TERM: 143
 C:bb-kill-wait: and gone: 1
-C:bb-kill-wait: Killed
 C:bb-kill-wait: ended by KILL: 137
 C:bb-kill-wait: its own code: 9
-C:bb-kill-wait: Terminated
 C:bb-kill-wait: woken by the kill: 143
 C:bb-kill-wait: 2
 C:bb-kill-wait: waited for all: 0
@@ -196,7 +193,7 @@ C:bb-ps: the child: S
 C:bb-ps: its parent: S
 C:bb-ps: one group
 C:bb-ps: PID   PPID  PGID  STAT
-C:bb-ps: Terminated
+C:bb-ps: ended: 143
 C:bb-ps: 0
 C:bb-ps: rc=0
 C:bb-proc: 52 R
