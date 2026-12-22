@@ -112,7 +112,7 @@ static int elf_parse_read_inner(const void *image, uint64_t len,
      * the count it is tested against cannot terminate the loop if the count
      * ever exceeds the index's range - the comparison is promoted, the
      * increment wraps, and the loop runs forever. */
-    uint32_t i;
+    uint32_t i, j;
     uint64_t lo = 0xFFFFFFFFFFFFFFFFull;
     uint64_t hi = 0;
 
@@ -249,6 +249,14 @@ static int elf_parse_read_inner(const void *image, uint64_t len,
         }
         if (out->count >= VIBEOS_ELF_MAX_SEGMENTS) {
             return VIBEOS_ELF_ETOOMANY;
+        }
+        /* Two segments may meet in a page, and never in a byte. Each byte of
+         * an overlap would have two contents and the page both permissions:
+         * code laid under a writable segment is code the program can write. */
+        for (j = 0; j < out->count; j++) {
+            if (vaddr < out->seg[j].vaddr + out->seg[j].memsz && out->seg[j].vaddr < mem_end) {
+                return VIBEOS_ELF_EMALFORMED;
+            }
         }
 
         out->seg[out->count].vaddr = vaddr;

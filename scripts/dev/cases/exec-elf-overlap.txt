@@ -1,0 +1,17 @@
+# Two ELF segments over the same byte (M-227), broken two ways. Caught by
+# loader_tests.c's case_overlapping_segments.
+#
+# Target source: kernel/core/elf.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/core/elf.c scripts/dev/cases/exec-elf-overlap.txt build-gcc-Release
+
+### segments may overlap
+--- old
+            if (vaddr < out->seg[j].vaddr + out->seg[j].memsz && out->seg[j].vaddr < mem_end) {
++++ new
+            if (0 && vaddr < out->seg[j].vaddr + out->seg[j].memsz && out->seg[j].vaddr < mem_end) {
+
+### only the file's part of a segment is compared
+--- old
+            if (vaddr < out->seg[j].vaddr + out->seg[j].memsz && out->seg[j].vaddr < mem_end) {
++++ new
+            if (vaddr < out->seg[j].vaddr + out->seg[j].filesz && out->seg[j].vaddr < vaddr + filesz) {

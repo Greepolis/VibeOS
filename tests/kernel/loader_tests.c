@@ -310,6 +310,25 @@ static void case_dyn_refused_when_not_allowed(void) {
            "ET_DYN was accepted by a caller that had not opted in");
 }
 
+/* Segments may share a page and not a byte (M-227). */
+static void case_overlapping_segments(void) {
+    vibeos_elf_image_t im;
+
+    memset(g_img, 0, sizeof(g_img));
+    build_ehdr(g_img, 2, BASE, 2);
+    build_phdr(g_img, 0, PF_R | PF_X, 0x1000, BASE, 0x400, 0x400, 0x1000);
+    build_phdr(g_img, 1, PF_R | PF_W, 0x1400, BASE + 0x400, 0x100, 0x100, 0x1000);
+    expect(vibeos_elf_parse_ex(g_img, sizeof(g_img), 0, BASE, BASE + 0x100000ull, 0, &im) == VIBEOS_ELF_OK,
+           "a segment that starts where another ends was refused");
+    build_phdr(g_img, 1, PF_R | PF_W, 0x1400, BASE + 0x3FF, 0x100, 0x100, 0x1000);
+    expect(vibeos_elf_parse_ex(g_img, sizeof(g_img), 0, BASE, BASE + 0x100000ull, 0, &im) == VIBEOS_ELF_EMALFORMED,
+           "a segment was laid over the last byte of another");
+    build_phdr(g_img, 0, PF_R | PF_X, 0x1000, BASE + 0x400, 0x400, 0x400, 0x1000);
+    build_phdr(g_img, 1, PF_R | PF_W, 0x1400, BASE, 0x100, 0x401, 0x1000);
+    expect(vibeos_elf_parse_ex(g_img, sizeof(g_img), 0, BASE, BASE + 0x100000ull, 0, &im) == VIBEOS_ELF_EMALFORMED,
+           "a segment's zero tail was laid over another that came first");
+}
+
 static void case_not_an_elf(void) {
     vibeos_elf_image_t im;
 
@@ -685,6 +704,7 @@ int test_loader(void) {
     case_truncated_is_refused_not_parsed();
     case_dyn_is_biased_once();
     case_dyn_refused_when_not_allowed();
+    case_overlapping_segments();
     case_not_an_elf();
     case_file_offset_plain_page();
     case_file_offset_refuses_the_bss_tail();
