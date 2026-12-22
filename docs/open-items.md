@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-141 open in 2 registers.
+137 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 77
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 73
 
 | ID | What | Status |
 |---|---|---|
@@ -36,7 +36,6 @@ is [next-steps.md](next-steps.md).
 | M-219 | Every successful pipe read/write calls hw_keyboard_wake (g_sched_lock, 64 slots); blocking waits poll per tick, so a pipe handoff costs a tick; copies under ... | open |
 | M-222 | Pipe copies under g_pipe_lock with IF=0 can fault into the mm locks (pipe -> mm order); no reverse order found, not searched exhaustively (R-036) | open |
 | M-226 | When every user task ends (init killed) the kernel falls to an unauthenticated serial CLI instead of panicking; its read loop polls without hlt (R-040) | open |
-| M-227 | ELF: overlapping PT_LOADs allowed, entry need not be in an executable segment, a read error fills a page with zeros instead of SIGBUS, PT_GNU_STACK ignored ... | open |
 | M-228 | Mount lifetime unprotected: resolve returns mnt without a reference, unmount clears ops/fs without waiting, file_mount_busy ignores descriptions whose release ... | open |
 | M-229 | Open file descriptions are a global pool of 2048 while RLIMIT_NOFILE is 1024 per process: two unprivileged processes exhaust it for everyone, root included; no ... | open |
 | M-230 | The block cache holds one global lock with IF=0 across driver reads/writes: a slow device stalls the CPU and spins every other CPU on any cache, and past ... | open |
@@ -52,11 +51,10 @@ is [next-steps.md](next-steps.md).
 | M-252 | loop device maps a contiguous FAT file by fixed sectors with no pin, no detach, 8 attaches forever; reached only from boot (downgraded by the reviewer) (R-066) | open |
 | M-253 | ISO9660: multi-extent files truncated, names unfiltered, no Rock Ridge/Joliet (R-067) | open |
 | M-254 | munmap and the NT frees pay a per-page cost over sparse reservations (64 GiB = 16 M PTE visits under the mm lock with IF=0) (R-069) | open |
-| M-258 | getdents cursor is an entry index: listing is O(N^2) plus a full-path lookup per entry, >1M entries truncated, and deleting read entries skips the same number ... | open |
+| M-258 | getdents cursor is an entry index: listing is O(N^2) plus a full-path lookup per entry, >1M entries truncated, and deleting read entries skips the same number ... | open, in part (2026-12-22): on ext2/ext4 a position is the byte where the ... |
 | M-262 | VIBEOS_PATH_MAX 256 for cwd/root and the rename rewriter (silently stale over 255), st_blksize 512, setuid/setgid ignored by exec, a bounce page allocated per ... | open, in part (2026-12-20): st_blksize and stx_blksize are 4096, so a C library ... |
 | M-264 | Anonymous mmap allocates frames eagerly, RLIMIT_AS defaults to infinity, no per-process RSS cap or OOM victim: one process takes every frame down to the low ... | open |
 | M-266 | Global pools with only per-process quotas: epoll 512 with none (one process fills it), futex 512/128, sem undo 512/128, inotify 8/2 and 128/32 - forking ... | open |
-| M-267 | Nested epoll bounded in depth but not in paths: ep_ready/ep_down have no visited set, ~12^4 paths per evaluation, inside a non-preemptible syscall with IF ... | open |
 | M-268 | execve caps argv and envp at 16 entries and 512 bytes each and the path at 127 chars; g_exec_lock serialises every exec in the system across the image read ... | open |
 | M-271 | Pending signals are one bit each: real-time signals not queued, siginfo lost; delivery polled at the tick (R-087) | open |
 | M-272 | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open |
@@ -68,7 +66,6 @@ is [next-steps.md](next-steps.md).
 | M-283 | The default keyed event (handle 0) is one static object for every process with 16 key slots: 16 waiting threads deny it to all NT processes; keys are not ... | open |
 | M-284 | NT objects 256 (64 per process) and APCs 256 (32 per process) are global without per-uid quota: 4 and 8 processes exhaust them; IOCP is the exception (per-uid ... | open |
 | M-285 | One HKCU hive shared and writable by every user; one 16 MiB / 8192-key quota for the whole registry (a user denies root); save buffer ~1.06 MiB below the ... | open |
-| M-289 | nt_query_directory_file stats entries with kernel credentials (no x on the directory needed); FileName returns the global path to a chrooted process (R-108) | open |
 | M-292 | Every unimplemented NT service prints a serial line under the console lock, unrated; NT waits poll every tick under the global objects lock; periodic timers ... | open (2026-12-16: the log is limited to the first 32 lines; the timer catch-up ... |
 | M-293 | NT limits: Get/SetContextThread and MapViewOfSection only on self, DuplicateObject only from self, Suspend via SIGSTOP (a Linux SIGCONT resumes), ... | open |
 | M-295 | AHCI has no error recovery: on a task-file error or timeout the port is not stopped, cleared and restarted, so on real HBAs one media error leaves the unit ... | open (2026-12-18: the error recovery - stop, clear and restart the port after ... |
@@ -88,7 +85,6 @@ is [next-steps.md](next-steps.md).
 | M-322 | One gate boot of six (2026-12-11, the M-208 run, which only rate-limits a fault line) failed `nc_in_not_received`: the guest's `nc -l` printed ... | open (three occurrences; host side: reset by the guest) |
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
 | M-331 | (internal, 2026-12-20) Ubuntu's static BusyBox resolves names by loading glibc's `libnss_dns`, which a production root does not have, so its `wget` and `ping` ... | open |
-| M-333 | A reaped child's CPU time counts what it ran and not what its own reaped children had: `cpu_children` is let go of with the process state, before the parent ... | open |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 64
 
