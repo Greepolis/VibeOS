@@ -3384,23 +3384,20 @@ static int inode_release(vibeos_ext2_t *fs, uint32_t ino, uint8_t *inode) {
 #define SB_LAST_ORPHAN 0xE8u
 #define SB_STATE 0x3Au          /* s_state */
 #define SB_STATE_VALID 0x0001u  /* EXT4_VALID_FS: unmounted cleanly */
-#define ORPHAN_MAX ((uint32_t)(sizeof(((vibeos_ext2_t *)0)->orphan) / sizeof(uint32_t)))
 
 /* The last name of a regular file or a symlink has gone (its links are being
  * taken to zero). */
 static int last_name_gone(vibeos_ext2_t *fs, uint32_t ino, uint8_t *inode) {
     int rc;
 
-    if (fs->orphan_n >= ORPHAN_MAX || !vibeos_fs_node_is_open(fs, ino)) {
-        /* Nobody reads it, or no room to keep it: a description that
-         * outlives the file is then refused as stale (E4-012), as before. */
+    if (!vibeos_fs_node_is_open(fs, ino)) {
         return inode_release(fs, ino, inode);
     }
     st16(inode + 0x1Au, 0);
     touch_c(inode);
     rc = orphan_list_add(fs, ino, inode);
     if (rc == 0) {
-        fs->orphan[fs->orphan_n++] = ino;
+        fs->orphan_n++;
     }
     return rc;
 }
@@ -3427,8 +3424,8 @@ static int orphan_unlink(vibeos_ext2_t *fs, uint32_t ino, uint32_t next) {
         st32(fs->sb + SB_LAST_ORPHAN, next);
         return sb_store(fs);
     }
-    /* Every entry is one of this mount's: the mount emptied the list. */
-    for (steps = 0; cur != 0u && steps <= ORPHAN_MAX; steps++) {
+    /* Bounded by the inodes there are: a list that goes round ends. */
+    for (steps = le32(fs->sb + 0x00u); cur != 0u && steps != 0u; steps--) {
         if (ext2_read_inode(fs, cur, prev) != 0) {
             return -VIBEOS_EIO;
         }
@@ -3444,19 +3441,12 @@ static int orphan_unlink(vibeos_ext2_t *fs, uint32_t ino, uint32_t next) {
 static int x_release_node(void *fsv, uint64_t id) {
     vibeos_ext2_t *fs = (vibeos_ext2_t *)fsv;
     uint8_t inode[EXT2_MAX_INODE_SIZE];
-    uint32_t i, ino = (uint32_t)id;
+    uint32_t ino = (uint32_t)id;
 
-    for (i = 0; i < fs->orphan_n && fs->orphan[i] != id; i++) {
-    }
-    if (i == fs->orphan_n) {
-        return 0;   /* a file with a name, or one already given back */
-    }
     if (ext2_read_inode(fs, ino, inode) != 0) {
         return -VIBEOS_EIO;
     }
-    /* Off the in-memory list first: a release in pieces commits between them,
-     * and the file must not be taken for an open one meanwhile. */
-    fs->orphan[i] = fs->orphan[--fs->orphan_n];
+    fs->orphan_n--;
     return inode_release_listed(fs, ino, inode, 1);
 }
 
@@ -3702,7 +3692,7 @@ static int w_getattr(void *fsv, const vibeos_fs_node_t *node, vibeos_fs_node_t *
         return -VIBEOS_ENOENT;
     }
     node_fill((uint32_t)node->id, inode, out);
-    out->unlinked = ext2_is_orphan(fs, node->id);
+    out->unlinked = ext2_is_orphan(fs, inode);
     return 0;
 }
 
@@ -4837,10 +4827,17 @@ static long w_read_at(void *fsv, const vibeos_fs_node_t *node, uint64_t off, voi
  * transaction. */
 static int w_release_node(void *fsv, uint64_t id) {
     vibeos_ext2_t *fs = (vibeos_ext2_t *)fsv;
+    uint8_t inode[EXT2_MAX_INODE_SIZE];
     int rc, end;
 
-    if (id > 0xFFFFFFFFull || !ext2_is_orphan(fs, id)) {
+    if (fs->orphan_n == 0u || id == 0u || id > 0xFFFFFFFFull) {
         return 0;
+    }
+    if (ext2_read_inode(fs, (uint32_t)id, inode) != 0) {
+        return -VIBEOS_EIO;
+    }
+    if (!ext2_is_orphan(fs, inode)) {
+        return 0;   /* a file with a name, or one already given back */
     }
     rc = ext4_j_begin(fs);
     if (rc != 0) {

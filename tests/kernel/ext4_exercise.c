@@ -185,8 +185,16 @@ static int load(const char *path) {
  * orphanclose (E4-019). */
 static vibeos_fs_node_t g_held;
 static int g_holding;
+#define MANY_MAX 48u
+static vibeos_fs_node_t g_many[MANY_MAX];
+static uint32_t g_many_n;
 
 static int held_query(const void *fs, uint64_t id) {
+    for (uint32_t i = 0; i < g_many_n; i++) {
+        if (fs == (const void *)&g_fs && g_many[i].id == id) {
+            return 1;
+        }
+    }
     return fs == (const void *)&g_fs && g_holding && id == g_held.id;
 }
 
@@ -528,6 +536,51 @@ static int run(char **a, int n) {
             return -1;
         }
         printf("orphankeep ok inode=%llu\n", (unsigned long long)g_held.id);
+        return 0;
+    }
+    if (strcmp(c, "orphanmany") == 0 && n == 2) {
+        /* More open files without a name than the driver's table once held
+         * (M-235): each must read its own bytes, and they are closed from the
+         * middle outwards, so the volume's list is cut everywhere. */
+        uint32_t many = (uint32_t)strtoul(a[1], NULL, 10);
+        char path[16];
+        uint8_t b[64], got[64];
+
+        if (many > MANY_MAX || g_many_n != 0u) {
+            return -VIBEOS_EINVAL;
+        }
+        for (uint32_t i = 0; i < many; i++) {
+            snprintf(path, sizeof(path), "/m%02u", (unsigned)i);
+            memset(b, (int)(i + 1u), sizeof(b));
+            if (vibeos_fs_create(&g_mnt, path, 0644, &g_many[i]) != 0 ||
+                vibeos_fs_write_at(&g_mnt, &g_many[i], 0, b, sizeof(b)) != (long)sizeof(b) ||
+                vibeos_fs_lookup(&g_mnt, path, &g_many[i]) != 0) {
+                fprintf(stderr, "FAIL:ext4_exercise orphanmany setup at %u\n", (unsigned)i);
+                return -1;
+            }
+            g_many_n = i + 1u;
+            if (vibeos_fs_unlink(&g_mnt, path) != 0) {
+                fprintf(stderr, "FAIL:ext4_exercise orphanmany: unlink %u\n", (unsigned)i);
+                return -1;
+            }
+        }
+        for (uint32_t k = 0; k < many; k++) {
+            uint32_t i = (k & 1u) ? many / 2u - 1u - k / 2u : many / 2u + k / 2u;
+
+            memset(b, (int)(i + 1u), sizeof(b));
+            if (vibeos_fs_read_at(&g_mnt, &g_many[i], 0, got, sizeof(got)) != (long)sizeof(got) ||
+                memcmp(got, b, sizeof(b)) != 0) {
+                fprintf(stderr, "FAIL:ext4_exercise open file %u of %u lost its contents\n", (unsigned)i, (unsigned)many);
+                return -1;
+            }
+            if (vibeos_fs_release_node(&g_mnt, g_many[i].id) != 0 ||
+                vibeos_fs_read_at(&g_mnt, &g_many[i], 0, got, 1u) >= 0) {
+                fprintf(stderr, "FAIL:ext4_exercise orphanmany: close %u\n", (unsigned)i);
+                return -1;
+            }
+        }
+        g_many_n = 0;
+        printf("orphanmany ok files=%u\n", (unsigned)many);
         return 0;
     }
     if (strcmp(c, "orphanclose") == 0 && n == 1) {

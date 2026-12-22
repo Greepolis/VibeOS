@@ -151,8 +151,11 @@ typedef struct {
     /* Let go of cleanly (w_shutdown): stopped, and w_reopen may start it
      * again - which it may not a volume stopped for a fault. */
     uint8_t shut;
+    /* How many files without a name open descriptions are keeping (E4-019).
+     * Only how many: which they are is in the inodes (ext2_is_orphan). It was
+     * a table of thirty-two, and the thirty-third such file on a volume lost
+     * its data under whoever had it open (M-235). */
     uint32_t orphan_n;
-    uint32_t orphan[32];
     /* Faults the driver met (hierarchy F3 step 3): metadata it read and found
      * wrong. fault_n counts them; first/last say what (an inode, a group, a
      * block - whatever the failing check names). fault_marked: the superblock

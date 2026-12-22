@@ -135,26 +135,27 @@ int ext4_j_settle(vibeos_ext2_t *fs);
  * i_generation is not the one the node was found with. A node with gen 0 was
  * made by somebody who did not ask (an id built by hand) and is judged by the
  * links and type alone. */
-static inline int ext2_is_orphan(const vibeos_ext2_t *fs, uint64_t ino) {
-    uint32_t i;
+static inline uint32_t ext2_rd32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
 
-    for (i = 0; i < fs->orphan_n; i++) {
-        if (fs->orphan[i] == ino) {
-            return 1;
-        }
-    }
-    return 0;
+/* A file without links that this mount keeps for an open description, as its
+ * inode says: on the orphan list i_dtime is the next inode's number, or 0 at
+ * the end, and in a freed inode it is a time - never below the inode count,
+ * which inode_release_listed sees to and e2fsck reads the same way. */
+static inline int ext2_is_orphan(const vibeos_ext2_t *fs, const uint8_t *inode) {
+    return fs->orphan_n != 0u && inode[0x1A] == 0u && inode[0x1B] == 0u && (inode[0] | inode[1]) != 0u &&
+           ext2_rd32(inode + 0x14) < ext2_rd32(fs->sb);
 }
 
 /* A node is stale when its inode is free or another file's. No links is free
  * unless the file is one this mount kept for an open description (E4-019). */
 static inline int ext2_node_stale(const vibeos_ext2_t *fs, const vibeos_fs_node_t *node, const uint8_t *inode) {
-    uint32_t gen = (uint32_t)inode[0x64] | ((uint32_t)inode[0x65] << 8) |
-                   ((uint32_t)inode[0x66] << 16) | ((uint32_t)inode[0x67] << 24);
+    uint32_t gen = ext2_rd32(inode + 0x64);
     uint32_t links = (uint32_t)inode[0x1A] | ((uint32_t)inode[0x1B] << 8);
     uint32_t mode = (uint32_t)inode[0] | ((uint32_t)inode[1] << 8);
 
-    return (links == 0u && !ext2_is_orphan(fs, node->id)) || mode == 0u || (node->gen != 0u && node->gen != gen);
+    return (links == 0u && !ext2_is_orphan(fs, inode)) || mode == 0u || (node->gen != 0u && node->gen != gen);
 }
 
 static inline uint32_t ext2_inode_gen(const uint8_t *inode) {

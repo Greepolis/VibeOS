@@ -1,4 +1,4 @@
-# A file open when its last name goes (E4-019), broken four ways. Caught by
+# A file open when its last name goes (E4-019), broken five ways. Caught by
 # scripts/dev/verify-ext4.sh: the open file must still read, be on the orphan
 # list, leave it when closed, and be freed by the next mount if never closed.
 #
@@ -7,9 +7,15 @@
 
 ### the last name frees the file even while it is open
 --- old
-    if (fs->orphan_n >= ORPHAN_MAX || !vibeos_fs_node_is_open(fs, ino)) {
+    if (!vibeos_fs_node_is_open(fs, ino)) {
 +++ new
-    if (fs->orphan_n >= ORPHAN_MAX || 1) {
+    if (1) {
+
+### only thirty-two files are kept
+--- old
+    if (!vibeos_fs_node_is_open(fs, ino)) {
++++ new
+    if (fs->orphan_n >= 32u || !vibeos_fs_node_is_open(fs, ino)) {
 
 ### the kept file is not put on the volume's orphan list
 --- old

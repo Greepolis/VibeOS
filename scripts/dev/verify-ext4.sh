@@ -369,7 +369,7 @@ e2fsck -fn "$G/fs.img" > "$G/fsck.log" 2>&1 || fail "$(head -3 "$G/fsck.log" | t
 # description, and on the volume's orphan list so that a machine that stops
 # before the close still frees it. Three ways out, each judged by e2fsck and by
 # the free counts against the volume before the file existed:
-#   closed  - the close frees it;
+#   closed  - the close frees it, and forty more at once (M-235);
 #   crashed - the image is left with the file still open, and the next mount
 #             frees what the list names;
 #   linux   - an orphan this driver did not make: debugfs puts a file on the
@@ -382,7 +382,7 @@ truncate -s 16M "$O/base.img"
 mkfs.ext4 -q -F -N 64 "$O/base.img" > /dev/null 2>&1 || fail "mkfs (orphan)" mkfs_orphan_failed
 before=$(orph_free "$O/base.img")
 for k in closed crashed linux; do cp "$O/base.img" "$O/$k/fs.img"; done
-printf 'orphankeep	/held	300000	7\norphanclose\n' > "$O/closed/script.txt"
+printf 'orphankeep	/held	300000	7\norphanclose\norphanmany	40\n' > "$O/closed/script.txt"
 (cd "$O/closed" && "$EX" apply) > "$O/closed/a.out" 2> "$O/closed/a.err" \
     || fail "$(grep -m1 FAIL "$O/closed/a.err" || head -1 "$O/closed/a.err")" orphan_open_file_lost
 e2fsck -fn "$O/closed/fs.img" > "$O/closed/fsck.log" 2>&1 \
