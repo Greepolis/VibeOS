@@ -144,7 +144,7 @@ Everything else defaults to user space. Any exception should be justified by mea
 The codebase is split into:
 
 - `kernel/arch/` architecture-specific code
-- `kernel/platform/` firmware and board integration
+- firmware and board integration (ACPI, SMP bring-up, PCI) lives in `kernel/arch/x86_64/`; the `kernel/platform/` directory once reserved for it was removed empty on 2026-12-21
 - `kernel/` architecture-independent core
 - `user/` user-space services and applications
 

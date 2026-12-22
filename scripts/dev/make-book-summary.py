@@ -96,7 +96,10 @@ def main():
                                  ("io", "Storage and I/O plan"),
                                  ("core", "Kernel core plan"),
                                  ("devices", "Devices and peripherals"),
-                                 ("shell", "The user's shell")):
+                                 ("shell", "The user's shell"),
+                                 # Missing until 2026-12-22, as sched/ and
+                                 # exec/ had been.
+                                 ("ui-design", "Desktop design")):
         plan = os.path.join(docs, plan_dir)
         if not os.path.isdir(plan):
             continue

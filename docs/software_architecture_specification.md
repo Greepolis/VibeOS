@@ -244,7 +244,7 @@ For x86_64, the HAL shall support:
 - context-switch support
 - feature detection for paging, timers, and security capabilities
 
-The design must isolate architecture-dependent code under `kernel/arch/` and `kernel/platform/` to permit ARM64 introduction without rewriting generic schedulers, IPC, or object-management logic.
+The design must isolate architecture-dependent code under `kernel/arch/` to permit ARM64 introduction without rewriting generic schedulers, IPC, or object-management logic.
 
 ### 4.3 Interrupt handling
 

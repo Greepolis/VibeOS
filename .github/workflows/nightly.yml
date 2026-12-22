@@ -74,7 +74,7 @@ jobs:
 
   boot-repeatability:
     name: Boot Smoke x5 (flakiness gate)
-    # module: arch core platform
+    # module: arch core
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     # Only what the crash collector needs. Spelled out rather than inherited:

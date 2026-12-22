@@ -1,5 +1,8 @@
 # OS Architecture Comparisons
 
+> Written at the project's start (2026-04-02), before any code; kept as the
+> record of why the first choices were made, not as a description of VibeOS now.
+
 ## Reference systems considered
 
 - Linux

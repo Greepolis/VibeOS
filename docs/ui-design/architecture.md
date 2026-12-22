@@ -1,5 +1,10 @@
 # Desktop Architecture and Protocol Contracts
 
+> **Set aside (2026-11-03).** The desktop will be an existing Wayland
+> compositor on a minimal DRM/KMS and evdev, not the `displayd` described
+> below; see [next-steps.md](../next-steps.md). This design is kept for its
+> requirements - safe failure and observability - which remain the bar.
+
 ## 1. Component model
 
 ```text
