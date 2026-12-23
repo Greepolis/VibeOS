@@ -8360,7 +8360,11 @@ static int test_ext2_partition_bound(void) {
             return -1;
         }
         memset(&state, 0, sizeof(state));
-        (void)vibeos_ext2_fs_driver()->mount(&mnt, &bc, 0, sectors, &state);
+        if (vibeos_ext2_fs_driver()->mount(&mnt, &bc, 0, sectors, &state) != 0 || state.replays != 0u) {
+            printf("FAIL:ext2 a volume only looked at had its journal replayed (M-233)\n");
+            return -1;
+        }
+        (void)vibeos_fs_reopen(&mnt, 1);
         if (state.replays != 1u) {
             printf("FAIL:ext2 a volume that fits and says RECOVER was not replayed\n");
             return -1;

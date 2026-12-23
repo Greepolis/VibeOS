@@ -107,18 +107,20 @@ static void orphans_at_mount(vibeos_ext2_t *fs);
 static void mount_count(vibeos_ext2_t *fs);
 static void pa_drop(vibeos_ext2_t *fs, uint32_t ino);
 
-void ext4_w_mount(vibeos_ext2_t *fs) {
+/* Is this a volume the writer keeps true? Reads only. */
+static int w_keeps(vibeos_ext2_t *fs) {
     uint32_t compat, known_ro;
 
     fs->writable = 0;
     fs->shut = 0;
+    fs->cold = 0;
     fs->orphan_n = 0;
     pa_drop(fs, 0);
     fs->pa_next = 0;
     fs->alloc_ino = 0;
     if (vibeos_blockcache_read(fs->cache, fs->part_lba + 2u, fs->sb) != 0 ||
         vibeos_blockcache_read(fs->cache, fs->part_lba + 3u, fs->sb + VIBEOS_BLOCK_SIZE) != 0) {
-        return;
+        return 0;
     }
     compat = le32(fs->sb + 0x5Cu);
     known_ro = RO_COMPAT_SPARSE_SUPER | RO_COMPAT_LARGE_FILE | RO_COMPAT_HUGE_FILE | RO_COMPAT_DIR_NLINK |
@@ -136,17 +138,37 @@ void ext4_w_mount(vibeos_ext2_t *fs) {
         fs->inode_size != 256u || fs->desc_size > GD_MAX || fs->block_size > 4096u ||
         (le16(fs->sb + 0x3Au) & 0x2u) != 0u ||   /* the volume says it has errors: e2fsck first */
         fs->cache == 0 || fs->cache->dev == 0 || fs->cache->dev->write == 0) {
-        return;
+        return 0;
     }
+    return 1;
+}
+
+/* What a mount writes: the journal's features, the count, the orphans. */
+static int w_start(vibeos_ext2_t *fs) {
     /* With a journal, every change goes through it (ext4_journal.c); one
      * this driver will not write leaves the volume read-only. */
     if (ext4_j_load(fs) != 0) {
-        return;
+        return -1;
     }
     fs->writable = 1;
     fs->written_pending = 0;
     mount_count(fs);
     orphans_at_mount(fs);
+    return 0;
+}
+
+void ext4_w_mount(vibeos_ext2_t *fs) {
+    if (w_keeps(fs)) {
+        (void)w_start(fs);
+    }
+}
+
+void ext4_w_look(vibeos_ext2_t *fs) {
+    if (w_keeps(fs)) {
+        fs->cold = 1;
+        fs->shut = 1;
+        fs->j.dead = 1;
+    }
 }
 
 /* ---- the superblock ------------------------------------------------------- */
@@ -3844,10 +3866,36 @@ static int w_shutdown(void *fsv) {
  * the log is empty, so what a mount does and this does not have to is read;
  * what it does have to is take VALID_FS off before the first write, or a cut
  * after it would read as clean. */
-static int w_reopen(void *fsv) {
+static int w_reopen(void *fsv, int ro) {
     vibeos_ext2_t *fs = (vibeos_ext2_t *)fsv;
 
-    if (!fs->shut) {
+    if (fs->recover_due) {
+        int was = fs->cold;
+
+        if (vibeos_ext2_recover_due(fs) != 0) {
+            return -VIBEOS_EIO;
+        }
+        /* The superblock is the replayed one now. The operations were chosen
+         * by the one before it, so a different answer means read-only. */
+        ext4_w_look(fs);
+        if (fs->cold != was) {
+            fs->cold = 2;
+            fs->shut = 1;
+            fs->j.dead = 1;
+        }
+    }
+    if (ro || !fs->shut || fs->cold == 2u) {
+        return 0;
+    }
+    if (fs->cold == 1u) {
+        fs->cold = 0;
+        fs->shut = 0;
+        fs->j.dead = 0;
+        if (w_start(fs) != 0) {   /* which forgets fs->j: stopped again, for good */
+            fs->cold = 2;
+            fs->shut = 1;
+            fs->j.dead = 1;
+        }
         return 0;
     }
     fs->shut = 0;
@@ -4904,9 +4952,10 @@ static const vibeos_fs_ops_t g_ext4_ro = {
     .listxattr = x_listxattr,
     .getflags = x_getflags,
     .errors = w_errors,
+    .reopen = w_reopen,
     .serialize = 1,
 };
 
 const vibeos_fs_ops_t *ext4_ops(const vibeos_ext2_t *fs) {
-    return fs->writable ? &g_ext4_rw : &g_ext4_ro;
+    return fs->writable || fs->cold == 1u ? &g_ext4_rw : &g_ext4_ro;
 }

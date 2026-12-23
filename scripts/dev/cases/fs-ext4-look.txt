@@ -1,0 +1,14 @@
+# A volume is not written by being looked at (M-233), proved by the "look" step
+# of scripts/dev/verify-ext4.sh.
+#
+#  1. the scan's mount starts the writer, before the journal is replayed. Expect
+#     big_release_cut_not_clean, the first step whose volume needs a replay.
+#
+# Target source: kernel/fs/ext2.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-ext4-built.sh" python3 scripts/dev/sabotage.py kernel/fs/ext2.c scripts/dev/cases/fs-ext4-look.txt
+
+### the scan's mount starts the writer
+--- old
+    ext4_w_look(fs);
++++ new
+    ext4_w_mount(fs);

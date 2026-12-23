@@ -581,7 +581,8 @@ static void hw_fsimage_bringup(hw_fsimage_t *e) {
             verdict = "FAILED: mount";
             const vibeos_fs_driver_t *drv = vibeos_storage_driver(e->name);
 
-            if (drv && drv->mount(&e->mnt, &e->bc, e->first_lba, sectors, e->state) == 0) {
+            if (drv && drv->mount(&e->mnt, &e->bc, e->first_lba, sectors, e->state) == 0 &&
+                vibeos_fs_reopen(&e->mnt, 0) == 0) {
                 long got;
 
                 if (e->marker == 0) {
@@ -1449,9 +1450,10 @@ static const char *hw_mount_entry(const vibeos_mounttab_entry_t *e, int root, in
                 vibeos_fs_set_umask(mnt, old_umask);
                 return "attach";
             }
-            /* Let go of by an earlier unmount: back in use (M-261). Mounted
-             * read-only it stays as it was left, clean. */
-            if ((e->options & VIBEOS_MNT_RO) == 0u && vibeos_fs_reopen(mnt) != 0) {
+            /* Only looked at by the scan (M-233), or let go of by an earlier
+             * unmount (M-261): in use from here. Read-only, a volume that
+             * needs no replay is not written at all. */
+            if (vibeos_fs_reopen(mnt, (e->options & VIBEOS_MNT_RO) != 0u) != 0) {
                 (void)vibeos_fs_detach(e->at);
                 return "io";
             }
@@ -1542,7 +1544,8 @@ void hw_volumes_bringup(void) {
         vibeos_x86_64_serial_print_hex((uint64_t)(root >= 0 ? root : 0xFF));
         vibeos_x86_64_serial_puts("\n");
         vibeos_x86_64_serial_unlock();
-        if (root >= 0 && vibeos_fs_attach("/", &g_storage.volume[root].mount) == 0) {
+        if (root >= 0 && vibeos_fs_reopen(&g_storage.volume[root].mount, 0) == 0 &&
+            vibeos_fs_attach("/", &g_storage.volume[root].mount) == 0) {
             g_rootfs = &g_storage.volume[root].mount;
         } else {
             root = -1;
@@ -1577,7 +1580,7 @@ void hw_volumes_bringup(void) {
                     }
                 }
             }
-            if (r && vibeos_fs_attach("/", r) != 0) {
+            if (r && (vibeos_fs_reopen(r, 0) != 0 || vibeos_fs_attach("/", r) != 0)) {
                 rescue_from = -1;
             }
         }

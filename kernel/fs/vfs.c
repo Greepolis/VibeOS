@@ -1014,7 +1014,7 @@ int vibeos_fs_shutdown(vibeos_fsmount_t *mnt) {
     return r;
 }
 
-int vibeos_fs_reopen(vibeos_fsmount_t *mnt) {
+int vibeos_fs_reopen(vibeos_fsmount_t *mnt, int ro) {
     int r;
 
     if (!vibeos_fs_is_mounted(mnt)) {
@@ -1024,7 +1024,7 @@ int vibeos_fs_reopen(vibeos_fsmount_t *mnt) {
         return 0;
     }
     fs_enter(mnt);
-    r = mnt->ops->reopen(mnt->fs);
+    r = mnt->ops->reopen(mnt->fs, ro);
     fs_leave(mnt);
     return r;
 }

@@ -263,8 +263,7 @@ static int ext2_mount_once(vibeos_ext2_t *fs, vibeos_blockcache_t *cache, uint64
 
 static int ext2_fits_partition(const vibeos_ext2_t *fs, uint64_t sectors);
 
-int vibeos_ext2_mount_within(vibeos_ext2_t *fs, vibeos_blockcache_t *cache,
-                             uint64_t part_lba, uint64_t sectors) {
+int vibeos_ext2_look(vibeos_ext2_t *fs, vibeos_blockcache_t *cache, uint64_t part_lba, uint64_t sectors) {
     int recover = 0;
 
     if (ext2_mount_once(fs, cache, part_lba, &recover) != 0) {
@@ -278,19 +277,33 @@ int vibeos_ext2_mount_within(vibeos_ext2_t *fs, vibeos_blockcache_t *cache,
         fs->mounted = 0;
         return -1;
     }
-    if (!recover) {
+    fs->sectors = sectors;
+    fs->recover_due = recover != 0;
+    return 0;
+}
+
+int vibeos_ext2_recover_due(vibeos_ext2_t *fs) {
+    int recover = 0;
+
+    if (!fs->recover_due) {
         return 0;
     }
+    fs->recover_due = 0;
     /* Replayed, the volume is mounted again from its superblock as the
      * journal left it; one that still says RECOVER after that is refused,
      * and so is one that the replay made claim more than its partition. */
     fs->replays++;
-    if (ext4_j_recover(fs) != 0 || ext2_mount_once(fs, cache, part_lba, &recover) != 0 || recover ||
-        !ext2_fits_partition(fs, sectors)) {
+    if (ext4_j_recover(fs) != 0 || ext2_mount_once(fs, fs->cache, fs->part_lba, &recover) != 0 || recover ||
+        !ext2_fits_partition(fs, fs->sectors)) {
         fs->mounted = 0;
         return -1;
     }
     return 0;
+}
+
+int vibeos_ext2_mount_within(vibeos_ext2_t *fs, vibeos_blockcache_t *cache,
+                             uint64_t part_lba, uint64_t sectors) {
+    return vibeos_ext2_look(fs, cache, part_lba, sectors) != 0 || vibeos_ext2_recover_due(fs) != 0 ? -1 : 0;
 }
 
 int vibeos_ext2_mount(vibeos_ext2_t *fs, vibeos_blockcache_t *cache,
@@ -1722,7 +1735,13 @@ int ext2_op_list_from(void *fsv, const char *path, uint64_t pos, char *name, uin
 }
 
 /* Read-only: every writing operation is absent, and the wrappers say EROFS. */
+static int ext2_op_reopen(void *fsv, int ro) {
+    (void)ro;
+    return vibeos_ext2_recover_due((vibeos_ext2_t *)fsv) != 0 ? -VIBEOS_EIO : 0;
+}
+
 static const vibeos_fs_ops_t g_ext2_ops = {
+    .reopen = ext2_op_reopen,
     .lookup = ext2_op_lookup,
     .read_at = ext2_op_read_at,
     .list = ext2_op_list,
@@ -1767,7 +1786,7 @@ static int ext2_driver_mount(vibeos_fsmount_t *out, vibeos_blockcache_t *bc,
 {
     vibeos_ext2_t *fs = (vibeos_ext2_t *)state;
 
-    if (fs == 0 || vibeos_ext2_mount_within(fs, bc, first_lba, sectors) != 0) {
+    if (fs == 0 || vibeos_ext2_look(fs, bc, first_lba, sectors) != 0) {
         return -1;
     }
     /* Under its own name only: a volume with extents or 64-bit numbers is
@@ -1785,12 +1804,13 @@ static int ext4_driver_mount(vibeos_fsmount_t *out, vibeos_blockcache_t *bc,
 {
     vibeos_ext2_t *fs = (vibeos_ext2_t *)state;
 
-    if (fs == 0 || vibeos_ext2_mount_within(fs, bc, first_lba, sectors) != 0) {
+    if (fs == 0 || vibeos_ext2_look(fs, bc, first_lba, sectors) != 0) {
         return -1;
     }
     /* The writer decides here, once, whether this volume is one it keeps true:
-     * the operations it gets are the writing set or the reading one. */
-    ext4_w_mount(fs);
+     * the operations it gets are the writing set or the reading one. Nothing
+     * is written until the volume is used (M-233). */
+    ext4_w_look(fs);
     return vibeos_fs_mount(out, ext4_ops(fs), fs, "ext4");
 }
 

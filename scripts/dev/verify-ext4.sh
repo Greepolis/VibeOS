@@ -807,6 +807,21 @@ debugfs -w -R "feature verity" "$T/rofeat/fs.img" > /dev/null 2>&1
     || fail "$(cat "$T/rofeat.err" "$T/rofeat.out" | head -1)" unkept_feature_written
 grep -q "said: ext4: read-only, the writer does not keep ro_compat feature verity" "$T/rofeat.out" || fail "$(cat "$T/rofeat.out")" unkept_feature_not_named
 
+# A volume is not written by being looked at, nor by a read-only mount unless
+# its journal has to be replayed (M-233); mounted for writing it is.
+mkdir -p "$T/look"
+cp "$T/fs.img" "$T/look/fs.img"
+(cd "$T/look" && "$EX" look) > "$T/look.out" 2> "$T/look.err" || fail "$(head -1 "$T/look.err")" look_failed
+grep -q '^look=0 ro=0$' "$T/look.out" || fail "$(cat "$T/look.out")" looking_wrote
+e2fsck -fn "$T/look/fs.img" > "$T/look.fsck" 2>&1 || fail "$(head -3 "$T/look.fsck")" look_not_clean
+cp "$T/fs.img" "$T/look/fs.img"
+head -c 4096 /dev/urandom > "$T/look/data.bin"
+printf 'jo\njw -b 3000 %s\njc\n' "$T/look/data.bin" > "$T/look/cmds"
+debugfs -w -f "$T/look/cmds" "$T/look/fs.img" > /dev/null 2>&1
+dumpe2fs -h "$T/look/fs.img" 2> /dev/null | grep -q needs_recovery || fail "nothing to replay" look_fixture_empty
+(cd "$T/look" && "$EX" look) > "$T/look.out" 2> "$T/look.err" || fail "$(head -1 "$T/look.err")" look_failed
+grep -q '^look=0 ro=[1-9]' "$T/look.out" || fail "$(cat "$T/look.out")" looking_replayed
+
 # ---- casefolded directories (E4-030) ------------------------------------------
 # The folding against Python's own Unicode on every code point 12.1 assigns,
 # then the driver in casefolded directories against a model and e2fsck

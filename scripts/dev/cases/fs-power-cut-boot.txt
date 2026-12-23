@@ -7,7 +7,7 @@
 
 ### the mount does not replay a log the cut left
 --- old
-    if (!recover) {
+    if (!fs->recover_due) {
         return 0;
     }
 +++ new

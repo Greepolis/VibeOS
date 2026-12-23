@@ -17,10 +17,11 @@
         fs->mounted = 0;
         return -1;
     }
-    if (!recover) {
-        return 0;
-    }
+    fs->sectors = sectors;
+    fs->recover_due = recover != 0;
+    return 0;
 +++ new
-    if (!recover) {
-        return !ext2_fits_partition(fs, sectors) ? (fs->mounted = 0, -1) : 0;
-    }
+    fs->sectors = sectors;
+    fs->recover_due = recover != 0;
+    (void)vibeos_ext2_recover_due(fs);
+    return !ext2_fits_partition(fs, sectors) ? (fs->mounted = 0, -1) : 0;

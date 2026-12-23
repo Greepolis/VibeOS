@@ -17,6 +17,6 @@
 
 ### the mount does not take it back
 --- old
-            if ((e->options & VIBEOS_MNT_RO) == 0u && vibeos_fs_reopen(mnt) != 0) {
+            if (vibeos_fs_reopen(mnt, (e->options & VIBEOS_MNT_RO) != 0u) != 0) {
 +++ new
-            if (0 && (e->options & VIBEOS_MNT_RO) == 0u && vibeos_fs_reopen(mnt) != 0) {
+            if (0) {

@@ -15,8 +15,12 @@
  * and nothing the writer does not keep. Sets fs->writable. */
 void ext4_w_mount(vibeos_ext2_t *fs);
 
+/* The same decision with nothing written (M-233): the volume is left as after
+ * a clean shutdown, and the table's reopen starts it. */
+void ext4_w_look(vibeos_ext2_t *fs);
+
 /* The operations a mounted "ext4" volume gets: the writing set if the volume
- * is written, the reading set otherwise. */
+ * is written or waits for its reopen, the reading set otherwise. */
 const vibeos_fs_ops_t *ext4_ops(const vibeos_ext2_t *fs);
 
 #endif

@@ -156,6 +156,12 @@ typedef struct {
     /* Let go of cleanly (w_shutdown): stopped, and w_reopen may start it
      * again - which it may not a volume stopped for a fault. */
     uint8_t shut;
+    /* Mounted by the storage scan and not used yet (M-233): 1, a reopen starts
+     * the writer; 2, it found the volume is not one to write. recover_due: the
+     * journal waits to be replayed, inside `sectors`. */
+    uint8_t cold;
+    uint8_t recover_due;
+    uint64_t sectors;
     /* How many files without a name open descriptions are keeping (E4-019).
      * Only how many: which they are is in the inodes (ext2_is_orphan). It was
      * a table of thirty-two, and the thirty-third such file on a volume lost
@@ -278,6 +284,11 @@ int vibeos_ext2_mount(vibeos_ext2_t *fs, vibeos_blockcache_t *cache,
  * neighbour first (H-043). */
 int vibeos_ext2_mount_within(vibeos_ext2_t *fs, vibeos_blockcache_t *cache,
                              uint64_t part_lba, uint64_t sectors);
+
+/* Mounted without a write (M-233): a journal to replay is left for
+ * vibeos_ext2_recover_due, which 0 answers when there is none. */
+int vibeos_ext2_look(vibeos_ext2_t *fs, vibeos_blockcache_t *cache, uint64_t part_lba, uint64_t sectors);
+int vibeos_ext2_recover_due(vibeos_ext2_t *fs);
 
 /* The operations table, for vibeos_fs_mount. */
 const vibeos_fs_ops_t *vibeos_ext2_ops(void);

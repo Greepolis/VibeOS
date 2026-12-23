@@ -74,6 +74,7 @@ static union {
 static const vibeos_fs_ops_t *g_ops;
 static vibeos_fsmount_t g_mnt;
 static int g_writable_dev;
+static int g_look;           /* mount_volume stops at the driver's mount, as the storage scan does */
 static uint64_t g_writes;   /* sector writes the device has been asked for */
 static uint64_t g_cut;      /* after this many it takes no more; 0 is never */
 static uint64_t g_last_lba = ~0ull;
@@ -205,7 +206,7 @@ static int mount_volume(void) {
         return -1;
     }
     g_ops = g_mnt.ops;
-    return 0;
+    return g_look ? 0 : vibeos_fs_reopen(&g_mnt, 0);
 }
 
 /* A file's crc32, read in uneven pieces so that a read starting or ending
@@ -1187,6 +1188,7 @@ int main(int argc, char **argv) {
                                    strcmp(argv[1], "recover") == 0 || strcmp(argv[1], "states") == 0 ||
                      strcmp(argv[1], "shutdown") == 0 || strcmp(argv[1], "cut") == 0 ||
                      strcmp(argv[1], "reopen") == 0 || strcmp(argv[1], "reclose") == 0 ||
+                     strcmp(argv[1], "look") == 0 ||
                      strcmp(argv[1], "fault") == 0 || strcmp(argv[1], "marked") == 0 ||
                      strcmp(argv[1], "bitmap") == 0 || strcmp(argv[1], "readonly-mount") == 0);
     if (argc == 3 && strcmp(argv[1], "powercut") == 0) {
@@ -1242,6 +1244,30 @@ int main(int argc, char **argv) {
         g_step = strtoull(getenv("VIBEOS_EX_CLOCK_STEP_NS"), NULL, 10);
     }
     vibeos_fs_set_clock(clock_fn);
+    /* A volume only looked at, then mounted read-only, then for writing
+     * (M-233): the sectors each step wrote. */
+    if (strcmp(argv[1], "look") == 0) {
+        uint64_t looked, ro;
+        vibeos_fs_node_t n;
+
+        g_look = 1;
+        if (mount_volume() != 0) {
+            return 1;
+        }
+        looked = g_writes;
+        if (vibeos_fs_create(&g_mnt, "/cold", 0644, &n) == 0 || vibeos_fs_reopen(&g_mnt, 1) != 0) {
+            fprintf(stderr, "FAIL:ext4_exercise a volume nobody mounted took a write, or would not mount\n");
+            return 1;
+        }
+        ro = g_writes - looked;
+        if (vibeos_fs_reopen(&g_mnt, 0) != 0 || vibeos_fs_create(&g_mnt, "/warm", 0644, &n) != 0 ||
+            vibeos_fs_settle(&g_mnt) != 0) {
+            fprintf(stderr, "FAIL:ext4_exercise the volume takes no writes once it is mounted\n");
+            return 1;
+        }
+        printf("look=%llu ro=%llu\n", (unsigned long long)looked, (unsigned long long)ro);
+        return save_image();
+    }
     if (mount_volume() != 0) {
         fprintf(stderr, "FAIL:ext4_exercise cannot mount what mkfs.ext4 made (refused=0x%x)\n",
                 vibeos_ext2_last_refused_features());
@@ -1293,7 +1319,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "FAIL:ext4_exercise create, shutdown and a quiet sync before the reopen\n");
             return 1;
         }
-        if (vibeos_fs_reopen(&g_mnt) != 0 || vibeos_fs_create(&g_mnt, "/after", 0644, &n) != 0) {
+        if (vibeos_fs_reopen(&g_mnt, 0) != 0 || vibeos_fs_create(&g_mnt, "/after", 0644, &n) != 0) {
             fprintf(stderr, "FAIL:ext4_exercise the reopened volume takes no writes\n");
             return 1;
         }
