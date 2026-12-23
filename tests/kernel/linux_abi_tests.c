@@ -4639,6 +4639,7 @@ static void t_user_pool_shares(void) {
     long ep[4], ev, w, s, r = 0;
     uint32_t added = 0;
     uint64_t arg = kf_ualloc(sizeof(linux_epoll_event_t)), vec, op;
+    uint64_t word;
     linux_futex_waitv_t *v;
     kf_outcome_t out;
 
@@ -4678,13 +4679,14 @@ static void t_user_pool_shares(void) {
     kf_set_current(p[4]);
     expect(added == 4u && SYS1(294, 0) >= 0, "a user has half of inotify's instances, and another still gets one");
 
-    w = (long)((kf_ualloc(8192) + 4095u) & ~4095ull);
+    /* Not a long: that is 32 bits on Windows, where the suite runs too. */
+    word = (kf_ualloc(8192) + 4095u) & ~4095ull;
     vec = kf_ualloc(100u * sizeof(linux_futex_waitv_t));
     v = (linux_futex_waitv_t *)kf_uptr(vec);
-    *(uint32_t *)kf_uptr((uint64_t)w) = 3u;
+    *(uint32_t *)kf_uptr(word) = 3u;
     for (i = 0; i < 100; i++) {
         v[i].val = 3u;
-        v[i].uaddr = (uint64_t)w;
+        v[i].uaddr = word;
         v[i].flags = 0x02;
         v[i].__reserved = 0;
     }
