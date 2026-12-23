@@ -82,6 +82,7 @@ target_include_directories(vibeos_kernel_core_image PUBLIC
     $<TARGET_PROPERTY:vibeos_kernel_core,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_options(vibeos_kernel_core_image PRIVATE
     -Wall -Wextra -Wpedantic -ffreestanding -fno-stack-protector -mno-red-zone
+    -ftrivial-auto-var-init=zero   # see vibeos_kernel's
     -mno-sse -mno-sse2 -mno-mmx -mno-80387)
 
 
@@ -644,6 +645,13 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
         -mno-sse2
         -mno-mmx
         -mno-80387
+        # Every local starts as zeros, padding included (M-181), as Linux
+        # builds with INIT_STACK_ALL_ZERO. A structure filled a field at a time
+        # and copied out carried the kernel's stack to the program in whatever
+        # was not filled; it was a convention at each of eighty places, and is
+        # the compiler's now. The host tests are built without it on purpose:
+        # there, a read of something never set is for the sanitizers to find.
+        -ftrivial-auto-var-init=zero
         # Keep the frame pointer. A release build drops it, and without the
         # chain a panic can report where the machine stopped but nothing about
         # how it got there - which for a fault inside one of two hundred static

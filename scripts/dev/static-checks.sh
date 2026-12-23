@@ -85,6 +85,8 @@ run pool-quota             python3 scripts/dev/check-pool-quota.py
 if [ -n "$d" ]; then
     # The seven parts of a module, for the four a script can judge.
     run subsystem          python3 scripts/dev/check-subsystem.py "$d"
+    # Every C file of the image has its locals zeroed (M-181).
+    run auto-init          python3 scripts/dev/check-auto-init.py "$d"
 else
     echo "subsystem=skip reason=no_build_dir"
 fi
@@ -101,6 +103,8 @@ run path-authority         python3 scripts/dev/check-path-authority.py
 # The NT personality: every copy judged, every change to a directory asked (v7 review).
 run nt-user-copy           python3 scripts/dev/check-nt-user-copy.py
 run nt-fs-permission       python3 scripts/dev/check-nt-fs-permission.py
+# No user copy and no pipe while an address space's lock is held (M-211, M-222).
+run mm-lock-copy           python3 scripts/dev/check-mm-lock-copy.py
 run file-path-copy         python3 scripts/dev/check-file-path-copy.py
 # Every socket call that waits re-verifies its socket (M-020).
 run net-stable             python3 scripts/dev/check-net-stable.py
