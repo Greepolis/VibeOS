@@ -3081,6 +3081,50 @@ static void t_reg_rights(void) {
     expect(create_key(&k, 0x000F003Fu, 0, "\\Registry\\User\\.Default\\UserMade", 0, &disp) ==
                ST(VIBEOS_STATUS_SUCCESS) && disp == 1u,
            "and makes its own under the user's hive");
+
+    /* A user's hive is his (M-285): not the next user's to read or fill. */
+    {
+        uint64_t big = kf_ualloc(65536), other, rest[2];
+        char name[8] = "v000";
+        uint32_t sets = 0;
+        vibeos_fsmount_t *tmp = 0;
+        const char *tail;
+        long r = ST(VIBEOS_STATUS_SUCCESS);
+
+        memset(kf_uptr(big), 0x5A, 65536);
+        while (sets < 200u && r == ST(VIBEOS_STATUS_SUCCESS)) {
+            name[1] = (char)('0' + sets / 100u);
+            name[2] = (char)('0' + sets / 10u % 10u);
+            name[3] = (char)('0' + sets % 10u);
+            rest[0] = big;
+            rest[1] = 60000u;
+            kf_next_sp(stack_args(rest, 2));
+            r = nt(VIBEOS_NT_NR_NtSetValueKey, k, ustr(name), 0, 3u, 0);
+            sets += r == ST(VIBEOS_STATUS_SUCCESS);
+        }
+        expect(sets == 69u && r == ST(VIBEOS_STATUS_QUOTA_EXCEEDED), "a user fills his share of the registry and no more");
+        ks_ps(me)->cred.uid = ks_ps(me)->cred.euid = 1001u;
+        expect(open_key(&other, 0x00020019u, 0, "\\Registry\\User\\.DEFAULT\\UserMade") ==
+                       ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND) &&
+                   open_key(&other, 0x00020019u, 0, "\\Registry\\User\\S-1-22-1-1000") ==
+                       ST(VIBEOS_STATUS_ACCESS_DENIED),
+               "another user's current user is his own, and the first one's key is refused");
+        expect(open_key(&other, 0x000F003Fu, 0, "\\Registry\\User\\.DEFAULT\\Software") == ST(VIBEOS_STATUS_SUCCESS) &&
+                   set_value(other, "x", 4u, &one, 4u) == ST(VIBEOS_STATUS_SUCCESS),
+               "and he still writes");
+        ks_ps(me)->cred.uid = ks_ps(me)->cred.euid = 0u;
+        /* The fake root's files are a few kilobytes: the hives on its tmpfs. */
+        expect(vibeos_fs_resolve("/tmp", &tmp, &tail) == 0 && vibeos_fs_attach("/var/lib/windows", tmp) == 0 &&
+                   nt(VIBEOS_NT_NR_NtFlushKey, k, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+               "four megabytes are saved");
+        nt_reg_restart();
+        expect(open_key(&other, 0x000F003Fu, 0, "\\Registry\\User\\S-1-22-1-1000\\UserMade") ==
+                   ST(VIBEOS_STATUS_SUCCESS),
+               "a hive larger than the staging buffer loads again");
+        (void)vibeos_fs_detach("/var/lib/windows");
+        (void)vibeos_fs_unlink(tmp, "/USER.HIV");
+        (void)vibeos_fs_unlink(tmp, "/MACHINE.HIV");
+    }
 }
 
 /* NtTerminateProcess of a process whose leader has ended while a thread runs

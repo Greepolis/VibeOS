@@ -69,6 +69,8 @@ const vibeos_file_ops_t g_nt_key_ops = {
 /* ---- the registry's lock, its staging and its start --------------------------------------- */
 
 #define STAGE_BYTES (VIBEOS_REG_DATA_MAX + 65536u)   /* data, a header and a long name */
+#define REG_QUOTA   (16u * 1024u * 1024u)
+#define REG_USER_SHARE (REG_QUOTA / 4u)   /* by vibeos_reg_charge's costs, which small values double in pages */
 #define PATH_UNITS  32767u                            /* Windows' longest key path */
 
 static vibeos_lock_t g_io;      /* the services, the staging buffer, the hive files */
@@ -81,12 +83,7 @@ static uint64_t g_saved;        /* vibeos_reg_changes() at the last save */
 static uint64_t g_saved_tick;
 static int g_pending;           /* a change not yet written */
 static int g_no_volume;         /* the volume refused a save: memory only, said once */
-/* A hive larger than the staging buffer cannot be saved, and every save tried
- * serialised it whole under g_io first, once a second for as long as it stayed
- * that size (v8 review, M-138). The tick of the last such refusal: the next
- * try waits a minute, and the refusal is said once. */
-static uint64_t g_oversize_tick;
-static int g_oversize_said;
+static uint64_t g_saved_bytes;  /* how much the last save wrote */
 
 /* Pages the registry gave back, kept for its next value rather than returned
  * to the frame layer. A large value is a chain of pages, and setting one again
@@ -255,22 +252,84 @@ static void reg_defaults(void) {
 
 /* ---- hives on the volume ---------------------------------------------------------------- */
 
-static uint32_t g_stage_len;
+/* A hive on its way to or from its file, through the staging buffer: it may be
+ * any size (M-285, WO-093). */
+typedef struct {
+    vibeos_fsmount_t *m;
+    vibeos_fs_node_t node;
+    uint64_t at;        /* the file offset g_stage starts at */
+    uint32_t len;       /* bytes of g_stage in use */
+} hive_file_t;
+
+static int hive_out(hive_file_t *f) {
+    if (f->len != 0u && vibeos_fs_write_at(f->m, &f->node, f->at, g_stage, f->len) != (long)f->len) {
+        return -1;
+    }
+    f->at += f->len;
+    f->len = 0;
+    return 0;
+}
 
 static int stage_sink(void *ctx, const void *buf, uint32_t len) {
-    (void)ctx;
-    if (len > STAGE_BYTES - g_stage_len) {
-        return -1;   /* a hive larger than the staging buffer is not saved half */
-    }
-    {
-        const uint8_t *b = (const uint8_t *)buf;
-        uint32_t i;
+    hive_file_t *f = (hive_file_t *)ctx;
+    const uint8_t *b = (const uint8_t *)buf;
+    uint32_t i;
 
-        for (i = 0; i < len; i++) {
-            g_stage[g_stage_len + i] = b[i];
+    if (len > STAGE_BYTES - f->len && hive_out(f) != 0) {
+        return -1;
+    }
+    for (i = 0; i < len; i++) {
+        g_stage[f->len + i] = b[i];
+    }
+    f->len += len;
+    return 0;
+}
+
+static const uint8_t *stage_fetch(void *ctx, uint64_t at, uint32_t n) {
+    hive_file_t *f = (hive_file_t *)ctx;
+
+    if (at < f->at || at + n > f->at + f->len) {
+        uint64_t left = f->node.size > at ? f->node.size - at : 0u;
+        uint32_t want = left > STAGE_BYTES ? STAGE_BYTES : (uint32_t)left;
+
+        f->at = at;
+        f->len = 0;
+        while (f->len < want) {
+            long got = vibeos_fs_read_at(f->m, &f->node, at + f->len, g_stage + f->len, want - f->len);
+
+            if (got <= 0) {
+                break;
+            }
+            f->len += (uint32_t)got;
+        }
+        if (n > f->len) {
+            return 0;
         }
     }
-    g_stage_len += len;
+    return g_stage + (at - f->at);
+}
+
+/* The hive under `k` as the file at `path`, whole. Root's alone to read: it
+ * holds every user's keys. */
+static int hive_write(vibeos_reg_key_t k, vibeos_fsmount_t *m, const char *path) {
+    static hive_file_t f;   /* under g_io */
+    vibeos_fs_attr_t mode;
+
+    f.m = m;
+    f.at = 0;
+    f.len = 0;
+    if (vibeos_fs_lookup(m, path, &f.node) != 0 && vibeos_fs_create(m, path, 0600u, &f.node) != 0) {
+        return -1;
+    }
+    if (vibeos_fs_truncate(m, &f.node, 0) != 0 || vibeos_reg_save(k, stage_sink, &f) != VIBEOS_STATUS_SUCCESS ||
+        hive_out(&f) != 0) {
+        return -1;
+    }
+    g_saved_bytes += f.at;
+    __builtin_memset(&mode, 0, sizeof(mode));
+    mode.valid = VIBEOS_ATTR_MODE;
+    mode.mode = 0600u;
+    (void)vibeos_fs_setattr(m, path, &mode);   /* a file from before: a volume without modes refuses */
     return 0;
 }
 
@@ -305,19 +364,19 @@ static int hive_load(uint32_t h) {
         return -1;
     }
     for (i = 0; i < 3u; i++) {
-        vibeos_fsmount_t *m;
+        static hive_file_t f;   /* under g_io */
         const char *tail;
-        long n;
 
-        if (vibeos_fs_resolve(paths[i], &m, &tail) != 0) {
+        f.at = 0;
+        f.len = 0;
+        if (vibeos_fs_resolve(paths[i], &f.m, &tail) != 0 || vibeos_fs_lookup(f.m, tail, &f.node) != 0) {
             continue;
         }
-        n = vibeos_fs_read_file(m, tail, g_stage, STAGE_BYTES);
-        if (n > 0 && vibeos_reg_load(k, g_stage, (uint64_t)n) == VIBEOS_STATUS_SUCCESS) {
+        if (vibeos_reg_load_from(k, stage_fetch, &f, f.node.size) == VIBEOS_STATUS_SUCCESS) {
             vibeos_reg_unref(k);
             return 0;
         }
-        if (n > 0) {
+        if (f.node.size > 0u) {
             ks_log(VIBEOS_LOG_WARN, 90u, h, i, "registry: a hive did not check; trying its backup");
         }
     }
@@ -338,13 +397,8 @@ static int hive_save(uint32_t h) {
     if (reg_open_ascii(g_hive_root[h], 0, &k) != VIBEOS_STATUS_SUCCESS) {
         return -1;
     }
-    g_stage_len = 0;
-    i = vibeos_reg_save(k, stage_sink, 0);
-    vibeos_reg_unref(k);
-    if (i != VIBEOS_STATUS_SUCCESS) {
-        return -2;   /* the only way the sink refuses: larger than the staging buffer */
-    }
     if (vibeos_fs_resolve(g_hive_file[h], &m, &tail) != 0) {
+        vibeos_reg_unref(k);
         return -1;
     }
     for (i = 0; i < sizeof(g_hive_dirs) / sizeof(g_hive_dirs[0]); i++) {
@@ -358,16 +412,15 @@ static int hive_save(uint32_t h) {
     with_suffix(g_hive_file[h], ".NEW", nw, sizeof(nw));
     with_suffix(g_hive_file[h], ".BAK", bak, sizeof(bak));
     if (vibeos_fs_resolve(nw, &m, &t_new) != 0 || vibeos_fs_resolve(bak, &m, &t_bak) != 0 ||
-        vibeos_fs_write_file(m, t_new, g_stage, g_stage_len) != (long)g_stage_len) {
+        hive_write(k, m, t_new) != 0) {
+        vibeos_reg_unref(k);
         return -1;
     }
     (void)vibeos_fs_unlink(m, t_bak);
     (void)vibeos_fs_rename(m, tail, t_bak, 0u);   /* absent the first time */
-    if (vibeos_fs_rename(m, t_new, tail, 0u) != 0 &&
-        vibeos_fs_write_file(m, tail, g_stage, g_stage_len) != (long)g_stage_len) {
-        return -1;
-    }
-    return 0;
+    i = vibeos_fs_rename(m, t_new, tail, 0u) != 0 && hive_write(k, m, tail) != 0;
+    vibeos_reg_unref(k);
+    return i ? -1 : 0;
 }
 
 static void flush_now(void) {
@@ -375,24 +428,15 @@ static void flush_now(void) {
     uint32_t h;
     int ok = 1;
 
+    g_saved_bytes = 0;
     for (h = 0; h < 2u; h++) {
-        int r = hive_save(h);
-
-        if (r != 0) {
+        if (hive_save(h) != 0) {
             ok = 0;
-        }
-        if (r == -2) {
-            g_oversize_tick = ks_ticks();
-            if (!g_oversize_said) {
-                g_oversize_said = 1;
-                ks_log(VIBEOS_LOG_WARN, 92u, h, STAGE_BYTES, "registry: a hive is larger than can be saved; kept in memory");
-            }
         }
     }
     g_saved_tick = ks_ticks();
     if (ok) {
         g_saved = changes;
-        g_oversize_tick = 0;
         g_pending = 0;
     } else if (!g_no_volume) {
         g_no_volume = 1;
@@ -401,16 +445,13 @@ static void flush_now(void) {
 }
 
 /* After a call that may have changed something: written now if the last
- * save was a second or more ago, otherwise left for later. */
+ * save was a second or more ago - and a second more for each half megabyte it
+ * wrote, so a large hive is not all the disk does - otherwise left for later. */
 static void flush_behind(void) {
     if (vibeos_reg_changes() == g_saved) {
         return;
     }
-    if (g_oversize_tick != 0u && ks_ticks() - g_oversize_tick < 60u * (uint64_t)ks_hz()) {
-        g_pending = 1;   /* a hive too large to save: tried again in a minute, not every second */
-        return;
-    }
-    if (ks_ticks() - g_saved_tick >= (uint64_t)ks_hz()) {
+    if (ks_ticks() - g_saved_tick >= (uint64_t)ks_hz() * (1u + g_saved_bytes / 524288u)) {
         flush_now();
     } else {
         g_pending = 1;
@@ -431,7 +472,7 @@ static void reg_start(void) {
     env.lock = reg_lock;
     env.unlock = reg_unlock;
     env.now = reg_now;
-    env.quota = 16u * 1024u * 1024u;
+    env.quota = REG_QUOTA;
     vibeos_reg_init(&env);
     for (h = 0; h < 2u; h++) {
         if (hive_load(h) == 0) {
@@ -444,6 +485,7 @@ static void reg_start(void) {
     g_started = 1;
     g_saved = loaded == 2 ? vibeos_reg_changes() : 0u;
     g_saved_tick = 0;
+    g_saved_bytes = 0;
     flush_behind();
 }
 
@@ -525,15 +567,149 @@ static int machine_key(vibeos_reg_key_t k, const uint16_t *path, uint32_t n) {
     return 1;
 }
 
+/* ---- a user's own keys (M-285) ------------------------------------------------------------
+ *
+ * \Registry\User\.DEFAULT is every program's HKEY_CURRENT_USER until there are
+ * tokens to name another (WO-086). For anybody but the superuser it is that
+ * user's own key, named as Samba names a Unix user's SID, and the other
+ * users' are refused: it was one hive all of them read and wrote. */
+
+static uint32_t own_path(uint32_t uid, char *out) {
+    static const char head[] = "USER\\S-1-22-1-";
+    char d[10];
+    uint32_t n = 0, k = 0;
+
+    for (; head[n]; n++) {
+        out[n] = head[n];
+    }
+    do {
+        d[k++] = (char)('0' + uid % 10u);
+        uid /= 10u;
+    } while (uid != 0u);
+    while (k != 0u) {
+        out[n++] = d[--k];
+    }
+    out[n] = 0;
+    return n;
+}
+
+static int same_name(const uint16_t *p, uint32_t n, const char *s) {
+    uint32_t i;
+
+    for (i = 0; i < n && s[i]; i++) {
+        if (vibeos_reg_upcase(p[i]) != vibeos_reg_upcase((uint16_t)(unsigned char)s[i])) {
+            return 0;
+        }
+    }
+    return i == n && s[i] == 0;
+}
+
+/* The caller's own key, made with what HKCU always has the first time. */
+static uint32_t own_key(uint32_t uid, vibeos_reg_key_t *k) {
+    static const char *const sub[] = { "\\Software", "\\Environment" };
+    char path[40];
+    uint32_t n = own_path(uid, path), i, j, st = reg_open_ascii(path, 0, k);
+
+    if (st != VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND) {
+        return st;
+    }
+    for (i = 0; i < 2u; i++) {
+        for (j = 0; sub[i][j]; j++) {
+            path[n + j] = sub[i][j];
+        }
+        path[n + j] = 0;
+        st = reg_open_ascii(path, 1, k);
+        if (st != VIBEOS_STATUS_SUCCESS) {
+            return st;
+        }
+        vibeos_reg_unref(*k);
+    }
+    path[n] = 0;
+    return reg_open_ascii(path, 0, k);
+}
+
+/* g_path under `base`, with the user it names judged and .DEFAULT made the
+ * caller's own. */
+static uint32_t user_path(vibeos_reg_key_t base, uint32_t *n) {
+    vibeos_reg_key_t mine;
+    vibeos_cred_t me;
+    char own[40];
+    uint16_t top[4];
+    uint32_t depth = vibeos_reg_depth(base), at = 0, end, len, i, st;
+
+    nt_cred(&me);
+    if (me.euid == 0u || depth > 1u || *n == 0u) {
+        return VIBEOS_STATUS_SUCCESS;
+    }
+    if (depth == 0u) {
+        for (at = 0; at < *n && g_path[at] != '\\'; at++) {
+        }
+        if (at >= *n || !same_name(g_path, at, "USER")) {
+            return VIBEOS_STATUS_SUCCESS;   /* Machine, User itself, or no key at all */
+        }
+        at++;
+    } else if (vibeos_reg_top(base, top, sizeof(top), &len) != VIBEOS_STATUS_SUCCESS || len != sizeof(top) ||
+               !same_name(top, 4u, "USER")) {
+        return VIBEOS_STATUS_SUCCESS;
+    }
+    for (end = at; end < *n && g_path[end] != '\\'; end++) {
+    }
+    len = own_path(me.euid, own) - 5u;   /* past "USER\\" */
+    if (same_name(g_path + at, end - at, ".DEFAULT")) {
+        uint32_t tail = *n - end, to = at + len;
+
+        if (to + tail > PATH_UNITS) {
+            return VIBEOS_STATUS_INVALID_PARAMETER;
+        }
+        for (i = 0; i < tail; i++) {   /* the own name is never the shorter: from the end */
+            g_path[to + tail - 1u - i] = g_path[end + tail - 1u - i];
+        }
+        for (i = 0; i < len; i++) {
+            g_path[at + i] = (uint16_t)(unsigned char)own[5u + i];
+        }
+        *n = to + tail;
+    } else if (!same_name(g_path + at, end - at, own + 5)) {
+        return VIBEOS_STATUS_ACCESS_DENIED;
+    }
+    st = own_key(me.euid, &mine);
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        vibeos_reg_unref(mine);
+    }
+    return st;
+}
+
+/* `cost` more for the user whose tree `k` is in, or - from a key above every
+ * user's - for the caller. The superuser has the machine's quota only. */
+static uint32_t user_charge(vibeos_reg_key_t k, uint32_t cost) {
+    vibeos_reg_key_t mine;
+    vibeos_cred_t me;
+    uint32_t st;
+
+    nt_cred(&me);
+    if (me.euid == 0u) {
+        return VIBEOS_STATUS_SUCCESS;
+    }
+    if (vibeos_reg_depth(k) >= 2u) {
+        return vibeos_reg_charge(k, cost, REG_USER_SHARE);
+    }
+    st = own_key(me.euid, &mine);
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        st = vibeos_reg_charge(mine, cost, REG_USER_SHARE);
+        vibeos_reg_unref(mine);
+    }
+    return st;
+}
+
 /* A handle for `k`, whose reference it takes over; written to `out_u`. */
 static uint32_t key_handle(vibeos_reg_key_t k, uint32_t want, uint32_t attributes, uint64_t out_u) {
     vibeos_file_t *f;
     uint64_t h = 0;
     uint32_t st, access = nt_map_access(&g_nt_key_ops, want);
 
-    /* A machine key, for anybody but the superuser: MAXIMUM_ALLOWED gets what
-     * is allowed, a right that changes it is refused outright (M-137). */
-    if ((access & KEY_CHANGES) != 0u && machine_key(k, 0, 0u) && !caller_privileged()) {
+    /* A machine key, or the one all the users' are under, for anybody but the
+     * superuser: MAXIMUM_ALLOWED gets what is allowed, a right that changes it
+     * is refused outright (M-137). */
+    if ((access & KEY_CHANGES) != 0u && (machine_key(k, 0, 0u) || vibeos_reg_depth(k) < 2u) && !caller_privileged()) {
         if ((want & VIBEOS_MAXIMUM_ALLOWED) == 0u) {
             vibeos_reg_unref(k);
             return VIBEOS_STATUS_ACCESS_DENIED;
@@ -666,6 +842,9 @@ static long key_open(uint64_t out_u, uint32_t want, uint64_t oa, int create, uin
     io_lock();
     reg_start();
     st = key_from_oa(oa, &base, &n, &attributes, &root_h);
+    if (st == VIBEOS_STATUS_SUCCESS && (st = user_path(base, &n)) != VIBEOS_STATUS_SUCCESS) {
+        vibeos_reg_unref(base);
+    }
     /* A key that does not exist yet is made only by somebody allowed to add
      * to its parent (v8 review, M-137): the handle it is named under must
      * hold KEY_CREATE_SUB_KEY when it is that parent, as Windows asks, and a
@@ -685,7 +864,7 @@ static long key_open(uint64_t out_u, uint32_t want, uint64_t oa, int create, uin
                 st = VIBEOS_STATUS_ACCESS_DENIED;
             } else if (machine_key(base, g_path, n) && !caller_privileged()) {
                 st = VIBEOS_STATUS_ACCESS_DENIED;
-            } else {
+            } else if ((st = user_charge(base, VIBEOS_REG_KEY_COST)) == VIBEOS_STATUS_SUCCESS) {
                 st = vibeos_reg_create(base, g_path, n,
                                        (options & REG_OPTION_VOLATILE) ? VIBEOS_REG_VOLATILE : 0u, &k, &disp);
             }
@@ -766,7 +945,9 @@ static long nt_rename_key(uint64_t h, uint64_t name_u) {
     if (st == VIBEOS_STATUS_SUCCESS) {
         st = key_ref(h, KEY_WRITE & ~VIBEOS_READ_CONTROL, &k);
         if (st == VIBEOS_STATUS_SUCCESS) {
-            st = vibeos_reg_rename(k, g_path, n);
+            /* A user's top key is its name: another would be another user's. */
+            st = vibeos_reg_depth(k) <= 2u && !caller_privileged() ? VIBEOS_STATUS_ACCESS_DENIED
+                                                                   : vibeos_reg_rename(k, g_path, n);
             vibeos_reg_unref(k);
         }
     }
@@ -907,6 +1088,9 @@ static long nt_set_value_key(uint64_t h, uint64_t name_u, uint64_t type, uint64_
         if (st == VIBEOS_STATUS_SUCCESS && (uint32_t)size != 0u &&
             nt_copy_in(g_stage, data_u, (uint32_t)size) != 0) {
             st = VIBEOS_STATUS_ACCESS_VIOLATION;
+        }
+        if (st == VIBEOS_STATUS_SUCCESS) {
+            st = user_charge(k, VIBEOS_REG_VALUE_COST + n * 2u + (uint32_t)size);
         }
         if (st == VIBEOS_STATUS_SUCCESS) {
             st = vibeos_reg_set(k, g_vname, n, (uint32_t)type, g_stage, (uint32_t)size);
@@ -1192,7 +1376,5 @@ void nt_reg_restart(void) {
     g_started = 0;
     g_pending = 0;
     g_no_volume = 0;
-    g_oversize_tick = 0;
-    g_oversize_said = 0;
     io_unlock();
 }

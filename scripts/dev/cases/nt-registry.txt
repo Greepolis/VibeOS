@@ -43,13 +43,13 @@
 
 ### a hive's checksum is not compared
 --- old
-    if (plen > 0xFFFFFFFFull || sum != rd(p + 24u, 8u)) {
+    if (plen > 0xFFFFFFFFull || sum != want_sum) {
 +++ new
     if (plen > 0xFFFFFFFFull) {
 
 ### a hive's record count is not compared
 --- old
-        if (st == VIBEOS_STATUS_SUCCESS && records != (uint32_t)rd(p + 8u, 4u)) {
+        if (st == VIBEOS_STATUS_SUCCESS && records != want_records) {
 +++ new
         if (0) {
 

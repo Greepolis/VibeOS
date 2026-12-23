@@ -43,10 +43,10 @@
 ### a damaged hive is not replaced by its backup
 --- old
     for (i = 0; i < 3u; i++) {
-        vibeos_fsmount_t *m;
+        static hive_file_t f;
 +++ new
     for (i = 0; i < 1u; i++) {
-        vibeos_fsmount_t *m;
+        static hive_file_t f;
 
 ### a path in another namespace is taken for the registry's
 --- old
@@ -63,10 +63,27 @@
 
 ### a volume that cannot rename is left without the hive
 --- old
-    if (vibeos_fs_rename(m, t_new, tail, 0u) != 0 &&
-        vibeos_fs_write_file(m, tail, g_stage, g_stage_len) != (long)g_stage_len) {
+    i = vibeos_fs_rename(m, t_new, tail, 0u) != 0 && hive_write(k, m, tail) != 0;
 +++ new
-    if (vibeos_fs_rename(m, t_new, tail, 0u) != 0) {
+    i = vibeos_fs_rename(m, t_new, tail, 0u) != 0;
+
+### every user has the one HKCU (M-285)
+--- old
+    if (me.euid == 0u || depth > 1u || *n == 0u) {
++++ new
+    if (1 || me.euid == 0u || depth > 1u || *n == 0u) {
+
+### a user has no share of the registry (M-285)
+--- old
+        return vibeos_reg_charge(k, cost, REG_USER_SHARE);
++++ new
+        return VIBEOS_STATUS_SUCCESS;
+
+### a hive is read into one buffer (M-285, WO-093)
+--- old
+    if (at < f->at || at + n > f->at + f->len) {
++++ new
+    if (f->len == 0u) {
 
 ### a key's release takes the registry's lock even when its caller holds it (H-041)
 --- old
@@ -88,6 +105,6 @@
 
 ### anybody opens a machine key to change it (M-137)
 --- old
-    if ((access & KEY_CHANGES) != 0u && machine_key(k, 0, 0u) && !caller_privileged()) {
+    if ((access & KEY_CHANGES) != 0u && (machine_key(k, 0, 0u) || vibeos_reg_depth(k) < 2u) && !caller_privileged()) {
 +++ new
-    if (0 && (access & KEY_CHANGES) != 0u && machine_key(k, 0, 0u) && !caller_privileged()) {
+    if (0 && (access & KEY_CHANGES) != 0u && (machine_key(k, 0, 0u) || vibeos_reg_depth(k) < 2u) && !caller_privileged()) {

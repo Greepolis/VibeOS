@@ -134,6 +134,22 @@ uint32_t vibeos_reg_save(vibeos_reg_key_t k, int (*write)(void *ctx, const void 
  * STATUS_REGISTRY_CORRUPT and nothing is changed. Volatile subkeys of `k`
  * are kept. */
 uint32_t vibeos_reg_load(vibeos_reg_key_t k, const void *img, uint64_t len);
+/* The same from an image that is not in memory: `fetch` gives `n` bytes at
+ * `at`, in one piece and good until the next call, or null. `n` is never more
+ * than a value's record: VIBEOS_REG_DATA_MAX and a name. */
+typedef const uint8_t *(*vibeos_reg_fetch_t)(void *ctx, uint64_t at, uint32_t n);
+uint32_t vibeos_reg_load_from(vibeos_reg_key_t k, vibeos_reg_fetch_t fetch, void *ctx, uint64_t len);
+
+/* How far below \Registry a key is: 0 for it, 1 for Machine and User. */
+uint32_t vibeos_reg_depth(vibeos_reg_key_t k);
+/* May the tree of the user `k` belongs to - the key two levels below \Registry
+ * - grow by `cost` bytes and stay within `share`, leaving the machine's quota
+ * its last eighth (M-285)? 0 and charged, or STATUS_QUOTA_EXCEEDED. A key
+ * costs VIBEOS_REG_KEY_COST, a value its name, its data and
+ * VIBEOS_REG_VALUE_COST. A key above that level is nobody's: 0. */
+#define VIBEOS_REG_KEY_COST   1024u
+#define VIBEOS_REG_VALUE_COST 64u
+uint32_t vibeos_reg_charge(vibeos_reg_key_t k, uint32_t cost, uint32_t share);
 
 /* Whether anything saved under the key has changed since `mark`, a number the
  * registry counts up on every change that a save would write. */

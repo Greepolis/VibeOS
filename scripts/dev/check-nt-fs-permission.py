@@ -37,6 +37,7 @@ ALLOWED = {
     # The registry writing its own hives (W8 step 3): the kernel acting for
     # itself on files no program names, as a walk without credentials is.
     "hive_save": "the registry's own hive files, not a program's request",
+    "hive_write": "the registry's own hive files, written for hive_save",
 }
 
 
