@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-123 open in 2 registers.
+112 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 60
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 49
 
 | ID | What | Status |
 |---|---|---|
@@ -20,8 +20,7 @@ is [next-steps.md](next-steps.md).
 | M-176 | (review v13 2.2) No CPU or image hardening: CR4 gets only OSFXSR/OSXMMEXCPT (no SMEP, SMAP, UMIP), the kernel builds `-fno-stack-protector`, no ASLR (stack, ... | open (to the security roadmap) |
 | M-178 | (review v13 2.4) No gate on kernel stack depth: M-142 was measured once with `-fstack-usage`; largest frame `ext2_map_indirect` 4,192 B, 4 KiB buffers in ... | open, in part (2026-12-21): the kernel image is built with ... |
 | M-179 | (review v13 2.5, performance) `hw_user_range_why` walks three page-table levels per 4 KiB page of every pointer argument before the copy walks them again: 256 ... | open |
-| M-181 | (review v13 3.1, proposed gate) Every structure copied out to user space is zeroed or `{0}`-initialised: today a convention (14 of 34 padded sites zeroed ... | open (proposal) |
-| M-184 | (review v12 2.3) TCP sends no options: fixed MSS 1024, no window scale (64 KiB window), no SACK, no congestion control (`cwnd`/`ssthresh`). First throughput ... | open (to the network roadmap) |
+| M-184 | (review v12 2.3) TCP sends no options: fixed MSS 1024, no window scale (64 KiB window), no SACK, no congestion control (`cwnd`/`ssthresh`). First throughput ... | open (to the network roadmap, with the firewall M-280 left: rules exist and ... |
 | M-187 | (review v12 2.6/2.7, structure) Seven functions over 300 lines (`hw_sched_bringup` 583, `linux_sys_execve` 578 with eight manual unlocks of `g_exec_lock` - all ... | open |
 | M-188 | (review v12 2.8, performance) Linear scans of fixed tables on hot paths: epoll's 512 on every `epoll_ctl`/`epoll_wait` since the high-water mark was withdrawn ... | open (2026-12-16, #80: epoll walks only its own entries now - a list per ... |
 | H-054 | One gate boot of six (2026-12-10, the #233 run, three at a time) wedged at `busybox_cat` while a run of BusyBox processes were exiting: CPU#0 stopped in ... | open (one window closed, instrumented). 2026-12-10, the fix leaked: counting a ... |
@@ -30,11 +29,8 @@ is [next-steps.md](next-steps.md).
 | M-203 | CR3 reloaded on every switch without PCID; picker scans 64 slots under one lock; 64 tasks, 8 CPUs, FXSAVE only (no AVX for programs) (R-015) | open |
 | M-205 | PCI: CF8/CFC only (no ECAM), silent truncation at HW_PCI_MAX, config accesses unlocked (R-017) | open, in part (2026-12-21): every configuration access - the scan and the three ... |
 | M-210 | VMA pool global with a 1/4 per-list cap (four processes exhaust it), one global vma_lock, linear searches (R-023) | open |
-| M-211 | A stack/demand fault taken while the task holds its own mm_busy panics; no site found in the paths read (procsrc.c not read) - to verify (R-024) | open |
 | M-213 | Swap pages written in clear and not cleared on release; owner count saturates at 0xFFFF and leaks the frame; poison check covers 16 of 512 words; reclaim on ... | open |
-| M-214 | The self-test script is injected whenever the root is not 'production', decided at run time (rootfs != bootfs and /etc/vibeos/services) not at build time; it ... | open |
 | M-219 | Every successful pipe read/write calls hw_keyboard_wake (g_sched_lock, 64 slots); blocking waits poll per tick, so a pipe handoff costs a tick; copies under ... | open |
-| M-222 | Pipe copies under g_pipe_lock with IF=0 can fault into the mm locks (pipe -> mm order); no reverse order found, not searched exhaustively (R-036) | open |
 | M-228 | Mount lifetime unprotected: resolve returns mnt without a reference, unmount clears ops/fs without waiting, file_mount_busy ignores descriptions whose release ... | open |
 | M-230 | The block cache holds one global lock with IF=0 across driver reads/writes: a slow device stalls the CPU and spins every other CPU on any cache, and past ... | open |
 | M-236 | ext4 extent lookups walk the tree from the root per block, linearly, re-CRCing the leaf each time; reads map one block at a time (R-050) | open |
@@ -45,21 +41,14 @@ is [next-steps.md](next-steps.md).
 | M-249 | NTFS names ASCII-only and case-folded ASCII only; whole-directory scans per lookup capped at 4096 INDX blocks, entries past it invisible (R-063) | open |
 | M-250 | A FAT node is its entry's position without a generation: rename leaves open descriptors on a deleted entry, an unlinked open file's entry reused by a create is ... | open |
 | M-251 | One lock for every FAT volume (busy-wait), a flush after every sector outside batches, FAT_MAX_VOLUMES = 4, FAT16 reads the high cluster word (EA handle on ... | open |
-| M-252 | loop device maps a contiguous FAT file by fixed sectors with no pin, no detach, 8 attaches forever; reached only from boot (downgraded by the reviewer) (R-066) | open |
-| M-253 | ISO9660: multi-extent files truncated, names unfiltered, no Rock Ridge/Joliet (R-067) | open, in part (2026-12-23): a file of several extents is read whole when they ... |
-| M-258 | getdents cursor is an entry index: listing is O(N^2) plus a full-path lookup per entry, >1M entries truncated, and deleting read entries skips the same number ... | open, in part (2026-12-22): on ext2/ext4 a position is the byte where the ... |
 | M-262 | VIBEOS_PATH_MAX 256 for cwd/root and the rename rewriter (silently stale over 255), st_blksize 512, setuid/setgid ignored by exec, a bounce page allocated per ... | open, in part (2026-12-20): st_blksize and stx_blksize are 4096, so a C library ... |
 | M-264 | Anonymous mmap allocates frames eagerly, RLIMIT_AS defaults to infinity, no per-process RSS cap or OOM victim: one process takes every frame down to the low ... | open |
 | M-268 | execve caps argv and envp at 16 entries and 512 bytes each and the path at 127 chars; g_exec_lock serialises every exec in the system across the image read ... | open, in part (2026-12-23): argv and envp hold 1024 entries and 64 KiB each, ... |
 | M-271 | Pending signals are one bit each: real-time signals not queued, siginfo lost; delivery polled at the tick (R-087) | open |
 | M-272 | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open |
-| M-276 | No window-update ACK after the application drains rx; no keepalive; process exit frees sockets without FIN/RST (R-094) | open in part: since 2026-12-20 a read that makes room for a segment again ... |
-| M-280 | net_policy (firewall) has no caller - no firewall is active; if wired, EGRESS adds a flow per packet without dedup (R-098) | open |
 | M-292 | Every unimplemented NT service prints a serial line under the console lock, unrated; NT waits poll every tick under the global objects lock; periodic timers ... | open (2026-12-16: the log is limited to the first 32 lines; the timer catch-up ... |
 | M-293 | NT limits: Get/SetContextThread and MapViewOfSection only on self, DuplicateObject only from self, Suspend via SIGSTOP (a Linux SIGCONT resumes), ... | open |
-| M-295 | AHCI has no error recovery: on a task-file error or timeout the port is not stopped, cleared and restarted, so on real HBAs one media error leaves the unit ... | open (2026-12-18: the error recovery - stop, clear and restart the port after ... |
 | M-300 | A non-boot disk whose LBA 0 starts with VIBEOS-KLOG-1 is adopted as the log disk and overwritten without confirmation; each INFO line is a synchronous sector ... | open, in part (2026-12-18): adopting a labelled disk is the design - the label ... |
-| M-301 | Block layer flags and stats not atomic, BLK_MAX_DEVICES 12, every non-ISA handler called for every vector (virtio ISR read-to-clear), virtio-blk legacy only ... | open, in part (2026-12-18): enumeration no longer stops at a failing adapter - ... |
 | M-305 | vibeos-install auto overwrites the first free whole disk without confirmation; a failure after the GPT leaves a half-installed disk, dd not verified; ... | open, in part: normalise_modes gives /etc/shadow 0600 itself ... |
 | M-306 | Kernel built -fno-stack-protector, -no-pie at a fixed 0x4000000, no -fcf-protection/-fstack-clash-protection, no -Werror on the core: every gadget's address is ... | open |
 | M-310 | mremap growth maps every new page eagerly (alloc+zero) instead of a DEMAND VMA, and moves page by page even where nothing is mapped, under the mm lock; ... | open, in part: the per-page cost is gone with H-049's walker for the parts that ... |
