@@ -134,9 +134,10 @@ const vibeos_boot_info_t *g_saved_boot_info;
 static int hw_root_is_production(void) {
     vibeos_fs_node_t node;
 
-    if (g_rootfs->fs == g_bootfs.fs) {
-        return 0;
-    }
+    /* The ESP standing in for a root that is not there is asked like any other
+     * (M-214). It was taken for a self-test before being asked, so an installed
+     * machine whose root would not mount had a script that writes, moves and
+     * removes files typed at it, on the one volume it still had. */
     if (vibeos_fs_lookup(g_rootfs, "/etc/vibeos/services", &node) == 0 && !node.is_dir) {
         return 1;
     }

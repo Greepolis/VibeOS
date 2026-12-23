@@ -2286,7 +2286,9 @@ void vibeos_x86_64_hw_early_init(const vibeos_boot_info_t *boot_info) {
         hw_swap_bringup();
         /* After the volume is mounted and before anything else uses it. The
          * file it leaves behind is small and is overwritten every boot. */
-        hw_write_proof();
+        if (!vibeos_x86_64_production_root()) {
+            hw_write_proof();   /* a self-test's file, not for somebody's ESP (M-214) */
+        }
         /* init is a program like the others, so it comes from /usr/bin on the
          * root (E4-024). The ESP's copy is only for a disk with no native
          * root - a bare ESP, or the .iso - where the root *is* the ESP. */
