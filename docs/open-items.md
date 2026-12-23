@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-137 open in 2 registers.
+131 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 73
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 67
 
 | ID | What | Status |
 |---|---|---|
@@ -35,9 +35,7 @@ is [next-steps.md](next-steps.md).
 | M-214 | The self-test script is injected whenever the root is not 'production', decided at run time (rootfs != bootfs and /etc/vibeos/services) not at build time; it ... | open |
 | M-219 | Every successful pipe read/write calls hw_keyboard_wake (g_sched_lock, 64 slots); blocking waits poll per tick, so a pipe handoff costs a tick; copies under ... | open |
 | M-222 | Pipe copies under g_pipe_lock with IF=0 can fault into the mm locks (pipe -> mm order); no reverse order found, not searched exhaustively (R-036) | open |
-| M-226 | When every user task ends (init killed) the kernel falls to an unauthenticated serial CLI instead of panicking; its read loop polls without hlt (R-040) | open |
 | M-228 | Mount lifetime unprotected: resolve returns mnt without a reference, unmount clears ops/fs without waiting, file_mount_busy ignores descriptions whose release ... | open |
-| M-229 | Open file descriptions are a global pool of 2048 while RLIMIT_NOFILE is 1024 per process: two unprivileged processes exhaust it for everyone, root included; no ... | open |
 | M-230 | The block cache holds one global lock with IF=0 across driver reads/writes: a slow device stalls the CPU and spins every other CPU on any cache, and past ... | open |
 | M-233 | The driver mount API has no read-only flag: ext4 replays the journal, bumps mount count and frees orphans on every mount, `ro` and the boot probe included - an ... | open |
 | M-236 | ext4 extent lookups walk the tree from the root per block, linearly, re-CRCing the leaf each time; reads map one block at a time (R-050) | open |
@@ -49,22 +47,18 @@ is [next-steps.md](next-steps.md).
 | M-250 | A FAT node is its entry's position without a generation: rename leaves open descriptors on a deleted entry, an unlinked open file's entry reused by a create is ... | open |
 | M-251 | One lock for every FAT volume (busy-wait), a flush after every sector outside batches, FAT_MAX_VOLUMES = 4, FAT16 reads the high cluster word (EA handle on ... | open |
 | M-252 | loop device maps a contiguous FAT file by fixed sectors with no pin, no detach, 8 attaches forever; reached only from boot (downgraded by the reviewer) (R-066) | open |
-| M-253 | ISO9660: multi-extent files truncated, names unfiltered, no Rock Ridge/Joliet (R-067) | open |
+| M-253 | ISO9660: multi-extent files truncated, names unfiltered, no Rock Ridge/Joliet (R-067) | open, in part (2026-12-23): a file of several extents is read whole when they ... |
 | M-254 | munmap and the NT frees pay a per-page cost over sparse reservations (64 GiB = 16 M PTE visits under the mm lock with IF=0) (R-069) | open |
 | M-258 | getdents cursor is an entry index: listing is O(N^2) plus a full-path lookup per entry, >1M entries truncated, and deleting read entries skips the same number ... | open, in part (2026-12-22): on ext2/ext4 a position is the byte where the ... |
 | M-262 | VIBEOS_PATH_MAX 256 for cwd/root and the rename rewriter (silently stale over 255), st_blksize 512, setuid/setgid ignored by exec, a bounce page allocated per ... | open, in part (2026-12-20): st_blksize and stx_blksize are 4096, so a C library ... |
 | M-264 | Anonymous mmap allocates frames eagerly, RLIMIT_AS defaults to infinity, no per-process RSS cap or OOM victim: one process takes every frame down to the low ... | open |
-| M-266 | Global pools with only per-process quotas: epoll 512 with none (one process fills it), futex 512/128, sem undo 512/128, inotify 8/2 and 128/32 - forking ... | open |
-| M-268 | execve caps argv and envp at 16 entries and 512 bytes each and the path at 127 chars; g_exec_lock serialises every exec in the system across the image read ... | open |
+| M-268 | execve caps argv and envp at 16 entries and 512 bytes each and the path at 127 chars; g_exec_lock serialises every exec in the system across the image read ... | open, in part (2026-12-23): argv and envp hold 1024 entries and 64 KiB each, ... |
 | M-271 | Pending signals are one bit each: real-time signals not queued, siginfo lost; delivery polled at the tick (R-087) | open |
 | M-272 | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open |
 | M-276 | No window-update ACK after the application drains rx; no keepalive; process exit frees sockets without FIN/RST (R-094) | open in part: since 2026-12-20 a read that makes room for a segment again ... |
 | M-278 | No per-uid quota on sockets: 16 inet (TCP+UDP+accepted children) and 32 unix for the whole system; 8 ARP entries replaceable by a LAN flood, evicting slot 0 ... | open, in part (2026-12-21): a full ARP cache evicts the entry that expires ... |
 | M-280 | net_policy (firewall) has no caller - no firewall is active; if wired, EGRESS adds a flow per packet without dedup (R-098) | open |
 | M-281 | Echo to broadcast answered, no martian filter, predictable ip_id, no MSS option, DHCP from anyone, slirp static fallback, backlog ignored, SO_*BUF only stored, ... | open, in part (2026-12-21): an echo to a broadcast was already left unanswered ... |
-| M-282 | The NT object namespace is one flat namespace with no owner or security descriptor: any uid opens any named Event/Mutant/Section and gets the rights it asks - ... | open |
-| M-283 | The default keyed event (handle 0) is one static object for every process with 16 key slots: 16 waiting threads deny it to all NT processes; keys are not ... | open |
-| M-284 | NT objects 256 (64 per process) and APCs 256 (32 per process) are global without per-uid quota: 4 and 8 processes exhaust them; IOCP is the exception (per-uid ... | open |
 | M-285 | One HKCU hive shared and writable by every user; one 16 MiB / 8192-key quota for the whole registry (a user denies root); save buffer ~1.06 MiB below the ... | open |
 | M-292 | Every unimplemented NT service prints a serial line under the console lock, unrated; NT waits poll every tick under the global objects lock; periodic timers ... | open (2026-12-16: the log is limited to the first 32 lines; the timer catch-up ... |
 | M-293 | NT limits: Get/SetContextThread and MapViewOfSection only on self, DuplicateObject only from self, Suspend via SIGSTOP (a Linux SIGCONT resumes), ... | open |
