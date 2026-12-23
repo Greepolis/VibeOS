@@ -250,15 +250,9 @@ void hw_net_bringup(void) {
         }
         vibeos_x86_64_serial_unlock();
     }
-    /* No DHCP server answered: fall back to QEMU's user-mode defaults so the
-     * stack is still usable, and say so plainly. */
-    hw_spin_lock_named(&g_net_lock, __func__);
-    vibeos_inet_set_addr(&g_net, 0x0A000210u, 0xFFFFFF00u, 0x0A000202u, 0x0A000203u);
-    hw_spin_unlock(&g_net_lock);
-
-    vibeos_x86_64_serial_lock();
-    vibeos_x86_64_serial_puts("[NET] no DHCP answer; using a static address ip=");
-    hw_net_print_ip(0x0A000210u);
-    vibeos_x86_64_serial_puts("\n");
-    vibeos_x86_64_serial_unlock();
+    /* No DHCP server answered yet. The machine used to give itself QEMU's
+     * 10.0.2.16 then, which on a real network is somebody else's address, with
+     * somebody else's gateway (M-281). It has none until a server answers: the
+     * stack goes on asking, and loopback needs no lease. */
+    vibeos_x86_64_serial_puts("[NET] no DHCP answer yet; no address, still asking\n");
 }

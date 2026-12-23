@@ -130,13 +130,8 @@ vibeos_file_t *vibeos_open_path(const vibeos_path_t *w, uint32_t flags, uint32_t
 /* The caller's user, for vibeos_file_set_charge. */
 uint32_t vibeos_files_charge(void);
 
-/* May user `uid`, holding `mine` of a machine-wide pool of `max` in which the
- * users but root hold `users` together, not have `want` more? A share a process
- * is no bound - a program forks - so a user stops at half, and an eighth is
- * root's (M-266, M-284). Root has only the process's share. */
-static inline int vibeos_share_refused(uint32_t uid, uint32_t mine, uint32_t users, uint32_t want, uint32_t max) {
-    return uid != 0u && (mine + want > max / 2u || users + want > max - max / 8u);
-}
+/* What a user may hold of a machine-wide pool: vibeos_share_refused. */
+#include "vibeos/share.h"
 
 int vibeos_open_pipe(uint32_t flags, uint32_t owner, uint32_t uid, vibeos_file_t **rd, vibeos_file_t **wr);
 

@@ -20,9 +20,9 @@
 
 ### no reserve
 --- old
-            free_slots <= VIBEOS_INET_RESERVED_SLOTS) {
+            free_slots <= VIBEOS_INET_RESERVED_SLOTS ||
 +++ new
-            free_slots == 0u) {
+            free_slots == 0u ||
 
 ### the half-open are never reaped (H-030)
 --- old

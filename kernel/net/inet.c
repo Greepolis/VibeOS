@@ -12,6 +12,7 @@
  */
 
 #include "vibeos/inet.h"
+#include "vibeos/share.h"
 
 /* ---- byte order helpers -------------------------------------------------- */
 
@@ -144,6 +145,11 @@ static uint16_t l4_checksum(uint32_t src, uint32_t dst, uint8_t proto,
 #define TCP_ACK 0x10u
 
 #define TCP_MSS 1024u
+/* A peer that names no size takes this much (RFC 9293 3.7.1), and one that
+ * names less than the floor is not believed: a segment a byte is a machine
+ * kept busy with headers. */
+#define TCP_MSS_DEFAULT 536u
+#define TCP_MSS_FLOOR 88u
 #define TCP_RTO_MIN 400u
 #define TCP_RTO_MAX 6400u
 #define TCP_MAX_RETRIES 6u
@@ -671,6 +677,34 @@ int vibeos_inet_socket(vibeos_inet_t *net, int type) {
         return -VIBEOS_INET_EINVAL;
     }
     return sock_alloc(net, type);
+}
+
+/* Has user `uid` its share of the sockets already (M-278)? */
+static int sock_share_refused(const vibeos_inet_t *net, uint32_t uid) {
+    uint32_t i, mine = 0, users = 0;
+
+    for (i = 0; i < VIBEOS_INET_MAX_SOCKETS; i++) {
+        const vibeos_inet_socket_t *o = &net->sockets[i];
+
+        if (o->used && o->charge_uid != 0u) {
+            users++;
+            mine += o->charge_uid == uid;
+        }
+    }
+    return vibeos_share_refused(uid, mine, users, 1u, VIBEOS_INET_MAX_SOCKETS);
+}
+
+int vibeos_inet_socket_for(vibeos_inet_t *net, int type, uint32_t uid) {
+    int s;
+
+    if (net && sock_share_refused(net, uid)) {
+        return -VIBEOS_INET_ENOBUFS;
+    }
+    s = vibeos_inet_socket(net, type);
+    if (s >= 0) {
+        net->sockets[s].charge_uid = uid;
+    }
+    return s;
 }
 
 int vibeos_inet_socket_set_owner(vibeos_inet_t *net, int sock, uint32_t owner_pid) {
@@ -1661,6 +1695,15 @@ static int tcp_send_seg(vibeos_inet_t *net, vibeos_inet_socket_t *s, uint8_t fla
     uint32_t i;
     uint32_t win = VIBEOS_INET_RXBUF - s->rx_len;
 
+    /* A SYN says the most this side takes in a segment (M-281): without it a
+     * peer sends 536 bytes at a time, and one that assumes more sends what no
+     * out-of-order slot can hold. A SYN carries no data here. */
+    if ((flags & TCP_SYN) && dlen == 0u) {
+        static const uint8_t opt[4] = {2u, 4u, (uint8_t)(VIBEOS_INET_TCP_MSS >> 8),
+                                       (uint8_t)(VIBEOS_INET_TCP_MSS & 0xFFu)};
+        data = opt;
+        dlen = sizeof(opt);
+    }
     if (dlen + 20u + IP_HDR + ETH_HDR > VIBEOS_INET_MTU) {
         return -VIBEOS_INET_EINVAL;
     }
@@ -1668,7 +1711,7 @@ static int tcp_send_seg(vibeos_inet_t *net, vibeos_inet_socket_t *s, uint8_t fla
     wr16(t + 2, s->remote_port);
     wr32(t + 4, seq);
     wr32(t + 8, (flags & TCP_ACK) ? s->rcv_nxt : 0u);
-    t[12] = 0x50;                       /* data offset = 5 words, no options */
+    t[12] = (flags & TCP_SYN) ? 0x60 : 0x50;   /* data offset: 5 words, 6 with the option */
     t[13] = flags;
     wr16(t + 14, (uint16_t)(win > 0xFFFFu ? 0xFFFFu : win));
     wr16(t + 16, 0);
@@ -1679,6 +1722,34 @@ static int tcp_send_seg(vibeos_inet_t *net, vibeos_inet_socket_t *s, uint8_t fla
     wr16(t + 16, l4_checksum(src_for(net, s->remote_ip), s->remote_ip, IP_PROTO_TCP, t, 20u + dlen));
     return ip_send_from(net, src_for(net, s->remote_ip), s->remote_ip, IP_PROTO_TCP,
                         s->local_port, s->remote_port, 20u + dlen);
+}
+
+/* The most one segment to this peer may carry. */
+static uint32_t tcp_seg_max(const vibeos_inet_socket_t *s) {
+    return (s->peer_mss != 0u && s->peer_mss < TCP_MSS) ? s->peer_mss : TCP_MSS;
+}
+
+/* What a SYN's options say the peer takes in a segment. `opt` is `len` bytes
+ * between the fixed header and the data: an option with a length that runs past
+ * them, or that cannot hold itself, ends the reading. */
+static uint16_t tcp_peer_mss(const uint8_t *opt, uint32_t len) {
+    uint32_t i = 0;
+
+    while (i < len && opt[i] != 0u) {
+        if (opt[i] == 1u) {
+            i++;
+            continue;
+        }
+        if (len - i < 2u || opt[i + 1u] < 2u || opt[i + 1u] > len - i) {
+            break;
+        }
+        if (opt[i] == 2u && opt[i + 1u] == 4u) {
+            uint16_t mss = rd16(opt + i + 2u);
+            return mss < TCP_MSS_FLOOR ? (uint16_t)TCP_MSS_FLOOR : mss;
+        }
+        i += opt[i + 1u];
+    }
+    return (uint16_t)TCP_MSS_DEFAULT;
 }
 
 /* The FIN on the wire: it takes the sequence number after the last byte of
@@ -1716,7 +1787,7 @@ static void tcp_flush(vibeos_inet_t *net, vibeos_inet_socket_t *s) {
     uint32_t off, n;
 
     while (unsent > 0u && room > 0u) {
-        n = (unsent > TCP_MSS) ? TCP_MSS : unsent;
+        n = (unsent > tcp_seg_max(s)) ? tcp_seg_max(s) : unsent;
         if (n > room) {
             n = room;
         }
@@ -1796,6 +1867,18 @@ int vibeos_inet_listen(vibeos_inet_t *net, int sock) {
     }
     s->state = VIBEOS_TCP_LISTEN;
     s->backlog_len = 0;
+    s->backlog_max = VIBEOS_INET_BACKLOG;
+    return 0;
+}
+
+int vibeos_inet_set_backlog(vibeos_inet_t *net, int sock, int backlog) {
+    vibeos_inet_socket_t *s = sock_at(net, sock);
+
+    if (!s || s->state != VIBEOS_TCP_LISTEN) {
+        return -VIBEOS_INET_EINVAL;
+    }
+    s->backlog_max = (backlog < 0 || (uint32_t)backlog >= VIBEOS_INET_BACKLOG)
+                         ? VIBEOS_INET_BACKLOG : (uint32_t)backlog + 1u;
     return 0;
 }
 
@@ -2335,7 +2418,7 @@ static void tcp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
         int c;
         vibeos_inet_socket_t *cs;
         uint32_t k, half_open = 0, free_slots = 0;
-        if (!(flags & TCP_SYN) || s->backlog_len >= VIBEOS_INET_BACKLOG) {
+        if (!(flags & TCP_SYN) || s->backlog_len >= s->backlog_max) {
             return;
         }
         /* Two bounds a SYN has to pass before it may take a slot (H-053).
@@ -2355,8 +2438,9 @@ static void tcp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
                 half_open++;
             }
         }
-        if (half_open + s->backlog_len >= VIBEOS_INET_BACKLOG ||
-            free_slots <= VIBEOS_INET_RESERVED_SLOTS) {
+        if (half_open + s->backlog_len >= s->backlog_max ||
+            free_slots <= VIBEOS_INET_RESERVED_SLOTS ||
+            sock_share_refused(net, s->charge_uid)) {
             net->syn_refused++;
             return;
         }
@@ -2365,10 +2449,12 @@ static void tcp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
             return;
         }
         cs = &net->sockets[c];
+        cs->charge_uid = s->charge_uid;   /* a connection is its listener's user's (M-278) */
         cs->local_port = dport;
         cs->remote_port = sport;
         cs->remote_ip = src;
         cs->rcv_nxt = seq + 1u;
+        cs->peer_mss = tcp_peer_mss(t + 20, hdr - 20u);
         cs->snd_una = tcp_isn(net, dport, src, sport);   /* RFC 6528; see tcp_isn */
         cs->snd_nxt = cs->snd_una;
         cs->state = VIBEOS_TCP_SYN_RECEIVED;
@@ -2384,6 +2470,7 @@ static void tcp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
         case VIBEOS_TCP_SYN_SENT:
             if ((flags & (TCP_SYN | TCP_ACK)) == (TCP_SYN | TCP_ACK) && ack == s->snd_nxt) {
                 s->rcv_nxt = seq + 1u;
+                s->peer_mss = tcp_peer_mss(t + 20, hdr - 20u);
                 s->snd_una = ack;
                 s->state = VIBEOS_TCP_ESTABLISHED;
                 s->rto_deadline_ms = 0;
@@ -2616,6 +2703,12 @@ static void ip_input(vibeos_inet_t *net, const uint8_t *ip, uint32_t len, int lo
         (net->netmask == 0u || dst != (net->ip | ~net->netmask))) {
         return;
     }
+    /* With no address of its own the only thing the wire can have for this
+     * host is the lease it asked for: a machine without a DHCP server may stay
+     * so for ever, and would answer for any address sent to its card. */
+    if (!looped && net->ip == 0u && ip[9] != IP_PROTO_UDP) {
+        return;
+    }
 
     if (net->policy) {
         uint16_t remote_port = 0u;
@@ -2808,7 +2901,7 @@ void vibeos_inet_poll(vibeos_inet_t *net, uint64_t now_ms) {
             /* One byte into a shut window: the answer says whether it still
              * is. It may be a byte never sent before, so it is counted as
              * sent, or the ACK for it would be for nothing we know of. */
-            uint32_t n = (s->tx_len > TCP_MSS) ? TCP_MSS : s->tx_len;
+            uint32_t n = (s->tx_len > tcp_seg_max(s)) ? tcp_seg_max(s) : s->tx_len;
             if (n > s->snd_wnd) {
                 n = s->snd_wnd ? s->snd_wnd : 1u;
             }

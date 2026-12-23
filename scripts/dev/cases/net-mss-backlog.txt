@@ -1,0 +1,44 @@
+# How much a TCP segment carries, how many connections wait, and what a machine
+# with no lease answers (M-281, kernel/net/inet.c). Host tests:
+# test_inet_tcp_mss, test_inet_tcp_backlog and test_inet_no_address.
+#
+#  1. the peer's size is ignored. Expect test_inet_tcp_mss.
+#  2. our SYN does not say ours. Expect test_inet_tcp_mss.
+#  3. listen's number is thrown away. Expect test_inet_tcp_backlog.
+#  4. a machine with no address answers for any. Expect test_inet_no_address.
+#  5. what is sent again forgets the peer's size. Expect test_inet_tcp_mss.
+#
+# Target source: kernel/net/inet.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/net/inet.c scripts/dev/cases/net-mss-backlog.txt build-gcc-Release
+
+### the peer's size is ignored
+--- old
+    return (s->peer_mss != 0u && s->peer_mss < TCP_MSS) ? s->peer_mss : TCP_MSS;
++++ new
+    (void)s;
+    return TCP_MSS;
+
+### our SYN does not say ours
+--- old
+    if ((flags & TCP_SYN) && dlen == 0u) {
++++ new
+    if (0) {
+
+### listen's number is thrown away
+--- old
+    s->backlog_max = (backlog < 0 || (uint32_t)backlog >= VIBEOS_INET_BACKLOG)
+                         ? VIBEOS_INET_BACKLOG : (uint32_t)backlog + 1u;
++++ new
+    (void)backlog;
+
+### a machine with no address answers for any
+--- old
+    if (!looped && net->ip == 0u && ip[9] != IP_PROTO_UDP) {
++++ new
+    if (0) {
+
+### what is sent again forgets the peer's size
+--- old
+            uint32_t n = (s->tx_len > tcp_seg_max(s)) ? tcp_seg_max(s) : s->tx_len;
++++ new
+            uint32_t n = (s->tx_len > TCP_MSS) ? TCP_MSS : s->tx_len;

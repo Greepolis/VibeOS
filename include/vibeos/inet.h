@@ -97,6 +97,7 @@ typedef struct vibeos_inet_socket {
     uint32_t remote_ip;
     uint32_t owner_pid;         /* 0 while owned by the kernel/control plane */
     uint32_t reuse_uid;         /* who asked to share the port (M-130)      */
+    uint32_t charge_uid;        /* the user whose share it is in (M-278); 0: nobody's */
 
     /* TCP sequence state. */
     uint32_t snd_una;        /* oldest unacknowledged byte                  */
@@ -164,6 +165,8 @@ typedef struct vibeos_inet_socket {
     /* Listening sockets hand completed connections to accept(). */
     int backlog[VIBEOS_INET_BACKLOG];
     uint32_t backlog_len;
+    uint32_t backlog_max;    /* how many of them listen(2) asked for          */
+    uint16_t peer_mss;       /* the most the peer takes in a segment (RFC 9293) */
     int parent;              /* index of the listening socket, or -1         */
     uint32_t parent_gen;     /* the listener's `gen` when the SYN arrived; the
                               * final ACK requires the parent slot to still hold
@@ -319,10 +322,19 @@ void vibeos_inet_poll(vibeos_inet_t *net, uint64_t now_ms);
 
 int vibeos_inet_socket(vibeos_inet_t *net, int type);
 int vibeos_inet_socket_set_owner(vibeos_inet_t *net, int sock, uint32_t owner_pid);
+/* A socket charged to user `uid` (M-278): refused with ENOBUFS once the user's
+ * sockets - connections to its listeners included - are half the table, or all
+ * the users' leave root's eighth. 0 is root, which has no share. */
+int vibeos_inet_socket_for(vibeos_inet_t *net, int type, uint32_t uid);
 int vibeos_inet_socket_owner(const vibeos_inet_t *net, int sock, uint32_t *out_owner_pid);
 int vibeos_inet_bind(vibeos_inet_t *net, int sock, uint16_t port);
 int vibeos_inet_connect(vibeos_inet_t *net, int sock, uint32_t ip, uint16_t port);
 int vibeos_inet_listen(vibeos_inet_t *net, int sock);
+/* How many connections may wait for accept on a listener: listen(2)'s number
+ * and one more, as Linux counts it, and never above VIBEOS_INET_BACKLOG, which
+ * is also what a listener nobody asked about has. Negative is "as many as
+ * there are". */
+int vibeos_inet_set_backlog(vibeos_inet_t *net, int sock, int backlog);
 int vibeos_inet_accept(vibeos_inet_t *net, int sock);
 long vibeos_inet_send(vibeos_inet_t *net, int sock, const void *buf, uint32_t len);
 long vibeos_inet_recv(vibeos_inet_t *net, int sock, void *buf, uint32_t len);

@@ -4636,8 +4636,8 @@ static void t_futex_share(void) {
  * half a pool together, and the next user still gets theirs (M-266). */
 static void t_user_pool_shares(void) {
     int me = fresh(410), i, k, p[5];
-    long ep[4], ev, w, s, r = 0;
-    uint32_t added = 0;
+    long ep[4], ev, w, s, r = 0, sock[20];
+    uint32_t added = 0, n;
     uint64_t arg = kf_ualloc(sizeof(linux_epoll_event_t)), vec, op;
     uint64_t word;
     linux_futex_waitv_t *v;
@@ -4720,6 +4720,31 @@ static void t_user_pool_shares(void) {
         }
     }
     expect(added == 356u, "and another user still makes a hundred");
+
+    /* Sockets (M-278): local ones, then the network's sixteen. */
+    kf_net_up(0x0A00020Fu, 0x0A000202u);
+    for (i = 1; i < 3; i++) {
+        uint32_t want = i == 1 ? 16u : 8u;
+
+        for (k = 0, added = 0; k < 4; k++) {
+            kf_set_current(p[k]);
+            for (n = 0; n < 5u; n++) {
+                sock[k * 5 + (int)n] = SYS3(41, i, 1, 0);
+                added += sock[k * 5 + (int)n] >= 0;
+            }
+        }
+        kf_set_current(p[4]);
+        s = SYS3(41, i, 1, 0);
+        expect(added == want && s >= 0, i == 1 ? "a user's processes hold half of the local sockets together"
+                                               : "and half of the network's, and another user still gets one");
+        (void)SYS1(3, (uint64_t)s);
+        for (k = 0; k < 20; k++) {
+            kf_set_current(p[k / 5]);
+            if (sock[k] >= 0) {
+                (void)SYS1(3, (uint64_t)sock[k]);
+            }
+        }
+    }
     kf_set_current(me);
 }
 

@@ -3369,18 +3369,25 @@ static void inet_deliver_frag(vibeos_inet_t *net, uint32_t src, uint32_t dst, ui
 
 /* Build a TCP segment towards us and deliver it. */
 static uint16_t g_inet_test_window = 4096;   /* what inet_deliver_tcp advertises */
+static uint16_t g_inet_test_mss = 1460;      /* what its SYNs say they take; 0 says nothing */
 
 static void inet_deliver_tcp(vibeos_inet_t *net, uint32_t src, uint16_t sport, uint16_t dport,
                              uint32_t seq, uint32_t ack, uint8_t flags,
                              const uint8_t *data, uint32_t dlen) {
     uint8_t seg[600];
+    uint8_t opt[8] = {1, 1, 2, 4, 0, 0, 0, 0};   /* two no-ops before it, one end after */
     uint32_t i;
 
+    if ((flags & 0x02) && g_inet_test_mss != 0 && dlen == 0) {
+        inet_wr16(opt + 4, g_inet_test_mss);
+        data = opt;
+        dlen = sizeof(opt);
+    }
     inet_wr16(seg + 0, sport);
     inet_wr16(seg + 2, dport);
     inet_wr32(seg + 4, seq);
     inet_wr32(seg + 8, ack);
-    seg[12] = 0x50;
+    seg[12] = data == opt ? 0x70 : 0x50;
     seg[13] = flags;
     inet_wr16(seg + 14, g_inet_test_window);
     inet_wr16(seg + 16, 0);
@@ -4592,6 +4599,110 @@ static int test_inet_tcp_syn_reserve(void) {
 /* H-030: SYNs that never complete. Each makes a kernel-owned SYN_RECEIVED child;
  * when its retries run out the slot must be freed, or a remote sender that never
  * finishes a handshake exhausts VIBEOS_INET_MAX_SOCKETS and no TCP works. */
+/* The most a segment carries (M-281): said in both SYNs this side sends, read
+ * from both it receives, 536 for a peer that says nothing and never a byte a
+ * segment for one that says nonsense. */
+static int test_inet_tcp_mss(void) {
+    static const struct { uint16_t says; uint32_t want; } peer[] = {{300, 300}, {0, 536}, {1, 88}, {1460, 1024}};
+    static uint8_t big[2000];
+    static vibeos_inet_t net;
+    static inet_capture_t cap;
+    uint32_t k, side;
+    int ok = 1;
+
+    for (k = 0; k < sizeof(peer) / sizeof(peer[0]); k++) {
+        for (side = 0; side < 2; side++) {
+            const uint8_t *t = cap.frame[0] + 14 + 20;
+            uint32_t isn;
+            int s, c;
+
+            memset(&cap, 0, sizeof(cap));
+            (void)vibeos_inet_init(&net, inet_test_local_mac, inet_capture_tx, &cap);
+            vibeos_inet_set_addr(&net, 0x0A00020Fu, 0xFFFFFF00u, 0x0A000202u, 0x0A000203u);
+            inet_seed_arp(&net);
+            g_inet_test_window = 4096;
+            g_inet_test_mss = peer[k].says;
+            cap.count = 0;
+            c = s = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP);
+            if (side == 0) {
+                (void)vibeos_inet_connect(&net, s, 0x0A000202u, 80);
+            } else {
+                (void)vibeos_inet_bind(&net, s, 80);
+                (void)vibeos_inet_listen(&net, s);
+                inet_deliver_tcp(&net, 0x0A000202u, 40000, 80, 0x900u, 0, 0x02, 0, 0);
+            }
+            ok = ok && cap.count == 1 && t[12] == 0x60 && t[20] == 2 && t[21] == 4 && inet_rd16(t + 22) == VIBEOS_INET_TCP_MSS;
+            isn = inet_rd32(t + 4);
+            if (side == 0) {
+                inet_deliver_tcp(&net, 0x0A000202u, 80, inet_rd16(t), 0x900u, isn + 1, 0x12, 0, 0);
+            } else {
+                inet_deliver_tcp(&net, 0x0A000202u, 40000, 80, 0x901u, isn + 1, 0x10, 0, 0);
+                c = vibeos_inet_accept(&net, s);
+            }
+            cap.count = 0;
+            ok = ok && vibeos_inet_send(&net, c, big, sizeof(big)) == (long)sizeof(big) &&
+                 cap.count != 0 && cap.len[0] == 54u + peer[k].want;
+            /* Nobody answers: what is sent again is no bigger. */
+            cap.count = 0;
+            vibeos_inet_poll(&net, 1000u);
+            ok = ok && cap.count != 0 && cap.len[cap.count - 1u] == 54u + peer[k].want;
+        }
+    }
+    g_inet_test_mss = 1460;
+    return ok ? 0 : -1;
+}
+
+/* listen(2)'s number is the listener's (M-281): one more than it may wait, a
+ * second listen changes it, and it is never above the stack's own. */
+static int test_inet_tcp_backlog(void) {
+    static const struct { int asked; uint32_t want; } b[] = {{0, 1}, {1, 2}, {128, VIBEOS_INET_BACKLOG}, {-1, VIBEOS_INET_BACKLOG}};
+    static vibeos_inet_t net;
+    static inet_capture_t cap;
+    uint32_t k, i;
+
+    for (k = 0; k < sizeof(b) / sizeof(b[0]); k++) {
+        int s;
+
+        memset(&cap, 0, sizeof(cap));
+        (void)vibeos_inet_init(&net, inet_test_local_mac, inet_capture_tx, &cap);
+        vibeos_inet_set_addr(&net, 0x0A00020Fu, 0xFFFFFF00u, 0x0A000202u, 0x0A000203u);
+        inet_seed_arp(&net);
+        s = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP);
+        if (vibeos_inet_set_backlog(&net, s, 1) == 0) {
+            return -1;   /* not a listener yet */
+        }
+        if (vibeos_inet_bind(&net, s, 8080) != 0 || vibeos_inet_listen(&net, s) != 0 ||
+            vibeos_inet_set_backlog(&net, s, b[k].asked) != 0) {
+            return -1;
+        }
+        for (i = 0; i < 8; i++) {
+            inet_deliver_tcp(&net, 0x0A000202u, (uint16_t)(40000 + i), 8080, 0x900u, 0, 0x02, 0, 0);
+        }
+        if (net.syn_refused != 8u - b[k].want) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* A machine no DHCP server answers has no address, and answers for none. */
+static int test_inet_no_address(void) {
+    static vibeos_inet_t net;
+    static inet_capture_t cap;
+    int s;
+
+    memset(&cap, 0, sizeof(cap));
+    (void)vibeos_inet_init(&net, inet_test_local_mac, inet_capture_tx, &cap);
+    inet_seed_arp(&net);
+    s = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP);
+    if (vibeos_inet_bind(&net, s, 8080) != 0 || vibeos_inet_listen(&net, s) != 0) {
+        return -1;
+    }
+    cap.count = 0;
+    inet_deliver_tcp(&net, 0x0A000202u, 40000, 8080, 0x900u, 0, 0x02, 0, 0);
+    return cap.count == 0 ? 0 : -1;
+}
+
 static int test_inet_tcp_half_open_reclaimed(void) {
     static vibeos_inet_t net;
     static inet_capture_t cap;
@@ -12014,6 +12125,9 @@ int main(void) {
     RUN_TEST(test_inet_tcp_syn_reserve);
     RUN_TEST(test_inet_tcp_orphan_child_freed);
     RUN_TEST(test_inet_tcp_half_open_reclaimed);
+    RUN_TEST(test_inet_tcp_mss);
+    RUN_TEST(test_inet_tcp_backlog);
+    RUN_TEST(test_inet_no_address);
     RUN_TEST(test_inet_udp_datagram_queue);
     RUN_TEST(test_inet_tcp_out_of_order);
     RUN_TEST(test_inet_tcp_stale_window);

@@ -103,7 +103,9 @@ typedef struct {
 static uint8_t g_rxq_mem[32768] __attribute__((aligned(4096)));
 static uint8_t g_txq_mem[32768] __attribute__((aligned(4096)));
 static uint8_t g_rx_buf[VNET_RX_BUFS][VNET_BUF] __attribute__((aligned(16)));
-static uint8_t g_tx_buf[VNET_BUF] __attribute__((aligned(16)));
+/* Frames the device may still be reading, one descriptor and one buffer each. */
+#define VNET_TX_BUFS 16u
+static uint8_t g_tx_buf[VNET_TX_BUFS][VNET_BUF] __attribute__((aligned(16)));
 
 static vnet_queue_t g_rx;
 static vnet_queue_t g_tx;
@@ -265,10 +267,10 @@ static const uint8_t *vnet_mac(void) {
     return g_mac;
 }
 
-/* One virtqueue, one descriptor, one staging buffer - and, until now, no lock.
+/* One virtqueue - and, for a long time, one descriptor, one buffer and no lock.
  *
  * The same defect virtio-blk had, in the same shape, never applied here. Every
- * transmit uses g_tx_buf, g_tx.desc[0] and g_tx.last_used, and publishes with a
+ * transmit used one buffer, g_tx.desc[0] and g_tx.last_used, and published with a
  * plain `g_tx.avail->idx++` on a 16-bit field. Two cores sending at once do not
  * race over a window, they overwrite each other: one core's frame lands in the
  * other's descriptor, the available index skips or repeats, and whichever core
@@ -308,107 +310,107 @@ static void tx_unlock(void) {
     __sync_lock_release(&g_tx_lock);
 }
 
-/* Transmit one Ethernet frame. Blocks until the device consumes the descriptor,
- * which under QEMU is immediate. */
-/* A frame that timed out is still the device's: descriptor 0 names g_tx_buf,
- * and the device may read it yet. A later frame written over it could go out
- * as the earlier one, or a mixture (issue #177). So until the earlier
- * completion appears, sending is refused; when it does it is dropped and
- * sending resumes. Under the transmit lock. */
-static int g_tx_outstanding;
+/* A buffer is the device's from the notify until its completion is taken, and
+ * nobody writes it meanwhile: a later frame written over one still being read
+ * could go out as the earlier one, or a mixture (issue #177). */
+static uint8_t g_tx_busy[VNET_TX_BUFS];
 
+/* Take the completions there are. Never more than are in flight, and only of
+ * buffers that are: an index further ahead, or a name that was not sent, is a
+ * device to stop believing (issue #186). 0, or -1 for such a device. Under the
+ * transmit lock. */
+static int tx_reap(void) {
+    uint32_t in_flight = 0, i;
+    int bad = 0;
+
+    for (i = 0; i < VNET_TX_BUFS; i++) {
+        in_flight += g_tx_busy[i];
+    }
+    if ((uint16_t)(g_tx.used->idx - g_tx.last_used) > in_flight) {
+        g_tx.last_used = g_tx.used->idx;
+        return -1;
+    }
+    while (g_tx.last_used != g_tx.used->idx) {
+        uint32_t id;
+
+        __asm__ __volatile__("lfence" ::: "memory");   /* the element after the index */
+        id = g_tx.used->ring[g_tx.last_used % g_tx.size].id;
+        g_tx.last_used++;
+        if (id < VNET_TX_BUFS && g_tx_busy[id]) {
+            g_tx_busy[id] = 0;
+        } else {
+            bad = -1;
+        }
+    }
+    return bad;
+}
+
+static int tx_free_buf(void) {
+    uint32_t i;
+
+    for (i = 0; i < VNET_TX_BUFS && i < g_tx.size; i++) {
+        if (!g_tx_busy[i]) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+/* Hand one Ethernet frame to the device, and do not wait for it (M-281).
+ *
+ * Every frame used to be waited for, under this lock and the network's: up to
+ * twenty million pauses with the timer off, for each frame, and every core that
+ * wanted the network behind it. Now the wait is only for a buffer, when all
+ * sixteen are the device's, and with the same bound: two million was below what
+ * the device needs under TCG (forty-two timeouts in one boot), and fifty held
+ * the lock past the boot gate's patience. A frame refused is a frame lost, as
+ * on any wire. */
 static int vnet_send(const void *frame, uint32_t len) {
     uint16_t slot;
     uint32_t i;
     uint64_t spins = 0;
+    int b, bad;
 
     if (!g_net_ready || !frame || len == 0u || len + VNET_HDR > VNET_BUF) {
         return -1;
     }
     tx_lock();
-    if (g_tx_outstanding) {
-        if (g_tx.used->idx == g_tx.last_used) {
-            tx_unlock();
-            return -1;   /* the timed-out frame is still being read */
-        }
-        g_tx.last_used = g_tx.used->idx;
-        g_tx_outstanding = 0;
-    }
-    for (i = 0; i < VNET_HDR; i++) {
-        g_tx_buf[i] = 0;                 /* no offload flags, no GSO */
-    }
-    for (i = 0; i < len; i++) {
-        g_tx_buf[VNET_HDR + i] = ((const uint8_t *)frame)[i];
-    }
-
-    g_tx.desc[0].addr = (uint64_t)(uintptr_t)g_tx_buf;
-    g_tx.desc[0].len = VNET_HDR + len;
-    g_tx.desc[0].flags = 0;              /* device-readable */
-    g_tx.desc[0].next = 0;
-
-    slot = (uint16_t)(g_tx.avail->idx % g_tx.size);
-    g_tx.avail->ring[slot] = 0;
-    __asm__ __volatile__("sfence" ::: "memory");
-    g_tx.avail->idx++;
-    __asm__ __volatile__("sfence" ::: "memory");
-    vn_outw(g_net_io + VIRTIO_QUEUE_NOTIFY, 1);
-
-    while (g_tx.used->idx == g_tx.last_used) {
-        /* Fifty million pauses was the old bound, and it was always far longer
-         * than the boot gate waits for any output at all. That only stalled the
-         * core doing the transmitting - until this loop gained the lock above
-         * it, at which point one stuck transmit parks every core that wants to
-         * send. A wedge report caught exactly that shape: CPU#0 here, and the
-         * other three queued behind it in hw_spin_lock.
-         *
-         * The device completes in microseconds when it is working, so a bound
-         * this large never distinguished "slow" from "never". Two million keeps
-         * several orders of magnitude of headroom and gives up in well under a
-         * second, which is a failed frame instead of a failed machine. */
-        /* Twenty million, and both earlier numbers were wrong for opposite
-         * reasons.
-         *
-         * Fifty million let one stuck transmit hold this lock past the boot
-         * gate\'s patience, parking every core that wanted to send. Two million
-         * was below what the device needs under TCG: forty-two timeouts in one
-         * boot and no network at all - a bound that turns a working machine
-         * into a broken one is not a safety margin.
-         *
-         * What makes a long bound survivable is not the number, it is that the
-         * timeout below releases the lock. One slow frame fails; the rest
-         * proceed. */
+    bad = tx_reap();
+    while ((b = tx_free_buf()) < 0) {
         if (++spins > 20000000ull) {
             g_tx_timeouts++;
-            g_tx_outstanding = 1;
-            /* Giving the lock back matters more than the frame does: holding it
-             * here would turn one timed-out transmit into a permanently dead
-             * network, which is the shape of failure this whole change exists
-             * to remove. */
+            /* The lock back before anything else: held here, one stuck device
+             * would be a dead network. */
             tx_unlock();
             vibeos_x86_64_serial_puts("[VNET] transmit timeout\n");
             return -1;
         }
         __asm__ __volatile__("pause" ::: "memory");
+        bad |= tx_reap();
     }
-    /* One frame is in flight, chain 0: the device must have added exactly one
-     * element and it must name that chain. A completion for anything else is
-     * not this frame's, and the buffer may still be the device's (issue #186).
-     * The index is taken either way, so the next frame does not wait on it. */
-    {
-        uint16_t idx = g_tx.used->idx;
-        uint16_t at = (uint16_t)(g_tx.last_used % g_tx.size);
-        int ok = (uint16_t)(idx - g_tx.last_used) == 1u && g_tx.used->ring[at].id == 0u;
+    for (i = 0; i < VNET_HDR; i++) {
+        g_tx_buf[b][i] = 0;                 /* no offload flags, no GSO */
+    }
+    for (i = 0; i < len; i++) {
+        g_tx_buf[b][VNET_HDR + i] = ((const uint8_t *)frame)[i];
+    }
+    g_tx.desc[b].addr = (uint64_t)(uintptr_t)g_tx_buf[b];
+    g_tx.desc[b].len = VNET_HDR + len;
+    g_tx.desc[b].flags = 0;              /* device-readable */
+    g_tx.desc[b].next = 0;
+    g_tx_busy[b] = 1;
 
-        g_tx.last_used = idx;
-        (void)vn_inb(g_net_io + VIRTIO_ISR);
-        if (!ok) {
-            tx_unlock();
-            vibeos_x86_64_serial_puts("[VNET] transmit completion for no frame in flight\n");
-            return -1;
-        }
-    }
+    slot = (uint16_t)(g_tx.avail->idx % g_tx.size);
+    g_tx.avail->ring[slot] = (uint16_t)b;
+    __asm__ __volatile__("sfence" ::: "memory");
+    g_tx.avail->idx++;
+    __asm__ __volatile__("sfence" ::: "memory");
+    vn_outw(g_net_io + VIRTIO_QUEUE_NOTIFY, 1);
     g_tx_frames++;
     tx_unlock();
+    if (bad != 0) {
+        vibeos_x86_64_serial_puts("[VNET] transmit completion for no frame in flight\n");
+    }
     return 0;
 }
 

@@ -192,7 +192,6 @@ static long in_listen(vibeos_file_t *f, int backlog) {
     int sock;
     long r;
 
-    (void)backlog;   /* the stack's backlog is its own (VIBEOS_INET_BACKLOG) */
     if (f->sk_type != VIBEOS_SOCK_STREAM) {
         return -VIBEOS_EOPNOTSUPP;
     }
@@ -202,6 +201,9 @@ static long in_listen(vibeos_file_t *f, int backlog) {
     ks_lock(ks_net_lock(), __func__);
     (void)vibeos_inet_set_reuse(ks_net(), sock, in_reuse(f), in_uid());
     r = vibeos_inet_listen(ks_net(), sock);
+    if (r == 0) {
+        r = vibeos_inet_set_backlog(ks_net(), sock, backlog);
+    }
     ks_unlock(ks_net_lock());
     return r == 0 ? 0 : inet_errno(r);
 }
@@ -738,7 +740,7 @@ vibeos_file_t *vibeos_sockfile_create(int kind, uint32_t owner, long *err) {
         return 0;
     }
     ks_lock(ks_net_lock(), __func__);
-    s = vibeos_inet_socket(ks_net(), kind);
+    s = vibeos_inet_socket_for(ks_net(), kind, vibeos_files_charge());
     if (s >= 0 && vibeos_inet_socket_set_owner(ks_net(), s, owner) != 0) {
         (void)vibeos_inet_close(ks_net(), s);
         s = -1;

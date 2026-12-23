@@ -64,14 +64,15 @@ typedef struct {
     uint32_t qlen, qmax;
     ux_rights_t rights[UX_RIGHTS_Q];
     uint32_t nrights;
+    uint32_t maker_uid;             /* and its user (M-278) */
     uint32_t maker;                 /* the process charged for it: a connection's server end is the connector's */
     uint32_t cred_pid, cred_uid, cred_gid;        /* who made it, or who listened */
     uint32_t peer_pid, peer_uid, peer_gid;        /* SO_PEERCRED */
     uint8_t has_peer_cred;
 } ux_t;
 
-/* quota: UX_PER_PROCESS endpoints a process, enforced in ux_over_share. Not
- * a user's share: processes a user forks each have their own. */
+/* quota: UX_PER_PROCESS endpoints a process and vibeos_share_refused's half a
+ * user, both enforced in ux_over_share. */
 static ux_t g_ux[UX_MAX];
 static vibeos_lock_t g_ux_lock;
 static uint32_t g_ux_gen;
@@ -90,13 +91,17 @@ static void ux_who(uint32_t *pid, uint32_t *uid, uint32_t *gid) {
 
 /* Does the caller hold its share already? Under the lock. */
 static int ux_over_share(void) {
-    uint32_t i, mine = 0, me, uid, gid;
+    uint32_t i, mine = 0, his = 0, users = 0, me, uid, gid, charge = vibeos_files_charge();
 
     ux_who(&me, &uid, &gid);
     for (i = 0; i < UX_MAX; i++) {
-        mine += g_ux[i].used && g_ux[i].maker == me;
+        if (g_ux[i].used) {
+            mine += g_ux[i].maker == me;
+            his += g_ux[i].maker_uid == charge;
+            users += g_ux[i].maker_uid != 0u;
+        }
     }
-    return mine >= UX_PER_PROCESS;
+    return mine >= UX_PER_PROCESS || vibeos_share_refused(charge, his, users, 1u, UX_MAX);
 }
 
 /* A new endpoint, its ring taken. Under the lock. -1 when the table is full,
@@ -133,6 +138,7 @@ static int ux_alloc(int type) {
         u->ring = ring;
         ux_who(&u->cred_pid, &u->cred_uid, &u->cred_gid);
         u->maker = u->cred_pid;
+        u->maker_uid = vibeos_files_charge();
         return (int)i;
     }
     return -1;

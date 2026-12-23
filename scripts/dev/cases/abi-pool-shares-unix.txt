@@ -11,9 +11,15 @@
 
 ### nobody is ever over the share
 --- old
-    return mine >= UX_PER_PROCESS;
+    return mine >= UX_PER_PROCESS ||
 +++ new
-    return mine > UX_MAX;
+    return mine > UX_MAX ||
+
+### a user's processes have a share each and none together (M-278)
+--- old
+ || vibeos_share_refused(charge, his, users, 1u, UX_MAX);
++++ new
+ || (his & users & 0u);
 
 ### a connect past the share waits
 --- old
