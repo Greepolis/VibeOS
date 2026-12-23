@@ -78,6 +78,12 @@ void vibeos_x86_64_crash_dump(void);
  * and has said so; returns when every user task has retired. */
 void vibeos_x86_64_hw_start_userland(void);
 
+/* Is this somebody's system rather than the self-test's root? One whose init
+ * has ended is given no kernel console: it asks no password (M-226). */
+int vibeos_x86_64_production_root(void);
+/* Asleep until the next interrupt, while the kernel console waits for a key. */
+void vibeos_x86_64_console_wait(void);
+
 /* Newest entries of the arch log ring: fork, exec, exit, signals, memory. */
 void vibeos_x86_64_log_dump_recent(uint32_t want);
 

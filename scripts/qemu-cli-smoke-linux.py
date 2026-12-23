@@ -1383,7 +1383,7 @@ def second_boot(cmd, sock_path, log_path, timeout_s=150):
     """Boot the same disk again (hierarchy F3 step 1) and return what the
     serial line said. The first boot left /etc/vibeos/services, so init runs
     persist.sh alone and the boot ends when it has: a short boot, not a
-    second self-test. It ends at userland_finished, a panic, the self-test
+    second self-test. It ends when the machine lets its volumes go, a panic, the self-test
     starting (the manifest did not survive), or the timeout."""
     text = ""
     qemu = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
@@ -1408,7 +1408,7 @@ def second_boot(cmd, sock_path, log_path, timeout_s=150):
             if not chunk:
                 break
             text += chunk.decode("utf-8", errors="replace")
-            if ("[LOG][INFO] userland_finished" in text or "NATIVE_INIT_MANIFEST builtin" in text or
+            if ("CLI_READY" in text or "[FS] SHUTDOWN volumes" in text or "NATIVE_INIT_MANIFEST builtin" in text or
                     "MACHINE_STOPPED" in text or "[CUT] power cut" in text):
                 time.sleep(1)
                 break
@@ -1436,6 +1436,10 @@ def second_boot_problems(text):
         return ["second_boot_did_not_check"]
     if m.group(1) != "none":
         return ["second_boot_lost:" + m.group(1).strip(",")]
+    if "CLI_READY" in text:
+        # A production root whose init ended handed out the kernel's console,
+        # which asks no password (M-226).
+        return ["production_root_gave_a_kernel_console"]
     return []
 
 
@@ -4489,10 +4493,9 @@ def main():
                             if r.returncode != 0:
                                 problems.append("boot_disk_unreadable")
                             else:
-                                # Stopped at the end of userland, as a cut:
-                                # settled, so nothing to replay, and not
-                                # clean, because nobody let it go.
-                                problems += root_state_problems(root_img + ".3", "not clean", "after_cut")
+                                # Init ended on a production root, so the
+                                # machine let its volumes go (M-226).
+                                problems += root_state_problems(root_img + ".3", "clean", "after_cut")
                                 problems += root_volume_problems(root_img + ".3", text3)
                 problems += boot_volume_problems(esp_img)
                 if problems:

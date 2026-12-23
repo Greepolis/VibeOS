@@ -157,6 +157,8 @@ __attribute__((weak)) void vibeos_x86_64_console_interrupt(void) { }
 /* The host test binary links kmain without the arch layer, and has no
  * userland to start. */
 __attribute__((weak)) void vibeos_x86_64_hw_start_userland(void) { }
+__attribute__((weak)) int vibeos_x86_64_production_root(void) { return 0; }
+__attribute__((weak)) void vibeos_x86_64_console_wait(void) { }
 
 __attribute__((weak)) void vibeos_x86_64_log_dump_recent(uint32_t want) { (void)want; }
 /* Beside its caller, like every other stub here: a weak definition in a
@@ -399,6 +401,7 @@ static int kernel_cli_read_line(char *buffer, size_t buffer_size) {
     for (;;) {
         int ch = vibeos_x86_64_serial_readc();
         if (ch < 0) {
+            vibeos_x86_64_console_wait();
             continue;
         }
         if (ch == '\r' || ch == '\n') {
@@ -997,7 +1000,12 @@ int vibeos_kmain(vibeos_kernel_t *kernel, const vibeos_boot_info_t *boot_info) {
     vibeos_x86_64_serial_puts("[BOOT] USERLAND_DONE\n");
     vibeos_x86_64_serial_puts("[BOOT] VibeOS kernel ready for user-space\n");
 
-    if (vibeos_x86_64_serial_available()) {
+    if (vibeos_x86_64_production_root()) {
+        /* Somebody's system whose init has ended. The console below asks no
+         * password, so whoever could kill init had the machine; Linux panics
+         * here. Stop instead, with the volumes let go of (M-226). */
+        vibeos_x86_64_serial_puts("[BOOT] NO_KERNEL_CONSOLE init has ended on a production root; stopping\n");
+    } else if (vibeos_x86_64_serial_available()) {
         vibeos_x86_64_serial_puts("[BOOT] CLI_READY\n");
         kernel_cli_run(kernel);
     }

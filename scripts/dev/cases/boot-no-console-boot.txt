@@ -1,0 +1,11 @@
+# A production root gives no kernel console when init ends (M-226). Caught by
+# the gate's second boot: production_root_gave_a_kernel_console.
+#
+# Target source: kernel/core/kmain.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/core/kmain.c scripts/dev/cases/boot-no-console-boot.txt build-gcc-Release
+
+### whoever ends init gets the console
+--- old
+    if (vibeos_x86_64_production_root()) {
++++ new
+    if (0) {

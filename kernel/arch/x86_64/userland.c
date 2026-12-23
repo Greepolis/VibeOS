@@ -131,7 +131,7 @@ const vibeos_boot_info_t *g_saved_boot_info;
  * than the boot gate's self-test, and the kernel feeds it nothing. So is one
  * that lost the manifest and does not carry the self-test: init runs login
  * there (M-303), and the script typed into it would be names and passwords. */
-static int hw_production_root(void) {
+static int hw_root_is_production(void) {
     vibeos_fs_node_t node;
 
     if (g_rootfs->fs == g_bootfs.fs) {
@@ -141,6 +141,19 @@ static int hw_production_root(void) {
         return 1;
     }
     return vibeos_fs_lookup(g_rootfs, "/usr/lib/vibeos/test/SELFTEST.ELF", &node) != 0;
+}
+
+/* Asked once, before anything runs: the self-test writes the manifest its next
+ * boot starts from, and asked again at the end the test's own root said it was
+ * somebody's system. */
+static int hw_production_root(void) {
+    static int asked, answer;
+
+    if (!asked) {
+        answer = hw_root_is_production();
+        asked = 1;
+    }
+    return answer;
 }
 
 static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
@@ -749,6 +762,17 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
         vibeos_x86_64_serial_print_hex(g_perf_switch.count);
         vibeos_x86_64_serial_puts("\n");
     }
+}
+
+int vibeos_x86_64_production_root(void) {
+    return hw_production_root();
+}
+
+void vibeos_x86_64_console_wait(void) {
+    /* Marked asleep for the reason given in the wait for userland's end. */
+    hw_task_set_asleep(hw_current_task(), 1);
+    __asm__ __volatile__("hlt" ::: "memory");
+    hw_task_set_asleep(hw_current_task(), 0);
 }
 
 /* Start init and everything under it. Called from vibeos_kmain, after the
