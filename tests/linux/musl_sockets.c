@@ -30,9 +30,11 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/uio.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static int fail(const char *what, long a, long b) {
@@ -349,6 +351,69 @@ static int check_local(void) {
 }
 
 /* getaddrinfo through the C library, out of /etc/hosts. */
+static void nap(void) {
+    struct timespec t = {0, 300000000};
+
+    nanosleep(&t, 0);
+}
+
+/* A connection is its descriptors', not the process's that made it (M-276): one
+ * whose maker has exited goes on under the child that holds it, and what the
+ * last holder wrote before exiting still arrives, more of it than the reader
+ * had room for. */
+static int check_outlives(void) {
+    static char buf[8000];
+    struct sockaddr_in a;
+    struct timeval wait = {5, 0};
+    int l = socket(AF_INET, SOCK_STREAM, 0), round, ok = 1;
+
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_port = htons(7321);
+    a.sin_addr.s_addr = htonl(0x7F000001u);
+    if (l < 0 || bind(l, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(l, 2) != 0) {
+        return fail("outlives: listen", l, errno);
+    }
+    for (round = 0; round < 2; round++) {
+        long want = round == 0 ? 5 : (long)sizeof(buf), got = 0, n = 0;
+        pid_t maker = fork();
+        int s;
+
+        if (maker == 0) {
+            int c = socket(AF_INET, SOCK_STREAM, 0);
+
+            memset(buf, 'v', sizeof(buf));
+            if (c < 0 || connect(c, (struct sockaddr *)&a, sizeof(a)) != 0) {
+                _exit(1);
+            }
+            if (round == 0 && fork() != 0) {
+                _exit(0);   /* the child has it now */
+            }
+            if (round == 0) {
+                nap();
+            }
+            _exit(write(c, buf, (size_t)want) == want ? 0 : 1);
+        }
+        s = accept(l, 0, 0);
+        if (s < 0) {
+            return fail("outlives: accept", round, errno);
+        }
+        (void)setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
+        waitpid(maker, 0, 0);
+        nap();
+        while ((n = read(s, buf, sizeof(buf))) > 0) {
+            got += n;
+        }
+        if (n != 0 || got != want) {
+            ok = fail(round == 0 ? "a connection ended with the process that made it"
+                                 : "what was written before an exit did not arrive", got, n < 0 ? errno : 0);
+        }
+        close(s);
+    }
+    close(l);
+    return ok;
+}
+
 static int check_hosts(void) {
     struct addrinfo hint, *res = 0;
     int ok = 1, r;
@@ -395,6 +460,7 @@ int main(int argc, char **argv) {
     ok &= check_bsd();
     ok &= check_vectors();
     ok &= check_local();
+    ok &= check_outlives();
     ok &= check_hosts();
     if (ok) {
         printf("SOCKETS_OK: names, options, accept4, vectors, mmsg; local stream and datagram,"

@@ -7,9 +7,8 @@
 #  2. the children are freed without telling the peer. Expect the reset check.
 #  3. queued children are taken for accepted ones. Same as 1.
 #
-# Not a case: the same call from vibeos_inet_release_owner_sockets (a
-# process exiting with a listener). No host test drives an owner's exit with a
-# queued child yet; written here so the gap is seen.
+# A process that exits with a listener closes it by its descriptor, the same
+# way (M-276).
 #
 # Target source: kernel/net/inet.c
 # Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/net/inet.c scripts/dev/cases/net-listener-children.txt build-gcc-Release

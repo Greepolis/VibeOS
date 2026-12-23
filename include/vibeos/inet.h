@@ -39,6 +39,9 @@
  * TIME_WAIT is 2*MSL; a minimal stack on a virtual link uses a short, bounded
  * value so sockets cannot accumulate. */
 #define VIBEOS_INET_TIME_WAIT_MS 4000ull
+/* How long after its owner let go a connection may still be sending what was
+ * written, to a peer that answers and reads slowly. */
+#define VIBEOS_INET_LINGER_MS 60000ull
 
 /* Socket types. */
 enum {
@@ -116,12 +119,16 @@ typedef struct vibeos_inet_socket {
     uint8_t shut_rd;         /* shutdown(SHUT_RD): reads end once rx is empty  */
     uint8_t bound;           /* a port is this socket's: bind, listen, connect, a send */
     uint8_t reuse;           /* VIBEOS_INET_REUSE_*: who else may bind the port   */
+    uint8_t keepalive;       /* SO_KEEPALIVE: ask a silent peer whether it is there */
+    uint8_t keep_probes;     /* questions unanswered so far                  */
     uint8_t udp_peer;        /* a connected datagram socket: remote_* is its peer */
     uint32_t local_ip;       /* what bind named; 0 is any                    */
 
     /* Retransmission of the single outstanding send window. */
     uint64_t rto_deadline_ms;
     uint32_t rto_ms;
+    uint64_t heard_ms;       /* when the peer was last heard from            */
+    uint64_t keep_next_ms;   /* when to ask it again                         */
     uint32_t retries;
 
     uint8_t rx[VIBEOS_INET_RXBUF];
@@ -335,6 +342,8 @@ int vibeos_inet_listen(vibeos_inet_t *net, int sock);
  * is also what a listener nobody asked about has. Negative is "as many as
  * there are". */
 int vibeos_inet_set_backlog(vibeos_inet_t *net, int sock, int backlog);
+/* SO_KEEPALIVE. A listener's is its connections' from their SYN on. */
+void vibeos_inet_set_keepalive(vibeos_inet_t *net, int sock, int on);
 int vibeos_inet_accept(vibeos_inet_t *net, int sock);
 long vibeos_inet_send(vibeos_inet_t *net, int sock, const void *buf, uint32_t len);
 long vibeos_inet_recv(vibeos_inet_t *net, int sock, void *buf, uint32_t len);
@@ -376,8 +385,6 @@ int vibeos_inet_close(vibeos_inet_t *net, int sock);
 #define VIBEOS_INET_SHUT_RD 1
 #define VIBEOS_INET_SHUT_WR 2
 int vibeos_inet_shutdown(vibeos_inet_t *net, int sock, int how);
-int vibeos_inet_close_owned(vibeos_inet_t *net, int sock, uint32_t owner_pid);
-uint32_t vibeos_inet_release_owner_sockets(vibeos_inet_t *net, uint32_t owner_pid);
 int vibeos_inet_socket_state(const vibeos_inet_t *net, int sock);
 /* Whether `dst` is reached without the gateway: on the interface's network,
  * the broadcast address, or this machine. What SO_DONTROUTE allows. */

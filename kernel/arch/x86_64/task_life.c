@@ -1714,11 +1714,10 @@ void hw_task_exit(uint64_t code) {
         /* And its timers (L2 step 3): a timer that outlived its process would
          * fire into whoever has its pid next. */
         vibeos_ptimer_exit(g_tasks[dying].id.tgid);
-        if (g_net_up) {
-            hw_spin_lock_named(&g_net_lock, __func__);
-            (void)vibeos_inet_release_owner_sockets(&g_net, g_tasks[dying].id.tgid);
-            hw_spin_unlock(&g_net_lock);
-        }
+        /* Not its sockets by its pid, which is what stood here: leaving the
+         * table has closed the ones nobody else holds, and what was left was a
+         * connection still sending its last bytes, or one a child of this
+         * process went on using - both cut without a word (M-276). */
     }
 
     if (dying >= 0) {

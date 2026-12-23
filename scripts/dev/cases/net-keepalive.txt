@@ -1,0 +1,40 @@
+# SO_KEEPALIVE (M-276, kernel/net/inet.c tcp_keepalive). Host test:
+# test_inet_tcp_keepalive, which each of these turns red.
+#
+#  1. nobody is ever asked.
+#  2. an answer does not count.
+#  3. the unanswered questions never end.
+#  4. a socket that did not ask for it is asked about.
+#  5. a listener's option does not reach its connections.
+#
+# Target source: kernel/net/inet.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/net/inet.c scripts/dev/cases/net-keepalive.txt build-gcc-Release
+
+### nobody is ever asked
+--- old
+        tcp_keepalive(net, s);
++++ new
+        (void)tcp_keepalive;
+
+### an answer does not count
+--- old
+    s->heard_ms = net->now_ms;
+    s->keep_probes = 0;
++++ new
+
+### the unanswered questions never end
+--- old
+    if (s->keep_probes >= TCP_KEEP_PROBES) {
++++ new
+    if (0) {
+
+### a socket that did not ask for it is asked about
+--- old
+    if (!s->keepalive || (s->state
++++ new
+    if ((s->state
+
+### a listener's option does not reach its connections
+--- old
+        cs->keepalive = s->keepalive;
++++ new

@@ -1,0 +1,29 @@
+# A FIN is sent until it is answered, and a closed connection is kept while
+# something written is on its way (M-335). Host test: test_inet_tcp_fin_again;
+# the boot's SOCKETS.ELF (check_outlives) found it.
+#
+# Target source: kernel/net/inet.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/net/inet.c scripts/dev/cases/net-fin-again.txt build-gcc-Release
+
+### the acknowledged data stops the timer the FIN needs
+--- old
+    s->rto_deadline_ms = (s->tx_len > 0u || (s->fin_sent && s->snd_una != s->snd_nxt))
++++ new
+    s->rto_deadline_ms = (s->tx_len > 0u)
+
+### the slot goes four seconds after the close, sent or not
+--- old
+                now_ms < s->close_deadline_ms + VIBEOS_INET_LINGER_MS) {
++++ new
+                0) {
+
+### the wait for the peer's FIN is counted from the close
+--- old
+                if (s->closed) {
+                    s->close_deadline_ms = net->now_ms + VIBEOS_INET_TIME_WAIT_MS;
+                }
+            }
+            break;
++++ new
+            }
+            break;

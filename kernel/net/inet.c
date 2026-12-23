@@ -153,6 +153,11 @@ static uint16_t l4_checksum(uint32_t src, uint32_t dst, uint8_t proto,
 #define TCP_RTO_MIN 400u
 #define TCP_RTO_MAX 6400u
 #define TCP_MAX_RETRIES 6u
+/* SO_KEEPALIVE, with Linux's defaults: two hours of silence, then a question
+ * every seventy-five seconds, and nine of them unanswered are an answer. */
+#define TCP_KEEP_IDLE_MS 7200000ull
+#define TCP_KEEP_EVERY_MS 75000ull
+#define TCP_KEEP_PROBES 9u
 
 #define DHCP_LOCAL_PORT 68u
 #define DHCP_SERVER_PORT 67u
@@ -1762,6 +1767,13 @@ static void tcp_fin_now(vibeos_inet_t *net, vibeos_inet_socket_t *s) {
     s->snd_nxt++;
     s->fin_sent = 1;
     s->state = was_close_wait ? VIBEOS_TCP_LAST_ACK : VIBEOS_TCP_FIN_WAIT_1;
+    /* Sent again if it is not answered, like data. The code that sends it again
+     * was in the poll and the timer it waits for was armed only by data, so a
+     * FIN dropped once - by a peer whose buffer was full is enough - was never
+     * repeated, and the peer read for ever from a stream that had ended. */
+    if (s->rto_deadline_ms == 0u) {
+        s->rto_deadline_ms = net->now_ms + s->rto_ms;
+    }
 }
 
 /* Send whatever is queued and unsent, then a FIN that is waiting for it, and
@@ -1880,6 +1892,40 @@ int vibeos_inet_set_backlog(vibeos_inet_t *net, int sock, int backlog) {
     s->backlog_max = (backlog < 0 || (uint32_t)backlog >= VIBEOS_INET_BACKLOG)
                          ? VIBEOS_INET_BACKLOG : (uint32_t)backlog + 1u;
     return 0;
+}
+
+void vibeos_inet_set_keepalive(vibeos_inet_t *net, int sock, int on) {
+    vibeos_inet_socket_t *s = sock_at(net, sock);
+
+    if (s) {
+        s->keepalive = on ? 1u : 0u;
+        s->keep_probes = 0;
+        if (s->heard_ms == 0u) {
+            s->heard_ms = net->now_ms;
+        }
+    }
+}
+
+/* Ask a peer nobody has heard from whether it is there (M-276): a segment one
+ * number behind what it expects, which it has to answer. Only on a connection
+ * with nothing in flight - one with something has the retransmit timer. A
+ * connection whose peer lost its power used to hold its slot, one of sixteen,
+ * and the program reading it, for ever. */
+static void tcp_keepalive(vibeos_inet_t *net, vibeos_inet_socket_t *s) {
+    if (!s->keepalive || (s->state != VIBEOS_TCP_ESTABLISHED && s->state != VIBEOS_TCP_CLOSE_WAIT) ||
+        s->tx_len != 0u || s->fin_queued || net->now_ms < s->heard_ms + TCP_KEEP_IDLE_MS ||
+        (s->keep_probes != 0u && net->now_ms < s->keep_next_ms)) {
+        return;
+    }
+    if (s->keep_probes >= TCP_KEEP_PROBES) {
+        (void)tcp_send_seg(net, s, TCP_RST | TCP_ACK, s->snd_nxt, 0, 0);
+        s->state = VIBEOS_TCP_CLOSED;
+        s->reset = 1;
+        return;
+    }
+    s->keep_probes++;
+    s->keep_next_ms = net->now_ms + TCP_KEEP_EVERY_MS;
+    (void)tcp_send_seg(net, s, TCP_ACK, s->snd_nxt - 1u, 0, 0);
 }
 
 int vibeos_inet_accept(vibeos_inet_t *net, int sock) {
@@ -2076,35 +2122,6 @@ int vibeos_inet_close(vibeos_inet_t *net, int sock) {
     s->used = 0;
     s->state = VIBEOS_TCP_CLOSED;
     return 0;
-}
-
-int vibeos_inet_close_owned(vibeos_inet_t *net, int sock, uint32_t owner_pid) {
-    vibeos_inet_socket_t *s = sock_at(net, sock);
-    if (!s || owner_pid == 0u || s->owner_pid != owner_pid) {
-        return -VIBEOS_INET_EINVAL;
-    }
-    return vibeos_inet_close(net, sock);
-}
-
-uint32_t vibeos_inet_release_owner_sockets(vibeos_inet_t *net, uint32_t owner_pid) {
-    uint32_t i;
-    uint32_t released = 0;
-    if (!net || owner_pid == 0u) {
-        return 0;
-    }
-    for (i = 0; i < VIBEOS_INET_MAX_SOCKETS; i++) {
-        vibeos_inet_socket_t *s = &net->sockets[i];
-        if (s->used && s->owner_pid == owner_pid) {
-            if (s->type == VIBEOS_INET_SOCK_TCP && s->state == VIBEOS_TCP_LISTEN) {
-                listener_drop_children(net, (int)i);   /* H-050, as a close */
-            }
-            s->used = 0;
-            s->state = VIBEOS_TCP_CLOSED;
-            s->close_deadline_ms = 0;
-            released++;
-        }
-    }
-    return released;
 }
 
 /* Give a kernel-owned TCP child back to the table. A child made by a SYN is
@@ -2314,7 +2331,8 @@ static void tcp_ack_data(vibeos_inet_t *net, vibeos_inet_socket_t *s, uint32_t a
     s->snd_una = ack;
     s->retries = 0;
     s->rto_ms = TCP_RTO_MIN;
-    s->rto_deadline_ms = (s->tx_len > 0u) ? (net->now_ms + s->rto_ms) : 0u;
+    s->rto_deadline_ms = (s->tx_len > 0u || (s->fin_sent && s->snd_una != s->snd_nxt))
+                             ? (net->now_ms + s->rto_ms) : 0u;
 }
 
 static void tcp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
@@ -2372,6 +2390,8 @@ static void tcp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
         tcp_input_rst(net, s, seq, ack, flags);
         return;
     }
+    s->heard_ms = net->now_ms;
+    s->keep_probes = 0;
 
     /* Once the peer's sequence is known, a segment is believed only if it
      * falls in the receive window (RFC 9293 3.10.7.4) - before its ACK,
@@ -2449,6 +2469,8 @@ static void tcp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
             return;
         }
         cs = &net->sockets[c];
+        cs->keepalive = s->keepalive;
+        cs->heard_ms = net->now_ms;
         cs->charge_uid = s->charge_uid;   /* a connection is its listener's user's (M-278) */
         cs->local_port = dport;
         cs->remote_port = sport;
@@ -2525,6 +2547,9 @@ static void tcp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
         case VIBEOS_TCP_FIN_WAIT_1:
             if ((flags & TCP_ACK) && ack == s->snd_nxt) {
                 s->state = VIBEOS_TCP_FIN_WAIT_2;
+                if (s->closed) {
+                    s->close_deadline_ms = net->now_ms + VIBEOS_INET_TIME_WAIT_MS;
+                }
             }
             break;
 
@@ -2839,6 +2864,14 @@ void vibeos_inet_poll(vibeos_inet_t *net, uint64_t now_ms) {
     for (i = 0; i < VIBEOS_INET_MAX_SOCKETS; i++) {
         vibeos_inet_socket_t *s = &net->sockets[i];
         if (s->used && s->close_deadline_ms != 0u && now_ms >= s->close_deadline_ms) {
+            /* Not while something written is still on its way: four seconds from
+             * the close cut off a peer that reads slowly. It ends by the retries
+             * if the peer is gone, and by the clock if it only never reads. */
+            if (s->type == VIBEOS_INET_SOCK_TCP && s->state != VIBEOS_TCP_CLOSED &&
+                (s->tx_len != 0u || s->snd_una != s->snd_nxt) &&
+                now_ms < s->close_deadline_ms + VIBEOS_INET_LINGER_MS) {
+                continue;
+            }
             s->used = 0;
             s->state = VIBEOS_TCP_CLOSED;
             s->close_deadline_ms = 0;
@@ -2873,6 +2906,7 @@ void vibeos_inet_poll(vibeos_inet_t *net, uint64_t now_ms) {
         if (!s->used || s->type != VIBEOS_INET_SOCK_TCP) {
             continue;
         }
+        tcp_keepalive(net, s);
         if (s->rto_deadline_ms == 0u || now_ms < s->rto_deadline_ms) {
             continue;
         }

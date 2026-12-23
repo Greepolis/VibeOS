@@ -330,12 +330,18 @@ static long in_accept(vibeos_file_t *f, uint32_t owner, vibeos_file_t **child_ou
         return -VIBEOS_ENFILE;
     }
     vibeos_sockopt_init(c, VIBEOS_SOCK_STREAM, VIBEOS_SA_INET);
+    /* A connection asks what its listener asked, as on Linux; the stack's half
+     * was copied when the SYN came. */
+    c->sk_flags = __atomic_load_n(&f->sk_flags, __ATOMIC_ACQUIRE) & VIBEOS_SKF_KEEPALIVE;
     *child_out = c;
     return 0;
 }
 
-/* A stream sends what fits, waiting only for the first byte to fit; a datagram
- * goes whole or not at all. */
+/* A stream sends all of it, waiting for room as often as it takes, as Linux's
+ * does: a program that blocks does not look for a short count, and one that wrote
+ * eight thousand bytes was told four and lost the rest. Short only when it may not
+ * wait, or was interrupted or timed out half-way. A datagram goes whole or not at
+ * all. */
 static long in_sendmsg(vibeos_file_t *f, vibeos_msg_t *m) {
     uint64_t total = iov_total(m), sent = 0;
     uint64_t deadline = socket_deadline(f->sk_sndtimeo);
@@ -421,11 +427,8 @@ static long in_sendmsg(vibeos_file_t *f, vibeos_msg_t *m) {
         if (n < 0 && n != -VIBEOS_INET_EAGAIN) {
             return sent ? (long)sent : inet_errno(n);
         }
-        if (sent != 0u) {
-            return (long)sent;   /* a short send, which a stream allows */
-        }
         if ((n = socket_wait(f, m->flags, -VIBEOS_RESTART_CALL, deadline)) != 0) {
-            return n;
+            return sent ? (long)sent : n;
         }
     }
     return (long)sent;
@@ -569,6 +572,12 @@ static long in_setopt(vibeos_file_t *f, int opt, const void *val, uint32_t len) 
         (sock = vibeos_sockfile_stable(f)) >= 0) {
         ks_lock(ks_net_lock(), __func__);
         (void)vibeos_inet_set_reuse(ks_net(), sock, in_reuse(f), in_uid());
+        ks_unlock(ks_net_lock());
+    }
+    if (r == 0 && opt == VIBEOS_SO_KEEPALIVE && (sock = vibeos_sockfile_stable(f)) >= 0) {
+        ks_lock(ks_net_lock(), __func__);
+        vibeos_inet_set_keepalive(ks_net(), sock,
+                                  (__atomic_load_n(&f->sk_flags, __ATOMIC_ACQUIRE) & VIBEOS_SKF_KEEPALIVE) != 0u);
         ks_unlock(ks_net_lock());
     }
     return r;

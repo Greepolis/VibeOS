@@ -3991,16 +3991,6 @@ static int test_network_policy_data_path(void) {
         vibeos_inet_sendto(&allowed_net, sock, "ok", 2u, 0x0A000202u, 9999u) != 2) {
         return -1;
     }
-    if (vibeos_inet_close_owned(&allowed_net, sock, 43u) == 0 ||
-        vibeos_inet_close_owned(&allowed_net, sock, 42u) != 0) {
-        return -1;
-    }
-    second_sock = vibeos_inet_socket(&allowed_net, VIBEOS_INET_SOCK_UDP);
-    if (second_sock < 0 || vibeos_inet_socket_set_owner(&allowed_net, second_sock, 42u) != 0 ||
-        vibeos_inet_release_owner_sockets(&allowed_net, 42u) != 1 ||
-        vibeos_inet_socket_owner(&allowed_net, second_sock, &owner_pid) == 0) {
-        return -1;
-    }
     return 0;
 }
 
@@ -4650,6 +4640,146 @@ static int test_inet_tcp_mss(void) {
     }
     g_inet_test_mss = 1460;
     return ok ? 0 : -1;
+}
+
+/* A FIN is sent until it is answered, and a close waits for what was written:
+ * the peer's window is full, it drops the FIN, and reads ten seconds later. */
+static int test_inet_tcp_fin_again(void) {
+    static vibeos_inet_t net;
+    static inet_capture_t cap;
+    const uint8_t *t = cap.frame[0] + 14 + 20;
+    uint64_t now = 1000u;
+    uint32_t isn;
+    int s, c, i, fins = 0;
+
+    memset(&cap, 0, sizeof(cap));
+    (void)vibeos_inet_init(&net, inet_test_local_mac, inet_capture_tx, &cap);
+    vibeos_inet_set_addr(&net, 0x0A00020Fu, 0xFFFFFF00u, 0x0A000202u, 0x0A000203u);
+    net.now_ms = now;
+    inet_seed_arp(&net);
+    g_inet_test_window = 4096;
+    s = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP);
+    (void)vibeos_inet_bind(&net, s, 80);
+    (void)vibeos_inet_listen(&net, s);
+    cap.count = 0;
+    inet_deliver_tcp(&net, 0x0A000202u, 40000, 80, 0x900u, 0, 0x02, 0, 0);
+    isn = inet_rd32(t + 4);
+    inet_deliver_tcp(&net, 0x0A000202u, 40000, 80, 0x901u, isn + 1, 0x10, 0, 0);
+    c = vibeos_inet_accept(&net, s);
+    if (c < 0 || vibeos_inet_send(&net, c, "bye", 3) != 3 || vibeos_inet_close(&net, c) != 0) {
+        return -1;
+    }
+    /* The data is taken; the FIN is not, and the peer keeps saying so. */
+    inet_deliver_tcp(&net, 0x0A000202u, 40000, 80, 0x901u, isn + 4, 0x10, 0, 0);
+    for (i = 0; i < 100; i++) {
+        now += 100u;
+        net.now_ms = now;
+        inet_seed_arp(&net);
+        cap.count = 0;
+        vibeos_inet_poll(&net, now);
+        if (cap.count == 1 && t[13] == 0x11 && inet_rd32(t + 4) == isn + 4) {
+            fins++;
+        }
+    }
+    if (fins < 3 || vibeos_inet_socket_state(&net, c) != VIBEOS_TCP_FIN_WAIT_1) {
+        return -1;
+    }
+    inet_deliver_tcp(&net, 0x0A000202u, 40000, 80, 0x901u, isn + 5, 0x10, 0, 0);
+    if (vibeos_inet_socket_state(&net, c) != VIBEOS_TCP_FIN_WAIT_2) {
+        return -1;
+    }
+    vibeos_inet_poll(&net, now + 1000u);
+    if (!net.sockets[c].used) {
+        return -1;   /* the peer's own FIN has yet to come */
+    }
+    vibeos_inet_poll(&net, now + VIBEOS_INET_TIME_WAIT_MS + 1u);
+    return net.sockets[c].used ? -1 : 0;
+}
+
+/* SO_KEEPALIVE (M-276): silence is asked about after two hours and not before,
+ * an answer starts the two hours again, nine questions unanswered end the
+ * connection, and a socket that did not ask for it is left alone. */
+static int test_inet_tcp_keepalive(void) {
+    static vibeos_inet_t net;
+    static inet_capture_t cap;
+    const uint8_t *t = cap.frame[0] + 14 + 20;
+    uint64_t now = 1000u;
+    uint32_t isn;
+    int s, c, i;
+
+    memset(&cap, 0, sizeof(cap));
+    (void)vibeos_inet_init(&net, inet_test_local_mac, inet_capture_tx, &cap);
+    vibeos_inet_set_addr(&net, 0x0A00020Fu, 0xFFFFFF00u, 0x0A000202u, 0x0A000203u);
+    inet_seed_arp(&net);
+    g_inet_test_window = 4096;
+    vibeos_inet_poll(&net, now);
+    s = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP);
+    (void)vibeos_inet_bind(&net, s, 80);
+    (void)vibeos_inet_listen(&net, s);
+    vibeos_inet_set_keepalive(&net, s, 1);   /* its connections have it too */
+    cap.count = 0;
+    inet_deliver_tcp(&net, 0x0A000202u, 40000, 80, 0x900u, 0, 0x02, 0, 0);
+    isn = inet_rd32(t + 4);
+    inet_deliver_tcp(&net, 0x0A000202u, 40000, 80, 0x901u, isn + 1, 0x10, 0, 0);
+    c = vibeos_inet_accept(&net, s);
+    if (c < 0) {
+        return -1;
+    }
+    cap.count = 0;
+    vibeos_inet_poll(&net, now + 7199000u);
+    if (cap.count != 0) {
+        return -1;
+    }
+    now += 7200000u;
+    net.now_ms = now;   /* the neighbour is known at the time of the poll */
+    inet_seed_arp(&net);
+    cap.count = 0;
+    vibeos_inet_poll(&net, now);
+    if (cap.count != 1 || cap.len[0] != 54u || inet_rd32(t + 4) != isn || t[13] != 0x10) {
+        return -1;
+    }
+    inet_deliver_tcp(&net, 0x0A000202u, 40000, 80, 0x901u, isn + 1, 0x10, 0, 0);
+    now += 7199000u;
+    net.now_ms = now;   /* the neighbour is known at the time of the poll */
+    inet_seed_arp(&net);
+    cap.count = 0;
+    vibeos_inet_poll(&net, now);
+    if (cap.count != 0) {
+        return -1;
+    }
+    now += 1000u;
+    for (i = 0; i < 9; i++) {
+        net.now_ms = now;
+        inet_seed_arp(&net);
+        cap.count = 0;
+        vibeos_inet_poll(&net, now);
+        vibeos_inet_poll(&net, now + 74000u);
+        if (cap.count != 1 || vibeos_inet_socket_state(&net, c) != VIBEOS_TCP_ESTABLISHED) {
+            return -1;
+        }
+        now += 75000u;
+    }
+    vibeos_inet_poll(&net, now);
+    if (vibeos_inet_socket_state(&net, c) != VIBEOS_TCP_CLOSED ||
+        vibeos_inet_send(&net, c, "x", 1) != -VIBEOS_INET_ECONNRESET) {
+        return -1;
+    }
+    /* The same silence on one that did not ask. */
+    vibeos_inet_set_keepalive(&net, s, 0);
+    inet_seed_arp(&net);
+    cap.count = 0;
+    inet_deliver_tcp(&net, 0x0A000202u, 40001, 80, 0x900u, 0, 0x02, 0, 0);
+    c = (int)(cap.count - 1u);
+    inet_deliver_tcp(&net, 0x0A000202u, 40001, 80, 0x901u, inet_rd32(cap.frame[c] + 38) + 1, 0x10, 0, 0);
+    c = vibeos_inet_accept(&net, s);
+    /* Nothing is sent, not only nothing ended: one poll asks once, and one
+     * question never closed a connection. */
+    now += 100000000u;
+    net.now_ms = now;
+    inet_seed_arp(&net);
+    cap.count = 0;
+    vibeos_inet_poll(&net, now);
+    return c >= 0 && cap.count == 0 && vibeos_inet_socket_state(&net, c) == VIBEOS_TCP_ESTABLISHED ? 0 : -1;
 }
 
 /* listen(2)'s number is the listener's (M-281): one more than it may wait, a
@@ -5833,7 +5963,15 @@ static int test_inet_tcp_close_reclaims_socket(void) {
     if (vibeos_inet_socket_state(&net, s) != VIBEOS_TCP_FIN_WAIT_1) {
         return -1;
     }
-    vibeos_inet_poll(&net, VIBEOS_INET_TIME_WAIT_MS + 1000ull);
+    {
+        /* The FIN is repeated until the retries run out - half a minute, not the
+         * four seconds it had while nothing repeated it (M-335). */
+        uint64_t ms;
+
+        for (ms = 1000u; ms <= 40000u; ms += 1000u) {
+            vibeos_inet_poll(&net, ms);
+        }
+    }
     if (vibeos_inet_socket_state(&net, s) != -VIBEOS_INET_EINVAL) {
         return -1;   /* the socket is gone, so querying it is invalid */
     }
@@ -12127,6 +12265,8 @@ int main(void) {
     RUN_TEST(test_inet_tcp_half_open_reclaimed);
     RUN_TEST(test_inet_tcp_mss);
     RUN_TEST(test_inet_tcp_backlog);
+    RUN_TEST(test_inet_tcp_fin_again);
+    RUN_TEST(test_inet_tcp_keepalive);
     RUN_TEST(test_inet_no_address);
     RUN_TEST(test_inet_udp_datagram_queue);
     RUN_TEST(test_inet_tcp_out_of_order);
