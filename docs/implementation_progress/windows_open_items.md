@@ -117,7 +117,7 @@ or a subsystem of its own.
 | WO-090 | NtQueryObject does not answer for a key handle (ntdll:reg's test_NtDeleteKey) | open |
 | WO-091 | WoW64 registry redirection (KEY_WOW64_32KEY views) is not done: ntdll:reg's test_redirection fails, as WoW64 is not planned | out of plan |
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
-| WO-093 | A hive larger than the 1 MiB staging buffer is not saved, nor could it be loaded: both take the whole image in one buffer (W8 step 3). Since M-138 a refused save is retried after a minute and said once | open: saving and loading have to stream |
+| WO-093 | A hive larger than the 1 MiB staging buffer is not saved, nor could it be loaded: both take the whole image in one buffer (W8 step 3). Since M-138 a refused save is retried after a minute and said once | closed (2026-12-23, with M-285): both go through a window of the buffer |
 | WO-094 | REG_EXPAND_SZ is not expanded by RegGetValue or RegQueryValue (no environment expansion in advapi32 yet) | open |
 | WO-095 | RegLoadMUIString does not load "@file,-id" resource strings | open |
 | WO-096 | RegSaveKey, RegLoadKey, RegUnLoadKey, RegLoadAppKey, RegSetKeySecurity are refused | open |
