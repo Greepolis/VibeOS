@@ -1,0 +1,14 @@
+# The log of who tried to log in (M-304), proved by the boot's LOGINT
+# (tests/linux/musl_login.c), which reads /var/log/auth.log afterwards.
+#
+#  1. a name that is no account is written down. Expect the login self-test to
+#     fail with "the log does not say who tried".
+#
+# Target source: user/login/login.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh build-gcc-Release" python3 scripts/dev/sabotage.py user/login/login.c scripts/dev/cases/login-log-boot.txt build-gcc-Release
+
+### a name that is no account is written down
+--- old
+                 find_account(name, &a) ? a.name : "UNKNOWN");
++++ new
+                 find_account(name, &a) ? a.name : name);

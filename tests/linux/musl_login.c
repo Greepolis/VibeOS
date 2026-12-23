@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -172,6 +173,22 @@ int main(void) {
     alarm(0);
     child = 0;
     NEED(WIFEXITED(status) && WEXITSTATUS(status) == 0, "login did not end cleanly");
+    {
+        /* The attempts above, written down (M-304): a real account by its
+         * name, one that does not exist without what was typed. */
+        static char log[4096];
+        struct stat st;
+        int fd = open("/var/log/auth.log", O_RDONLY);
+        ssize_t n = fd >= 0 ? read(fd, log, sizeof(log) - 1) : -1;
+
+        NEED(n > 0, "no log of the logins");
+        log[n] = 0;
+        NEED(strstr(log, "login: failed vibe\n") && strstr(log, "login: failed UNKNOWN\n") &&
+                 strstr(log, "login: accepted root\n"), "the log does not say who tried");
+        NEED(!strstr(log, "nobody-here"), "a name that is no account was written down");
+        NEED(fstat(fd, &st) == 0 && (st.st_mode & 077) == 0, "the log of the logins is not root's alone");
+        close(fd);
+    }
     printf("LOGIN_OK: refused, session, ids, home, shadow, logout, root\n");
     fflush(stdout);
     return 0;

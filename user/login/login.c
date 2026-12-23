@@ -516,6 +516,35 @@ static void pause_after_failure(void) {
     }
 }
 
+/* Who tried and how it went (M-304), one line each: the time, the result and
+ * the account. A name that is no account is not written down - it is often a
+ * password typed at the wrong prompt - and the file is root's to read. Kept
+ * to a size by one old copy, so guessing all night does not fill the disk. */
+#define AUTH_LOG "/var/log/auth.log"
+#define AUTH_LOG_MAX (256 * 1024)
+
+static void auth_log(const char *what, const char *name) {
+    char line[128];
+    account_t a;
+    struct stat st;
+    int fd, n;
+
+    if (stat(AUTH_LOG, &st) == 0 && st.st_size > AUTH_LOG_MAX) {
+        (void)rename(AUTH_LOG, AUTH_LOG ".1");
+    }
+    fd = open(AUTH_LOG, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        return;   /* no /var/log: nobody is kept out for that */
+    }
+    n = snprintf(line, sizeof(line), "%lld login: %s %s\n", (long long)time(0), what,
+                 find_account(name, &a) ? a.name : "UNKNOWN");
+    if (n > 0 && (size_t)n < sizeof(line)) {
+        ssize_t w = write(fd, line, (size_t)n);
+        (void)w;
+    }
+    close(fd);
+}
+
 int main(void) {
     char name[64], password[128];
 
@@ -565,6 +594,7 @@ int main(void) {
         }
         ok = check_password(name, password, &a);
         explicit_bzero(password, sizeof(password));
+        auth_log(ok ? "accepted" : "failed", name);
         if (!ok) {
             pause_after_failure();
             say("Login incorrect\n");
