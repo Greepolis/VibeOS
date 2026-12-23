@@ -9,6 +9,12 @@
 
 ### the share is not asked
 --- old
-            if (i == EP_MAX || mine >= EP_PER_PROCESS) {
+            if (i == EP_MAX || mine >= EP_PER_PROCESS || vibeos_share_refused(uid, his, users, 1u, EP_MAX)) {
 +++ new
-            if (i == EP_MAX) {
+            if (i == EP_MAX || vibeos_share_refused(uid, his, users, 1u, EP_MAX)) {
+
+### a user's processes have a share each and none together (M-266)
+--- old
+            if (i == EP_MAX || mine >= EP_PER_PROCESS || vibeos_share_refused(uid, his, users, 1u, EP_MAX)) {
++++ new
+            if (i == EP_MAX || mine >= EP_PER_PROCESS) {

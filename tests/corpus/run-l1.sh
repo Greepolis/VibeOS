@@ -415,6 +415,15 @@ w_limits() {
     sh -c 'renice -n 5 -p $$ > /dev/null; awk "{ print \$19 }" /proc/self/stat'
 }
 
+# More arguments than sixteen, and an environment past a page (M-268): seven
+# hundred of the first, four hundred variables of a hundred characters.
+w_args() {
+    sh -c 'echo "$# ${700}"; echo "$*" | awk "{ for (i = 1; i <= NF; i++) s += \$i; print NF, s }"' x $(seq 1 700)
+    L=$(printf '%0100d' 7)
+    for i in $(seq 1 400); do export "V$i=$L"; done
+    sh -c 'echo "${#V1} ${#V400}"; env | grep -c "^V.*=0*7$"' x $(seq 1 340)
+}
+
 run bb-sh-script w_sh_script
 run bb-ls w_ls
 run bb-cp-mv-rm w_cp_mv_rm
@@ -445,6 +454,7 @@ run bb-ps w_ps
 run bb-proc w_proc
 run bb-dev w_dev
 run bb-limits w_limits
+run bb-args w_args
 answers
 # Leave nothing behind: what stays in /tmp is memory the machine does not get
 # back, and the boot gate counts it.

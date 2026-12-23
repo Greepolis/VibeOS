@@ -42,6 +42,7 @@ typedef struct {
     int overflowed;          /* the overflow record is queued: nothing more until it is read */
     int32_t next_wd;
     uint32_t owner;          /* the process that made it, for the share above */
+    uint32_t uid;            /* and the user, for theirs (M-266) */
 } linux_in_instance_t;
 
 typedef struct {
@@ -391,7 +392,7 @@ void linux_inotify_limits(uint32_t *queued, uint32_t *instances, uint32_t *watch
 
 static long linux_sys_inotify_init1(uint64_t flags) {
     vibeos_file_t *f;
-    uint32_t i;
+    uint32_t i, uid;
 
     if (flags & ~(uint64_t)(LINUX_IN_NONBLOCK | LINUX_IN_CLOEXEC)) {
         return -VIBEOS_EINVAL;
@@ -400,12 +401,16 @@ static long linux_sys_inotify_init1(uint64_t flags) {
      * description that failed to get one would have nothing to release. */
     ks_lock(&g_in_lock, __func__);
     {
-        uint32_t k, mine = 0, me = ks_id(ks_current())->tgid;
+        uint32_t k, mine = 0, his = 0, users = 0, me = ks_id(ks_current())->tgid;
+
+        uid = vibeos_files_charge();
 
         for (k = 0; k < IN_INSTANCES; k++) {
             mine += g_in[k].file != 0 && g_in[k].owner == me;
+            his += g_in[k].file != 0 && g_in[k].uid == uid;
+            users += g_in[k].file != 0 && g_in[k].uid != 0u;
         }
-        if (mine >= IN_INSTANCES_EACH) {
+        if (mine >= IN_INSTANCES_EACH || vibeos_share_refused(uid, his, users, 1u, IN_INSTANCES)) {
             ks_unlock(&g_in_lock);
             return -VIBEOS_EMFILE;   /* this process's share, as max_user_instances */
         }
@@ -414,6 +419,7 @@ static long linux_sys_inotify_init1(uint64_t flags) {
     }
     if (i < IN_INSTANCES) {
         g_in[i].owner = ks_id(ks_current())->tgid;
+        g_in[i].uid = uid;
         g_in[i].file = IN_CLAIMED;
         g_in[i].head = 0;
         __atomic_store_n(&g_in[i].count, 0u, __ATOMIC_RELEASE);   /* #251 */
@@ -507,12 +513,17 @@ static long linux_sys_inotify_add_watch(uint64_t fd, uint64_t upath, uint64_t ma
     if (i == IN_WATCHES && free_at >= 0) {
         /* A new watch counts against the share of the process that made the
          * instance - the one whose table it is. */
-        uint32_t k, mine = 0, owner = g_in[f->ev_index].owner;
+        uint32_t k, mine = 0, his = 0, users = 0;
+        uint32_t owner = g_in[f->ev_index].owner, uid = g_in[f->ev_index].uid;
 
         for (k = 0; k < IN_WATCHES; k++) {
-            mine += g_inw[k].inst >= 0 && g_in[g_inw[k].inst].owner == owner;
+            if (g_inw[k].inst >= 0) {
+                mine += g_in[g_inw[k].inst].owner == owner;
+                his += g_in[g_inw[k].inst].uid == uid;
+                users += g_in[g_inw[k].inst].uid != 0u;
+            }
         }
-        if (mine >= IN_WATCHES_EACH) {
+        if (mine >= IN_WATCHES_EACH || vibeos_share_refused(uid, his, users, 1u, IN_WATCHES)) {
             free_at = -1;   /* ENOSPC, as past max_user_watches */
         }
     }

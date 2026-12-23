@@ -142,6 +142,14 @@ const vibeos_file_ops_t vibeos_fops_pipe = {
     .arrivals = pipe_arrivals,
 };
 
+/* The real uid, as a pipe's pages are charged: a set-user-id program spends
+ * its caller's share. */
+uint32_t vibeos_files_charge(void) {
+    const vibeos_procstate_t *ps = ks_current() >= 0 ? ks_ps(ks_current()) : 0;
+
+    return ps ? ps->cred.uid : 0u;
+}
+
 int vibeos_open_pipe(uint32_t flags, uint32_t owner, uint32_t uid, vibeos_file_t **rd, vibeos_file_t **wr) {
     int slot = vibeos_pipe_create_as(owner, uid);   /* one reader, one writer */
     vibeos_file_t *r, *w;

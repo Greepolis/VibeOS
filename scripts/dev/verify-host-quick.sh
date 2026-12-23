@@ -18,7 +18,15 @@ if ! cmake --build "$BUILD" --target vibeos_kernel_tests -j8 > /tmp/verify-host-
     echo "BUILD_FAILED (see /tmp/verify-host-build.log)"
     exit 1
 fi
-if ! out="$("./$BUILD/vibeos_kernel_tests" 2>&1)"; then
+# The suite takes seconds. One that has not ended in sixty is a guard whose
+# removal loops: said here, not at sabotage.py's five minutes.
+out="$(timeout -k 5 60 "./$BUILD/vibeos_kernel_tests" 2>&1)"
+rc=$?
+if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+    echo "FAIL:host tests still running after 60 s"
+    exit 1
+fi
+if [ "$rc" != 0 ]; then
     echo "$out" | grep -E '^FAIL' | head -2
     exit 1
 fi

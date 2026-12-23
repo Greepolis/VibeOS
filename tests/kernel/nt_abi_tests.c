@@ -648,6 +648,28 @@ static void t_handles_and_names(void) {
                    nt(VIBEOS_NT_NR_NtClose, d, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
                "and may open it to wait on");
         cr->euid = saved;
+        {
+            /* A session's names are the user's; Global\ ones everybody's (M-282). */
+            uint64_t g = 0, mine = 0, his = 0, own = oattr("\\Sessions\\1\\BaseNamedObjects\\app", 0),
+                     all = oattr("\\Sessions\\1\\BaseNamedObjects\\Global\\app", 0);
+
+            expect(create_event(&mine, VIBEOS_EVENT_ALL_ACCESS, own, VIBEOS_NT_NOTIFICATION_EVENT, 0) ==
+                           ST(VIBEOS_STATUS_SUCCESS) &&
+                       create_event(&g, VIBEOS_EVENT_ALL_ACCESS, all, VIBEOS_NT_NOTIFICATION_EVENT, 0) ==
+                           ST(VIBEOS_STATUS_SUCCESS), "a user's own name and a Global one");
+            cr->euid = 1000u;
+            expect(nt(VIBEOS_NT_NR_NtOpenEvent, out, VIBEOS_SYNCHRONIZE, own, 0, 0) ==
+                       ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND), "another user does not find the first");
+            expect(create_event(&his, VIBEOS_EVENT_ALL_ACCESS, own, VIBEOS_NT_NOTIFICATION_EVENT, 0) ==
+                       ST(VIBEOS_STATUS_SUCCESS), "and makes one of the same name, for itself");
+            expect(create_event(&d, VIBEOS_SYNCHRONIZE, all, VIBEOS_NT_NOTIFICATION_EVENT, 0) ==
+                       ST(VIBEOS_STATUS_OBJECT_NAME_EXISTS), "the Global one is there for both");
+            (void)nt(VIBEOS_NT_NR_NtClose, d, 0, 0, 0, 0);
+            (void)nt(VIBEOS_NT_NR_NtClose, his, 0, 0, 0, 0);
+            cr->euid = saved;
+            (void)nt(VIBEOS_NT_NR_NtClose, mine, 0, 0, 0, 0);
+            (void)nt(VIBEOS_NT_NR_NtClose, g, 0, 0, 0, 0);
+        }
     }
     r = create_event(&c, VIBEOS_EVENT_ALL_ACCESS, oattr("\\BaseNamedObjects\\VIBE",
                                                         VIBEOS_OBJ_CASE_INSENSITIVE),
@@ -1485,6 +1507,36 @@ static void t_object_share(void) {
     kf_set_current(me);
 }
 
+/* Nor do a user's processes together have more than half of the objects or of
+ * the APCs, however many there are (M-284). */
+static void t_user_share(void) {
+    uint64_t h = 0, routine = kf_ualloc(16);
+    uint32_t i, k, events = 0, apcs = 0;
+    int me = fresh(500), p[10];
+
+    p[0] = me;
+    for (k = 1; k < 10u; k++) {
+        p[k] = kf_spawn(500u + k, 500u + k);
+    }
+    for (k = 0; k < 10u; k++) {
+        ks_ps(p[k])->cred.uid = k < 9u ? 1000u : 1001u;
+        kf_set_current(p[k]);
+        for (i = 0; i < 16u; i++) {
+            events += create_event(&h, VIBEOS_EVENT_ALL_ACCESS, 0, VIBEOS_NT_NOTIFICATION_EVENT, 0) ==
+                      ST(VIBEOS_STATUS_SUCCESS);
+            kf_next_sp(stack_args_((const uint64_t[1]){ 0 }, 1));
+            apcs += nt(VIBEOS_NT_NR_NtQueueApcThread, VIBEOS_NT_CURRENT_THREAD, routine, i, 0, 0) ==
+                    ST(VIBEOS_STATUS_SUCCESS);
+        }
+        if (k == 8u) {
+            expect(events == 128u, "nine processes of one user make 128 events");
+            expect(apcs == 128u, "and queue 128 APCs");
+        }
+    }
+    expect(events == 144u && apcs == 144u, "and another user's process is refused neither");
+    kf_set_current(me);
+}
+
 /* NtOpenFile asks who is asking, as openat does (M-105). */
 static void t_open_file_permissions(void) {
     uint64_t fh = 0;
@@ -2210,6 +2262,28 @@ static void t_timers(void) {
                "an odd key is refused");
         expect(nt(VIBEOS_NT_NR_NtReleaseKeyedEvent, 0, 0x2000, 0, t, 0) == ST(VIBEOS_STATUS_TIMEOUT),
                "handle 0 is the process's keyed event");
+        {
+            /* M-283: twenty threads' worth of waits nobody ends, and a release
+             * nobody takes, in one process; another has keys of its own. */
+            kf_outcome_t how = KF_RETURNED;
+            int first = ks_current(), blocked = 1;
+            uint32_t i;
+
+            for (i = 0; i < 20u; i++) {
+                (void)nt(VIBEOS_NT_NR_NtWaitForKeyedEvent, 0, 0x3000u + 2u * i, 0, 0, &how);
+                blocked &= how != KF_RETURNED;
+            }
+            (void)nt(VIBEOS_NT_NR_NtReleaseKeyedEvent, 0, 0x4000, 0, 0, &how);
+            expect(blocked && how != KF_RETURNED, "twenty waits and a release wait on handle 0");
+            kf_set_current(kf_spawn(77, 77));
+            expect(nt(VIBEOS_NT_NR_NtWaitForKeyedEvent, 0, 0x5000, 0, t, 0) == ST(VIBEOS_STATUS_TIMEOUT),
+                   "another process still has room to wait");
+            expect(nt(VIBEOS_NT_NR_NtWaitForKeyedEvent, 0, 0x4000, 0, t, 0) == ST(VIBEOS_STATUS_TIMEOUT),
+                   "and does not take the first one's release");
+            kf_set_current(first);
+            expect(nt(VIBEOS_NT_NR_NtWaitForKeyedEvent, 0, 0x4000, 0, t, 0) == ST(VIBEOS_STATUS_SUCCESS),
+                   "which its own process does");
+        }
     }
 }
 
@@ -4135,6 +4209,7 @@ int test_nt_abi(void) {
     t_windows_dir();
     t_open_file_permissions();
     t_object_share();
+    t_user_share();
     t_virtual_memory();
     t_remote_memory();
     t_reg_keys();

@@ -12,12 +12,18 @@
 
 ### a process may take every instance
 --- old
-        if (mine >= IN_INSTANCES_EACH) {
+        if (mine >= IN_INSTANCES_EACH || vibeos_share_refused(uid, his, users, 1u, IN_INSTANCES)) {
 +++ new
-        if (0) {
+        if (vibeos_share_refused(uid, his, users, 1u, IN_INSTANCES)) {
+
+### a user's processes have a share each and none together (M-266)
+--- old
+        if (mine >= IN_INSTANCES_EACH || vibeos_share_refused(uid, his, users, 1u, IN_INSTANCES)) {
++++ new
+        if (mine >= IN_INSTANCES_EACH) {
 
 ### a process may take every watch
 --- old
-        if (mine >= IN_WATCHES_EACH) {
+        if (mine >= IN_WATCHES_EACH || vibeos_share_refused(uid, his, users, 1u, IN_WATCHES)) {
 +++ new
         if (0) {

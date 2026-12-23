@@ -106,9 +106,21 @@
 
 ### a keyed wait ends without a release (W5 step 7)
 --- old
-        } else if (o->u.ke.released[slot] != 0u) {
+        } else if (k->released != 0u) {
 +++ new
         } else if (1) {
+
+### handle 0's keys are every process's (M-283)
+--- old
+    uint32_t owner = h == 0u ? ks_id(me)->tgid : 0u;
++++ new
+    uint32_t owner = 0u;
+
+### handle 0 has sixteen places for the machine (M-283)
+--- old
+          : keyed_slot(g_keyed_default, NT_KEYED_DEFAULT, key, owner);
++++ new
+          : keyed_slot(g_keyed_default, NT_KEYED_SLOTS, key, owner);
 
 ### a suspension ends a thread's wait with STATUS_USER_APC (W5 step 3)
 --- old

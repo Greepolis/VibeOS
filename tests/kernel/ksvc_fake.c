@@ -632,7 +632,15 @@ void kf_reset(void) {
     uint32_t i;
 
     kf_sched_reset();
-    memset(g_t, 0, sizeof(g_t));
+    /* A slot's tenancy only goes forward, here as on the machine: numbers that
+     * began again brought back to life every futex wait an earlier test left
+     * blocked, and they counted against the next one's share. */
+    for (i = 0; i < KF_SLOTS; i++) {
+        uint32_t seq = g_t[i].seq;
+
+        memset(&g_t[i], 0, sizeof(g_t[i]));
+        g_t[i].seq = seq;
+    }
     /* The previous test's tables hold pages and descriptions: release them before
      * forgetting the process states, or every reset leaks what they held. */
     vibeos_fdtable_set_pages(kf_fd_page, kf_fd_page_free);
@@ -646,6 +654,7 @@ void kf_reset(void) {
     }
     kf_mm_reset();
     vibeos_file_reset();
+    vibeos_file_set_charge(vibeos_files_charge);
     vibeos_flk_set_lock(kf_pipe_lock, kf_pipe_unlock);
     vibeos_flk_reset();
     vibeos_ptimer_set_lock(kf_pipe_lock, kf_pipe_unlock);

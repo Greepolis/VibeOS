@@ -1,0 +1,10 @@
+# A long argument list on the machine (M-268). Caught by the corpus's bb-args.
+#
+# Target source: kernel/arch/x86_64/task_life.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/task_life.c scripts/dev/cases/arch-exec-args-boot.txt build-gcc-Release
+
+### only the pages mapped before are filled
+--- old
+    for (i = 0; (uint64_t)i * 4096ull < VIBEOS_HW_USER_STACK_TOP - p->user_sp; i++) {
++++ new
+    for (i = 0; i < 4u && (uint64_t)i * 4096ull < VIBEOS_HW_USER_STACK_TOP - p->user_sp; i++) {

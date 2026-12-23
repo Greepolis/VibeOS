@@ -912,9 +912,12 @@ static long linux_sys_waitid(uint64_t idtype, uint64_t id, uint64_t info_ptr, ui
  * are attacker-controlled, so each pointer is validated before it is followed
  * and the whole thing is bounded - a program that asks for more arguments than
  * fit gets E2BIG rather than a kernel that walks off the end of an array. */
-#define LINUX_MAX_ARGV 16
+/* Each vector's bounds: half of Linux's smallest ARG_MAX in bytes. They were
+ * 16 entries and 512 bytes, which an ordinary shell's `rm *.o` or a build's
+ * environment passes (M-268). Four of these exist, all under g_exec_lock. */
+#define LINUX_MAX_ARGV VIBEOS_EXEC_VEC_MAX
 
-#define LINUX_ARG_BYTES 512
+#define LINUX_ARG_BYTES VIBEOS_EXEC_VEC_BYTES
 
 typedef struct {
     const char *slot[LINUX_MAX_ARGV + 1];
@@ -962,10 +965,6 @@ static long linux_copy_user_argv(uint64_t uvec, linux_argv_t *out) {
         uint64_t ptr;
         int len;
 
-        if (count == LINUX_MAX_ARGV) {
-            g_argv_fail_why = "too_many_entries";
-            return -VIBEOS_E2BIG;
-        }
         {
             uint32_t why = 0;
             if (!ks_user_range_why(uvec + (uint64_t)count * 8u, 8, 0, &why)) {
@@ -987,6 +986,10 @@ static long linux_copy_user_argv(uint64_t uvec, linux_argv_t *out) {
         }
         if (ptr == 0u) {
             break;
+        }
+        if (count == LINUX_MAX_ARGV) {
+            g_argv_fail_why = "too_many_entries";
+            return -VIBEOS_E2BIG;
         }
         if (used >= LINUX_ARG_BYTES) {
             g_argv_fail_why = "arg_bytes_exhausted";
@@ -1041,6 +1044,13 @@ static long linux_copy_user_argv(uint64_t uvec, linux_argv_t *out) {
         out->slot[count] = &out->store[used];
         for (len = 0; out->store[used + (uint32_t)len]; len++) {
             /* measure */
+        }
+        /* The copy stops at the room there is and says nothing: an argument
+         * past it used to reach the program cut short (M-268). */
+        if (used + (uint32_t)len + 1u == LINUX_ARG_BYTES) {
+            g_argv_fail_why = "arg_bytes_exhausted";
+            g_argv_fail_addr = ptr;
+            return -VIBEOS_E2BIG;
         }
         used += (uint32_t)len + 1u;
         count++;
@@ -1292,7 +1302,7 @@ static long linux_exec_script(char *path, const char *name, const char *const **
 
 static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_uptr,
                           uint64_t argv_uptr, uint64_t envp_uptr, uint64_t atflags) {
-    char name[128];                 /* as the caller wrote it: argv[0] if none   */
+    char name[VIBEOS_PATH_MAX];     /* as the caller wrote it: argv[0] if none   */
     char path[VIBEOS_PATH_MAX];     /* absolute, from the working directory (A4) */
     vibeos_image_t np;
     vibeos_procstate_t *nps, *ops;

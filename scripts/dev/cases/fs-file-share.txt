@@ -1,0 +1,22 @@
+# A user's share of the open file descriptions (M-229). Caught by
+# fdtable_tests.c.
+#
+# Target source: kernel/fs/file.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/file.c scripts/dev/cases/fs-file-share.txt build-gcc-Release
+
+### one user may have them all
+--- old
+    return mine >= VIBEOS_FILE_PER_USER || all >= VIBEOS_FILE_USERS;
++++ new
+    return all >= VIBEOS_FILE_USERS;
+
+### two users may leave root none
+--- old
+    return mine >= VIBEOS_FILE_PER_USER || all >= VIBEOS_FILE_USERS;
++++ new
+    return mine >= VIBEOS_FILE_PER_USER;
+
+### a description counts against nobody
+--- old
+            f->charged = uid;
++++ new

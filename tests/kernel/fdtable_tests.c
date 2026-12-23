@@ -39,6 +39,9 @@ static void t_page_free(void *p) {
     free(p);
 }
 
+static uint32_t g_charge_uid;
+static uint32_t t_charge(void) { return g_charge_uid; }
+
 static int g_released;
 static vibeos_file_t *g_during_release;
 static void t_release(vibeos_file_t *f) {
@@ -262,6 +265,27 @@ int test_fdtable(void) {
         n++;
     }
     if (!expect(n == (int)VIBEOS_FILE_MAX, "and wraps: every slot is found, the freed ones too")) { return -1; }
+    vibeos_file_reset();
+
+    /* ---- a user's share, and root's reserve (M-229) --------------------------- */
+    vibeos_file_set_charge(t_charge);
+    g_charge_uid = 1000;
+    for (n = 0; (g = vibeos_file_alloc(&g_ops, 0)) != 0; n++) {
+        f = g;
+    }
+    if (!expect(n == (int)VIBEOS_FILE_PER_USER, "one user stops at its share")) { return -1; }
+    vibeos_file_put(f);
+    if (!expect(vibeos_file_alloc(&g_ops, 0) != 0 && vibeos_file_alloc(&g_ops, 0) == 0,
+                "one given back makes room for one")) { return -1; }
+    for (g_charge_uid = 1001; vibeos_file_alloc(&g_ops, 0) != 0; n++) {
+    }
+    g_charge_uid = 1002;
+    if (!expect(n == (int)VIBEOS_FILE_USERS && vibeos_file_alloc(&g_ops, 0) == 0,
+                "and the users together at theirs")) { return -1; }
+    for (g_charge_uid = 0; vibeos_file_alloc(&g_ops, 0) != 0; n++) {
+    }
+    if (!expect(n == (int)VIBEOS_FILE_MAX, "root still has what is left")) { return -1; }
+    vibeos_file_set_charge(0);
     vibeos_file_reset();
     return 0;
 }

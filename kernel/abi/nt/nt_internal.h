@@ -20,6 +20,7 @@
 #include "vibeos/procstate.h"
 #include "vibeos/fdtable.h"
 #include "vibeos/file.h"
+#include "vibeos/fileops.h"
 /* For the kernel's error numbers (VIBEOS_E*), which the file layer answers in
  * whichever personality asked - they are Linux's numbers because Linux was the
  * first to need them, and nt_status_of_errno is where NT translates them. */
@@ -81,6 +82,12 @@ struct nt_ob;
 /* The keys a keyed event tracks at once: a key with a waiter or a release
  * pending holds a slot (W5 step 7). */
 #define NT_KEYED_SLOTS 16u
+typedef struct {
+    uint64_t key;
+    uint32_t owner;      /* handle 0's: the process, whose key it is; else 0 */
+    uint32_t waiting;
+    uint32_t released;
+} nt_keyed_t;
 
 /* An NT object type: a description type's operations carry one. */
 typedef struct vibeos_nt_type {
@@ -99,6 +106,7 @@ typedef struct vibeos_nt_type {
 typedef struct nt_ob {
     uint32_t used;
     uint32_t owner;               /* the process that made it, for its share     */
+    uint32_t charged;             /* the user whose share it is of, 0 for root's (M-284) */
     uint32_t owner_uid;           /* whose it is, until descriptors exist (#170) */
     vibeos_file_t *file;          /* no reference: the description owns the slot */
     uint16_t name[NT_NAME_MAX];
@@ -134,9 +142,7 @@ typedef struct nt_ob {
             uint64_t period;      /* in ticks; 0 for a one-shot timer          */
         } tm;
         struct {
-            uint64_t key[NT_KEYED_SLOTS];
-            uint32_t waiting[NT_KEYED_SLOTS];
-            uint32_t released[NT_KEYED_SLOTS];
+            nt_keyed_t slot[NT_KEYED_SLOTS];
         } ke;
         struct {
             int slot;             /* the task, -1 until it is made             */

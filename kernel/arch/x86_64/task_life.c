@@ -481,6 +481,10 @@ int hw_exec_refuse(vibeos_exec_fail_t why, const char *path,
  * so now rather than leaving a caller to assume: one caller has the whole image
  * in memory, the other has a 64 KiB header window and the rest in the page
  * cache. */
+/* The startup block of the program being started, before it is in its pages.
+ * One exec's at a time, as g_interp_elf is. */
+static uint8_t g_stack_block[(VIBEOS_EXEC_STACK_BLOCK + 4095u) & ~4095u] __attribute__((aligned(16)));
+
 int hw_proc_create(hw_proc_t *p, hw_procstate_t *ps,
                           const unsigned char *elf, uint64_t len,
                           uint64_t staged,
@@ -490,7 +494,7 @@ int hw_proc_create(hw_proc_t *p, hw_procstate_t *ps,
     int rc = -1;
     vibeos_elf_stack_desc_t sd;
     uint8_t at_random[16];
-    uint8_t *top_page = 0;
+    uint8_t *top_page = 0, *stack_page[VIBEOS_HW_USER_STACK_PAGES] = {0};
     uint32_t i;
     uint64_t pe_exe_base = 0;
     const hw_personality_t *pers;
@@ -809,6 +813,7 @@ stack:
             { rc = hw_exec_refuse(VIBEOS_EXEC_NO_MEMORY, path, "user_stack"); goto fail; }
         }
         hw_page_put((uint64_t)(uintptr_t)page);   /* D9: the mapping owns it now */
+        stack_page[i] = (uint8_t *)page;
         if (i == 0u) {
             /* Still safe to write through: the address space holds the frame,
              * and the kernel reaches it by its physical address either way. */
@@ -881,11 +886,31 @@ stack:
     }
     sd.execfn = path;
     sd.platform = "x86_64";
-    p->user_sp = vibeos_elf_build_stack(top_page, 4096ull,
+    p->user_sp = vibeos_elf_build_stack(g_stack_block, sizeof(g_stack_block),
                                         VIBEOS_HW_USER_STACK_TOP, &sd);
     if (p->user_sp == 0) {
         /* Arguments too large for the stack we mapped. */
         { rc = hw_exec_refuse(VIBEOS_EXEC_ARGS_TOO_LARGE, path, "build_stack"); goto fail; }
+    }
+    /* Into the pages at the top, and as many more below the ones mapped above
+     * as a long argument list needs (M-268). */
+    for (i = 0; (uint64_t)i * 4096ull < VIBEOS_HW_USER_STACK_TOP - p->user_sp; i++) {
+        const uint8_t *from = g_stack_block + sizeof(g_stack_block) - ((uint64_t)i + 1u) * 4096ull;
+        uint8_t *to = i < VIBEOS_HW_USER_STACK_PAGES ? stack_page[i] : (uint8_t *)hw_alloc_page();
+        uint32_t b;
+
+        if (!to || (i >= VIBEOS_HW_USER_STACK_PAGES &&
+                    hw_map_page(&p->as, VIBEOS_HW_USER_STACK_TOP - ((uint64_t)i + 1u) * 4096ull,
+                                (uint64_t)(uintptr_t)to, PTE_PRESENT | PTE_WRITE | PTE_USER | PTE_NX) != 0)) {
+            { rc = hw_exec_refuse(VIBEOS_EXEC_NO_MEMORY, path, "arguments"); goto fail; }
+        }
+        if (i >= VIBEOS_HW_USER_STACK_PAGES) {
+            hw_page_put((uint64_t)(uintptr_t)to);   /* the mapping owns it now */
+        }
+        /* Not below the stack pointer: that is the last exec's. */
+        for (b = 0; b < 4096u; b++) {
+            to[b] = VIBEOS_HW_USER_STACK_TOP - ((uint64_t)i + 1u) * 4096ull + b < p->user_sp ? 0u : from[b];
+        }
     }
 layout:
     ps->mm->brk_cur = VIBEOS_HW_USER_HEAP_BASE;

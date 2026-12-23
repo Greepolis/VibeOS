@@ -9,6 +9,12 @@
 
 ### a process may take the whole table
 --- old
-    if (!make || !free || mine >= LINUX_SEM_UNDOS_PER_PROCESS) {
+    if (!make || !free || mine >= LINUX_SEM_UNDOS_PER_PROCESS ||
 +++ new
-    if (!make || !free || (0 && mine >= LINUX_SEM_UNDOS_PER_PROCESS)) {
+    if (!make || !free ||
+
+### a user's processes have a share each and none together (M-266)
+--- old
+        vibeos_share_refused(uid, his, users, 1u, LINUX_SEM_UNDOS)) {
++++ new
+        0) {

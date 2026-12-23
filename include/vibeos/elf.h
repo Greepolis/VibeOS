@@ -256,6 +256,12 @@ typedef struct {
 /* Build the startup stack into `buf`, which represents the `buf_len` bytes
  * ending at virtual address `stack_top`. Returns the virtual stack pointer to
  * start the program on, or 0 if it does not fit. */
+/* An exec's argv, or its envp: entries, and bytes with their NULs. */
+#define VIBEOS_EXEC_VEC_MAX 1024u
+#define VIBEOS_EXEC_VEC_BYTES 65536u
+/* Room for the block that describes both at their largest, in whole pages. */
+#define VIBEOS_EXEC_STACK_BLOCK (2u * (VIBEOS_EXEC_VEC_BYTES + (VIBEOS_EXEC_VEC_MAX + 1u) * 8u) + 8192u - 16u)
+
 uint64_t vibeos_elf_build_stack(void *buf, uint64_t buf_len, uint64_t stack_top,
                                 const vibeos_elf_stack_desc_t *desc);
 

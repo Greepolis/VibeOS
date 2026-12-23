@@ -1521,6 +1521,7 @@ void hw_pipe_init(void) {
     vibeos_pipe_set_pages(hw_pipe_page, hw_pipe_page_free);
     vibeos_pipe_reset();
     vibeos_file_set_lock(hw_file_lock, hw_file_unlock);
+    vibeos_file_set_charge(vibeos_files_charge);
     vibeos_file_reset();
     vibeos_flk_set_lock(hw_flk_lock, hw_flk_unlock);
     vibeos_flk_reset();

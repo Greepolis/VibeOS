@@ -65,9 +65,15 @@
 
 ### a process may make every object there is (M-110)
 --- old
-        if (creator != 0u && mine >= NT_OB_PER_PROCESS) {
+        if ((creator != 0u && mine >= NT_OB_PER_PROCESS) ||
 +++ new
-        if (0 && mine >= NT_OB_PER_PROCESS) {
+        if (
+
+### a user's processes have a share each and none together (M-284)
+--- old
+            vibeos_share_refused(uid, his, users, 1u, NT_OB_MAX)) {
++++ new
+            0) {
 
 ### a handle that is not a multiple of four is taken as one (moved with nt_file_get, v7 review)
 --- old
@@ -80,3 +86,15 @@
                 nt_handle_uninstall_in(other, h, f);
 +++ new
                 (void)0;
+
+### a user's name is every user's (M-282)
+--- old
+(!own || g_ob[i].owner_uid == euid) &&
++++ new
+1 &&
+
+### a Global name is one user's (M-282)
+--- old
+    return !name_at(n, i, "\\BASENAMEDOBJECTS\\GLOBAL\\");
++++ new
+    return 1;

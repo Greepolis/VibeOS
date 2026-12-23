@@ -67,6 +67,7 @@ typedef struct {
      * it (ready_by=futex_wake, the four-worker crash). A wake requires this to
      * still equal ks_seq(task), the same tenancy check H-007 uses. */
     uint32_t seq;
+    uint32_t uid;      /* whose share it is of (M-266) */
     uint32_t bitset;   /* WAIT_BITSET's; every bit for a plain WAIT */
     uint32_t leader;   /* the slot that holds this sleeper's state */
     uint32_t index;    /* which of a waitv's words this entry is */
@@ -311,7 +312,7 @@ static void futex_unpin(linux_futex_waiter_t *w) {
  * sleeper's leader slot, or a negated errno. `words` is not needed after. */
 static long futex_enqueue(const futex_word_t *words, uint32_t n, uint32_t bitset,
                           uint64_t deadline, uint32_t *out_leader) {
-    uint32_t i, k, leader = 0;
+    uint32_t i, k, leader = 0, uid;
     int me = ks_current();
 
     if (me < 0 || n == 0u || n > LINUX_FUTEX_WAITV_MAX) {
@@ -359,12 +360,18 @@ static long futex_enqueue(const futex_word_t *words, uint32_t n, uint32_t bitset
      * and every other process's futex wait failed (M-110, as M-092). A waiter
      * is its task's process's while the task is still the one that enqueued. */
     {
-        uint32_t tgid = ks_id(me)->tgid, mine = 0;
+        uint32_t tgid = ks_id(me)->tgid, mine = 0, his = 0, users = 0;
 
+        uid = vibeos_files_charge();
         for (i = 0; i < g_futex_hi; i++) {
-            mine += !futex_slot_free(i) && ks_id(g_futex_waiters[i].task)->tgid == tgid;
+            if (!futex_slot_free(i)) {
+                mine += ks_id(g_futex_waiters[i].task)->tgid == tgid;
+                his += g_futex_waiters[i].uid == uid;
+                users += g_futex_waiters[i].uid != 0u;
+            }
         }
-        if (mine + n > LINUX_FUTEX_PER_PROCESS) {
+        if (mine + n > LINUX_FUTEX_PER_PROCESS ||
+            vibeos_share_refused(uid, his, users, n, LINUX_FUTEX_TABLE)) {
             ks_unlock(&g_futex_lock);
             return -VIBEOS_ENOMEM;
         }
@@ -384,6 +391,7 @@ static long futex_enqueue(const futex_word_t *words, uint32_t n, uint32_t bitset
         w->pin = futex_pin(words[k].ps, words[k].key);
         w->task = me;
         w->seq = ks_seq(me);
+        w->uid = uid;
         w->bitset = bitset;
         w->leader = leader;
         w->index = k;

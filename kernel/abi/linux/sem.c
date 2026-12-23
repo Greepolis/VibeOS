@@ -36,6 +36,7 @@ typedef struct {
 
 typedef struct {
     uint32_t tgid;       /* 0: a free entry */
+    uint32_t uid;        /* whose share it is of (M-266) */
     uint32_t id;
     uint16_t num;
     int32_t adj;
@@ -116,13 +117,15 @@ static long linux_sys_semget(uint64_t key, uint64_t nsems_arg, uint64_t flg) {
 /* The entry for (tgid, id, num), made if `make`; 0 if there is none or no room. */
 static linux_semundo_t *undo_of(uint32_t tgid, uint32_t id, uint16_t num, int make) {
     linux_semundo_t *free = 0;
-    uint32_t i, mine = 0;
+    uint32_t i, mine = 0, uid = vibeos_files_charge(), his = 0, users = 0;
 
     for (i = 0; i < LINUX_SEM_UNDOS; i++) {
         if (g_undo[i].tgid == tgid && g_undo[i].id == id && g_undo[i].num == num) {
             return &g_undo[i];
         }
         mine += g_undo[i].tgid == tgid;
+        his += g_undo[i].tgid != 0u && g_undo[i].uid == uid;
+        users += g_undo[i].tgid != 0u && g_undo[i].uid != 0u;
         if (!free && g_undo[i].tgid == 0u) {
             free = &g_undo[i];
         }
@@ -130,10 +133,12 @@ static linux_semundo_t *undo_of(uint32_t tgid, uint32_t id, uint16_t num, int ma
     /* A process holds a quarter of the table at most: one process's SEM_UNDO
      * operations across many semaphores used to take every entry, and every
      * other process's semop with SEM_UNDO failed (M-110, as M-092). */
-    if (!make || !free || mine >= LINUX_SEM_UNDOS_PER_PROCESS) {
+    if (!make || !free || mine >= LINUX_SEM_UNDOS_PER_PROCESS ||
+        vibeos_share_refused(uid, his, users, 1u, LINUX_SEM_UNDOS)) {
         return 0;
     }
     free->tgid = tgid;
+    free->uid = uid;
     free->id = id;
     free->num = num;
     free->adj = 0;

@@ -36,6 +36,25 @@ void vibeos_file_set_lock(void (*l)(void), void (*u)(void)) {
     g_unlock = u;
 }
 
+static uint32_t (*g_charge)(void);
+
+void vibeos_file_set_charge(uint32_t (*uid)(void)) {
+    g_charge = uid;
+}
+
+/* Has user `uid` its share, or the users together theirs? Under the lock. */
+static int user_full(uint32_t uid) {
+    uint32_t i, mine = 0, all = 0;
+
+    for (i = 0; i < VIBEOS_FILE_MAX; i++) {
+        if (g_files[i].ops != 0 && g_files[i].charged != 0u) {
+            all++;
+            mine += g_files[i].charged == uid;
+        }
+    }
+    return mine >= VIBEOS_FILE_PER_USER || all >= VIBEOS_FILE_USERS;
+}
+
 static void file_clear(vibeos_file_t *f) {
     unsigned char *raw = (unsigned char *)f;
     uint32_t gen = f->gen, i;
@@ -124,13 +143,18 @@ void vibeos_file_reset(void) {
 }
 
 vibeos_file_t *vibeos_file_alloc(const vibeos_file_ops_t *ops, uint32_t flags) {
-    uint32_t i, n;
+    uint32_t i, n, uid;
     vibeos_file_t *f = 0;
 
     if (!ops) {
         return 0;
     }
+    uid = g_charge ? g_charge() : 0u;
     lock();
+    if (uid != 0u && user_full(uid)) {
+        unlock();
+        return 0;
+    }
     for (n = 0; n < VIBEOS_FILE_MAX; n++) {
         i = (g_next + n) % VIBEOS_FILE_MAX;
         /* Free is both: no reference, and no release still running. The last
@@ -142,6 +166,7 @@ vibeos_file_t *vibeos_file_alloc(const vibeos_file_ops_t *ops, uint32_t flags) {
             file_clear(f);
             f->gen++;
             f->ops = ops;
+            f->charged = uid;
             f->flags = flags & ~VIBEOS_O_CLOEXEC;
             __atomic_store_n(&f->refs, 1u, __ATOMIC_RELEASE);
             break;

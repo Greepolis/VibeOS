@@ -54,9 +54,15 @@
 
 ### a thread's queue has no bound
 --- old
-    if (at < 0 || mine >= NT_APC_PER_THREAD || proc >= NT_APC_PER_PROCESS) {
+    if (at < 0 || mine >= NT_APC_PER_THREAD || proc >= NT_APC_PER_PROCESS ||
 +++ new
-    if (at < 0 || proc >= NT_APC_PER_PROCESS) {
+    if (at < 0 || proc >= NT_APC_PER_PROCESS ||
+
+### a user's processes have a share each and none together (M-284)
+--- old
+        vibeos_share_refused(uid, his, users, 1u, NT_APC_MAX)) {
++++ new
+        0) {
 
 ### the newest APC is delivered first
 --- old

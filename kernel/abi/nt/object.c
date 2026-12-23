@@ -95,11 +95,42 @@ static int name_eq(const nt_ob_t *o, const nt_name_t *n) {
     return 1;
 }
 
+/* `at` in `n`, ignoring case: does it go on with `s`, which is upper case? */
+static int name_at(const nt_name_t *n, uint32_t at, const char *s) {
+    uint32_t i;
+
+    for (i = 0; s[i]; i++) {
+        if (at + i >= n->len || fold(n->chars[at + i]) != (uint8_t)s[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Is it a name of the caller's own session? Everybody here is in session 1,
+ * the PEB says, so what tells one user's names from another's is whose they
+ * are: on Windows two users have two sessions, and one's "App" is not the
+ * other's - nor can it be taken first to refuse them (M-282). A Global\ name,
+ * or one that is not a session's at all, is everybody's. */
+static int name_is_private(const nt_name_t *n) {
+    uint32_t i = 10u;   /* past \Sessions\ */
+
+    if (!name_at(n, 0, "\\SESSIONS\\")) {
+        return 0;
+    }
+    while (i < n->len && n->chars[i] != '\\') {
+        i++;
+    }
+    return !name_at(n, i, "\\BASENAMEDOBJECTS\\GLOBAL\\");
+}
+
 /* Under the lock. */
 static int find_named(const nt_name_t *n) {
-    uint32_t i;
+    int me = ks_current(), own = name_is_private(n);
+    uint32_t i, euid = (me >= 0 && ks_ps(me)) ? ks_ps(me)->cred.euid : 0u;
+
     for (i = 0; i < NT_OB_MAX; i++) {
-        if (g_ob[i].used && g_ob[i].file && name_eq(&g_ob[i], n)) {
+        if (g_ob[i].used && g_ob[i].file && (!own || g_ob[i].owner_uid == euid) && name_eq(&g_ob[i], n)) {
             return (int)i;
         }
     }
@@ -181,6 +212,7 @@ uint32_t nt_ob_create(const vibeos_file_ops_t *ops, const nt_name_t *name, uint3
     vibeos_file_t *f;
     int slot = -1, named, me = ks_current();
     uint32_t i, creator = me >= 0 ? ks_id(me)->tgid : 0u;
+    uint32_t uid = creator != 0u ? vibeos_files_charge() : 0u;
 
     *out = 0;
     *existed = 0;
@@ -208,17 +240,20 @@ uint32_t nt_ob_create(const vibeos_file_ops_t *ops, const nt_name_t *name, uint3
         }
     }
     {
-        uint32_t mine = 0;
+        uint32_t mine = 0, his = 0, users = 0;
 
         for (i = 0; i < NT_OB_MAX; i++) {
             if (!g_ob[i].used && slot < 0) {
                 slot = (int)i;
             }
             mine += g_ob[i].used && g_ob[i].owner == creator;
+            his += g_ob[i].used && g_ob[i].charged == uid;
+            users += g_ob[i].used && g_ob[i].charged != 0u;
         }
-        if (creator != 0u && mine >= NT_OB_PER_PROCESS) {
+        if ((creator != 0u && mine >= NT_OB_PER_PROCESS) ||
+            vibeos_share_refused(uid, his, users, 1u, NT_OB_MAX)) {
             nt_ob_unlock();
-            return VIBEOS_STATUS_QUOTA_EXCEEDED;   /* its share (M-110) */
+            return VIBEOS_STATUS_QUOTA_EXCEEDED;   /* its share (M-110), or its user's (M-284) */
         }
     }
     if (slot < 0) {
@@ -238,6 +273,7 @@ uint32_t nt_ob_create(const vibeos_file_ops_t *ops, const nt_name_t *name, uint3
         }
         o->used = 1;
         o->owner = creator;
+        o->charged = uid;
         o->owner_uid = (me >= 0 && ks_ps(me)) ? ks_ps(me)->cred.euid : 0u;
         o->file = f;
         o->name_ci = (attributes & VIBEOS_OBJ_CASE_INSENSITIVE) ? 1u : 0u;

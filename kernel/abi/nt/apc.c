@@ -32,6 +32,7 @@ typedef struct {
     int slot;
     uint32_t seq;
     uint32_t tgid;   /* the process it counts against */
+    uint32_t uid;    /* and the user: the one who queued it (M-284) */
     uint64_t routine;
     uint64_t arg[3];
 } nt_apc_t;
@@ -137,7 +138,7 @@ long nt_apc_after(ks_regs_t *frame, long result) {
 /* NtQueueApcThread(ThreadHandle, ApcRoutine, Arg1, Arg2, Arg3). */
 static long nt_queue_apc_thread(uint64_t h, uint64_t routine, uint64_t a1, uint64_t a2, uint64_t a3) {
     int slot;
-    uint32_t seq, i, mine = 0, proc = 0, st, tgid;
+    uint32_t seq, i, mine = 0, proc = 0, st, tgid, uid = vibeos_files_charge(), his = 0, users = 0;
     int at = -1;
 
     if (routine == 0u || !nt_user_ok(routine, 1u, 0)) {
@@ -162,11 +163,14 @@ static long nt_queue_apc_thread(uint64_t h, uint64_t routine, uint64_t a1, uint6
         if (g_apc[i].used && g_apc[i].tgid == tgid) {
             proc++;
         }
+        his += g_apc[i].used && g_apc[i].uid == uid;
+        users += g_apc[i].used && g_apc[i].uid != 0u;
         if (!g_apc[i].used && at < 0) {
             at = (int)i;
         }
     }
-    if (at < 0 || mine >= NT_APC_PER_THREAD || proc >= NT_APC_PER_PROCESS) {
+    if (at < 0 || mine >= NT_APC_PER_THREAD || proc >= NT_APC_PER_PROCESS ||
+        vibeos_share_refused(uid, his, users, 1u, NT_APC_MAX)) {
         nt_ob_unlock();
         return NT_STATUS(VIBEOS_STATUS_NO_MEMORY);
     }
@@ -174,6 +178,7 @@ static long nt_queue_apc_thread(uint64_t h, uint64_t routine, uint64_t a1, uint6
     g_apc[at].slot = slot;
     g_apc[at].seq = seq;
     g_apc[at].tgid = tgid;
+    g_apc[at].uid = uid;
     g_apc[at].routine = routine;
     g_apc[at].arg[0] = a1;
     g_apc[at].arg[1] = a2;

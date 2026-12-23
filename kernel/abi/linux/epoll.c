@@ -48,6 +48,7 @@ typedef struct {
     uint32_t heard;         /* the description's `happened` at the last look */
     uint32_t gen;          /* moves on every change, so a look's update is refused */
     uint32_t maker;         /* the process that added it, for its share */
+    uint32_t uid;           /* and the user, for theirs (M-266) */
     uint8_t armed;          /* 0 once a one-shot entry has fired, until EPOLL_CTL_MOD */
     uint32_t noted;         /* the `heard` a suppressed edge was last logged at (M-162) */
     uint32_t next;          /* the owner's next entry, plus one; the list is in index order */
@@ -369,7 +370,7 @@ static void ep_drop(vibeos_file_t *ep, uint32_t at) {
 static long ep_ctl_locked(vibeos_file_t *ep, uint64_t op, vibeos_file_t *f, int32_t fd,
                           const linux_epoll_event_t *ev) {
     int at = ep_find(ep, f, fd);
-    uint32_t i, k, mine = 0, me, nested;
+    uint32_t i, k, mine = 0, me, nested, uid = vibeos_files_charge(), his = 0, users = 0;
     long r;
 
     switch (op) {
@@ -383,12 +384,15 @@ static long ep_ctl_locked(vibeos_file_t *ep, uint64_t op, vibeos_file_t *f, int3
             nested = f->ops == &linux_fops_epoll;
             for (k = 0; k < EP_MAX; k++) {
                 mine += g_ep[k].owner != 0 && g_ep[k].maker == me;
+                his += g_ep[k].owner != 0 && g_ep[k].uid == uid;
+                users += g_ep[k].owner != 0 && g_ep[k].uid != 0u;
                 nested |= g_ep[k].owner != 0 && g_ep[k].file == ep;
             }
-            if (i == EP_MAX || mine >= EP_PER_PROCESS) {
+            if (i == EP_MAX || mine >= EP_PER_PROCESS || vibeos_share_refused(uid, his, users, 1u, EP_MAX)) {
                 return -VIBEOS_ENOSPC;
             }
             g_ep[i].maker = me;
+            g_ep[i].uid = uid;
             g_ep[i].file = f;
             g_ep[i].fd = fd;
             g_ep[i].events = ev->events;

@@ -1146,6 +1146,26 @@ static void t_mount_options(void) {
         expect(SYS3(59, ustr("/tmp/p\n[SCHED] forged"), 0, 0) == -VIBEOS_ENOMEM &&
                strstr(kf_console() + mark, "image rejected: /tmp/p\\x0a[SCHED] forged") != 0,
                "execve reached the image and logged the path escaped (M-225)");
+        {
+            /* M-268: what fits, one too many, and one string too long. */
+            uint64_t vec = kf_ualloc(8u * 1026u), word = ustr("x"), big = kf_ualloc(70000u);
+            uint64_t *v = (uint64_t *)kf_uptr(vec);
+            uint32_t i;
+
+            for (i = 0; i < 1025u; i++) {
+                v[i] = word;
+            }
+            v[1024] = v[1025] = 0;
+            expect(SYS3(59, ustr("/tmp/p\n[SCHED] forged"), vec, vec) == -VIBEOS_ENOMEM,
+                   "1024 arguments and as many variables reach the image");
+            v[1024] = word;
+            expect(SYS3(59, ustr("/tmp/p\n[SCHED] forged"), vec, 0) == -VIBEOS_E2BIG, "one more is E2BIG");
+            memset(kf_uptr(big), 'a', 69999u);
+            v[0] = big;
+            v[1] = 0;
+            expect(SYS3(59, ustr("/tmp/p\n[SCHED] forged"), 0, vec) == -VIBEOS_E2BIG,
+                   "and so is a variable past 64 KiB, not a shorter one");
+        }
         expect(strstr(kf_console() + mark, "\n[SCHED] forged") == 0,
                "a path with a newline in it cannot write a kernel line of its own (M-225)");
     }
@@ -3518,6 +3538,22 @@ static void t_epoll(void) {
         (void)CTL(2, efd_r, 0, 0);
         (void)SYS1(3, (uint64_t)efd_r);
     }
+    {
+        /* A timer that expires is no arrival anybody counts: its next expiry
+         * is an edge only because a look saw it quiet in between. */
+        long tfd = SYS2(283, 1, 0);
+        uint64_t its = kf_ualloc(32), got = kf_ualloc(8);
+        uint64_t *t = (uint64_t *)kf_uptr(its);
+
+        t[0] = t[2] = 0;
+        t[1] = t[3] = 50000000u;
+        expect(tfd >= 0 && CTL(1, tfd, 1u | 0x80000000u, 9) == 0 && SYS4(286, (uint64_t)tfd, 0, its, 0) == 0 &&
+                   SYS4(232, (uint64_t)ep, evu, 8, 200) == 1 && SYS3(0, (uint64_t)tfd, got, 8) == 8 &&
+                   SYS4(232, (uint64_t)ep, evu, 8, 0) == 0,
+               "a timer edge-triggered: expired, read, quiet");
+        expect(SYS4(232, (uint64_t)ep, evu, 8, 200) == 1 && ev[0].data == 9, "and its next expiry is a new edge");
+        (void)SYS1(3, (uint64_t)tfd);
+    }
 
     /* Waiting. */
     t0 = ks_ticks();
@@ -4594,6 +4630,95 @@ static void t_futex_share(void) {
     (void)sys(449, vec, 100, 0, 0, 1, 0, &out);
     expect(out == KF_BLOCKED, "another process can");
     kf_set_current(a);
+}
+
+/* A process's share is no bound on one that forks: a user's processes have
+ * half a pool together, and the next user still gets theirs (M-266). */
+static void t_user_pool_shares(void) {
+    int me = fresh(410), i, k, p[5];
+    long ep[4], ev, w, s, r = 0;
+    uint32_t added = 0;
+    uint64_t arg = kf_ualloc(sizeof(linux_epoll_event_t)), vec, op;
+    linux_futex_waitv_t *v;
+    kf_outcome_t out;
+
+    /* epoll: four processes with a hundred entries each to add */
+    ks_ps(me)->cred.uid = 1000u;
+    ((linux_epoll_event_t *)kf_uptr(arg))->events = 1;
+    for (k = 0; k < 4; k++) {
+        ep[k] = SYS1(291, 0);
+    }
+    for (i = 0; i < 100 && r == 0; i++) {
+        ev = SYS2(290, 0, 0);
+        for (k = 0; k < 4 && r == 0; k++) {
+            ks_id(me)->tgid = 411u + (uint32_t)k;
+            r = SYS4(233, (uint64_t)ep[k], 1, (uint64_t)ev, arg);
+            added += r == 0;
+        }
+    }
+    expect(added == 256u && r == -VIBEOS_ENOSPC, "a user's processes hold half of epoll's entries together");
+    ks_ps(me)->cred.uid = 1001u;
+    ev = SYS2(290, 0, 0);
+    expect(SYS4(233, (uint64_t)ep[0], 1, (uint64_t)ev, arg) == 0, "and another user still adds one");
+
+    /* inotify, futex and SEM_UNDO: four processes of one user, one of another */
+    me = fresh(420);
+    p[0] = me;
+    for (i = 1; i < 5; i++) {
+        p[i] = kf_spawn(420u + (uint32_t)i, 420u + (uint32_t)i);
+    }
+    for (i = 0; i < 5; i++) {
+        ks_ps(p[i])->cred.uid = i < 4 ? 1000u : 1001u;
+    }
+    for (i = 0, added = 0; i < 4; i++) {
+        kf_set_current(p[i]);
+        added += SYS1(294, 0) >= 0;
+        added += SYS1(294, 0) >= 0;
+    }
+    kf_set_current(p[4]);
+    expect(added == 4u && SYS1(294, 0) >= 0, "a user has half of inotify's instances, and another still gets one");
+
+    w = (long)((kf_ualloc(8192) + 4095u) & ~4095ull);
+    vec = kf_ualloc(100u * sizeof(linux_futex_waitv_t));
+    v = (linux_futex_waitv_t *)kf_uptr(vec);
+    *(uint32_t *)kf_uptr((uint64_t)w) = 3u;
+    for (i = 0; i < 100; i++) {
+        v[i].val = 3u;
+        v[i].uaddr = (uint64_t)w;
+        v[i].flags = 0x02;
+        v[i].__reserved = 0;
+    }
+    for (i = 0; i < 2; i++) {
+        kf_set_current(p[i]);
+        out = KF_RETURNED;
+        (void)sys(449, vec, 100, 0, 0, 1, 0, &out);
+        expect(out == KF_BLOCKED, "a user's first two processes wait on 100 words each");
+    }
+    kf_set_current(p[2]);
+    expect(sys(449, vec, 100, 0, 0, 1, 0, 0) == -VIBEOS_ENOMEM, "the third is past half of the futex table");
+    kf_set_current(p[4]);
+    out = KF_RETURNED;
+    (void)sys(449, vec, 100, 0, 0, 1, 0, &out);
+    expect(out == KF_BLOCKED, "and another user's waits");
+
+    op = kf_ualloc(6);
+    kf_set_current(p[0]);
+    s = SYS3(64, LINUX_IPC_PRIVATE, 200u, 0666);
+    for (k = 0, added = 0; k < 5; k++) {
+        kf_set_current(p[k]);
+        if (k == 4) {
+            expect(added == 256u, "a user's processes hold half of the SEM_UNDO table together");
+        }
+        for (i = 0; i < 100; i++) {
+            ((int16_t *)kf_uptr(op))[0] = (int16_t)i;
+            ((int16_t *)kf_uptr(op))[1] = 1;
+            ((int16_t *)kf_uptr(op))[2] = LINUX_SEM_UNDO;
+            r = SYS3(65, (uint64_t)s, op, 1);
+            added += r == 0;
+        }
+    }
+    expect(added == 356u, "and another user still makes a hundred");
+    kf_set_current(me);
 }
 
 static void t_futex_l6(void) {
@@ -9309,6 +9434,7 @@ static void (*const g_handler_groups[])(void) = {
     t_proc_maps_batches,
     t_ipc_sem,
     t_sem_undo_share,
+    t_user_pool_shares,
     t_ipc_shm,
     t_mqueue,
     t_splice,

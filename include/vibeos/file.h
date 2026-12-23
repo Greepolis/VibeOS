@@ -33,6 +33,11 @@
  * by the machine (ENFILE) and not by its own limit (EMFILE), which is what it
  * was counting to - 256 was fewer, and LTP's creat05 and fcntl12 both said so. */
 #define VIBEOS_FILE_MAX 2048u
+/* One user's share of them, and all users' but root's together (M-229): a
+ * process may have 1024 descriptors, so two of anybody's took every
+ * description there is and root could not open a file to put it right. */
+#define VIBEOS_FILE_PER_USER 1152u
+#define VIBEOS_FILE_USERS (VIBEOS_FILE_MAX - 256u)
 #define VIBEOS_FILE_PATH VIBEOS_PATH_MAX
 
 /* Open flags a description keeps, in Linux's numbering - the numbers a Linux
@@ -165,6 +170,7 @@ typedef struct vibeos_file_ops {
 struct vibeos_file {
     volatile uint32_t refs;       /* descriptors naming it; 0 = free          */
     uint32_t gen;                 /* which tenancy of this slot               */
+    uint32_t charged;             /* the user it counts against (M-229); 0: nobody */
     const vibeos_file_ops_t *ops;
     uint32_t flags;               /* VIBEOS_O_*, less O_CLOEXEC               */
     uint64_t pos;                 /* shared by every descriptor naming it     */
@@ -281,10 +287,13 @@ struct vibeos_file {
 int vibeos_file_share_claim(vibeos_file_t *f, uint32_t access, uint32_t share);
 
 void vibeos_file_set_lock(void (*lock)(void), void (*unlock)(void));
+/* Who a new description counts against: the caller's user, 0 for nobody -
+ * root, or the kernel for itself. Called with no lock held. */
+void vibeos_file_set_charge(uint32_t (*uid)(void));
 void vibeos_file_reset(void);   /* boot and tests: every description free */
 
 /* A new description with one reference, every type field in its empty state
- * (no pipe, no socket), or 0 when the pool is exhausted. */
+ * (no pipe, no socket), or 0 when the pool or the user's share is exhausted. */
 vibeos_file_t *vibeos_file_alloc(const vibeos_file_ops_t *ops, uint32_t flags);
 
 /* Revoke every live description of type `ops` opened in session `sid`

@@ -13,6 +13,7 @@
  * pulse. */
 
 #include "nt_internal.h"
+#include "vibeos/sched_policy.h"
 
 /* ---- the event type ----------------------------------------------------------------- */
 
@@ -1096,8 +1097,10 @@ static long nt_set_timer_resolution(uint64_t cur_u) {
  *
  * A rendezvous on a key, which is any pointer-sized value: a release is taken
  * by one waiter on its key, and either side waits for the other. The handle
- * may be 0, Windows' process-wide keyed event, which here is one static
- * object. Not signalled in the waits' sense: nobody NtWaitForSingleObject's
+ * may be 0, Windows' process-wide keyed event: one table here, each key in it
+ * the process's own, with a place for every thread there can be - one process's
+ * sixteen waiters used to leave the others none, and a release in one process
+ * woke a waiter in another at the same address (M-283). Not signalled in the waits' sense: nobody NtWaitForSingleObject's
  * one. */
 
 #define NT_KEYED_EVENT_ALL_ACCESS 0x000F0003u
@@ -1120,16 +1123,16 @@ const vibeos_file_ops_t g_nt_keyed_ops = {
     .nt_type = &g_keyed_type,
 };
 
-static nt_ob_t g_keyed_default;   /* the handle-0 keyed event, under the object lock */
+#define NT_KEYED_DEFAULT VIBEOS_SCHED_MAX_SLOTS   /* a thread is in one meeting at a time */
+/* quota: none - a place for every thread there can be, and a thread waits in one. */
+static nt_keyed_t g_keyed_default[NT_KEYED_DEFAULT];   /* handle 0's, under the object lock */
 
 static void keyed_init(nt_ob_t *o, const void *ctx) {
     uint32_t i;
 
     (void)ctx;
     for (i = 0; i < NT_KEYED_SLOTS; i++) {
-        o->u.ke.key[i] = 0;
-        o->u.ke.waiting[i] = 0;
-        o->u.ke.released[i] = 0;
+        o->u.ke.slot[i] = (nt_keyed_t){0, 0, 0, 0};
     }
 }
 
@@ -1144,23 +1147,23 @@ static long nt_open_keyed_event(uint64_t out, uint64_t want, uint64_t oa) {
     return nt_create_common(&g_nt_keyed_ops, out, (uint32_t)want, oa, 1, 0, 0);
 }
 
-/* The slot for `key`, made if `make`; -1 when there is none, or no room. */
-static int keyed_slot(nt_ob_t *o, uint64_t key, int make) {
+/* The slot for `owner`'s `key` among `n`, made if need be; 0 when no room. */
+static nt_keyed_t *keyed_slot(nt_keyed_t *s, uint32_t n, uint64_t key, uint32_t owner) {
     uint32_t i;
-    int free_at = -1;
+    nt_keyed_t *free_at = 0;
 
-    for (i = 0; i < NT_KEYED_SLOTS; i++) {
-        if ((o->u.ke.waiting[i] != 0u || o->u.ke.released[i] != 0u) && o->u.ke.key[i] == key) {
-            return (int)i;
-        }
-        if (free_at < 0 && o->u.ke.waiting[i] == 0u && o->u.ke.released[i] == 0u) {
-            free_at = (int)i;
+    for (i = 0; i < n; i++) {
+        if (s[i].waiting == 0u && s[i].released == 0u) {
+            free_at = free_at ? free_at : &s[i];
+        } else if (s[i].key == key && s[i].owner == owner) {
+            return &s[i];
         }
     }
-    if (make && free_at >= 0) {
-        o->u.ke.key[free_at] = key;
+    if (free_at) {
+        free_at->key = key;
+        free_at->owner = owner;
     }
-    return make ? free_at : -1;
+    return free_at;
 }
 
 /* Wait (release = 0) for a release of `key`, or release (1) to a waiter on
@@ -1172,21 +1175,21 @@ static int keyed_slot(nt_ob_t *o, uint64_t key, int make) {
  * when this side's count was taken back. A releaser that took its count back
  * with nobody there used to underflow it when a waiter had consumed it, and
  * leave the next releaser waiting for ever. */
-static int keyed_give_up(nt_ob_t *o, int slot, uint64_t key, int release) {
+static int keyed_give_up(nt_keyed_t *k, uint64_t key, uint32_t owner, int release) {
     int met;
 
     nt_ob_lock();
     if (release) {
-        met = o->u.ke.released[slot] == 0u || o->u.ke.key[slot] != key;
+        met = k->released == 0u || k->key != key || k->owner != owner;
         if (!met) {
-            o->u.ke.released[slot]--;
+            k->released--;
         }
     } else {
-        met = o->u.ke.released[slot] != 0u;
+        met = k->released != 0u;
         if (met) {
-            o->u.ke.released[slot]--;
+            k->released--;
         }
-        o->u.ke.waiting[slot]--;
+        k->waiting--;
     }
     nt_ob_unlock();
     return met;
@@ -1194,9 +1197,10 @@ static int keyed_give_up(nt_ob_t *o, int slot, uint64_t key, int release) {
 
 static long keyed_meet(uint64_t h, uint64_t key, int release, int alertable, uint64_t timeout_u) {
     vibeos_file_t *f = 0;
-    nt_ob_t *o;
+    nt_keyed_t *k;
     int64_t t = 0;
-    int forever, me = ks_current(), slot;
+    int forever, me = ks_current();
+    uint32_t owner = h == 0u ? ks_id(me)->tgid : 0u;
     uint64_t deadline;
     uint32_t st = VIBEOS_STATUS_SUCCESS;
     long result = NT_STATUS(VIBEOS_STATUS_SUCCESS);
@@ -1215,9 +1219,9 @@ static long keyed_meet(uint64_t h, uint64_t key, int release, int alertable, uin
     }
     deadline = wait_deadline(t, &forever, timeout_u == 0u);
     nt_ob_lock();
-    o = f ? nt_ob_of(f) : &g_keyed_default;
-    slot = keyed_slot(o, key, 1);
-    if (slot < 0) {
+    k = f ? keyed_slot(nt_ob_of(f)->u.ke.slot, NT_KEYED_SLOTS, key, 0u)
+          : keyed_slot(g_keyed_default, NT_KEYED_DEFAULT, key, owner);
+    if (!k) {
         nt_ob_unlock();
         if (f) {
             vibeos_file_put(f);
@@ -1225,9 +1229,9 @@ static long keyed_meet(uint64_t h, uint64_t key, int release, int alertable, uin
         return NT_STATUS(VIBEOS_STATUS_INSUFFICIENT_RESOURCES);
     }
     if (release) {
-        o->u.ke.released[slot]++;
+        k->released++;
     } else {
-        o->u.ke.waiting[slot]++;
+        k->waiting++;
     }
     nt_ob_unlock();
     for (;;) {
@@ -1236,10 +1240,10 @@ static long keyed_meet(uint64_t h, uint64_t key, int release, int alertable, uin
         nt_ob_lock();
         if (release) {
             /* Taken when a waiter has consumed it. */
-            done = o->u.ke.released[slot] == 0u || o->u.ke.key[slot] != key;
-        } else if (o->u.ke.released[slot] != 0u) {
-            o->u.ke.released[slot]--;
-            o->u.ke.waiting[slot]--;
+            done = k->released == 0u || k->key != key || k->owner != owner;
+        } else if (k->released != 0u) {
+            k->released--;
+            k->waiting--;
             done = 1;
         }
         nt_ob_unlock();
@@ -1247,14 +1251,14 @@ static long keyed_meet(uint64_t h, uint64_t key, int release, int alertable, uin
             break;
         }
         if (!forever && ks_ticks() >= deadline) {
-            if (keyed_give_up(o, slot, key, release)) {
+            if (keyed_give_up(k, key, owner, release)) {
                 break;   /* met in the window: a success, not a timeout */
             }
             result = NT_STATUS(VIBEOS_STATUS_TIMEOUT);
             break;
         }
         if ((alertable && nt_alertable_end(me) != 0u) || nt_interrupted(me)) {
-            if (keyed_give_up(o, slot, key, release)) {
+            if (keyed_give_up(k, key, owner, release)) {
                 break;
             }
             result = NT_STATUS(VIBEOS_STATUS_USER_APC);
