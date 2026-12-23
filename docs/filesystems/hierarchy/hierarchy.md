@@ -115,7 +115,7 @@ there are no users and no installer.
    `~/.local/share/windows/LocalLow`. One home, two personalities, and a
    backup of `~/.config` takes a Windows program's settings with it.
 
-And who makes them: the user-management tool (next-steps.md item 6, the
+And who makes them: the user-management tool (next-steps.md, "The applications that manage the system", the
 applications that manage the system), from a skeleton in `/etc/skel` that the
 OS ships and the administrator may change - Linux's convention, so the tools
 that already know it keep working.
