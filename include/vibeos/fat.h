@@ -99,8 +99,13 @@ const char *vibeos_fat_write_why(void);
 
 /* Where a file's bytes physically are, for swap and for nothing else. See the
  * comment on the definition: `contiguous` is reported rather than assumed,
- * because a swap area that wrote through a gap would write into other files. */
+ * because a swap area that wrote through a gap would write into other files.
+ *
+ * A contiguous file is held from then on, until the volume is mounted again: it
+ * cannot be written, resized, removed or renamed through the driver (M-252). */
 int vibeos_fat_file_extent(const char *path, uint64_t *out_first_lba,
                            uint64_t *out_sectors, int *out_contiguous);
+int vibeos_fat_file_extent_on(void *vol, const char *path, uint64_t *out_first_lba,
+                              uint64_t *out_sectors, int *out_contiguous);
 
 #endif

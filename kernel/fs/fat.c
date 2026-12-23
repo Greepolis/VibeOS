@@ -52,6 +52,9 @@ static int boot_write(uint64_t lba, const void *buf) {
     return g_boot_write ? g_boot_write(lba, buf) : -1;
 }
 
+/* One swap file, and a loop device for each image a boot can have. */
+#define FAT_PINS 16u
+
 typedef struct {
     uint32_t part_lba;        /* partition start sector           */
     uint32_t fat_lba;         /* first FAT sector                 */
@@ -60,6 +63,10 @@ typedef struct {
     uint32_t sectors_per_fat;
     uint32_t num_fats;        /* BPB_NumFATs: every copy is written (M-243) */
     uint32_t max_clusters;
+    /* The files whose sectors somebody uses behind this driver, by their first
+     * cluster: the swap file and the loop devices' images. See fat_pinned. */
+    uint32_t pins[FAT_PINS];
+    uint32_t npins;
     uint32_t part_sectors;    /* partition length, from the BPB   */
     uint32_t root_cluster;    /* FAT32 root cluster               */
     uint16_t root_entries;    /* FAT16 root entry count           */
@@ -587,6 +594,7 @@ static int fat_mount_on(fat_fs_t *vol, vibeos_blockcache_t *bc,
     }
 
     fat_cache_drop();
+    g_fat_cur->npins = 0;
     g_fat_cur->mounted = 1;
     if (g_mount_hook) {
         g_mount_hook(g_fat_cur->is_fat32, part_lba, g_fat_cur->data_lba);
@@ -2081,12 +2089,34 @@ static void fat_touch(fat_ent_t *e) {
 
 /* A file's size becomes `size`: clusters past it go back, and what a larger
  * size exposes reads as zeros - FAT has no holes, so they are written. */
+/* Is this file's place on the disk in use behind the driver's back? (M-252)
+ *
+ * vibeos_fat_file_extent hands out where a file's bytes are, and the swap area
+ * and the loop devices read and write there for the rest of the boot. Nothing
+ * stopped root from removing or shortening the file meanwhile: its clusters
+ * went back to the volume, the next file took them, and the machine swapped
+ * into it. Refused as Linux refuses it of an active swap file: ETXTBSY for its
+ * contents and size, EPERM for its name. */
+static int fat_pinned(uint32_t cluster) {
+    uint32_t i;
+
+    for (i = 0; cluster >= 2u && i < g_fat_cur->npins; i++) {
+        if (g_fat_cur->pins[i] == cluster) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int fat_resize(fat_ent_t *e, uint32_t size) {
     uint32_t cb = fat_cluster_bytes();
     uint32_t have = (e->cluster >= 2u) ? fat_chain_count(e->cluster) : 0u;
     uint32_t need = (uint32_t)(((uint64_t)size + cb - 1u) / cb);
     int r;
 
+    if (fat_pinned(e->cluster)) {
+        return -VIBEOS_ETXTBSY;
+    }
     if (size > e->size) {
         r = fat_chain_grow(e, have, need);
         if (r != 0) {
@@ -2148,6 +2178,9 @@ static long fat_write_at(fat_ent_t *e, uint64_t off, const void *buf, uint32_t l
 
     if (len == 0u) {
         return 0;
+    }
+    if (fat_pinned(cluster0)) {
+        return -VIBEOS_ETXTBSY;
     }
     if (end > 0xFFFFFFFFull) {
         return -VIBEOS_EFBIG;   /* a FAT file's size is thirty-two bits */
@@ -2279,6 +2312,9 @@ static int fat_remove(const char *path, int want_dir) {
     } else if (want_dir) {
         return -VIBEOS_ENOTDIR;
     }
+    if (fat_pinned(e.cluster)) {
+        return -VIBEOS_EPERM;
+    }
     r = fat_dir_remove(&e);
     if (r != 0) {
         return r;
@@ -2329,6 +2365,9 @@ static int fat_rename(const char *from, const char *to, uint32_t flags) {
     }
     if (have_dst && dst.at.lba == src.at.lba && dst.at.off == src.at.off) {
         return 0;   /* onto itself */
+    }
+    if (fat_pinned(src.cluster) || (have_dst && fat_pinned(dst.cluster))) {
+        return -VIBEOS_EPERM;
     }
     if (src.attr & 0x10u) {
         /* A directory cannot move inside itself: the tree would lose it. */
@@ -2418,13 +2457,21 @@ static uint32_t fat_free_clusters(void) {
  *
  * Every cluster of the directory, not only the first: the lister this replaces
  * stopped at one, so a directory that had grown showed its first sixteen or so
- * names and no more. */
+ * names and no more.
+ *
+ * With `next`, `idx` is a slot of the directory instead - its 32-byte entries,
+ * long-name pieces and deleted ones counted - and *next the slot after the
+ * entry given (M-258). Removing an entry marks its slots and moves no other,
+ * so a program that removes what it reads meets every name; counted among the
+ * names left, each one removed hid one. It is also where reading starts: a long
+ * name is at most twenty slots, and the sectors before those are not read. */
+#define FAT_LFN_SLOTS 20u
 static int fat_list_locked(const char *path, uint32_t idx, char *name, uint32_t name_cap,
-                           uint32_t *out_size, int *out_is_dir) {
+                           uint32_t *out_size, int *out_is_dir, uint32_t *next) {
     static fat_lfn_t lfn;   /* under the driver's lock */
     fat_ent_t dir_ent;
     fat_diter_t it;
-    uint32_t dir = 0, e, seen = 0;
+    uint32_t dir = 0, e, seen = 0, slot = 0;
     int is_root = 0, r;
 
     if (!g_fat_cur->mounted || !name || name_cap == 0u) {
@@ -2441,10 +2488,14 @@ static int fat_list_locked(const char *path, uint32_t idx, char *name, uint32_t 
     }
     lfn.valid = 0;
     for (r = diter_first(&it, dir); r == 0; r = diter_next(&it)) {
+        if (next && slot + SECTOR_SIZE / 32u + FAT_LFN_SLOTS <= idx) {
+            slot += SECTOR_SIZE / 32u;
+            continue;
+        }
         if (fat_sector_read(it.lba, g_secbuf) != 0) {
             return -1;
         }
-        for (e = 0; e < SECTOR_SIZE; e += 32u) {
+        for (e = 0; e < SECTOR_SIZE; e += 32u, slot++) {
             const uint8_t *d = &g_secbuf[e];
             const char *longname;
             uint32_t k, n = 0;
@@ -2465,8 +2516,11 @@ static int fat_list_locked(const char *path, uint32_t idx, char *name, uint32_t 
                 continue;
             }
             longname = fat_lfn_take(&lfn, d);
-            if (seen++ != idx) {
+            if (next ? slot < idx : seen++ != idx) {
                 continue;
+            }
+            if (next) {
+                *next = slot + 1u;
             }
             if (longname) {
                 /* Truncated to the caller's buffer rather than overflowing it:
@@ -2688,6 +2742,11 @@ static void fs_unlock(void) {
  * a fragmented file resolves fine and is simply not usable as swap. */
 int vibeos_fat_file_extent(const char *path, uint64_t *out_first_lba,
                                   uint64_t *out_sectors, int *out_contiguous) {
+    return vibeos_fat_file_extent_on(0, path, out_first_lba, out_sectors, out_contiguous);
+}
+
+int vibeos_fat_file_extent_on(void *vol, const char *path, uint64_t *out_first_lba,
+                              uint64_t *out_sectors, int *out_contiguous) {
     uint32_t cluster = 0, size = 0;
     uint32_t cl, prev;
     uint64_t clusters = 0;
@@ -2709,7 +2768,7 @@ int vibeos_fat_file_extent(const char *path, uint64_t *out_first_lba,
      * and the swap area could not find its file. With a current-volume
      * pointer, an entry point that does not select is an operation on the
      * wrong volume, silently. */
-    fat_select(0);
+    fat_select(vol);
     if (fat_open_locked(path, &cluster, &size) != 0 || cluster < 2u) {
         fs_unlock();
         return -1;
@@ -2739,6 +2798,16 @@ int vibeos_fat_file_extent(const char *path, uint64_t *out_first_lba,
             *out_sectors = clusters * (uint64_t)g_fat_cur->sectors_per_cluster;
             *out_contiguous = contiguous;
             rc = 0;
+            /* Only a contiguous file can be used from outside, so only one is
+             * held; a caller told of sectors nobody holds would be back where
+             * this began. */
+            if (contiguous && !fat_pinned(cluster)) {
+                if (g_fat_cur->npins < FAT_PINS) {
+                    g_fat_cur->pins[g_fat_cur->npins++] = cluster;
+                } else {
+                    rc = -1;
+                }
+            }
         }
     }
     (void)size;
@@ -2852,7 +2921,7 @@ int vibeos_fat_list_on(void *vol, const char *path, uint32_t idx, char *name,
     int r;
     fs_lock();
     fat_select(vol);
-    r = fat_list_locked(path, idx, name, name_cap, out_size, out_is_dir);
+    r = fat_list_locked(path, idx, name, name_cap, out_size, out_is_dir, 0);
     fs_unlock();
     return r;
 }
@@ -3047,6 +3116,22 @@ static int fat_op_list(void *fs, const char *path, uint32_t index, char *name,
     return 0;
 }
 
+static int fat_op_list_from(void *fs, const char *path, uint64_t pos, char *name, uint32_t name_cap,
+                            int *out_is_dir, uint64_t *next) {
+    uint32_t after = 0;
+    int r;
+
+    if (name_cap == 0u || pos > 0xFFFFFFFFull) {
+        return -1;
+    }
+    fs_lock();
+    fat_select(fs);
+    r = fat_list_locked(path, (uint32_t)pos, name, name_cap, 0, out_is_dir, &after);
+    fs_unlock();
+    *next = after;
+    return r;
+}
+
 static int fat_op_unlink(void *fs, const char *path) {
     return vibeos_fat_unlink_on(fs, path);
 }
@@ -3215,6 +3300,7 @@ static const vibeos_fs_ops_t g_fat_ops = {
     .read_at = fat_op_read_at,
     .write_file = fat_op_write_file,
     .list = fat_op_list,
+    .list_from = fat_op_list_from,
     .unlink = fat_op_unlink,
     .mkdir = fat_op_mkdir,
     .write_at = fat_op_write_at,

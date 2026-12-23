@@ -33,7 +33,7 @@ Partition tables (MBR and GPT) sit between the device and the drivers in
 | FAT16/FAT32 | read/write | the boot volume (`kernel/fs/fat.c`). Since docs/abi/ L1 step 4 it writes in place: offsets, truncate, long names created, rename, rmdir, growing directories, statfs. Checked against mtools and `scripts/dev/fat-fsck.py`, on the host and on the image each boot leaves |
 | tmpfs | read/write | `/tmp`, in memory (docs/abi/ L1 step 2): modes, owners, links, sparse files |
 | ext2 | read | direct, indirect, double and triple indirect blocks; holes |
-| ISO9660 | read | including Joliet names |
+| ISO9660 | read | the plain names; no Joliet, no Rock Ridge |
 | exFAT | read | |
 | NTFS | read | fixups, resident and non-resident attributes, run lists |
 

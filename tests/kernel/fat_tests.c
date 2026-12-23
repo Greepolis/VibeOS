@@ -327,6 +327,50 @@ int test_fat(void) {
         }
     }
     expect(i == 40u, "every one of them is found and listed once, past the first cluster");
+
+    /* A file whose sectors were handed out - the swap file - stays where it is
+     * (M-252). Its neighbour does not. */
+    {
+        uint64_t lba, secs;
+        int whole = 0;
+
+        expect(mk("swap.bin") == 0 && mk("other.bin") == 0 && wr("swap.bin", 0, "0123456789", 10) == 10 &&
+                   wr("other.bin", 0, "x", 1) == 1 &&
+                   vibeos_fat_file_extent_on(g_m.fs, "swap.bin", &lba, &secs, &whole) == 0 && whole == 1,
+               "where a file is");
+        expect(node("swap.bin", &n) == 0 && wr("swap.bin", 2, "no", 2) == -VIBEOS_ETXTBSY &&
+                   vibeos_fs_truncate(&g_m, &n, 0) == -VIBEOS_ETXTBSY &&
+                   vibeos_fs_unlink(&g_m, "swap.bin") == -VIBEOS_EPERM &&
+                   vibeos_fs_rename(&g_m, "swap.bin", "away.bin", 0) == -VIBEOS_EPERM &&
+                   vibeos_fs_rename(&g_m, "other.bin", "swap.bin", 0) == -VIBEOS_EPERM &&
+                   node("swap.bin", &n) == 0 && n.size == 10u,
+               "a file used behind the driver is not written, cut, removed or renamed");
+        expect(vibeos_fs_unlink(&g_m, "other.bin") == 0, "the file beside it is");
+    }
+
+    /* Each removed as it is read, as `rm -r` does, with names of several slots:
+     * none is stepped over (M-258). */
+    {
+        char got_name[64], full[80];
+        uint64_t pos = 0, next = 0;
+        uint32_t k, gone = 0;
+
+        expect(vibeos_fs_mkdir(&g_m, "rmr") == 0, "a directory to empty");
+        for (k = 0; k < 60u; k++) {
+            snprintf(full, sizeof(full), "rmr/a name of more than two slots %02u", (unsigned)k);
+            (void)mk(full);
+        }
+        while (vibeos_fs_list_at(&g_m, "rmr", pos, got_name, sizeof(got_name), 0, &next, 0) == 0) {
+            expect(next > pos, "a position rises");
+            pos = next;
+            if (got_name[0] != '.') {
+                snprintf(full, sizeof(full), "rmr/%s", got_name);
+                gone += vibeos_fs_unlink(&g_m, full) == 0;
+            }
+        }
+        expect(gone == 60u && vibeos_fs_rmdir(&g_m, "rmr") == 0,
+               "a directory emptied while it is listed is empty at the end");
+    }
     expect(vibeos_fs_rmdir(&g_m, "d") == -VIBEOS_ENOTEMPTY, "rmdir of a directory with names in it");
 
     /* ---- unlink ---- */

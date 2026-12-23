@@ -1,0 +1,33 @@
+# A FAT file whose sectors are used behind the driver - the swap file, a loop
+# device's image - is not changed through it (M-252, fat_pinned). Host test:
+# test_fat, "swap.bin".
+#
+# Target source: kernel/fs/fat.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/fat.c scripts/dev/cases/fs-fat-pinned.txt build-gcc-Release
+
+### it is removed
+--- old
+    if (fat_pinned(e.cluster)) {
+        return -VIBEOS_EPERM;
+    }
++++ new
+
+### another file is renamed over it
+--- old
+    if (fat_pinned(src.cluster) || (have_dst && fat_pinned(dst.cluster))) {
++++ new
+    if (fat_pinned(src.cluster)) {
+
+### it is cut
+--- old
+    if (fat_pinned(e->cluster)) {
+        return -VIBEOS_ETXTBSY;
+    }
++++ new
+
+### it is written
+--- old
+    if (fat_pinned(cluster0)) {
+        return -VIBEOS_ETXTBSY;
+    }
++++ new

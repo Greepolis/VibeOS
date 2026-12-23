@@ -59,7 +59,7 @@ nothing above the mount layer names any of them:
 | --- | --- |
 | FAT16/FAT32 | read/write - the boot volume |
 | ext2 | read, including triple-indirect blocks and holes |
-| ISO9660 | read, including Joliet names |
+| ISO9660 | read, plain names (no Joliet, no Rock Ridge) |
 | exFAT | read |
 | NTFS | read - fixups, resident and non-resident attributes, run lists |
 
