@@ -123,6 +123,9 @@ open is gathered in [docs/open-items.md](docs/open-items.md).
 
 - **Clearing the open review findings**: every row still open in the
   tracker, before the installer ([open-items.md](docs/open-items.md))
+- **A new name and a restyled command line**: the system is renamed, and the
+  shell gets a modern look with the current directory in its prompt, both
+  before the installer
 - **The installer and verified boot (F4)**: the system put on a disk with A/B
   slots and a data volume on GPT; the loader already verifies the kernel and
   `INIT.ELF` against a signature and refuses them under Secure Boot
