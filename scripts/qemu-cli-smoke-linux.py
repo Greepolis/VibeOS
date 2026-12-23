@@ -2766,6 +2766,13 @@ def main():
                 problems.append("vblk_disks_missing")
             elif int(mvd.group(1), 16) != 2:
                 problems.append("vblk_disks=%d_of_2" % int(mvd.group(1), 16))
+            else:
+                # QEMU's disk caches writes and offers the flush; a driver that
+                # does not take the feature has barriers that ask for nothing
+                # (M-301).
+                mvf = re.search(r"\[VBLK\] .*? flush=0x([0-9a-f]{16})", text)
+                if mvf is None or int(mvf.group(1), 16) != 2:
+                    problems.append("vblk_flush_not_negotiated")
 
             # The mount table (I4b step 4).
             #

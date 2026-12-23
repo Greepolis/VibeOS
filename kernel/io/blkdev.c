@@ -24,8 +24,10 @@
  * quietly not being there. 8 -> 12 for ext4's image (docs/filesystems/hierarchy/
  * ext4.md step 1): a boot registers nine now - the boot disk, the log disk,
  * the scratch device and six loop devices - and at eight the long-name FAT
- * image's was refused, reported by the gate as io_register_refused=1. */
-#define BLK_MAX_DEVICES 12u
+ * image's was refused, reported by the gate as io_register_refused=1. 32 since
+ * M-301: twelve was three from full with nothing attached but the gate's own,
+ * and an entry is a few words. */
+#define BLK_MAX_DEVICES 32u
 
 /* quota: none - devices drivers register; no program adds one. */
 static vibeos_blk_driver_t g_dev[BLK_MAX_DEVICES];

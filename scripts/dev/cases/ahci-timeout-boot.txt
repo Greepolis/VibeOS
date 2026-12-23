@@ -15,6 +15,6 @@
 
 ### a late write never completes
 --- old
-        if ((port_read(PxCI) & 1u) == 0u) {
+        if ((port_read(unit, PxCI) & 1u) == 0u) {
 +++ new
-        if ((port_read(PxCI) & 1u) == 0u && !(write && g_timer_ticks > 3000u)) {
+        if ((port_read(unit, PxCI) & 1u) == 0u && !(write && g_timer_ticks > 3000u)) {

@@ -77,6 +77,10 @@ static void pci_write32(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off, uint3
 #define VIRTIO_STATUS_DRIVER_OK 4u
 #define VIRTIO_STATUS_FEATURES_OK 8u
 
+/* VIRTIO_BLK_F_FLUSH: the device has a volatile cache and takes a command to
+ * empty it. */
+#define VIRTIO_BLK_F_FLUSH (1u << 9)
+
 #define VRING_DESC_F_NEXT 1u
 #define VRING_DESC_F_WRITE 2u
 
@@ -175,6 +179,8 @@ typedef struct {
      * answered. On the [VBLK] line; a healthy boot has none. */
     uint64_t resets;
     int ready;
+    /* The device said it caches writes and takes a flush (VIRTIO_BLK_F_FLUSH). */
+    int has_flush;
     /* Sector count, read from the device's own configuration space. Asking the
      * device beats trusting a partition table about where the disk ends. */
     uint64_t capacity;
@@ -233,6 +239,7 @@ static uint64_t vblk_sum(uint32_t which) {
            : which == 1u ? g_vb[i].irq_completions
            : which == 2u ? g_vb[i].poll_completions
            : which == 3u ? g_vb[i].timeouts
+           : which == 5u ? (uint64_t)(g_vb[i].has_flush != 0)
            : g_vb[i].resets;
     }
     return n;
@@ -352,8 +359,12 @@ static int vblk_queue_setup(vblk_t *u) {
     vb_outb(u->io_base + VIRTIO_STATUS, 0);                       /* reset      */
     vb_outb(u->io_base + VIRTIO_STATUS, VIRTIO_STATUS_ACK);
     vb_outb(u->io_base + VIRTIO_STATUS, VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER);
-    (void)vb_inl(u->io_base + VIRTIO_HOST_FEATURES);
-    vb_outl(u->io_base + VIRTIO_GUEST_FEATURES, 0);              /* no features */
+    /* The flush is the one feature taken (M-301). A driver that did not accept
+     * it and sent the command anyway was outside the specification, whose
+     * device without the feature writes through: there a barrier has nothing to
+     * ask for, and here it is asked only of a device that offered it. */
+    u->has_flush = (vb_inl(u->io_base + VIRTIO_HOST_FEATURES) & VIRTIO_BLK_F_FLUSH) != 0u;
+    vb_outl(u->io_base + VIRTIO_GUEST_FEATURES, u->has_flush ? VIRTIO_BLK_F_FLUSH : 0u);
 
     vb_outw(u->io_base + VIRTIO_QUEUE_SELECT, 0);
     u->qsz = vb_inw(u->io_base + VIRTIO_QUEUE_SIZE);
@@ -801,6 +812,11 @@ static int vblk_dev_barrier(uint32_t unit) {
         blk_unlock(u);
         return -1;
     }
+    /* Asked after vblk_quiesced, which may have set the device up again. */
+    if (!u->has_flush) {
+        blk_unlock(u);
+        return 0;   /* it writes through: what completed is on the medium */
+    }
     u->req.type = 4u;             /* VIRTIO_BLK_T_FLUSH */
     u->req.reserved = 0;
     u->req.sector = 0;
@@ -873,6 +889,8 @@ static void vblk_dev_report(vibeos_dev_write_fn out, void *ctx) {
     vibeos_devline_hex(&l, vblk_sum(4));
     vibeos_devline_str(&l, " disks=");
     vibeos_devline_hex(&l, g_units);
+    vibeos_devline_str(&l, " flush=");
+    vibeos_devline_hex(&l, vblk_sum(5));
     vibeos_devline_end(&l, out, ctx);
 }
 

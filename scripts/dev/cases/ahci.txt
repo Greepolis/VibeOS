@@ -21,7 +21,7 @@
 
 ### the port's command engine is never started
 --- old
-    port_write(PxCMD, port_read(PxCMD) | PxCMD_ST);
+    port_write(unit, PxCMD, port_read(unit, PxCMD) | PxCMD_ST);
 +++ new
 
 # Three more cases were written, run, and came back NOT RED. They are kept here

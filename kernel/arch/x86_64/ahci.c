@@ -114,6 +114,7 @@ static int ahci_may_halt(uint32_t spin) {
 #define PxTFD   0x20u
 #define PxSIG   0x24u
 #define PxSSTS  0x28u
+#define PxSCTL  0x2Cu
 #define PxSERR  0x30u
 #define PxCI    0x38u
 
@@ -163,8 +164,9 @@ typedef struct {
  * install medium on port 0 and the disk it installs onto on port 1, and a
  * driver that stopped at the first disk left the installer nothing to install
  * onto). Each port has its own command list and FIS area - the controller
- * writes into them - and its own table; the lock, the bounce buffer and the
- * code that builds a command are shared, so one command runs at a time. */
+ * writes into them - and its own table; its own
+ * lock and its own bounce buffer (M-295): with one of each for the controller, a
+ * disk that took its five seconds to fail made every other disk wait them. */
 #define AHCI_UNITS 4u
 /* quota: none - the machine's own hardware; no program adds one. */
 static hba_cmd_header_t g_cmd_lists[AHCI_UNITS][32] __attribute__((aligned(1024)));
@@ -174,17 +176,17 @@ static hba_cmd_table_t g_cmd_tables[AHCI_UNITS] __attribute__((aligned(128)));
 static uint32_t g_unit_port[AHCI_UNITS];
 static int g_unit_outstanding[AHCI_UNITS];
 static uint32_t g_units;
-static uint32_t g_unit;   /* the unit the command being built is for, under the lock */
+static uint64_t g_comresets;   /* links started again; a healthy boot has none */
 
 /* A bounce buffer, because the caller's is not guaranteed to be anywhere the
  * controller can reach and this driver must not quietly DMA somewhere else. */
-static uint8_t g_bounce[64u * 512u] __attribute__((aligned(4096)));
+#define AHCI_BOUNCE_BYTES (64u * 512u)
+static uint8_t g_bounce[AHCI_UNITS][AHCI_BOUNCE_BYTES] __attribute__((aligned(4096)));
 
 static volatile uint8_t *g_abar;
-static uint32_t g_port = 0xFFFFFFFFu;   /* g_unit's port, set with it */
 static int g_ready;
 
-/* One controller, one command slot, one bounce buffer. virtio-blk shipped
+/* One command slot and one bounce buffer a disk. virtio-blk shipped
  * without this and two cores did not race over a window, they overwrote each
  * other's requests and each returned the other's data, successfully.
  *
@@ -197,14 +199,19 @@ static int g_ready;
  * it, and a machine that went quiet. Waits now poll, and the completion
  * interrupt is still raised and counted - it is taken when the lock is let go.
  * A core that already holds it is refused rather than left spinning on itself. */
-static vibeos_dev_lock_t g_lock = VIBEOS_DEV_LOCK("ahci");
+/* quota: none - one a disk the driver drives. */
+static vibeos_dev_lock_t g_locks[AHCI_UNITS] = {
+    VIBEOS_DEV_LOCK("ahci0"), VIBEOS_DEV_LOCK("ahci1"),
+    VIBEOS_DEV_LOCK("ahci2"), VIBEOS_DEV_LOCK("ahci3"),
+};
+_Static_assert(AHCI_UNITS == 4u, "a lock for each disk");
 
-static int ahci_lock(void) {
-    return vibeos_dev_lock(&g_lock);
+static int ahci_lock(uint32_t unit) {
+    return vibeos_dev_lock(&g_locks[unit]);
 }
 
-static void ahci_unlock(void) {
-    vibeos_dev_unlock(&g_lock);
+static void ahci_unlock(uint32_t unit) {
+    vibeos_dev_unlock(&g_locks[unit]);
 }
 
 static uint32_t mmio_read(uint32_t off) {
@@ -215,19 +222,12 @@ static void mmio_write(uint32_t off, uint32_t value) {
     *(volatile uint32_t *)(g_abar + off) = value;
 }
 
-static uint32_t port_read(uint32_t off) {
-    return mmio_read(PORT_BASE(g_port) + off);
+static uint32_t port_read(uint32_t unit, uint32_t off) {
+    return mmio_read(PORT_BASE(g_unit_port[unit]) + off);
 }
 
-static void port_write(uint32_t off, uint32_t value) {
-    mmio_write(PORT_BASE(g_port) + off, value);
-}
-
-/* Point the port accessors and the command builder at `unit`. Under the lock,
- * or at bring-up before anything else runs. */
-static void ahci_select(uint32_t unit) {
-    g_unit = unit;
-    g_port = g_unit_port[unit];
+static void port_write(uint32_t unit, uint32_t off, uint32_t value) {
+    mmio_write(PORT_BASE(g_unit_port[unit]) + off, value);
 }
 
 /* ---- bring-up ------------------------------------------------------------ */
@@ -279,12 +279,20 @@ static uint64_t ahci_find(void) {
 }
 
 /* Stop the port's engines so its pointers can be moved. */
-static int port_stop(void) {
+static int port_stop(uint32_t unit) {
     uint32_t spin = 0;
 
-    port_write(PxCMD, port_read(PxCMD) & ~(uint32_t)PxCMD_ST);
-    port_write(PxCMD, port_read(PxCMD) & ~(uint32_t)PxCMD_FRE);
-    while ((port_read(PxCMD) & (PxCMD_CR | PxCMD_FR)) != 0u) {
+    port_write(unit, PxCMD, port_read(unit, PxCMD) & ~(uint32_t)PxCMD_ST);
+    /* The list first, and the FIS area only once it has stopped: the
+     * specification has FRE cleared after CR says so, and both at once took
+     * the area away from a command engine still posting to it. */
+    while ((port_read(unit, PxCMD) & PxCMD_CR) != 0u) {
+        if (++spin > 1000000u) {
+            return -1;
+        }
+    }
+    port_write(unit, PxCMD, port_read(unit, PxCMD) & ~(uint32_t)PxCMD_FRE);
+    while ((port_read(unit, PxCMD) & PxCMD_FR) != 0u) {
         if (++spin > 1000000u) {
             return -1;
         }
@@ -292,12 +300,34 @@ static int port_stop(void) {
     return 0;
 }
 
-static void port_start(void) {
-    uint32_t spin = 0;
-    while ((port_read(PxCMD) & PxCMD_CR) != 0u && ++spin < 1000000u) {
+/* Start the link again (COMRESET, M-295): the way to a device that holds BSY
+ * or DRQ after its port was stopped, which no command reaches and which was a
+ * lost disk until the reboot. The port is stopped when this is called. The
+ * specification asks for the request to be held a millisecond at least; the
+ * wait for the link after it is a second at most, and a disk that is still
+ * spinning up answers the request after this one. */
+static void port_comreset(uint32_t unit) {
+    uint64_t t0;
+
+    port_write(unit, PxSCTL, (port_read(unit, PxSCTL) & ~0xFu) | 1u);
+    t0 = hw_tsc();
+    while (hw_tsc() - t0 < g_tsc_hz / 500u) {
+        __asm__ __volatile__("pause" ::: "memory");
     }
-    port_write(PxCMD, port_read(PxCMD) | PxCMD_FRE);
-    port_write(PxCMD, port_read(PxCMD) | PxCMD_ST);
+    port_write(unit, PxSCTL, port_read(unit, PxSCTL) & ~0xFu);
+    t0 = hw_tsc();
+    while ((port_read(unit, PxSSTS) & 0xFu) != 3u && hw_tsc() - t0 < g_tsc_hz) {
+        __asm__ __volatile__("pause" ::: "memory");
+    }
+    (void)__atomic_add_fetch(&g_comresets, 1ull, __ATOMIC_RELAXED);
+}
+
+static void port_start(uint32_t unit) {
+    uint32_t spin = 0;
+    while ((port_read(unit, PxCMD) & PxCMD_CR) != 0u && ++spin < 1000000u) {
+    }
+    port_write(unit, PxCMD, port_read(unit, PxCMD) | PxCMD_FRE);
+    port_write(unit, PxCMD, port_read(unit, PxCMD) | PxCMD_ST);
 }
 
 /* A command failed with TFD.ERR and slot 0 may still be issued: the HBA can
@@ -307,17 +337,20 @@ static void port_start(void) {
  * errors cleared and started again. A port that will not stop keeps the
  * command outstanding, as a timeout does, and the next request is refused
  * until it is seen to have finished. Always -1: the command failed. */
-static int ahci_err_recover(void) {
-    if ((port_read(PxCI) & 1u) == 0u) {
+static int ahci_err_recover(uint32_t unit) {
+    if ((port_read(unit, PxCI) & 1u) == 0u && (port_read(unit, PxTFD) & (ATA_DEV_BUSY | ATA_DEV_DRQ)) == 0u) {
         return -1;
     }
-    if (port_stop() != 0) {
-        g_unit_outstanding[g_unit] = 1;
+    if (port_stop(unit) != 0) {
+        g_unit_outstanding[unit] = 1;
         return -1;
     }
-    port_write(PxSERR, 0xFFFFFFFFu);
-    port_write(PxIS, 0xFFFFFFFFu);
-    port_start();
+    if ((port_read(unit, PxTFD) & (ATA_DEV_BUSY | ATA_DEV_DRQ)) != 0u) {
+        port_comreset(unit);
+    }
+    port_write(unit, PxSERR, 0xFFFFFFFFu);
+    port_write(unit, PxIS, 0xFFFFFFFFu);
+    port_start(unit);
     return -1;
 }
 
@@ -359,7 +392,7 @@ static int ahci_dev_init(void) {
 
     ports = mmio_read(HBA_PI);
     for (p = 0; p < 32u; p++) {
-        uint32_t ssts, det, ipm, sig;
+        uint32_t ssts, det, ipm, sig, unit;
 
         if ((ports & (1u << p)) == 0u) {
             continue;
@@ -368,8 +401,8 @@ static int ahci_dev_init(void) {
             break;
         }
         g_unit_port[g_units] = p;
-        ahci_select(g_units);
-        ssts = port_read(PxSSTS);
+        unit = g_units;
+        ssts = port_read(unit, PxSSTS);
         det = ssts & 0x0Fu;
         ipm = (ssts >> 8) & 0x0Fu;
         /* det 3: a device is there and the link is up. ipm 1: it is awake.
@@ -385,42 +418,42 @@ static int ahci_dev_init(void) {
         vibeos_x86_64_serial_puts(" ssts=0x");
         vibeos_x86_64_serial_print_hex(ssts);
         vibeos_x86_64_serial_puts(" sig=0x");
-        vibeos_x86_64_serial_print_hex(port_read(PxSIG));
+        vibeos_x86_64_serial_print_hex(port_read(unit, PxSIG));
         vibeos_x86_64_serial_puts("\n");
         vibeos_x86_64_serial_unlock();
         if (det != 3u || ipm != 1u) {
             continue;
         }
-        if (port_stop() != 0) {
+        if (port_stop(unit) != 0) {
             continue;
         }
         {
             uint32_t i;
             for (i = 0; i < sizeof(g_fises[0]); i++) {
-                g_fises[g_unit][i] = 0;
+                g_fises[unit][i] = 0;
             }
             for (i = 0; i < 32u; i++) {
-                g_cmd_lists[g_unit][i].flags = 0;
-                g_cmd_lists[g_unit][i].prdtl = 0;
-                g_cmd_lists[g_unit][i].prdbc = 0;
-                g_cmd_lists[g_unit][i].ctba = 0;
-                g_cmd_lists[g_unit][i].ctbau = 0;
+                g_cmd_lists[unit][i].flags = 0;
+                g_cmd_lists[unit][i].prdtl = 0;
+                g_cmd_lists[unit][i].prdbc = 0;
+                g_cmd_lists[unit][i].ctba = 0;
+                g_cmd_lists[unit][i].ctbau = 0;
             }
         }
-        port_write(PxCLB, (uint32_t)(uintptr_t)g_cmd_lists[g_unit]);
-        port_write(PxCLBU, 0);
-        port_write(PxFB, (uint32_t)(uintptr_t)g_fises[g_unit]);
-        port_write(PxFBU, 0);
-        port_write(PxSERR, 0xFFFFFFFFu);   /* write-1-to-clear */
-        port_write(PxIS, 0xFFFFFFFFu);
+        port_write(unit, PxCLB, (uint32_t)(uintptr_t)g_cmd_lists[unit]);
+        port_write(unit, PxCLBU, 0);
+        port_write(unit, PxFB, (uint32_t)(uintptr_t)g_fises[unit]);
+        port_write(unit, PxFBU, 0);
+        port_write(unit, PxSERR, 0xFFFFFFFFu);   /* write-1-to-clear */
+        port_write(unit, PxIS, 0xFFFFFFFFu);
         /* Ask the port to raise interrupts at all: PxIE is zero out of reset,
          * so a routed line with this register clear delivers nothing - which
          * is the same class of silence virtio-blk cost an hour on. DHRS bit 0
          * is the device-to-host register FIS, which is what a finished DMA
          * command produces. */
-        port_write(PxIE, 0x1u | 0x2u | 0x4u | 0x8u);
+        port_write(unit, PxIE, 0x1u | 0x2u | 0x4u | 0x8u);
         mmio_write(HBA_GHC, mmio_read(HBA_GHC) | HBA_GHC_IE);
-        port_start();
+        port_start(unit);
 
         if (g_vector != 0u && g_irq_line != 0u && g_irq_line < 24u &&
             vibeos_x86_64_ioapic_route_pci(g_irq_line, (uint8_t)g_vector, AHCI_IRQ_DEST) == 0) {
@@ -459,7 +492,7 @@ static int ahci_dev_init(void) {
             uint32_t tries;
             sig = 0xFFFFFFFFu;
             for (tries = 0; tries < 100000u; tries++) {
-                sig = port_read(PxSIG);
+                sig = port_read(unit, PxSIG);
                 if (sig != 0xFFFFFFFFu && sig != 0u) {
                     break;
                 }
@@ -476,7 +509,7 @@ static int ahci_dev_init(void) {
             vibeos_x86_64_serial_print_hex(sig);
             vibeos_x86_64_serial_puts("\n");
             vibeos_x86_64_serial_unlock();
-            (void)port_stop();
+            (void)port_stop(unit);
             continue;
         }
 
@@ -493,12 +526,10 @@ static int ahci_dev_init(void) {
         g_units++;
     }
     if (g_units > 0u) {
-        ahci_select(0);
         return 0;
     }
 
     vibeos_x86_64_serial_puts("[AHCI] controller found but no SATA disk on any port\n");
-    g_port = 0xFFFFFFFFu;
     return -1;
 }
 
@@ -556,7 +587,7 @@ static uint64_t g_unit_timeouts[AHCI_UNITS];
 #define AHCI_CMD_TICKS (5u * VIBEOS_HW_TIMER_HZ)
 
 /* The port's registers at a timeout, in one line - one critical section. */
-static void ahci_report_timeout(uint8_t command, uint64_t lba, uint64_t waited) {
+static void ahci_report_timeout(uint32_t unit, uint8_t command, uint64_t lba, uint64_t waited) {
     vibeos_x86_64_serial_lock();
     vibeos_x86_64_serial_puts("[AHCI] command timed out cmd=0x");
     vibeos_x86_64_serial_print_hex(command);
@@ -565,15 +596,15 @@ static void ahci_report_timeout(uint8_t command, uint64_t lba, uint64_t waited) 
     vibeos_x86_64_serial_puts(" ticks=0x");
     vibeos_x86_64_serial_print_hex(waited);
     vibeos_x86_64_serial_puts(" ci=0x");
-    vibeos_x86_64_serial_print_hex(port_read(PxCI));
+    vibeos_x86_64_serial_print_hex(port_read(unit, PxCI));
     vibeos_x86_64_serial_puts(" is=0x");
-    vibeos_x86_64_serial_print_hex(port_read(PxIS));
+    vibeos_x86_64_serial_print_hex(port_read(unit, PxIS));
     vibeos_x86_64_serial_puts(" tfd=0x");
-    vibeos_x86_64_serial_print_hex(port_read(PxTFD));
+    vibeos_x86_64_serial_print_hex(port_read(unit, PxTFD));
     vibeos_x86_64_serial_puts(" serr=0x");
-    vibeos_x86_64_serial_print_hex(port_read(PxSERR));
+    vibeos_x86_64_serial_print_hex(port_read(unit, PxSERR));
     vibeos_x86_64_serial_puts(" cmd=0x");
-    vibeos_x86_64_serial_print_hex(port_read(PxCMD));
+    vibeos_x86_64_serial_print_hex(port_read(unit, PxCMD));
     vibeos_x86_64_serial_puts(" irqs=0x");
     vibeos_x86_64_serial_print_hex(g_irq_count);
     vibeos_x86_64_serial_puts("\n");
@@ -588,8 +619,8 @@ static uint64_t ahci_dev_timeouts(uint32_t unit) {
     return unit < AHCI_UNITS ? __atomic_load_n(&g_unit_timeouts[unit], __ATOMIC_RELAXED) : 0ull;
 }
 
-static void ahci_count_timeout(void) {
-    (void)__atomic_add_fetch(&g_unit_timeouts[g_unit], 1ull, __ATOMIC_RELAXED);
+static void ahci_count_timeout(uint32_t unit) {
+    (void)__atomic_add_fetch(&g_unit_timeouts[unit], 1ull, __ATOMIC_RELAXED);
 }
 
 /* Build and run one command. Returns 0 on success. */
@@ -605,26 +636,26 @@ static void ahci_count_timeout(void) {
  * data. Until it clears, the command list, table, FIS area and bounce buffer
  * are not this driver's to rewrite, so a request meanwhile is refused rather
  * than built over a command still running (issue #176). */
-static int ahci_cmd(uint8_t command, uint64_t lba, uint32_t sectors,
+static int ahci_cmd(uint32_t unit, uint8_t command, uint64_t lba, uint32_t sectors,
                     int write, uint32_t bytes) {
-    hba_cmd_header_t *hdr = &g_cmd_lists[g_unit][0];
-    hba_cmd_table_t *tbl = &g_cmd_tables[g_unit];
+    hba_cmd_header_t *hdr = &g_cmd_lists[unit][0];
+    hba_cmd_table_t *tbl = &g_cmd_tables[unit];
     uint8_t *fis = tbl->cfis;
     uint32_t i, spin;
     uint64_t t0, tsc0;
 
-    if (g_unit_outstanding[g_unit]) {
-        if ((port_read(PxCI) & 1u) != 0u) {
+    if (g_unit_outstanding[unit]) {
+        if ((port_read(unit, PxCI) & 1u) != 0u) {
             /* The timed-out command still holds the slot. Stopping the port is
              * how it is taken back (M-295): refused for ever, one command a
              * controller lost was a disk lost until the reboot. A port that
              * will not stop keeps it, and this request is refused. */
-            (void)ahci_err_recover();
-            if ((port_read(PxCI) & 1u) != 0u) {
+            (void)ahci_err_recover(unit);
+            if ((port_read(unit, PxCI) & 1u) != 0u) {
                 return -1;
             }
         }
-        g_unit_outstanding[g_unit] = 0;   /* it finished late; its result is nobody's */
+        g_unit_outstanding[unit] = 0;   /* it finished late; its result is nobody's */
     }
 
     for (i = 0; i < sizeof(*tbl); i++) {
@@ -644,7 +675,7 @@ static int ahci_cmd(uint8_t command, uint64_t lba, uint32_t sectors,
     hdr->ctbau = 0;
 
     if (bytes != 0u) {
-        tbl->prdt[0].dba = (uint32_t)(uintptr_t)g_bounce;
+        tbl->prdt[0].dba = (uint32_t)(uintptr_t)g_bounce[unit];
         tbl->prdt[0].dbau = 0;
         /* The count is bytes minus one, and a driver that writes the plain
          * byte count transfers one byte too many - which on a 512-byte read
@@ -667,47 +698,50 @@ static int ahci_cmd(uint8_t command, uint64_t lba, uint32_t sectors,
 
     /* Wait for the port to go idle before handing it anything. */
     spin = 0;
-    while ((port_read(PxTFD) & (ATA_DEV_BUSY | ATA_DEV_DRQ)) != 0u) {
+    while ((port_read(unit, PxTFD) & (ATA_DEV_BUSY | ATA_DEV_DRQ)) != 0u) {
         if (++spin > 1000000u) {
-            ahci_count_timeout();
+            /* This request fails; what it leaves behind is a port the next one
+             * can use, where it used to be the same busy one. */
+            ahci_count_timeout(unit);
+            (void)ahci_err_recover(unit);
             return -1;
         }
     }
 
-    port_write(PxIS, 0xFFFFFFFFu);
-    port_write(PxCI, 1u);   /* slot 0 */
+    port_write(unit, PxIS, 0xFFFFFFFFu);
+    port_write(unit, PxCI, 1u);   /* slot 0 */
 
     spin = 0;
     t0 = g_timer_ticks;
     tsc0 = hw_tsc();
     for (;;) {
-        if ((port_read(PxCI) & 1u) == 0u) {
+        if ((port_read(unit, PxCI) & 1u) == 0u) {
             break;
         }
         /* TFD.ERR, checked inside the loop rather than after it: a command
          * that fails leaves CI set on some controllers, and waiting for a bit
          * that will never clear is a hang rather than an error. */
-        if ((port_read(PxTFD) & 0x01u) != 0u) {
-            return ahci_err_recover();
+        if ((port_read(unit, PxTFD) & 0x01u) != 0u) {
+            return ahci_err_recover(unit);
         }
         if (++spin > 20000000u || g_timer_ticks - t0 > AHCI_CMD_TICKS || hw_tsc() - tsc0 > HW_DEV_WAIT_TSC) {
-            ahci_report_timeout(command, lba, g_timer_ticks - t0);
-            ahci_count_timeout();
-            g_unit_outstanding[g_unit] = 1;
+            ahci_report_timeout(unit, command, lba, g_timer_ticks - t0);
+            ahci_count_timeout(unit);
+            g_unit_outstanding[unit] = 1;
             return -1;
         }
         if (ahci_may_halt(spin)) {
             __asm__ __volatile__("hlt" ::: "memory");
         }
     }
-    if ((port_read(PxTFD) & 0x01u) != 0u) {
+    if ((port_read(unit, PxTFD) & 0x01u) != 0u) {
         return -1;
     }
     return 0;
 }
 
-static int ahci_xfer(uint64_t lba, uint32_t sectors, int write) {
-    return ahci_cmd(write ? (uint8_t)ATA_CMD_WRITE_DMA_EX
+static int ahci_xfer(uint32_t unit, uint64_t lba, uint32_t sectors, int write) {
+    return ahci_cmd(unit, write ? (uint8_t)ATA_CMD_WRITE_DMA_EX
                           : (uint8_t)ATA_CMD_READ_DMA_EX,
                     lba, sectors, write, sectors * 512u);
 }
@@ -725,16 +759,16 @@ static int ahci_xfer(uint64_t lba, uint32_t sectors, int write) {
  * first: word 83 bit 10 says whether the 48-bit fields mean anything, and a
  * driver that reads them unconditionally gets a plausible number from a disk
  * that never filled them in. */
-static uint64_t ahci_identify_sectors(void) {
-    const uint8_t *id = g_bounce;
+static uint64_t ahci_identify_sectors(uint32_t unit) {
+    const uint8_t *id = g_bounce[unit];
     uint64_t lba48;
     uint32_t lba28;
     uint32_t i;
 
     for (i = 0; i < 512u; i++) {
-        g_bounce[i] = 0;
+        g_bounce[unit][i] = 0;
     }
-    if (ahci_cmd((uint8_t)ATA_CMD_IDENTIFY, 0, 0, 0, 512u) != 0) {
+    if (ahci_cmd(unit, (uint8_t)ATA_CMD_IDENTIFY, 0, 0, 0, 512u) != 0) {
         return 0;
     }
 
@@ -761,12 +795,11 @@ static uint64_t ahci_identify_sectors(void) {
 static uint64_t ahci_dev_sectors(uint32_t unit) {
     uint64_t n;
 
-    if (!g_ready || unit >= g_units || ahci_lock() != 0) {
+    if (!g_ready || unit >= g_units || ahci_lock(unit) != 0) {
         return 0;
     }
-    ahci_select(unit);
-    n = ahci_identify_sectors();
-    ahci_unlock();
+    n = ahci_identify_sectors(unit);
+    ahci_unlock(unit);
     return n;
 }
 
@@ -777,27 +810,26 @@ static int ahci_dev_read_many(uint32_t unit, uint64_t lba, void *buf, uint32_t s
     if (!g_ready || unit >= g_units || sectors == 0u) {
         return -1;
     }
-    if (ahci_lock() != 0) {
+    if (ahci_lock(unit) != 0) {
         return -1;
     }
-    ahci_select(unit);
     while (done < sectors) {
         uint32_t chunk = sectors - done;
         uint32_t i;
 
-        if (chunk > sizeof(g_bounce) / 512u) {
-            chunk = sizeof(g_bounce) / 512u;
+        if (chunk > AHCI_BOUNCE_BYTES / 512u) {
+            chunk = AHCI_BOUNCE_BYTES / 512u;
         }
-        if (ahci_xfer(lba + done, chunk, 0) != 0) {
-            ahci_unlock();
+        if (ahci_xfer(unit, lba + done, chunk, 0) != 0) {
+            ahci_unlock(unit);
             return -1;
         }
         for (i = 0; i < chunk * 512u; i++) {
-            out[(uint64_t)done * 512ull + i] = g_bounce[i];
+            out[(uint64_t)done * 512ull + i] = g_bounce[unit][i];
         }
         done += chunk;
     }
-    ahci_unlock();
+    ahci_unlock(unit);
     return 0;
 }
 
@@ -816,27 +848,26 @@ static int ahci_dev_write_many(uint32_t unit, uint64_t lba, const void *buf,
     if (!g_ready || unit >= g_units || sectors == 0u) {
         return -1;
     }
-    if (ahci_lock() != 0) {
+    if (ahci_lock(unit) != 0) {
         return -1;
     }
-    ahci_select(unit);
     while (done < sectors) {
         uint32_t chunk = sectors - done;
         uint32_t i;
 
-        if (chunk > sizeof(g_bounce) / 512u) {
-            chunk = sizeof(g_bounce) / 512u;
+        if (chunk > AHCI_BOUNCE_BYTES / 512u) {
+            chunk = AHCI_BOUNCE_BYTES / 512u;
         }
         for (i = 0; i < chunk * 512u; i++) {
-            g_bounce[i] = in[(uint64_t)done * 512ull + i];
+            g_bounce[unit][i] = in[(uint64_t)done * 512ull + i];
         }
-        if (ahci_xfer(lba + done, chunk, 1) != 0) {
-            ahci_unlock();
+        if (ahci_xfer(unit, lba + done, chunk, 1) != 0) {
+            ahci_unlock(unit);
             return -1;
         }
         done += chunk;
     }
-    ahci_unlock();
+    ahci_unlock(unit);
     return 0;
 }
 
@@ -852,12 +883,11 @@ static int ahci_dev_barrier(uint32_t unit) {
     if (!g_ready || unit >= g_units) {
         return -1;
     }
-    if (ahci_lock() != 0) {
+    if (ahci_lock(unit) != 0) {
         return -1;
     }
-    ahci_select(unit);
-    rc = ahci_cmd((uint8_t)ATA_CMD_FLUSH_EX, 0, 0, 1, 0u);
-    ahci_unlock();
+    rc = ahci_cmd(unit, (uint8_t)ATA_CMD_FLUSH_EX, 0, 0, 1, 0u);
+    ahci_unlock(unit);
     return rc;
 }
 
@@ -879,6 +909,8 @@ static void ahci_dev_report(vibeos_dev_write_fn out, void *ctx) {
         }
         vibeos_devline_hex(&l, total);
     }
+    vibeos_devline_str(&l, " links_reset=");
+    vibeos_devline_hex(&l, __atomic_load_n(&g_comresets, __ATOMIC_RELAXED));
     vibeos_devline_end(&l, out, ctx);
 }
 
