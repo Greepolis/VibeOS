@@ -8753,6 +8753,67 @@ static int test_iso_list(void) {
     return 0;
 }
 
+/* M-253: a file of several extents is all of them when they follow one another
+ * and nothing when they do not; a name is inside its record and has no slash. */
+static int test_iso_extents_and_names(void) {
+    vibeos_iso9660_t fs;
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    vibeos_fsmount_t mnt;
+    vibeos_fs_node_t node;
+    char name[VIBEOS_FS_NAME_MAX];
+    uint64_t size = 0;
+    uint8_t buf[600], *sub, *r;
+    uint32_t off;
+    int is_dir = 0;
+
+    if (iso_mount(&fs, &bc, &dev) != 0 ||
+        vibeos_fs_mount(&mnt, vibeos_iso9660_ops(), &fs, "iso9660") != 0) {
+        return -1;
+    }
+    sub = iso_sec(21);
+    memset(sub, 0, VIBEOS_ISO_SECTOR);
+    off = iso_rec_dot(sub, 21u, 0u);
+    off += iso_rec_dot(sub + off, 20u, 1u);
+    off += iso_rec(sub + off, 24u, 64u, 0, "A/B;1");
+    r = sub + off;
+    off += iso_rec(r, 26u, 2048u, 0, "BIG.BIN;1");
+    r[25] = 0x80u;
+    r = sub + off;
+    off += iso_rec(r, 27u, 2048u, 0, "BIG.BIN;1");
+    r[25] = 0x80u;
+    off += iso_rec(sub + off, 28u, 100u, 0, "BIG.BIN;1");
+    r = sub + off;
+    off += iso_rec(r, 26u, 2048u, 0, "APART;1");
+    r[25] = 0x80u;
+    off += iso_rec(sub + off, 30u, 100u, 0, "APART;1");
+    r = sub + off;
+    (void)iso_rec(r, 24u, 64u, 0, "LAST;12");
+    r[32] = 60u;   /* past the record's own end, into bytes that would do for a name */
+    memset(r + r[0], 'X', 60u);
+    memset(iso_sec(27), 0x27, VIBEOS_ISO_SECTOR);
+    memset(iso_sec(28), 0x28, VIBEOS_ISO_SECTOR);
+    vibeos_blockcache_invalidate(&bc);
+
+    if (vibeos_fs_lookup(&mnt, "/sub/big.bin", &node) != 0 || node.size != 4196u ||
+        vibeos_fs_read_at(&mnt, &node, 4000u, buf, sizeof(buf)) != 196 || buf[0] != 0x27u || buf[96] != 0x28u) {
+        printf("FAIL:iso a file of three extents reads whole\n");
+        return -1;
+    }
+    if (vibeos_fs_lookup(&mnt, "/sub/apart", &node) == 0) {
+        printf("FAIL:iso extents that are apart are refused, not read as one\n");
+        return -1;
+    }
+    if (vibeos_fs_list(&mnt, "/sub", 0, name, sizeof(name), &size, &is_dir) != 0 ||
+        strcmp(name, "BIG.BIN") != 0 || size != 4196u ||
+        vibeos_fs_list(&mnt, "/sub", 1, name, sizeof(name), &size, &is_dir) != 0 || strcmp(name, "APART") != 0 ||
+        vibeos_fs_list(&mnt, "/sub", 2, name, sizeof(name), &size, &is_dir) == 0) {
+        printf("FAIL:iso one entry a file, none with a slash or a name past its record\n");
+        return -1;
+    }
+    return 0;
+}
+
 static int test_iso_refusals(void) {
     vibeos_iso9660_t fs;
     vibeos_blockcache_t bc;
@@ -11861,6 +11922,7 @@ int main(void) {
     RUN_TEST(test_iso_lookup_and_read);
     RUN_TEST(test_iso_dir_length_wrap);
     RUN_TEST(test_iso_list);
+    RUN_TEST(test_iso_extents_and_names);
     RUN_TEST(test_iso_refusals);
     RUN_TEST(test_exfat_lookup_and_read);
     RUN_TEST(test_exfat_cyclic_directory);

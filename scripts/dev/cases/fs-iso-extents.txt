@@ -1,0 +1,28 @@
+# ISO9660 files of several extents, and names (M-253). Caught by
+# test_iso_extents_and_names in kernel_tests.c.
+#
+# Target source: kernel/fs/iso9660.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/iso9660.c scripts/dev/cases/fs-iso-extents.txt build-gcc-Release
+
+### the first extent is the file
+--- old
+        e->size += rd32le(r + 10);
++++ new
+
+### extents that are apart are read as one
+--- old
+                    rd32le(r + 2) == e->extent + e->size / VIBEOS_ISO_SECTOR;
++++ new
+                    1;
+
+### a name with a slash is an entry
+--- old
+ || !iso_name_usable(r + 33, r[32]));
++++ new
+);
+
+### a name may run past its record
+--- old
+ || 33u + r[32] > r[0]) {
++++ new
+) {
