@@ -175,5 +175,6 @@ long nt_syscall(struct ks_regs *frame, uint64_t nr, const uint64_t a[6]) {
     if (vibeos_abi_check_pointers(row, &call, nt_user_ok, 1) != 0) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
+    nt_reg_settle(0);
     return row->handler(&call);
 }

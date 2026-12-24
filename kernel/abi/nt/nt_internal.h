@@ -247,6 +247,7 @@ extern const vibeos_file_ops_t g_nt_key_ops;
 /* As a reboot leaves it: pending changes written, started again from its
  * hives at the next call. */
 void nt_reg_restart(void);
+void nt_reg_settle(int now);   /* pending changes written: due ones, or all */
 void nt_free_alloc(uint64_t base, uint64_t size);
 extern const vibeos_file_ops_t g_nt_thread_ops;
 /* A handle in *out for the thread in `slot` - a new process's first (W6). */

@@ -108,3 +108,16 @@
     if ((access & KEY_CHANGES) != 0u && (machine_key(k, 0, 0u) || vibeos_reg_depth(k) < 2u) && !caller_privileged()) {
 +++ new
     if (0 && (access & KEY_CHANGES) != 0u && (machine_key(k, 0, 0u) || vibeos_reg_depth(k) < 2u) && !caller_privileged()) {
+
+### a change left for later waits for another registry call (WO-088)
+--- old
+    if (!__atomic_load_n(&g_pending, __ATOMIC_RELAXED)) {
++++ new
+    if (!now) {
+
+### and is not written when the process ends
+--- old
+        if (now) {
+            flush_now();
++++ new
+        if (now) {

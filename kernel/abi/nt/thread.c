@@ -1221,6 +1221,7 @@ static long nt_terminate_thread(uint64_t h, uint64_t status) {
     }
     thread_record_exit((uint32_t)status);
     if (threads_in_process(me) <= 1u) {
+        nt_reg_settle(1);
         ks_task_exit_group((uint64_t)(uint32_t)status);   /* the last thread: the process */
     }
     ks_task_exit((uint64_t)(uint32_t)status);

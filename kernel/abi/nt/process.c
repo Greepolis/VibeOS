@@ -313,6 +313,7 @@ static long nt_terminate_process(uint64_t process, uint64_t status) {
     uint32_t st;
 
     if (nt_is_self(process)) {
+        nt_reg_settle(1);
         ks_task_exit_group((uint64_t)(uint32_t)status);
         return NT_STATUS(VIBEOS_STATUS_SUCCESS);   /* not reached */
     }

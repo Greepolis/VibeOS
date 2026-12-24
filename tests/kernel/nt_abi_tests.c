@@ -1418,6 +1418,8 @@ static void t_query_directory(void) {
     uint64_t h = 0, f = 0, info = 0, n = 0, buf = kf_ualloc(512);
     uint8_t *b = (uint8_t *)kf_uptr(buf);
     char names[256];
+    vibeos_fsmount_t *tm;
+    const char *tt;
 
     fresh(47);
     expect(create_file(&h, &info, VIBEOS_GENERIC_READ, "\\??\\C:\\tmp\\ls", 2, 0x1) == ST(VIBEOS_STATUS_SUCCESS),
@@ -1455,6 +1457,26 @@ static void t_query_directory(void) {
                "the next into a buffer that faults: ACCESS_VIOLATION");
         expect(query_dir(h, buf, 512, 12, 1, 0, 0, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
                    b[12] == 'a', "and the retry still gets a.txt");
+    }
+    {
+        /* WO-107: entries deleted as they are listed, one at a time. */
+        uint64_t many = 0;
+        char name[40];
+        uint32_t i, seen = 0;
+
+        (void)create_file(&many, &info, VIBEOS_GENERIC_READ, "\\??\\C:\\tmp\\ls\\many", 2, 0x1);
+        for (i = 0; i < 6u; i++) {
+            (void)snprintf(name, sizeof(name), "\\??\\C:\\tmp\\ls\\many\\f%u", i);
+            (void)create_file(&f, &info, rw, name, 2, 0x40);
+            (void)nt(VIBEOS_NT_NR_NtClose, f, 0, 0, 0, 0);
+        }
+        while (query_dir(many, buf, 512, 12, 1, "f*", 0, &n) == ST(VIBEOS_STATUS_SUCCESS) && seen < 20u) {
+            seen++;
+            (void)snprintf(name, sizeof(name), "/tmp/ls/many/f%c", b[14]);
+            expect(vibeos_fs_resolve(name, &tm, &tt) == 0 && vibeos_fs_unlink(tm, tt) == 0, "it is listed once, and goes");
+        }
+        expect(seen == 6u, "a listing goes on past an entry deleted meanwhile, and skips none");
+        (void)nt(VIBEOS_NT_NR_NtClose, many, 0, 0, 0, 0);
     }
     {
         /* v7 review: a mask whose buffer is not the program's is not read -
@@ -3513,6 +3535,48 @@ static void t_reg_full_table(void) {
            "and with a handle closed, the registry opens a key again");
 }
 
+/* Is `name` (ten bytes of UTF-16) in the machine's saved hive? */
+static int hive_has(const char *name) {
+    static uint8_t hive[8192];
+    vibeos_fsmount_t *m;
+    const char *tail;
+    long n = -1, i;
+
+    if (vibeos_fs_resolve("/var/lib/windows/MACHINE.HIV", &m, &tail) == 0) {
+        n = vibeos_fs_read_file(m, tail, hive, sizeof(hive));
+    }
+    for (i = 0; n > 10 && i + 10 <= n; i++) {
+        if (memcmp(hive + i, name, 10) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* WO-088: a change made within the second after a save waited for the next
+ * registry call, which might never come. */
+static void t_reg_settle(void) {
+    const uint64_t me_h = VIBEOS_NT_CURRENT_PROCESS;
+    uint32_t one = 1u;
+    uint64_t k;
+    kf_outcome_t how = 0;
+
+    fresh(64);
+    nt_reg_restart();
+    (void)open_key(&k, 0x000F003Fu, 0, "\\Registry\\Machine\\SOFTWARE");
+    (void)nt(VIBEOS_NT_NR_NtFlushKey, k, 0, 0, 0, 0);
+    (void)set_value(k, "Later", VIBEOS_REG_DWORD, &one, 4);
+    (void)nt(VIBEOS_NT_NR_NtYieldExecution, 0, 0, 0, 0, 0);
+    expect(!hive_has("L\0a\0t\0e\0r\0"), "a change right after a save waits");
+    kf_cpu(ks_hz() * 3u, 0);
+    (void)nt(VIBEOS_NT_NR_NtYieldExecution, 0, 0, 0, 0, 0);
+    expect(hive_has("L\0a\0t\0e\0r\0"), "and is written at the next service of any kind, its time come");
+    (void)set_value(k, "Exits", VIBEOS_REG_DWORD, &one, 4);
+    expect(!hive_has("E\0x\0i\0t\0s\0"), "another");
+    (void)nt(VIBEOS_NT_NR_NtTerminateProcess, me_h, 0, 0, 0, &how);
+    expect(how == KF_EXITED && hive_has("E\0x\0i\0t\0s\0"), "or when the process ends");
+}
+
 static void t_reg_keys(void) {
     uint64_t sw, k, k2, ro, buf = kf_ualloc(256);
     const uint8_t *b = (const uint8_t *)kf_uptr(buf);
@@ -4781,6 +4845,7 @@ int test_nt_abi(void) {
     t_virtual_memory();
     t_remote_memory();
     t_reg_keys();
+    t_reg_settle();
     t_reg_full_table();
     t_open_process_cred();
     t_terminate_zombie_leader();

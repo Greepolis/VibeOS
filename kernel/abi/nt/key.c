@@ -1374,6 +1374,25 @@ static long nt_query_key(uint64_t h, uint64_t cls, uint64_t info_u, uint64_t len
 
 NT_DEFINE_SERVICES(key, NT_KEY_SERVICES)
 
+/* A change flush_behind left for later, written: by the first service of any
+ * kind once its time has come, and `now` when a process ends. Until 2026-12-24
+ * only another registry call did, so what a program set in the second after a
+ * save waited for one (WO-088). */
+void nt_reg_settle(int now) {
+    if (!__atomic_load_n(&g_pending, __ATOMIC_RELAXED)) {
+        return;
+    }
+    io_lock();
+    if (g_pending) {
+        if (now) {
+            flush_now();
+        } else {
+            flush_behind();
+        }
+    }
+    io_unlock();
+}
+
 /* The registry as a reboot leaves it: whatever was pending written, and the
  * next call starts it again from its hives. For the host tests, which have no
  * reboot to ask for. */
