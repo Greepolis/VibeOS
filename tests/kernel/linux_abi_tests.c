@@ -8447,6 +8447,44 @@ static long send_self(long fd, uint64_t mh, uint64_t iov, uint64_t ctl, uint64_t
     return SYS3(46 /* sendmsg */, (uint64_t)fd, mh, 0);
 }
 
+/* A socket closed with all it can hold in flight gives all of it back, however
+ * few it carries at a time (M-178): four messages of sixteen writing ends of a
+ * pipe, whose reader sees the end only when the last of them has gone. */
+static void t_scm_rights_dropped(void) {
+    uint64_t sv = kf_ualloc(8), pv = kf_ualloc(8), mh = kf_ualloc(64), iov = kf_ualloc(16), ctl = kf_ualloc(96),
+             buf = kf_ualloc(8);
+    int32_t *s = (int32_t *)kf_uptr(sv), *p = (int32_t *)kf_uptr(pv);
+    linux_msghdr_t *h = (linux_msghdr_t *)kf_uptr(mh);
+    linux_cmsghdr_t *c = (linux_cmsghdr_t *)kf_uptr(ctl);
+    uint32_t i, sent = 0;
+
+    fresh(94);
+    expect(SYS4(53, 1, 1, 0, sv) == 0 && SYS2(293, pv, 0x800u /* O_NONBLOCK */) == 0, "a pair and a pipe");
+    memset(h, 0, sizeof(*h));
+    ((uint64_t *)kf_uptr(iov))[0] = buf;
+    ((uint64_t *)kf_uptr(iov))[1] = 1;
+    h->msg_iov = iov;
+    h->msg_iovlen = 1;
+    c->cmsg_len = sizeof(*c) + 16u * 4u;
+    c->cmsg_level = 1;
+    c->cmsg_type = 1;
+    for (i = 0; i < 16u; i++) {
+        ((int32_t *)(void *)((uint8_t *)kf_uptr(ctl) + sizeof(*c)))[i] = p[1];
+    }
+    h->msg_control = ctl;
+    h->msg_controllen = sizeof(*c) + 16u * 4u;
+    for (i = 0; i < 4u; i++) {
+        sent += SYS3(46, (uint64_t)s[0], mh, 0) == 1;
+    }
+    expect(sent == 4u, "sixty-four descriptors in flight");
+    (void)SYS1(3, (uint64_t)p[1]);
+    expect(SYS3(0, (uint64_t)p[0], buf, 1) == -VIBEOS_EAGAIN, "they hold the pipe open");
+    (void)SYS1(3, (uint64_t)s[1]);
+    expect(SYS3(0, (uint64_t)p[0], buf, 1) == 0, "and the close of their socket gives every one back");
+    (void)SYS1(3, (uint64_t)s[0]);
+    (void)SYS1(3, (uint64_t)p[0]);
+}
+
 static void t_scm_rights_cycle(void) {
     uint64_t sv = kf_ualloc(8), mh = kf_ualloc(64), iov = kf_ualloc(16), ctl = kf_ualloc(64),
              buf = kf_ualloc(8);
@@ -9445,6 +9483,7 @@ static void (*const g_handler_groups[])(void) = {
     t_link_stale_name,
     t_o_path,
     t_scm_rights_cycle,
+    t_scm_rights_dropped,
     t_mq_rlimit,
     t_unix_connect_search,
     t_dirfd_replaced,

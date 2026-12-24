@@ -8530,6 +8530,50 @@ uint32_t ext2_dir_blocks(const vibeos_ext2_t *fs, const uint8_t *inode);
 int ext2_map_block(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *inode, uint32_t n, uint64_t *out);
 const vibeos_fs_driver_t *vibeos_ext2_fs_driver(void);
 
+/* Pointers are read a sector at a time (M-178): one in the second sector of a
+ * pointer block, at each of the three levels, and the first sector's again
+ * after it, which the cache of the last sector must not answer for. */
+static int test_ext2_pointer_sectors(void) {
+    static const struct { uint64_t block; uint8_t want; } at[] = {
+        {12u + 130u, 0xC1u}, {12u, 0xC0u}, {12u + 130u, 0xC1u},
+        {12u + 256u + 200u * 256u + 140u, 0xC0u},
+        {12u + 256u + 65536u + 130u * 65536u + 129u * 256u + 131u, 0xC1u}, {13u, 0xC1u},
+    };
+    vibeos_ext2_t fs;
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    vibeos_fs_node_t node;
+    vibeos_fsmount_t mnt;
+    uint8_t buf[16];
+    uint32_t i;
+
+    if (e2_mount(&fs, &bc, &dev) != 0) {
+        return -1;
+    }
+    e2_w32(e2_inode(12) + 108, 0x10u);   /* i_size_high: 64 GiB, so all of the tree is in it */
+    e2_w32(e2_block(20) + 130u * 4u, 31u);
+    e2_w32(e2_inode(12) + 40 + 13u * 4u, 40u);
+    e2_w32(e2_block(40) + 200u * 4u, 41u);
+    e2_w32(e2_block(41) + 140u * 4u, 30u);
+    e2_w32(e2_inode(12) + 40 + 14u * 4u, 42u);
+    e2_w32(e2_block(42) + 130u * 4u, 43u);
+    e2_w32(e2_block(43) + 129u * 4u, 44u);
+    e2_w32(e2_block(44) + 131u * 4u, 31u);
+    vibeos_blockcache_invalidate(&bc);
+    if (vibeos_ext2_mount(&fs, &bc, 0) != 0 ||
+        vibeos_fs_mount(&mnt, vibeos_ext2_ops(), &fs, "ext2") != 0 ||
+        vibeos_fs_lookup(&mnt, "big", &node) != 0) {
+        return -1;
+    }
+    for (i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
+        if (vibeos_fs_read_at(&mnt, &node, at[i].block * E2_BLOCK, buf, 16u) != 16 || buf[0] != at[i].want) {
+            printf("FAIL:ext2 the pointer to file block %u is read from its own sector\n", (unsigned)at[i].block);
+            return -1;
+        }
+    }
+    return 0;
+}
+
 /* Point 1: an index past the triple-indirect tree is refused before anything
  * is read. "big" gets a size far past per^3 blocks and a triple-indirect
  * pointer off the volume: a walker that goes into the tree for such an index
@@ -12578,6 +12622,7 @@ int main(void) {
     RUN_TEST(test_ext2_list_name_bounded);
     RUN_TEST(test_ext2_dir_size_wrap);
     RUN_TEST(test_ext2_refusals);
+    RUN_TEST(test_ext2_pointer_sectors);
     RUN_TEST(test_ext2_triple_indirect_bound);
     RUN_TEST(test_ext2_group_fits_bitmap);
     RUN_TEST(test_ext2_partition_bound);

@@ -1658,10 +1658,10 @@ static uint32_t nt_dir_name_at(uint32_t cls) {
  * as many as fit, each 8-aligned and chained by NextEntryOffset. The mask is
  * taken from FileName on the first call or a restart and kept. Nothing at all
  * on a first call is NO_SUCH_FILE; nothing more after that NO_MORE_FILES. */
-static long nt_query_directory_file(uint64_t file, uint64_t event, uint64_t apc, uint64_t iosb_u,
+#define NT_DIR_PAGE 4096u   /* what does not fit comes with the next call */
+static long nt_query_directory_into(uint8_t *b, uint64_t file, uint64_t event, uint64_t apc, uint64_t iosb_u,
                                     uint64_t out, uint64_t len, uint64_t cls, uint64_t single,
                                     uint64_t mask_u, uint64_t restart) {
-    uint8_t b[3584];   /* what does not fit comes with the next call; the frame has a limit */
     uint32_t name_at = nt_dir_name_at((uint32_t)cls), used = 0, last = 0, st, cap, entries = 0, k0;
     vibeos_file_t *f;
     int first, short_of = 0;
@@ -1735,7 +1735,7 @@ static long nt_query_directory_file(uint64_t file, uint64_t event, uint64_t apc,
     if (first && mask_u == 0u) {
         f->nt_mask[0] = 0;
     }
-    cap = len < sizeof(b) ? (uint32_t)len : (uint32_t)sizeof(b);
+    cap = len < NT_DIR_PAGE ? (uint32_t)len : NT_DIR_PAGE;
     nt_cred(&who);
     nt_root(root, sizeof(root));
     /* All of it, once: the gaps that align each entry to eight bytes are
@@ -1849,6 +1849,22 @@ static long nt_query_directory_file(uint64_t file, uint64_t event, uint64_t apc,
         (void)nt_io_event(event, 1);
     }
     return nt_iosb_done(iosb_u, st, used);
+}
+
+/* The entries are made in a page of their own: on the stack they were the
+ * largest frame of the kernel, with a walk and a filesystem under it (M-178). */
+static long nt_query_directory_file(uint64_t file, uint64_t event, uint64_t apc, uint64_t iosb_u,
+                                    uint64_t out, uint64_t len, uint64_t cls, uint64_t single,
+                                    uint64_t mask_u, uint64_t restart) {
+    uint8_t *b = (uint8_t *)ks_page_alloc();
+    long r;
+
+    if (!b) {
+        return NT_STATUS(VIBEOS_STATUS_NO_MEMORY);
+    }
+    r = nt_query_directory_into(b, file, event, apc, iosb_u, out, len, cls, single, mask_u, restart);
+    ks_page_free(b, "directory query");
+    return r;
 }
 
 /* ---- byte-range locks (W4 step 7) ----------------------------------------------------

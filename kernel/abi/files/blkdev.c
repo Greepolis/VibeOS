@@ -175,9 +175,8 @@ static int blk_resolve(uint32_t rdev, blk_target_t *out) {
 
 /* `len` bytes at byte offset `off` of disk `i`, to or from the user's buffer.
  * Short at the end of the disk, as a file is at its end; 0 past it. */
-static long blk_io(uint32_t i, uint64_t base, uint64_t size, uint64_t ubuf, uint64_t len, uint64_t off,
-                   int write) {
-    uint8_t run[BLK_RUN * BLK_SECTOR];
+static long blk_io_through(uint8_t *run, uint32_t i, uint64_t base, uint64_t size, uint64_t ubuf, uint64_t len,
+                           uint64_t off, int write) {
     uint64_t done = 0;
 
     if (off >= size) {
@@ -235,6 +234,22 @@ static long blk_io(uint32_t i, uint64_t base, uint64_t size, uint64_t ubuf, uint
         done += n;
     }
     return (long)done;
+}
+
+/* Through a page of its own: a buffer this size is a quarter of the kernel's
+ * stack, with the block layer and a driver still to come under it (M-178). */
+static long blk_io(uint32_t i, uint64_t base, uint64_t size, uint64_t ubuf, uint64_t len, uint64_t off,
+                   int write) {
+    uint8_t *run = (uint8_t *)ks_page_alloc();
+    long r;
+
+    _Static_assert(BLK_RUN * BLK_SECTOR <= 4096u, "a run is within the page");
+    if (!run) {
+        return -VIBEOS_ENOMEM;
+    }
+    r = blk_io_through(run, i, base, size, ubuf, len, off, write);
+    ks_page_free(run, "block device run");
+    return r;
 }
 
 /* Writes to block devices, one at a time: a write that covers part of a

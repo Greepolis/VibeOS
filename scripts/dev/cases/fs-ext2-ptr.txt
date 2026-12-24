@@ -1,0 +1,16 @@
+# Pointers of an ext2 file, read a sector at a time (M-178): test_ext2_pointer_sectors.
+#
+# Target source: kernel/fs/ext2.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/ext2.c scripts/dev/cases/fs-ext2-ptr.txt
+
+### every sector of a pointer block is kept under the block's number
+--- old
+    uint64_t wide = (uint64_t)block * (fs->block_size / VIBEOS_BLOCK_SIZE) + sector;
++++ new
+    uint64_t wide = (uint64_t)block * (fs->block_size / VIBEOS_BLOCK_SIZE);
+
+### the pointer is always looked for in the first sector
+--- old
+    if (ext2_read_part(fs, block, sector * VIBEOS_BLOCK_SIZE, s, sizeof(s)) != 0) {
++++ new
+    if (ext2_read_part(fs, block, 0, s, sizeof(s)) != 0) {

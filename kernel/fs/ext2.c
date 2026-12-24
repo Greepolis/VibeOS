@@ -323,7 +323,7 @@ static int ext2_mount_once(vibeos_ext2_t *fs, vibeos_blockcache_t *cache, uint64
     fs->part_lba = part_lba;
     fs->mounted = 0;
     fs->cached_ino = 0;
-    fs->cached_ptr_block = 0;
+    fs->cached_ptr_sector = 0;
     fs->ino_seq = 0;
     fs->ptr_seq = 0;
     fs->list_dir = 0;   /* no listing cursor (#88) */
@@ -594,17 +594,26 @@ int ext2_read_inode(vibeos_ext2_t *fs, uint32_t ino, uint8_t *out) {
 
 /* The last level of pointers a block number is mapped through: the block of
  * pointers that consecutive data blocks share, kept between calls. */
-static int ext2_read_ptrs(vibeos_ext2_t *fs, uint32_t block, uint8_t *out) {
-    if (fs->block_size > sizeof(fs->cached_ptrs)) {
-        return ext2_read_block(fs, block, out);
-    }
-    if (ext2_cache_get(&fs->ptr_seq, &fs->cached_ptr_block, block, fs->cached_ptrs, out, fs->block_size)) {
+/* Only the sector the pointer is in is read, and only the pointer copied out of
+ * the cache: a whole block of them went through a buffer on the stack, 4 KiB of
+ * the sixteen there are, for each block of a file (M-178). */
+static int ext2_read_ptr(vibeos_ext2_t *fs, uint32_t block, uint32_t index, int last, uint32_t *out) {
+    uint8_t s[VIBEOS_BLOCK_SIZE], one[4];
+    uint32_t sector = index * 4u / VIBEOS_BLOCK_SIZE, at = index * 4u % VIBEOS_BLOCK_SIZE;
+    uint64_t wide = (uint64_t)block * (fs->block_size / VIBEOS_BLOCK_SIZE) + sector;
+    uint32_t key = last && wide <= 0xFFFFFFFFull ? (uint32_t)wide : 0u;   /* 0: not kept */
+
+    if (ext2_cache_get(&fs->ptr_seq, &fs->cached_ptr_sector, key, fs->cached_ptrs + at, one, 4u)) {
+        *out = rd32(one);
         return 0;
     }
-    if (ext2_read_block(fs, block, out) != 0) {
+    if (ext2_read_part(fs, block, sector * VIBEOS_BLOCK_SIZE, s, sizeof(s)) != 0) {
         return -1;
     }
-    ext2_cache_put(&fs->ptr_seq, &fs->cached_ptr_block, block, fs->cached_ptrs, out, fs->block_size);
+    if (key != 0u) {
+        ext2_cache_put(&fs->ptr_seq, &fs->cached_ptr_sector, key, fs->cached_ptrs, s, sizeof(s));
+    }
+    *out = rd32(s + at);
     return 0;
 }
 
@@ -790,7 +799,6 @@ int ext2_map_block(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *inode, uint32
 static int ext2_map_indirect(vibeos_ext2_t *fs, const uint8_t *inode, uint32_t n,
                              uint32_t *out) {
     uint32_t per = fs->block_size / 4u;
-    uint8_t block[EXT2_MAX_BLOCK];
 
     if (n < 12u) {
         *out = rd32(inode + 40u + n * 4u);
@@ -799,25 +807,17 @@ static int ext2_map_indirect(vibeos_ext2_t *fs, const uint8_t *inode, uint32_t n
     n -= 12u;
     if (n < per) {
         uint32_t ind = rd32(inode + 40u + 12u * 4u);
-        if (ind == 0u || ext2_read_ptrs(fs, ind, block) != 0) {
-            return -1;
-        }
-        *out = rd32(block + n * 4u);
-        return 0;
+
+        return ind == 0u ? -1 : ext2_read_ptr(fs, ind, n, 1, out);
     }
     n -= per;
     if (n < per * per) {
         uint32_t dind = rd32(inode + 40u + 13u * 4u);
         uint32_t mid;
-        if (dind == 0u || ext2_read_block(fs, dind, block) != 0) {
+        if (dind == 0u || ext2_read_ptr(fs, dind, n / per, 0, &mid) != 0 || mid == 0u) {
             return -1;
         }
-        mid = rd32(block + (n / per) * 4u);
-        if (mid == 0u || ext2_read_ptrs(fs, mid, block) != 0) {
-            return -1;
-        }
-        *out = rd32(block + (n % per) * 4u);
-        return 0;
+        return ext2_read_ptr(fs, mid, n % per, 1, out);
     }
     n -= per * per;
     /* The triple-indirect tree holds per^3 blocks and no more. Without this
@@ -830,20 +830,12 @@ static int ext2_map_indirect(vibeos_ext2_t *fs, const uint8_t *inode, uint32_t n
     {
         uint32_t tind = rd32(inode + 40u + 14u * 4u);
         uint32_t a, b;
-        if (tind == 0u || ext2_read_block(fs, tind, block) != 0) {
+        if (tind == 0u || ext2_read_ptr(fs, tind, n / (per * per), 0, &a) != 0 || a == 0u ||
+            ext2_read_ptr(fs, a, (n / per) % per, 0, &b) != 0 || b == 0u) {
             return -1;
         }
-        a = rd32(block + (n / (per * per)) * 4u);
-        if (a == 0u || ext2_read_block(fs, a, block) != 0) {
-            return -1;
-        }
-        b = rd32(block + ((n / per) % per) * 4u);
-        if (b == 0u || ext2_read_ptrs(fs, b, block) != 0) {
-            return -1;
-        }
-        *out = rd32(block + (n % per) * 4u);
+        return ext2_read_ptr(fs, b, n % per, 1, out);
     }
-    return 0;
 }
 
 uint64_t ext2_inode_size(const uint8_t *inode) {

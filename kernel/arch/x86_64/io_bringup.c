@@ -778,7 +778,8 @@ void hw_scratch_bringup(void) {
     }
 
     {
-        vibeos_parttable_t want;
+        /* Once, at boot, on one core: not worth three kilobytes of its stack. */
+        static vibeos_parttable_t want, back;
         vibeos_parttab_guard_t guard;
         uint32_t sum = 0;
         vibeos_parttab_result_t r;
@@ -819,7 +820,6 @@ void hw_scratch_bringup(void) {
             if (r != VIBEOS_PARTTAB_OK) {
                 verdict = vibeos_parttab_result_name(r);
             } else {
-                vibeos_parttable_t back;
                 int protective = 0;
                 uint8_t sec[512];
 

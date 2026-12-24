@@ -220,12 +220,12 @@ static void ux_take_rights(ux_t *u, int at, vibeos_msg_t *m) {
 }
 
 /* An endpoint goes: its peer sees the end, a listener's unaccepted connections
- * go with it, rights in flight are given back. Under the lock; the references
- * it drops are collected into `drop` for the caller to put after it. */
-static void ux_free(int idx, vibeos_file_t **drop, uint32_t *ndrop, uint32_t cap) {
+ * go with it. Its rights in flight are gone by now, see ux_dismiss. Under the
+ * lock. */
+static void ux_free(int idx) {
     ux_t *u = &g_ux[idx];
     ux_t *p = ux_peer(u);
-    uint32_t i, k;
+    uint32_t i;
 
     if (u->type == VIBEOS_SOCK_STREAM && p) {
         p->peer_gone = 1;
@@ -234,19 +234,61 @@ static void ux_free(int idx, vibeos_file_t **drop, uint32_t *ndrop, uint32_t cap
         int s = u->queue[i];
 
         if (s >= 0 && g_ux[s].used) {
-            ux_free(s, drop, ndrop, cap);
-        }
-    }
-    for (i = 0; i < u->nrights; i++) {
-        for (k = 0; k < u->rights[i].n; k++) {
-            if (*ndrop < cap) {
-                drop[(*ndrop)++] = u->rights[i].f[k];
-            }
+            ux_free(s);
         }
     }
     ks_page_free(u->ring, "unix socket ring");
     u->ring = 0;
     u->used = 0;
+}
+
+/* Up to `cap` of the descriptions in flight to endpoint `idx`, and to the
+ * connections waiting in its backlog, moved into `drop`; how many. Under the
+ * lock. */
+static uint32_t ux_take_doomed(int idx, vibeos_file_t **drop, uint32_t cap) {
+    ux_t *u = &g_ux[idx];
+    uint32_t i, n = 0;
+
+    for (i = 0; i < u->qlen && n < cap; i++) {
+        if (u->queue[i] >= 0 && g_ux[u->queue[i]].used) {
+            n += ux_take_doomed(u->queue[i], drop + n, cap - n);
+        }
+    }
+    while (u->nrights > 0u && n < cap) {
+        uint32_t last = u->nrights - 1u;
+
+        if (u->rights[last].n == 0u) {
+            u->nrights = last;
+        } else {
+            vibeos_file_t *f = u->rights[last].f[--u->rights[last].n];
+
+            if (f) {   /* the collector leaves holes */
+                drop[n++] = f;
+            }
+        }
+    }
+    return n;
+}
+
+/* Free endpoint `idx`, and give back what was in flight to it. A few at a time
+ * and outside the lock: a description's last reference runs its own release,
+ * which may be another local socket's and take this lock, and all of them at
+ * once were four kilobytes of a stack that recursion is already on (M-178). */
+static void ux_dismiss(int idx) {
+    vibeos_file_t *drop[16];
+    uint32_t n, k;
+
+    do {
+        ks_lock(&g_ux_lock, __func__);
+        n = ux_take_doomed(idx, drop, 16u);
+        if (n == 0u) {
+            ux_free(idx);
+        }
+        ks_unlock(&g_ux_lock);
+        for (k = 0; k < n; k++) {
+            vibeos_file_put(drop[k]);
+        }
+    } while (n != 0u);
 }
 
 /* The endpoint bound to `a`, other than `self`: an abstract name compared byte
@@ -507,14 +549,8 @@ static long ux_accept(vibeos_file_t *f, uint32_t owner, vibeos_file_t **child, v
             nf = vibeos_file_alloc(&vibeos_fops_unix, VIBEOS_O_RDWR);
             ks_lock(&g_ux_lock, __func__);
             if (!nf) {
-                vibeos_file_t *drop[UX_RIGHTS_Q * VIBEOS_MSG_RIGHTS_MAX];
-                uint32_t nd = 0, k;
-
-                ux_free(si, drop, &nd, sizeof(drop) / sizeof(drop[0]));
                 ks_unlock(&g_ux_lock);
-                for (k = 0; k < nd; k++) {
-                    vibeos_file_put(drop[k]);
-                }
+                ux_dismiss(si);   /* out of the backlog: nobody else's */
                 return -VIBEOS_ENFILE;
             }
             nf->ux = si;
@@ -1220,18 +1256,13 @@ static void ux_gc(void) {
 }
 
 static void ux_release(vibeos_file_t *f) {
-    vibeos_file_t *drop[(UX_BACKLOG + 1u) * UX_RIGHTS_Q * VIBEOS_MSG_RIGHTS_MAX];
-    uint32_t nd = 0, k;
+    int mine;
 
     ks_lock(&g_ux_lock, __func__);
-    if (ux_of(f)) {
-        ux_free(f->ux, drop, &nd, sizeof(drop) / sizeof(drop[0]));
-    }
+    mine = ux_of(f) != 0;
     ks_unlock(&g_ux_lock);
-    /* Given back outside the lock: a description's last reference runs its own
-     * release, which may be another local socket's and take this lock. */
-    for (k = 0; k < nd; k++) {
-        vibeos_file_put(drop[k]);
+    if (mine) {
+        ux_dismiss(f->ux);
     }
     f->ux = -1;
     ux_gc();
@@ -1277,12 +1308,7 @@ vibeos_file_t *vibeos_unix_create(int type, uint32_t flags, long *err) {
         return 0;
     }
     if (!(f = ux_open(idx, type, flags))) {
-        vibeos_file_t *drop[1];
-        uint32_t nd = 0;
-
-        ks_lock(&g_ux_lock, __func__);
-        ux_free(idx, drop, &nd, 1);
-        ks_unlock(&g_ux_lock);
+        ux_dismiss(idx);
         *err = -VIBEOS_ENFILE;
         return 0;
     }

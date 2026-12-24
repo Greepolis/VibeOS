@@ -65,7 +65,7 @@ typedef struct {
      * volume come from several cores, so each slot has a sequence: odd
      * while a writer fills it, and a reader that saw it move takes a miss. */
     uint32_t cached_ino;
-    uint32_t cached_ptr_block;
+    uint32_t cached_ptr_sector;
     uint32_t ino_seq;
     uint32_t ptr_seq;
     uint8_t cached_inode[256];    /* a whole inode: ext4's are 256 bytes, its checksum in both halves */
@@ -140,7 +140,7 @@ typedef struct {
         uint16_t start_hi;        /* the volume block it starts at, high 16 bits */
         uint32_t start_lo;
     } ext[1360];                  /* four leaves of 340: depth 1 at most */
-    uint8_t cached_ptrs[4096];
+    uint8_t cached_ptrs[512];
     /* Files whose last name went while a description held them (E4-019):
      * kept, on the volume's orphan list, until the last description goes.
      * Full, a file is freed at once, as before - and counted. */
