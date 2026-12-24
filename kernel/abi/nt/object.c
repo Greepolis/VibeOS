@@ -374,7 +374,9 @@ uint32_t nt_map_access_with(const nt_type_t *t, uint32_t want) {
          * name: security descriptors are the security plan's (SEC). */
         got |= all;
     }
-    return got & all;
+    /* SYNCHRONIZE can be asked of any object, also of one whose type's "all"
+     * leaves it out: a keyed event's does (WO-011). */
+    return got & (all | VIBEOS_SYNCHRONIZE);
 }
 
 /* ---- handles ------------------------------------------------------------------------ */

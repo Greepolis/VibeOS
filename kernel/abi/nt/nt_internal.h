@@ -180,6 +180,8 @@ typedef struct {
 } nt_name_t;
 
 void nt_ob_lock(void);
+/* Must this task's wait end, for a signal? (sync.c) */
+int nt_interrupted(int me);
 void nt_ob_unlock(void);
 void nt_ob_reset(void);
 nt_ob_t *nt_ob_of(const vibeos_file_t *f);
@@ -306,6 +308,16 @@ uint32_t nt_alertable_end(int me);
 uint64_t nt_wait_deadline(int64_t t);   /* sync.c: an NT timeout as a tick */
 int nt_signal_ends_wait(int me);        /* sync.c: a signal that must end a wait */
 void nt_iocp_reset(void);               /* iocp.c */
+/* Named pipes (pipe.c): the pipe's name inside an NT one, 0 for no pipe's;
+ * opening one; and what the file services do with an end of one. */
+void nt_pipe_reset(void);
+uint32_t nt_pipe_name(const nt_name_t *n);
+long nt_pipe_open(const nt_name_t *name, uint32_t at, uint32_t access, uint32_t attributes,
+                  uint32_t disposition, uint64_t out, uint64_t iosb_u);
+int nt_pipe_is(const vibeos_file_t *f);
+uint32_t nt_pipe_rw(vibeos_file_t *f, int write, uint64_t buf, uint32_t len, uint32_t *moved);
+uint32_t nt_pipe_query(const vibeos_file_t *f, uint32_t cls, uint8_t *b);
+uint32_t nt_pipe_set(vibeos_file_t *f, uint32_t mode, uint32_t nowait);
 long nt_apc_after(ks_regs_t *frame, long result);
 /* The thread a handle names, granted `need`: its slot and tenancy (thread.c). */
 uint32_t nt_thread_target(uint64_t h, uint32_t need, int *slot, uint32_t *seq);

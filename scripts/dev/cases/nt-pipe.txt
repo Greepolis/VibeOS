@@ -1,0 +1,92 @@
+# Named pipes (WO-013): kernel/abi/nt/pipe.c. Host test: t_pipes in
+# tests/kernel/nt_abi_tests.c.
+# Target source: kernel/abi/nt/pipe.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/pipe.c scripts/dev/cases/nt-pipe.txt
+
+### a pipe has any number of instances
+--- old
+    } else if (first && same >= first->max) {
++++ new
+    } else if (first && same >= NT_PIPE_MAX) {
+
+### a pipe's name has case
+--- old
+    for (i = 0; i < len && up(p->name[i]) == up(chars[i]); i++) {
++++ new
+    for (i = 0; i < len && p->name[i] == chars[i]; i++) {
+
+### a client opens another user's pipe
+--- old
+            if (who.euid != 0u && g_pipe[i].uid != who.euid) {
++++ new
+            if (0) {
+
+### anybody serves under another user's name
+--- old
+    if (first && first->uid != want->uid && want->uid != 0u) {
++++ new
+    if (0) {
+
+### a client reads a pipe that only goes the other way
+--- old
+        if (p && (((access & 1u) && !(share & 1u)) || ((access & 2u) && !(share & 2u)))) {
++++ new
+        if (0) {
+
+### a client's close is not told to the server
+--- old
+    ends_give(slot);
+    ks_wake_waiters();
+}
+
+const vibeos_file_ops_t g_nt_pipe_ops = {
++++ new
+    ks_wake_waiters();
+}
+
+const vibeos_file_ops_t g_nt_pipe_ops = {
+
+### a client let go keeps its connection
+--- old
+        p->end[CLIENT] = 0;
+        pipe_unconnected(p, p->end[SERVER] ? VIBEOS_NT_PIPE_DISCONNECTED : 0u);
++++ new
+        p->state = VIBEOS_NT_PIPE_DISCONNECTED;
+
+### a read in message mode goes on into the next one
+--- old
+            t->stop = p->message && p->mode[side];
++++ new
+            t->stop = 0;
+
+### the rest of a message read in part is lost
+--- old
+            t->p->left[t->r] = t->left;
++++ new
+            t->p->left[t->r] = -1;
+
+### a peek takes what it shows
+--- old
+        long n = vibeos_pipe_peek(t.slot, (uint64_t)skip + got, b, want, kcopy, &ps);
++++ new
+        long n = vibeos_pipe_read(t.slot, b, want, kcopy, &ps);
+
+### a peek counts the lengths in front of messages
+--- old
+    uint32_t lengths = 4u * p->messages[r];
++++ new
+    uint32_t lengths = 0u * p->messages[r];
+
+### a wait for a pipe never ends
+--- old
+        if (ks_ticks() >= deadline) {
+            return VIBEOS_STATUS_IO_TIMEOUT;
++++ new
+        if (0u * deadline) {
+            return VIBEOS_STATUS_IO_TIMEOUT;
+
+### one process takes every pipe
+--- old
+    } else if (!free_one || mine >= NT_PIPE_PER_PROCESS || (want->uid != 0u && users >= NT_PIPE_PER_USER)) {
++++ new
+    } else if (!free_one || (want->uid != 0u && users >= NT_PIPE_PER_USER)) {

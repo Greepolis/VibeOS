@@ -531,7 +531,7 @@ static long nt_query_semaphore(uint64_t h, uint64_t cls, uint64_t buf, uint64_t 
  * continue that ends it: a suspended thread's wait goes on, and the thread
  * stops on its way out of the kernel (W5 step 3). Taken for an interruption,
  * a wait ended STATUS_USER_APC the moment its thread was suspended. */
-static int nt_interrupted(int me) {
+int nt_interrupted(int me) {
     const uint64_t quiet = (1ull << VIBEOS_SIGSTOP) | (1ull << VIBEOS_SIGCONT);
 
     return me >= 0 && ks_signal_interrupts(me) &&
@@ -551,7 +551,7 @@ static uint64_t wait_deadline(int64_t t, int *forever_out, int forever) {
         return now + (rel + per - 1u) / per;
     }
     {
-        uint64_t sys = VIBEOS_NT_EPOCH_DELTA + now * per;
+        uint64_t sys = nt_ticks_to_filetime(now);   /* what NtQuerySystemTime says, or the wait never ends */
         return (uint64_t)t <= sys ? now : now + ((uint64_t)t - sys + per - 1u) / per;
     }
 }
@@ -807,6 +807,19 @@ typedef struct {
  * does takes more than its own threads' entries. */
 static nt_alert_t g_alert[NT_ALERT_SLOTS];   /* under the object lock */
 
+/* A thread of process `pid` that a handle still names, whatever became of it. */
+typedef struct {
+    uint32_t tid;
+    uint32_t pid;
+    int found;
+} nt_named_thread_t;
+
+static void named_thread(nt_ob_t *o, void *ctx) {
+    nt_named_thread_t *w = (nt_named_thread_t *)ctx;
+
+    w->found |= o->u.th.tid == w->tid && o->u.th.pid == w->pid;
+}
+
 /* NtAlertThreadByThreadId(ThreadId). */
 static long nt_alert_thread_by_id(uint64_t tid) {
     int slot, me = ks_current();
@@ -828,7 +841,15 @@ static long nt_alert_thread_by_id(uint64_t tid) {
     }
     ks_unlock(ks_sched_lock());
     if (!ok) {
-        return NT_STATUS(VIBEOS_STATUS_INVALID_CID);
+        nt_named_thread_t w = { (uint32_t)tid, me >= 0 ? ks_id(me)->tgid : 0u, 0 };
+
+        /* Another process's; or one of this one's that has ended while a
+         * handle still names it, which hears nothing and is no error. */
+        nt_ob_lock();
+        nt_ob_each(&g_nt_thread_ops, named_thread, &w);
+        nt_ob_unlock();
+        return NT_STATUS(w.found ? VIBEOS_STATUS_SUCCESS
+                         : slot >= 0 ? VIBEOS_STATUS_ACCESS_DENIED : VIBEOS_STATUS_INVALID_CID);
     }
     nt_ob_lock();
     g_alert[slot].seq = seq;
@@ -1155,14 +1176,27 @@ static long nt_set_timer_resolution(uint64_t cur_u) {
 #define NT_KEYED_EVENT_WAIT       0x0001u
 #define NT_KEYED_EVENT_WAKE       0x0002u
 
+/* A wait on the object itself, which is no meeting, ends at once. */
+static int keyed_signaled(nt_ob_t *o, uint32_t tid) {
+    (void)o;
+    (void)tid;
+    return 1;
+}
+
+static uint32_t keyed_acquire(nt_ob_t *o, uint32_t tid) {
+    (void)o;
+    (void)tid;
+    return 0;
+}
+
 static const nt_type_t g_keyed_type = {
     "KeyedEvent",
     NT_KEYED_EVENT_ALL_ACCESS,
     VIBEOS_READ_CONTROL | NT_KEYED_EVENT_WAIT,
     VIBEOS_READ_CONTROL | NT_KEYED_EVENT_WAKE,
     VIBEOS_READ_CONTROL,
-    0,
-    0,
+    keyed_signaled,
+    keyed_acquire,
 };
 
 const vibeos_file_ops_t g_nt_keyed_ops = {

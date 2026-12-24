@@ -1029,8 +1029,18 @@ void kf_cpu(uint32_t ticks, int user) {
 /* A wait. The clock moves one tick, so a wait with a deadline reaches it; one
  * with no deadline and nobody to wake it is reported rather than spun forever.
  * The due timers fire, as the machine's clock owner fires them. */
+/* What another task does while this one waits: once, at the next wait. */
+static void (*g_wait_hook)(void);
+void kf_on_wait(void (*fn)(void)) { g_wait_hook = fn; }
+
 void ks_idle(void) {
+    void (*meanwhile)(void) = g_wait_hook;
+
     g_ticks_v++;
+    if (meanwhile) {
+        g_wait_hook = 0;
+        meanwhile();
+    }
     vibeos_ptimer_tick(g_ticks_v, kf_ptimer_fire);
     /* The machine's tick pumps the stack (hw_net_pump); loopback packets are
      * delivered there and nowhere else. */

@@ -18,9 +18,11 @@
 
 ### a missing file is not "not found"
 --- old
-        case VIBEOS_ENOENT:  return VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;
+    if (!w.exists && (disposition == NT_FILE_OPEN || disposition == NT_FILE_OVERWRITE)) {
+        return NT_STATUS(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND);
 +++ new
-        case VIBEOS_ENOENT:  return VIBEOS_STATUS_UNSUCCESSFUL;
+    if (!w.exists && (disposition == NT_FILE_OPEN || disposition == NT_FILE_OVERWRITE)) {
+        return NT_STATUS(VIBEOS_STATUS_UNSUCCESSFUL);
 
 ### NtOpenFile walks with the kernel's authority (M-105)
 --- old
@@ -229,9 +231,21 @@
 
 ### NtLockFile takes every lock shared (W4 step 7)
 --- old
-                       exclusive ? VIBEOS_FLK_EXCL : VIBEOS_FLK_SHARED, start, end, 0);
+                           exclusive ? VIBEOS_FLK_EXCL : VIBEOS_FLK_SHARED, start, end, 0);
 +++ new
-                       VIBEOS_FLK_SHARED, start, end, 0);
+                           VIBEOS_FLK_SHARED, start, end, 0);
+
+### NtLockFile does not wait when it may (WO-006)
+--- old
+        if (r != -VIBEOS_EAGAIN || !wait || nt_interrupted(ks_current())) {
++++ new
+        if (r != 1) {
+
+### NtLockFile waits though told not to (WO-006)
+--- old
+        if (r != -VIBEOS_EAGAIN || !wait || nt_interrupted(ks_current())) {
++++ new
+        if (r != -VIBEOS_EAGAIN || nt_interrupted(ks_current())) {
 
 
 ### NtUnlockFile gives back what another handle locked (W4 step 7)
@@ -384,3 +398,27 @@
         vibeos_file_paths_moved(was, tw.path);
 +++ new
         vibeos_file_paths_moved(f->path, tw.path);
+
+### a missing directory is only a missing name
+--- old
+    return err == -VIBEOS_ENOENT ? VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND : nt_status_of_open(err);
++++ new
+    return nt_status_of_open(err);
+
+### a file moved onto its own name finds the name taken
+--- old
+        if (tw.exists && was[same] == tw.path[same] && tw.node.id == f->node) {
++++ new
+        if (0) {
+
+### a directory opened to be added to asks no write permission
+--- old
+(flags & VIBEOS_O_TRUNC) || adds
++++ new
+(flags & VIBEOS_O_TRUNC)
+
+### whoever opens the null device first has it alone
+--- old
+    if (!device && vibeos_file_share_claim(
++++ new
+    if (vibeos_file_share_claim(

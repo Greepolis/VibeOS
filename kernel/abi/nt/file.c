@@ -102,7 +102,7 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
     vibeos_nt_iosb_t iosb;
     uint64_t off = NT_OFF_CURRENT;
     long n;
-    uint32_t st, need;
+    uint32_t st, need, pipe = VIBEOS_STATUS_SUCCESS;
     int refused = 0, end;
 
     if (apc != 0u) {
@@ -123,7 +123,12 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
         vibeos_file_put(f);
         return NT_STATUS(st);
     }
-    if (off == NT_OFF_CURRENT || !(write ? f->ops->pwrite : f->ops->pread)) {
+    if (nt_pipe_is(f)) {
+        uint32_t moved;   /* it has no offsets, and says more than an errno can */
+
+        pipe = nt_pipe_rw(f, write, buf, (uint32_t)len, &moved);
+        n = (long)moved;
+    } else if (off == NT_OFF_CURRENT || !(write ? f->ops->pwrite : f->ops->pread)) {
         /* `len` is the row's NT_ARG32: 32 bits already, decided in one place. */
         if (off != NT_OFF_CURRENT && off != NT_OFF_END) {
             n = -VIBEOS_EINVAL;   /* a console or a pipe has no offsets */
@@ -160,10 +165,11 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
             }
         }
     }
-    vibeos_file_put(f);
-    st = refused ? VIBEOS_STATUS_FILE_LOCK_CONFLICT
+    st = nt_pipe_is(f) ? pipe
+       : refused ? VIBEOS_STATUS_FILE_LOCK_CONFLICT
        : n < 0 ? nt_status_of_errno(n)
        : (!write && n == 0 && len != 0u) ? VIBEOS_STATUS_END_OF_FILE : VIBEOS_STATUS_SUCCESS;
+    vibeos_file_put(f);
     iosb.status = st;
     iosb.information = n < 0 ? 0u : (uint64_t)n;
     if (nt_copy_out(iosb_u, &iosb, sizeof(iosb)) != 0) {
@@ -367,7 +373,7 @@ static int nt_windows_dir(char *path, uint32_t cap) {
 }
 
 uint32_t nt_vfs_path(const nt_name_t *n, char *out, uint32_t cap) {
-    static const char prefix[] = "\\??\\", volume[] = VIBEOS_NT_VOLUME_NAME;
+    static const char prefix[] = "\\??\\", volume[] = VIBEOS_NT_VOLUME_NAME, null_device[] = "/dev/null";
     uint32_t i, o = 0, units = 1, at = 6;
 
     if (n->len < 7u) {
@@ -377,6 +383,14 @@ uint32_t nt_vfs_path(const nt_name_t *n, char *out, uint32_t cap) {
         if (n->chars[i] != (uint16_t)(uint8_t)prefix[i]) {
             return VIBEOS_STATUS_OBJECT_PATH_SYNTAX_BAD;
         }
+    }
+    /* The one DOS device there is besides the console, which kernel32 opens. */
+    if (n->len == 7u && (n->chars[4] | 0x20u) == 'n' && (n->chars[5] | 0x20u) == 'u' &&
+        (n->chars[6] | 0x20u) == 'l' && cap >= sizeof(null_device)) {
+        for (i = 0; i < sizeof(null_device); i++) {
+            out[i] = null_device[i];
+        }
+        return VIBEOS_STATUS_SUCCESS;
     }
     for (i = 0; volume[i] && 4u + i < n->len && (n->chars[4u + i] | (volume[i] >= 'A' ? 0x20u : 0u)) ==
                                                     ((uint8_t)volume[i] | (volume[i] >= 'A' ? 0x20u : 0u)); i++) {
@@ -452,6 +466,12 @@ static uint32_t nt_status_of_open(long err) {
         case VIBEOS_ENOTDIR: return VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND;
         default:             return nt_status_of_errno(err);
     }
+}
+
+/* What a walk that ended early says: the last component's absence is not an
+ * error of the walk's, so a name it did not find is a directory on the way. */
+static uint32_t nt_status_of_walk(long err) {
+    return err == -VIBEOS_ENOENT ? VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND : nt_status_of_open(err);
 }
 
 /* What a file handle may be asked to do (W2's part of the file rights). */
@@ -563,7 +583,7 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
     long err = 0;
     int rc, isdir;
     uint64_t h;
-    int trunc;
+    int trunc, device, adds = 0;
     /* The process's umask, as Linux's open applies it: a file NT made was
      * 0644 whatever the maker had asked of its others (M-288). */
     vibeos_procstate_t *ps = ks_current() >= 0 ? ks_ps(ks_current()) : 0;
@@ -582,13 +602,16 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
     if (st == VIBEOS_STATUS_SUCCESS && name.len == 0u) {
         st = VIBEOS_STATUS_OBJECT_NAME_INVALID;
     }
+    access = nt_map_access_with(&g_file_type, want);
+    if (st == VIBEOS_STATUS_SUCCESS && nt_pipe_name(&name) != 0u) {
+        return nt_pipe_open(&name, nt_pipe_name(&name), access, attributes, disposition, out, iosb_u);
+    }
     if (st == VIBEOS_STATUS_SUCCESS) {
         st = nt_vfs_path(&name, path, sizeof(path));
     }
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
-    access = nt_map_access_with(&g_file_type, want);
     if ((options & NT_FILE_DELETE_ON_CLOSE) && !(access & VIBEOS_DELETE)) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);   /* Windows asks DELETE for it */
     }
@@ -602,7 +625,7 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
                                                     (disposition == NT_FILE_CREATE ? VIBEOS_O_EXCL : 0u)),
                              &who, &w);
     if (rc != 0) {
-        return NT_STATUS(nt_status_of_open(rc));
+        return NT_STATUS(nt_status_of_walk(rc));
     }
     if (w.exists && disposition == NT_FILE_CREATE) {
         return NT_STATUS(VIBEOS_STATUS_OBJECT_NAME_COLLISION);
@@ -623,9 +646,14 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
                 ? ((access & NT_FILE_READ_DATA) ? VIBEOS_O_RDWR : VIBEOS_O_WRONLY)
                 : VIBEOS_O_RDONLY;
     if (isdir) {
-        if (flags != VIBEOS_O_RDONLY && w.exists) {
+        /* The bits that write a file's data are, on a directory, adding a file
+         * to it and a directory: asked for as write permission below, and no
+         * way to write through the handle. */
+        if (w.exists && (disposition == NT_FILE_SUPERSEDE || disposition == NT_FILE_OVERWRITE ||
+                         disposition == NT_FILE_OVERWRITE_IF)) {
             return NT_STATUS(VIBEOS_STATUS_FILE_IS_A_DIRECTORY);
         }
+        adds = flags != VIBEOS_O_RDONLY;
         flags = VIBEOS_O_RDONLY | VIBEOS_O_DIRECTORY;
     }
     info = NT_FILE_OPENED;
@@ -637,7 +665,7 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
     if (w.exists) {
         may = ((flags & VIBEOS_O_ACCMODE) != VIBEOS_O_WRONLY && (access & NT_FILE_READ_DATA)
                    ? VIBEOS_MAY_READ : 0u) |
-              ((flags & VIBEOS_O_ACCMODE) != VIBEOS_O_RDONLY || (flags & VIBEOS_O_TRUNC)
+              ((flags & VIBEOS_O_ACCMODE) != VIBEOS_O_RDONLY || (flags & VIBEOS_O_TRUNC) || adds
                    ? VIBEOS_MAY_WRITE : 0u) |
               ((access & NT_FILE_EXECUTE) && !isdir ? VIBEOS_MAY_EXEC : 0u);
         if (may != 0u && vibeos_cred_may(&who, 0, w.node.mode, w.node.uid, w.node.gid, may) != 0) {
@@ -710,6 +738,8 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
     /* The share check comes before the file is overwritten - a refused open
      * changes nothing - so the truncation waits for it. */
     trunc = (flags & VIBEOS_O_TRUNC) != 0u;
+    /* A device has nothing to cut off, and nobody has it to themselves. */
+    device = w.exists && (w.node.mode & VIBEOS_S_IFMT) == VIBEOS_S_IFCHR;
     f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC,
                          ((file_attributes & NT_ATTR_READONLY) ? 0444u : 0644u) & ~umask, &err);
     if (!f) {
@@ -718,14 +748,14 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
         }
         return NT_STATUS(nt_status_of_open(err));
     }
-    if (vibeos_file_share_claim(f, ((access & (NT_FILE_READ_DATA | NT_FILE_EXECUTE)) ? VIBEOS_SHARE_READ : 0u) |
+    if (!device && vibeos_file_share_claim(f, ((access & (NT_FILE_READ_DATA | NT_FILE_EXECUTE)) ? VIBEOS_SHARE_READ : 0u) |
                                        ((access & (NT_FILE_WRITE_DATA | NT_FILE_APPEND_DATA)) ? VIBEOS_SHARE_WRITE : 0u) |
                                        ((access & VIBEOS_DELETE) ? VIBEOS_SHARE_DELETE : 0u),
                                 share) != 0) {
         vibeos_file_put(f);
         return NT_STATUS(VIBEOS_STATUS_SHARING_VIOLATION);
     }
-    if (trunc && (!f->ops->truncate || f->ops->truncate(f, 0u) != 0)) {
+    if (trunc && !device && (!f->ops->truncate || f->ops->truncate(f, 0u) != 0)) {
         vibeos_file_put(f);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
     }
@@ -1078,7 +1108,7 @@ static uint32_t nt_rename(vibeos_file_t *f, const char *to, int replace) {
     vibeos_cred_t who;
     vibeos_path_t tw;
     vibeos_fs_node_t dir;
-    uint32_t st, tries;
+    uint32_t st, tries, same;
     int r = -VIBEOS_ESTALE;
 
     nt_cred(&who);
@@ -1090,6 +1120,13 @@ static uint32_t nt_rename(vibeos_file_t *f, const char *to, int replace) {
         /* A link at the new name is the name, and is what gets replaced. */
         if (vibeos_path_walk_as(root, root, to, VIBEOS_PATH_CREATE | VIBEOS_PATH_NOFOLLOW, &who, &tw) != 0) {
             return VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND;
+        }
+        /* Onto its own name: done, and not a name that is taken. */
+        (void)vibeos_file_path_copy(f, was);
+        for (same = 0; was[same] && was[same] == tw.path[same]; same++) {
+        }
+        if (tw.exists && was[same] == tw.path[same] && tw.node.id == f->node) {
+            return VIBEOS_STATUS_SUCCESS;
         }
         if (who.fsuid != 0u && (nt_parent_of(&tw, &dir) != 0 ||
             vibeos_cred_may_add(&who, dir.mode, dir.uid, dir.gid) != 0 ||
@@ -1245,6 +1282,8 @@ static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t o
         case NT_FI_NAME: need = 4u; break;
         case NT_FI_NETWORK_OPEN: need = 56u; break;
         case NT_FI_ALL: need = 100u; break;
+        case VIBEOS_NT_FILE_PIPE: need = 8u; break;
+        case VIBEOS_NT_FILE_PIPE_LOCAL: need = 40u; break;
         case VIBEOS_NT_FILE_VIBEOS_CONSOLE: need = (uint32_t)sizeof(vibeos_nt_console_info_t); break;
         default: return NT_STATUS(VIBEOS_STATUS_INVALID_INFO_CLASS);
     }
@@ -1294,6 +1333,14 @@ static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t o
             break;
         case VIBEOS_NT_FILE_VIBEOS_CONSOLE:
             st = nt_console_query(f, b);
+            if (st != VIBEOS_STATUS_SUCCESS) {
+                vibeos_file_put(f);
+                return NT_STATUS(st);
+            }
+            break;
+        case VIBEOS_NT_FILE_PIPE: case VIBEOS_NT_FILE_PIPE_LOCAL:
+            st = !nt_pipe_is(f) ? VIBEOS_STATUS_INVALID_PARAMETER
+               : nt_pipe_query(f, (uint32_t)cls, b) == 0u ? VIBEOS_STATUS_PIPE_DISCONNECTED : VIBEOS_STATUS_SUCCESS;
             if (st != VIBEOS_STATUS_SUCCESS) {
                 vibeos_file_put(f);
                 return NT_STATUS(st);
@@ -1354,6 +1401,7 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
         case NT_FI_DISPOSITION: need = 1u; break;
         case NT_FI_RENAME: case NT_FI_LINK: need = 20u; break;
         case VIBEOS_NT_FILE_VIBEOS_CONSOLE: need = 4u; break;
+        case VIBEOS_NT_FILE_PIPE: need = 8u; break;
         default: return NT_STATUS(VIBEOS_STATUS_INVALID_INFO_CLASS);
     }
     if (len < need) {
@@ -1372,6 +1420,9 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
     switch ((uint32_t)cls) {
         case VIBEOS_NT_FILE_VIBEOS_CONSOLE:
             st = nt_console_set(f, (uint32_t)get64(b, 0) & 0xFFFFFFFFu);
+            break;
+        case VIBEOS_NT_FILE_PIPE:
+            st = nt_pipe_set(f, (uint32_t)get64(b, 0), (uint32_t)(get64(b, 0) >> 32));
             break;
         case NT_FI_POSITION:
             if (get64(b, 0) >= 0x8000000000000000ull) {
@@ -1518,8 +1569,10 @@ static uint32_t nt_walk_attributes(uint64_t oa, vibeos_path_t *w) {
     }
     nt_cred(&who);
     nt_root(root, sizeof(root));
-    rc = vibeos_path_walk_as(root, root, path, vibeos_open_walk_flags(VIBEOS_O_RDONLY), &who, w);
-    return rc != 0 ? nt_status_of_open(rc) : VIBEOS_STATUS_SUCCESS;
+    /* As a creation walks, which tells a missing name from a missing directory. */
+    rc = vibeos_path_walk_as(root, root, path, vibeos_open_walk_flags(VIBEOS_O_CREAT), &who, w);
+    return rc != 0 ? nt_status_of_walk(rc)
+         : w->exists ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
 /* NtQueryAttributesFile(ObjectAttributes, FILE_BASIC_INFORMATION) and
@@ -2037,11 +2090,12 @@ static uint32_t nt_lock_range(uint64_t off_u, uint64_t len_u, uint64_t *start, u
 }
 
 /* NtLockFile(File, Event, ApcRoutine, ApcContext, IoStatusBlock, ByteOffset,
- * Length, Key, FailImmediately, ExclusiveLock). A lock that cannot be had
- * now is LOCK_NOT_GRANTED whether or not the caller would wait: waiting is
- * W5's, with the APCs it completes through. */
+ * Length, Key, FailImmediately, ExclusiveLock). A lock another handle is in
+ * the way of is waited for unless the caller says not to: in the call, whatever
+ * the handle, as nothing completes afterwards here (WO-113). One the table has
+ * no room for is not granted, and no wait would change that. */
 static long nt_lock_file(uint64_t file, uint64_t event, uint64_t apc, uint64_t iosb_u, uint64_t off_u,
-                         uint64_t len_u, uint64_t exclusive) {
+                         uint64_t len_u, int wait, uint64_t exclusive) {
     uint64_t start = 0, end = 0;
     uint32_t st, granted = 0;
     vibeos_file_t *f;
@@ -2072,8 +2126,14 @@ static long nt_lock_file(uint64_t file, uint64_t event, uint64_t apc, uint64_t i
     }
     /* The process's id: the table bounds what one process holds by it, and
      * with 0 for all, every NT process shared one quarter (v7 review). */
-    r = vibeos_flk_set(VIBEOS_FLK_RECORD, f->mnt, f->node, VIBEOS_FLK_OWNER_NT(f), nt_tgid(),
-                       exclusive ? VIBEOS_FLK_EXCL : VIBEOS_FLK_SHARED, start, end, 0);
+    for (;;) {
+        r = vibeos_flk_set(VIBEOS_FLK_RECORD, f->mnt, f->node, VIBEOS_FLK_OWNER_NT(f), nt_tgid(),
+                           exclusive ? VIBEOS_FLK_EXCL : VIBEOS_FLK_SHARED, start, end, 0);
+        if (r != -VIBEOS_EAGAIN || !wait || nt_interrupted(ks_current())) {
+            break;
+        }
+        ks_wait_tick();
+    }
     vibeos_file_put(f);
     st = r == 0 ? VIBEOS_STATUS_SUCCESS
        : VIBEOS_STATUS_LOCK_NOT_GRANTED;   /* in the way, or no room: either way not granted */
@@ -2152,7 +2212,8 @@ static long nt_unlock_file(uint64_t file, uint64_t iosb_u, uint64_t off_u, uint6
                               ARG(8) & 0xFFu, ARG(9), ARG(10) & 0xFFu)) \
     X(VIBEOS_NT_NR_NtLockFile, NtLockFile, FCNTL, \
       PTRS(OUT(4, sizeof(vibeos_nt_iosb_t)), IN(5, 8), IN(6, 8)), \
-      nt_lock_file(ARG(0), ARG(1), ARG(2), ARG(4), ARG(5), ARG(6), ARG(9) & 0xFFu)) \
+      nt_lock_file(ARG(0), ARG(1), ARG(2), ARG(4), ARG(5), ARG(6), (ARG(8) & 0xFFu) == 0u, \
+                   ARG(9) & 0xFFu)) \
     X(VIBEOS_NT_NR_NtUnlockFile, NtUnlockFile, FCNTL, \
       PTRS(OUT(1, sizeof(vibeos_nt_iosb_t)), IN(2, 8), IN(3, 8)), \
       nt_unlock_file(ARG(0), ARG(1), ARG(2), ARG(3))) \

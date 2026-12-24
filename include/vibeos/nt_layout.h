@@ -31,6 +31,17 @@
 #define VIBEOS_STATUS_OBJECT_TYPE_MISMATCH   0xC0000024u
 #define VIBEOS_STATUS_DLL_NOT_FOUND          0xC0000135u
 #define VIBEOS_STATUS_ENTRYPOINT_NOT_FOUND   0xC0000139u
+#define VIBEOS_STATUS_INVALID_DEVICE_REQUEST 0xC0000010u
+#define VIBEOS_STATUS_INSTANCE_NOT_AVAILABLE 0xC00000ABu
+#define VIBEOS_STATUS_PIPE_NOT_AVAILABLE     0xC00000ACu
+#define VIBEOS_STATUS_INVALID_PIPE_STATE     0xC00000ADu
+#define VIBEOS_STATUS_ILLEGAL_FUNCTION       0xC00000AFu
+#define VIBEOS_STATUS_PIPE_DISCONNECTED      0xC00000B0u
+#define VIBEOS_STATUS_PIPE_CLOSING           0xC00000B1u
+#define VIBEOS_STATUS_PIPE_CONNECTED         0xC00000B2u
+#define VIBEOS_STATUS_PIPE_LISTENING         0xC00000B3u
+#define VIBEOS_STATUS_IO_TIMEOUT             0xC00000B5u
+#define VIBEOS_STATUS_PIPE_EMPTY             0xC00000D9u
 #define VIBEOS_STATUS_PIPE_BROKEN            0xC000014Bu
 #define VIBEOS_STATUS_NO_MEMORY              0xC0000017u
 #define VIBEOS_STATUS_INVALID_IMAGE_FORMAT   0xC000007Bu
@@ -43,6 +54,7 @@
 #define VIBEOS_STATUS_USER_APC               0x000000C0u
 #define VIBEOS_STATUS_ALERTED                0x00000101u
 #define VIBEOS_STATUS_TIMEOUT                0x00000102u
+#define VIBEOS_STATUS_PENDING                0x00000103u
 #define VIBEOS_STATUS_OBJECT_NAME_EXISTS     0x40000000u
 #define VIBEOS_STATUS_OBJECT_NAME_INVALID    0xC0000033u
 #define VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND  0xC0000034u
@@ -236,6 +248,23 @@ typedef struct {
 #define VIBEOS_USTR_SIZE            0x10u
 
 /* ---- the services' structures ----------------------------------------------------- */
+
+/* Named pipes: an instance's state (FILE_PIPE_*_STATE), the controls of
+ * NtFsControlFile that are theirs, the classes FilePipeInformation and
+ * FilePipeLocalInformation, and where the name begins in
+ * FILE_PIPE_WAIT_FOR_BUFFER and the bytes in FILE_PIPE_PEEK_BUFFER. */
+#define VIBEOS_NT_PIPE_DISCONNECTED 1u
+#define VIBEOS_NT_PIPE_LISTENING    2u
+#define VIBEOS_NT_PIPE_CONNECTED    3u
+#define VIBEOS_NT_PIPE_CLOSING      4u
+#define VIBEOS_FSCTL_PIPE_DISCONNECT 0x00110004u
+#define VIBEOS_FSCTL_PIPE_LISTEN     0x00110008u
+#define VIBEOS_FSCTL_PIPE_PEEK       0x0011400Cu
+#define VIBEOS_FSCTL_PIPE_WAIT       0x00110018u
+#define VIBEOS_NT_FILE_PIPE       23u
+#define VIBEOS_NT_FILE_PIPE_LOCAL 24u
+#define VIBEOS_NT_PIPE_WAIT_NAME 14u
+#define VIBEOS_NT_PIPE_PEEK_DATA 16u
 
 /* IO_STATUS_BLOCK: the status (or a pointer, unioned), then Information. */
 typedef struct {

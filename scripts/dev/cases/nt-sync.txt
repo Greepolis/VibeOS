@@ -140,3 +140,21 @@
 +++ new
     (void)signal_one(signal);
     return nt_wait_after(1u, &h, 0, (int)(alertable & 0xFFu), timeout, 0);
+
+### a keyed event cannot be waited on as an object (WO-011)
+--- old
+static int keyed_signaled(nt_ob_t *o, uint32_t tid) {
+    (void)o;
+    (void)tid;
+    return 1;
++++ new
+static int keyed_signaled(nt_ob_t *o, uint32_t tid) {
+    (void)o;
+    (void)tid;
+    return 0;
+
+### an absolute deadline leaves the wall clock out
+--- old
+        uint64_t sys = nt_ticks_to_filetime(now);   /* what NtQuerySystemTime says, or the wait never ends */
++++ new
+        uint64_t sys = VIBEOS_NT_EPOCH_DELTA + now * per;

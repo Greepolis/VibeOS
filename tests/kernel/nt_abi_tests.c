@@ -16,6 +16,7 @@
 #include "vibeos/nt_layout.h"
 #include "vibeos/ksvc.h"
 #include "vibeos/filelock.h"
+#include "vibeos/pipe.h"
 #include "vibeos/ntreg.h"
 #include "vibeos/vfs.h"
 
@@ -219,6 +220,20 @@ static void t_process(void) {
              0xFFFFFFFF00000103ull, 0, 0, &how);
     expect(how == KF_EXITED && kf_exit_code() == 0x103u,
            "NtTerminateProcess of oneself ends the process with its status");
+}
+
+/* An absolute time is the system time's: with the wall clock left out of one
+ * of them, a wait until a moment from now ended decades later. */
+static void t_absolute_wait(void) {
+    uint64_t t = kf_ualloc(8), before;
+
+    fresh(34);
+    (void)nt(VIBEOS_NT_NR_NtQuerySystemTime, t, 0, 0, 0, 0);
+    *(uint64_t *)kf_uptr(t) += 500000u;   /* 50 ms: five ticks */
+    before = ks_ticks();
+    expect(nt(VIBEOS_NT_NR_NtDelayExecution, 0, t, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               ks_ticks() - before == 5u,
+           "a wait until a system time ends at that time");
 }
 
 static void t_system(void) {
@@ -1077,6 +1092,40 @@ static void t_file_information(void) {
                create_file(&h2, &info, rw, "\\??\\C:\\tmp\\info.txt", 1, 0) ==
                    ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND),
            "FileRenameInformation moves the file to its new name");
+    expect(file_info(1, h, buf, 20u + 2u * (uint32_t)strlen(to), 10, &n) == ST(VIBEOS_STATUS_SUCCESS),
+           "a file moved onto its own name is where it was asked to be");
+    expect(create_file(&h2, &info, rw, "\\??\\C:\\tmp\\nowhere\\a.txt", 1, 0) ==
+                   ST(VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND) &&
+               create_file(&h2, &info, rw, "\\??\\C:\\tmp\\nowhere\\a.txt", 2, 0) ==
+                   ST(VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND),
+           "a directory that is not there is the path not found, not the name");
+    expect(create_file(&h2, &info, VIBEOS_GENERIC_WRITE, "\\??\\C:\\tmp", 1, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               rw_file(1, h2, 0, buf, 3, 0, &n) != ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtClose, h2, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               create_file(&h2, &info, VIBEOS_GENERIC_WRITE, "\\??\\C:\\tmp", 5, 0) ==
+                   ST(VIBEOS_STATUS_FILE_IS_A_DIRECTORY),
+           "a directory opens to be added to; it is not written through, nor overwritten");
+    {
+        vibeos_cred_t *cr = &ks_ps(ks_current())->cred, saved = *cr;
+        uint64_t h3 = 0;
+        long as_user;
+
+        expect(create_file(&h2, &info, VIBEOS_GENERIC_READ, "\\??\\C:\\tmp\\roots", 2, 1) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   nt(VIBEOS_NT_NR_NtClose, h2, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS), "a directory of root's");
+        cr->euid = cr->fsuid = 1000u;
+        as_user = create_file(&h2, &info, 2u /* FILE_ADD_FILE */, "\\??\\C:\\tmp\\roots", 1, 0);
+        *cr = saved;
+        expect(as_user == ST(VIBEOS_STATUS_ACCESS_DENIED), "is not opened by another user to be added to");
+        g_share = 0;
+        expect(create_file(&h2, &info, VIBEOS_GENERIC_WRITE, "\\??\\NUL", 5, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   create_file(&h3, &info, rw, "\\??\\nul", 5, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   rw_file(1, h2, 0, buf, 3, 0, &n) == ST(VIBEOS_STATUS_SUCCESS) && n == 3u &&
+                   rw_file(0, h3, 0, buf, 3, 0, &n) == ST(VIBEOS_STATUS_END_OF_FILE) &&
+                   nt(VIBEOS_NT_NR_NtClose, h2, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   nt(VIBEOS_NT_NR_NtClose, h3, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+               "NUL is opened by everybody at once, takes what is written and gives nothing");
+        g_share = 7u;
+    }
     /* WO-070: a second name for the same file. */
     {
         static const char second[] = "\\??\\C:\\tmp\\second.txt";
@@ -1436,13 +1485,16 @@ static void t_names(void) {
 }
 
 /* NtLockFile (lock) or NtUnlockFile on [off, off + len) through `h`. */
+static uint64_t g_lock_now = 1;   /* FailImmediately */
+static uint64_t g_unlock_h;
+
 static long lock_file(int lock, uint64_t h, uint64_t off, uint64_t len, int exclusive) {
     uint64_t iosb = kf_ualloc(16), o = kf_ualloc(8), l = kf_ualloc(8);
 
     *(uint64_t *)kf_uptr(o) = off;
     *(uint64_t *)kf_uptr(l) = len;
     if (lock) {
-        uint64_t rest[6] = { iosb, o, l, 0, 1, (uint64_t)exclusive };
+        uint64_t rest[6] = { iosb, o, l, 0, g_lock_now, (uint64_t)exclusive };
 
         kf_next_sp(stack_args(rest, 6));
         return nt(VIBEOS_NT_NR_NtLockFile, h, 0, 0, 0, 0);
@@ -1452,6 +1504,10 @@ static long lock_file(int lock, uint64_t h, uint64_t off, uint64_t len, int excl
         kf_next_sp(stack_args(rest, 1));
         return nt(VIBEOS_NT_NR_NtUnlockFile, h, iosb, o, l, 0);
     }
+}
+
+static void unlock_meanwhile(void) {
+    (void)lock_file(0, g_unlock_h, 4, 4, 0);
 }
 
 /* W4 step 7: share modes at open, and locks that refuse. */
@@ -1487,6 +1543,14 @@ static void t_share_and_locks(void) {
     expect(lock_file(1, a, 4, 4, 1) == ST(VIBEOS_STATUS_SUCCESS) &&
                lock_file(1, b, 6, 4, 0) == ST(VIBEOS_STATUS_LOCK_NOT_GRANTED),
            "an exclusive lock refuses another handle's overlapping lock");
+    g_lock_now = 0;
+    g_unlock_h = a;
+    kf_on_wait(unlock_meanwhile);
+    expect(lock_file(1, b, 6, 4, 0) == ST(VIBEOS_STATUS_SUCCESS), "or has it wait until the lock is given back (WO-006)");
+    kf_on_wait(0);
+    g_lock_now = 1;
+    expect(lock_file(0, b, 6, 4, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               lock_file(1, a, 4, 4, 1) == ST(VIBEOS_STATUS_SUCCESS), "and gives it back in its turn");
     {
         uint64_t ra = 0;
 
@@ -2326,6 +2390,10 @@ static void t_timers(void) {
         uint64_t t = kf_ualloc(8);
 
         *(int64_t *)kf_uptr(t) = -100000;
+        expect(nt(VIBEOS_NT_NR_NtCreateKeyedEvent, out, 0x001F0003u, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   nt(VIBEOS_NT_NR_NtWaitForSingleObject, *(uint64_t *)kf_uptr(out), 0, t, 0, 0) ==
+                       ST(VIBEOS_STATUS_SUCCESS),
+               "a wait on a keyed event itself ends at once (WO-011)");
         expect(nt(VIBEOS_NT_NR_NtCreateKeyedEvent, out, 0x000F0003u, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
                "a keyed event");
         h = *(uint64_t *)kf_uptr(out);
@@ -4121,7 +4189,7 @@ static void t_alert_by_thread_id(void) {
     expect(nt(VIBEOS_NT_NR_NtAlertThreadByThreadId, 9999, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_CID),
            "a thread that does not exist is refused");
     (void)kf_spawn(64, 64);   /* a thread of another process */
-    expect(nt(VIBEOS_NT_NR_NtAlertThreadByThreadId, 64, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_CID),
+    expect(nt(VIBEOS_NT_NR_NtAlertThreadByThreadId, 64, 0, 0, 0, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED),
            "and so is another process's thread (M-166)");
 }
 
@@ -4394,6 +4462,164 @@ static void t_data_sections(void) {
     expect(kf_uaccess_under_mm() == 0u, "no store into the program's memory under its own mm lock");
 }
 
+/* ---- named pipes (WO-013) ------------------------------------------------------------ */
+
+static uint64_t g_pipe_info;   /* the status block's Information after the last call */
+
+/* NtCreateNamedPipeFile: both ways, `max` instances, of messages or not. */
+static long pipe_make(uint64_t *h, const char *name, uint32_t disposition, uint32_t type, uint32_t max,
+                      uint32_t share) {
+    uint64_t out = kf_ualloc(8), io = kf_ualloc(16);
+    uint64_t rest[10] = { share, disposition, 0, type, type, 0, max, 4096, 4096, 0 };
+    long st = (kf_next_sp(stack_args(rest, 10)), nt(VIBEOS_NT_NR_NtCreateNamedPipeFile, out, 0xC0100000u, oattr(name, 0), io, 0));
+
+    *h = *(uint64_t *)kf_uptr(out);
+    return st;
+}
+
+static long pipe_join(uint64_t *h, const char *name, uint32_t want) {
+    uint64_t info;
+
+    return create_file(h, &info, want, name, 1, 0x40);
+}
+
+static long pipe_io(int write, uint64_t h, void *data, uint32_t len) {
+    uint64_t io = kf_ualloc(16), buf = kf_ualloc(len + 1u);
+    uint64_t rest[5] = { io, buf, len, 0, 0 };
+    long st;
+
+    if (write) {
+        memcpy(kf_uptr(buf), data, len);
+    }
+    kf_next_sp(stack_args(rest, 5));
+    st = nt(write ? VIBEOS_NT_NR_NtWriteFile : VIBEOS_NT_NR_NtReadFile, h, 0, 0, 0, 0);
+    g_pipe_info = ((vibeos_nt_iosb_t *)kf_uptr(io))->information;
+    if (!write) {
+        memcpy(data, kf_uptr(buf), len);
+    }
+    return st;
+}
+
+static long pipe_control(uint64_t h, uint32_t code, const void *in, uint32_t in_len, void *out, uint32_t out_len) {
+    uint64_t io = kf_ualloc(16), i = kf_ualloc(in_len + 8u), o = kf_ualloc(out_len + 8u);
+    uint64_t rest[6] = { io, code, i, in_len, o, out_len };
+    long st;
+
+    if (in_len) {
+        memcpy(kf_uptr(i), in, in_len);
+    }
+    kf_next_sp(stack_args(rest, 6));
+    st = nt(VIBEOS_NT_NR_NtFsControlFile, h, 0, 0, 0, 0);
+    g_pipe_info = ((vibeos_nt_iosb_t *)kf_uptr(io))->information;
+    if (out_len) {
+        memcpy(out, kf_uptr(o), out_len);
+    }
+    return st;
+}
+
+static uint64_t g_late;
+static void client_comes(void) { (void)pipe_join(&g_late, "\\??\\pipe\\t", 0xC0100000u); }
+static void client_writes(void) { (void)pipe_io(1, g_late, "late", 4); }
+
+static void t_pipes(void) {
+    uint64_t s, c, s2, root;
+    uint32_t peek[8];
+    char b[16];
+    struct {
+        int64_t timeout;
+        uint32_t bytes;
+        uint8_t given, pad;
+        uint16_t name[4];
+    } w = { -100000, 2, 1, 0, { 't' } };   /* 10 ms */
+
+    fresh(63);
+    expect(pipe_join(&c, "\\??\\pipe\\t", 0xC0100000u) == ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND),
+           "a pipe nobody made is not there");
+    expect(pipe_make(&s, "\\??\\pipe\\t", 2, 0, 1, 3) == ST(VIBEOS_STATUS_SUCCESS), "a named pipe is made");
+    expect(pipe_make(&s2, "\\??\\PIPE\\T", 3, 0, 1, 3) == ST(VIBEOS_STATUS_INSTANCE_NOT_AVAILABLE),
+           "with as many instances as its maker said, by any case of its name");
+    expect(pipe_io(0, s, b, 4) == ST(VIBEOS_STATUS_PIPE_LISTENING), "nobody to read from yet");
+    kf_on_wait(client_comes);
+    expect(pipe_control(s, VIBEOS_FSCTL_PIPE_LISTEN, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "a listen returns when a client comes");
+    c = g_late;
+    expect(pipe_control(s, VIBEOS_FSCTL_PIPE_LISTEN, 0, 0, 0, 0) == ST(VIBEOS_STATUS_PIPE_CONNECTED),
+           "and says so if one was there");
+    expect(pipe_join(&s2, "\\??\\pipe\\t", 0xC0100000u) == ST(VIBEOS_STATUS_PIPE_NOT_AVAILABLE),
+           "a second client finds it busy");
+    expect(pipe_io(1, c, "question", 8) == ST(VIBEOS_STATUS_SUCCESS) && g_pipe_info == 8u &&
+               pipe_io(0, s, b, 16) == ST(VIBEOS_STATUS_SUCCESS) && g_pipe_info == 8u && !memcmp(b, "question", 8),
+           "what the client writes the server reads");
+    kf_on_wait(client_writes);
+    expect(pipe_io(0, s, b, 16) == ST(VIBEOS_STATUS_SUCCESS) && g_pipe_info == 4u && !memcmp(b, "late", 4),
+           "waiting for it if it must");
+    expect(pipe_io(1, s, "answer", 6) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_control(c, VIBEOS_FSCTL_PIPE_PEEK, 0, 0, peek, 19) == ST(VIBEOS_STATUS_BUFFER_OVERFLOW) &&
+               peek[0] == VIBEOS_NT_PIPE_CONNECTED && peek[1] == 6u && !memcmp(&peek[4], "ans", 3) &&
+               g_pipe_info == 19u && pipe_io(0, c, b, 16) == ST(VIBEOS_STATUS_SUCCESS) && g_pipe_info == 6u,
+           "a peek shows what is there and takes none of it");
+    expect(nt(VIBEOS_NT_NR_NtClose, c, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_io(0, s, b, 4) == ST(VIBEOS_STATUS_PIPE_BROKEN) &&
+               pipe_io(1, s, b, 4) == ST(VIBEOS_STATUS_PIPE_CLOSING), "a client gone is told to both");
+    expect(pipe_control(s, VIBEOS_FSCTL_PIPE_DISCONNECT, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_join(&c, "\\??\\pipe\\t", 0xC0100000u) == ST(VIBEOS_STATUS_PIPE_NOT_AVAILABLE),
+           "an instance let go is nobody's until it listens again");
+    expect(pipe_join(&root, "\\??\\pipe\\", 0x80u) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_control(root, VIBEOS_FSCTL_PIPE_WAIT, &w, 16, 0, 0) == ST(VIBEOS_STATUS_IO_TIMEOUT),
+           "a wait for one ends at its time");
+    kf_on_wait(client_comes);
+    expect(pipe_control(s, VIBEOS_FSCTL_PIPE_LISTEN, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_io(1, s, "lost", 4) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_control(s, VIBEOS_FSCTL_PIPE_DISCONNECT, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_io(0, g_late, b, 4) == ST(VIBEOS_STATUS_PIPE_DISCONNECTED),
+           "a client let go reads nothing more");
+    /* Another user's: nobody else's to open, nor to serve under. */
+    ks_ps(ks_current())->cred.euid = ks_ps(ks_current())->cred.fsuid = 1000u;
+    expect(pipe_join(&c, "\\??\\pipe\\t", 0xC0100000u) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               pipe_make(&c, "\\??\\pipe\\t", 3, 0, 1, 3) == ST(VIBEOS_STATUS_ACCESS_DENIED),
+           "another user's pipe is refused");
+    ks_ps(ks_current())->cred.euid = ks_ps(ks_current())->cred.fsuid = 0u;
+    (void)nt(VIBEOS_NT_NR_NtClose, s, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, g_late, 0, 0, 0, 0);
+    expect(pipe_join(&c, "\\??\\pipe\\t", 0xC0100000u) == ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND) &&
+               vibeos_pipe_in_use() == 0u, "closed, it is gone, and its bytes' pages with it");
+
+    /* Messages. */
+    expect(pipe_make(&s, "\\??\\pipe\\m", 2, 1, 2, 3) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_join(&c, "\\??\\pipe\\m", 0xC0100000u) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_io(1, c, "first", 5) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_io(1, c, "", 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_io(1, c, "third", 5) == ST(VIBEOS_STATUS_SUCCESS), "messages are written");
+    expect(pipe_control(s, VIBEOS_FSCTL_PIPE_PEEK, 0, 0, peek, 32) == ST(VIBEOS_STATUS_SUCCESS) && peek[1] == 10u &&
+               peek[2] == 3u && peek[3] == 5u && g_pipe_info == 21u, "a peek counts them, and shows one");
+    expect(pipe_io(0, s, b, 3) == ST(VIBEOS_STATUS_BUFFER_OVERFLOW) && g_pipe_info == 3u &&
+               pipe_io(0, s, b, 16) == ST(VIBEOS_STATUS_SUCCESS) && g_pipe_info == 2u && !memcmp(b, "st", 2),
+           "a read stops at a message's end, and says when it goes on");
+    expect(pipe_io(0, s, b, 16) == ST(VIBEOS_STATUS_SUCCESS) && g_pipe_info == 0u &&
+               pipe_io(0, s, b, 16) == ST(VIBEOS_STATUS_SUCCESS) && g_pipe_info == 5u && !memcmp(b, "third", 5),
+           "an empty one too");
+    expect(pipe_io(1, s, "ab", 2) == ST(VIBEOS_STATUS_SUCCESS) && pipe_io(1, s, "cd", 2) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_io(0, c, b, 16) == ST(VIBEOS_STATUS_SUCCESS) && g_pipe_info == 4u && !memcmp(b, "abcd", 4),
+           "a client that reads bytes gets them all");
+    (void)nt(VIBEOS_NT_NR_NtClose, s, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, c, 0, 0, 0, 0);
+
+    expect(pipe_make(&s, "\\??\\pipe\\in", 2, 0, 1, 2) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_join(&c, "\\??\\pipe\\in", 0xC0100000u) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               pipe_join(&c, "\\??\\pipe\\in", 0x40100000u) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_io(0, c, b, 1) == ST(VIBEOS_STATUS_ACCESS_DENIED), "a pipe that goes one way goes only that way");
+    {
+        uint32_t n = 0;
+        char name[] = "\\??\\pipe\\q00";
+
+        while (n < 64u && (name[10] = (char)('a' + n / 16u), name[11] = (char)('a' + n % 16u),
+                           pipe_make(&s2, name, 2, 0, 1, 3) == ST(VIBEOS_STATUS_SUCCESS))) {
+            n++;
+        }
+        expect(n == 31u, "and a process has its share of them");
+    }
+}
+
 int test_nt_abi(void) {
     g_fail = 0;
     t_registry();
@@ -4401,6 +4627,8 @@ int test_nt_abi(void) {
     t_write_file();
     t_process();
     t_system();
+    t_absolute_wait();
+    t_pipes();
     t_blocks();
     t_events();
     t_spawn_utf8();
