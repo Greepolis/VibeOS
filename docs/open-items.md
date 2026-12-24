@@ -80,7 +80,6 @@ is [next-steps.md](next-steps.md).
 | WO-022 | `kernel32:module` hung with nothing printed, in sequence; in step 4's two boots it ran and stopped at AreFileApisANSI | open: not reproduced, with WO-021 |
 | WO-063 | `kernel32:process` starts `winver.exe`, which is not on the volume, and ends without a summary | open |
 | WO-064 | `kernel32:directory` runs to its end: 107 tests, 27 failures | open |
-| WO-069 | HeapCreate | open |
 | WO-071 | `kernel32:format_msg` runs to its end: 1,551 tests, 319 failures - message tables, width wrapping and the rest FormatMessage does not do | open |
 | WO-075 | `kernel32:environ` ends without a summary (rc 5) after its first test passes | open |
 | WO-077 | `kernel32:virtual` prints 40 failures and ends without a summary | open (with WO-001, WO-019) |
@@ -104,3 +103,4 @@ is [next-steps.md](next-steps.md).
 | WO-114 | S7: The console's input records are keys only: no mouse, focus, menu or window-size events; a cursor position GetConsoleScreenBufferInfo does not know; ... | open |
 | WO-115 | S7: FinalCommander's Windows build takes some forty seconds for its first listing of `C:\` on the gate's machine, where the Linux build takes a few: not yet ... | open |
 | WO-117 | W7 step 2's remote-thread check failed once (2026-12-10, 1 boot of 6 on the #224-#226 fixes, which touch neither NT nor thread creation): hello.exe printed ... | open (one occurrence; next: have the check print the child's exit status, 42 ... |
+| WO-118 | Watching a directory: ReadDirectoryChangesW is refused with ERROR_INVALID_FUNCTION (2026-12-24). It was missing, which ended FinalCommander once a directory ... | open |
