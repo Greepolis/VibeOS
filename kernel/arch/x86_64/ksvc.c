@@ -853,6 +853,10 @@ void ks_exec_interp_resolved(const char *path, uint64_t node_id, const void *mnt
 long ks_read_file_cached(const char *path, void *buf, uint32_t cap, uint32_t *out_id) {
     return hw_read_file_cached(path, buf, cap, out_id);
 }
+long ks_read_file_node(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_node_t *node, void *buf,
+                       uint32_t cap, uint32_t *out_id) {
+    return hw_read_file_node(mnt, path, node, buf, cap, out_id);
+}
 int ks_exec_refuse(vibeos_exec_fail_t why, const char *path, const char *detail) {
     return hw_exec_refuse(why, path, detail);
 }

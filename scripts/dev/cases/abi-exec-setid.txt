@@ -1,0 +1,37 @@
+# execve and the set-id bits (M-262), broken. Caught by t_exec_setid in
+# tests/kernel/linux_abi_tests.c, which sees who a program would run as when it
+# reaches the loader, and which file it is.
+#
+# Target source: kernel/abi/linux/proc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/abi/linux/proc.c scripts/dev/cases/abi-exec-setid.txt
+
+### a nosuid mount is not asked about
+--- old
+                         !(vibeos_fs_flags(file.mnt) & VIBEOS_MNT_NOSUID));
++++ new
+                         1);
+
+### the staged program is known by its path alone
+--- old
+        a->id != b->id || a->gen != b->gen ||
++++ new
+        0 || (0 && b) || 0 * a->id ||
+
+### a script's own bits are taken, not its interpreter's
+--- old
+    f->mnt = w.mnt;
+    f->node = w.node;
+    return 1;
++++ new
+    return 1;
+
+### no_new_privs is accepted and not kept
+--- old
+            ps->cred.no_new_privs = 1u;
++++ new
+
+### the program is read by its name again
+--- old
+        n = ks_read_file_node(f->mnt, path, &f->node, elf, elf_cap, &id);
++++ new
+        n = ks_read_file_cached(path, elf, elf_cap, &id);

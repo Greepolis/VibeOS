@@ -1658,7 +1658,27 @@ void ks_thread_regs(int child, int parent, const ks_regs_t *frame, uint64_t stac
 }
 
 static uint8_t g_exec_buf[4096];
-uint8_t *ks_exec_buffer(uint32_t *cap) { *cap = sizeof(g_exec_buf); return g_exec_buf; }
+/* Run once, between execve's look at the program and its reading of it. */
+void (*kf_exec_between)(void);
+uint8_t *ks_exec_buffer(uint32_t *cap) {
+    void (*fn)(void) = kf_exec_between;
+
+    kf_exec_between = 0;
+    if (fn) {
+        fn();
+    }
+    *cap = sizeof(g_exec_buf);
+    return g_exec_buf;
+}
+long ks_read_file_node(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_node_t *node, void *buf,
+                       uint32_t cap, uint32_t *out_id) {
+    uint32_t want = (uint32_t)(node->size < cap ? node->size : cap);
+    long got = mnt ? vibeos_fs_read_at(mnt, node, 0, buf, want) : kf_fs_read_at(0, node, 0, buf, want);
+
+    (void)path;
+    *out_id = 0;
+    return got < 0 ? -1 : (long)node->size;
+}
 /* What the check recorded for the loader (M-163), for the tests to read. */
 char kf_exec_interp_path[256];
 uint64_t kf_exec_interp_id;
@@ -1752,11 +1772,16 @@ int ks_exec_refuse(vibeos_exec_fail_t why, const char *path, const char *detail)
     (void)why; (void)path; (void)detail;
     return -VIBEOS_ENOENT;
 }
+/* What the last program to reach the loader was, and who it would run as. */
+vibeos_cred_t kf_exec_cred;
+char kf_exec_image[16];
 int ks_image_create(vibeos_image_t *img, vibeos_procstate_t *ps,
                     const unsigned char *elf, uint64_t len, uint64_t staged,
                     const char *const *argv, const char *const *envp,
                     const char *path, uint32_t file_id) {
-    (void)img; (void)ps; (void)elf; (void)len; (void)staged; (void)argv; (void)envp;
+    kf_exec_cred = ps->cred;
+    memcpy(kf_exec_image, elf, len < sizeof(kf_exec_image) ? len : sizeof(kf_exec_image));
+    (void)img; (void)staged; (void)argv; (void)envp;
     (void)path; (void)file_id;
     return -1;   /* no loader here: execve is tested up to the image */
 }

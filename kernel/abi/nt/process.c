@@ -247,6 +247,20 @@ uint32_t nt_process_ps_slot_get(uint64_t h, uint32_t need, vibeos_procstate_t **
     if (!ps) {
         return VIBEOS_STATUS_PROCESS_IS_TERMINATING;
     }
+    /* Asked again at every use: the process may have exec'd a set-user-ID
+     * program since the handle was made (M-262). */
+    {
+        vibeos_cred_t me, them;
+
+        nt_cred(&me);
+        ks_lock(&ps->files_lock, __func__);
+        them = ps->cred;
+        ks_unlock(&ps->files_lock);
+        if (vibeos_cred_may_inspect(&me, me.euid, me.egid, &them) < 0) {
+            ks_procstate_put(ps);
+            return VIBEOS_STATUS_ACCESS_DENIED;
+        }
+    }
     *out = ps;
     *slot = v.slot;
     *seq = v.seq;

@@ -637,7 +637,7 @@ static void case_startup_block(void) {
     }
     v = auxv_find(aux, VIBEOS_AT_SECURE);
     if (expect(v != 0, "AT_SECURE is missing")) {
-        expect(*v == 0ull, "AT_SECURE is set for a non-setuid exec");
+        expect(*v == 1ull, "AT_SECURE is not set where the effective ids are not the real ones");
     }
     v = auxv_find(aux, VIBEOS_AT_RANDOM);
     if (expect(v != 0, "AT_RANDOM is missing")) {

@@ -1,0 +1,12 @@
+# An NT handle outlives what its process was when it was opened (M-262). Caught by
+# t_open_process_cred in tests/kernel/nt_abi_tests.c.
+#
+# Target source: kernel/abi/nt/process.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/abi/nt/process.c scripts/dev/cases/nt-handle-setid.txt
+
+### the question is asked only at the opening
+--- old
+            ks_procstate_put(ps);
+            return VIBEOS_STATUS_ACCESS_DENIED;
++++ new
+            (void)0;

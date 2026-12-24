@@ -53,6 +53,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/auxv.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -884,6 +886,54 @@ static int process_checks(void) {
         }
     }
 
+    /* A set-user-ID program of root's, run by a user: this one, copied where no
+     * mount is nosuid. As root with AT_SECURE set; and as the user, without,
+     * once the bit is gone (M-262). */
+    if (getuid() == 0) {
+        static const char su[] = "/setid-check";
+        static char block[65536];
+        int k, in = open("/proc/self/exe", O_RDONLY), out = open(su, O_WRONLY | O_CREAT | O_TRUNC, 0755);
+        ssize_t n = 0;
+
+        while (in >= 0 && out >= 0 && (n = read(in, block, sizeof(block))) > 0) {
+            if (write(out, block, (size_t)n) != n) {
+                n = -1;
+                break;
+            }
+        }
+        if (in < 0 || out < 0 || n < 0) {
+            printf("SIG_FAIL: no set-user-ID copy: in=%d out=%d errno=%d\n", in, out, errno);
+            ok = 0;
+        }
+        close(in);
+        close(out);
+        for (k = 0; k < 2; k++) {
+            const int want = k == 0 ? 15 : 9;
+
+            if (chmod(su, k == 0 ? 04755 : 0755) != 0) {
+                printf("SIG_FAIL: chmod of the set-user-ID copy: errno=%d\n", errno);
+                ok = 0;
+            }
+            c = fork();
+            if (c == 0) {
+                char *const args[] = { "setid-check", "ids-check", 0 };
+                char *const envp[] = { 0 };
+
+                if (setresuid(1000, 1000, 1000) != 0) {
+                    _exit(64);
+                }
+                execve(su, args, envp);
+                _exit(65);
+            }
+            waitpid(c, &status, 0);
+            if (!WIFEXITED(status) || WEXITSTATUS(status) != want) {
+                printf("SIG_FAIL: a program %s its set-user-ID bit: status=0x%x\n", k ? "without" : "with", status);
+                ok = 0;
+            }
+        }
+        unlink(su);
+    }
+
     /* RLIMIT_STACK is a bound on the stack's growth: a child that lowers it to
      * 64 KiB and reaches 256 KiB down gets SIGSEGV (external review,
      * 2026-10-07: the limit was kept and never asked). It takes the signal on
@@ -1560,6 +1610,21 @@ int main(int argc, char **argv) {
     volatile long witness = 0x5A5A5A5A;
     int ok = 1;
 
+    if (argc > 1 && strcmp(argv[1], "ids-check") == 0) {
+        /* AT_SECURE as the kernel wrote it: musl's getauxval answers with its
+         * own comparison of the ids, whatever the kernel said. The vector
+         * follows the environment's end. */
+        unsigned long *av = (unsigned long *)(void *)(argv + argc + 1);
+        int secure = 0;
+
+        while (*av++) {
+        }
+        for (; av[0] != AT_NULL; av += 2) {
+            secure |= av[0] == AT_SECURE && av[1] != 0;
+        }
+        return (getuid() == 1000 ? 1 : 0) | (geteuid() == 0 ? 2 : 0) | (secure ? 4 : 0) |
+               (getauxval(AT_UID) == 1000 && getauxval(AT_EUID) == geteuid() ? 8 : 0);
+    }
     if (argc > 1 && strcmp(argv[1], "pending-check") == 0) {
         sigset_t p;
 

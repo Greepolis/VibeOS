@@ -1,0 +1,22 @@
+# What an exec makes of the ids (M-262), broken. Caught by t_exec_setid.
+#
+# Target source: kernel/sched/cred.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/sched/cred.c scripts/dev/cases/abi-exec-setid-cred.txt
+
+### the bits are ignored
+--- old
+    if (honour && !c->no_new_privs) {
++++ new
+    if (0 && honour) {
+
+### no_new_privs is not asked about
+--- old
+    if (honour && !c->no_new_privs) {
++++ new
+    if (honour) {
+
+### the saved ids are left behind
+--- old
+    c->suid = c->fsuid = c->euid;
+    c->sgid = c->fsgid = c->egid;
++++ new

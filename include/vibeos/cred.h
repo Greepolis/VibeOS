@@ -34,6 +34,7 @@ typedef struct {
     uint32_t gid, egid, sgid, fsgid;
     uint32_t ngroups;
     uint32_t groups[VIBEOS_NGROUPS];
+    uint32_t no_new_privs;   /* PR_SET_NO_NEW_PRIVS: set for good, and by every fork and exec */
 } vibeos_cred_t;
 
 /* What an access wants of a file, as the permission bits spell it. */
@@ -89,6 +90,12 @@ int vibeos_cred_setresgid(vibeos_cred_t *c, uint32_t rgid, uint32_t egid, uint32
 /* These two never fail: they return the id that was there, changed or not. */
 uint32_t vibeos_cred_setfsuid(vibeos_cred_t *c, uint32_t uid);
 uint32_t vibeos_cred_setfsgid(vibeos_cred_t *c, uint32_t gid);
+/* What an exec makes of them. `mode`, `uid` and `gid` are the program file's:
+ * its set-user-ID bit gives the effective user, its set-group-ID bit - only
+ * beside the group's execute bit, as Linux has it - the effective group, when
+ * `honour` (not a nosuid mount, not a script) and not no_new_privs. The saved
+ * and filesystem ids become the effective ones either way. */
+void vibeos_cred_exec(vibeos_cred_t *c, uint32_t mode, uint32_t uid, uint32_t gid, int honour);
 /* -EPERM unless privileged, -EINVAL for more groups than there is room for. */
 int vibeos_cred_setgroups(vibeos_cred_t *c, uint32_t n, const uint32_t *list);
 

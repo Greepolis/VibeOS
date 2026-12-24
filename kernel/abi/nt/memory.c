@@ -138,6 +138,12 @@ uint32_t nt_mm_get(uint64_t process, uint32_t need, nt_mm_t *m) {
         m->ps = 0;
         return VIBEOS_STATUS_PROCESS_IS_TERMINATING;
     }
+    /* An exec gives the task its new state before its new address space: with
+     * the state asked about still its own, the space pinned is that one's. */
+    if (ks_ps(slot) != m->ps) {
+        nt_mm_put(m);
+        return VIBEOS_STATUS_PROCESS_IS_TERMINATING;
+    }
     m->slot = slot;
     m->seq = seq;
     return VIBEOS_STATUS_SUCCESS;

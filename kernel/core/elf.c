@@ -674,8 +674,10 @@ uint64_t vibeos_elf_build_stack(void *buf, uint64_t buf_len, uint64_t stack_top,
         /* USER_HZ is 100 on Linux whatever the timer does; a program that
          * reads AT_CLKTCK to scale times() must not fall back to a guess. */
         *slot++ = VIBEOS_AT_CLKTCK; *slot++ = VIBEOS_USER_HZ;
-        /* No setuid exec exists, so no exec is ever a secure-mode one. */
-        *slot++ = VIBEOS_AT_SECURE; *slot++ = 0;
+        /* A program running as somebody other than who started it: its C
+         * library must not take LD_PRELOAD and the like from them (M-262). */
+        *slot++ = VIBEOS_AT_SECURE;
+        *slot++ = (desc->uid != desc->euid || desc->gid != desc->egid) ? 1u : 0u;
         if (desc->random16) {
             *slot++ = VIBEOS_AT_RANDOM; *slot++ = at;
             at += 16u;

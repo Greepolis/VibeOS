@@ -7,6 +7,6 @@
 
 ### exec does not carry the credentials over
 --- old
-            nps->cred = ops->cred;
+    nps->cred = ops->cred;
 +++ new
-            (void)0;
+    (void)0;

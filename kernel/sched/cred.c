@@ -100,6 +100,22 @@ int vibeos_cred_may_own(const vibeos_cred_t *c, uint32_t owner) {
  * "drop privileges, do the work, take them back" possible with the saved id
  * and "drop them for good" possible by setting all three. */
 
+void vibeos_cred_exec(vibeos_cred_t *c, uint32_t mode, uint32_t uid, uint32_t gid, int honour) {
+    if (honour && !c->no_new_privs) {
+        if (mode & 0004000u) {
+            c->euid = uid;
+        }
+        if ((mode & 0002010u) == 0002010u) {
+            c->egid = gid;
+        }
+    }
+    /* Carried over unchanged, a program that had dropped root into its saved
+     * id and then exec'd something else handed that program root to take back
+     * with setuid (external review, 2026-10-07). */
+    c->suid = c->fsuid = c->euid;
+    c->sgid = c->fsgid = c->egid;
+}
+
 int vibeos_cred_setuid(vibeos_cred_t *c, uint32_t uid) {
     if (privileged(c)) {
         c->uid = c->euid = c->suid = c->fsuid = uid;   /* for good: no way back */

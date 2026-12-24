@@ -821,6 +821,8 @@ typedef struct {
 /* prctl and arch_prctl (linux/prctl.h, asm/prctl.h). */
 #define LINUX_PR_SET_NAME 15
 #define LINUX_PR_GET_NAME 16
+#define LINUX_PR_SET_NO_NEW_PRIVS 38
+#define LINUX_PR_GET_NO_NEW_PRIVS 39
 #define LINUX_ARCH_SET_GS 0x1001
 #define LINUX_ARCH_SET_FS 0x1002
 #define LINUX_ARCH_GET_FS 0x1003

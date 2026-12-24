@@ -1,0 +1,11 @@
+# A set-user-ID program's C library is told so (M-262): AT_SECURE. SIGNAL.ELF runs
+# a set-user-ID copy of itself as a user. Expect signal_delivery_broken.
+#
+# Target source: kernel/core/elf.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/core/elf.c scripts/dev/cases/abi-exec-setid-boot.txt
+
+### AT_SECURE is always clear
+--- old
+        *slot++ = (desc->uid != desc->euid || desc->gid != desc->egid) ? 1u : 0u;
++++ new
+        *slot++ = 0u;

@@ -2995,6 +2995,14 @@ static void t_open_process_cred(void) {
            "nor one of its own uid that keeps root as its saved id");
     expect(open_pid(72, &h) == ST(VIBEOS_STATUS_SUCCESS),
            "it opens a process whose ids are all its own");
+    {
+        uint64_t buf = kf_ualloc(8), n = kf_ualloc(8);
+
+        ks_ps(mine)->cred.euid = ks_ps(mine)->cred.suid = 0u;   /* it has exec'd a set-user-ID program */
+        expect(vm_rw(VIBEOS_NT_NR_NtReadVirtualMemory, h, 0x10000u, buf, 8u, &n) == ST(VIBEOS_STATUS_ACCESS_DENIED),
+               "a handle from before the process gained ids reads nothing after (M-262)");
+        ks_ps(mine)->cred = user;
+    }
     kf_set_current(root);
     expect(open_pid(72, &h) == ST(VIBEOS_STATUS_SUCCESS), "and the superuser opens anybody's");
 }

@@ -295,6 +295,11 @@ uint8_t *ks_exec_buffer(uint32_t *cap);
  * forgets it. */
 void ks_exec_interp_resolved(const char *path, uint64_t node_id, const void *mnt);
 long ks_read_file_cached(const char *path, void *buf, uint32_t cap, uint32_t *out_id);
+/* The same for a file already found: read by its node, so what is run is the
+ * file whose permissions and owner were looked at, whatever the name is given
+ * to meanwhile (M-262). */
+long ks_read_file_node(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_node_t *node, void *buf,
+                       uint32_t cap, uint32_t *out_id);
 int ks_exec_refuse(vibeos_exec_fail_t why, const char *path, const char *detail);
 int ks_image_create(vibeos_image_t *img, vibeos_procstate_t *ps,
                     const unsigned char *elf, uint64_t len, uint64_t staged,

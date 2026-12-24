@@ -9168,6 +9168,92 @@ static void t_issue_creds(void) {
            "kill of another user's process whose leader has ended is EPERM");
 }
 
+/* execve and the set-id bits (M-262), as far as the loader: who the program
+ * would run as, and that it is the file that was looked at. */
+static void exec_swap(void) {
+    vibeos_fsmount_t *m = 0;
+    const char *tail = 0;
+
+    /* Not a system call: this runs inside one. */
+    expect(vibeos_fs_resolve("/tmp/x", &m, &tail) == 0 && m && vibeos_fs_rename(m, "/x/su", "/x/was", 0) == 0 &&
+               vibeos_fs_rename(m, "/x/evil", "/x/su", 0) == 0,
+           "the user's program takes the other's name");
+}
+
+static void t_exec_setid(void) {
+    extern vibeos_cred_t kf_exec_cred;
+    extern char kf_exec_image[16];
+    extern void (*kf_exec_between)(void);
+    vibeos_cred_t *c = &kf_exec_cred;
+    vibeos_fsmount_t *m = 0;
+    const char *tail = 0;
+    uint8_t elf[128];
+    uint64_t u = kf_ualloc(sizeof(elf));
+    int root = ks_current();
+    long fd;
+    int i;
+
+    memset(elf, 0, sizeof(elf));
+    memcpy(elf, "\x7f" "ELF\2\1\1", 7);
+    elf[16] = 2; elf[18] = 62; elf[20] = 1; elf[26] = 0x40; elf[32] = 64; elf[52] = 64; elf[54] = 56; elf[56] = 1;
+    elf[64] = 1; elf[68] = 5; elf[82] = 0x40; elf[90] = 0x40; elf[96] = 120; elf[104] = 120; elf[113] = 0x10;
+    (void)SYS2(83, ustr("/tmp/x"), 0777);
+    (void)SYS2(90, ustr("/tmp/x"), 0777);
+    for (i = 0; i < 2; i++) {
+        const char *name = i ? "/tmp/x/evil" : "/tmp/x/su";
+
+        elf[8] = i ? 'e' : 's';   /* e_ident's padding: which of the two it is */
+        memcpy(kf_uptr(u), elf, sizeof(elf));
+        fd = tmp_open(name, 0x241, 0755);
+        expect(fd >= 0 && SYS3(1, (uint64_t)fd, u, sizeof(elf)) == (long)sizeof(elf), "a program written");
+        (void)SYS1(3, (uint64_t)fd);
+    }
+    expect(SYS3(92, ustr("/tmp/x/su"), 7, 8) == 0 && SYS2(90, ustr("/tmp/x/su"), 06755) == 0 &&
+               SYS3(92, ustr("/tmp/x/evil"), 1000, 1000) == 0 && SYS2(90, ustr("/tmp/x/evil"), 0755) == 0,
+           "one is somebody's, with both bits, and one the user's");
+    (void)become_child();
+    expect(SYS3(119, 1000, 1000, 1000) == 0 && SYS3(117, 1000, 1000, 1000) == 0, "a user");
+    expect(SYS3(59, ustr("/tmp/x/evil"), 0, 0) == -VIBEOS_ENOMEM && c->euid == 1000 && c->egid == 1000,
+           "a program without the bits reaches the loader as its caller");
+    expect(SYS3(59, ustr("/tmp/x/su"), 0, 0) == -VIBEOS_ENOMEM && c->uid == 1000 && c->euid == 7 && c->suid == 7 &&
+               c->fsuid == 7 && c->gid == 1000 && c->egid == 8 && c->sgid == 8 && c->fsgid == 8,
+           "one with them as its owner and group, the real ids kept");
+    expect(SYS0(107) == 1000 && SYS0(108) == 1000, "and an exec that fails changes nobody");
+    if (vibeos_fs_resolve("/tmp/x/su", &m, &tail) == 0 && m) {
+        uint32_t was = vibeos_fs_flags(m);
+
+        vibeos_fs_set_flags(m, was | VIBEOS_MNT_NOSUID);
+        expect(SYS3(59, ustr("/tmp/x/su"), 0, 0) == -VIBEOS_ENOMEM && c->euid == 1000 && c->egid == 1000,
+               "on a nosuid mount the bits mean nothing");
+        vibeos_fs_set_flags(m, was);
+    }
+    tmp_put("/tmp/x/script", "#!/tmp/x/evil\n");
+    expect(SYS2(90, ustr("/tmp/x/script"), 06755) == 0 && SYS3(59, ustr("/tmp/x/script"), 0, 0) == -VIBEOS_ENOMEM &&
+               kf_exec_image[8] == 'e' && c->euid == 1000, "a script's own bits are nobody's");
+    tmp_put("/tmp/x/script2", "#!/tmp/x/su\n");
+    expect(SYS2(90, ustr("/tmp/x/script2"), 0755) == 0 && SYS3(59, ustr("/tmp/x/script2"), 0, 0) == -VIBEOS_ENOMEM &&
+               kf_exec_image[8] == 's' && c->euid == 7, "its interpreter's are honoured, as on Linux");
+    expect(SYS2(157, 39, 0) == 0 && SYS2(157, 38, 0) == -VIBEOS_EINVAL && SYS3(157, 38, 1, 1) == -VIBEOS_EINVAL,
+           "no_new_privs starts unset, and is asked for with 1 and zeros");
+    (void)become_child();
+    expect(SYS2(157, 38, 1) == 0 && SYS2(157, 39, 0) == 1 && SYS3(59, ustr("/tmp/x/su"), 0, 0) == -VIBEOS_ENOMEM &&
+               c->euid == 1000 && c->egid == 1000 && c->no_new_privs == 1, "with it set the bits mean nothing");
+    (void)become_child();
+    expect(SYS2(157, 39, 0) == 1, "and a child has it");
+
+    /* The user's own file given the name between the look and the read. */
+    kf_set_current(root);
+    (void)become_child();
+    expect(SYS3(119, 1000, 1000, 1000) == 0 && SYS3(117, 1000, 1000, 1000) == 0, "a user again");
+    /* Another first, so that the one swapped is read and not staged still. */
+    expect(SYS3(59, ustr("/tmp/x/evil"), 0, 0) == -VIBEOS_ENOMEM && kf_exec_image[8] == 'e', "the user's own runs");
+    kf_exec_between = exec_swap;
+    expect(SYS3(59, ustr("/tmp/x/su"), 0, 0) == -VIBEOS_ENOMEM && (kf_exec_image[8] == 's' || c->euid == 1000),
+           "the file run is the file whose owner was taken");
+    expect(kf_exec_between == 0 && SYS3(59, ustr("/tmp/x/su"), 0, 0) == -VIBEOS_ENOMEM && kf_exec_image[8] == 'e' &&
+               c->euid == 1000, "and the next exec of the name is of the file it names now");
+}
+
 static void t_credentials(void) {
     uint64_t ids = kf_ualloc(16), list = kf_ualloc(16), buf = kf_ualloc(8);
     uint32_t *idp, *lp;
@@ -9361,6 +9447,10 @@ static void t_credentials(void) {
             kf_set_current(root);
         }
     }
+
+    kf_set_current(root);
+    t_exec_setid();
+    kf_set_current(root);
 
     /* Borrowed privileges: real 1000, effective root, and the way back kept. */
     user = become_child();

@@ -17,9 +17,23 @@
 
 static vibeos_lock_t g_exec_lock;
 
-static int linux_exec_cache_hit(const char *path) {
+/* The program file an exec runs, as its walk found it. */
+typedef struct {
+    vibeos_fsmount_t *mnt;
+    vibeos_fs_node_t node;
+} linux_exec_file_t;
+
+/* Whose bytes the staging buffer holds, beside their path: under g_exec_lock.
+ * By the path alone, a file given a staged one's name ran as the one before it
+ * - with a set-user-ID bit on the new one, somebody's own code as its owner. */
+static linux_exec_file_t g_exec_cached_file;
+
+static int linux_exec_cache_hit(const char *path, const linux_exec_file_t *f) {
+    const vibeos_fs_node_t *a = &g_exec_cached_file.node, *b = &f->node;
     uint32_t i;
-    if (__atomic_load_n(&g_exec_cached_len, __ATOMIC_ACQUIRE) <= 0) {
+    if (__atomic_load_n(&g_exec_cached_len, __ATOMIC_ACQUIRE) <= 0 || g_exec_cached_file.mnt != f->mnt ||
+        a->id != b->id || a->gen != b->gen || a->size != b->size || a->mtime_ns != b->mtime_ns ||
+        a->ctime_ns != b->ctime_ns) {
         return 0;
     }
     for (i = 0; i < sizeof(g_exec_cached); i++) {
@@ -1070,17 +1084,21 @@ static long linux_copy_user_argv(uint64_t uvec, linux_argv_t *out) {
  * buffer at the file's offsets - past its end, into the frame table. A glibc
  * program's .dynamic came out as free-frame descriptors and ld.so crashed on
  * a null DT_STRTAB, about one boot in three under the parallel corpus. */
-static long linux_exec_stage(const char *path, uint8_t *elf, uint32_t elf_cap, uint32_t *out_id) {
+static long linux_exec_stage(const char *path, const linux_exec_file_t *f, uint8_t *elf, uint32_t elf_cap,
+                             uint32_t *out_id) {
     long n;
     uint32_t id = 0;
     int stale = 0;
 
     *out_id = 0;
+    if (f->node.is_dir) {
+        return -1;
+    }
     {
         /* One snapshot of length and identity: a drop between the two reads
          * moves the generation, and makes this a miss (#249). */
         uint32_t gen = __atomic_load_n(&g_exec_cache_gen, __ATOMIC_ACQUIRE);
-        int hit = linux_exec_cache_hit(path);
+        int hit = linux_exec_cache_hit(path, f);
 
         id = __atomic_load_n(&g_exec_cached_id, __ATOMIC_ACQUIRE);
         n = __atomic_load_n(&g_exec_cached_len, __ATOMIC_ACQUIRE);
@@ -1094,7 +1112,7 @@ static long linux_exec_stage(const char *path, uint8_t *elf, uint32_t elf_cap, u
     {
         uint32_t gen0 = __atomic_load_n(&g_exec_cache_gen, __ATOMIC_ACQUIRE);
 
-        n = ks_read_file_cached(path, elf, elf_cap, &id);
+        n = ks_read_file_node(f->mnt, path, &f->node, elf, elf_cap, &id);
         /* A write-back during the read: these bytes may be the file before
          * it, so they are used once and not remembered (#249). Every exec
          * that reads this cache holds g_exec_lock, as this one does, so
@@ -1108,6 +1126,7 @@ static long linux_exec_stage(const char *path, uint8_t *elf, uint32_t elf_cap, u
             g_exec_cached[i] = path[i];
         }
         g_exec_cached[i] = 0;
+        g_exec_cached_file = *f;
         /* The identity before the length: a reader that sees the length sees
          * the identity that goes with it. */
         __atomic_store_n(&g_exec_cached_id, id, __ATOMIC_RELEASE);
@@ -1190,7 +1209,7 @@ static int linux_staged_read(void *ctx, uint64_t off, uint32_t len, void *buf) {
 /* Under g_exec_lock, with the file staged. 0: it is a program, load it.
  * 1: it is a script, and `path` and `argv` now name its interpreter.
  * Negative: what execve returns. */
-static long linux_exec_script(char *path, const char *name, const char *const **argv,
+static long linux_exec_script(char *path, linux_exec_file_t *f, const char *name, const char *const **argv,
                               const char *image, size_t n, uint32_t depth) {
     /* Two, because a nested script's new argv is built from the last one. */
     static linux_argv_t g_script_argv[2];
@@ -1297,6 +1316,8 @@ static long linux_exec_script(char *path, const char *name, const char *const **
         path[i] = w.path[i];
     }
     path[i] = 0;
+    f->mnt = w.mnt;
+    f->node = w.node;
     return 1;
 }
 
@@ -1304,6 +1325,7 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
                           uint64_t argv_uptr, uint64_t envp_uptr, uint64_t atflags) {
     char name[VIBEOS_PATH_MAX];     /* as the caller wrote it: argv[0] if none   */
     char path[VIBEOS_PATH_MAX];     /* absolute, from the working directory (A4) */
+    linux_exec_file_t file;         /* what `path` names, and is read from       */
     vibeos_image_t np;
     vibeos_procstate_t *nps, *ops;
     vibeos_task_t *t;
@@ -1383,6 +1405,8 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
             path[k] = w.path[k];
         }
         path[k] = 0;
+        file.mnt = w.mnt;
+        file.node = w.node;
     }
     fallback_argv[0] = name;
     fallback_argv[1] = 0;
@@ -1507,11 +1531,11 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
     for (k = 0;; k++) {
         long next;
 
-        n = linux_exec_stage(path, elf, elf_cap, &exec_id);
+        n = linux_exec_stage(path, &file, elf, elf_cap, &exec_id);
         if (n <= 0) {
             break;
         }
-        next = linux_exec_script(path, name, &argv, (const char *)elf, (size_t)n, k);
+        next = linux_exec_script(path, &file, name, &argv, (const char *)elf, (size_t)n, k);
         if (next == 0) {
             break;
         }
@@ -1558,6 +1582,18 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
         ks_unlock_preemptible(&g_exec_lock);
         return -VIBEOS_ENOMEM;
     }
+    /* Who runs it: who runs this one, but for the file's set-user-ID and
+     * set-group-ID bits (M-262). Before the image, whose AT_UID and AT_SECURE
+     * say it, and once: read again at the commit, a thread's setuid in between
+     * would leave the two different. The bits are those of the node the bytes
+     * were read from, a script's own are nobody's, and a Windows program has
+     * no such thing. */
+    ks_lock(&ops->files_lock, __func__);
+    nps->cred = ops->cred;
+    ks_unlock(&ops->files_lock);
+    vibeos_cred_exec(&nps->cred, file.node.mode, file.node.uid, file.node.gid,
+                     n >= 4 && elf[0] == 0x7fu && elf[1] == 'E' && elf[2] == 'L' && elf[3] == 'F' &&
+                         !(vibeos_fs_flags(file.mnt) & VIBEOS_MNT_NOSUID));
     if (ks_image_create(&np, nps, elf, (uint64_t)n,
                         (uint64_t)elf_cap, argv,
                         g_exec_envp.slot[0] ? g_exec_envp.slot : 0, path,
@@ -1742,19 +1778,7 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
             nps->cwd_node = ops->cwd_node;
             nps->cwd_gen = ops->cwd_gen;
             nps->umask = ops->umask;
-            /* Nor who is running it (L2). The first version copied this in
-             * fork and not here, so a program was whoever had the slot before
-             * it: one boot in six, root's shell was the self-test's user 1000
-             * and could not create a file. */
-            nps->cred = ops->cred;
-            /* And the saved and filesystem ids become the effective ones, as
-             * Linux's execve sets them. Carried over unchanged, a program that
-             * had dropped root into its saved id and then exec'd something
-             * else handed that program root to take back with setuid
-             * (external review, 2026-10-07). This kernel honours no set-user-ID
-             * bit, so the effective ids themselves do not change. */
-            nps->cred.suid = nps->cred.fsuid = nps->cred.euid;
-            nps->cred.sgid = nps->cred.fsgid = nps->cred.egid;
+            /* Who runs it was settled before the image was built. */
             nps->cpu_children = ops->cpu_children;   /* times() survives exec too */
             nps->ucpu_children = ops->ucpu_children;
             {
@@ -1907,7 +1931,7 @@ void vibeos_linux_reap(uint32_t pid) {
     (void)linux_wait_child(LINUX_P_PID, pid, LINUX_WNOHANG, 1, &w);
 }
 
-static long linux_sys_prctl(uint64_t op, uint64_t arg) {
+static long linux_sys_prctl(uint64_t op, uint64_t arg, uint64_t rest) {
     vibeos_task_t *t;
 
     if (ks_current() < 0) {
@@ -1929,6 +1953,25 @@ static long linux_sys_prctl(uint64_t op, uint64_t arg) {
             return -VIBEOS_EFAULT;
         }
         return 0;
+    }
+    /* A set-user-ID program started from here on gives nobody its owner
+     * (M-262). Never unset; the process's, like every credential here. */
+    if (op == LINUX_PR_SET_NO_NEW_PRIVS || op == LINUX_PR_GET_NO_NEW_PRIVS) {
+        vibeos_procstate_t *ps = ks_ps(ks_current());
+        int set = op == LINUX_PR_SET_NO_NEW_PRIVS;
+        long r = 0;
+
+        if (!ps || rest != 0u || arg != (set ? 1u : 0u)) {
+            return -VIBEOS_EINVAL;
+        }
+        ks_lock(&ps->files_lock, __func__);
+        if (set) {
+            ps->cred.no_new_privs = 1u;
+        } else {
+            r = (long)ps->cred.no_new_privs;
+        }
+        ks_unlock(&ps->files_lock);
+        return r;
     }
     return -VIBEOS_EINVAL;
 }
@@ -2521,7 +2564,7 @@ static long linux_sys_clone(const vibeos_call_t *c) {
     X(112, setsid,           SETSID,          NOPTR, linux_sys_setsid()) \
     X(124, getsid,           GETSID,          NOPTR, linux_sys_getsid(ARG(0))) \
     X(121, getpgid,          GETPGID,         NOPTR, linux_sys_getpgid(ARG(0))) \
-    X(157, prctl,            PRCTL,           PTRS(IN_IF(0, LINUX_PR_SET_NAME, 1, 16), OUT_IF(0, LINUX_PR_GET_NAME, 1, 16)), linux_sys_prctl(ARG(0), ARG(1))) \
+    X(157, prctl,            PRCTL,           PTRS(IN_IF(0, LINUX_PR_SET_NAME, 1, 16), OUT_IF(0, LINUX_PR_GET_NAME, 1, 16)), linux_sys_prctl(ARG(0), ARG(1), ARG(2) | ARG(3) | ARG(4))) \
     X(158, arch_prctl,       ARCH_PRCTL,      PTRS(OUT_IF(0, LINUX_ARCH_GET_FS, 1, 8), OUT_IF(0, LINUX_ARCH_GET_GS, 1, 8)), linux_sys_arch_prctl(ARG(0), ARG(1))) \
     X(186, gettid,           GETTID,          NOPTR, linux_sys_gettid()) \
     X(218, set_tid_address,  SET_TID_ADDRESS, NOPTR, linux_sys_set_tid_address(ARG(0))) \
