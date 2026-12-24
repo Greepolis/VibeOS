@@ -357,8 +357,15 @@ w_ps() {
         sleep 0.1
         n=$((n + 1))
     done
-    ps -o pid,ppid,pgid,stat > ps.txt
-    pp=$(awk -v p=$p '$1 == p { print $2 }' ps.txt)
+    # And until this shell is in its wait: it forks ps and only then waits for
+    # it, and on a slow machine ps has looked by then (M-118).
+    n=0
+    while :; do
+        ps -o pid,ppid,pgid,stat > ps.txt
+        pp=$(awk -v p=$p '$1 == p { print $2 }' ps.txt)
+        [ "$(awk -v pp=$pp '$1 == pp { print $4 }' ps.txt)" != S ] && [ $n -lt 50 ] || break
+        n=$((n + 1))
+    done
     awk -v p=$p '$1 == p { print "the child:", $4 }' ps.txt
     awk -v p=$p -v pp=$pp '$1 == p { g = $3 } $1 == pp { pg = $3; print "its parent:", $4 } END { print (g == pg ? "one group" : "two groups") }' ps.txt
     head -n 1 ps.txt
