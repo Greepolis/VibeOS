@@ -16,18 +16,18 @@ deliberately, with the reason - not forgotten).
 | WO-001 | W3 | No arena below four gigabytes: ZeroBits and address requirements are refused rather than honoured | `ntdll:virtual` (ten checks), `kernel32:virtual` test_VirtualProtect | open |
 | WO-002 | W3 | Write watches (MEM_WRITE_WATCH) are STATUS_NOT_SUPPORTED | `ntdll:virtual`, `kernel32:virtual` test_write_watch | open |
 | WO-003 | W3 | PAGE_GUARD and PAGE_NOCACHE are recorded, not enforced | - | open |
-| WO-004 | W3 | RtlCreateUserStack is missing | - | open |
+| WO-004 | W3 | RtlCreateUserStack is missing | - | closed 2026-12-24 (rtl/stack.c, with RtlFreeUserStack; a ZeroBits limit is still refused, WO-001) |
 | WO-005 | W4 | `ntdll:directory` fails 70 of 2,707 checks | `ntdll:directory` | open |
 | WO-006 | W4 | NtLockFile neither waits nor honours its Key | `ntdll:file` | open, in part (2026-12-24): it waits unless told to fail at once (`nt-openfile.txt`); its Key is still not honoured |
 | WO-007 | W5 | Another thread's context (Get/SetThreadContext on a running thread) | `ntdll:exception`, `kernel32:thread` | open |
 | WO-008 | W5 | Timer APC routines are not delivered | `kernel32:sync` | open |
-| WO-009 | W5 | A DLL's static TLS; FLS callbacks at a thread's end | `kernel32:thread` | open |
+| WO-009 | W5 | A DLL's static TLS; FLS callbacks at a thread's end | `kernel32:thread` | open in part: the callbacks run at a thread's, a fiber's and the process's end since 2026-12-24 (rtl/fls.c), and ExitThread frees the program's TLS block as returning does; a DLL's static TLS is missing |
 | WO-010 | W5 | Single-stepping: the trap flag is neither cleared nor delivered | `ntdll:exception` (2 failures) | open |
 | WO-011 | W5 | Keyed events waited on by a second thread time out | `ntdll:sync` (5 failures) | **closed 2026-12-24**: a keyed event's handle keeps SYNCHRONIZE and its second waiter is woken; `ntdll:sync` ends with 250 tests and no failure (the case that hung it was an absolute deadline read against the wrong clock, `nt-sync.txt`) |
 | WO-012 | W5 | SignalObjectAndWait: written in kernel32 as a signal then a wait, not atomic - NtSignalAndWaitForSingleObject is still MISSING | `kernel32:sync` 2808-2828 (4 failures) | closed (2026-12-24): NtSignalAndWaitForSingleObject signals once its caller is counted among the waiters, and kernel32 calls it |
 | WO-013 | W5 | Named pipes and object directories | `ntdll:om` (20+ failures), `kernel32:pipe` | open, in part (2026-12-24): named pipes are there, of bytes and of messages, synchronous (`nt-pipe.txt`; CreatePipe and the CreateNamedPipe family stand on them). Left: object directories and symbolic links (`ntdll:om` stops counting there), and an asynchronous listen, which is WO-113's |
-| WO-014 | W6 | Taking a handle *out of* another process (NtDuplicateObject with another source) | - | open |
-| WO-015 | W6 | NtQueryInformationProcess classes past ProcessBasicInformation | - | open |
+| WO-014 | W6 | Taking a handle *out of* another process (NtDuplicateObject with another source) | - | closed 2026-12-24 (needs PROCESS_DUP_HANDLE on the source; DUPLICATE_CLOSE_SOURCE closes it there) |
+| WO-015 | W6 | NtQueryInformationProcess classes past ProcessBasicInformation | - | closed 2026-12-24 (times, debug port, priority class, handle count, session, WoW64 and the two image names; the rest answer STATUS_INVALID_INFO_CLASS) |
 | WO-016 | W6 | NtCreateUserProcess ignores create_info and the attribute list; HIDE_FROM_DEBUGGER is not refused as Windows refuses it | `ntdll:thread` (3 failures) | open |
 | WO-017 | W7 s1 | A suspended child has not exec'd its image yet (fork then exec), so memory written or a thread made in it before resume belongs to the forked copy and goes with the exec | nothing in the oracle asks | open |
 | WO-018 | W7 s1 | NtRead/WriteVirtualMemory do not reach a view's untouched page or a page in swap: a partial copy | - | open |
@@ -97,7 +97,7 @@ or a subsystem of its own.
 | WO-055 | Profiles (GetPrivateProfileIntA) | profile | an INI layer of its own |
 | WO-056 | Resource updating (BeginUpdateResourceA) | resource | writes PE images |
 | WO-057 | Activation contexts | actctx (skips itself) | SxS manifests |
-| WO-058 | Fibers | fiber (skips itself) | not asked by any other test yet |
+| WO-058 | Fibers | fiber (skips itself) | closed 2026-12-24 (kernel32/fiber_api.c): `kernel32:fiber` has no failure up to CreateActCtxW, where it stops |
 | WO-059 | Toolhelp snapshots | toolhelp (skips itself) | a process/thread walk API |
 
 ## W8 (from 2026-11-01)
@@ -122,7 +122,7 @@ or a subsystem of its own.
 | WO-095 | RegLoadMUIString does not load "@file,-id" resource strings | **closed 2026-12-24**: "@file,-id" loads the file and reads the string (`win-ntrtl.txt`) |
 | WO-096 | RegSaveKey, RegLoadKey, RegUnLoadKey, RegLoadAppKey, RegSetKeySecurity are refused | open |
 | WO-097 | No access tokens: OpenProcessToken fails, AdjustTokenPrivileges has nothing to adjust, SetEntriesInAcl and the ACL API are missing (advapi32:registry stops there) | open (with SEC) |
-| WO-098 | kernel32:console stops at FreeConsole; kernel32:debugger at GetSystemWow64DirectoryW | open: GetSystemWow64DirectoryW answers ERROR_CALL_NOT_IMPLEMENTED since 2026-12-24, as a Windows without WoW64 does; FreeConsole is missing |
+| WO-098 | kernel32:console stops at FreeConsole; kernel32:debugger at GetSystemWow64DirectoryW | open: GetSystemWow64DirectoryW answers ERROR_CALL_NOT_IMPLEMENTED since 2026-12-24, as a Windows without WoW64 does, and FreeConsole, AllocConsole and AttachConsole are there; kernel32:console then runs 4 tests and fails 2, opening CONOUT$ and asking for its screen buffer |
 | WO-099 | NtWriteVirtualMemory and NtReadVirtualMemory reach only the regions in the NT personality's list, so a process's own main stack is refused (W8 step 6) | closed (2026-11-03): a PRESENT region is reached too, host-tested |
 | WO-100 | gdi32's GetObject refuses only a buffer below 64 KiB; any other bad pointer faults, where Windows answers ERROR_NOACCESS from under an exception handler (W8 step 6) | open |
 | WO-101 | No window system: classes, windows, messages, cursors, icons, menus, accelerators, desktops (user32:class, static, resource, winstation stop there) | open (with the UI) |
@@ -143,4 +143,4 @@ or a subsystem of its own.
 | WO-106 | Windows' files were in three places (`/win`, `/windows/system32/config`, kernel32's `C:\win`) | **closed 2026-11-10** (E4-023): `C:\Windows` is `/usr/lib/windows`, the DLLs are in its `system32`, the hives in `/var/lib/windows`; only C: is mapped, and only that one directory of it |
 | WO-117 | W7 step 2's remote-thread check failed once (2026-12-10, 1 boot of 6 on the #224-#226 fixes, which touch neither NT nor thread creation): hello.exe printed `NT_HELLO_FAIL remote_thread_ran` - the child it made did not end with the 77 the remote thread passes - and the gate also reported `nt_dll_not_loaded`. The check gives the child a fixed 200 ms to get past its loader before the thread is made in it, which a loaded host can exceed; not yet shown to be that. Evidence `build-gcc-Release/evidence/wo117-remote-thread/` | **open** (one occurrence; next: have the check print the child's exit status, 42 meaning the thread never ran) |
 | WO-118 | Watching a directory: ReadDirectoryChangesW is refused with ERROR_INVALID_FUNCTION (2026-12-24). It was missing, which ended FinalCommander once a directory could be opened with FILE_FLAG_BACKUP_SEMANTICS. The kernel's inotify is what it would stand on | open |
-| WO-119 | UTF-7 (code page 65000) is not converted: WideCharToMultiByte and MultiByteToWideChar take it for Windows-1252, so `kernel32:codepage`, which tries every character of the BMP twice, prints a failure for each and does not reach its end in a boot (2026-12-24) | open |
+| WO-119 | UTF-7 (code page 65000) is not converted: WideCharToMultiByte and MultiByteToWideChar take it for Windows-1252, so `kernel32:codepage`, which tries every character of the BMP twice, prints a failure for each and does not reach its end in a boot (2026-12-24) | closed 2026-12-24 (rtl/utf7.c): its UTF-7 tests pass, and it goes on to GetThreadLocale, which is missing |

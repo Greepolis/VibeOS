@@ -6,7 +6,7 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-81 open in 2 registers.
+77 open in 2 registers.
 
 ## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 40
 
@@ -39,7 +39,7 @@ is [next-steps.md](next-steps.md).
 | M-268 | execve caps argv and envp at 16 entries and 512 bytes each and the path at 127 chars; g_exec_lock serialises every exec in the system across the image read ... | open, in part (2026-12-23): argv and envp hold 1024 entries and 64 KiB each, ... |
 | M-272 | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open |
 | M-292 | Every unimplemented NT service prints a serial line under the console lock, unrated; NT waits poll every tick under the global objects lock; periodic timers ... | open (2026-12-16: the log is limited to the first 32 lines; the timer catch-up ... |
-| M-293 | NT limits: Get/SetContextThread and MapViewOfSection only on self, DuplicateObject only from self, Suspend via SIGSTOP (a Linux SIGCONT resumes), ... | open |
+| M-293 | NT limits: Get/SetContextThread and MapViewOfSection only on self, Suspend via SIGSTOP (a Linux SIGCONT resumes), CreateUserProcess leaves a child running ... | open |
 | M-305 | vibeos-install auto overwrites the first free whole disk without confirmation; a failure after the GPT leaves a half-installed disk, dd not verified; ... | open, in part: normalise_modes gives /etc/shadow 0600 itself ... |
 | M-306 | Kernel built -fno-stack-protector, -no-pie at a fixed 0x4000000, no -fcf-protection/-fstack-clash-protection, no -Werror on the core: every gadget's address is ... | open |
 | M-310 | mremap growth maps every new page eagerly (alloc+zero) instead of a DEMAND VMA, and moves page by page even where nothing is mapped, under the mm lock; ... | open, in part: the per-page cost is gone with H-049's walker for the parts that ... |
@@ -53,23 +53,20 @@ is [next-steps.md](next-steps.md).
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
 | M-331 | (internal, 2026-12-20) Ubuntu's static BusyBox resolves names by loading glibc's `libnss_dns`, which a production root does not have, so its `wget` and `ping` ... | open |
 
-## [Windows personality: open items](implementation_progress/windows_open_items.md) - 41
+## [Windows personality: open items](implementation_progress/windows_open_items.md) - 37
 
 | ID | What | Status |
 |---|---|---|
 | WO-001 | No arena below four gigabytes: ZeroBits and address requirements are refused rather than honoured | open |
 | WO-002 | Write watches (MEM_WRITE_WATCH) are STATUS_NOT_SUPPORTED | open |
 | WO-003 | PAGE_GUARD and PAGE_NOCACHE are recorded, not enforced | open |
-| WO-004 | RtlCreateUserStack is missing | open |
 | WO-005 | `ntdll:directory` fails 70 of 2,707 checks | open |
 | WO-006 | NtLockFile neither waits nor honours its Key | open, in part (2026-12-24): it waits unless told to fail at once ... |
 | WO-007 | Another thread's context (Get/SetThreadContext on a running thread) | open |
 | WO-008 | Timer APC routines are not delivered | open |
-| WO-009 | A DLL's static TLS; FLS callbacks at a thread's end | open |
+| WO-009 | A DLL's static TLS; FLS callbacks at a thread's end | open in part: the callbacks run at a thread's, a fiber's and the process's end ... |
 | WO-010 | Single-stepping: the trap flag is neither cleared nor delivered | open |
 | WO-013 | Named pipes and object directories | open, in part (2026-12-24): named pipes are there, of bytes and of messages, ... |
-| WO-014 | Taking a handle *out of* another process (NtDuplicateObject with another source) | open |
-| WO-015 | NtQueryInformationProcess classes past ProcessBasicInformation | open |
 | WO-016 | NtCreateUserProcess ignores create_info and the attribute list; HIDE_FROM_DEBUGGER is not refused as Windows refuses it | open |
 | WO-017 | A suspended child has not exec'd its image yet (fork then exec), so memory written or a thread made in it before resume belongs to the forked copy and goes ... | open |
 | WO-018 | NtRead/WriteVirtualMemory do not reach a view's untouched page or a page in swap: a partial copy | open |
@@ -97,4 +94,3 @@ is [next-steps.md](next-steps.md).
 | WO-115 | S7: FinalCommander's Windows build takes some forty seconds for its first listing of `C:\` on the gate's machine, where the Linux build takes a few: not yet ... | open |
 | WO-117 | W7 step 2's remote-thread check failed once (2026-12-10, 1 boot of 6 on the #224-#226 fixes, which touch neither NT nor thread creation): hello.exe printed ... | open (one occurrence; next: have the check print the child's exit status, 42 ... |
 | WO-118 | Watching a directory: ReadDirectoryChangesW is refused with ERROR_INVALID_FUNCTION (2026-12-24). It was missing, which ended FinalCommander once a directory ... | open |
-| WO-119 | UTF-7 (code page 65000) is not converted: WideCharToMultiByte and MultiByteToWideChar take it for Windows-1252, so `kernel32:codepage`, which tries every ... | open |
