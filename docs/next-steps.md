@@ -11,9 +11,11 @@ was decided. What is still open in every register is gathered, generated, in
 
 Order decided 2026-11-19, with the hierarchy's F0-F2 done ([filesystems/hierarchy/](filesystems/hierarchy/README.md); F2 on 2026-11-19, [f2.md](filesystems/hierarchy/f2.md): volumes by UUID, the root's `/etc/vibeos/mounts`, mount options, EBUSY, mount(2) and umount2(2)): the shell, then F3, then the installer. The shell is done (S1-S7, 2026-11-28; [shell/](shell/README.md), which keeps the decisions it was designed from).
 
-1. **The rebrand** - the operating system gets a new name (decided
-   2026-12-23). First the name, which is the owner's to choose; then what
-   carries the old one: the boot screen and logs, `uname` and the release
+1. **The rebrand** - the operating system becomes **Giano OS** (decided
+   2026-12-23, the name chosen 2026-12-24). Giano is Janus, the god with two
+   faces and of doors: one system, Linux's programs and Windows'. No operating
+   system of that name was found; the trademark registers are still to be
+   checked before it is used in public. Then what carries the old one: the boot screen and logs, `uname` and the release
    files, `/etc/vibeos` and `/usr/lib/vibeos`, the `vibeos_` identifiers, the
    images, the documentation and the repository. Which of those change, and
    what installed images keep reading, is decided when the step is planned.
