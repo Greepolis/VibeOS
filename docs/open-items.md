@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-112 open in 2 registers.
+110 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 49
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 47
 
 | ID | What | Status |
 |---|---|---|
@@ -36,9 +36,7 @@ is [next-steps.md](next-steps.md).
 | M-236 | ext4 extent lookups walk the tree from the root per block, linearly, re-CRCing the leaf each time; reads map one block at a time (R-050) | open |
 | M-238 | Journal open maps every log block (up to 4 Mi) and is repeated several times per mount (R-052) | open |
 | M-241 | Per-mount serialize lock is an unfair TAS spin with no sleep: writers to one volume busy-wait through each other's journal commits (R-055) | open |
-| M-246 | exFAT and NTFS with clusters > 4 KiB refused (Windows defaults for SDXC and large NTFS volumes) (R-060) | open |
-| M-248 | NTFS assumes $MFT contiguous (its runs never read), does not check record number, IN_USE or sequence, no $ATTRIBUTE_LIST, only the first fragment of ... | open |
-| M-249 | NTFS names ASCII-only and case-folded ASCII only; whole-directory scans per lookup capped at 4096 INDX blocks, entries past it invisible (R-063) | open |
+| M-249 | NTFS names ASCII-only and case-folded ASCII only; whole-directory scans per lookup capped at 4096 INDX blocks, entries past it invisible (R-063) | open, in part (2026-12-24): names are UTF-8 both ways, and a directory past ... |
 | M-250 | A FAT node is its entry's position without a generation: rename leaves open descriptors on a deleted entry, an unlinked open file's entry reused by a create is ... | open |
 | M-251 | One lock for every FAT volume (busy-wait), a flush after every sector outside batches, FAT_MAX_VOLUMES = 4, FAT16 reads the high cluster word (EA handle on ... | open |
 | M-262 | VIBEOS_PATH_MAX 256 for cwd/root and the rename rewriter (silently stale over 255), st_blksize 512, setuid/setgid ignored by exec, a bounce page allocated per ... | open, in part (2026-12-20): st_blksize and stx_blksize are 4096, so a C library ... |
