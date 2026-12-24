@@ -206,7 +206,7 @@ static void t_process(void) {
     expect(nt(VIBEOS_NT_NR_NtQueryInformationProcess, VIBEOS_NT_CURRENT_PROCESS, 0, buf, 8, 0) ==
                ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH), "a short buffer is a length mismatch");
     kf_next_sp(stack_args_(&zero, 1));
-    expect(nt(VIBEOS_NT_NR_NtQueryInformationProcess, VIBEOS_NT_CURRENT_PROCESS, 7, buf, 48, 0) ==
+    expect(nt(VIBEOS_NT_NR_NtQueryInformationProcess, VIBEOS_NT_CURRENT_PROCESS, 99, buf, 48, 0) ==
                ST(VIBEOS_STATUS_INVALID_INFO_CLASS), "a class W1 does not answer");
     kf_next_sp(stack_args_(&zero, 1));
     expect(nt(VIBEOS_NT_NR_NtQueryInformationProcess, 0x7FFC, 0, buf, 48, 0) ==
@@ -487,6 +487,97 @@ static void t_dup_other_fault(void) {
     expect(nt(VIBEOS_NT_NR_NtDuplicateObject, VIBEOS_NT_CURRENT_PROCESS, e, ph, out, 0) ==
                ST(VIBEOS_STATUS_SUCCESS) && fds_open(other) == before + 1u,
            "with somewhere to put the number, the handle goes into the other process");
+}
+
+/* WO-014: a handle out of another process, and out of its table with
+ * CLOSE_SOURCE - never the caller's handle of the same number. */
+static void t_dup_from_other(void) {
+    uint64_t cid = kf_ualloc(16), out = kf_ualloc(8), e = 0, mine = 0, ph, weak, theirs;
+    int me = fresh(66), other = kf_spawn(67, 67);
+    uint32_t before, here;
+
+    ((uint64_t *)kf_uptr(cid))[0] = 67u;
+    ((uint64_t *)kf_uptr(cid))[1] = 0u;
+    expect(nt(VIBEOS_NT_NR_NtOpenProcess, out, 0x0040u /* DUP_HANDLE */, 0, cid, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "a process to take from");
+    ph = *(uint64_t *)kf_uptr(out);
+    expect(nt(VIBEOS_NT_NR_NtOpenProcess, out, 0x1000u /* QUERY_LIMITED */, 0, cid, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "and a handle to it that may not");
+    weak = *(uint64_t *)kf_uptr(out);
+    expect(create_event(&e, VIBEOS_EVENT_ALL_ACCESS, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS), "an event");
+    kf_next_sp(stack_args_((const uint64_t[3]){ 0x00100000u /* SYNCHRONIZE */, 0, 0 }, 3));
+    expect(nt(VIBEOS_NT_NR_NtDuplicateObject, VIBEOS_NT_CURRENT_PROCESS, e, ph, out, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "put into the other, to wait on only");
+    theirs = *(uint64_t *)kf_uptr(out);
+    before = fds_open(other);
+    here = fds_open(me);
+    kf_next_sp(stack_args_((const uint64_t[3]){ 0, 0, VIBEOS_DUPLICATE_SAME_ACCESS }, 3));
+    expect(nt(VIBEOS_NT_NR_NtDuplicateObject, weak, theirs, VIBEOS_NT_CURRENT_PROCESS, out, 0) ==
+               ST(VIBEOS_STATUS_ACCESS_DENIED), "a handle without PROCESS_DUP_HANDLE takes nothing");
+    kf_next_sp(stack_args_((const uint64_t[3]){ VIBEOS_EVENT_ALL_ACCESS, 0, 0 }, 3));
+    expect(nt(VIBEOS_NT_NR_NtDuplicateObject, ph, theirs, VIBEOS_NT_CURRENT_PROCESS, out, 0) ==
+               ST(VIBEOS_STATUS_ACCESS_DENIED) && fds_open(me) == here,
+           "nor more than the other process may do with it");
+    kf_next_sp(stack_args_((const uint64_t[3]){ 0, 0, VIBEOS_DUPLICATE_SAME_ACCESS }, 3));
+    expect(nt(VIBEOS_NT_NR_NtDuplicateObject, ph, 0x7F0u, VIBEOS_NT_CURRENT_PROCESS, out, 0) ==
+               ST(VIBEOS_STATUS_INVALID_HANDLE), "nor what it does not have");
+    kf_next_sp(stack_args_((const uint64_t[3]){ 0, 0, VIBEOS_DUPLICATE_SAME_ACCESS | VIBEOS_DUPLICATE_CLOSE_SOURCE }, 3));
+    expect(nt(VIBEOS_NT_NR_NtDuplicateObject, ph, theirs, VIBEOS_NT_CURRENT_PROCESS, out, 0) ==
+               ST(VIBEOS_STATUS_SUCCESS) && fds_open(me) == here + 1u && fds_open(other) == before - 1u,
+           "taken: one more here, one fewer there, and nothing of the caller's closed");
+    mine = *(uint64_t *)kf_uptr(out);
+    expect(nt(VIBEOS_NT_NR_NtSetEvent, mine, 0, 0, 0, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               nt(VIBEOS_NT_NR_NtSetEvent, e, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtWaitForSingleObject, mine, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "the same event, with the rights it had there");
+}
+
+static long query_process(uint64_t h, uint32_t cls, uint64_t buf, uint32_t len, uint64_t got) {
+    kf_next_sp(stack_args_(&got, 1));
+    return nt(VIBEOS_NT_NR_NtQueryInformationProcess, h, cls, buf, len, 0);
+}
+
+/* WO-015: the classes of NtQueryInformationProcess past the basic one. */
+static void t_process_classes(void) {
+    static const char exe[] = "/win/a.exe", dev[] = "\\Device\\HarddiskVolume1\\win\\a.exe";
+    uint64_t buf = kf_ualloc(128), got = kf_ualloc(4), e = 0;
+    const uint64_t self = VIBEOS_NT_CURRENT_PROCESS;
+    uint64_t *q = (uint64_t *)kf_uptr(buf);
+    uint8_t *b = (uint8_t *)q;
+    int me = fresh(68);
+    uint32_t n0, i;
+
+    memcpy(ks_image(me)->exe_path, exe, sizeof(exe));
+    kf_cpu(3, 1);
+    kf_cpu(2, 0);
+    expect(query_process(self, 4, buf, 32, got) == ST(VIBEOS_STATUS_SUCCESS) && q[1] == 0u &&
+               q[3] == 3u * (10000000u / ks_hz()) && q[2] == 2u * (10000000u / ks_hz()) &&
+               *(uint32_t *)kf_uptr(got) == 32u, "a process's times: kernel and user apart");
+    expect(query_process(self, 4, buf, 24, got) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH) &&
+               query_process(0x7F0u, 4, buf, 24, got) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH) &&
+               query_process(0x7F0u, 4, buf, 32, got) == ST(VIBEOS_STATUS_INVALID_HANDLE),
+           "the length is judged before the handle");
+    q[0] = q[1] = ~0ull;
+    expect(query_process(self, 7, buf, 8, got) == ST(VIBEOS_STATUS_SUCCESS) && q[0] == 0u && q[1] == ~0ull &&
+               query_process(self, 26, buf, 8, got) == ST(VIBEOS_STATUS_SUCCESS) && q[0] == 0u,
+           "no debugger, and not a 32-bit process");
+    expect(query_process(self, 18, buf, 2, got) == ST(VIBEOS_STATUS_SUCCESS) && b[0] == 0u && b[1] == 2u &&
+               query_process(self, 24, buf, 4, got) == ST(VIBEOS_STATUS_SUCCESS) && *(uint32_t *)b == 0u,
+           "the normal priority class, and the one session");
+    expect(query_process(self, 20, buf, 4, got) == ST(VIBEOS_STATUS_SUCCESS), "how many handles");
+    n0 = *(uint32_t *)b;
+    expect(n0 == fds_open(me) && create_event(&e, VIBEOS_EVENT_ALL_ACCESS, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               query_process(self, 20, buf, 4, got) == ST(VIBEOS_STATUS_SUCCESS) && *(uint32_t *)b == n0 + 1u,
+           "and one more after opening one");
+    expect(query_process(self, 27, buf, 16, got) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH) &&
+               *(uint32_t *)kf_uptr(got) == 16u + 2u * sizeof(dev), "a name says how long it is");
+    expect(query_process(self, 27, buf, 128, got) == ST(VIBEOS_STATUS_SUCCESS) &&
+               *(uint16_t *)b == 2u * (sizeof(dev) - 1u) && q[1] == buf + 16u, "and comes with its string");
+    for (i = 0; i < sizeof(dev) && *(uint16_t *)(b + 16u + 2u * i) == (uint8_t)dev[i]; i++) {
+    }
+    expect(i == sizeof(dev), "the device's name, terminated");
+    expect(query_process(self, 43, buf, 128, got) == ST(VIBEOS_STATUS_SUCCESS) && *(uint16_t *)b == 2u * 12u &&
+               b[16] == 'C' && b[18] == ':' && b[20] == '\\', "or the drive's");
 }
 
 /* #144: a surrogate pair is one four-byte character; a lone half stays three. */
@@ -4653,6 +4744,8 @@ int test_nt_abi(void) {
     t_open_process_recycled();
     t_open_thread_recycled();
     t_dup_other_fault();
+    t_dup_from_other();
+    t_process_classes();
     t_mutants();
     t_semaphores();
     t_delay();

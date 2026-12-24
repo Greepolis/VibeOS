@@ -88,6 +88,14 @@ uint64_t linux_ucpu_of_process(uint32_t tgid, uint64_t total) {
     return sum < total ? sum : total;
 }
 
+uint64_t vibeos_linux_cpu(int slot, int whole, uint64_t *user) {
+    uint32_t tgid = ks_id(slot)->tgid;
+    uint64_t all = whole ? linux_cpu_of_process(tgid) : linux_cpu_of_thread(slot);
+
+    *user = whole ? linux_ucpu_of_process(tgid, all) : linux_ucpu_of_thread(slot, all);
+    return all;
+}
+
 /* The reaped children's, and of it the user part. */
 uint64_t linux_cpu_of_children(const vibeos_procstate_t *ps, uint64_t *user) {
     uint64_t cpu = ps ? __atomic_load_n(&ps->cpu_children, __ATOMIC_RELAXED) : 0u;

@@ -418,15 +418,24 @@ static int fd_of_handle(uint64_t h, uint32_t *fd) {
     return 1;
 }
 
+static uint32_t handle_ref_in(vibeos_procstate_t *ps, uint64_t h, const vibeos_file_ops_t *ops, uint32_t need,
+                              vibeos_file_t **out, uint32_t *granted);
+
 uint32_t nt_handle_ref(uint64_t h, const vibeos_file_ops_t *ops, uint32_t need,
                        vibeos_file_t **out, uint32_t *granted) {
-    vibeos_procstate_t *ps;
-    vibeos_file_t *f;
-    uint32_t fd, access;
     int me = ks_current();
 
+    return handle_ref_in(me < 0 ? 0 : ks_ps(me), h, ops, need, out, granted);
+}
+
+/* The same out of the table of `ps`, which the caller holds. */
+static uint32_t handle_ref_in(vibeos_procstate_t *ps, uint64_t h, const vibeos_file_ops_t *ops, uint32_t need,
+                              vibeos_file_t **out, uint32_t *granted) {
+    vibeos_file_t *f;
+    uint32_t fd, access;
+
     *out = 0;
-    if (!fd_of_handle(h, &fd) || me < 0 || (ps = ks_ps(me)) == 0) {
+    if (!fd_of_handle(h, &fd) || !ps) {
         return VIBEOS_STATUS_INVALID_HANDLE;
     }
     ks_lock(&ps->files_lock, __func__);
@@ -535,23 +544,33 @@ void nt_handle_uninstall_in(vibeos_procstate_t *ps, uint64_t h, const vibeos_fil
     }
 }
 
-/* NtDuplicateObject: from this process, into it or into another one a
- * process handle names with PROCESS_DUP_HANDLE (W6). The source is always the
- * caller's: taking a handle out of another process is not offered. */
+/* NtDuplicateObject: from this process or another, into this one or another;
+ * either other one is named by a handle with PROCESS_DUP_HANDLE (W6, and the
+ * source since WO-014). */
 static long nt_duplicate_object(uint64_t src_proc, uint64_t src, uint64_t dst_proc,
                                 uint64_t dst_u, uint64_t want, uint64_t attributes,
                                 uint64_t options) {
     vibeos_file_t *f;
-    vibeos_procstate_t *other = 0;
+    vibeos_procstate_t *other = 0, *from = 0;
     uint32_t granted = 0, st;
     uint64_t h = 0;
 
     if (src_proc != VIBEOS_NT_CURRENT_PROCESS) {
-        return NT_STATUS(VIBEOS_STATUS_INVALID_HANDLE);
+        st = nt_process_ps_get(src_proc, 0x0040u /* PROCESS_DUP_HANDLE */, &from);
+        if (st != VIBEOS_STATUS_SUCCESS) {
+            return NT_STATUS(st);
+        }
+        if (from == ks_ps(ks_current())) {
+            ks_procstate_put(from);
+            from = 0;
+        }
     }
     if (dst_proc != VIBEOS_NT_CURRENT_PROCESS && dst_u != 0u) {
         st = nt_process_ps_get(dst_proc, 0x0040u /* PROCESS_DUP_HANDLE */, &other);
         if (st != VIBEOS_STATUS_SUCCESS) {
+            if (from) {
+                ks_procstate_put(from);
+            }
             return NT_STATUS(st);
         }
         if (other == ks_ps(ks_current())) {
@@ -559,10 +578,13 @@ static long nt_duplicate_object(uint64_t src_proc, uint64_t src, uint64_t dst_pr
             other = 0;
         }
     }
-    st = nt_handle_ref(src, 0, 0, &f, &granted);
+    st = from ? handle_ref_in(from, src, 0, 0, &f, &granted) : nt_handle_ref(src, 0, 0, &f, &granted);
     if (st != VIBEOS_STATUS_SUCCESS) {
         if (other) {
             ks_procstate_put(other);
+        }
+        if (from) {
+            ks_procstate_put(from);
         }
         return NT_STATUS(st);
     }
@@ -580,6 +602,9 @@ static long nt_duplicate_object(uint64_t src_proc, uint64_t src, uint64_t dst_pr
                 vibeos_file_put(f);
                 if (other) {
                     ks_procstate_put(other);
+                }
+                if (from) {
+                    ks_procstate_put(from);
                 }
                 return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
             }
@@ -603,12 +628,19 @@ static long nt_duplicate_object(uint64_t src_proc, uint64_t src, uint64_t dst_pr
     } else {
         st = VIBEOS_STATUS_SUCCESS;   /* nowhere to put it: only the close below */
     }
+    if (st == VIBEOS_STATUS_SUCCESS && (options & VIBEOS_DUPLICATE_CLOSE_SOURCE)) {
+        if (from) {
+            nt_handle_uninstall_in(from, src, f);   /* that process's, not our handle of the same number */
+        } else {
+            (void)nt_close_handle(src);
+        }
+    }
     vibeos_file_put(f);
     if (other) {
         ks_procstate_put(other);
     }
-    if (st == VIBEOS_STATUS_SUCCESS && (options & VIBEOS_DUPLICATE_CLOSE_SOURCE)) {
-        (void)nt_close_handle(src);
+    if (from) {
+        ks_procstate_put(from);
     }
     return NT_STATUS(st);
 }

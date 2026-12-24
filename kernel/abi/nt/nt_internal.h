@@ -210,6 +210,12 @@ uint32_t nt_map_access_with(const nt_type_t *t, uint32_t want);
  * a file and a key have as objects - UTF-16 into `out` (`cap` bytes), the size
  * in bytes, which is more than `cap` when it did not fit. */
 const nt_type_t *nt_file_nt_type(void);
+/* The name of the image at `exe`, a path of the kernel's, in UTF-16 at `out`:
+ * the device's (\Device\HarddiskVolume1\...) or, `win32`, the drive's (C:\...).
+ * Its size in bytes, written only if it fits; 0 for one out of the caller's root. */
+uint32_t nt_image_name(const char *exe, int win32, uint8_t *out, uint32_t cap);
+/* Ticks of CPU time in the 100 ns Windows counts it in. */
+uint64_t nt_ticks_to_100ns(uint64_t ticks);
 uint32_t nt_file_object_name(const vibeos_file_t *f, uint8_t *out, uint32_t cap);
 uint32_t nt_key_object_name(const vibeos_file_t *f, uint8_t *out, uint32_t cap);
 /* Reset (set = 0) or set an event handle for an I/O (sync.c). */

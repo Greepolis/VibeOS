@@ -1038,6 +1038,32 @@ uint32_t nt_file_object_name(const vibeos_file_t *f, uint8_t *out, uint32_t cap)
     return at + n;
 }
 
+uint32_t nt_image_name(const char *exe, int win32, uint8_t *out, uint32_t cap) {
+    const char *dev = win32 ? "C:" : "\\Device\\HarddiskVolume1";
+    char root[VIBEOS_PATH_MAX], name[VIBEOS_PATH_MAX + 24u];
+    const char *in;
+    uint32_t n = 0, i;
+
+    nt_root(root, sizeof(root));
+    in = nt_in_root(exe, root);
+    if (!in || in[0] != '/') {
+        return 0;
+    }
+    while (dev[n]) {
+        name[n] = dev[n];
+        n++;
+    }
+    for (i = 0; in[i] && n + 1u < sizeof(name); i++) {
+        name[n++] = in[i] == '/' ? '\\' : in[i];
+    }
+    name[n] = 0;
+    n = 2u * nt_utf16_put(name, out, 0u, 0u);
+    if (n <= cap) {
+        (void)nt_utf16_put(name, out, 0u, cap);
+    }
+    return n;
+}
+
 const nt_type_t *nt_file_nt_type(void) {
     return &g_file_type;
 }

@@ -1,0 +1,42 @@
+# NtDuplicateObject out of another process (WO-014) and the classes of
+# NtQueryInformationProcess past the basic one (WO-015).
+# Target source: kernel/abi/nt/object.c; kernel/abi/nt/process.c
+
+### a handle is taken with any handle to the process
+--- old
+        st = nt_process_ps_get(src_proc, 0x0040u /* PROCESS_DUP_HANDLE */, &from);
++++ new
+        st = nt_process_ps_get(src_proc, 0, &from);
+
+### the source is looked up in the caller's own table
+--- old
+    st = from ? handle_ref_in(from, src, 0, 0, &f, &granted) : nt_handle_ref(src, 0, 0, &f, &granted);
++++ new
+    st = nt_handle_ref(src, 0, 0, &f, &granted);
+
+### closing the source closes the caller's handle of that number
+--- old
+            nt_handle_uninstall_in(from, src, f);   /* that process's, not our handle of the same number */
++++ new
+            (void)nt_close_handle(src);
+
+### a process's user time is counted as the kernel's too
+--- old
+        pi_put(b, 16, nt_ticks_to_100ns(all - user), 8u);
++++ new
+        pi_put(b, 16, nt_ticks_to_100ns(all), 8u);
+
+### a length that is wrong is noticed after the handle
+--- old
+    if (name ? len < need : len != need) {
++++ new
+    if (name ? len < need : 0) {
+
+### a name that does not fit is written anyway
+--- old
+    if (len < need) {
+        return NT_STATUS(VIBEOS_STATUS_INFO_LENGTH_MISMATCH);
+    }
+    return NT_STATUS(nt_copy_out(buf, b, need)
++++ new
+    return NT_STATUS(nt_copy_out(buf, b, need)

@@ -803,6 +803,130 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
  * need takes in its stride. A length that is not the structure's is
  * STATUS_INFO_LENGTH_MISMATCH, with nothing written - Windows' rule for this
  * class. */
+/* What each class but the basic one answers with, 0 for one not answered. The
+ * two names are as long as they are. */
+#define NT_PI_TIMES        4u
+#define NT_PI_DEBUG_PORT   7u
+#define NT_PI_PRIORITY     18u
+#define NT_PI_HANDLE_COUNT 20u
+#define NT_PI_SESSION      24u
+#define NT_PI_WOW64        26u
+#define NT_PI_IMAGE        27u
+#define NT_PI_IMAGE_WIN32  43u
+
+static uint32_t process_class_size(uint32_t cls) {
+    switch (cls) {
+        case NT_PI_TIMES: return 32u;
+        case NT_PI_DEBUG_PORT:
+        case NT_PI_WOW64: return 8u;
+        case NT_PI_PRIORITY: return 2u;
+        case NT_PI_HANDLE_COUNT:
+        case NT_PI_SESSION: return 4u;
+        case NT_PI_IMAGE:
+        case NT_PI_IMAGE_WIN32: return 16u;
+        default: return 0u;
+    }
+}
+
+static void pi_put(uint8_t *b, uint32_t at, uint64_t v, uint32_t n) {
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        b[at + i] = (uint8_t)(v >> (8u * i));
+    }
+}
+
+/* How many handles a process has open. One that has ended has none. */
+static uint32_t process_handles(uint64_t process) {
+    vibeos_procstate_t *ps = 0;
+    uint32_t n = 0;
+    int fd;
+
+    if (nt_process_ps_get(process, 0, &ps) != VIBEOS_STATUS_SUCCESS) {
+        return 0;
+    }
+    ks_lock(&ps->files_lock, __func__);
+    for (fd = vibeos_fdtable_highest(&ps->files); fd >= 0; fd--) {
+        n += vibeos_fdtable_get(&ps->files, (uint64_t)fd) != 0;
+    }
+    ks_unlock(&ps->files_lock);
+    ks_procstate_put(ps);
+    return n;
+}
+
+/* The classes past the basic one (WO-015). There is one session, no 32-bit
+ * process and no debugger. */
+static long nt_query_process_more(uint64_t process, uint32_t cls, uint64_t buf, uint32_t len, uint64_t ret_len) {
+    uint8_t b[16u + 2u * (VIBEOS_PATH_MAX + 24u) + 2u];
+    uint32_t need = process_class_size(cls), i, st, n;
+    int name = cls == NT_PI_IMAGE || cls == NT_PI_IMAGE_WIN32, live;
+    process_view_t v;
+
+    if (need == 0u) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_INFO_CLASS);
+    }
+    if (name ? len < need : len != need) {
+        return NT_STATUS(VIBEOS_STATUS_INFO_LENGTH_MISMATCH);
+    }
+    st = process_view(process, NT_PROCESS_QUERY_LIMITED, &v);
+    if (st == VIBEOS_STATUS_ACCESS_DENIED || (st == VIBEOS_STATUS_SUCCESS && cls == NT_PI_DEBUG_PORT)) {
+        if (st == VIBEOS_STATUS_SUCCESS) {
+            process_unview(&v);
+        }
+        st = process_view(process, NT_PROCESS_QUERY_INFORMATION, &v);
+    }
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return NT_STATUS(st);
+    }
+    for (i = 0; i < sizeof(b); i++) {
+        b[i] = 0;
+    }
+    if (cls == NT_PI_TIMES) {
+        uint64_t created, all, user = 0;
+
+        /* Of the slot while it is still that process; one that is gone has
+         * no times left to tell. */
+        ks_lock(ks_sched_lock(), __func__);
+        live = ks_seq(v.slot) == v.seq;
+        created = live ? ks_id(v.slot)->start_tick : 0u;
+        all = live ? vibeos_linux_cpu(v.slot, 1, &user) : 0u;
+        ks_unlock(ks_sched_lock());
+        pi_put(b, 0, live ? nt_ticks_to_filetime(created) : 0u, 8u);
+        pi_put(b, 16, nt_ticks_to_100ns(all - user), 8u);
+        pi_put(b, 24, nt_ticks_to_100ns(user), 8u);
+    } else if (cls == NT_PI_PRIORITY) {
+        b[1] = 2u;   /* PROCESS_PRIOCLASS_NORMAL */
+    } else if (cls == NT_PI_HANDLE_COUNT) {
+        pi_put(b, 0, v.ended ? 0u : process_handles(process), 4u);
+    } else if (name) {
+        char exe[VIBEOS_PATH_MAX];
+
+        ks_lock(ks_sched_lock(), __func__);
+        live = !v.ended && ks_seq(v.slot) == v.seq;
+        for (i = 0; live && i + 1u < sizeof(exe) && ks_image(v.slot)->exe_path[i]; i++) {
+            exe[i] = ks_image(v.slot)->exe_path[i];
+        }
+        exe[i < sizeof(exe) ? i : 0u] = 0;
+        ks_unlock(ks_sched_lock());
+        if (!live) {
+            exe[0] = 0;
+        }
+        n = nt_image_name(exe, cls == NT_PI_IMAGE_WIN32, b + 16, (uint32_t)sizeof(b) - 18u);
+        need = 16u + n + 2u;
+        pi_put(b, 0, n, 2u);
+        pi_put(b, 2, n + 2u, 2u);
+        pi_put(b, 8, buf + 16u, 8u);
+    }
+    process_unview(&v);
+    if (ret_len != 0u && nt_copy_out(ret_len, &need, sizeof(need)) != 0) {
+        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+    }
+    if (len < need) {
+        return NT_STATUS(VIBEOS_STATUS_INFO_LENGTH_MISMATCH);
+    }
+    return NT_STATUS(nt_copy_out(buf, b, need) != 0 ? VIBEOS_STATUS_ACCESS_VIOLATION : VIBEOS_STATUS_SUCCESS);
+}
+
 static long nt_query_information_process(uint64_t process, uint64_t cls, uint64_t buf,
                                          uint64_t len, uint64_t ret_len) {
     vibeos_nt_process_basic_t pbi;
@@ -811,7 +935,7 @@ static long nt_query_information_process(uint64_t process, uint64_t cls, uint64_
     uint32_t i, st;
 
     if ((uint32_t)cls != VIBEOS_NT_PROCESS_BASIC_INFORMATION) {
-        return NT_STATUS(VIBEOS_STATUS_INVALID_INFO_CLASS);
+        return nt_query_process_more(process, (uint32_t)cls, buf, (uint32_t)len, ret_len);
     }
     if ((uint32_t)len != sizeof(pbi)) {
         return NT_STATUS(VIBEOS_STATUS_INFO_LENGTH_MISMATCH);

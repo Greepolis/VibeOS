@@ -7,8 +7,10 @@
 
 ### ProcessBasicInformation needs the full right
 --- old
+     * QUERY_INFORMATION implies it (kernel32:process's test_process_info). */
     st = process_view(process, NT_PROCESS_QUERY_LIMITED, &v);
 +++ new
+     * QUERY_INFORMATION implies it (kernel32:process's test_process_info). */
     st = process_view(process, NT_PROCESS_QUERY_INFORMATION, &v);
 
 ### NtOpenProcess grants a handle to anybody's process (H-040)

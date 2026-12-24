@@ -774,15 +774,18 @@ static long nt_query_information_thread(uint64_t h, uint64_t cls, uint64_t out, 
         case NT_TI_TIMES: {
             /* Creation from the boot's start in 100 ns, CPU time from the
              * account; no exit time while it runs. */
-            uint64_t created;
+            uint64_t created, all, user = 0;
 
             /* Checked and read under one lock: a reused slot's start_tick
              * is its new tenant's (#267). */
             ks_lock(ks_sched_lock(), __func__);
             created = thread_live(&v) ? ks_id(v.slot)->start_tick : 0u;
+            all = thread_live(&v) ? vibeos_linux_cpu(v.slot, 0, &user) : 0u;
             ks_unlock(ks_sched_lock());
 
             put64_(b, 0, nt_ticks_to_filetime(created));
+            put64_(b, 16, nt_ticks_to_100ns(all - user));
+            put64_(b, 24, nt_ticks_to_100ns(user));
             break;
         }
         case NT_TI_AFFINITY:
