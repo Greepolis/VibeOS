@@ -135,6 +135,90 @@ static int listed(const char *dir, const char *name) {
     return n;
 }
 
+/* What is "open": the numbers in this list, on the volume under test. */
+static uint64_t g_open[64];
+static uint32_t g_nopen;
+
+static int t_open(const void *fs, uint64_t id) {
+    uint32_t i;
+
+    for (i = 0; i < g_nopen; i++) {
+        if (g_open[i] == id && fs == g_m.fs) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void t_close(uint64_t id) {
+    uint32_t i;
+
+    for (i = 0; i < g_nopen; i++) {
+        if (g_open[i] == id) {
+            g_open[i] = g_open[--g_nopen];
+            break;
+        }
+    }
+    (void)vibeos_fs_release_node(&g_m, id);
+}
+
+static int holds(const vibeos_fs_node_t *n, const char *text) {
+    char b[16] = {0};
+    long len = (long)strlen(text);
+
+    return vibeos_fs_read_at(&g_m, n, 0, b, sizeof(b)) == len && memcmp(b, text, (size_t)len) == 0;
+}
+
+/* A file open while its entry moves or goes (M-250). */
+static void held_checks(void) {
+    vibeos_fs_open_query_t was = vibeos_fs_set_open_query(t_open);
+    vibeos_fs_node_t a, b, c, now;
+    uint64_t f0;
+    char name[8];
+    uint32_t i;
+
+    expect(fresh(20000) == 0, "a volume for the open files");
+    f0 = free_clusters();
+    g_nopen = 0;
+    expect(mk("a") == 0 && wr("a", 0, "first", 5) == 5 && node("a", &a) == 0, "a file, open");
+    g_open[g_nopen++] = a.id;
+    expect(vibeos_fs_rename(&g_m, "a", "moved", 0) == 0 && holds(&a, "first") && node("moved", &now) == 0 && now.id == a.id,
+           "renamed while open it is the same file, under the same number");
+    /* The slot it left is the first free one, so the next file takes it. */
+    expect(mk("b") == 0 && wr("b", 0, "second", 6) == 6 && node("b", &b) == 0 && b.id != a.id && holds(&a, "first") &&
+           holds(&b, "second"), "a new file in its old slot is another file");
+    g_open[g_nopen++] = b.id;
+    expect(vibeos_fs_write_at(&g_m, &a, 5, "!", 1) == 1 && rd("moved", 0, name, 6) == 6 && memcmp(name, "first!", 6) == 0,
+           "a write through the open one is in the file under its new name");
+    expect(vibeos_fs_unlink(&g_m, "b") == 0 && node("b", &now) != 0 && holds(&b, "second"), "removed while open it can be read");
+    expect(mk("c") == 0 && wr("c", 0, "third", 5) == 5 && node("c", &c) == 0 && c.id != b.id && c.id != a.id &&
+           holds(&b, "second"), "and its place and its clusters are nobody else's yet");
+    expect(vibeos_fs_write_at(&g_m, &b, 6, "ary", 3) == 3 && holds(&b, "secondary"), "a write to it is kept");
+    expect(vibeos_fs_getattr(&g_m, &b, &now) == 0 && now.nlink == 0u && now.size == 9u && now.id == b.id,
+           "stat says it has no name");
+    expect(vibeos_fs_rename(&g_m, "c", "moved", 0) == 0 && holds(&a, "first!") && rd("moved", 0, name, 5) == 5 &&
+           memcmp(name, "third", 5) == 0, "a file renamed over it leaves it to who has it open");
+    expect(free_clusters() == f0 - 3u, "three files' clusters are taken");
+    t_close(a.id);
+    t_close(b.id);
+    expect(free_clusters() == f0 - 1u, "the last close gives them back");
+    expect(vibeos_fs_unlink(&g_m, "moved") == 0 && free_clusters() == f0, "and nothing is left behind");
+
+    /* As many at once as there are records, and the next is refused whole. */
+    for (i = 0; i < 33u; i++) {
+        snprintf(name, sizeof(name), "f%u", i);
+        expect(mk(name) == 0 && node(name, &now) == 0, "a file to hold");
+        g_open[g_nopen++] = now.id;
+        expect(vibeos_fs_unlink(&g_m, name) == (i < 32u ? 0 : -VIBEOS_EBUSY), "32 can be held, and one more is refused");
+    }
+    expect(node("f32", &now) == 0, "still there");
+    while (g_nopen != 0u) {
+        t_close(g_open[0]);
+    }
+    expect(vibeos_fs_unlink(&g_m, "f32") == 0 && free_clusters() == f0, "and goes once they have");
+    (void)vibeos_fs_set_open_query(was);
+}
+
 int test_fat(void) {
     static uint8_t big[2000], back[2000];
     vibeos_fs_node_t n, n2;
@@ -530,5 +614,6 @@ int test_fat(void) {
     g_img = 0;
     vibeos_fat_forget_volumes();
     vibeos_fs_set_clock(0);
+    held_checks();
     return g_fail ? -1 : 0;
 }

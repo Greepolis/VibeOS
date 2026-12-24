@@ -111,12 +111,9 @@
 
 ### rename over a file does not free the replaced file's clusters
 --- old
-        r = fat_dir_remove(&dst);
-        if (r == 0 && dst.cluster >= 2u) {
-            fat_free_chain(dst.cluster);
-        }
+            fat_file_gone(&dst, dheld);
 +++ new
-        r = fat_dir_remove(&dst);
+            ;
 
 ### a directory's new cluster is not zeroed
 --- old

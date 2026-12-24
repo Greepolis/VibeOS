@@ -212,6 +212,9 @@ typedef struct {
      * every node, named or not, and possibly twice for one release: the driver
      * frees only what it kept. Optional. */
     int (*release_node)(void *fs, uint64_t id);
+    /* A directory's number does not stay with it: FAT's is the place of its
+     * entry, which a rename changes (vibeos_fs_ids_stay). */
+    int dir_ids_move;
 
     /* Space for [offset, offset + len) of a node (E4-011): mode 0 allocates
      * it - blocks taken, reading as zeros until written - and grows the file
@@ -568,6 +571,8 @@ int vibeos_fs_fallocate(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uin
 
 /* Tell the mount's driver that the last description of `id` has gone. */
 int vibeos_fs_release_node(vibeos_fsmount_t *mnt, uint64_t id);
+/* Does every node's number here stay with it while it exists? */
+int vibeos_fs_ids_stay(const vibeos_fsmount_t *mnt);
 
 void vibeos_fs_set_mount_lock(void (*lock)(volatile uint32_t *word), void (*unlock)(volatile uint32_t *word));
 

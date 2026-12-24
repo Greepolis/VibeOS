@@ -2754,7 +2754,7 @@ static long linux_set_cwd(const vibeos_path_t *w) {
     /* Only where a number stays with its directory: a FAT one is the slot of
      * its entry, which a rename changes under a process still inside it. */
     ps->cwd_mnt = w->mnt;
-    ps->cwd_node = i > 1u && w->mnt->ops->release_node ? w->node.id : 0u;
+    ps->cwd_node = i > 1u && vibeos_fs_ids_stay(w->mnt) ? w->node.id : 0u;
     ps->cwd_gen = w->node.gen;
     ks_unlock(&ps->files_lock);
     return 0;

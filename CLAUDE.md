@@ -621,8 +621,10 @@ this project's writer, for the ISO9660 reason below.
 docs/abi/ L1 step 4 the driver (`kernel/fs/fat.c`, portable, host-tested)
 writes in place, and a node's id is where its 32-byte entry sits. Every
 operation reloads the entry from there. So a description held across an unlink
-or a rename loses its file, and once the slot is reused it names another: FAT
-has no inode, and that gap is written down rather than papered over.
+or a rename lost its file, and once the slot was reused it named another. FAT
+has no inode, so the driver keeps one in memory for exactly those files: open
+while their entry moves or goes (`fat_held_t`, M-250). A directory gets none -
+nobody asks whether one is open - so its number is only as good as its slot.
 
 **A volume that is zero wherever nobody wrote forgives every missing memset.**
 Three FAT sabotage cases went NOT RED under mtools at once - an unzeroed gap

@@ -967,7 +967,7 @@ static uint32_t nt_set_needs(uint32_t cls) {
 /* Does this filesystem's number for a file stay the file's? FAT's is where
  * its entry sits, which a rename moves. */
 static int nt_node_stable(const vibeos_file_t *f) {
-    return f->mnt && f->mnt->ops && f->mnt->ops->release_node != 0 && f->node != 0u;
+    return vibeos_fs_ids_stay(f->mnt) && f->node != 0u;
 }
 
 /* May the caller take the name of the file `f` holds away - delete it or move

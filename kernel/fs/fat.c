@@ -55,7 +55,32 @@ static int boot_write(uint64_t lba, const void *buf) {
 /* One swap file, and a loop device for each image a boot can have. */
 #define FAT_PINS 16u
 
+/* A file somebody has open whose directory entry has moved or gone (M-250).
+ *
+ * FAT names a file by its entry's place and nothing else, so a rename left an
+ * open description on a deleted entry, and once a new name took the place the
+ * description read and wrote that file. A file open while its entry changes
+ * keeps the number it was opened under, written down here with where the entry
+ * is now - or, when the last name has gone, with the entry itself, whose
+ * clusters are given back at the last close. */
+#define FAT_HELD 32u
+#define FAT_HELD_MOVED 1u
+#define FAT_HELD_GONE  2u
+
 typedef struct {
+    uint64_t id;              /* the number it is open under; 0: free */
+    uint32_t lba, off;        /* MOVED: its entry now */
+    uint32_t cluster, size;   /* GONE: what the entry said */
+    uint16_t date, time;
+    uint8_t attr;
+    uint8_t what;
+    uint32_t age;
+} fat_held_t;
+
+typedef struct {
+    fat_held_t held[FAT_HELD];
+    uint32_t held_age;
+    uint32_t max_gen;         /* the highest generation a place was handed out under */
     uint32_t part_lba;        /* partition start sector           */
     uint32_t fat_lba;         /* first FAT sector                 */
     uint32_t root_lba;        /* FAT16 root dir sector (0 if F32) */
@@ -124,6 +149,8 @@ typedef struct {
 static fat_fs_t g_volumes[FAT_MAX_VOLUMES];
 static uint32_t g_volume_count;
 static fat_fs_t *g_fat_cur = &g_volumes[0];
+/* The same as the mount names it: 0 is the boot volume. */
+static const void *g_fat_as_mounted;
 
 /* Sectors asked for outside the mounted volume, refused (fat_sector_ok). Zero
  * on any honest volume; a crafted one moves it. */
@@ -140,6 +167,7 @@ uint64_t vibeos_fat_out_of_volume(void) { return g_fat_out_of_volume; }
  * reported that this medium has no swap file. */
 static void fat_select(void *vol) {
     g_fat_cur = vol ? (fat_fs_t *)vol : &g_volumes[0];
+    g_fat_as_mounted = vol;
 }
 
 /* ---- one cache, not three (I2) --------------------------------------------
@@ -1187,10 +1215,10 @@ static uint32_t fat_alloc_chain(uint32_t count) {
  * What a FAT volume cannot hold stays refused: owners, permission bits beyond
  * read-only, links of either kind. The wrappers answer EPERM for those.
  *
- * Known gap, the same shape as tmpfs's: an identity is a directory slot, so a
- * description left open across an unlink is refused (the slot says deleted) -
- * until another name takes the slot, when it would reach that file. And a
- * rename moves the entry, so a description open on the old name is refused. */
+ * An identity is a directory slot, and a file that is open while its entry
+ * moves or goes keeps the one it was opened under: see fat_held_t (M-250). A
+ * directory does not - nobody asks whether one is open - so a number for one
+ * is still only as good as its slot. */
 
 #include "vibeos/abi_linux.h"
 
@@ -1467,21 +1495,156 @@ static int fat_path_parent(const char *path, uint32_t *dir, char *name) {
 
 /* ---- identities -------------------------------------------------------------------- */
 
+/* A place, and which of its tenants: 0 but where a file that was there before
+ * is still open under the number the place gives. */
+#define FAT_GEN_SHIFT 36u
+
+static uint64_t fat_place_id(const fat_slot_t *at, uint32_t gen) {
+    return (((uint64_t)gen << FAT_GEN_SHIFT) | ((uint64_t)at->lba << 4) | (uint64_t)(at->off >> 5)) + 1u;
+}
+
+static fat_held_t *fat_held_by_id(uint64_t id) {
+    uint32_t i;
+
+    for (i = 0; i < FAT_HELD; i++) {
+        if (g_fat_cur->held[i].id == id && id != 0u) {
+            return &g_fat_cur->held[i];
+        }
+    }
+    return 0;
+}
+
+/* The record of the file whose entry is at `at` now. */
+static fat_held_t *fat_held_at(const fat_slot_t *at) {
+    uint32_t i;
+
+    for (i = 0; i < FAT_HELD; i++) {
+        fat_held_t *h = &g_fat_cur->held[i];
+
+        if (h->id != 0u && h->what == FAT_HELD_MOVED && h->lba == at->lba && h->off == at->off) {
+            return h;
+        }
+    }
+    return 0;
+}
+
+static int fat_id_open(uint64_t id) { return vibeos_fs_node_is_open(g_fat_as_mounted, id); }
+
 static uint64_t fat_ent_id(const fat_ent_t *e) {
-    return (((uint64_t)e->at.lba << 4) | (uint64_t)(e->at.off >> 5)) + 1u;
+    const fat_held_t *h;
+    uint32_t g;
+
+    if (e->at.lba == 0u) {
+        return g_fat_cur->held[e->at.off].id;   /* an entry with no place: GONE */
+    }
+    if ((h = fat_held_at(&e->at)) != 0) {
+        return h->id;
+    }
+    /* Open under a later number already: that one, for everybody. */
+    for (g = 1; g <= g_fat_cur->max_gen; g++) {
+        uint64_t id = fat_place_id(&e->at, g);
+
+        if (!fat_held_by_id(id) && fat_id_open(id)) {
+            return id;
+        }
+    }
+    /* Else the first no earlier tenant has: one of the first FAT_HELD + 1. */
+    for (g = 0; fat_held_by_id(fat_place_id(&e->at, g)); g++) {
+    }
+    if (g > g_fat_cur->max_gen) {
+        g_fat_cur->max_gen = g;
+    }
+    return fat_place_id(&e->at, g);
+}
+
+/* The number `e` is open under, or 0: what has to outlive its entry. */
+static uint64_t fat_open_as(const fat_ent_t *e) {
+    uint64_t id = (e->attr & 0x10u) ? 0u : fat_ent_id(e);
+
+    return id != 0u && fat_id_open(id) ? id : 0u;
+}
+
+/* Room for `n` more records? One of a moved file nobody has open any more is
+ * room: it is kept until then, because a path may have been looked up and not
+ * opened yet. */
+static int fat_held_room(uint32_t n) {
+    uint32_t i;
+
+    for (i = 0; i < FAT_HELD && n != 0u; i++) {
+        const fat_held_t *h = &g_fat_cur->held[i];
+
+        if (h->id == 0u || (h->what == FAT_HELD_MOVED && !fat_id_open(h->id))) {
+            n--;
+        }
+    }
+    return n == 0u;
+}
+
+static fat_held_t *fat_held_new(uint64_t id) {
+    fat_held_t *h = fat_held_by_id(id), *old = 0;
+    uint32_t i;
+
+    for (i = 0; !h && i < FAT_HELD; i++) {
+        if (g_fat_cur->held[i].id == 0u) {
+            h = &g_fat_cur->held[i];
+        }
+    }
+    for (i = 0; !h && i < FAT_HELD; i++) {
+        fat_held_t *o = &g_fat_cur->held[i];
+
+        if (o->what == FAT_HELD_MOVED && (!old || o->age < old->age) && !fat_id_open(o->id)) {
+            old = o;
+        }
+    }
+    h = h ? h : old;
+    if (h) {
+        h->id = id;
+        h->age = ++g_fat_cur->held_age;
+    }
+    return h;
+}
+
+/* The file at `e` is at `to` from now on; `id` is what it is open under. */
+static void fat_held_move(const fat_ent_t *e, uint64_t id, const fat_slot_t *to) {
+    fat_held_t *h = id != 0u ? fat_held_new(id) : fat_held_at(&e->at);
+
+    if (h) {
+        h->what = FAT_HELD_MOVED;
+        h->lba = to->lba;
+        h->off = to->off;
+    }
 }
 
 /* The entry an identity names, read from the volume as it is now - so a size
  * another description changed is seen. -ENOENT when the slot no longer holds a
  * file: deleted, or never one. */
 static int fat_ent_load(uint64_t id, fat_ent_t *out) {
+    const fat_held_t *h;
     uint32_t lba, off;
     const uint8_t *d;
 
     if (id == 0u) {
         return -VIBEOS_EISDIR;   /* the root */
     }
-    id -= 1u;
+    if ((h = fat_held_by_id(id)) != 0 && h->what == FAT_HELD_GONE) {
+        out->at.lba = 0;
+        out->at.off = (uint32_t)(h - g_fat_cur->held);
+        out->run_len = 0;
+        out->dir = 0;
+        out->cluster = h->cluster;
+        out->size = h->size;
+        out->date = h->date;
+        out->time = h->time;
+        out->attr = h->attr;
+        out->ntres = 0;
+        return 0;
+    }
+    if (h) {
+        fat_slot_t now = {h->lba, h->off};
+
+        id = fat_place_id(&now, 0);
+    }
+    id = (id - 1u) & ((1ull << FAT_GEN_SHIFT) - 1u);
     lba = (uint32_t)(id >> 4);
     off = (uint32_t)(id & 0xFu) * 32u;
     if (lba < g_fat_cur->part_lba ||
@@ -1504,6 +1667,16 @@ static int fat_ent_load(uint64_t id, fat_ent_t *out) {
 static int fat_ent_store(const fat_ent_t *e) {
     uint8_t *d;
 
+    if (e->at.lba == 0u) {
+        fat_held_t *h = &g_fat_cur->held[e->at.off];
+
+        h->cluster = e->cluster;
+        h->size = e->size;
+        h->date = e->date;
+        h->time = e->time;
+        h->attr = e->attr;
+        return 0;
+    }
     if (fat_sector_read(e->at.lba, g_secbuf) != 0) {
         return -VIBEOS_EIO;
     }
@@ -1933,6 +2106,29 @@ static int fat_dir_remove(const fat_ent_t *e) {
     return 0;
 }
 
+/* A file's last name has gone: its clusters are the volume's again, now or at
+ * the last close (`id`, what it is open under). */
+static void fat_file_gone(const fat_ent_t *e, uint64_t id) {
+    fat_held_t *h = id != 0u ? fat_held_new(id) : fat_held_at(&e->at);
+
+    if (id != 0u && h) {
+        h->what = FAT_HELD_GONE;
+        h->lba = h->off = 0;
+        h->cluster = e->cluster;
+        h->size = e->size;
+        h->date = e->date;
+        h->time = e->time;
+        h->attr = e->attr;
+        return;
+    }
+    if (h) {
+        h->id = 0;
+    }
+    if (e->cluster >= 2u) {
+        fat_free_chain(e->cluster);
+    }
+}
+
 /* Does a directory hold anything but "." and ".."? */
 static int fat_dir_empty(uint32_t dir) {
     fat_diter_t it;
@@ -2294,6 +2490,7 @@ static int fat_create(const char *path, uint8_t attr, fat_ent_t *out) {
 /* unlink (want_dir 0) and rmdir (want_dir 1). */
 static int fat_remove(const char *path, int want_dir) {
     fat_ent_t e;
+    uint64_t held;
     int is_root = 0, r = fat_path_ent(path, &e, &is_root);
 
     if (r != 0) {
@@ -2315,13 +2512,15 @@ static int fat_remove(const char *path, int want_dir) {
     if (fat_pinned(e.cluster)) {
         return -VIBEOS_EPERM;
     }
+    held = fat_open_as(&e);
+    if (held != 0u && !fat_held_by_id(held) && !fat_held_room(1)) {
+        return -VIBEOS_EBUSY;
+    }
     r = fat_dir_remove(&e);
     if (r != 0) {
         return r;
     }
-    if (e.cluster >= 2u) {
-        fat_free_chain(e.cluster);
-    }
+    fat_file_gone(&e, held);
     return 0;
 }
 
@@ -2339,6 +2538,7 @@ static int fat_rename(const char *from, const char *to, uint32_t flags) {
     static char fname[FAT_LFN_MAX + 1u], tname[FAT_LFN_MAX + 1u];
     fat_ent_t src, dst, made;
     uint32_t fdir = 0, tdir = 0, x, steps = 0;
+    uint64_t sheld, dheld;
     int have_dst, r;
 
     r = fat_path_parent(from, &fdir, fname);
@@ -2385,6 +2585,12 @@ static int fat_rename(const char *from, const char *to, uint32_t flags) {
     } else if (have_dst && (dst.attr & 0x10u)) {
         return -VIBEOS_EISDIR;
     }
+    sheld = fat_open_as(&src);
+    dheld = have_dst ? fat_open_as(&dst) : 0u;
+    if (!fat_held_room((uint32_t)(sheld != 0u && !fat_held_by_id(sheld)) +
+                       (uint32_t)(dheld != 0u && !fat_held_by_id(dheld)))) {
+        return -VIBEOS_EBUSY;
+    }
     /* The new name first: if the directory has no room, nothing has changed.
      * Until the old ones are removed the file has two names, which a check of
      * the volume can repair; the other order could leave it with none. */
@@ -2397,12 +2603,15 @@ static int fat_rename(const char *from, const char *to, uint32_t flags) {
     (void)fat_ent_store(&made);
     if (have_dst) {
         r = fat_dir_remove(&dst);
-        if (r == 0 && dst.cluster >= 2u) {
-            fat_free_chain(dst.cluster);
+        if (r == 0) {
+            fat_file_gone(&dst, dheld);
         }
     }
     if (r == 0) {
         r = fat_dir_remove(&src);
+    }
+    if (r == 0) {
+        fat_held_move(&src, sheld, &made.at);
     }
     if (r == 0 && (src.attr & 0x10u) && fdir != tdir) {
         /* The moved directory's ".." names its new parent. */
@@ -3006,7 +3215,8 @@ static void fat_node_fill(const fat_ent_t *e, vibeos_fs_node_t *out) {
     out->is_dir = (e->attr & 0x10u) ? 1 : 0;
     out->size = out->is_dir ? 0u : e->size;
     out->mode = (out->is_dir ? VIBEOS_S_IFDIR : VIBEOS_S_IFREG) | perm;
-    out->nlink = 1u;
+    out->nlink = e->at.lba != 0u ? 1u : 0u;
+    out->unlinked = e->at.lba == 0u;
     out->atime_ns = out->mtime_ns = out->ctime_ns = fat_time_ns(e->date, e->time);
 }
 
@@ -3217,11 +3427,31 @@ static int fat_op_setattr(void *fs, const char *path, const vibeos_fs_attr_t *a)
     return r;
 }
 
-/* By node (M-080). A FAT node is where its directory entry sits, so this is as
- * good as that: a file renamed to another slot is not found, and one created
- * in a slot a deleted file left is taken for it - FAT has no inode to tell
- * them apart, and the entry is all there is. The root has no entry; its id
- * is 0. */
+/* The last description of a file has gone: one whose name went first gives
+ * its clusters back (M-250). A file that moved keeps its number until the
+ * record is wanted for another. */
+static int fat_op_release_node(void *fs, uint64_t id) {
+    fat_held_t *h;
+
+    fs_lock();
+    fat_select(fs);
+    h = g_fat_cur->mounted ? fat_held_by_id(id) : 0;
+    if (h && h->what == FAT_HELD_GONE && !fat_id_open(id)) {
+        uint32_t cluster = h->cluster;
+
+        h->id = 0;
+        if (cluster >= 2u) {
+            fat_batch_begin();
+            fat_free_chain(cluster);
+            (void)fat_batch_end(0);
+        }
+    }
+    fs_unlock();
+    return 0;
+}
+
+/* By node (M-080): where its entry is, or its record if it was open when that
+ * moved or went. The root has no entry; its id is 0. */
 static int fat_op_getattr(void *fs, const vibeos_fs_node_t *node, vibeos_fs_node_t *out) {
     fat_ent_t e;
     int r;
@@ -3312,6 +3542,8 @@ static const vibeos_fs_ops_t g_fat_ops = {
     .setattr_node = fat_op_setattr_node,
     .statfs = fat_op_statfs,
     .sync = fat_op_sync,
+    .release_node = fat_op_release_node,
+    .dir_ids_move = 1,
 };
 
 /* Mount the boot volume. Returns 0 on success. Reached as the driver's mount

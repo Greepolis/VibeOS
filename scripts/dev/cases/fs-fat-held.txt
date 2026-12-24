@@ -1,0 +1,45 @@
+# A FAT file open while its entry moves or goes keeps its number (M-250).
+#
+# Target source: kernel/fs/fat.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/fat.c scripts/dev/cases/fs-fat-held.txt
+
+### a rename leaves the open file on its old entry
+--- old
+        fat_held_move(&src, sheld, &made.at);
++++ new
+        ;
+
+### the clusters go back with the name
+--- old
+    if (id != 0u && h) {
++++ new
+    if (0) {
+
+### the last close gives nothing back
+--- old
+    if (h && h->what == FAT_HELD_GONE && !fat_id_open(id)) {
++++ new
+    if (0) {
+
+### the next file in the slot has the open one's number
+--- old
+    for (g = 0; fat_held_by_id(fat_place_id(&e->at, g)); g++) {
+    }
++++ new
+    g = 0;
+
+### a full table is not refused
+--- old
+    if (held != 0u && !fat_held_by_id(held) && !fat_held_room(1)) {
++++ new
+    if (0) {
+
+### a write to a file with no name is not kept
+--- old
+        h->size = e->size;
+        h->date = e->date;
+        h->time = e->time;
+        h->attr = e->attr;
+        return 0;
++++ new
+        return 0;

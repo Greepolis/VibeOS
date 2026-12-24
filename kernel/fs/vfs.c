@@ -486,6 +486,10 @@ int vibeos_fs_listxattr(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uin
     return r;
 }
 
+int vibeos_fs_ids_stay(const vibeos_fsmount_t *mnt) {
+    return mnt && mnt->ops && mnt->ops->release_node && !mnt->ops->dir_ids_move;
+}
+
 int vibeos_fs_release_node(vibeos_fsmount_t *mnt, uint64_t id) {
     int r;
 
