@@ -170,6 +170,15 @@ static void fat_select(void *vol) {
     g_fat_as_mounted = vol;
 }
 
+/* The first cluster a directory entry names. Bytes 20 and 21 are its high half on
+ * FAT32 alone: on FAT16 they are OS/2's handle to extended attributes, and a file
+ * that had one was looked for 65536 clusters past the volume's end (M-251). */
+static uint32_t ent_cluster(const uint8_t *d) {
+    uint32_t low = (uint32_t)d[26] | ((uint32_t)d[27] << 8);
+
+    return g_fat_cur->is_fat32 ? ((uint32_t)d[20] << 16) | ((uint32_t)d[21] << 24) | low : low;
+}
+
 /* ---- one cache, not three (I2) --------------------------------------------
  *
  * Every single-sector read this filesystem does goes through
@@ -874,7 +883,7 @@ static int fat_scan_sectors(uint32_t lba, uint32_t sectors, const char *comp,
                 }
             }
             if (match || (longname && fat_lfn_equal(longname, comp))) {
-                *out_cluster = ((uint32_t)rd16(&d[20]) << 16) | rd16(&d[26]);
+                *out_cluster = ent_cluster(d);
                 *out_size = rd32(&d[28]);
                 *out_attr = d[11];
                 return 0;
@@ -1300,7 +1309,7 @@ static int diter_next(fat_diter_t *it) {
 static void ent_from(fat_ent_t *e, const uint8_t *d, uint32_t lba, uint32_t off, uint32_t dir) {
     e->at.lba = lba;
     e->at.off = off;
-    e->cluster = ((uint32_t)rd16(&d[20]) << 16) | rd16(&d[26]);
+    e->cluster = ent_cluster(d);
     e->size = rd32(&d[28]);
     e->attr = d[11];
     e->ntres = d[12];
@@ -1681,7 +1690,9 @@ static int fat_ent_store(const fat_ent_t *e) {
         return -VIBEOS_EIO;
     }
     d = &g_secbuf[e->at.off];
-    wr16(&d[20], (uint16_t)(e->cluster >> 16));
+    if (g_fat_cur->is_fat32) {
+        wr16(&d[20], (uint16_t)(e->cluster >> 16));   /* FAT16's is not ours to clear (ent_cluster) */
+    }
     wr16(&d[26], (uint16_t)(e->cluster & 0xFFFFu));
     wr32(&d[28], e->size);
     wr16(&d[22], e->time);
@@ -2531,7 +2542,7 @@ static uint32_t fat_dir_parent(uint32_t dir) {
     if (lba == 0u || fat_sector_read(lba, g_secbuf) != 0) {
         return 0;
     }
-    return ((uint32_t)rd16(&g_secbuf[32u + 20u]) << 16) | rd16(&g_secbuf[32u + 26u]);
+    return ent_cluster(&g_secbuf[32u]);
 }
 
 static int fat_rename(const char *from, const char *to, uint32_t flags) {

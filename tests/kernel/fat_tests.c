@@ -579,6 +579,26 @@ int test_fat(void) {
         expect(node("late", &n) == 0 && n.size == 0u, "and the file is as empty as it was");
         expect(vibeos_fs_unlink(&g_m, "late") == 0, "which goes");
     }
+    {
+        /* An OS/2 volume's entry: bytes 20 and 21 hold a handle, not half a
+         * cluster (M-251), and a write to the file leaves it there. */
+        uint64_t at;
+        char got[8] = {0};
+
+        expect(mk("EATTR.BIN") == 0 && wr("EATTR.BIN", 0, "before", 6) == 6, "a file to give a handle");
+        for (at = 0; at < g_img_sectors * 512u && memcmp(g_img + at, "EATTR   BIN", 11) != 0; at += 32u) {
+        }
+        expect(at < g_img_sectors * 512u, "its entry is on the volume");
+        g_img[at + 20u] = 0x34;
+        g_img[at + 21u] = 0x12;
+        vibeos_blockcache_invalidate(&g_bc);
+        expect(rd("EATTR.BIN", 0, got, 6) == 6 && memcmp(got, "before", 6) == 0,
+               "a FAT16 file with an OS/2 handle is read where it is");
+        expect(wr("EATTR.BIN", 0, "after!", 6) == 6 && wr("EATTR.BIN", 600, "x", 1) == 1 &&
+                   g_img[at + 20u] == 0x34 && g_img[at + 21u] == 0x12,
+               "and keeps the handle when it is written");
+        expect(vibeos_fs_unlink(&g_m, "EATTR.BIN") == 0, "which goes");
+    }
     /* A name that goes gives back every slot it took - the long-name entries
      * as well as the short one. The root cannot grow, so three hundred names
      * of three slots each, one at a time, only fit if each is wholly returned. */

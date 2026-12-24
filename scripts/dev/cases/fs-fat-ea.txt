@@ -1,0 +1,18 @@
+# FAT16's bytes 20 and 21 taken for half a cluster (M-251). Caught by test_fat.
+#
+# Target source: kernel/fs/fat.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/fat.c scripts/dev/cases/fs-fat-ea.txt
+
+### on every volume
+--- old
+    return g_fat_cur->is_fat32 ? ((uint32_t)d[20] << 16) | ((uint32_t)d[21] << 24) | low : low;
++++ new
+    return ((uint32_t)d[20] << 16) | ((uint32_t)d[21] << 24) | low;
+
+### and cleared by a write
+--- old
+    if (g_fat_cur->is_fat32) {
+        wr16(&d[20],
++++ new
+    if (1) {
+        wr16(&d[20],
