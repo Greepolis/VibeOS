@@ -2463,9 +2463,8 @@ static uint32_t fat_free_clusters(void) {
  * long-name pieces and deleted ones counted - and *next the slot after the
  * entry given (M-258). Removing an entry marks its slots and moves no other,
  * so a program that removes what it reads meets every name; counted among the
- * names left, each one removed hid one. It is also where reading starts: a long
- * name is at most twenty slots, and the sectors before those are not read. */
-#define FAT_LFN_SLOTS 20u
+ * names left, each one removed hid one. It is also where reading starts: a
+ * position follows a whole entry, so no name is begun in the sectors before. */
 static int fat_list_locked(const char *path, uint32_t idx, char *name, uint32_t name_cap,
                            uint32_t *out_size, int *out_is_dir, uint32_t *next) {
     static fat_lfn_t lfn;   /* under the driver's lock */
@@ -2488,7 +2487,7 @@ static int fat_list_locked(const char *path, uint32_t idx, char *name, uint32_t 
     }
     lfn.valid = 0;
     for (r = diter_first(&it, dir); r == 0; r = diter_next(&it)) {
-        if (next && slot + SECTOR_SIZE / 32u + FAT_LFN_SLOTS <= idx) {
+        if (next && slot + SECTOR_SIZE / 32u <= idx) {
             slot += SECTOR_SIZE / 32u;
             continue;
         }

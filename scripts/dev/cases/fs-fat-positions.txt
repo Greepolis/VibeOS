@@ -2,7 +2,9 @@
 # an entry does not move. Host test: test_fat, "rmr".
 #
 #  1. a position is the count of names again.
-#  2. the sectors skipped take part of a long name with them.
+# Not a case: a margin of a long name's slots before the position. It was in
+# the first version and taking it out went NOT RED, rightly - a position follows
+# a whole entry, so nothing is begun before it - and it is gone.
 #
 # Target source: kernel/fs/fat.c
 # Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/fat.c scripts/dev/cases/fs-fat-positions.txt build-gcc-Release
@@ -11,9 +13,3 @@
 --- old
     .list_from = fat_op_list_from,
 +++ new
-
-### the sectors skipped take part of a long name with them
---- old
-\#define FAT_LFN_SLOTS 20u
-+++ new
-\#define FAT_LFN_SLOTS 0u
