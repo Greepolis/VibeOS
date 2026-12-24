@@ -6311,6 +6311,30 @@ static void t_signals_l2(void) {
     (void)sys(128, set, info, 0, 8, 0, 0, &how);
     expect(how == KF_BLOCKED, "without a time it waits");
 
+    /* ---- a pipe larger than one step under its lock (M-219) ---------------- */
+    {
+        uint64_t fds, from, to;
+        const int32_t *p;
+        uint32_t i, bad = 0;
+
+        fresh(350);
+        fds = kf_ualloc(8);
+        from = kf_ualloc(60000);
+        to = kf_ualloc(60000);
+        p = (const int32_t *)kf_uptr(fds);
+        for (i = 0; i < 60000u; i++) {
+            ((uint8_t *)kf_uptr(from))[i] = (uint8_t)(i * 7u + i / 251u);
+        }
+        expect(SYS1(22, fds) == 0 && SYS3(1, (uint64_t)p[1], from, 60000) == 60000 &&
+               SYS3(0, (uint64_t)p[0], to, 60000) == 60000, "one write and one read of 60000 bytes through a pipe");
+        for (i = 0; i < 60000u; i++) {
+            bad += ((uint8_t *)kf_uptr(to))[i] != (uint8_t)(i * 7u + i / 251u);
+        }
+        expect(bad == 0u, "and every byte of them in its place");
+        expect(SYS3(1, (uint64_t)p[1], from, 16384) == 16384 && SYS3(0, (uint64_t)p[0], to, 60000) == 16384,
+               "a read that ends on a step returns what there was");
+    }
+
     /* ---- rt_sigqueueinfo, rt_tgsigqueueinfo -------------------------------- */
     me = fresh(351);
     handler = kf_ualloc(16);

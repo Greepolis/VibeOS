@@ -28,6 +28,7 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <sys/select.h>
@@ -372,6 +373,36 @@ static int inotify_checks(void) {
     return ok;
 }
 
+/* A buffer that ends in memory the program may not read, on the far side of a
+ * page table's end: the kernel's check walks one table at a time (M-179), and
+ * its copy, running in ring 0, would read there without a fault. (Only read: a
+ * page with no access is not writable either, and that the processor refuses
+ * the kernel too.) */
+static int buffer_checks(void) {
+    const size_t two = 2u << 20;
+    char *all = mmap(NULL, 3 * two, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    char *edge;
+    int p[2];
+    ssize_t r;
+
+    if (all == MAP_FAILED || pipe(p) != 0) {
+        return fail("memory for the buffer", errno, 0);
+    }
+    edge = (char *)(((uintptr_t)all + 2 * two - 1) & ~(uintptr_t)(two - 1));
+    edge[-(long)two] = edge[0] = 1;
+    if (mprotect(edge, 4096, PROT_NONE) != 0) {
+        return fail("the page past the edge", errno, 0);
+    }
+    r = write(p[1], edge - 4096, 8192);
+    if (r > 4096) {
+        return fail("a write read where the program may not", (long)r, 4096);
+    }
+    close(p[0]);
+    close(p[1]);
+    munmap(all, 3 * two);
+    return 1;
+}
+
 /* How long a byte takes to go to another process and back (M-219). Printed, not
  * judged: the number is the host's as much as the kernel's. Each half of the
  * trip used to wait for a tick of the reader's core. */
@@ -422,6 +453,7 @@ int main(void) {
     ok &= event_fd_checks();
     ok &= epoll_checks();
     ok &= inotify_checks();
+    ok &= buffer_checks();
     ok &= handoff_time();
     if (ok) {
         printf("EVENTS_OK: poll, ppoll, select and pselect6; sockets say what they can do;"

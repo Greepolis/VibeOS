@@ -10,17 +10,33 @@
 
 #include "files_internal.h"
 
+/* The most copied in one go: the pipes' lock is one, held with interrupts off,
+ * and a pipe can be a megabyte (M-219). Over PIPE_BUF, so that what has to be
+ * atomic is. */
+#define PIPE_STEP 16384u
+
+static uint64_t pipe_step(uint64_t left) { return left < PIPE_STEP ? left : PIPE_STEP; }
+
 static long pipe_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
+    uint64_t got = 0;
+
     if (f->pipe_write) {
         return -VIBEOS_EBADF;
     }
     for (;;) {
         vibeos_pipe_status_t st;
-        long n = vibeos_pipe_read(f->pipe, (void *)(uintptr_t)buf, len, vibeos_uaccess_copy, &st);
+        long n = vibeos_pipe_read(f->pipe, (void *)(uintptr_t)(buf + got), pipe_step(len - got),
+                                  vibeos_uaccess_copy, &st);
 
         if (n > 0) {
+            got += (uint64_t)n;
+            if ((uint64_t)n == PIPE_STEP && got < len) {
+                continue;
+            }
+        }
+        if (got != 0u) {
             ks_wake_waiters();   /* a blocked writer may now have room */
-            return n;
+            return (long)got;
         }
         if (st == VIBEOS_PIPE_FAULT) {
             return -VIBEOS_EFAULT;
@@ -50,7 +66,7 @@ static long pipe_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
     }
     while (written < len) {
         vibeos_pipe_status_t st;
-        long n = vibeos_pipe_write(f->pipe, (const void *)(uintptr_t)(buf + written), len - written,
+        long n = vibeos_pipe_write(f->pipe, (const void *)(uintptr_t)(buf + written), pipe_step(len - written),
                                    vibeos_uaccess_copy, &st);
 
         if (n > 0) {

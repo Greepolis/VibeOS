@@ -2406,6 +2406,7 @@ int hw_user_range_why(uint64_t va, uint64_t len, int need_write,
                              uint32_t *why) {
     static const uint32_t shifts[3] = {39u, 30u, 21u};
     const hw_task_t *t;
+    const uint64_t *leaves = 0;   /* the table of the last page's entries */
     uint64_t page;
 
     *why = HW_RANGE_OK;
@@ -2428,7 +2429,16 @@ int hw_user_range_why(uint64_t va, uint64_t len, int need_write,
         uint32_t level;
         int grows = 0;
 
-        for (level = 0; level < 3u; level++) {
+        /* The next page's entry is the next in the same table, up to the end
+         * of its 2 MiB: three levels were walked for every page of every
+         * buffer, 256 times over for a read of a megabyte (M-179). */
+        if ((page & 0x1FFFFFull) == 0u) {
+            leaves = 0;
+        }
+        if (leaves) {
+            tbl = leaves;
+        }
+        for (level = leaves ? 3u : 0u; level < 3u; level++) {
             e = tbl[(page >> shifts[level]) & 0x1FFu];
             if ((e & PTE_PRESENT) == 0 && hw_demand_may_reach(t, page, need_write)) {
                 grows = 1;   /* no table yet: an untouched part of the stack, or of a demand region */
@@ -2451,6 +2461,9 @@ int hw_user_range_why(uint64_t va, uint64_t len, int need_write,
         if (!grows && (e & PTE_PS) == 0 && hw_demand_may_reach(t, page, need_write) &&
             tbl[(page >> 12) & 0x1FFu] == 0ull) {
             grows = 1;
+        }
+        if (level == 3u) {
+            leaves = tbl;
         }
         if (grows) {
             continue;
@@ -3127,22 +3140,34 @@ int hw_aspace_copy_user(vibeos_hw_aspace_t *dst, vibeos_hw_aspace_t *src) {
     return vibeos_vmspace_clone_cow(&d, &sp);
 }
 
-/* Copy a NUL-terminated string from user space, validating each byte's page. */
+/* Copy a NUL-terminated string from user space, a piece at a time: a piece ends
+ * with its page, so one check answers for all of it and nothing past the page
+ * the string ends in is asked about - it may end where the mapping does. It was
+ * a check and a copy for every byte (M-213). */
 int hw_copy_user_string(uint64_t uptr, char *dst, int max) {
-    int i;
-    for (i = 0; i < max - 1; i++) {
-        if (!linux_user_ok(uptr + (uint64_t)i, 1, 0)) {
+    int i = 0, k, n;
+
+    while (i < max - 1) {
+        uint64_t at = uptr + (uint64_t)i;
+        uint64_t in_page = 4096ull - (at & 0xFFFull);
+
+        n = max - 1 - i;
+        n = n > 64 ? 64 : n;
+        n = (uint64_t)n > in_page ? (int)in_page : n;
+        if (!linux_user_ok(at, (uint64_t)n, 0)) {
             return -1;
         }
         /* Fault-safe: the range check and the read are two instants, and a
          * sibling thread can munmap the page between them (H-019). */
-        if (vibeos_uaccess_copy(&dst[i],
-                (const void *)(uintptr_t)(uptr + (uint64_t)i), 1u) != 0) {
+        if (vibeos_uaccess_copy(&dst[i], (const void *)(uintptr_t)at, (uint64_t)n) != 0) {
             return -1;
         }
-        if (dst[i] == 0) {
-            return 0;
+        for (k = 0; k < n; k++) {
+            if (dst[i + k] == 0) {
+                return 0;
+            }
         }
+        i += n;
     }
     dst[max - 1] = 0;
     return 0;
@@ -3246,7 +3271,6 @@ static int hw_frame_still_mapped(uint64_t phys, uint32_t *out_pid,
     const uint64_t *seen[VIBEOS_HW_MAX_TASKS];
     const uint64_t want = (phys & 0x000FFFFFFFFFF000ull) | PTE_PRESENT | VIBEOS_PTE_OWNED;
     int nseen = 0;
-
 
     for (t = 0; t < (int)VIBEOS_HW_MAX_TASKS; t++) {
         const uint64_t *pml4;

@@ -1,0 +1,16 @@
+# A pipe is copied in steps, and a read is still one read (M-219).
+#
+# Target source: kernel/abi/files/pipefile.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/abi/files/pipefile.c scripts/dev/cases/abi-pipe-step.txt
+
+### a read ends with its first step
+--- old
+            if ((uint64_t)n == PIPE_STEP && got < len) {
++++ new
+            if (0) {
+
+### every step is read to the same place
+--- old
+(void *)(uintptr_t)(buf + got), pipe_step
++++ new
+(void *)(uintptr_t)buf, pipe_step
