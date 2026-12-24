@@ -3135,6 +3135,11 @@ def main():
                     problems.append("input_irq_wake_unproven")
                 if int(dv.group(3), 16) != 0:
                     problems.append("device_stray_vector=%d" % int(dv.group(3), 16))
+            # A pipe's writer ending the wait of a reader on another core
+            # (M-219): "wake the waiters" woke nobody but the console's.
+            cw = re.search(r" core_wakes=0x([0-9a-f]{16})", text)
+            if cw is None or int(cw.group(1), 16) == 0:
+                problems.append("no_core_was_woken")
 
             # What the disk did.
             #

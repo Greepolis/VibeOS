@@ -1,0 +1,10 @@
+# A change on one core ends the wait on another (M-219); the gate says no_core_was_woken.
+#
+# Target source: kernel/arch/x86_64/ksvc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/ksvc.c scripts/dev/cases/pipe-wake-boot.txt
+
+### only readers of the console are woken, as it was
+--- old
+void ks_wake_waiters(void) { hw_wake_parked(); }
++++ new
+void ks_wake_waiters(void) { hw_keyboard_wake(); }

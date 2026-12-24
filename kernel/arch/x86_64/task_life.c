@@ -1367,6 +1367,47 @@ void hw_keyboard_wake(void) {
     hw_spin_unlock(&g_sched_lock);
 }
 
+uint64_t g_core_wakes;
+
+/* Something changed that a waiting task may be waiting for: end the hlt of
+ * every other core one of them is waiting on (M-219).
+ *
+ * Every wait here looks again at each tick, and ks_wake_waiters - called from
+ * every pipe, socket and queue "to wake whoever waits" - woke only readers of
+ * the console: hw_keyboard_wake, at the price of the scheduler's lock and the
+ * whole task table per call. So each handoff through a pipe took what was left
+ * of a tick, up to ten milliseconds, however idle the other core was.
+ *
+ * A waiter that looked just before the change and parks just after this misses
+ * it and looks at its next tick, which is what all of them did before. */
+void hw_wake_parked(void) {
+    uint64_t rflags;
+    uint32_t i, me;
+
+    /* An IPI is two writes to the controller, and no other may come between
+     * them; nor may the task change core while it asks which one it is on. */
+    __asm__ __volatile__("pushfq; popq %0; cli" : "=r"(rflags)::"memory");
+    me = hw_this_cpu()->index;
+    for (i = 0; i < VIBEOS_HW_MAX_CPUS; i++) {
+        if (i != me && g_cpus[i].online && __atomic_load_n(&g_cpus[i].parked, __ATOMIC_ACQUIRE) &&
+            __atomic_exchange_n(&g_cpus[i].parked, 0u, __ATOMIC_ACQ_REL)) {
+            __atomic_add_fetch(&g_core_wakes, 1u, __ATOMIC_RELAXED);
+            vibeos_x86_64_lapic_ipi_one(g_cpus[i].lapic_id, 0xFDu);
+        }
+    }
+    if (rflags & 0x200ull) {
+        __asm__ __volatile__("sti" ::: "memory");
+    }
+    /* A console reader is BLOCKED, not parked. Asked without the lock, which
+     * is then taken only when there is one. */
+    for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
+        if (__atomic_load_n(&g_tasks[i].id.wait_input, __ATOMIC_ACQUIRE)) {
+            hw_keyboard_wake();
+            return;
+        }
+    }
+}
+
 static void hw_task_init_user_ctx(vibeos_x86_64_isr_frame_t *c, uint64_t entry, uint64_t sp) {
     uint32_t k;
     for (k = 0; k < (uint32_t)sizeof(*c); k++) {

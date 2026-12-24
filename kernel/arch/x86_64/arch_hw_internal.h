@@ -384,6 +384,9 @@ typedef struct hw_cpu {
     int current_task;             /* index into g_tasks, -1 before bring-up */
     int idle_task;                /* this core's idle task, -1 on the BSP */
     volatile int online;
+    /* 1 while the task here waits in a hlt for something to change, and the
+     * next hw_wake_parked is to end it. */
+    uint32_t parked;
     /* Ticks left in the current task's slice. See hw_schedule. */
     uint32_t slice_left;
     /* The last "nothing of a higher class is runnable" this core worked out,
@@ -603,6 +606,8 @@ extern uint32_t g_console_foreground_pgid;
 int hw_task_alloc_for_user(const char *what);
 void hw_task_release(int i);
 void hw_keyboard_wake(void);
+void hw_wake_parked(void);
+extern uint64_t g_core_wakes;
 int hw_console_getc(void);          /* next console byte, or -1 if none yet */
 void hw_console_echo(char c);        /* echo one byte to the screen */
 void hw_fpu_init_area(unsigned char *area);

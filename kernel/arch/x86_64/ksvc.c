@@ -100,7 +100,13 @@ void ks_block_point(void) {
         g_tasks[cur].id.sleeping = 1;
     }
     hw_sched_point("block");
+    /* Parked until the next tick, or until something changes on another core
+     * (hw_wake_parked). The task may come back on another core, and then the
+     * mark is left on this one: it costs one needless wake. */
+    __asm__ __volatile__("cli" ::: "memory");
+    __atomic_store_n(&hw_this_cpu()->parked, 1u, __ATOMIC_RELEASE);
     __asm__ __volatile__("sti; hlt" ::: "memory");
+    __atomic_store_n(&hw_this_cpu()->parked, 0u, __ATOMIC_RELEASE);
 }
 void ks_wait_tick(void) { ks_block_point(); }
 void ks_breathe(void) {
@@ -129,7 +135,7 @@ int ks_others_runnable(void) {
     }
     return 0;
 }
-void ks_wake_waiters(void) { hw_keyboard_wake(); }
+void ks_wake_waiters(void) { hw_wake_parked(); }
 int ks_signal_interrupts(int slot) { return hw_signal_interrupts(slot); }
 int ks_signal_raise(int slot, uint32_t sig) { return hw_signal_raise(slot, sig); }
 int ks_task_nice(int slot) { return vibeos_sched_policy_nice((uint32_t)slot); }

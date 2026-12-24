@@ -372,6 +372,45 @@ static int inotify_checks(void) {
     return ok;
 }
 
+/* How long a byte takes to go to another process and back (M-219). Printed, not
+ * judged: the number is the host's as much as the kernel's. Each half of the
+ * trip used to wait for a tick of the reader's core. */
+static int handoff_time(void) {
+    int there[2], back[2], i, st = 0;
+    char c = 'x';
+    double t0;
+    pid_t pid;
+
+    if (pipe(there) != 0 || pipe(back) != 0) {
+        return fail("pipes to time", errno, 0);
+    }
+    pid = fork();
+    if (pid == 0) {
+        close(there[1]);
+        while (read(there[0], &c, 1) == 1) {
+            if (write(back[1], &c, 1) != 1) {
+                _exit(1);
+            }
+        }
+        _exit(0);
+    }
+    t0 = now_ms();
+    for (i = 0; i < 100; i++) {
+        if (write(there[1], &c, 1) != 1 || read(back[0], &c, 1) != 1) {
+            return fail("a byte there and back", i, errno);
+        }
+    }
+    printf("EVENTS_HANDOFF: 100 round trips through two pipes in %d ms\n", (int)(now_ms() - t0));
+    close(there[1]);
+    close(there[0]);
+    close(back[0]);
+    close(back[1]);
+    if (waitpid(pid, &st, 0) != pid || st != 0) {
+        return fail("the other end", st, errno);
+    }
+    return 1;
+}
+
 int main(void) {
     int ok = 1;
 
@@ -383,6 +422,7 @@ int main(void) {
     ok &= event_fd_checks();
     ok &= epoll_checks();
     ok &= inotify_checks();
+    ok &= handoff_time();
     if (ok) {
         printf("EVENTS_OK: poll, ppoll, select and pselect6; sockets say what they can do;"
                " eventfd, timerfd and signalfd wait and wake; epoll; inotify\n");

@@ -106,6 +106,7 @@ vibeos_isr_\num:
     ISR_NOERR 63
 
     ISR_NOERR 128  /* 0x80 software syscall       */
+    ISR_NOERR 253  /* 0xFD look-again IPI         */
     ISR_NOERR 254  /* 0xFE TLB shootdown IPI      */
     ISR_NOERR 255  /* 0xFF local-APIC spurious    */
 

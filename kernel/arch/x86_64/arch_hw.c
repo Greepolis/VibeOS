@@ -491,6 +491,7 @@ static void hw_set_gate(uint32_t vector, uint64_t handler) {
 
 extern char vibeos_isr_128[];   /* isr.S: stub for the 0x80 syscall gate      */
 extern char vibeos_isr_255[];   /* isr.S: stub for the LAPIC spurious vector  */
+extern char vibeos_isr_253[];   /* isr.S: stub for the look-again IPI        */
 extern char vibeos_isr_254[];   /* isr.S: stub for the TLB shootdown IPI      */
 
 /* The local APIC's end-of-interrupt (apic.c); the rest of the APIC and SMP
@@ -588,6 +589,7 @@ static void hw_load_idt(void) {
     hw_set_gate(0xFFu, (uint64_t)(uintptr_t)vibeos_isr_255);
     /* TLB shootdown. See hw_tlb_shootdown for why a kernel with more than one
      * core cannot do without it. */
+    hw_set_gate(0xFDu, (uint64_t)(uintptr_t)vibeos_isr_253);
     hw_set_gate(0xFEu, (uint64_t)(uintptr_t)vibeos_isr_254);
     /* The timer runs the scheduler, so it takes IST slot 1 - a stack owned by
      * the CPU rather than by whichever task happened to be interrupted. */
@@ -852,6 +854,14 @@ void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
         /* The request may already have been answered by a spin loop on this
          * core before the IPI landed; then there is nothing left to do. */
         hw_tlb_service_flush();
+        vibeos_x86_64_lapic_eoi();
+        return;
+    }
+
+    /* Something a waiting task may be waiting for has happened on another core
+     * (hw_wake_parked). Arriving is all of it: the hlt is over, and the task
+     * looks again. */
+    if (frame->vector == 0xFDu) {
         vibeos_x86_64_lapic_eoi();
         return;
     }

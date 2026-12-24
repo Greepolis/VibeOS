@@ -311,7 +311,7 @@ static long ux_wait(const vibeos_file_t *f, uint32_t msg_flags, long cut) {
     if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
         return cut;
     }
-    ks_idle();
+    ks_block_point();   /* parked: the other end's ks_wake_waiters ends it (M-219) */
     return 0;
 }
 
