@@ -315,4 +315,5 @@ SetConsoleCursorInfo
 GetNumberOfConsoleInputEvents
 PeekConsoleInputW
 ReadConsoleInputW
+WriteConsoleInputW
 FlushConsoleInputBuffer

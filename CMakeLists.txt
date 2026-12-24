@@ -1325,7 +1325,7 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             OUTPUT "${VIBEOS_WIN_DIR}/hello.exe"
             COMMAND "${VIBEOS_MINGW_GCC}" ${VIBEOS_WIN_FLAGS}
                     -o "${VIBEOS_WIN_DIR}/hello.exe" "${VIBEOS_WIN_SRC}/hello/hello.c"
-                    -L${VIBEOS_WIN_DIR} -lntdll -l:libmsvcrt.a -l:libvibeos_advapi32.a
+                    -L${VIBEOS_WIN_DIR} -lntdll -l:libkernel32.a -l:libmsvcrt.a -l:libvibeos_advapi32.a
                     -l:libvibeos_user32.a -l:libvibeos_gdi32.a
                     -e nt_hello_start -Wl,--dynamicbase
             DEPENDS "${VIBEOS_WIN_SRC}/hello/hello.c" "${VIBEOS_WIN_DIR}/libntdll.a"

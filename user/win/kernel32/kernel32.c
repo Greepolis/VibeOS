@@ -592,12 +592,22 @@ static uint32_t waited(NTSTATUS_T st) {
 }
 
 int vibeos_k32_console_has_events(uint64_t h);   /* cmd_api.c */
+uint64_t vibeos_k32_console_event(uint64_t h);
 
 uint32_t WaitForSingleObjectEx(uint64_t h, uint32_t ms, BOOL32 alertable) {
+    uint64_t both[2];
     int64_t t;
 
     if (vibeos_k32_console_has_events(h)) {
         return 0u;   /* WAIT_OBJECT_0: the console's buffer holds records */
+    }
+    both[1] = vibeos_k32_console_event(h);
+    if (both[1] != 0u) {
+        uint32_t r;
+
+        both[0] = h;
+        r = waited(NtWaitForMultipleObjects(2, both, 1u, alertable ? 1u : 0u, interval(ms, &t)));
+        return r == 1u ? 0u : r;
     }
     return waited(NtWaitForSingleObject(h, alertable ? 1u : 0u, interval(ms, &t)));
 }
@@ -614,6 +624,21 @@ uint32_t WaitForMultipleObjectsEx(uint32_t count, const uint64_t *handles, BOOL3
     for (i = 0; !all && i < count && i < 64u; i++) {
         if (vibeos_k32_console_has_events(handles[i])) {
             return i;   /* WAIT_OBJECT_0 + i, as WaitForSingleObjectEx above */
+        }
+    }
+    /* A console among them: its queue's event is one more to wait on. A wait
+     * for all of them, or with no room for one more, asks the terminal alone. */
+    for (i = 0; !all && i < count && count < 64u; i++) {
+        uint64_t more[64], ev = vibeos_k32_console_event(handles[i]);
+        uint32_t k, r;
+
+        if (ev != 0u) {
+            for (k = 0; k < count; k++) {
+                more[k] = handles[k];
+            }
+            more[count] = ev;
+            r = waited(NtWaitForMultipleObjects(count + 1u, more, 1u, alertable ? 1u : 0u, interval(ms, &t)));
+            return r == count ? i : r;
         }
     }
     return waited(NtWaitForMultipleObjects(count, handles, all ? 0u : 1u, alertable ? 1u : 0u,

@@ -28,6 +28,7 @@ typedef struct {
 #define INVALID_H ((uint64_t)-1)
 
 void SetLastError(uint32_t e);
+uint32_t WaitForSingleObjectEx(uint64_t h, uint32_t ms, BOOL32 alertable);
 uint32_t GetFileType(uint64_t h);
 uint64_t GetStdHandle(uint32_t which);
 BOOL32 WriteFile(uint64_t h, const void *buf, uint32_t len, uint32_t *written, void *overlapped);
@@ -359,6 +360,30 @@ BOOL32 SetConsoleCursorInfo(uint64_t h, const void *info) {
 #define K32_REC 20u   /* sizeof(INPUT_RECORD) */
 static uint8_t g_ev[K32_EVENTS][K32_REC];
 static uint32_t g_ev_head, g_ev_count;
+/* The queue belongs to every thread that peeks, reads or waits, and one that
+ * moves bytes from the terminal into it takes away what another is asleep on:
+ * the terminal is empty again before the sleeper looks, and its key waits for
+ * the next one typed. So the queue has a lock, and an event that is set while
+ * it holds anything, waited on beside the terminal. FinalCommander's Enter was
+ * lost about one boot in six under load (M-162). */
+static int64_t g_ev_lock;
+static uint64_t g_ev_ready;
+
+void AcquireSRWLockExclusive(void *lock);
+void ReleaseSRWLockExclusive(void *lock);
+
+static void ev_enter(void) { AcquireSRWLockExclusive(&g_ev_lock); }
+
+static void ev_leave(void) {
+    if (g_ev_ready != 0u) {
+        if (g_ev_count != 0u) {
+            (void)NtSetEvent(g_ev_ready, 0);
+        } else {
+            (void)NtResetEvent(g_ev_ready, 0);
+        }
+    }
+    ReleaseSRWLockExclusive(&g_ev_lock);
+}
 
 #define SHIFT_PRESSED 0x10u
 #define LEFT_ALT_PRESSED 0x2u
@@ -527,7 +552,8 @@ static uint32_t parse_one(const uint8_t *b, uint32_t n) {
     }
 }
 
-/* What a read gets now, into the queue; never waits. */
+/* What a read gets now, into the queue; never waits: under the lock nobody else
+ * takes the bytes between the question and the read. */
 static int fill_events(uint64_t h) {
     vibeos_nt_console_info_t ci;
     uint8_t b[64];
@@ -558,12 +584,31 @@ int vibeos_k32_console_has_events(uint64_t h) {
     return g_ev_count != 0u && is_input(h);
 }
 
-BOOL32 GetNumberOfConsoleInputEvents(uint64_t h, uint32_t *count) {
-    if (!fill_events(h)) {
+/* What to wait on beside `h` for records already taken from the terminal, or 0
+ * if `h` is not a console input. */
+uint64_t vibeos_k32_console_event(uint64_t h) {
+    if (!is_input(h)) {
         return 0;
     }
-    *count = g_ev_count;
-    return 1;
+    ev_enter();
+    if (g_ev_ready == 0u &&
+        NtCreateEvent(&g_ev_ready, VIBEOS_EVENT_ALL_ACCESS, 0, 0 /* until reset */, 0) != VIBEOS_STATUS_SUCCESS) {
+        g_ev_ready = 0;
+    }
+    ev_leave();
+    return g_ev_ready;
+}
+
+BOOL32 GetNumberOfConsoleInputEvents(uint64_t h, uint32_t *count) {
+    BOOL32 ok;
+
+    ev_enter();
+    ok = fill_events(h);
+    if (ok) {
+        *count = g_ev_count;
+    }
+    ev_leave();
+    return ok;
 }
 
 static uint32_t take_events(void *out, uint32_t max, int remove) {
@@ -585,35 +630,63 @@ static uint32_t take_events(void *out, uint32_t max, int remove) {
 }
 
 BOOL32 PeekConsoleInputW(uint64_t h, void *out, uint32_t max, uint32_t *got) {
-    if (!fill_events(h)) {
+    BOOL32 ok;
+
+    ev_enter();
+    ok = fill_events(h);
+    if (ok) {
+        *got = take_events(out, max, 0);
+    }
+    ev_leave();
+    return ok;
+}
+
+/* Records put there by a program, as if they had been typed. */
+BOOL32 WriteConsoleInputW(uint64_t h, const void *records, uint32_t n, uint32_t *written) {
+    uint32_t i, j;
+
+    if (!is_input(h)) {
+        SetLastError(ERR_INVALID_HANDLE);
         return 0;
     }
-    *got = take_events(out, max, 0);
+    ev_enter();
+    for (i = 0; i < n && g_ev_count < K32_EVENTS; i++, g_ev_count++) {
+        for (j = 0; j < K32_REC; j++) {
+            g_ev[(g_ev_head + g_ev_count) % K32_EVENTS][j] = ((const uint8_t *)records)[i * K32_REC + j];
+        }
+    }
+    ev_leave();
+    *written = i;
     return 1;
 }
 
 /* Waits for at least one record, as Windows' does. */
 BOOL32 ReadConsoleInputW(uint64_t h, void *out, uint32_t max, uint32_t *got) {
     for (;;) {
-        if (!fill_events(h)) {
-            return 0;
+        BOOL32 ok;
+
+        ev_enter();
+        ok = fill_events(h);
+        *got = ok ? take_events(out, max, 1) : 0u;
+        ev_leave();
+        if (!ok || *got != 0u || max == 0u) {
+            return ok;
         }
-        if (g_ev_count != 0u || max == 0u) {
-            break;
-        }
-        (void)NtWaitForSingleObject(h, 0, 0);
+        (void)WaitForSingleObjectEx(h, 0xFFFFFFFFu, 0);
     }
-    *got = take_events(out, max, 1);
-    return 1;
 }
 
 BOOL32 FlushConsoleInputBuffer(uint64_t h) {
-    if (!fill_events(h)) {
-        return 0;
+    BOOL32 ok;
+
+    ev_enter();
+    ok = fill_events(h);
+    if (ok) {
+        g_ev_head = 0;
+        g_ev_count = 0;
     }
-    g_ev_head = 0;
-    g_ev_count = 0;
-    return 1;
+    ev_leave();
+    return ok;
 }
 
 BOOL32 SetConsoleCtrlHandler(void *handler, BOOL32 add) {

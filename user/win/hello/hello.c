@@ -322,6 +322,50 @@ static const char *tls_check(void) {
     return 0;
 }
 
+/* A thread asleep on the console hears of a record another thread put in the
+ * queue: the terminal itself never had it (M-162). An event nobody sets stands
+ * in for the terminal, which has the shell's typing waiting in it: a wait on
+ * that ends whatever the queue does, and the first version of this proved
+ * nothing. */
+__declspec(dllimport) uint64_t GetStdHandle(uint32_t);
+__declspec(dllimport) int32_t SetStdHandle(uint32_t, uint64_t);
+__declspec(dllimport) int32_t WriteConsoleInputW(uint64_t, const void *, uint32_t, uint32_t *);
+__declspec(dllimport) uint32_t WaitForSingleObject(uint64_t, uint32_t);
+static volatile uint32_t g_console_waited = 77;
+
+static uint32_t console_routine(void *h) {
+    g_console_waited = WaitForSingleObject((uint64_t)(uintptr_t)h, 5000);
+    return 0;
+}
+
+static const char *console_check(void) {
+    uint32_t record[5] = {1u, 1u, 0x000D0001u, 0x000D0000u, 0u}, n = 0;   /* Enter, going down */
+    uint64_t con = 0, th = 0, was = GetStdHandle(0xFFFFFFF6u);
+    int64_t settle = -1000000, second = -10000000;   /* 100 ms, 1 s */
+
+    if (NtCreateEvent(&con, VIBEOS_EVENT_ALL_ACCESS, 0, 0, 0) != VIBEOS_STATUS_SUCCESS ||
+        !SetStdHandle(0xFFFFFFF6u, con)) {
+        return "NT_HELLO_FAIL console_stand_in\n";
+    }
+    if (NtCreateThreadEx(&th, 0x001FFFFFu, 0, VIBEOS_NT_CURRENT_PROCESS, (void *)console_routine,
+                         (void *)(uintptr_t)con, 0, 0, 0, 0, 0) != VIBEOS_STATUS_SUCCESS) {
+        return "NT_HELLO_FAIL console_thread\n";
+    }
+    if (NtWaitForSingleObject(th, 0, &settle) != VIBEOS_STATUS_TIMEOUT) {
+        return "NT_HELLO_FAIL console_did_not_wait\n";
+    }
+    if (!WriteConsoleInputW(con, record, 1, &n) || n != 1u) {
+        return "NT_HELLO_FAIL console_write_input\n";
+    }
+    if (NtWaitForSingleObject(th, 0, &second) != VIBEOS_STATUS_SUCCESS || g_console_waited != 0u) {
+        return "NT_HELLO_FAIL console_wait\n";
+    }
+    (void)SetStdHandle(0xFFFFFFF6u, was);
+    (void)NtClose(th);
+    (void)NtClose(con);
+    return 0;
+}
+
 static const char *thread_check(void) {
     uint64_t th = 0;
 
@@ -791,6 +835,9 @@ int nt_hello_start(void) {
         }
         if (!why) {
             why = thread_check();
+        }
+        if (!why) {
+            why = console_check();
         }
         if (!why) {
             why = exception_check();
