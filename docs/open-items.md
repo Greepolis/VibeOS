@@ -6,7 +6,7 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-103 open in 2 registers.
+87 open in 2 registers.
 
 ## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 40
 
@@ -53,7 +53,7 @@ is [next-steps.md](next-steps.md).
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
 | M-331 | (internal, 2026-12-20) Ubuntu's static BusyBox resolves names by loading glibc's `libnss_dns`, which a production root does not have, so its `wget` and `ping` ... | open |
 
-## [Windows personality: open items](implementation_progress/windows_open_items.md) - 63
+## [Windows personality: open items](implementation_progress/windows_open_items.md) - 47
 
 | ID | What | Status |
 |---|---|---|
@@ -68,7 +68,6 @@ is [next-steps.md](next-steps.md).
 | WO-009 | A DLL's static TLS; FLS callbacks at a thread's end | open |
 | WO-010 | Single-stepping: the trap flag is neither cleared nor delivered | open |
 | WO-011 | Keyed events waited on by a second thread time out | open |
-| WO-012 | SignalObjectAndWait: written in kernel32 as a signal then a wait, not atomic - NtSignalAndWaitForSingleObject is still MISSING | open: kernel32 half done in W7 step 4 |
 | WO-013 | Named pipes and object directories | open |
 | WO-014 | Taking a handle *out of* another process (NtDuplicateObject with another source) | open |
 | WO-015 | NtQueryInformationProcess classes past ProcessBasicInformation | open |
@@ -79,37 +78,22 @@ is [next-steps.md](next-steps.md).
 | WO-020 | `kernel32:thread` prints no failure but its process dies of an access violation after the TLS tests: no summary | open |
 | WO-021 | `kernel32:environ` hung with nothing printed - in a boot after other tests, never alone: alone it stopped at SetEnvironmentVariableA, and in step 4's boots it ... | open: not reproduced |
 | WO-022 | `kernel32:module` hung with nothing printed, in sequence; in step 4's two boots it ran and stopped at AreFileApisANSI | open: not reproduced, with WO-021 |
-| WO-060 | DosDateTimeToFileTime | open |
-| WO-061 | SetSystemTime | open |
-| WO-062 | VerSetConditionMask | open |
 | WO-063 | `kernel32:process` starts `winver.exe`, which is not on the volume, and ends without a summary | open |
 | WO-064 | `kernel32:directory` runs to its end: 107 tests, 27 failures | open |
-| WO-065 | GetLongPathNameA | open |
-| WO-066 | GetDriveTypeA | open |
-| WO-067 | DefineDosDeviceA | open |
-| WO-068 | `kernel32:file`: a read-only file can be deleted (file.c:341-346), then the process dies (rc 5) | open |
 | WO-069 | HeapCreate | open |
-| WO-070 | CreateHardLinkA, after 8 failures | open |
 | WO-071 | `kernel32:format_msg` runs to its end: 1,551 tests, 319 failures - message tables, width wrapping and the rest FormatMessage does not do | open |
-| WO-072 | IsValidCodePage, after 10 failures | open |
-| WO-073 | GetLocaleInfoA | open |
-| WO-074 | OpenSemaphoreA | open |
 | WO-075 | `kernel32:environ` ends without a summary (rc 5) after its first test passes | open |
-| WO-076 | AreFileApisANSI | open |
 | WO-077 | `kernel32:virtual` prints 40 failures and ends without a summary | open (with WO-001, WO-019) |
 | WO-084 | The registry folds case for Latin, Greek and Cyrillic only; Windows' upcase table covers all of Unicode (W8 step 2) | open |
 | WO-085 | Symbolic keys (REG_OPTION_CREATE_LINK) are NOT_SUPPORTED (W8 step 3) | open |
 | WO-086 | Every process's current user is `\Registry\User\.DEFAULT`: there are no tokens to name another (W8 step 3; with SEC) | open |
-| WO-087 | RtlQueryRegistryValues hands a REG_EXPAND_SZ over unexpanded (W8 step 3) | open |
 | WO-088 | A registry change made in the last second before nothing else calls the registry waits for the next call: no flush at shutdown or when idle (W8 step 3) | open |
 | WO-089 | NtNotifyChangeKey and NtNotifyChangeMultipleKeys are MISSING (ntdll:reg's test_notify) | open |
-| WO-090 | NtQueryObject does not answer for a key handle (ntdll:reg's test_NtDeleteKey) | open |
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
-| WO-094 | REG_EXPAND_SZ is not expanded by RegGetValue or RegQueryValue (no environment expansion in advapi32 yet) | open |
 | WO-095 | RegLoadMUIString does not load "@file,-id" resource strings | open |
 | WO-096 | RegSaveKey, RegLoadKey, RegUnLoadKey, RegLoadAppKey, RegSetKeySecurity are refused | open |
 | WO-097 | No access tokens: OpenProcessToken fails, AdjustTokenPrivileges has nothing to adjust, SetEntriesInAcl and the ACL API are missing (advapi32:registry stops ... | open (with SEC) |
-| WO-098 | kernel32:console stops at FreeConsole; kernel32:debugger at GetSystemWow64DirectoryW | open |
+| WO-098 | kernel32:console stops at FreeConsole; kernel32:debugger at GetSystemWow64DirectoryW | open: GetSystemWow64DirectoryW answers ERROR_CALL_NOT_IMPLEMENTED since ... |
 | WO-100 | gdi32's GetObject refuses only a buffer below 64 KiB; any other bad pointer faults, where Windows answers ERROR_NOACCESS from under an exception handler (W8 ... | open |
 | WO-101 | No window system: classes, windows, messages, cursors, icons, menus, accelerators, desktops (user32:class, static, resource, winstation stop there) | open (with the UI) |
 | WO-102 | Resources are not read from an image: LoadString and the Load* family fail | open |
