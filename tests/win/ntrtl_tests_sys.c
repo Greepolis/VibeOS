@@ -487,7 +487,7 @@ static void t_environment(void) {
         st = RtlExpandEnvironmentStrings_U(env, &s, &d, &need);
         CHECK(st == 0 && d.Length == 22 && need == 24 && db[0] == '<' && db[1] == 'D' && db[4] == 'x' &&
                   db[5] == '>' && db[6] == '%' && db[10] == '%' && db[11] == 0,
-              "expand: a value for a name in any case, an unknown name and a lone % as written (%08x, %u, %u)",
+              "expand: a value for a name in any case, an unknown name and a lone %% as written (%08x, %u, %u)",
               (unsigned)st, d.Length, need);
         d.MaximumLength = 22;
         need = 0;

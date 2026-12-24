@@ -16,6 +16,13 @@ extern int g_checks;
 /* One check. The text is the property, so that a red line says what stopped
  * being true. stdout is not buffered by the runner: a crash after a failure must
  * not lose the line (the kernel test runner learned that the hard way). */
+#ifndef _WIN32
+/* -fno-builtin takes gcc's own knowledge of printf with it, and glibc's header
+ * does not say what mingw's does: a bad format compiled here and failed the
+ * Windows job. */
+int printf(const char *format, ...) __attribute__((format(printf, 1, 2)));
+#endif
+
 #define CHECK(cond, ...)                                                   \
     do {                                                                   \
         g_checks++;                                                        \
