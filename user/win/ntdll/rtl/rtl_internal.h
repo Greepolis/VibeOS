@@ -42,12 +42,16 @@ int vibeos_rtl_heap_check(size_t *total);
 /* The largest request: past it the rounding could wrap, and no segment would
  * be had for it anyway. */
 #define VIBEOS_RTL_ALLOC_MAX    ((size_t)1 << 40)
+/* The first size a heap with a maximum refuses, whatever the maximum. */
+#define VIBEOS_RTL_FIXED_ALLOC_MAX ((size_t)0xFF000)
 
 /* ---- the hooks ------------------------------------------------------------------ */
 
 /* `bytes` of fresh read-write memory, 16-byte aligned at least, for the heap -
  * NtAllocateVirtualMemory on Windows' side; null if there is none. */
 void *vibeos_rtl_pages(size_t bytes);
+/* And what it gave, whole, given back: a heap destroyed (NtFreeVirtualMemory). */
+void vibeos_rtl_pages_free(void *base, size_t bytes);
 
 /* Give the core away for a moment: what a lock in Rtl does while another
  * thread holds it (NtYieldExecution on Windows' side). */

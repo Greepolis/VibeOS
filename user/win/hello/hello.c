@@ -593,6 +593,90 @@ __declspec(dllimport) int GetLocaleInfoA(uint32_t, uint32_t, char *, int);
 __declspec(dllimport) uint64_t CreateSemaphoreA(const void *, int32_t, int32_t, const char *);
 __declspec(dllimport) uint64_t OpenSemaphoreA(uint32_t, int32_t, const char *);
 
+__declspec(dllimport) uint32_t GetLastError(void);
+__declspec(dllimport) uint64_t GetProcessHeap(void);
+__declspec(dllimport) void *HeapAlloc(uint64_t, uint32_t, size_t);
+__declspec(dllimport) int32_t HeapFree(uint64_t, uint32_t, void *);
+__declspec(dllimport) uint64_t HeapCreate(uint32_t, size_t, size_t);
+__declspec(dllimport) int32_t HeapDestroy(uint64_t);
+__declspec(dllimport) int32_t HeapWalk(uint64_t, void *);
+__declspec(dllimport) int32_t GlobalMemoryStatusEx(void *);
+__declspec(dllimport) int32_t GetDiskFreeSpaceExA(const char *, uint64_t *, uint64_t *, uint64_t *);
+__declspec(dllimport) int32_t GetVolumeInformationA(const char *, char *, uint32_t, uint32_t *, uint32_t *,
+                                                    uint32_t *, char *, uint32_t);
+
+/* A heap of its own, walked and destroyed; the machine's memory; the volume. */
+__declspec(dllimport) int32_t GetVolumeNameForVolumeMountPointA(const char *, char *, uint32_t);
+__declspec(dllimport) int32_t CopyFileExA(const char *, const char *, void *, void *, const int32_t *, uint32_t);
+__declspec(dllimport) uint64_t CreateFileA(const char *, uint32_t, uint32_t, void *, uint32_t, uint32_t, uint64_t);
+__declspec(dllimport) int32_t SetFileTime(uint64_t, const int64_t *, const int64_t *, const int64_t *);
+__declspec(dllimport) int32_t GetFileTime(uint64_t, int64_t *, int64_t *, int64_t *);
+__declspec(dllimport) int32_t CloseHandle(uint64_t);
+__declspec(dllimport) int32_t DeleteFileA(const char *);
+__declspec(dllimport) uint32_t SearchPathA(const char *, const char *, const char *, uint32_t, char *, char **);
+
+/* A file copied through the volume's own name, with its time; a copy that must
+ * not replace says "exists"; and what is searched for is found. */
+static const char *copy_check(void) {
+    char name[64], found[64], *part = 0;
+    int64_t t1 = 0, t2 = 1;
+    uint64_t h;
+    uint32_t n = 0;
+
+    if (!GetVolumeNameForVolumeMountPointA("C:\\", name, 50u) || name[48] != '\\' || name[49] != 0) {
+        return "NT_HELLO_FAIL k32_volume_name\n";
+    }
+    while (name[n]) {
+        n++;
+    }
+    name[n++] = 't';
+    name[n++] = 'm';
+    name[n++] = 'p';
+    name[n++] = '\\';
+    name[n++] = 'k';
+    name[n] = 0;
+    h = CreateFileA("C:\\tmp\\k0", 0xC0000000u, 0, 0, 2u, 0x80u, 0);
+    t1 = 133000000000000000ll;
+    if (!SetFileTime(h, 0, 0, &t1) || !CloseHandle(h) || !CopyFileExA("C:\\tmp\\k0", name, 0, 0, 0, 0)) {
+        return "NT_HELLO_FAIL k32_copy\n";
+    }
+    h = CreateFileA("C:\\tmp\\k", 0x80000000u, 7u, 0, 3u, 0x80u, 0);
+    if (!GetFileTime(h, 0, 0, &t2) || !CloseHandle(h) || t2 != t1 ||
+        CopyFileExA("C:\\tmp\\k0", name, 0, 0, 0, 1u) || GetLastError() != 80u) {
+        return "NT_HELLO_FAIL k32_copy_time\n";
+    }
+    if (SearchPathA("C:\\nowhere;C:\\tmp", "k0", 0, 64u, found, &part) != 9u || !part || part[0] != 'k' ||
+        SearchPathA("C:\\tmp", "k9", 0, 64u, found, &part) != 0u) {
+        return "NT_HELLO_FAIL k32_search_path\n";
+    }
+    return DeleteFileA("C:\\tmp\\k") && DeleteFileA("C:\\tmp\\k0") ? 0 : "NT_HELLO_FAIL k32_copy_removed\n";
+}
+
+static const char *heap_volume_check(void) {
+    uint64_t entry[5] = { 0 }, status[8] = { 64u }, avail = 0, total = 0, h = HeapCreate(0, 0, 0);
+    uint32_t longest = 0, busy = 0;
+    void *p = h ? HeapAlloc(h, 8u, 3u << 20) : 0;
+    char type[16];
+
+    if (!p || HeapFree(GetProcessHeap(), 0, p)) {
+        return "NT_HELLO_FAIL k32_heap_create\n";
+    }
+    while (HeapWalk(h, entry)) {
+        busy += (entry[1] >> 48) == 4u && entry[0] == (uint64_t)(uintptr_t)p && (uint32_t)entry[1] == 3u << 20;
+    }
+    if (busy != 1u || GetLastError() != 259u || !HeapDestroy(h) || HeapDestroy(h) || HeapDestroy(GetProcessHeap())) {
+        return "NT_HELLO_FAIL k32_heap_walk\n";
+    }
+    if (!GlobalMemoryStatusEx(status) || status[1] < (64ull << 20) || status[2] == 0u || status[2] >= status[1]) {
+        return "NT_HELLO_FAIL k32_memory_status\n";
+    }
+    if (!GetDiskFreeSpaceExA("C:\\", &avail, &total, 0) || total == 0u || avail > total ||
+        !GetVolumeInformationA("C:\\", 0, 0, 0, &longest, 0, type, 16) || longest != 255u || type[0] == 0) {
+        return "NT_HELLO_FAIL k32_volume\n";
+    }
+    return copy_check();
+}
+
 static const char *kernel32_check(void) {
     int64_t ft = 0;
     uint16_t d = 0, t = 0;
@@ -630,7 +714,7 @@ static const char *kernel32_check(void) {
     if (!s1 || !s2 || NtClose(s2) != 0 || NtClose(s1) != 0 || OpenSemaphoreA(0x001F0003u, 0, "VibeHelloSem")) {
         return "NT_HELLO_FAIL k32_semaphore\n";
     }
-    return 0;
+    return heap_volume_check();
 }
 
 /* W8 steps 5 and 6: user32 and gdi32 without a display - wsprintf with the

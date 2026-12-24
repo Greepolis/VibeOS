@@ -209,6 +209,9 @@ NT_IMPORT NTSTATUS_T NtDuplicateObject(uint64_t source_process, uint64_t source,
 /* ---- the Rtl runtime (user/win/ntdll/rtl/, docs/abi/windows.md W2) -------------------
  * Windows' prototypes, with the structures under our own names (vibeos_ntrtl.h). */
 RTL_API void RtlInitString(vibeos_astring_t *dest, const char *src);
+RTL_API void RtlInitAnsiString(vibeos_astring_t *dest, const char *src);
+RTL_API vibeos_ntstatus_t RtlAnsiStringToUnicodeString(vibeos_ustring_t *dest, const vibeos_astring_t *src,
+                                                       vibeos_boolean_t alloc);
 RTL_API void RtlInitUnicodeString(vibeos_ustring_t *dest, const vibeos_wchar_t *src);
 RTL_API vibeos_boolean_t RtlCreateUnicodeString(vibeos_ustring_t *dest, const vibeos_wchar_t *src);
 RTL_API vibeos_boolean_t RtlCreateUnicodeStringFromAsciiz(vibeos_ustring_t *dest, const char *src);
@@ -256,6 +259,36 @@ RTL_API NTSTATUS_T LdrLoadDll(const uint16_t *path, const uint32_t *flags,
                               const vibeos_ustring_t *name, void **handle);
 RTL_API NTSTATUS_T LdrGetProcedureAddress(void *module, const vibeos_astring_t *name,
                                           uint32_t ordinal, void **address);
+/* RtlWalkHeap's entry. */
+typedef struct {
+    void *data;
+    size_t bytes;
+    uint8_t overhead;
+    uint8_t region_index;
+    uint16_t flags;
+    union {
+        struct {
+            void *mem;
+            uint32_t reserved[3];
+        } block;
+        struct {
+            uint32_t committed, uncommitted;
+            void *first, *last;
+        } region;
+    } u;
+} vibeos_heap_entry_t;
+#define VIBEOS_HEAP_ENTRY_BUSY      0x0001u
+#define VIBEOS_HEAP_ENTRY_REGION    0x0002u
+#define VIBEOS_HEAP_ENTRY_BLOCK     0x0010u
+#define VIBEOS_HEAP_ENTRY_COMMITTED 0x4000u
+RTL_API void *RtlCreateHeap(uint32_t flags, void *base, size_t reserve, size_t commit, void *lock,
+                            void *parameters);
+RTL_API void *RtlDestroyHeap(void *heap);
+RTL_API uint32_t RtlGetProcessHeaps(uint32_t count, void **heaps);
+RTL_API vibeos_boolean_t RtlLockHeap(void *heap);
+RTL_API vibeos_boolean_t RtlUnlockHeap(void *heap);
+RTL_API vibeos_boolean_t RtlValidateHeap(void *heap, uint32_t flags, const void *p);
+RTL_API vibeos_ntstatus_t RtlWalkHeap(void *heap, vibeos_heap_entry_t *entry);
 RTL_API void *RtlAllocateHeap(void *heap, uint32_t flags, size_t size);
 RTL_API vibeos_boolean_t RtlFreeHeap(void *heap, uint32_t flags, void *p);
 RTL_API void *RtlReAllocateHeap(void *heap, uint32_t flags, void *p, size_t size);

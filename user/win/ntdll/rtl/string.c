@@ -27,6 +27,11 @@ void RtlInitString(vibeos_astring_t *dest, const char *src) {
     dest->Buffer = (char *)(uintptr_t)src;
 }
 
+/* The same under its other name. */
+void RtlInitAnsiString(vibeos_astring_t *dest, const char *src) {
+    RtlInitString(dest, src);
+}
+
 void RtlInitUnicodeString(vibeos_ustring_t *dest, const vibeos_wchar_t *src) {
     size_t n = src ? rtl_wcslen(src) * 2u : 0;
 

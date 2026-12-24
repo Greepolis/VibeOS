@@ -6,7 +6,7 @@
  * The console here is a terminal that speaks UTF-8 and ANSI sequences, not a
  * Windows screen buffer, so these calls translate to it. There is no time zone
  * yet (local time is UTC) and one locale, en-US. What cannot be done yet fails
- * with a Windows error instead of pretending: symbolic links, disk space, volume names. */
+ * with a Windows error instead of pretending: symbolic links, volume labels. */
 
 #pragma GCC optimize("no-tree-loop-distribute-patterns")
 
@@ -34,11 +34,16 @@ uint64_t GetStdHandle(uint32_t which);
 BOOL32 WriteFile(uint64_t h, const void *buf, uint32_t len, uint32_t *written, void *overlapped);
 BOOL32 ReadFile(uint64_t h, void *buf, uint32_t len, uint32_t *got, void *overlapped);
 BOOL32 CloseHandle(uint64_t h);
+uint32_t GetLastError(void);
+BOOL32 GetFileSizeEx(uint64_t h, int64_t *size);
+BOOL32 GetFileTime(uint64_t h, int64_t *created, int64_t *accessed, int64_t *written);
+BOOL32 SetFileTime(uint64_t h, const int64_t *created, const int64_t *accessed, const int64_t *written);
 uint64_t CreateFileW(const uint16_t *name, uint32_t access, uint32_t share, const void *sa,
                      uint32_t disposition, uint32_t flags, uint64_t template_file);
 BOOL32 MoveFileW(const uint16_t *from, const uint16_t *to);
 BOOL32 DeleteFileW(const uint16_t *name);
 uint32_t GetFileAttributesW(const uint16_t *name);
+BOOL32 SetFileAttributesW(const uint16_t *name, uint32_t attributes);
 uint32_t GetFullPathNameW(const uint16_t *name, uint32_t size, uint16_t *buf, uint16_t **file_part);
 uint32_t GetEnvironmentVariableW(const uint16_t *name, uint16_t *buf, uint32_t size);
 uint32_t GetSystemDirectoryW(uint16_t *buf, uint32_t size);
@@ -1059,45 +1064,83 @@ int GetTimeFormatW(uint32_t lcid, uint32_t flags, const systime_t *st, const uin
 
 /* ---- files -------------------------------------------------------------------------- */
 
-BOOL32 CopyFileW(const uint16_t *from, const uint16_t *to, BOOL32 fail_if_exists) {
+/* CopyFileEx's routine: told of each piece copied, and may end the copy. */
+typedef uint32_t (__stdcall *progress_t)(int64_t total, int64_t done, int64_t stream_total, int64_t stream_done,
+                                         uint32_t stream, uint32_t reason, uint64_t from, uint64_t to, void *data);
+
+/* The source is read whoever has it open, unless they would not have it read;
+ * the copy has its last write time and its read-only attribute. */
+BOOL32 CopyFileExW(const uint16_t *from, const uint16_t *to, progress_t progress, void *data,
+                   const BOOL32 *cancel, uint32_t flags) {
     enum { CHUNK = 65536 };
     uint64_t in, out;
     uint8_t *b;
+    int64_t total = 0, done = 0, written = 0;
     BOOL32 ok = 0;
+    uint32_t readonly, say = 1u /* CALLBACK_STREAM_SWITCH */, answer;
 
-    in = CreateFileW(from, 0x80000000u, 1u, 0, 3u, 0x80u, 0);
+    if (!from || !to) {
+        SetLastError(3u);   /* ERROR_PATH_NOT_FOUND */
+        return 0;
+    }
+    in = CreateFileW(from, 0x80000000u, 7u, 0, 3u, 0x80u, 0);
     if (in == INVALID_H) {
         return 0;
     }
-    out = CreateFileW(to, 0x40000000u, 0u, 0, fail_if_exists ? 1u : 2u, 0x80u, 0);
+    readonly = GetFileAttributesW(from) & 1u;
+    out = CreateFileW(to, 0x40000000u, 0u, 0, (flags & 1u) ? 1u : 2u, readonly ? 1u : 0x80u, 0);
     if (out == INVALID_H) {
         (void)CloseHandle(in);
         return 0;
     }
+    (void)GetFileSizeEx(in, &total);
     b = RtlAllocateHeap(heap(), 0, CHUNK);
-    if (b) {
-        for (;;) {
-            uint32_t got = 0, put = 0;
+    while (b) {
+        uint32_t got = 0, put = 0;
 
-            if (!ReadFile(in, b, CHUNK, &got, 0)) {
-                break;
-            }
-            if (got == 0u) {
-                ok = 1;
-                break;
-            }
-            if (!WriteFile(out, b, got, &put, 0) || put != got) {
+        if (progress && (done > 0 || say == 1u)) {
+            answer = progress(total, done, total, done, 1u, say, in, out, data);
+            say = 0;                           /* CALLBACK_CHUNK_FINISHED from here on */
+            if (answer == 3u) {                /* PROGRESS_QUIET */
+                progress = 0;
+            } else if (answer != 0u) {         /* PROGRESS_CANCEL, PROGRESS_STOP */
+                SetLastError(1235u);           /* ERROR_REQUEST_ABORTED */
                 break;
             }
         }
+        if (cancel && *cancel) {
+            SetLastError(1235u);
+            break;
+        }
+        if (!ReadFile(in, b, CHUNK, &got, 0)) {
+            break;
+        }
+        if (got == 0u) {
+            ok = !GetFileTime(in, 0, 0, &written) || SetFileTime(out, 0, 0, &written);
+            break;
+        }
+        if (!WriteFile(out, b, got, &put, 0) || put != got) {
+            break;
+        }
+        done += got;
+    }
+    if (b) {
         (void)RtlFreeHeap(heap(), 0, b);
     }
     (void)CloseHandle(in);
     (void)CloseHandle(out);
     if (!ok) {
+        uint32_t why = GetLastError();
+
+        (void)SetFileAttributesW(to, 0x80u);
         (void)DeleteFileW(to);      /* half a copy is not a copy */
+        SetLastError(why);
     }
     return ok;
+}
+
+BOOL32 CopyFileW(const uint16_t *from, const uint16_t *to, BOOL32 fail_if_exists) {
+    return CopyFileExW(from, to, 0, 0, 0, fail_if_exists ? 1u : 0u);
 }
 
 /* MOVEFILE_REPLACE_EXISTING removes the target first: not atomic, as a rename
@@ -1202,29 +1245,6 @@ uint32_t SearchPathW(const uint16_t *path, const uint16_t *file, const uint16_t 
         }
     }
     SetLastError(ERR_FILE_NOT_FOUND);
-    return 0;
-}
-
-BOOL32 GetDiskFreeSpaceExW(const uint16_t *dir, uint64_t *avail, uint64_t *total, uint64_t *free_bytes) {
-    (void)dir;
-    (void)avail;
-    (void)total;
-    (void)free_bytes;
-    SetLastError(ERR_NOT_SUPPORTED);
-    return 0;
-}
-
-BOOL32 GetVolumeInformationW(const uint16_t *root, uint16_t *name, uint32_t nsize, uint32_t *serial,
-                             uint32_t *maxlen, uint32_t *flags, uint16_t *fs, uint32_t fsize) {
-    (void)root;
-    (void)name;
-    (void)nsize;
-    (void)serial;
-    (void)maxlen;
-    (void)flags;
-    (void)fs;
-    (void)fsize;
-    SetLastError(ERR_NOT_SUPPORTED);
     return 0;
 }
 

@@ -61,3 +61,10 @@ void *vibeos_rtl_pages(size_t bytes) {
     }
     return (void *)(uintptr_t)base;
 }
+
+void vibeos_rtl_pages_free(void *base, size_t bytes) {
+    uint64_t at = (uint64_t)(uintptr_t)base, size = 0;   /* MEM_RELEASE takes the whole allocation */
+
+    (void)bytes;
+    (void)NtFreeVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, &at, &size, VIBEOS_NT_MEM_RELEASE);
+}

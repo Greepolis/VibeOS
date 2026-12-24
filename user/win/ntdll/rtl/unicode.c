@@ -108,6 +108,31 @@ static char rtl_narrow(vibeos_wchar_t w) {
     return '?';
 }
 
+/* RtlAnsiStringToUnicodeString(Unicode, Ansi, Allocate): the other way. Unlike
+ * it, a text the caller's buffer does not hold is not written at all, and
+ * Length then says what it takes. */
+vibeos_ntstatus_t RtlAnsiStringToUnicodeString(vibeos_ustring_t *dest, const vibeos_astring_t *src,
+                                               vibeos_boolean_t alloc) {
+    uint32_t bytes = 2u * src->Length, got = 0;
+
+    if (bytes + 2u > 0xFFFFu) {
+        return (vibeos_ntstatus_t)VIBEOS_STATUS_INVALID_PARAMETER_2;
+    }
+    dest->Length = (uint16_t)bytes;
+    if (alloc) {
+        dest->Buffer = (vibeos_wchar_t *)vibeos_rtl_alloc(bytes + 2u);
+        if (!dest->Buffer) {
+            return (vibeos_ntstatus_t)VIBEOS_STATUS_NO_MEMORY;
+        }
+        dest->MaximumLength = (uint16_t)(bytes + 2u);
+    } else if (bytes + 2u > dest->MaximumLength) {
+        return (vibeos_ntstatus_t)VIBEOS_STATUS_BUFFER_OVERFLOW;
+    }
+    (void)RtlMultiByteToUnicodeN(dest->Buffer, bytes, &got, src->Buffer, src->Length);
+    dest->Buffer[bytes / 2u] = 0;
+    return (vibeos_ntstatus_t)VIBEOS_STATUS_SUCCESS;
+}
+
 /* RtlUnicodeStringToAnsiString(Ansi, Unicode, Allocate) (W8 step 3: ntdll:reg
  * asks for it): into the caller's buffer, or a new one when `alloc`; a
  * terminator after the text when there is room. A text longer than the

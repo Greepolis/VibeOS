@@ -61,6 +61,15 @@ uint8_t *g_host_pages_last;
 void vibeos_rtl_yield(void) {
 }
 
+size_t g_host_pages_freed;
+
+/* The pool is not reused: what was given back is spoilt, so that a heap that
+ * reads its own segments after freeing them is seen. */
+void vibeos_rtl_pages_free(void *base, size_t bytes) {
+    g_host_pages_freed += bytes;
+    memset(base, 0xDD, bytes);
+}
+
 void *vibeos_rtl_pages(size_t bytes) {
     size_t at;
 

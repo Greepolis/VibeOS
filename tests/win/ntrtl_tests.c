@@ -8,6 +8,9 @@
  * said. */
 
 #include <stdlib.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include "ntrtl_test.h"
 
@@ -325,8 +328,12 @@ static void t_heap_api(void) {
     }
     CHECK(b && RtlSizeHeap(h, 0, b) == 300 && zero,
           "a reallocation keeps the contents and zeroes the growth when asked");
-    CHECK(RtlReAllocateHeap(h, 0x10u /* IN_PLACE_ONLY */, b, 4000) == 0,
-          "in place only: growth past the block is refused");
+    z = RtlAllocateHeap(h, 0, 32);   /* right after it */
+    CHECK(z > b && RtlReAllocateHeap(h, 0x10u /* IN_PLACE_ONLY */, b, 4000) == 0,
+          "in place only: growth into a block in use is refused");
+    CHECK(RtlFreeHeap(h, 0, z) && RtlReAllocateHeap(h, 0x10u, b, 4000) == b &&
+              RtlSizeHeap(h, 0, b) == 4000 && b[199] == 199 && vibeos_rtl_heap_check(0) == 0,
+          "and into free memory it is granted");
     CHECK(RtlReAllocateHeap(h, 0x10u, b, 290) == b && RtlSizeHeap(h, 0, b) == 290,
           "in place only: a shrink is the same block, its new size");
     CHECK(!RtlFreeHeap(h, 0, b + 16) && RtlSizeHeap(h, 0, b + 16) == (size_t)-1,
@@ -334,6 +341,75 @@ static void t_heap_api(void) {
     CHECK(RtlFreeHeap(h, 0, b) && !RtlFreeHeap(h, 0, b), "a double free is refused");
     CHECK(RtlFreeHeap(h, 0, 0), "freeing null succeeds");
     CHECK(heap_used_bytes() == used0 && vibeos_rtl_heap_check(0) == 0, "everything came back");
+}
+
+extern size_t g_host_pages_freed;
+
+/* The entries of a heap: regions, blocks in use, free blocks; -1 if the walk
+ * does not end as it should. */
+static int walk(void *h, int *busy, int *freed) {
+    vibeos_heap_entry_t e;
+    int regions = 0, n;
+    vibeos_ntstatus_t st = 0;
+
+    *busy = *freed = 0;
+    e.data = 0;
+    for (n = 0; n < 100 && (st = RtlWalkHeap(h, &e)) == 0; n++) {
+        if (e.flags & VIBEOS_HEAP_ENTRY_REGION) {
+            regions++;
+        } else if (e.flags & VIBEOS_HEAP_ENTRY_BUSY) {
+            *busy += e.bytes == RtlSizeHeap(h, 0, e.data) ? 1 : 1000;
+        } else {
+            ++*freed;
+        }
+    }
+    return (uint32_t)st == VIBEOS_STATUS_NO_MORE_ENTRIES ? regions : -1;
+}
+
+/* HeapCreate and its kin (WO-069). */
+static void t_heaps(void) {
+    void *own = vibeos_rtl_process_heap(), *h, *fixed, *all[4] = { 0, 0, 0, 0 };
+    size_t used0 = heap_used_bytes(), freed0 = g_host_pages_freed;
+    uint8_t *a, *b, *big;
+    int busy, freed;
+
+    h = RtlCreateHeap(0, 0, 0, 0, 0, 0);
+    fixed = RtlCreateHeap(0, 0, 0x40000, 0x40000, 0, 0);
+    CHECK(h && fixed && h != own && h != fixed && RtlGetProcessHeaps(4, all) == 3 && all[0] == own &&
+              (all[1] == h || all[2] == h) && all[3] == 0, "two heaps beside the process's");
+    a = RtlAllocateHeap(h, 0, 100);
+    CHECK(a && heap_used_bytes() == used0 && RtlSizeHeap(h, 0, a) == 100 &&
+              RtlSizeHeap(own, 0, a) == (size_t)-1 && !RtlFreeHeap(own, 0, a) && !RtlFreeHeap(fixed, 0, a),
+          "a block belongs to the heap it came from and to no other");
+    b = RtlAllocateHeap(h, 0, 200);
+    CHECK(RtlFreeHeap(h, 0, a) && walk(h, &busy, &freed) == 1 && busy == 1 && freed == 2,
+          "a walk finds its region, the block in use and the two free ones (%d, %d)", busy, freed);
+    g_host_pages_gap = 0x10000u;
+    big = RtlAllocateHeap(h, 0, 0x300000);
+    g_host_pages_gap = 0;
+    CHECK(big && walk(h, &busy, &freed) == 2 && busy == 2 && RtlValidateHeap(h, 0, 0) && RtlValidateHeap(h, 0, b),
+          "and the region it grew by");
+    CHECK(RtlAllocateHeap(fixed, 0, 0x40000) == 0 && RtlAllocateHeap(fixed, 0, 0x30000) != 0 &&
+              RtlAllocateHeap(fixed, 0, 0x20000) == 0, "a heap with a maximum does not grow past it");
+    CHECK(RtlLockHeap(h) && RtlLockHeap(h) && RtlAllocateHeap(h, 0, 8) && RtlUnlockHeap(h) && RtlUnlockHeap(h) &&
+              !RtlUnlockHeap(h), "who holds the lock goes on allocating, and it is given up once per taking");
+    CHECK(RtlLockHeap(h), "locked");
+    {
+        void *me = g_host_thread;
+
+        g_host_thread = (char *)me + 1;
+        CHECK(!RtlUnlockHeap(h), "another thread cannot give it up");
+        g_host_thread = me;
+    }
+    CHECK(RtlUnlockHeap(h), "its holder can");
+    CHECK(RtlDestroyHeap(own) == own && RtlDestroyHeap(h) == 0 && RtlDestroyHeap(h) == h &&
+              g_host_pages_freed - freed0 == ((size_t)1 << 20) + 0x310000u,
+          "a heap is destroyed once, with all its memory; the process's never (%zu)", g_host_pages_freed - freed0);
+    CHECK(RtlAllocateHeap(h, 0, 8) == 0 && !RtlValidateHeap(h, 0, 0) && !RtlLockHeap(h),
+          "and is no heap after that");
+    CHECK(RtlDestroyHeap(fixed) == 0 && RtlGetProcessHeaps(0, 0) == 1 && heap_used_bytes() == used0,
+          "the process's heap alone again, untouched");
+    CHECK(RtlCreateHeap(0x40000u, 0, 0, 0, 0, 0) == 0, "executable blocks are refused, not left unexecutable");
 }
 
 /* The pairs Wine's ntdll/tests/error.c checks on Windows. */
@@ -474,6 +550,25 @@ static void t_duplicate(void) {
               "a terminator that would overflow MaximumLength is STATUS_NAME_TOO_LONG (%08x)", (unsigned)st);
     }
     CHECK(heap_used_bytes() == before, "nothing leaked");
+}
+
+/* RtlAnsiStringToUnicodeString: whole or not at all. */
+static void t_ansi_to_unicode(void) {
+    vibeos_astring_t a;
+    vibeos_ustring_t u;
+    vibeos_wchar_t room[4] = { 9, 9, 9, 9 };
+
+    RtlInitAnsiString(&a, "a\x80z");
+    CHECK(RtlAnsiStringToUnicodeString(&u, &a, 1) == 0 && u.Length == 6 && u.MaximumLength == 8 &&
+              u.Buffer[0] == 'a' && u.Buffer[1] == 0x20ACu && u.Buffer[2] == 'z' && u.Buffer[3] == 0,
+          "a string of its own, terminated");
+    RtlFreeUnicodeString(&u);
+    u.Buffer = room;
+    u.MaximumLength = 6;
+    CHECK((uint32_t)RtlAnsiStringToUnicodeString(&u, &a, 0) == VIBEOS_STATUS_BUFFER_OVERFLOW && u.Length == 6 &&
+              room[0] == 9 && room[3] == 9, "no room for the terminator: nothing is written");
+    u.MaximumLength = 8;
+    CHECK(RtlAnsiStringToUnicodeString(&u, &a, 0) == 0 && room[1] == 0x20ACu && room[3] == 0, "and room for it");
 }
 
 static void t_compare(void) {
@@ -747,14 +842,19 @@ static void t_random(void) {
 
 int main(void) {
     setvbuf(stdout, 0, _IONBF, 0);
+#ifndef _WIN32
+    alarm(30);   /* a second's work: a heap whose list closed on itself is a failure, not a wait */
+#endif
     t_heap();
     t_heap_api();
+    t_heaps();
     t_heap_soak(0x5EED0001ull, 20000);
     t_heap_soak(0x9E3779B97F4A7C15ull, 20000);
     t_dos_error();
     t_init();
     t_create_free();
     t_duplicate();
+    t_ansi_to_unicode();
     t_compare();
     t_upper();
     t_chars();

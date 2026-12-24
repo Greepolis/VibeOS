@@ -540,6 +540,9 @@ uint64_t CreateFileW(const uint16_t *name, uint32_t access, uint32_t share, cons
     if (!(flags & 0x40000000u)) {
         options |= 0x20u;     /* not FILE_FLAG_OVERLAPPED: FILE_SYNCHRONOUS_IO_NONALERT */
     }
+    if (flags & 0x02000000u) {
+        options &= ~0x40u;    /* FILE_FLAG_BACKUP_SEMANTICS: a directory as well */
+    }
     if (flags & 0x04000000u) {
         options |= 0x1000u;   /* FILE_FLAG_DELETE_ON_CLOSE */
     }
@@ -551,6 +554,9 @@ uint64_t CreateFileW(const uint16_t *name, uint32_t access, uint32_t share, cons
     RtlFreeUnicodeString(&nt_name);
     if (failed(st)) {
         fail(st);
+        if (st == 0xC0000035u /* OBJECT_NAME_COLLISION */) {
+            set_error(80u);   /* CREATE_NEW's own answer: ERROR_FILE_EXISTS */
+        }
         return INVALID_HANDLE;
     }
     /* OPEN_ALWAYS and CREATE_ALWAYS say whether the file was there already. */
@@ -862,11 +868,20 @@ uint64_t GetProcessHeap(void) {
 }
 
 void *HeapAlloc(uint64_t heap, uint32_t flags, size_t size) {
-    return RtlAllocateHeap((void *)(uintptr_t)heap, flags, size);
+    void *p = RtlAllocateHeap((void *)(uintptr_t)heap, flags, size);
+
+    if (!p) {
+        set_error(8u);   /* ERROR_NOT_ENOUGH_MEMORY */
+    }
+    return p;
 }
 
 BOOL32 HeapFree(uint64_t heap, uint32_t flags, void *p) {
-    return RtlFreeHeap((void *)(uintptr_t)heap, flags, p) ? 1 : 0;
+    if (!RtlFreeHeap((void *)(uintptr_t)heap, flags, p)) {
+        set_error(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    return 1;
 }
 
 void *HeapReAlloc(uint64_t heap, uint32_t flags, void *p, size_t size) {
@@ -875,12 +890,6 @@ void *HeapReAlloc(uint64_t heap, uint32_t flags, void *p, size_t size) {
 
 size_t HeapSize(uint64_t heap, uint32_t flags, const void *p) {
     return RtlSizeHeap((void *)(uintptr_t)heap, flags, p);
-}
-
-/* Every block the arena handed out is well formed or refused on free; there is
- * nothing more to walk. A pointer that is not a block is invalid. */
-BOOL32 HeapValidate(uint64_t heap, uint32_t flags, const void *p) {
-    return !p || RtlSizeHeap((void *)(uintptr_t)heap, flags, p) != (size_t)-1;
 }
 
 /* ---- thread-local storage ------------------------------------------------------------------
@@ -2292,8 +2301,13 @@ uint32_t GetTempFileNameW(const uint16_t *path, const uint16_t *prefix, uint32_t
         for (i = 0; prefix && i < 3u && prefix[i]; i++) {
             out[k++] = prefix[i];
         }
-        for (i = 0; i < 4u; i++) {
-            out[k++] = (uint16_t)hex[(num >> (12u - 4u * i)) & 0xFu];
+        for (i = 12u; i > 0u && (num >> i) == 0u; i -= 4u) {   /* no leading zeros */
+        }
+        for (;; i -= 4u) {
+            out[k++] = (uint16_t)hex[(num >> i) & 0xFu];
+            if (i == 0u) {
+                break;
+            }
         }
         out[k++] = '.';
         out[k++] = 't';
@@ -3104,15 +3118,6 @@ void *GlobalReAlloc(void *h, size_t size, uint32_t flags) { return LocalReAlloc(
 size_t GlobalSize(void *h) { return LocalSize(h); }
 void *GlobalLock(void *h) { return h; }
 BOOL32 GlobalUnlock(void *h) { return LocalUnlock(h); }
-
-/* -- heaps (WO-038): the process heap is the only one. */
-
-uint32_t GetProcessHeaps(uint32_t count, uint64_t *heaps) {
-    if (count >= 1u && heaps) {
-        heaps[0] = GetProcessHeap();
-    }
-    return 1u;
-}
 
 /* -- short names (WO-039): a volume here has none, so the long name is the
  * short one, as Windows answers on a volume with 8.3 names turned off. */

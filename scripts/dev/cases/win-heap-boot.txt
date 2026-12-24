@@ -10,11 +10,15 @@
 #     a second one. A small block is asked for first now; red, with the reason
 #     above, on 2026-10-20.
 #
+#     Since 2026-12-24 a created heap is asked for three megabytes first, and
+#     it is that check which ends hello.exe: NT_HELLO_FAIL k32_heap_create in
+#     the log, nt_program_did_not_run=k32 in the reason.
+#
 # Target source: user/win/ntdll/rtl/heap.c
 # Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py user/win/ntdll/rtl/heap.c scripts/dev/cases/win-heap-boot.txt
 
 ### the heap does not grow past its first segment
 --- old
-        if (grown || !grow(need)) {
+        if (grown || !grow(h, need)) {
 +++ new
-        if (grown || (g_nseg != 0 && (0 && grow(need))) || (g_nseg == 0 && !grow(need))) {
+        if (grown || (h->nseg != 0 && (0 && grow(h, need))) || (h->nseg == 0 && !grow(h, need))) {

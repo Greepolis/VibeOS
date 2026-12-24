@@ -31,9 +31,9 @@
 
 ### the heap does not grow when nothing fits (W3 step 3)
 --- old
-        if (grown || !grow(need)) {
+        if (grown || !grow(h, need)) {
 +++ new
-        if (grown || !(0 && grow(need))) {
+        if (grown || !(0 && grow(h, need))) {
 
 ### a segment is the minimum size whatever was asked for
 --- old
@@ -44,31 +44,68 @@
 
 ### a new segment goes on the list without merging
 --- old
-    insert_free((freeblk_t *)mem);
+    insert_free(h, (freeblk_t *)mem);
     return 1;
 +++ new
     ((freeblk_t *)mem)->h.magic = M_FREE;
-    ((freeblk_t *)mem)->next = g_free;
-    g_free = (freeblk_t *)mem;
+    ((freeblk_t *)mem)->next = h->free;
+    h->free = (freeblk_t *)mem;
     return 1;
 
 ### the segments are not kept in address order
 --- old
-    for (i = g_nseg; i > 0 && g_seg[i - 1].base > mem; i--) {
+    for (i = h->nseg; i > 0 && h->seg[i - 1].base > mem; i--) {
 +++ new
-    for (i = g_nseg; 0; i--) {
+    for (i = h->nseg; 0; i--) {
 
 ### any address with a header is taken as the heap's
 --- old
-    if (!b || (((uintptr_t)b) & 15u) != 0 || !ours(b - HDR)) {
+    if (!b || (((uintptr_t)b) & 15u) != 0 || !ours(h, b - HDR)) {
 +++ new
-    if (!b || (((uintptr_t)b) & 15u) != 0 || (0 && !ours(b - HDR))) {
+    if (!b || (((uintptr_t)b) & 15u) != 0 || (0 && !ours(h, b - HDR))) {
 
 ### a request of any size is rounded
 --- old
     if (size > VIBEOS_RTL_ALLOC_MAX) {
 +++ new
     if (0) {
+
+### a block given a new size keeps what it no longer needs (WO-069)
+--- old
+    if (blk->size - need >= MIN_BLK) {
++++ new
+    if (0) {
+
+### a block grows into the one after it whether or not that is free
+--- old
+        if (cur != after || blk->size + cur->h.size < need) {
++++ new
+        if (!cur || blk->size + cur->h.size < need) {
+
+### a heap with a maximum grows past it
+--- old
+        cap = 1;
++++ new
+        cap = VIBEOS_RTL_SEGMENTS_MAX;
+
+### a destroyed heap keeps its memory
+--- old
+            vibeos_rtl_pages_free(h->seg[i].base, h->seg[i].size);
++++ new
+            (void)0;
+
+### the lock can be given up by a thread that does not hold it
+--- old
+    if (!h || __atomic_load_n(&h->owner, __ATOMIC_RELAXED) != vibeos_rtl_current_thread() ||
+        h->depth == 0u) {
++++ new
+    if (!h) {
+
+### a walk of the heap ends with its first region
+--- old
+        e->data = 0;   /* past this region's last block: the next one's own entry */
++++ new
+        break;
 
 # ==== string.c ====
 
@@ -117,6 +154,12 @@ int32_t RtlCompareUnicodeString(
 int32_t RtlCompareUnicodeString(
 
 # ==== unicode.c ====
+
+### a string that does not fit is written past its buffer
+--- old
+    } else if (bytes + 2u > dest->MaximumLength) {
++++ new
+    } else if (0) {
 
 ### the division sign is upper-cased with the Latin-1 letters
 --- old
