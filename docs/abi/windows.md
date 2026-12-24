@@ -604,7 +604,7 @@ Order, each a commit with host tests and sabotage cases:
 cases, all red. What the oracle says at the end of W4: `ntdll:directory` runs
 to its end (2707 checks, 70 failures; Wine 4328 and none); `ntdll:file` stops
 at QueueUserAPC, which is W5's; `kernel32:file` at LocalAlloc. What W4 left
-open: NtLockFile does not wait (LOCK_NOT_GRANTED whether or not the caller
+open (it waits since 2026-12-24, WO-006): NtLockFile does not wait (LOCK_NOT_GRANTED whether or not the caller
 would) and keeps no Key; names fold ASCII only; a DLL's GetModuleFileName is
 refused until the loader's list is asked. Seventeen services the registry still gives W4 are MISSING and move on: named pipes and mailslots, I/O completion ports, extended attributes, scatter/gather, device and filesystem controls, change notification, NtCancelSynchronousIoFile and NtSetVolumeInformationFile - none of them was on the oracle's path.
 

@@ -18,14 +18,14 @@ deliberately, with the reason - not forgotten).
 | WO-003 | W3 | PAGE_GUARD and PAGE_NOCACHE are recorded, not enforced | - | open |
 | WO-004 | W3 | RtlCreateUserStack is missing | - | open |
 | WO-005 | W4 | `ntdll:directory` fails 70 of 2,707 checks | `ntdll:directory` | open |
-| WO-006 | W4 | NtLockFile neither waits nor honours its Key | `ntdll:file` | open |
+| WO-006 | W4 | NtLockFile neither waits nor honours its Key | `ntdll:file` | open, in part (2026-12-24): it waits unless told to fail at once (`nt-openfile.txt`); its Key is still not honoured |
 | WO-007 | W5 | Another thread's context (Get/SetThreadContext on a running thread) | `ntdll:exception`, `kernel32:thread` | open |
 | WO-008 | W5 | Timer APC routines are not delivered | `kernel32:sync` | open |
 | WO-009 | W5 | A DLL's static TLS; FLS callbacks at a thread's end | `kernel32:thread` | open |
 | WO-010 | W5 | Single-stepping: the trap flag is neither cleared nor delivered | `ntdll:exception` (2 failures) | open |
-| WO-011 | W5 | Keyed events waited on by a second thread time out | `ntdll:sync` (5 failures) | open |
+| WO-011 | W5 | Keyed events waited on by a second thread time out | `ntdll:sync` (5 failures) | **closed 2026-12-24**: a keyed event's handle keeps SYNCHRONIZE and its second waiter is woken; `ntdll:sync` ends with 250 tests and no failure (the case that hung it was an absolute deadline read against the wrong clock, `nt-sync.txt`) |
 | WO-012 | W5 | SignalObjectAndWait: written in kernel32 as a signal then a wait, not atomic - NtSignalAndWaitForSingleObject is still MISSING | `kernel32:sync` 2808-2828 (4 failures) | closed (2026-12-24): NtSignalAndWaitForSingleObject signals once its caller is counted among the waiters, and kernel32 calls it |
-| WO-013 | W5 | Named pipes and object directories | `ntdll:om` (20+ failures), `kernel32:pipe` | open |
+| WO-013 | W5 | Named pipes and object directories | `ntdll:om` (20+ failures), `kernel32:pipe` | open, in part (2026-12-24): named pipes are there, of bytes and of messages, synchronous (`nt-pipe.txt`; CreatePipe and the CreateNamedPipe family stand on them). Left: object directories and symbolic links (`ntdll:om` stops counting there), and an asynchronous listen, which is WO-113's |
 | WO-014 | W6 | Taking a handle *out of* another process (NtDuplicateObject with another source) | - | open |
 | WO-015 | W6 | NtQueryInformationProcess classes past ProcessBasicInformation | - | open |
 | WO-016 | W6 | NtCreateUserProcess ignores create_info and the attribute list; HIDE_FROM_DEBUGGER is not refused as Windows refuses it | `ntdll:thread` (3 failures) | open |
@@ -33,8 +33,8 @@ deliberately, with the reason - not forgotten).
 | WO-018 | W7 s1 | NtRead/WriteVirtualMemory do not reach a view's untouched page or a page in swap: a partial copy | - | open |
 | WO-019 | W7 s1 | `kernel32:virtual` reaches test_VirtualAllocEx with its address space already spent (ERROR_NOT_ENOUGH_MEMORY) after test_VirtualProtect | `kernel32:virtual` | open |
 | WO-020 | W7 s2 | `kernel32:thread` prints no failure but its process dies of an access violation after the TLS tests: no summary | `kernel32:thread` | open |
-| WO-021 | W7 s3 | `kernel32:environ` hung with nothing printed - in a boot after other tests, never alone: alone it stopped at SetEnvironmentVariableA, and in step 4's boots it ran. Whatever stopped it is not identified | `kernel32:environ` in sequence | open: not reproduced |
-| WO-022 | W7 s3 | `kernel32:module` hung with nothing printed, in sequence; in step 4's two boots it ran and stopped at AreFileApisANSI | `kernel32:module` in sequence | open: not reproduced, with WO-021 |
+| WO-021 | W7 s3 | `kernel32:environ` hung with nothing printed - in a boot after other tests, never alone: alone it stopped at SetEnvironmentVariableA, and in step 4's boots it ran. Whatever stopped it is not identified | `kernel32:environ` in sequence | **closed 2026-12-24**: not seen again; run in sequence, after six other tests in one boot, it ends with no failure (WO-075) |
+| WO-022 | W7 s3 | `kernel32:module` hung with nothing printed, in sequence; in step 4's two boots it ran and stopped at AreFileApisANSI | `kernel32:module` in sequence | **closed 2026-12-24**: the hang is not seen again; in sequence it runs until LdrFindEntryForAddress, which is missing |
 
 ## kernel32 functions the oracle stops at (W7 step 3)
 
@@ -67,7 +67,7 @@ Each row is where a test stops *now*, past the function step 4 wrote.
 | WO-061 | SetSystemTime | timer | closed (2026-12-24): judged, then refused with ERROR_PRIVILEGE_NOT_HELD - no program sets this machine's clock, a Linux one neither |
 | WO-062 | VerSetConditionMask | version | closed (2026-12-24), with VerifyVersionInfo. GetVersionEx wrote the product type two bytes past its place, which for the EX structure is past its end: fixed with it |
 | WO-063 | `kernel32:process` starts `winver.exe`, which is not on the volume, and ends without a summary | process | open |
-| WO-064 | `kernel32:directory` runs to its end: 107 tests, 27 failures | directory | open |
+| WO-064 | `kernel32:directory` runs to its end: 107 tests, 27 failures | directory | **closed 2026-12-24**: the same result as under Wine: directories opened with FILE_FLAG_BACKUP_SEMANTICS, their errors, and names with a trailing separator |
 | WO-065 | GetLongPathNameA | path | closed (2026-12-24): no volume keeps 8.3 names, so it is the name as given |
 | WO-066 | GetDriveTypeA | drive | closed (2026-12-24) |
 | WO-067 | DefineDosDeviceA | volume | closed (2026-12-24): refused with ERROR_NOT_SUPPORTED, as there is no device namespace to add a drive to (WO-013) |
@@ -78,7 +78,7 @@ Each row is where a test stops *now*, past the function step 4 wrote.
 | WO-072 | IsValidCodePage, after 10 failures | codepage | closed (2026-12-24): the function is exported since S6 |
 | WO-073 | GetLocaleInfoA | locale | closed (2026-12-24), from a table of en-US, the one locale |
 | WO-074 | OpenSemaphoreA | sync | closed (2026-12-24) |
-| WO-075 | `kernel32:environ` ends without a summary (rc 5) after its first test passes | environ | open |
+| WO-075 | `kernel32:environ` ends without a summary (rc 5) after its first test passes | environ | **closed 2026-12-24**: 124 tests, no failure |
 | WO-076 | AreFileApisANSI | module | closed (2026-12-24): the function is exported since S6 |
 | WO-077 | `kernel32:virtual` prints 40 failures and ends without a summary | virtual | open (with WO-001, WO-019) |
 
@@ -119,19 +119,19 @@ or a subsystem of its own.
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
 | WO-093 | A hive larger than the 1 MiB staging buffer is not saved, nor could it be loaded: both take the whole image in one buffer (W8 step 3). Since M-138 a refused save is retried after a minute and said once | closed (2026-12-23, with M-285): both go through a window of the buffer |
 | WO-094 | REG_EXPAND_SZ is not expanded by RegGetValue or RegQueryValue (no environment expansion in advapi32 yet) | closed (2026-12-24) for RegGetValue; RegQueryValue hands over what is stored |
-| WO-095 | RegLoadMUIString does not load "@file,-id" resource strings | open |
+| WO-095 | RegLoadMUIString does not load "@file,-id" resource strings | **closed 2026-12-24**: "@file,-id" loads the file and reads the string (`win-ntrtl.txt`) |
 | WO-096 | RegSaveKey, RegLoadKey, RegUnLoadKey, RegLoadAppKey, RegSetKeySecurity are refused | open |
 | WO-097 | No access tokens: OpenProcessToken fails, AdjustTokenPrivileges has nothing to adjust, SetEntriesInAcl and the ACL API are missing (advapi32:registry stops there) | open (with SEC) |
 | WO-098 | kernel32:console stops at FreeConsole; kernel32:debugger at GetSystemWow64DirectoryW | open: GetSystemWow64DirectoryW answers ERROR_CALL_NOT_IMPLEMENTED since 2026-12-24, as a Windows without WoW64 does; FreeConsole is missing |
 | WO-099 | NtWriteVirtualMemory and NtReadVirtualMemory reach only the regions in the NT personality's list, so a process's own main stack is refused (W8 step 6) | closed (2026-11-03): a PRESENT region is reached too, host-tested |
 | WO-100 | gdi32's GetObject refuses only a buffer below 64 KiB; any other bad pointer faults, where Windows answers ERROR_NOACCESS from under an exception handler (W8 step 6) | open |
 | WO-101 | No window system: classes, windows, messages, cursors, icons, menus, accelerators, desktops (user32:class, static, resource, winstation stop there) | open (with the UI) |
-| WO-102 | Resources are not read from an image: LoadString and the Load* family fail | open |
+| WO-102 | Resources are not read from an image: LoadString and the Load* family fail | **closed 2026-12-24**: LdrFindResource_U and LdrAccessResource read the image's directory, with every offset compared with its size, and LoadString and the Load* family stand on them |
 | WO-103 | SystemParametersInfo and EnumDisplayDevices are missing (user32:sysparams, monitor) | open (with the UI) |
 | WO-104 | GDI regions, mapping modes, graphics modes and paths are missing (gdi32:gdiobj, clipping, dc, mapping stop at CreateRectRgn, SetMapMode, SetGraphicsMode) | open |
 | WO-105 | Pattern and DIB brushes, ExtCreatePen, DIBs and DIB sections, palettes, fonts and ICM are missing, and nothing is drawn (gdi32:brush, pen, bitmap, path, palette, font, icm) | open |
 | WO-107 | S6: A directory listing is kept by position, so a program that deletes entries while it walks one skips the next entry. `SHFileOperationW` asks for the listing again after each removal; any other program would still see it | `rmdir /s` before the workaround | open |
-| WO-108 | S6: cmd ended with an access violation at address 0x8000400000 on two boots, on the `if exist "dir\nul"` after a `rmdir` of a non-empty directory. The same lines ran clean on another boot, so it is intermittent and its cause is not known. The `[SIG]` line now carries the faulting `rip`, to name it the next time. Separately, `NUL` is not recognised as a device, so that test is false where Windows says true | cmd.exe | open |
+| WO-108 | S6: cmd ended with an access violation at address 0x8000400000 on two boots, on the `if exist "dir\nul"` after a `rmdir` of a non-empty directory. The same lines ran clean on another boot, so it is intermittent and its cause is not known. The `[SIG]` line now carries the faulting `rip`, to name it the next time. Separately, `NUL` is not recognised as a device, so that test is false where Windows says true | cmd.exe | open, in part (2026-12-24): `NUL` is a device in every directory. The access violation has not been seen since and stays unexplained |
 | WO-109 | S7: An MSVC program's import address table is in .rdata, read-only, and ntdll's loader stored into it: FinalCommander's Windows build died on its first import (an access violation in ntdll). | **closed 2026-11-27**: the loader makes each descriptor's table writable while it fills it and gives the page its protection back, as Windows' loader does; fcmd.exe then ran to its first missing function |
 | WO-110 | S7: No entropy device for a Windows program: Windows' bcrypt, bcryptprimitives and RtlGenRandom read the kernel's pool through an ioctl on \\Device\\CNG, and this kernel has no device namespace and no NtDeviceIoControlFile | **stand-in 2026-11-27**: a private NtQuerySystemInformation class (0xF000, `VIBEOS_NT_SYSTEM_VIBEOS_RANDOM`) reads the pool /dev/urandom reads; our three DLLs use it. It stays until the device namespace exists, then the DLLs move to the ioctl and the class goes; a second private class (0xF001, `VIBEOS_NT_FILE_VIBEOS_CONSOLE`) stands in for condrv's console ioctls the same way - a terminal's input mode, pending bytes and size |
 | WO-111 | S7: FinalCommander's Windows build imports 174 functions no DLL here exports and 12 DLLs that are placeholders | **closed 2026-11-28**: everything it calls on the way to its panels, F7 and F10 is written (S7 step 3.2-3.3) and FCMDT gates it; what it imports and does not call - services, certificates, sockets, OLE, toolhelp - is still bound to named stubs and says so if a later path reaches it |
@@ -143,3 +143,4 @@ or a subsystem of its own.
 | WO-106 | Windows' files were in three places (`/win`, `/windows/system32/config`, kernel32's `C:\win`) | **closed 2026-11-10** (E4-023): `C:\Windows` is `/usr/lib/windows`, the DLLs are in its `system32`, the hives in `/var/lib/windows`; only C: is mapped, and only that one directory of it |
 | WO-117 | W7 step 2's remote-thread check failed once (2026-12-10, 1 boot of 6 on the #224-#226 fixes, which touch neither NT nor thread creation): hello.exe printed `NT_HELLO_FAIL remote_thread_ran` - the child it made did not end with the 77 the remote thread passes - and the gate also reported `nt_dll_not_loaded`. The check gives the child a fixed 200 ms to get past its loader before the thread is made in it, which a loaded host can exceed; not yet shown to be that. Evidence `build-gcc-Release/evidence/wo117-remote-thread/` | **open** (one occurrence; next: have the check print the child's exit status, 42 meaning the thread never ran) |
 | WO-118 | Watching a directory: ReadDirectoryChangesW is refused with ERROR_INVALID_FUNCTION (2026-12-24). It was missing, which ended FinalCommander once a directory could be opened with FILE_FLAG_BACKUP_SEMANTICS. The kernel's inotify is what it would stand on | open |
+| WO-119 | UTF-7 (code page 65000) is not converted: WideCharToMultiByte and MultiByteToWideChar take it for Windows-1252, so `kernel32:codepage`, which tries every character of the BMP twice, prints a failure for each and does not reach its end in a boot (2026-12-24) | open |

@@ -6,7 +6,7 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-87 open in 2 registers.
+81 open in 2 registers.
 
 ## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 40
 
@@ -53,7 +53,7 @@ is [next-steps.md](next-steps.md).
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
 | M-331 | (internal, 2026-12-20) Ubuntu's static BusyBox resolves names by loading glibc's `libnss_dns`, which a production root does not have, so its `wget` and `ping` ... | open |
 
-## [Windows personality: open items](implementation_progress/windows_open_items.md) - 47
+## [Windows personality: open items](implementation_progress/windows_open_items.md) - 41
 
 | ID | What | Status |
 |---|---|---|
@@ -62,13 +62,12 @@ is [next-steps.md](next-steps.md).
 | WO-003 | PAGE_GUARD and PAGE_NOCACHE are recorded, not enforced | open |
 | WO-004 | RtlCreateUserStack is missing | open |
 | WO-005 | `ntdll:directory` fails 70 of 2,707 checks | open |
-| WO-006 | NtLockFile neither waits nor honours its Key | open |
+| WO-006 | NtLockFile neither waits nor honours its Key | open, in part (2026-12-24): it waits unless told to fail at once ... |
 | WO-007 | Another thread's context (Get/SetThreadContext on a running thread) | open |
 | WO-008 | Timer APC routines are not delivered | open |
 | WO-009 | A DLL's static TLS; FLS callbacks at a thread's end | open |
 | WO-010 | Single-stepping: the trap flag is neither cleared nor delivered | open |
-| WO-011 | Keyed events waited on by a second thread time out | open |
-| WO-013 | Named pipes and object directories | open |
+| WO-013 | Named pipes and object directories | open, in part (2026-12-24): named pipes are there, of bytes and of messages, ... |
 | WO-014 | Taking a handle *out of* another process (NtDuplicateObject with another source) | open |
 | WO-015 | NtQueryInformationProcess classes past ProcessBasicInformation | open |
 | WO-016 | NtCreateUserProcess ignores create_info and the attribute list; HIDE_FROM_DEBUGGER is not refused as Windows refuses it | open |
@@ -76,12 +75,8 @@ is [next-steps.md](next-steps.md).
 | WO-018 | NtRead/WriteVirtualMemory do not reach a view's untouched page or a page in swap: a partial copy | open |
 | WO-019 | `kernel32:virtual` reaches test_VirtualAllocEx with its address space already spent (ERROR_NOT_ENOUGH_MEMORY) after test_VirtualProtect | open |
 | WO-020 | `kernel32:thread` prints no failure but its process dies of an access violation after the TLS tests: no summary | open |
-| WO-021 | `kernel32:environ` hung with nothing printed - in a boot after other tests, never alone: alone it stopped at SetEnvironmentVariableA, and in step 4's boots it ... | open: not reproduced |
-| WO-022 | `kernel32:module` hung with nothing printed, in sequence; in step 4's two boots it ran and stopped at AreFileApisANSI | open: not reproduced, with WO-021 |
 | WO-063 | `kernel32:process` starts `winver.exe`, which is not on the volume, and ends without a summary | open |
-| WO-064 | `kernel32:directory` runs to its end: 107 tests, 27 failures | open |
 | WO-071 | `kernel32:format_msg` runs to its end: 1,551 tests, 319 failures - message tables, width wrapping and the rest FormatMessage does not do | open |
-| WO-075 | `kernel32:environ` ends without a summary (rc 5) after its first test passes | open |
 | WO-077 | `kernel32:virtual` prints 40 failures and ends without a summary | open (with WO-001, WO-019) |
 | WO-084 | The registry folds case for Latin, Greek and Cyrillic only; Windows' upcase table covers all of Unicode (W8 step 2) | open |
 | WO-085 | Symbolic keys (REG_OPTION_CREATE_LINK) are NOT_SUPPORTED (W8 step 3) | open |
@@ -89,13 +84,11 @@ is [next-steps.md](next-steps.md).
 | WO-088 | A registry change made in the last second before nothing else calls the registry waits for the next call: no flush at shutdown or when idle (W8 step 3) | open |
 | WO-089 | NtNotifyChangeKey and NtNotifyChangeMultipleKeys are MISSING (ntdll:reg's test_notify) | open |
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
-| WO-095 | RegLoadMUIString does not load "@file,-id" resource strings | open |
 | WO-096 | RegSaveKey, RegLoadKey, RegUnLoadKey, RegLoadAppKey, RegSetKeySecurity are refused | open |
 | WO-097 | No access tokens: OpenProcessToken fails, AdjustTokenPrivileges has nothing to adjust, SetEntriesInAcl and the ACL API are missing (advapi32:registry stops ... | open (with SEC) |
 | WO-098 | kernel32:console stops at FreeConsole; kernel32:debugger at GetSystemWow64DirectoryW | open: GetSystemWow64DirectoryW answers ERROR_CALL_NOT_IMPLEMENTED since ... |
 | WO-100 | gdi32's GetObject refuses only a buffer below 64 KiB; any other bad pointer faults, where Windows answers ERROR_NOACCESS from under an exception handler (W8 ... | open |
 | WO-101 | No window system: classes, windows, messages, cursors, icons, menus, accelerators, desktops (user32:class, static, resource, winstation stop there) | open (with the UI) |
-| WO-102 | Resources are not read from an image: LoadString and the Load* family fail | open |
 | WO-103 | SystemParametersInfo and EnumDisplayDevices are missing (user32:sysparams, monitor) | open (with the UI) |
 | WO-104 | GDI regions, mapping modes, graphics modes and paths are missing (gdi32:gdiobj, clipping, dc, mapping stop at CreateRectRgn, SetMapMode, SetGraphicsMode) | open |
 | WO-105 | Pattern and DIB brushes, ExtCreatePen, DIBs and DIB sections, palettes, fonts and ICM are missing, and nothing is drawn (gdi32:brush, pen, bitmap, path, ... | open |
@@ -104,3 +97,4 @@ is [next-steps.md](next-steps.md).
 | WO-115 | S7: FinalCommander's Windows build takes some forty seconds for its first listing of `C:\` on the gate's machine, where the Linux build takes a few: not yet ... | open |
 | WO-117 | W7 step 2's remote-thread check failed once (2026-12-10, 1 boot of 6 on the #224-#226 fixes, which touch neither NT nor thread creation): hello.exe printed ... | open (one occurrence; next: have the check print the child's exit status, 42 ... |
 | WO-118 | Watching a directory: ReadDirectoryChangesW is refused with ERROR_INVALID_FUNCTION (2026-12-24). It was missing, which ended FinalCommander once a directory ... | open |
+| WO-119 | UTF-7 (code page 65000) is not converted: WideCharToMultiByte and MultiByteToWideChar take it for Windows-1252, so `kernel32:codepage`, which tries every ... | open |
