@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-105 open in 2 registers.
+103 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 42
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 40
 
 | ID | What | Status |
 |---|---|---|
@@ -28,20 +28,18 @@ is [next-steps.md](next-steps.md).
 | M-205 | PCI: CF8/CFC only (no ECAM), silent truncation at HW_PCI_MAX, config accesses unlocked (R-017) | open, in part (2026-12-21): every configuration access - the scan and the three ... |
 | M-210 | VMA pool global with a 1/4 per-list cap (four processes exhaust it), one global vma_lock, linear searches (R-023) | open |
 | M-213 | Swap pages written in clear and not cleared on release; owner count saturates at 0xFFFF and leaks the frame; poison check covers 16 of 512 words; reclaim on ... | open, in part (2026-12-24): a user string is checked once a page and not once a ... |
-| M-228 | Mount lifetime unprotected: resolve returns mnt without a reference, unmount clears ops/fs without waiting, file_mount_busy ignores descriptions whose release ... | open |
 | M-230 | The block cache holds one global lock with IF=0 across driver reads/writes: a slow device stalls the CPU and spins every other CPU on any cache, and past ... | open |
 | M-236 | ext4 extent lookups walk the tree from the root per block, linearly, re-CRCing the leaf each time; reads map one block at a time (R-050) | open |
 | M-238 | Journal open maps every log block (up to 4 Mi) and is repeated several times per mount (R-052) | open |
 | M-241 | Per-mount serialize lock is an unfair TAS spin with no sleep: writers to one volume busy-wait through each other's journal commits (R-055) | open |
 | M-249 | NTFS names ASCII-only and case-folded ASCII only; whole-directory scans per lookup capped at 4096 INDX blocks, entries past it invisible (R-063) | open, in part (2026-12-24): names are UTF-8 both ways, and a directory past ... |
-| M-251 | One lock for every FAT volume (busy-wait), a flush after every sector outside batches, FAT_MAX_VOLUMES = 4, FAT16 reads the high cluster word (EA handle on ... | open |
+| M-251 | One lock for every FAT volume (busy-wait), a flush after every sector outside batches, FAT_MAX_VOLUMES = 4, FAT16 reads the high cluster word (EA handle on ... | open, in part (2026-12-24): on FAT16 bytes 20 and 21 of an entry are neither ... |
 | M-262 | VIBEOS_PATH_MAX 256 for cwd/root and the rename rewriter (silently stale over 255), st_blksize 512, setuid/setgid ignored by exec, a bounce page allocated per ... | open, in part (2026-12-20): st_blksize and stx_blksize are 4096, so a C library ... |
 | M-264 | Anonymous mmap allocates frames eagerly, RLIMIT_AS defaults to infinity, no per-process RSS cap or OOM victim: one process takes every frame down to the low ... | open |
 | M-268 | execve caps argv and envp at 16 entries and 512 bytes each and the path at 127 chars; g_exec_lock serialises every exec in the system across the image read ... | open, in part (2026-12-23): argv and envp hold 1024 entries and 64 KiB each, ... |
 | M-272 | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open |
 | M-292 | Every unimplemented NT service prints a serial line under the console lock, unrated; NT waits poll every tick under the global objects lock; periodic timers ... | open (2026-12-16: the log is limited to the first 32 lines; the timer catch-up ... |
 | M-293 | NT limits: Get/SetContextThread and MapViewOfSection only on self, DuplicateObject only from self, Suspend via SIGSTOP (a Linux SIGCONT resumes), ... | open |
-| M-300 | A non-boot disk whose LBA 0 starts with VIBEOS-KLOG-1 is adopted as the log disk and overwritten without confirmation; each INFO line is a synchronous sector ... | open, in part (2026-12-18): adopting a labelled disk is the design - the label ... |
 | M-305 | vibeos-install auto overwrites the first free whole disk without confirmation; a failure after the GPT leaves a half-installed disk, dd not verified; ... | open, in part: normalise_modes gives /etc/shadow 0600 itself ... |
 | M-306 | Kernel built -fno-stack-protector, -no-pie at a fixed 0x4000000, no -fcf-protection/-fstack-clash-protection, no -Werror on the core: every gadget's address is ... | open |
 | M-310 | mremap growth maps every new page eagerly (alloc+zero) instead of a DEMAND VMA, and moves page by page even where nothing is mapped, under the mm lock; ... | open, in part: the per-page cost is gone with H-049's walker for the parts that ... |
