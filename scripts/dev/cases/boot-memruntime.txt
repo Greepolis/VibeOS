@@ -1,0 +1,26 @@
+# The kernel's own mem* (freestanding_tests.c).
+#
+# Target source: boot/freestanding_runtime.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py boot/freestanding_runtime.c scripts/dev/cases/boot-memruntime.txt
+
+### an overlap is copied upwards like anything else
+--- old
+    if ((size_t)d - (size_t)s >= n) {
++++ new
+    if (1) {
+
+### the bytes after the last word are not copied
+--- old
+    size_t words = n / 8u, rest = n % 8u;
+
+    __asm__ __volatile__("rep movsq"
++++ new
+    size_t words = n / 8u, rest = 0;
+
+    __asm__ __volatile__("rep movsq"
+
+### memset stores only the lowest byte of each word
+--- old
+0x0101010101010101ull * (unsigned char)c;
++++ new
+(unsigned char)c;
