@@ -35,7 +35,7 @@ Partition tables (MBR and GPT) sit between the device and the drivers in
 | ext2 | read | direct, indirect, double and triple indirect blocks; holes |
 | ISO9660 | read | the plain names; no Joliet, no Rock Ridge |
 | exFAT | read | |
-| NTFS | read | fixups, resident and non-resident attributes, run lists |
+| NTFS | read | fixups, resident and non-resident attributes, run lists, attribute lists; not compressed or encrypted files |
 
 - Journal (`kernel/fs/journal.c`): write-ahead, one transaction in flight,
   recovered at attach. A transaction lands entirely or not at all.

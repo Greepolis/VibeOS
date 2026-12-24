@@ -26,7 +26,9 @@ static uint64_t rd64(const uint8_t *p) {
     return (uint64_t)rd32(p) | ((uint64_t)rd32(p + 4) << 32);
 }
 
-#define EXFAT_MAX_CLUSTER_BYTES 4096u
+/* A directory is read this much at a time, or a cluster if that is less: a
+ * cluster can be 32 MiB, and the buffer is on the kernel's stack (M-246). */
+#define EXFAT_DIR_CHUNK 2048u
 #define EXFAT_ENTRY_FILE   0x85u
 #define EXFAT_ENTRY_STREAM 0xC0u
 #define EXFAT_ENTRY_NAME   0xC1u
@@ -59,22 +61,24 @@ static uint64_t exfat_cluster_sector(vibeos_exfat_t *fs, uint32_t cluster) {
            (uint64_t)(cluster - 2u) * fs->sectors_per_cluster;
 }
 
-static int exfat_read_cluster(vibeos_exfat_t *fs, uint32_t cluster, uint8_t *out) {
+/* `count` sectors of a cluster, from its sector `at`. */
+static int exfat_read_cluster(vibeos_exfat_t *fs, uint32_t cluster, uint32_t at, uint32_t count,
+                              uint8_t *out) {
     if (cluster < 2u || cluster - 2u >= fs->cluster_count) {
         vibeos_mbz_hit(VIBEOS_MBZ_EXFAT_BAD_METADATA, cluster);
         return -1;
     }
-    /* The whole cluster in one read of the cache (#89); mount refuses any
+    /* All of them in one read of the cache (#89); mount refuses any
      * sector but 512, so a cluster's sectors are the cache's blocks. Bounded
      * by the partition as exfat_read_sector bounds one (H-029). */
     {
-        uint64_t first = exfat_cluster_sector(fs, cluster);
+        uint64_t first = exfat_cluster_sector(fs, cluster) + at;
 
         if (fs->part_sectors != 0u &&
-            (first >= fs->part_sectors || fs->sectors_per_cluster > fs->part_sectors - first)) {
+            (first >= fs->part_sectors || count > fs->part_sectors - first)) {
             return -1;
         }
-        return vibeos_blockcache_read_many(fs->cache, fs->part_lba + first, out, fs->sectors_per_cluster);
+        return vibeos_blockcache_read_many(fs->cache, fs->part_lba + first, out, count);
     }
 }
 
@@ -265,8 +269,10 @@ int vibeos_exfat_mount(vibeos_exfat_t *fs, vibeos_blockcache_t *cache,
     if (bps_shift != 9u) {
         return -1;
     }
-    if (spc_shift > 3u) {
-        return -1;   /* clusters above EXFAT_MAX_CLUSTER_BYTES */
+    /* The specification's own limit, 32 MiB. It was 4 KiB, and a card as it
+     * comes from the shop has 32 to 128 KiB clusters (M-246). */
+    if (spc_shift > 25u - bps_shift) {
+        return -1;
     }
     fs->bytes_per_sector = 1u << bps_shift;
     fs->sectors_per_cluster = 1u << spc_shift;
@@ -439,7 +445,9 @@ static int exfat_set_decode(const uint8_t *set, uint32_t n, exfat_dirent_t *out)
 static int exfat_dir_scan(vibeos_exfat_t *fs, uint32_t dir_cluster, int dir_contig, uint64_t dir_bytes,
                           const char *want_name, uint32_t want_name_len,
                           uint32_t want_index, exfat_dirent_t *out) {
-    uint8_t cluster[EXFAT_MAX_CLUSTER_BYTES];
+    uint8_t cluster[EXFAT_DIR_CHUNK];
+    uint32_t step = fs->cluster_bytes < EXFAT_DIR_CHUNK ? fs->cluster_bytes : EXFAT_DIR_CHUNK;
+    uint32_t in_cluster = 0;   /* how much of the cluster has been read */
     uint8_t set[EXFAT_SET_MAX * 32u];
     uint32_t seen = 0, have = 0, need = 0, skip = 0;
     uint64_t pos = 0;
@@ -455,11 +463,13 @@ static int exfat_dir_scan(vibeos_exfat_t *fs, uint32_t dir_cluster, int dir_cont
         uint32_t c = walk.c;
         uint32_t off;
 
-        if (more <= 0 || pos >= dir_bytes || exfat_read_cluster(fs, c, cluster) != 0) {
+        if (more <= 0 || pos >= dir_bytes ||
+            exfat_read_cluster(fs, c, in_cluster / fs->bytes_per_sector,
+                               step / fs->bytes_per_sector, cluster) != 0) {
             return more < 0 ? -1 : 0;
         }
-        pos += fs->cluster_bytes;
-        for (off = 0; off + 32u <= fs->cluster_bytes; off += 32u) {
+        pos += step;
+        for (off = 0; off + 32u <= step; off += 32u) {
             const uint8_t *e = cluster + off;
             uint32_t i;
 
@@ -516,7 +526,11 @@ static int exfat_dir_scan(vibeos_exfat_t *fs, uint32_t dir_cluster, int dir_cont
             }
             seen++;
         }
-        more = exfat_walk_next(fs, &walk, dir_contig);
+        in_cluster += step;
+        if (in_cluster == fs->cluster_bytes) {
+            in_cluster = 0;
+            more = exfat_walk_next(fs, &walk, dir_contig);
+        }
     }
 }
 
@@ -589,7 +603,6 @@ static int exfat_op_lookup(void *fsv, const char *path, vibeos_fs_node_t *out) {
 static long exfat_op_read_at(void *fsv, const vibeos_fs_node_t *node,
                              uint64_t offset, void *buf, uint32_t len) {
     vibeos_exfat_t *fs = (vibeos_exfat_t *)fsv;
-    uint8_t cluster[EXFAT_MAX_CLUSTER_BYTES];
     uint8_t *dst = (uint8_t *)buf;
     uint32_t done = 0;
 
@@ -624,11 +637,29 @@ static long exfat_op_read_at(void *fsv, const vibeos_fs_node_t *node,
         index = (uint32_t)index64;
         c = exfat_nth_cluster(fs, EXFAT_ID_CLUSTER(node->id),
                               (int)EXFAT_ID_CONTIG(node->id), index);
-        if (c == 0u || exfat_read_cluster(fs, c, cluster) != 0) {
+        if (c == 0u) {
             return (done > 0u) ? (long)done : -1;
         }
-        for (i = 0; i < chunk; i++) {
-            dst[done + i] = cluster[within + i];
+        if (within % VIBEOS_BLOCK_SIZE == 0u && chunk >= VIBEOS_BLOCK_SIZE) {
+            /* Whole sectors go where they are wanted, in one read. */
+            chunk -= chunk % VIBEOS_BLOCK_SIZE;
+            if (exfat_read_cluster(fs, c, within / VIBEOS_BLOCK_SIZE, chunk / VIBEOS_BLOCK_SIZE,
+                                   dst + done) != 0) {
+                return (done > 0u) ? (long)done : -1;
+            }
+        } else {
+            uint8_t sec[VIBEOS_BLOCK_SIZE];
+            uint32_t s_off = within % VIBEOS_BLOCK_SIZE;
+
+            if (chunk > VIBEOS_BLOCK_SIZE - s_off) {
+                chunk = VIBEOS_BLOCK_SIZE - s_off;
+            }
+            if (exfat_read_cluster(fs, c, within / VIBEOS_BLOCK_SIZE, 1u, sec) != 0) {
+                return (done > 0u) ? (long)done : -1;
+            }
+            for (i = 0; i < chunk; i++) {
+                dst[done + i] = sec[s_off + i];
+            }
         }
         done += chunk;
     }

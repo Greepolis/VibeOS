@@ -9500,6 +9500,63 @@ static int test_exfat_valid_length(void) {
     return 0;
 }
 
+/* M-246: 16 KiB clusters. A directory longer than the piece it is read in,
+ * with a set across two pieces, and a file read from inside one sector to
+ * inside another over the border of its clusters. */
+static int test_exfat_large_clusters(void) {
+    vibeos_exfat_t fs;
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    vibeos_fsmount_t mnt;
+    vibeos_fs_node_t node;
+    static uint8_t buf[20000];
+    uint8_t *root, *data;
+    uint32_t i;
+
+    if (xf_mount(&fs, &bc, &dev) != 0) {
+        return -1;
+    }
+    xf_sec(0)[109] = 5u;                     /* 32 sectors */
+    xf_w32(xf_sec(0) + 92, 3u);              /* clusters 2, 3, 4 */
+    root = xf_sec(XF_HEAP_SEC);
+    memset(root, 0, 3u * 16384u);
+    for (i = 0; i < 4096u / 32u + 60u; i++) {
+        root[i * 32u] = 0x05u;               /* deleted */
+    }
+    (void)xf_entry(root + 4096u - 32u, "ACROSS.BIN", 3u, 32768u, 0, 1);
+    (void)xf_entry(root + 9000u / 32u * 32u, "LATER.BIN", 3u, 10u, 0, 1);
+    for (i = 4096u / 32u + 60u; i < 9000u / 32u; i++) {
+        root[i * 32u] = 0x05u;
+    }
+    data = root + 16384u;
+    for (i = 0; i < 32768u; i++) {
+        data[i] = (uint8_t)(i * 7u + (i >> 8));
+    }
+    vibeos_blockcache_invalidate(&bc);
+    if (vibeos_exfat_mount(&fs, &bc, 0) != 0 || fs.cluster_bytes != 16384u ||
+        vibeos_fs_mount(&mnt, vibeos_exfat_ops(), &fs, "exfat") != 0) {
+        return -2;
+    }
+    if (vibeos_fs_lookup(&mnt, "/later.bin", &node) != 0 || node.size != 10u ||
+        vibeos_fs_lookup(&mnt, "/across.bin", &node) != 0 || node.size != 32768u) {
+        return -3;
+    }
+    if (vibeos_fs_read_at(&mnt, &node, 5003u, buf, sizeof(buf)) != (long)sizeof(buf)) {
+        return -4;
+    }
+    for (i = 0; i < sizeof(buf); i++) {
+        uint32_t at = 5003u + i;
+
+        if (buf[i] != (uint8_t)(at * 7u + (at >> 8))) {
+            return -5;
+        }
+    }
+    /* Past the specification's 32 MiB. */
+    xf_sec(0)[109] = 17u;
+    vibeos_blockcache_invalidate(&bc);
+    return vibeos_exfat_mount(&fs, &bc, 0) == 0 ? -6 : 0;
+}
+
 /* M-245: names are UTF-16 on the volume and UTF-8 here. "CAFE" with its E
  * acute and "CAFE" with its E grave were both "CAF?", one name; a character
  * past the basic plane is a surrogate pair, one character, four bytes. */
@@ -9802,14 +9859,6 @@ static int test_exfat_refusals(void) {
         return -1;
     }
 
-    /* A cluster size beyond what this driver buffers. */
-    xf_build();
-    xf_sec(0)[109] = 6u;
-    vibeos_blockcache_invalidate(&bc);
-    if (vibeos_exfat_mount(&fs, &bc, 0) == 0) {
-        return -1;
-    }
-
     /* A root cluster below 2 is not a cluster at all. */
     xf_build();
     xf_w32(xf_sec(0) + 96, 1u);
@@ -9871,20 +9920,26 @@ static uint32_t nt_name(uint8_t *at, const char *name) {
 
 /* Apply the update sequence to a finished record: stash the last two bytes of
  * each sector into the array and write the sequence number in their place. */
-static void nt_fixup(uint8_t *rec) {
+static void nt_fixup_at(uint8_t *rec, uint32_t usa) {
     uint16_t seq = 0x0BAD;
     uint32_t sectors = NT_RECORD / VIBEOS_BLOCK_SIZE;
     uint32_t i;
 
-    nt_w16(rec + 4, 48u);              /* update sequence array offset */
+    nt_w16(rec + 4, (uint16_t)usa);    /* update sequence array offset */
     nt_w16(rec + 6, (uint16_t)(sectors + 1u));
-    nt_w16(rec + 48, seq);
+    nt_w16(rec + usa, seq);
     for (i = 1; i <= sectors; i++) {
         uint8_t *tail = rec + i * VIBEOS_BLOCK_SIZE - 2u;
-        rec[48 + i * 2u] = tail[0];
-        rec[48 + i * 2u + 1u] = tail[1];
+        rec[usa + i * 2u] = tail[0];
+        rec[usa + i * 2u + 1u] = tail[1];
         nt_w16(tail, seq);
     }
+}
+
+/* A record says its own number, just before the array (NTFS 3.1). */
+static void nt_fixup(uint8_t *rec) {
+    nt_w32(rec + 0x2C, (uint32_t)((rec - nt_sec(NT_MFT_LCN)) / NT_RECORD));
+    nt_fixup_at(rec, 48u);
 }
 
 /* An index entry inside a directory's index root. Returns its length. */
@@ -9919,6 +9974,24 @@ static void nt_build(void) {
     boot[13] = 1u;                       /* one sector per cluster */
     nt_w64(boot + 0x30, NT_MFT_LCN);
     boot[0x40] = (uint8_t)(int8_t)(-10); /* 2^10 = 1024-byte records */
+
+    /* ---- record 0: the table itself, twelve records in one run ---- */
+    rec = nt_record(0);
+    memcpy(rec, "FILE", 4);
+    nt_w16(rec + 22, 0x0001u);
+    nt_w16(rec + 0x14, 64u);
+    attr = rec + 64;
+    nt_w32(attr, 0x80u);
+    attr[8] = 1u;
+    nt_w16(attr + 0x20, 64u);
+    nt_w64(attr + 0x30, 12u * NT_RECORD);
+    nt_w64(attr + 0x38, 12u * NT_RECORD);
+    attr[64] = 0x11u;
+    attr[65] = 24u;
+    attr[66] = (uint8_t)NT_MFT_LCN;
+    nt_w32(attr + 4, 72u);
+    nt_w32(attr + 72, 0xFFFFFFFFu);
+    nt_fixup(rec);
 
     /* ---- record 5: the root directory ---- */
     rec = nt_record(5);
@@ -9979,6 +10052,7 @@ static void nt_build(void) {
     attr[8] = 1u;                        /* non-resident */
     nt_w16(attr + 0x20, 64u);            /* mapping pairs offset */
     nt_w64(attr + 0x30, 5u * VIBEOS_BLOCK_SIZE);  /* data size */
+    nt_w64(attr + 0x38, 5u * VIBEOS_BLOCK_SIZE);  /* all of it written */
     {
         uint8_t *runs = attr + 64;
         uint32_t r = 0;
@@ -10552,6 +10626,340 @@ static int test_ntfs_run_header_sizes(void) {
     }
     if (got > 0) {
         return -1;
+    }
+    return 0;
+}
+
+/* M-248: what a real volume does that the fixture above never did. Its master
+ * file table is in pieces, a record can be free or somebody else's, a file's
+ * extents can be in other records, and a stream is not always its contents. */
+static int nt_again(vibeos_ntfs_t *fs, vibeos_blockcache_t *bc, vibeos_fsmount_t *mnt) {
+    vibeos_blockcache_invalidate(bc);
+    return vibeos_ntfs_mount(fs, bc, 0) != 0 ||
+           vibeos_fs_mount(mnt, vibeos_ntfs_ops(), fs, "ntfs") != 0 ? -1 : 0;
+}
+
+static int test_ntfs_mft_in_pieces(void) {
+    vibeos_ntfs_t fs;
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    vibeos_fsmount_t mnt;
+    vibeos_fs_node_t node;
+    uint8_t buf[16];
+    uint8_t *runs;
+
+    if (nt_mount(&fs, &bc, &dev) != 0) {
+        return -1;
+    }
+    /* Records 0 to 6 and the first sector of 7 stay; the rest goes to 150, so
+     * a record is cut in two as well. What stays behind says something else. */
+    memcpy(nt_sec(150u), nt_sec(NT_MFT_LCN + 15u), 9u * VIBEOS_BLOCK_SIZE);
+    memset(nt_sec(NT_MFT_LCN + 15u), 0x5A, 9u * VIBEOS_BLOCK_SIZE);
+    runs = nt_record(0) + 64 + 64;
+    runs[0] = 0x11u; runs[1] = 15u; runs[2] = (uint8_t)NT_MFT_LCN;
+    runs[3] = 0x21u; runs[4] = 9u; runs[5] = (uint8_t)(150u - NT_MFT_LCN); runs[6] = 0u;
+    runs[7] = 0u;
+    if (nt_again(&fs, &bc, &mnt) != 0) {
+        return -2;
+    }
+    if (vibeos_fs_lookup(&mnt, "/sub/inner.dat", &node) != 0 || node.size != 5u ||
+        vibeos_fs_read_at(&mnt, &node, 0, buf, 5u) != 5 || memcmp(buf, "inner", 5) != 0 ||
+        vibeos_fs_lookup(&mnt, "/big.bin", &node) != 0 || node.size != 5u * VIBEOS_BLOCK_SIZE) {
+        return -3;
+    }
+
+    /* A record nobody uses still holds the file that did. */
+    nt_build();
+    nt_w16(nt_record(6) + 22, 0u);
+    if (nt_again(&fs, &bc, &mnt) != 0 || vibeos_fs_lookup(&mnt, "/resident.txt", &node) == 0) {
+        return -4;
+    }
+    /* One that says it is another. */
+    nt_build();
+    nt_w32(nt_record(6) + 0x2C, 9u);
+    if (nt_again(&fs, &bc, &mnt) != 0 || vibeos_fs_lookup(&mnt, "/resident.txt", &node) == 0) {
+        return -5;
+    }
+    /* A reference from before the record was given to another file: the
+     * directory's says 3, the record is on its fourth. And the right one. */
+    nt_build();
+    nt_w16(nt_record(5) + 64 + 32 + 32 + 6, 3u);
+    nt_w16(nt_record(6) + 0x10, 4u);
+    if (nt_again(&fs, &bc, &mnt) != 0 || vibeos_fs_lookup(&mnt, "/resident.txt", &node) == 0) {
+        return -6;
+    }
+    nt_w16(nt_record(6) + 0x10, 3u);
+    vibeos_blockcache_invalidate(&bc);
+    if (vibeos_fs_lookup(&mnt, "/resident.txt", &node) != 0 || node.id != 6u) {
+        return -7;
+    }
+    /* No table, no volume. */
+    nt_build();
+    memset(nt_record(0), 0, NT_RECORD);
+    vibeos_blockcache_invalidate(&bc);
+    return vibeos_ntfs_mount(&fs, &bc, 0) == 0 ? -8 : 0;
+}
+
+/* One entry of an $ATTRIBUTE_LIST: $DATA, unnamed, its extent from `low`. */
+static void nt_list_entry(uint8_t *at, uint64_t low, uint64_t ref) {
+    memset(at, 0, 32);
+    nt_w32(at, 0x80u);
+    nt_w16(at + 4, 32u);
+    at[7] = 0x1Au;
+    nt_w64(at + 8, low);
+    nt_w64(at + 16, ref);
+}
+
+static int test_ntfs_attribute_list(void) {
+    vibeos_ntfs_t fs;
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    vibeos_fsmount_t mnt;
+    vibeos_fs_node_t node;
+    static uint8_t buf[VIBEOS_BLOCK_SIZE * 5u];
+    uint8_t *rec, *a;
+    int pass;
+
+    if (nt_mount(&fs, &bc, &dev) != 0) {
+        return -1;
+    }
+    for (pass = 0; pass < 3; pass++) {
+        long want = pass == 2 ? 3 * (long)VIBEOS_BLOCK_SIZE : (long)sizeof(buf);
+
+        nt_build();
+        /* BIG.BIN again: clusters 0-2 described in its own record, 3-4 in
+         * record 11, and a list saying so - in the record, then on a cluster
+         * of its own. The third time record 11 belongs to another file. */
+        rec = nt_record(7);
+        memset(rec, 0, NT_RECORD);
+        memcpy(rec, "FILE", 4);
+        nt_w16(rec + 22, 1u);
+        nt_w16(rec + 0x14, 64u);
+        a = rec + 64;
+        nt_w32(a, 0x20u);
+        if (pass == 1) {
+            a[8] = 1u;
+            nt_w16(a + 0x20, 64u);
+            nt_w64(a + 0x30, 64u);
+            nt_w64(a + 0x38, 64u);
+            a[64] = 0x11u; a[65] = 1u; a[66] = 120u; a[67] = 0u;
+            nt_w32(a + 4, 72u);
+            nt_list_entry(nt_sec(120u), 0u, 7u);
+            nt_list_entry(nt_sec(120u) + 32, 3u, 11u);
+            a += 72;
+        } else {
+            nt_w32(a + 0x10, 64u);
+            nt_w16(a + 0x14, 24u);
+            nt_w32(a + 4, 88u);
+            nt_list_entry(a + 24, 0u, 7u);
+            nt_list_entry(a + 56, 3u, 11u);
+            a += 88;
+        }
+        nt_w32(a, 0x80u);
+        a[8] = 1u;
+        nt_w64(a + 0x18, 2u);                     /* clusters 0 to 2 */
+        nt_w16(a + 0x20, 64u);
+        nt_w64(a + 0x30, sizeof(buf));
+        nt_w64(a + 0x38, sizeof(buf));
+        a[64] = 0x11u; a[65] = 3u; a[66] = 100u; a[67] = 0u;
+        nt_w32(a + 4, 72u);
+        nt_w32(a + 72, 0xFFFFFFFFu);
+        nt_fixup(rec);
+
+        rec = nt_record(11);
+        memcpy(rec, "FILE", 4);
+        nt_w16(rec + 22, 1u);
+        nt_w16(rec + 0x14, 64u);
+        nt_w64(rec + 0x20, pass == 2 ? 6u : 7u);  /* whose extent this is */
+        a = rec + 64;
+        nt_w32(a, 0x80u);
+        a[8] = 1u;
+        nt_w64(a + 0x10, 3u);
+        nt_w64(a + 0x18, 4u);
+        nt_w16(a + 0x20, 64u);
+        a[64] = 0x11u; a[65] = 2u; a[66] = 50u; a[67] = 0u;
+        nt_w32(a + 4, 72u);
+        nt_w32(a + 72, 0xFFFFFFFFu);
+        nt_fixup(rec);
+        memset(nt_sec(51u), 0xE6, VIBEOS_BLOCK_SIZE);
+
+        memset(buf, 0, sizeof(buf));
+        if (nt_again(&fs, &bc, &mnt) != 0 || vibeos_fs_lookup(&mnt, "/big.bin", &node) != 0 ||
+            node.size != sizeof(buf)) {
+            return -2 - pass * 10;
+        }
+        if (vibeos_fs_read_at(&mnt, &node, 0, buf, sizeof(buf)) != want ||
+            buf[0] != 0xE0u || buf[2u * VIBEOS_BLOCK_SIZE] != 0xE2u) {
+            return -3 - pass * 10;
+        }
+        if (pass < 2 && (buf[3u * VIBEOS_BLOCK_SIZE] != 0xE5u || buf[4u * VIBEOS_BLOCK_SIZE] != 0xE6u ||
+                         vibeos_fs_read_at(&mnt, &node, 4u * VIBEOS_BLOCK_SIZE + 3u, buf, 9u) != 9 ||
+                         buf[0] != 0xE6u)) {
+            return -4 - pass * 10;
+        }
+        if (pass == 2 && vibeos_fs_read_at(&mnt, &node, 3u * VIBEOS_BLOCK_SIZE, buf, 9u) >= 0) {
+            return -5;
+        }
+    }
+    return 0;
+}
+
+static int test_ntfs_not_contents(void) {
+    vibeos_ntfs_t fs;
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    vibeos_fsmount_t mnt;
+    vibeos_fs_node_t node;
+    uint8_t buf[VIBEOS_BLOCK_SIZE * 2u];
+    uint8_t *a;
+    uint32_t i;
+
+    if (nt_mount(&fs, &bc, &dev) != 0) {
+        return -1;
+    }
+    /* Compressed, then encrypted: the clusters hold something, not the file. */
+    for (i = 0; i < 2u; i++) {
+        nt_build();
+        nt_w16(nt_record(7) + 64 + 0x0C, i == 0u ? 0x0001u : 0x4000u);
+        if (nt_again(&fs, &bc, &mnt) != 0 || vibeos_fs_lookup(&mnt, "/big.bin", &node) != 0 ||
+            vibeos_fs_read_at(&mnt, &node, 0, buf, sizeof(buf)) != -VIBEOS_EOPNOTSUPP) {
+            return -2;
+        }
+    }
+    /* Written up to byte 600: what the clusters hold past it was never this
+     * file's, and it reads as zeros to the file's end. */
+    nt_build();
+    nt_w64(nt_record(7) + 64 + 0x38, 600u);
+    if (nt_again(&fs, &bc, &mnt) != 0 || vibeos_fs_lookup(&mnt, "/big.bin", &node) != 0 ||
+        node.size != 5u * VIBEOS_BLOCK_SIZE ||
+        vibeos_fs_read_at(&mnt, &node, 0, buf, sizeof(buf)) != (long)sizeof(buf)) {
+        return -3;
+    }
+    if (buf[511] != 0xE0u || buf[599] != 0xE1u || buf[600] != 0u || buf[sizeof(buf) - 1u] != 0u) {
+        return -4;
+    }
+    /* A named stream in front of the file's own. */
+    nt_build();
+    a = nt_record(6) + 64;
+    memmove(a + 40, a, 64u);
+    memset(a, 0, 40);
+    nt_w32(a, 0x80u);
+    nt_w32(a + 4, 40u);
+    a[9] = 2u;
+    nt_w16(a + 0x0A, 24u);
+    nt_w32(a + 0x10, 4u);
+    nt_w16(a + 0x14, 32u);
+    memcpy(a + 32, "zone", 4);
+    if (nt_again(&fs, &bc, &mnt) != 0 || vibeos_fs_lookup(&mnt, "/resident.txt", &node) != 0 ||
+        node.size != 12u || vibeos_fs_read_at(&mnt, &node, 0, buf, 12u) != 12 ||
+        memcmp(buf, "hello resid!", 12) != 0) {
+        return -5;
+    }
+    /* M-249: "RESIDENT.TXT" with an e acute, a character and not a '?'. */
+    nt_build();
+    nt_w16(nt_record(5) + 64 + 32 + 32 + 82 + 2, 0x00E9u);
+    if (nt_again(&fs, &bc, &mnt) != 0 ||
+        vibeos_fs_lookup(&mnt, "/r\xC3\xA9sident.txt", &node) != 0 ||
+        vibeos_fs_lookup(&mnt, "/r?sident.txt", &node) == 0 ||
+        vibeos_fs_list(&mnt, "/", 0, (char *)buf, 64u, 0, 0) != 0 ||
+        strcmp((char *)buf, "R\xC3\xA9SIDENT.TXT") != 0) {
+        return -6;
+    }
+    return 0;
+}
+
+/* M-246: 16 KiB clusters, said both ways the boot sector can say it. The
+ * table is cluster 1, BIG.BIN clusters 2 and 3, and the root's index blocks -
+ * 1 KiB each - share cluster 4, sixteen to it. */
+static int test_ntfs_large_clusters(void) {
+    vibeos_ntfs_t fs;
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    vibeos_fsmount_t mnt;
+    vibeos_fs_node_t node;
+    static uint8_t table[24u * VIBEOS_BLOCK_SIZE];
+    static uint8_t buf[20000];
+    char name[64];
+    uint8_t *a, *blk;
+    uint32_t i, pass, off;
+
+    if (nt_mount(&fs, &bc, &dev) != 0) {
+        return -1;
+    }
+    for (pass = 0; pass < 2u; pass++) {
+        nt_build();
+        a = nt_record(0) + 64;
+        a[65] = 1u;
+        a[66] = 1u;
+        nt_w64(a + 0x30, 16384u);
+        nt_w64(a + 0x38, 16384u);
+        a = nt_record(7) + 64;
+        nt_w64(a + 0x30, 32768u);
+        nt_w64(a + 0x38, 32768u);
+        a[64] = 0x11u; a[65] = 2u; a[66] = 2u; a[67] = 0u;
+        /* The root keeps its entries and gains an allocation of three blocks,
+         * the second of them unused. */
+        a = nt_record(5) + 64;
+        nt_w32(a + 32 + 8, 1024u);
+        off = nt_r32(a + 4);
+        off = (off + 7u) & ~7u;
+        nt_w32(a + 4, off);
+        a += off;
+        memset(a, 0, 80);
+        nt_w32(a, 0xA0u);
+        a[8] = 1u;
+        nt_w16(a + 0x20, 64u);
+        nt_w64(a + 0x30, 3072u);
+        nt_w64(a + 0x38, 3072u);
+        a[64] = 0x11u; a[65] = 1u; a[66] = 4u; a[67] = 0u;
+        nt_w32(a + 4, 72u);
+        nt_w32(a + 72, 0xFFFFFFFFu);
+        memcpy(table, nt_sec(NT_MFT_LCN), sizeof(table));
+        memset(nt_sec(NT_MFT_LCN), 0, sizeof(table));
+        memcpy(nt_sec(32u), table, sizeof(table));
+        nt_sec(0)[13] = pass == 0u ? 32u : 0xFBu;     /* 2^5 */
+        nt_w64(nt_sec(0) + 0x30, 1u);
+        for (i = 0; i < 32768u; i++) {
+            nt_sec(64u)[i] = (uint8_t)(i * 7u + (i >> 8));
+        }
+        for (i = 0; i < 4u; i += 2u) {                /* blocks 0 and 2; and a 4th past the end */
+            blk = nt_sec(128u) + i * 1024u;
+            memcpy(blk, "INDX", 4);
+            nt_w32(blk + 24, 40u);
+            off = 40u;
+            off += nt_index_entry(blk + 24 + off, 9u, i == 0u ? "FIRST" : "THIRD", 5u, 0, 0);
+            nt_w16(blk + 24 + off + 8, 16u);
+            nt_w32(blk + 24 + off + 12, 2u);
+            nt_w32(blk + 28, off + 16u);
+            nt_fixup_at(blk, 40u);
+        }
+        memcpy(nt_sec(128u) + 3072u, nt_sec(128u), 1024u);
+        if (nt_again(&fs, &bc, &mnt) != 0 || fs.cluster_bytes != 16384u) {
+            return -2;
+        }
+        if (vibeos_fs_lookup(&mnt, "/third", &node) != 0 || node.size != 5u ||
+            vibeos_fs_lookup(&mnt, "/first", &node) != 0) {
+            return -3;
+        }
+        /* Three in the root, FIRST, THIRD, and the block past the end is not
+         * the directory's. */
+        if (vibeos_fs_list(&mnt, "/", 4, name, sizeof(name), 0, 0) != 0 ||
+            strcmp(name, "THIRD") != 0 ||
+            vibeos_fs_list(&mnt, "/", 5, name, sizeof(name), 0, 0) == 0) {
+            return -4;
+        }
+        /* From inside a sector, across the clusters' border, to inside another. */
+        if (vibeos_fs_lookup(&mnt, "/big.bin", &node) != 0 ||
+            vibeos_fs_read_at(&mnt, &node, 5003u, buf, sizeof(buf)) != (long)sizeof(buf)) {
+            return -5;
+        }
+        for (i = 0; i < sizeof(buf); i++) {
+            uint32_t at = 5003u + i;
+
+            if (buf[i] != (uint8_t)(at * 7u + (at >> 8))) {
+                return -6;
+            }
+        }
     }
     return 0;
 }
@@ -12181,6 +12589,7 @@ int main(void) {
     RUN_TEST(test_exfat_cyclic_directory);
     RUN_TEST(test_exfat_cyclic_file);
     RUN_TEST(test_exfat_valid_length);
+    RUN_TEST(test_exfat_large_clusters);
     RUN_TEST(test_exfat_dir_length);
     RUN_TEST(test_exfat_set_checksum);
     RUN_TEST(test_exfat_unicode_names);
@@ -12192,6 +12601,10 @@ int main(void) {
     RUN_TEST(test_ntfs_mount_and_read);
     RUN_TEST(test_ntfs_list);
     RUN_TEST(test_ntfs_refusals);
+    RUN_TEST(test_ntfs_mft_in_pieces);
+    RUN_TEST(test_ntfs_attribute_list);
+    RUN_TEST(test_ntfs_not_contents);
+    RUN_TEST(test_ntfs_large_clusters);
     RUN_TEST(test_ntfs_attr_length_wrap);
     RUN_TEST(test_ntfs_index_root_wrap);
     RUN_TEST(test_ntfs_read_bounded_by_volume);

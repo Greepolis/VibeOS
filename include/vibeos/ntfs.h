@@ -37,6 +37,12 @@
  * more is refused rather than read into a buffer that cannot hold it. */
 #define VIBEOS_NTFS_INDEX_BLOCK_MAX 4096u
 
+/* How many pieces the master file table may be in and still be read whole. */
+#define VIBEOS_NTFS_MFT_RUNS_MAX 256u
+
+/* The longest $ATTRIBUTE_LIST: some four hundred extents. */
+#define VIBEOS_NTFS_LIST_MAX 16384u
+
 typedef struct {
     vibeos_blockcache_t *cache;
     uint64_t part_lba;
@@ -58,6 +64,19 @@ typedef struct {
      * shared buffer here would be the page cache defect again in a
      * smaller shape. */
     uint8_t index_block[VIBEOS_NTFS_INDEX_BLOCK_MAX];
+    /* The record being worked on, its number, and another holding one of its
+     * extents (M-248); the list that says which. Here and not on the kernel's
+     * stack, where a record was 4 KiB of it (M-178): the driver asks to be
+     * serialised, so a call has them to itself. */
+    uint8_t rec[VIBEOS_NTFS_MFT_RECORD_MAX];
+    uint8_t ext[VIBEOS_NTFS_MFT_RECORD_MAX];
+    uint8_t list[VIBEOS_NTFS_LIST_MAX];
+    uint64_t rec_number;
+    /* Where the master file table is, in its clusters and the volume's. */
+    struct {
+        uint64_t vcn, lcn, len;
+    } mft_map[VIBEOS_NTFS_MFT_RUNS_MAX];
+    uint32_t mft_runs;
     /* Where the last read stopped in a file's run list: the record, the
      * decoder's offset and running LCN after the run it was in, the cluster
      * that run begins at in the file, and the run itself. A read 4 KiB at a

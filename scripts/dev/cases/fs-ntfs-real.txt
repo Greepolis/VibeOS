@@ -1,0 +1,88 @@
+# What a real NTFS volume does (M-246, M-248, M-249).
+# Host tests: test_ntfs_mft_in_pieces, test_ntfs_attribute_list,
+# test_ntfs_not_contents, test_ntfs_large_clusters.
+#
+# Target source: kernel/fs/ntfs.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/ntfs.c scripts/dev/cases/fs-ntfs-real.txt build-gcc-Release
+
+### the table is counted from its first cluster
+--- old
+    for (i = 0; i < fs->mft_runs; i++) {
++++ new
+    if (fs->mft_runs != 0u) {
+        return (int64_t)(fs->mft_lcn + vcn);
+    }
+    for (i = 0; i < fs->mft_runs; i++) {
+
+### a record nobody uses is a file
+--- old
+    if (!(rd16(out + 22) & NTFS_FLAG_IN_USE) ||
++++ new
+    if (
+
+### a record that says it is another is believed
+--- old
+        (rd16(out + 4) >= 0x30u && rd32(out + 0x2C) != (uint32_t)number)) {
++++ new
+        0) {
+
+### a stale reference is followed
+--- old
+    if (seq != 0u && seq != rd16(fs->rec + 0x10)) {
++++ new
+    if (0) {
+
+### the attribute list is not read
+--- old
+    if (!list) {
++++ new
+    if (1) {
+
+### another file's extent is taken
+--- old
+            (rd64(fs->ext + 0x20) & NTFS_REF_NUMBER) != fs->rec_number) {
++++ new
+            0) {
+
+### a compressed file is its clusters
+--- old
+    if (attr.flags & (NTFS_ATTR_COMPRESSED | NTFS_ATTR_ENCRYPTED)) {
++++ new
+    if (attr.flags & NTFS_ATTR_ENCRYPTED) {
+
+### what was never written is what the clusters held
+--- old
+    written = attr.written;
++++ new
+    written = attr.size;
+
+### a named stream is the file
+--- old
+            (type != NTFS_ATTR_DATA || a[9] == 0u) &&
++++ new
+
+### clusters over 4 KiB are refused
+--- old
+    if (fs->sectors_per_cluster == 0u ||
++++ new
+    if (fs->sectors_per_cluster == 0u || fs->sectors_per_cluster > 8u ||
+
+### an index block has a cluster to itself
+--- old
+            uint64_t vcn = (at + done) / fs->cluster_bytes;
+            uint32_t within = (uint32_t)((at + done) % fs->cluster_bytes);
++++ new
+            uint64_t vcn = at / block_bytes;
+            uint32_t within = done;
+
+### a character outside ASCII is a question mark
+--- old
+    if (cp < 0x80u) {
+        u8[0] = (uint8_t)cp;
+        return 1;
+    }
++++ new
+    if (1) {
+        u8[0] = cp < 0x80u ? (uint8_t)cp : (uint8_t)'?';
+        return 1;
+    }

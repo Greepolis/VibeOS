@@ -6,6 +6,6 @@
 
 ### a NoFatChain directory is read past its end
 --- old
-        if (more <= 0 || pos >= dir_bytes || exfat_read_cluster(fs, c, cluster) != 0) {
+        if (more <= 0 || pos >= dir_bytes ||
 +++ new
-        if (more <= 0 || exfat_read_cluster(fs, c, cluster) != 0) {
+        if (more <= 0 ||

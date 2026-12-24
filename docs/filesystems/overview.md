@@ -61,7 +61,7 @@ nothing above the mount layer names any of them:
 | ext2 | read, including triple-indirect blocks and holes |
 | ISO9660 | read, plain names (no Joliet, no Rock Ridge) |
 | exFAT | read |
-| NTFS | read - fixups, resident and non-resident attributes, run lists |
+| NTFS | read - fixups, resident and non-resident attributes, run lists, attribute lists; not compressed or encrypted files |
 
 MBR and GPT partition tables are parsed. ext4 and APFS remain unimplemented;
 ext2 was built first because it is the same shape of problem with a fraction of

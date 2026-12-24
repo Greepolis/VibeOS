@@ -1,16 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* NTFS, read-only.
  *
- * Bounded on purpose. This driver reads files whose data attribute is resident
- * or described by a run list, and directories small enough to live in their
- * index root. A directory large enough to need an index allocation is refused
- * rather than half-read: returning some of a directory's entries is worse than
- * returning none, because a caller cannot tell which case it got.
+ * Bounded on purpose, and what is past a bound is an error rather than an end:
+ * returning some of a directory's entries, or a file's first extent, is worse
+ * than returning none, because a caller cannot tell which case it got.
+ * Compressed and encrypted files are named and not read.
  */
 
 #include "vibeos/storage.h"
 #include "vibeos/ntfs.h"
 #include "vibeos/mbz.h"
+#include "vibeos/abi_linux.h"
 
 static uint16_t rd16(const uint8_t *p) {
     return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
@@ -25,13 +25,19 @@ static uint64_t rd64(const uint8_t *p) {
     return (uint64_t)rd32(p) | ((uint64_t)rd32(p + 4) << 32);
 }
 
-#define NTFS_ATTR_FILE_NAME 0x30u
+#define NTFS_ATTR_LIST      0x20u
 #define NTFS_ATTR_DATA      0x80u
 #define NTFS_ATTR_INDEX_ROOT 0x90u
 #define NTFS_ATTR_INDEX_ALLOCATION 0xA0u
 #define NTFS_ATTR_END       0xFFFFFFFFu
 #define NTFS_MFT_ROOT       5u          /* the root directory's record */
+#define NTFS_FLAG_IN_USE    0x0001u
 #define NTFS_FLAG_DIRECTORY 0x0002u
+#define NTFS_ATTR_COMPRESSED 0x0001u    /* an attribute's own flags */
+#define NTFS_ATTR_ENCRYPTED  0x4000u
+/* A reference is a record's number and, above it, its sequence number. */
+#define NTFS_REF_NUMBER     0x0000FFFFFFFFFFFFull
+#define NTFS_ANY_EXTENT     (~0ull)
 
 /* Every sector this driver reads comes through here, so this is where a read is
  * held to the volume (M-047). exFAT and ISO9660 were bounded by their partition
@@ -120,6 +126,9 @@ typedef struct {
     uint32_t value_len;
     const uint8_t *runs;      /* non-resident run list, valid for runs_len */
     uint32_t runs_len;
+    uint32_t flags;
+    uint64_t written;         /* how much of `size` was ever written       */
+    uint64_t low, high;       /* the clusters of the attribute it maps     */
 } ntfs_data_attr_t;
 
 /* `attr` must have come from ntfs_find_attr against the same `rec`/`size`, so
@@ -144,7 +153,7 @@ static int ntfs_data_attr(const uint8_t *rec, uint32_t size,
         return -1;
     }
     attr_len = rd32(attr + 4);
-    if (attr_len < 8u || attr_len > size - at) {
+    if (attr_len < 0x10u || attr_len > size - at) {
         return -1;   /* find_attr promised this; not trusting it costs nothing */
     }
 
@@ -154,6 +163,10 @@ static int ntfs_data_attr(const uint8_t *rec, uint32_t size,
     out->runs = 0;
     out->runs_len = 0;
     out->size = 0;
+    out->flags = rd16(attr + 0x0C);
+    out->written = 0;
+    out->low = 0;
+    out->high = ~0ull;
 
     if (out->resident) {
         uint32_t value_off, value_len;
@@ -196,112 +209,117 @@ static int ntfs_data_attr(const uint8_t *rec, uint32_t size,
         out->runs = attr + runs_off;
         out->runs_len = attr_len - runs_off;
         out->size = rd64(attr + 0x30);
+        out->written = rd64(attr + 0x38);
+        out->low = rd64(attr + 0x10);
+        out->high = rd64(attr + 0x18);
         return 0;
     }
 }
 
-static const uint8_t *ntfs_find_attr(const uint8_t *rec, uint32_t size, uint32_t type) {
+static const uint8_t *ntfs_find_attr(const uint8_t *rec, uint32_t size, uint32_t type,
+                                     uint64_t low) {
     uint32_t off = rd16(rec + 0x14);
 
     while (off <= size && size - off >= 8u) {
-        uint32_t attr_type = rd32(rec + off);
+        const uint8_t *a = rec + off;
+        uint32_t attr_type = rd32(a);
         uint32_t attr_len;
 
         if (attr_type == NTFS_ATTR_END) {
             return 0;
         }
-        attr_len = rd32(rec + off + 4);
+        attr_len = rd32(a + 4);
         /* A zero or overlong length would loop forever or read past the
          * record; a corrupt record must end the walk. */
         if (attr_len < 8u || attr_len > size - off) {   /* not off + attr_len: it wraps (H-011) */
             vibeos_mbz_hit(VIBEOS_MBZ_NTFS_BAD_METADATA, attr_len);
             return 0;
         }
-        if (attr_type == type) {
-            return rec + off;
+        /* A named $DATA is another stream - "Zone.Identifier" on whatever a
+         * browser saved - and not the file. `low` picks one extent of an
+         * attribute cut in several; a resident one begins at 0. */
+        if (attr_type == type && attr_len >= 0x18u &&
+            (type != NTFS_ATTR_DATA || a[9] == 0u) &&
+            (low == NTFS_ANY_EXTENT || (a[8] == 0u ? 0u : rd64(a + 0x10)) == low)) {
+            return a;
         }
         off += attr_len;
     }
     return 0;
 }
 
-/* Read one master file table record, fixups applied. */
-static int ntfs_read_record(vibeos_ntfs_t *fs, uint64_t number, uint8_t *out) {
-    uint64_t byte = fs->mft_lcn * fs->cluster_bytes + number * fs->mft_record_bytes;
-    uint64_t sector = byte / fs->bytes_per_sector;
+/* Where cluster `vcn` of the master file table is, from the map the mount
+ * made of the table's own runs. */
+static int64_t ntfs_mft_lcn(const vibeos_ntfs_t *fs, uint64_t vcn) {
+    uint32_t i;
 
-    if (fs->mft_record_bytes > VIBEOS_NTFS_MFT_RECORD_MAX) {
+    for (i = 0; i < fs->mft_runs; i++) {
+        if (vcn >= fs->mft_map[i].vcn && vcn - fs->mft_map[i].vcn < fs->mft_map[i].len) {
+            return (int64_t)(fs->mft_map[i].lcn + (vcn - fs->mft_map[i].vcn));
+        }
+    }
+    return -1;
+}
+
+/* Read one master file table record, fixups applied. The table is a file and
+ * is as fragmented as one: a record is found through the table's runs, piece
+ * by piece, never by counting from its first cluster (M-248). */
+static int ntfs_read_record(vibeos_ntfs_t *fs, uint64_t number, uint8_t *out) {
+    uint64_t byte = number * fs->mft_record_bytes;   /* 48 bits by at most 4096 */
+    uint32_t done = 0;
+
+    if (fs->mft_record_bytes > VIBEOS_NTFS_MFT_RECORD_MAX || number > NTFS_REF_NUMBER) {
         return -1;
     }
-    if (ntfs_read_sectors(fs, sector, out,
-                          fs->mft_record_bytes / fs->bytes_per_sector) != 0) {
-        return -1;
+    while (done < fs->mft_record_bytes) {
+        uint64_t pos = byte + done;
+        uint32_t within = (uint32_t)(pos % fs->cluster_bytes);
+        uint32_t n = fs->cluster_bytes - within;
+        int64_t lcn = ntfs_mft_lcn(fs, pos / fs->cluster_bytes);
+
+        if (n > fs->mft_record_bytes - done) {
+            n = fs->mft_record_bytes - done;
+        }
+        if (lcn < 0) {
+            vibeos_mbz_hit(VIBEOS_MBZ_NTFS_BAD_METADATA, number);
+            return -1;   /* past the table, or past what the mount could map */
+        }
+        if (ntfs_read_sectors(fs, (uint64_t)lcn * fs->sectors_per_cluster + within / fs->bytes_per_sector,
+                              out + done, n / fs->bytes_per_sector) != 0) {
+            return -1;
+        }
+        done += n;
     }
     if (out[0] != 'F' || out[1] != 'I' || out[2] != 'L' || out[3] != 'E') {
         return -1;
     }
-    return ntfs_apply_fixups(out, fs->mft_record_bytes, fs->bytes_per_sector);
+    if (ntfs_apply_fixups(out, fs->mft_record_bytes, fs->bytes_per_sector) != 0) {
+        return -1;
+    }
+    /* A record nobody uses still holds the file that did, and one that says it
+     * is another's was read from the wrong place (M-248). The number is there
+     * since NTFS 3.1, whose fixup array starts after it. */
+    if (!(rd16(out + 22) & NTFS_FLAG_IN_USE) ||
+        (rd16(out + 4) >= 0x30u && rd32(out + 0x2C) != (uint32_t)number)) {
+        vibeos_mbz_hit(VIBEOS_MBZ_NTFS_BAD_METADATA, number);
+        return -1;
+    }
+    return 0;
 }
 
-int vibeos_ntfs_mount(vibeos_ntfs_t *fs, vibeos_blockcache_t *cache,
-                      uint64_t part_lba) {
-    uint8_t sec[VIBEOS_BLOCK_SIZE];
-    int8_t clusters_per_record;
+/* The record a reference names, into fs->rec. A reference carries the
+ * record's sequence number, which changes each time the record is given to
+ * another file: a stale one names a file that is gone (M-248). */
+static int ntfs_read_base(vibeos_ntfs_t *fs, uint64_t ref) {
+    uint32_t seq = (uint32_t)(ref >> 48);
 
-    if (!fs || !cache) {
+    if (ntfs_read_record(fs, ref & NTFS_REF_NUMBER, fs->rec) != 0) {
         return -1;
     }
-    fs->cache = cache;
-    fs->part_lba = part_lba;
-    fs->part_sectors = 0;   /* storage.c sets it from the partition table */
-    fs->vol_sectors = 0;
-    fs->mounted = 0;
-    fs->cur_id = 0;
-    fs->cur_seq = 0;
-
-    if (vibeos_blockcache_read(cache, part_lba, sec) != 0) {
+    if (seq != 0u && seq != rd16(fs->rec + 0x10)) {
+        vibeos_mbz_hit(VIBEOS_MBZ_NTFS_BAD_METADATA, ref);
         return -1;
     }
-    if (sec[3] != 'N' || sec[4] != 'T' || sec[5] != 'F' || sec[6] != 'S' ||
-        sec[7] != ' ' || sec[8] != ' ' || sec[9] != ' ' || sec[10] != ' ') {
-        return -1;
-    }
-    fs->bytes_per_sector = rd16(sec + 11);
-    fs->sectors_per_cluster = sec[13];
-    if (fs->bytes_per_sector != VIBEOS_BLOCK_SIZE) {
-        return -1;   /* the block cache serves 512-byte sectors */
-    }
-    if (fs->sectors_per_cluster == 0u || fs->sectors_per_cluster > 8u) {
-        return -1;
-    }
-    fs->cluster_bytes = fs->bytes_per_sector * fs->sectors_per_cluster;
-    fs->mft_lcn = rd64(sec + 0x30);
-    /* The volume's own size. The count excludes the backup boot sector, which
-     * sits in the volume's last sector - so the volume is one sector more. 0
-     * means the field was not set, and then only the partition bounds it. */
-    fs->vol_sectors = rd64(sec + 0x28);
-    if (fs->vol_sectors != 0u && fs->vol_sectors != ~0ull) {
-        fs->vol_sectors += 1u;
-    }
-
-    /* A positive value counts clusters per record; a negative one is a power
-     * of two in bytes. Reading it as unsigned gives 246 clusters per record
-     * for the ordinary 1 KiB case, which is not a subtle error but does not
-     * announce itself either. */
-    clusters_per_record = (int8_t)sec[0x40];
-    if (clusters_per_record > 0) {
-        fs->mft_record_bytes = (uint32_t)clusters_per_record * fs->cluster_bytes;
-    } else if (clusters_per_record >= -31 && clusters_per_record <= -9) {
-        fs->mft_record_bytes = 1u << (uint32_t)(-clusters_per_record);
-    } else {
-        return -1;
-    }
-    if (fs->mft_record_bytes < fs->bytes_per_sector ||
-        fs->mft_record_bytes > VIBEOS_NTFS_MFT_RECORD_MAX ||
-        (fs->mft_record_bytes % fs->bytes_per_sector) != 0u) {
-        return -1;
-    }
-    fs->mounted = 1;
     return 0;
 }
 
@@ -454,28 +472,299 @@ static void ntfs_cursor_store(vibeos_ntfs_t *fs, uint64_t id, const ntfs_cursor_
     __atomic_store_n(&fs->cur_seq, s + 2u, __ATOMIC_RELEASE);
 }
 
+/* $ATTRIBUTE_LIST, into fs->list; its length, or -1. */
+static int ntfs_load_list(vibeos_ntfs_t *fs, const uint8_t *attr) {
+    ntfs_data_attr_t d;
+    ntfs_cursor_t cur;
+    uint32_t done = 0, i;
+
+    if (ntfs_data_attr(fs->rec, fs->mft_record_bytes, attr, &d) != 0 ||
+        d.size > sizeof(fs->list)) {
+        vibeos_mbz_hit(VIBEOS_MBZ_NTFS_BAD_METADATA, NTFS_ATTR_LIST);
+        return -1;
+    }
+    if (d.resident) {
+        for (i = 0; i < d.value_len; i++) {
+            fs->list[i] = d.value[i];
+        }
+        return (int)d.value_len;
+    }
+    cur.have = 0;
+    while (done < d.size) {
+        uint32_t within = done % fs->cluster_bytes;
+        uint32_t n = fs->cluster_bytes - within;
+        uint32_t room = (uint32_t)sizeof(fs->list) - done;
+        int sparse = 0;
+        int64_t lcn = ntfs_map_vcn(d.runs, d.runs_len, done / fs->cluster_bytes, &sparse, &cur);
+
+        if (n > room) {
+            n = room;
+        }
+        if (lcn < 0 || sparse ||
+            ntfs_read_sectors(fs, (uint64_t)lcn * fs->sectors_per_cluster + within / fs->bytes_per_sector,
+                              fs->list + done, n / fs->bytes_per_sector) != 0) {
+            return -1;
+        }
+        done += n;
+    }
+    return (int)d.size;
+}
+
+/* The extent of attribute `type` that holds cluster `vcn` of it, of the file
+ * whose record is in fs->rec: 1 and `out`, 0 when there is none, -1 when what
+ * is there cannot be believed.
+ *
+ * A file whose attributes outgrew its record keeps them in other records, and
+ * $ATTRIBUTE_LIST says which holds what: without it a fragmented file ended
+ * at its first extent, or had no contents at all (M-248). `out` points into
+ * fs->rec or fs->ext, so it is good until the next call. */
+static int ntfs_attr_at(vibeos_ntfs_t *fs, uint32_t type, uint64_t vcn, ntfs_data_attr_t *out) {
+    const uint8_t *list = ntfs_find_attr(fs->rec, fs->mft_record_bytes, NTFS_ATTR_LIST,
+                                         NTFS_ANY_EXTENT);
+    const uint8_t *rec = fs->rec;
+    const uint8_t *attr;
+    uint64_t best_low = 0, best_ref = 0;
+    int len, found = 0;
+    uint32_t off = 0;
+
+    if (!list) {
+        attr = ntfs_find_attr(rec, fs->mft_record_bytes, type, NTFS_ANY_EXTENT);
+        if (!attr) {
+            return 0;
+        }
+        if (ntfs_data_attr(rec, fs->mft_record_bytes, attr, out) != 0 || out->low != 0u) {
+            return -1;
+        }
+        out->high = ~0ull;   /* all of it: the run list's own end is the end */
+        return 1;
+    }
+    len = ntfs_load_list(fs, list);
+    if (len < 0) {
+        return -1;
+    }
+    while ((uint32_t)len - off >= 0x1Au) {
+        const uint8_t *e = fs->list + off;
+        uint32_t elen = rd16(e + 4);
+
+        if (elen < 0x1Au || elen > (uint32_t)len - off) {
+            vibeos_mbz_hit(VIBEOS_MBZ_NTFS_BAD_METADATA, elen);
+            return -1;
+        }
+        if (rd32(e) == type && (type != NTFS_ATTR_DATA || e[6] == 0u) &&
+            rd64(e + 8) <= vcn && (!found || rd64(e + 8) > best_low)) {
+            best_low = rd64(e + 8);
+            best_ref = rd64(e + 16);
+            found = 1;
+        }
+        off += elen;
+    }
+    if (!found) {
+        return 0;
+    }
+    if ((best_ref & NTFS_REF_NUMBER) != fs->rec_number) {
+        /* The other record says whose it is: one that belongs to another file
+         * would give this one that file's clusters. */
+        if (ntfs_read_record(fs, best_ref & NTFS_REF_NUMBER, fs->ext) != 0 ||
+            (rd64(fs->ext + 0x20) & NTFS_REF_NUMBER) != fs->rec_number) {
+            vibeos_mbz_hit(VIBEOS_MBZ_NTFS_BAD_METADATA, best_ref);
+            return -1;
+        }
+        rec = fs->ext;
+    }
+    attr = ntfs_find_attr(rec, fs->mft_record_bytes, type, best_low);
+    if (!attr || ntfs_data_attr(rec, fs->mft_record_bytes, attr, out) != 0) {
+        vibeos_mbz_hit(VIBEOS_MBZ_NTFS_BAD_METADATA, best_ref);
+        return -1;
+    }
+    return 1;
+}
+
+/* The master file table's own runs, from its record 0. Its first cluster is
+ * in the boot sector, which is enough to read that record and no more. */
+static int ntfs_map_mft(vibeos_ntfs_t *fs) {
+    ntfs_data_attr_t a;
+    uint64_t vcn = 0;
+
+    fs->mft_map[0].vcn = 0;
+    fs->mft_map[0].lcn = fs->mft_lcn;
+    fs->mft_map[0].len = (fs->mft_record_bytes + fs->cluster_bytes - 1u) / fs->cluster_bytes;
+    fs->mft_runs = 1;
+    fs->rec_number = 0;
+    if (ntfs_read_record(fs, 0, fs->rec) != 0) {
+        return -1;
+    }
+    for (;;) {
+        uint32_t off = 0;
+        int64_t prev = 0;
+        uint64_t before = vcn;
+        ntfs_run_t run;
+        int r = ntfs_attr_at(fs, NTFS_ATTR_DATA, vcn, &a);
+
+        if (r < 0 || (r == 0 && vcn == 0u) || (r > 0 && a.resident)) {
+            return -1;
+        }
+        if (r == 0 || a.low != vcn) {
+            return 0;    /* the extent after the last is the last again */
+        }
+        if (vcn == 0u) {
+            fs->mft_runs = 0;
+        }
+        while (ntfs_next_run(a.runs, a.runs_len, &off, &prev, &run)) {
+            if (run.sparse || run.length == 0u || run.length > ~0ull - vcn) {
+                return -1;
+            }
+            /* More pieces than the map holds: the records in the rest are
+             * refused one by one, not read from the wrong place. */
+            if (fs->mft_runs == VIBEOS_NTFS_MFT_RUNS_MAX) {
+                return 0;
+            }
+            fs->mft_map[fs->mft_runs].vcn = vcn;
+            fs->mft_map[fs->mft_runs].lcn = (uint64_t)run.start;
+            fs->mft_map[fs->mft_runs].len = run.length;
+            fs->mft_runs++;
+            vcn += run.length;
+        }
+        if (vcn == before) {
+            return -1;
+        }
+    }
+}
+
+int vibeos_ntfs_mount(vibeos_ntfs_t *fs, vibeos_blockcache_t *cache,
+                      uint64_t part_lba) {
+    uint8_t sec[VIBEOS_BLOCK_SIZE];
+    int8_t clusters_per_record;
+
+    if (!fs || !cache) {
+        return -1;
+    }
+    fs->cache = cache;
+    fs->part_lba = part_lba;
+    fs->part_sectors = 0;   /* storage.c sets it from the partition table */
+    fs->vol_sectors = 0;
+    fs->mounted = 0;
+    fs->cur_id = 0;
+    fs->cur_seq = 0;
+
+    if (vibeos_blockcache_read(cache, part_lba, sec) != 0) {
+        return -1;
+    }
+    if (sec[3] != 'N' || sec[4] != 'T' || sec[5] != 'F' || sec[6] != 'S' ||
+        sec[7] != ' ' || sec[8] != ' ' || sec[9] != ' ' || sec[10] != ' ') {
+        return -1;
+    }
+    fs->bytes_per_sector = rd16(sec + 11);
+    fs->sectors_per_cluster = sec[13];
+    if (fs->bytes_per_sector != VIBEOS_BLOCK_SIZE) {
+        return -1;   /* the block cache serves 512-byte sectors */
+    }
+    /* Up to 128 as it stands, past that a power of two: 0xF4 is 2^12 sectors,
+     * the 2 MiB that is NTFS's largest. Anything over 4 KiB was refused, and
+     * Windows formats a large volume with 8 to 64 KiB (M-246). */
+    if (fs->sectors_per_cluster >= 0xF4u) {
+        fs->sectors_per_cluster = 1u << (256u - fs->sectors_per_cluster);
+    }
+    if (fs->sectors_per_cluster == 0u ||
+        (fs->sectors_per_cluster & (fs->sectors_per_cluster - 1u)) != 0u) {
+        return -1;
+    }
+    fs->cluster_bytes = fs->bytes_per_sector * fs->sectors_per_cluster;
+    fs->mft_lcn = rd64(sec + 0x30);
+    /* The volume's own size. The count excludes the backup boot sector, which
+     * sits in the volume's last sector - so the volume is one sector more. 0
+     * means the field was not set, and then only the partition bounds it. */
+    fs->vol_sectors = rd64(sec + 0x28);
+    if (fs->vol_sectors != 0u && fs->vol_sectors != ~0ull) {
+        fs->vol_sectors += 1u;
+    }
+
+    /* A positive value counts clusters per record; a negative one is a power
+     * of two in bytes. Reading it as unsigned gives 246 clusters per record
+     * for the ordinary 1 KiB case, which is not a subtle error but does not
+     * announce itself either. */
+    clusters_per_record = (int8_t)sec[0x40];
+    if (clusters_per_record > 0) {
+        fs->mft_record_bytes = (uint32_t)clusters_per_record * fs->cluster_bytes;
+    } else if (clusters_per_record >= -31 && clusters_per_record <= -9) {
+        fs->mft_record_bytes = 1u << (uint32_t)(-clusters_per_record);
+    } else {
+        return -1;
+    }
+    if (fs->mft_record_bytes < fs->bytes_per_sector ||
+        fs->mft_record_bytes > VIBEOS_NTFS_MFT_RECORD_MAX ||
+        (fs->mft_record_bytes % fs->bytes_per_sector) != 0u) {
+        return -1;
+    }
+    if (ntfs_map_mft(fs) != 0) {
+        return -1;
+    }
+    fs->mounted = 1;
+    return 0;
+}
+
 /* ---- name handling --------------------------------------------------------*/
 
 static char ntfs_upper(char c) {
     return (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
 }
 
+/* The next character of a UTF-16 name as UTF-8, and its length (M-249, as
+ * exFAT's in M-245): every one outside ASCII used to be '?' in a listing and
+ * unequal to anything in a lookup. Half a surrogate pair is not a character. */
+static uint32_t ntfs_name_next(const uint8_t *utf16, uint32_t chars, uint32_t *at, uint8_t u8[4]) {
+    uint32_t cp = rd16(utf16 + (*at)++ * 2u);
+
+    if (cp >= 0xD800u && cp < 0xE000u) {
+        uint32_t lo = *at < chars ? rd16(utf16 + *at * 2u) : 0u;
+
+        if (cp < 0xDC00u && lo >= 0xDC00u && lo < 0xE000u) {
+            cp = 0x10000u + ((cp - 0xD800u) << 10) + (lo - 0xDC00u);
+            (*at)++;
+        } else {
+            cp = '?';
+        }
+    }
+    if (cp < 0x80u) {
+        u8[0] = (uint8_t)cp;
+        return 1;
+    }
+    if (cp < 0x800u) {
+        u8[0] = (uint8_t)(0xC0u | (cp >> 6));
+        u8[1] = (uint8_t)(0x80u | (cp & 0x3Fu));
+        return 2;
+    }
+    if (cp < 0x10000u) {
+        u8[0] = (uint8_t)(0xE0u | (cp >> 12));
+        u8[1] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
+        u8[2] = (uint8_t)(0x80u | (cp & 0x3Fu));
+        return 3;
+    }
+    u8[0] = (uint8_t)(0xF0u | (cp >> 18));
+    u8[1] = (uint8_t)(0x80u | ((cp >> 12) & 0x3Fu));
+    u8[2] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
+    u8[3] = (uint8_t)(0x80u | (cp & 0x3Fu));
+    return 4;
+}
+
 static int ntfs_name_eq(const uint8_t *utf16, uint32_t chars,
                         const char *want, uint32_t want_len) {
-    uint32_t i;
-    if (chars != want_len) {
-        return 0;
-    }
-    for (i = 0; i < chars; i++) {
-        uint16_t wc = rd16(utf16 + i * 2u);
-        if (wc >= 0x80u) {
+    uint32_t i = 0, pos = 0;
+
+    while (i < chars) {
+        uint8_t u8[4];
+        uint32_t m = ntfs_name_next(utf16, chars, &i, u8), k;
+
+        if (m > want_len - pos) {
             return 0;
         }
-        if (ntfs_upper((char)wc) != ntfs_upper(want[i])) {
-            return 0;
+        for (k = 0; k < m; k++) {
+            if (ntfs_upper((char)u8[k]) != ntfs_upper(want[pos + k])) {
+                return 0;
+            }
         }
+        pos += m;
     }
-    return 1;
+    return pos == want_len;
 }
 
 /* ---- directories ----------------------------------------------------------*/
@@ -555,7 +844,7 @@ static int ntfs_index_walk(const uint8_t *base, uint32_t value_len,
             return -1;
         }
         {
-            uint64_t ref = rd64(entry) & 0x0000FFFFFFFFFFFFull;
+            uint64_t ref = rd64(entry);   /* with its sequence number */
             const uint8_t *name = entry + 82;
             uint64_t fsize = rd64(entry + 64);
             int is_dir = (rd32(entry + 72) & 0x10000000u) ? 1 : 0;
@@ -573,12 +862,20 @@ static int ntfs_index_walk(const uint8_t *base, uint32_t value_len,
                     return 1;
                 }
             } else if (*seen == want_index) {
-                uint32_t i;
-                for (i = 0; i + 1u < name_cap && i < name_chars; i++) {
-                    uint16_t wc = rd16(name + i * 2u);
-                    out_name[i] = (wc < 0x80u) ? (char)wc : '?';
+                uint32_t i = 0, pos = 0;
+
+                while (i < name_chars) {
+                    uint8_t u8[4];
+                    uint32_t m = ntfs_name_next(name, name_chars, &i, u8), k;
+
+                    if (m >= name_cap - pos) {
+                        break;   /* never half a character */
+                    }
+                    for (k = 0; k < m; k++) {
+                        out_name[pos++] = (char)u8[k];
+                    }
                 }
-                out_name[i] = 0;
+                out_name[pos] = 0;
                 if (out_size) {
                     *out_size = fsize;
                 }
@@ -599,11 +896,10 @@ static int ntfs_index_walk(const uint8_t *base, uint32_t value_len,
 /* How many index blocks one directory may have.
  *
  * A bound rather than trust: a run list that loops, or one this reader has
- * misparsed, would otherwise walk forever inside a filesystem call. 4096
- * blocks of 4 KiB is a 16 MiB directory, far past anything this driver is
- * asked to open.
+ * misparsed, would otherwise walk forever inside a filesystem call. 65536
+ * blocks of 4 KiB is a 256 MiB directory; one past it is an error.
  */
-#define NTFS_MAX_INDEX_BLOCKS 4096u
+#define NTFS_MAX_INDEX_BLOCKS 65536u
 
 /* Walk a directory index: the root first, then its allocation.
  *
@@ -621,128 +917,105 @@ static int ntfs_index_walk(const uint8_t *base, uint32_t value_len,
  * read per block on a directory this driver opens once. Descending needs the
  * collation rules, which is a lot of code to make a bounded scan faster.
  */
-static int ntfs_index_scan(vibeos_ntfs_t *fs, const uint8_t *rec,
+static int ntfs_index_scan(vibeos_ntfs_t *fs,
                            const char *want, uint32_t want_len,
                            uint32_t want_index,
                            uint64_t *out_ref, char *out_name, uint32_t name_cap,
                            uint64_t *out_size, int *out_is_dir) {
-    const uint8_t *attr = ntfs_find_attr(rec, fs->mft_record_bytes,
-                                         NTFS_ATTR_INDEX_ROOT);
-    const uint8_t *root;
-    const uint8_t *alloc;
-    uint32_t attr_len;
-    uint32_t value_off;
-    uint32_t value_len;
+    ntfs_data_attr_t a;
     uint32_t seen = 0;
     uint32_t block_bytes;
+    uint64_t bytes, at;
     ntfs_cursor_t idx_cur;
     int r;
 
-    if (!attr || attr[8] != 0u) {
-        return -1;   /* absent, or non-resident: not a directory this reads */
+    r = ntfs_attr_at(fs, NTFS_ATTR_INDEX_ROOT, 0, &a);
+    if (r <= 0) {
+        return r;    /* 0: not a directory, so nothing in it has that name */
     }
-    /* Bounded the same way ntfs_data_attr bounds $DATA (H-011): value_off and
-     * value_len are volume-controlled fields that were being read and used
-     * straight from the attribute header, with nothing checking either fits
-     * inside it. `root` then pointed wherever the volume said, and value_len
-     * said how far past it ntfs_index_walk was allowed to read - `rec` is a
-     * local array in every caller, so this was a stack disclosure reachable
-     * from an ordinary lookup or directory listing (M-039). attr_len is
-     * find_attr's own bound, recomputed here rather than threaded through -
-     * cheap, and not trusting it costs nothing. */
-    attr_len = rd32(attr + 4);
-    if (attr_len < 0x18u) {
-        return -1;   /* below this, the offset and length fields are not part of it */
-    }
-    value_off = rd16(attr + 0x14);
-    value_len = rd32(attr + 0x10);
-    if (value_off < 0x18u || value_off > attr_len) {
-        return -1;
-    }
-    if (value_len > attr_len - value_off) {
-        return -1;   /* the value claims to run past its own attribute */
-    }
-    root = attr + value_off;
-    if (value_len < 16u) {
+    /* The value is bounded by its own attribute in ntfs_data_attr, as $DATA's
+     * is (H-011): value_off and value_len were read and used straight from
+     * the attribute header here, and a lookup could be made to read an index
+     * that belonged to no attribute at all (M-039). */
+    if (!a.resident || a.value_len < 32u) {
         return -1;
     }
 
     /* The index block size is in the root value, ahead of the header. */
-    block_bytes = rd32(root + 8);
+    block_bytes = rd32(a.value + 8);
 
-    r = ntfs_index_walk(root + 16, value_len - 16u, want, want_len, want_index,
+    r = ntfs_index_walk(a.value + 16, a.value_len - 16u, want, want_len, want_index,
                         &seen, out_ref, out_name, name_cap, out_size,
                         out_is_dir);
     if (r != 0) {
         return r;
     }
 
-    alloc = ntfs_find_attr(rec, fs->mft_record_bytes,
-                           NTFS_ATTR_INDEX_ALLOCATION);
-    if (!alloc || alloc[8] == 0u) {
-        return 0;    /* absent, or resident, which an allocation never is */
+    r = ntfs_attr_at(fs, NTFS_ATTR_INDEX_ALLOCATION, 0, &a);
+    if (r <= 0) {
+        return r;
     }
-    if (block_bytes == 0u || block_bytes > VIBEOS_NTFS_INDEX_BLOCK_MAX ||
+    if (a.resident || block_bytes == 0u || block_bytes > VIBEOS_NTFS_INDEX_BLOCK_MAX ||
         (block_bytes % fs->bytes_per_sector) != 0u) {
         return -1;
     }
+    /* The blocks are packed one after another, whatever a cluster is: on a
+     * volume of 64 KiB clusters sixteen of them share one, and a block may
+     * equally cross clusters that are not neighbours (M-246). The attribute's
+     * size says how many there are; the rest of its last cluster is not part
+     * of it. */
+    bytes = a.size;
+    idx_cur.have = 0;   /* the blocks are visited in order: one walk */
+    for (at = 0; at < bytes && bytes - at >= block_bytes; at += block_bytes) {
+        uint32_t done = 0;
 
-    {
-        uint16_t runs_off = rd16(alloc + 0x20);
-        const uint8_t *runs = alloc + runs_off;
-        /* $INDEX_ALLOCATION's length, not $INDEX_ROOT's: it had the same name as
-         * the outer attr_len, which in a parser of an external format is how
-         * one attribute's bound gets checked against the other's. */
-        uint32_t alloc_len = rd32(alloc + 4);
-        uint32_t runs_len;
-        uint64_t clusters_per_block;
-        uint32_t blk;
+        if (at / block_bytes >= NTFS_MAX_INDEX_BLOCKS) {
+            vibeos_mbz_hit(VIBEOS_MBZ_NTFS_BAD_METADATA, at);
+            return -1;   /* said, not a directory that ends early (M-249) */
+        }
+        while (done < block_bytes) {
+            uint64_t vcn = (at + done) / fs->cluster_bytes;
+            uint32_t within = (uint32_t)((at + done) % fs->cluster_bytes);
+            uint32_t n = fs->cluster_bytes - within;
+            int sparse = 0;
+            int64_t lcn;
 
-        if (alloc_len <= runs_off) {
+            if (vcn > a.high) {
+                if (ntfs_attr_at(fs, NTFS_ATTR_INDEX_ALLOCATION, vcn, &a) != 1 || a.resident) {
+                    return -1;
+                }
+                idx_cur.have = 0;
+            }
+            if (n > block_bytes - done) {
+                n = block_bytes - done;
+            }
+            lcn = vcn < a.low ? -1 : ntfs_map_vcn(a.runs, a.runs_len, vcn - a.low, &sparse, &idx_cur);
+            if (lcn < 0 || sparse ||
+                ntfs_read_sectors(fs,
+                                  (uint64_t)lcn * fs->sectors_per_cluster + within / fs->bytes_per_sector,
+                                  fs->index_block + done, n / fs->bytes_per_sector) != 0) {
+                return -1;      /* an index has no holes, and no block past its runs */
+            }
+            done += n;
+        }
+        if (fs->index_block[0] != 'I' || fs->index_block[1] != 'N' ||
+            fs->index_block[2] != 'D' || fs->index_block[3] != 'X') {
+            continue;           /* an unused block in the allocation */
+        }
+        /* An INDX block carries fixups exactly as an MFT record does, and
+         * a reader that skips them gets two wrong bytes per sector - which
+         * here land in the middle of entry lengths. */
+        if (ntfs_apply_fixups(fs->index_block, block_bytes,
+                              fs->bytes_per_sector) != 0) {
             return -1;
         }
-        runs_len = alloc_len - runs_off;
-        clusters_per_block = block_bytes / fs->cluster_bytes;
-        if (clusters_per_block == 0ull) {
-            clusters_per_block = 1ull;   /* a block smaller than a cluster */
-        }
-        idx_cur.have = 0;   /* the blocks are visited in order: one walk */
-        for (blk = 0; blk < NTFS_MAX_INDEX_BLOCKS; blk++) {
-            uint64_t vcn = (uint64_t)blk * clusters_per_block;
-            int sparse = 0;
-            int64_t lcn = ntfs_map_vcn(runs, runs_len, vcn, &sparse, &idx_cur);
-
-            if (lcn < 0) {
-                break;              /* past the end of the allocation */
-            }
-            if (sparse) {
-                continue;
-            }
-            if (ntfs_read_sectors(fs,
-                                  (uint64_t)lcn * fs->sectors_per_cluster,
-                                  fs->index_block,
-                                  block_bytes / fs->bytes_per_sector) != 0) {
-                return -1;
-            }
-            if (fs->index_block[0] != 'I' || fs->index_block[1] != 'N' ||
-                fs->index_block[2] != 'D' || fs->index_block[3] != 'X') {
-                continue;           /* an unused block in the allocation */
-            }
-            /* An INDX block carries fixups exactly as an MFT record does, and
-             * a reader that skips them gets two wrong bytes per sector - which
-             * here land in the middle of entry lengths. */
-            if (ntfs_apply_fixups(fs->index_block, block_bytes,
-                                  fs->bytes_per_sector) != 0) {
-                return -1;
-            }
-            /* The header sits at offset 24 of the block, and the walker
-             * measures everything from the header. */
-            r = ntfs_index_walk(fs->index_block + 24, block_bytes - 24u,
-                                want, want_len, want_index, &seen, out_ref,
-                                out_name, name_cap, out_size, out_is_dir);
-            if (r != 0) {
-                return r;
-            }
+        /* The header sits at offset 24 of the block, and the walker
+         * measures everything from the header. */
+        r = ntfs_index_walk(fs->index_block + 24, block_bytes - 24u,
+                            want, want_len, want_index, &seen, out_ref,
+                            out_name, name_cap, out_size, out_is_dir);
+        if (r != 0) {
+            return r;
         }
     }
     return 0;
@@ -750,13 +1023,14 @@ static int ntfs_index_scan(vibeos_ntfs_t *fs, const uint8_t *rec,
 
 /* ---- the filesystem interface --------------------------------------------*/
 
-static int ntfs_resolve(vibeos_ntfs_t *fs, const char *path, uint64_t *out_ref,
-                        uint8_t *rec) {
-    uint64_t ref = NTFS_MFT_ROOT;
+/* The record `path` names, left in fs->rec with its number: 0, -1 when there
+ * is no such name, -2 when the volume's metadata cannot be believed. */
+static int ntfs_resolve(vibeos_ntfs_t *fs, const char *path) {
     uint32_t i = 0;
 
-    if (ntfs_read_record(fs, ref, rec) != 0) {
-        return -1;
+    fs->rec_number = NTFS_MFT_ROOT;
+    if (ntfs_read_base(fs, NTFS_MFT_ROOT) != 0) {
+        return -2;
     }
     while (path[i] == '/') {
         i++;
@@ -769,44 +1043,42 @@ static int ntfs_resolve(vibeos_ntfs_t *fs, const char *path, uint64_t *out_ref,
         }
         seg = i - start;
         if (seg > 0u) {
-            if (ntfs_index_scan(fs, rec, path + start, seg, 0, &next, 0, 0, 0, 0) != 1) {
-                return -1;
+            int r = ntfs_index_scan(fs, path + start, seg, 0, &next, 0, 0, 0, 0);
+
+            if (r != 1) {
+                return r < 0 ? -2 : -1;
             }
-            ref = next;
-            if (ntfs_read_record(fs, ref, rec) != 0) {
-                return -1;
+            fs->rec_number = next & NTFS_REF_NUMBER;
+            if (ntfs_read_base(fs, next) != 0) {
+                return -2;
             }
         }
         while (path[i] == '/') {
             i++;
         }
     }
-    *out_ref = ref;
     return 0;
 }
 
 static int ntfs_op_lookup(void *fsv, const char *path, vibeos_fs_node_t *out) {
     vibeos_ntfs_t *fs = (vibeos_ntfs_t *)fsv;
-    uint8_t rec[VIBEOS_NTFS_MFT_RECORD_MAX];
-    uint64_t ref = 0;
-    const uint8_t *data;
+    ntfs_data_attr_t d;
+    int r;
 
-    if (!fs || !fs->mounted || ntfs_resolve(fs, path, &ref, rec) != 0) {
+    if (!fs || !fs->mounted) {
         return -1;
     }
-    out->id = ref;
-    out->is_dir = (rd16(rec + 22) & NTFS_FLAG_DIRECTORY) ? 1 : 0;
+    if ((r = ntfs_resolve(fs, path)) != 0) {
+        return r == -2 ? -VIBEOS_EIO : -1;
+    }
+    out->id = fs->rec_number;
+    out->is_dir = (rd16(fs->rec + 22) & NTFS_FLAG_DIRECTORY) ? 1 : 0;
     out->size = 0;
-    data = ntfs_find_attr(rec, fs->mft_record_bytes, NTFS_ATTR_DATA);
-    if (data) {
-        ntfs_data_attr_t d;
-
-        /* A directory has no data attribute at all, and an attribute whose own
-         * fields do not fit inside it is a file with no readable length rather
-         * than a length to believe. */
-        if (ntfs_data_attr(rec, fs->mft_record_bytes, data, &d) == 0) {
-            out->size = d.size;
-        }
+    /* A directory has no data attribute at all, and an attribute whose own
+     * fields do not fit inside it is a file with no readable length rather
+     * than a length to believe. */
+    if (ntfs_attr_at(fs, NTFS_ATTR_DATA, 0, &d) == 1) {
+        out->size = d.size;
     }
     return 0;
 }
@@ -814,15 +1086,13 @@ static int ntfs_op_lookup(void *fsv, const char *path, vibeos_fs_node_t *out) {
 static long ntfs_op_read_at(void *fsv, const vibeos_fs_node_t *node,
                             uint64_t offset, void *buf, uint32_t len) {
     vibeos_ntfs_t *fs = (vibeos_ntfs_t *)fsv;
-    uint8_t rec[VIBEOS_NTFS_MFT_RECORD_MAX];
-    /* One sector, not one cluster: a cluster can be 4 KiB, and two of them
-     * on a kernel stack made this the largest frame in the kernel (M-178).
-     * Only the sectors the chunk covers are read. */
-    uint8_t sec[512];
     uint8_t *dst = (uint8_t *)buf;
-    const uint8_t *data;
     ntfs_data_attr_t attr;
+    ntfs_cursor_t cur;
+    uint64_t written;
     uint32_t done = 0;
+    uint32_t i;
+    int whole;
 
     if (!fs || !fs->mounted || node->is_dir) {
         return -1;
@@ -836,15 +1106,9 @@ static long ntfs_op_read_at(void *fsv, const vibeos_fs_node_t *node,
     if (len > node->size - offset) {
         len = (uint32_t)(node->size - offset);
     }
-    if (ntfs_read_record(fs, node->id, rec) != 0) {
-        return -1;
-    }
-    data = ntfs_find_attr(rec, fs->mft_record_bytes, NTFS_ATTR_DATA);
-    if (!data) {
-        return -1;
-    }
-    if (ntfs_data_attr(rec, fs->mft_record_bytes, data, &attr) != 0) {
-        return -1;
+    fs->rec_number = node->id;
+    if (ntfs_read_base(fs, node->id) != 0 || ntfs_attr_at(fs, NTFS_ATTR_DATA, 0, &attr) != 1) {
+        return -VIBEOS_EIO;
     }
     if (attr.resident) {
         /* Resident: the file is inside its own record, and there are no
@@ -853,9 +1117,7 @@ static long ntfs_op_read_at(void *fsv, const vibeos_fs_node_t *node,
          *
          * Bounded against the *validated* value length rather than against the
          * size the volume claimed. The two disagree exactly when somebody is
-         * trying to read the kernel stack this record sits on. */
-        uint32_t i;
-
+         * trying to read past the record this value sits in. */
         if (offset >= attr.value_len) {
             return 0;
         }
@@ -867,54 +1129,79 @@ static long ntfs_op_read_at(void *fsv, const vibeos_fs_node_t *node,
         }
         return (long)len;
     }
-    {
-        const uint8_t *runs = attr.runs;
-        uint32_t runs_len = attr.runs_len;
-        ntfs_cursor_t cur;
-
+    /* What is on the clusters of a compressed or encrypted file is not its
+     * contents, and was handed out as if it were (M-248). */
+    if (attr.flags & (NTFS_ATTR_COMPRESSED | NTFS_ATTR_ENCRYPTED)) {
+        return -VIBEOS_EOPNOTSUPP;
+    }
+    /* Past the initialised size the clusters were given and never written:
+     * they hold what was there before, and the file reads as zeros. */
+    written = attr.written;
+    whole = attr.high == ~0ull;   /* one extent: the cursor's offsets mean this list */
+    cur.have = 0;
+    if (whole) {
         ntfs_cursor_load(fs, node->id, &cur);
-        while (done < len) {
-            uint64_t vcn = (offset + done) / fs->cluster_bytes;
-            uint32_t within = (uint32_t)((offset + done) % fs->cluster_bytes);
-            uint32_t chunk = fs->cluster_bytes - within;
-            int sparse = 0;
-            int64_t lcn;
-            uint32_t i;
+    }
+    while (done < len) {
+        uint64_t pos = offset + done;
+        uint64_t vcn = pos / fs->cluster_bytes;
+        uint32_t within = (uint32_t)(pos % fs->cluster_bytes);
+        uint32_t chunk = fs->cluster_bytes - within;
+        int sparse = 0;
+        int64_t lcn = 0;
 
-            if (chunk > len - done) {
-                chunk = len - done;
+        if (chunk > len - done) {
+            chunk = len - done;
+        }
+        if (pos >= written) {
+            sparse = 1;
+        } else {
+            if (chunk > written - pos) {
+                chunk = (uint32_t)(written - pos);
             }
-            lcn = ntfs_map_vcn(runs, runs_len, vcn, &sparse, &cur);
+            if (vcn > attr.high) {
+                if (ntfs_attr_at(fs, NTFS_ATTR_DATA, vcn, &attr) != 1 || attr.resident) {
+                    return done > 0u ? (long)done : -VIBEOS_EIO;
+                }
+                cur.have = 0;
+            }
+            lcn = vcn < attr.low ? -1 : ntfs_map_vcn(attr.runs, attr.runs_len, vcn - attr.low, &sparse, &cur);
             if (lcn < 0) {
-                return (done > 0u) ? (long)done : -1;
+                return done > 0u ? (long)done : -VIBEOS_EIO;
             }
-            ntfs_cursor_store(fs, node->id, &cur);
-            if (sparse) {
-                for (i = 0; i < chunk; i++) {
-                    dst[done + i] = 0;
+            if (whole) {
+                ntfs_cursor_store(fs, node->id, &cur);
+            }
+        }
+        if (sparse) {
+            for (i = 0; i < chunk; i++) {
+                dst[done + i] = 0;
+            }
+        } else {
+            uint64_t first = (uint64_t)lcn * fs->sectors_per_cluster + within / 512u;
+            uint32_t s_off = within % 512u;
+
+            if (s_off == 0u && chunk >= 512u) {
+                /* Whole sectors go where they are wanted, in one read. */
+                chunk &= ~511u;
+                if (ntfs_read_sectors(fs, first, dst + done, chunk / 512u) != 0) {
+                    return done > 0u ? (long)done : -VIBEOS_EIO;
                 }
             } else {
-                uint32_t at = within;
+                uint8_t sec[512];
 
-                while (at < within + chunk) {
-                    uint32_t s_off = at % 512u;
-                    uint32_t n = 512u - s_off;
-
-                    if (n > within + chunk - at) {
-                        n = within + chunk - at;
-                    }
-                    if (ntfs_read_sectors(fs, (uint64_t)lcn * fs->sectors_per_cluster + at / 512u,
-                                          sec, 1u) != 0) {
-                        return (done > 0u) ? (long)done : -1;
-                    }
-                    for (i = 0; i < n; i++) {
-                        dst[done + (at - within) + i] = sec[s_off + i];
-                    }
-                    at += n;
+                if (chunk > 512u - s_off) {
+                    chunk = 512u - s_off;
+                }
+                if (ntfs_read_sectors(fs, first, sec, 1u) != 0) {
+                    return done > 0u ? (long)done : -VIBEOS_EIO;
+                }
+                for (i = 0; i < chunk; i++) {
+                    dst[done + i] = sec[s_off + i];
                 }
             }
-            done += chunk;
         }
+        done += chunk;
     }
     return (long)done;
 }
@@ -922,21 +1209,22 @@ static long ntfs_op_read_at(void *fsv, const vibeos_fs_node_t *node,
 static int ntfs_op_list(void *fsv, const char *path, uint32_t index, char *name,
                         uint32_t name_cap, uint64_t *out_size, int *out_is_dir) {
     vibeos_ntfs_t *fs = (vibeos_ntfs_t *)fsv;
-    uint8_t rec[VIBEOS_NTFS_MFT_RECORD_MAX];
-    uint64_t ref = 0, entry_ref = 0;
+    uint64_t entry_ref = 0;
+    int r;
 
     if (!fs || !fs->mounted || name_cap == 0u) {
         return -1;
     }
-    if (ntfs_resolve(fs, path, &ref, rec) != 0) {
+    if ((r = ntfs_resolve(fs, path)) != 0) {
+        return r == -2 ? -VIBEOS_EIO : -1;
+    }
+    if (!(rd16(fs->rec + 22) & NTFS_FLAG_DIRECTORY)) {
         return -1;
     }
-    if (!(rd16(rec + 22) & NTFS_FLAG_DIRECTORY)) {
-        return -1;
-    }
-    if (ntfs_index_scan(fs, rec, 0, 0, index, &entry_ref, name, name_cap,
-                        out_size, out_is_dir) != 1) {
-        return -1;
+    r = ntfs_index_scan(fs, 0, 0, index, &entry_ref, name, name_cap,
+                        out_size, out_is_dir);
+    if (r != 1) {
+        return r < 0 ? -VIBEOS_EIO : -1;
     }
     return 0;
 }
@@ -946,7 +1234,7 @@ static const vibeos_fs_ops_t g_ntfs_ops = {
     .lookup = ntfs_op_lookup,
     .read_at = ntfs_op_read_at,
     .list = ntfs_op_list,
-    /* A directory's index is walked in the volume's one index_block: two
+    /* Records and index blocks are read into the volume's own buffers: two
      * lookups at once overwrote it, and one could be answered from the other's
      * directory (M-247). */
     .serialize = 1,

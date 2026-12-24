@@ -1,0 +1,23 @@
+# exFAT with clusters over 4 KiB (M-246).
+# Host test: test_exfat_large_clusters.
+#
+# Target source: kernel/fs/exfat.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/exfat.c scripts/dev/cases/fs-large-clusters.txt build-gcc-Release
+
+### the limit is 4 KiB again
+--- old
+    if (spc_shift > 25u - bps_shift) {
++++ new
+    if (spc_shift > 3u) {
+
+### a directory's cluster ends with its first piece
+--- old
+        if (in_cluster == fs->cluster_bytes) {
++++ new
+        if (in_cluster != 0u) {
+
+### every read starts at the cluster's first sector
+--- old
+        uint64_t first = exfat_cluster_sector(fs, cluster) + at;
++++ new
+        uint64_t first = exfat_cluster_sector(fs, cluster) + (at & 0u);

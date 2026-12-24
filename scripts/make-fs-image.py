@@ -187,17 +187,18 @@ def _stage_marker(kind, path):
 def build_ntfs(path, size_bytes):
     # -F because the target is a plain file; -Q skips the surface scan and the
     # zeroing, which on a 16 MiB image is the difference between instant and
-    # not. --no-indexing keeps the image to the shape this driver reads.
+    # not. 64 KiB clusters, Windows' own choice on a large volume and refused
+    # here until M-246; the host tests keep the small ones.
     return _mkfs_into(
         ["mkntfs", "mkfs.ntfs"],
-        lambda tool, p: [tool, "-F", "-Q", "-f", p],
+        lambda tool, p: [tool, "-F", "-Q", "-c", "65536", p],
         path, size_bytes, "ntfs")
 
 
 def build_exfat(path, size_bytes):
     return _mkfs_into(
         ["mkfs.exfat"],
-        lambda tool, p: [tool, p],
+        lambda tool, p: [tool, "-c", "128K", p],   # an SDXC card's (M-246)
         path, size_bytes, "exfat")
 
 
@@ -252,6 +253,19 @@ def build_fat(path, size_bytes):
     return None
 
 
+# Where the boot sector says the cluster size, and what it says for the images
+# made above: one from before they grew has the right length and is stale.
+CLUSTER_BYTE = {"ntfs": (13, 128), "exfat": (109, 8)}
+
+
+def right_clusters(kind, path):
+    if kind not in CLUSTER_BYTE:
+        return True
+    at, want = CLUSTER_BYTE[kind]
+    with open(path, "rb") as f:
+        return f.read(512)[at:at + 1] == bytes([want])
+
+
 BUILDERS = {
     "fat": build_fat,
     "ext2": build_ext2,
@@ -274,7 +288,8 @@ def main():
     # contents are a constant of this script.
     try:
         n = os.path.getsize(path)
-        if (n == size) if kind in ("ext2", "ext4", "ntfs", "exfat", "fat") else (n > 0):
+        fixed = kind in ("ext2", "ext4", "ntfs", "exfat", "fat")
+        if ((n == size) if fixed else (n > 0)) and right_clusters(kind, path):
             return 0
     except OSError:
         pass

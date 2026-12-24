@@ -182,3 +182,26 @@ the header and the test would have passed on the defect.
 
 Host tests green, `check.sh all` green (three boots; the boot volume is FAT and
 these drivers are not on its path).
+
+## M-246, M-248, M-249: volumes as they come (2026-12-24)
+
+Both drivers refused any cluster over 4 KiB, which is what an SDXC card and a
+large Windows volume have. The limit was a buffer on the kernel's stack; a file
+is read straight into the caller's buffer now, and a directory in 2 KiB pieces.
+
+NTFS assumed more than it checked. The master file table was taken to be in
+one piece, so on a volume where it is not, a record past the first piece was
+whatever lay there. It is read through its own run list now, made into a map
+at mount. A record must be in use, say its own number, and be on the sequence
+number the directory's reference carries. A file whose extents outgrew its
+record keeps them in others, named by `$ATTRIBUTE_LIST`; that is followed.
+Compressed and encrypted files were returned as their raw clusters and are
+refused (EOPNOTSUPP); bytes past the initialised size read as zeros.
+
+The buffers for all this are the volume's, not the stack's: the driver was
+already serialised, for its index block.
+
+Checked against volumes this project did not write: `mkntfs` at 512 B, 4 KiB
+and 64 KiB clusters with 120 files put in by `ntfscp`, each read back and
+compared, and `mkfs.exfat` at 4, 32 and 128 KiB. A table in pieces and an
+attribute list are proved by the host fixture only.

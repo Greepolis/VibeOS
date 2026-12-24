@@ -14,14 +14,9 @@
 
 ### the index allocation is never walked
 --- old
-    if (r != 0) {
-        return r;
-    }
-
-    alloc = ntfs_find_attr(rec, fs->mft_record_bytes,
+    r = ntfs_attr_at(fs, NTFS_ATTR_INDEX_ALLOCATION, 0, &a);
+    if (r <= 0) {
 +++ new
-    if (r != 0 || 1) {
-        return r;
-    }
-
-    alloc = ntfs_find_attr(rec, fs->mft_record_bytes,
+    r = ntfs_attr_at(fs, NTFS_ATTR_INDEX_ALLOCATION, 0, &a);
+    if (r <= 0 || 1) {
+        r = 0;
