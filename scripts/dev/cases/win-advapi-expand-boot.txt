@@ -1,0 +1,11 @@
+# RegGetValue expands a REG_EXPAND_SZ (user/win/advapi32/advapi32.c, WO-094),
+# at boot: hello.exe reads one back. Expect NT_HELLO_FAIL advapi32_expand.
+#
+# Target source: user/win/advapi32/advapi32.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py user/win/advapi32/advapi32.c scripts/dev/cases/win-advapi-expand-boot.txt build-gcc-Release
+
+### a REG_EXPAND_SZ is handed over as stored
+--- old
+        e = expanded_value(k, value, wide, data, len ? &n : 0);
++++ new
+        n = cap; (void)expanded_value;

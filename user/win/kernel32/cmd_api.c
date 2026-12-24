@@ -6,7 +6,7 @@
  * The console here is a terminal that speaks UTF-8 and ANSI sequences, not a
  * Windows screen buffer, so these calls translate to it. There is no time zone
  * yet (local time is UTC) and one locale, en-US. What cannot be done yet fails
- * with a Windows error instead of pretending: links, disk space, volume names. */
+ * with a Windows error instead of pretending: symbolic links, disk space, volume names. */
 
 #pragma GCC optimize("no-tree-loop-distribute-patterns")
 
@@ -1057,30 +1057,6 @@ int GetTimeFormatW(uint32_t lcid, uint32_t flags, const systime_t *st, const uin
     return format_time(st, fmt ? fmt : ((flags & 2u) ? g_short_time : g_long_time), out, cap);
 }
 
-/* LOCALE_SSHORTDATE and LOCALE_STIMEFORMAT, the two cmd's DIR asks for. */
-int GetLocaleInfoW(uint32_t lcid, uint32_t type, uint16_t *out, int cap) {
-    const uint16_t *v = (type & 0xFFFFu) == 0x1Fu ? g_short_date : (type & 0xFFFFu) == 0x1003u ? g_long_time : 0;
-    int n, i;
-
-    (void)lcid;
-    if (!v) {
-        SetLastError(ERR_INVALID_PARAMETER);
-        return 0;
-    }
-    n = (int)wl(v) + 1;
-    if (cap == 0) {
-        return n;
-    }
-    if (cap < n) {
-        SetLastError(ERR_INSUFFICIENT_BUFFER);
-        return 0;
-    }
-    for (i = 0; i < n; i++) {
-        out[i] = v[i];
-    }
-    return n;
-}
-
 /* ---- files -------------------------------------------------------------------------- */
 
 BOOL32 CopyFileW(const uint16_t *from, const uint16_t *to, BOOL32 fail_if_exists) {
@@ -1134,14 +1110,6 @@ BOOL32 MoveFileExW(const uint16_t *from, const uint16_t *to, uint32_t flags) {
         (void)DeleteFileW(to);
     }
     return MoveFileW(from, to);
-}
-
-BOOL32 CreateHardLinkW(const uint16_t *link, const uint16_t *target, const void *sa) {
-    (void)link;
-    (void)target;
-    (void)sa;
-    SetLastError(ERR_CALL_NOT_IMPLEMENTED);
-    return 0;
 }
 
 uint8_t CreateSymbolicLinkW(const uint16_t *link, const uint16_t *target, uint32_t flags) {

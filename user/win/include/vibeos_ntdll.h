@@ -166,6 +166,8 @@ NT_IMPORT NTSTATUS_T NtCreateSemaphore(uint64_t *semaphore, uint32_t access, voi
                                        int32_t initial, int32_t maximum);
 NT_IMPORT NTSTATUS_T NtOpenSemaphore(uint64_t *semaphore, uint32_t access, void *attributes);
 NT_IMPORT NTSTATUS_T NtReleaseSemaphore(uint64_t semaphore, int32_t count, int32_t *previous);
+NT_IMPORT NTSTATUS_T NtSignalAndWaitForSingleObject(uint64_t signal, uint64_t wait, uint8_t alertable,
+                                                    const int64_t *timeout);
 NT_IMPORT NTSTATUS_T NtWaitForSingleObject(uint64_t handle, uint8_t alertable,
                                            const int64_t *timeout);
 NT_IMPORT NTSTATUS_T NtWaitForMultipleObjects(uint32_t count, const uint64_t *handles,
@@ -287,6 +289,9 @@ RTL_API vibeos_ntstatus_t RtlSetEnvironmentVariable(vibeos_wchar_t **environment
 RTL_API vibeos_ntstatus_t RtlQueryEnvironmentVariable_U(vibeos_wchar_t *environment,
                                                         const vibeos_ustring_t *name,
                                                         vibeos_ustring_t *value);
+RTL_API vibeos_ntstatus_t RtlExpandEnvironmentStrings_U(const vibeos_wchar_t *environment,
+                                                        const vibeos_ustring_t *src,
+                                                        vibeos_ustring_t *dst, uint32_t *need);
 RTL_API vibeos_ntstatus_t RtlInitializeCriticalSection(vibeos_rtl_critical_section_t *cs);
 RTL_API vibeos_ntstatus_t RtlDeleteCriticalSection(vibeos_rtl_critical_section_t *cs);
 RTL_API vibeos_ntstatus_t RtlEnterCriticalSection(vibeos_rtl_critical_section_t *cs);

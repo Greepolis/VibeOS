@@ -351,6 +351,33 @@ uint64_t CreateSemaphoreA(const void *sa, int32_t initial, int32_t maximum, cons
     return CreateSemaphoreW(sa, initial, maximum, name ? w : 0);
 }
 
+uint64_t OpenSemaphoreW(uint32_t access, BOOL32 inherit, const uint16_t *name) {
+    named_t n;
+    uint64_t h = 0;
+    void *oa;
+
+    if (!name) {
+        set_error(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    oa = attributes_w(&n, name, inherit, 0);
+    return oa ? opened(NtOpenSemaphore(&h, access, oa), &h) : 0;
+}
+
+uint64_t OpenSemaphoreA(uint32_t access, BOOL32 inherit, const char *name) {
+    uint16_t w[NAME_CHARS];
+
+    if (!name) {
+        set_error(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (widen(name, w, NAME_CHARS) < 0) {
+        set_error(ERROR_FILENAME_EXCED_RANGE);
+        return 0;
+    }
+    return OpenSemaphoreW(access, inherit, w);
+}
+
 BOOL32 ReleaseSemaphore(uint64_t h, int32_t count, int32_t *previous) {
     NTSTATUS_T st = NtReleaseSemaphore(h, count, previous);
     return failed(st) ? fail(st) : 1;
@@ -2878,7 +2905,10 @@ static BOOL32 k32_version(void *info, uint32_t base, uint32_t ex, uint32_t csd_b
     ((uint32_t *)info)[3] = K32_VER_BUILD;
     ((uint32_t *)info)[4] = 2u;   /* VER_PLATFORM_WIN32_NT */
     if (size == ex) {
-        b[20u + csd_bytes + 8u] = 1u;   /* wProductType: VER_NT_WORKSTATION */
+        /* wProductType, VER_NT_WORKSTATION, after the two service pack
+         * numbers and the suite. It was written two bytes on: past the end of
+         * the caller's structure, and the field itself said nothing. */
+        b[20u + csd_bytes + 6u] = 1u;
     }
     return 1;
 }
@@ -3323,25 +3353,13 @@ BOOL32 EnumTimeFormatsW(void *proc, uint32_t lcid, uint32_t flags) {
     return k32_enum_times(proc, flags, 1);
 }
 
-/* -- SignalObjectAndWait (WO-012): the signal, then the wait - two calls, so
- * not atomic as NtSignalAndWaitForSingleObject would make it, which the
- * kernel does not have yet. An event is set, a mutant released, a semaphore
- * released by one: whichever the handle accepts. */
+/* -- SignalObjectAndWait (WO-012): one call, so that nobody comes between the
+ * signal and the wait. */
 
 uint32_t SignalObjectAndWait(uint64_t signal, uint64_t wait, uint32_t ms, BOOL32 alertable) {
-    NTSTATUS_T st = NtSetEvent(signal, 0);
+    int64_t t;
 
-    if (st == (NTSTATUS_T)0xC0000024u /* OBJECT_TYPE_MISMATCH */) {
-        st = NtReleaseMutant(signal, 0);
-    }
-    if (st == (NTSTATUS_T)0xC0000024u) {
-        st = NtReleaseSemaphore(signal, 1, 0);
-    }
-    if (failed(st)) {
-        fail(st);
-        return 0xFFFFFFFFu;   /* WAIT_FAILED */
-    }
-    return WaitForSingleObjectEx(wait, ms, alertable);
+    return waited(NtSignalAndWaitForSingleObject(signal, wait, alertable ? 1u : 0u, interval(ms, &t)));
 }
 
 /* -- the environment (kernel32:environ, after W7 step 3) */

@@ -135,6 +135,58 @@ vibeos_ntstatus_t RtlQueryEnvironmentVariable_U(vibeos_wchar_t *environment,
     return VIBEOS_RTL_ST(VIBEOS_STATUS_VARIABLE_NOT_FOUND);
 }
 
+/* %NAME% in `src` as the variable's value; a name with no variable, and a '%'
+ * with no other after it, stay as written. *need is what the whole takes in
+ * bytes, terminator included, whether or not it fitted. */
+vibeos_ntstatus_t RtlExpandEnvironmentStrings_U(const vibeos_wchar_t *environment, const vibeos_ustring_t *src,
+                                                vibeos_ustring_t *dst, uint32_t *need) {
+    const vibeos_wchar_t *env = environment ? environment : process_env();
+    size_t n, i = 0, at = 0, cap;
+
+    if (!src || !dst || (src->Length != 0 && !src->Buffer)) {
+        return VIBEOS_RTL_ST(VIBEOS_STATUS_INVALID_PARAMETER);
+    }
+    n = src->Length / 2u;
+    cap = dst->Buffer ? dst->MaximumLength / 2u : 0u;
+    while (i < n) {
+        const vibeos_wchar_t *from = src->Buffer + i;
+        size_t len = 1, step = 1, k = i + 1u, j;
+
+        while (from[0] == '%' && k < n && src->Buffer[k] != '%') {
+            k++;
+        }
+        if (from[0] == '%' && k < n && k > i + 1u && env) {
+            const vibeos_wchar_t *e = env;
+
+            for (; *e; e += rtl_wcslen(e) + 1u) {
+                ptrdiff_t eq = env_eq(e);
+
+                if (eq >= 0 && name_matches(e, (size_t)eq, src->Buffer + i + 1u, k - i - 1u)) {
+                    from = e + eq + 1;
+                    len = rtl_wcslen(from);
+                    step = k + 1u - i;
+                    break;
+                }
+            }
+        }
+        for (j = 0; j < len; j++, at++) {
+            if (at < cap) {
+                dst->Buffer[at] = from[j];
+            }
+        }
+        i += step;
+    }
+    if (need) {
+        *need = (uint32_t)((at + 1u) * sizeof(vibeos_wchar_t));
+    }
+    if (at >= cap) {
+        return VIBEOS_RTL_ST(VIBEOS_STATUS_BUFFER_TOO_SMALL);
+    }
+    dst->Buffer[at] = 0;
+    dst->Length = (uint16_t)(at * sizeof(vibeos_wchar_t));
+    return VIBEOS_RTL_ST(VIBEOS_STATUS_SUCCESS);
+}
+
 vibeos_ntstatus_t RtlSetEnvironmentVariable(vibeos_wchar_t **environment, const vibeos_ustring_t *name,
                                             const vibeos_ustring_t *value) {
     vibeos_wchar_t *cur, *out, *o;

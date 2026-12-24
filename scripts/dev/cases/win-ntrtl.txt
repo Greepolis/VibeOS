@@ -392,3 +392,17 @@ int32_t RtlCompareUnicodeString(
 # Every case above turns the host tests red; the files they break are the ones
 # named in the "Target source" line, and anchors are checked against all of them
 # by check-sabotage-anchors.py.
+
+# ==== env.c: RtlExpandEnvironmentStrings_U (WO-087, WO-094) ====
+
+### a name with no variable expands to nothing
+--- old
+                if (eq >= 0 && name_matches(e, (size_t)eq, src->Buffer + i + 1u, k - i - 1u)) {
++++ new
+                if (eq >= 0) {
+
+### an expansion that leaves no room for its terminator is a success
+--- old
+    if (at >= cap) {
++++ new
+    if (at > cap) {

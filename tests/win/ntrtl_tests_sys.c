@@ -474,6 +474,27 @@ static void t_environment(void) {
         CHECK(RtlQueryEnvironmentVariable_U(env, 0, &n) == ST_BAD && RtlQueryEnvironmentVariable_U(env, &n, 0) == ST_BAD,
               "NULL name or value is refused");
     }
+    {
+        vibeos_wchar_t sb[64], db[32];
+        vibeos_ustring_t s, d;
+        uint32_t need = 0;
+
+        /* WO-087, WO-094: what a REG_EXPAND_SZ goes through. */
+        ustr(&s, sb, "<%PATH%>%no%%");
+        d.Buffer = db;
+        d.Length = 0;
+        d.MaximumLength = (uint16_t)sizeof(db);
+        st = RtlExpandEnvironmentStrings_U(env, &s, &d, &need);
+        CHECK(st == 0 && d.Length == 22 && need == 24 && db[0] == '<' && db[1] == 'D' && db[4] == 'x' &&
+                  db[5] == '>' && db[6] == '%' && db[10] == '%' && db[11] == 0,
+              "expand: a value for a name in any case, an unknown name and a lone % as written (%08x, %u, %u)",
+              (unsigned)st, d.Length, need);
+        d.MaximumLength = 22;
+        need = 0;
+        st = RtlExpandEnvironmentStrings_U(env, &s, &d, &need);
+        CHECK(st == (vibeos_ntstatus_t)VIBEOS_STATUS_BUFFER_TOO_SMALL && need == 24,
+              "expand: no room for the terminator is too small, and says what is needed (%08x, %u)", (unsigned)st, need);
+    }
 
     CHECK(setvar(&env, "temp", 0) == 0 && block_is(env, "Path=D:\\x|e=|=C:=C:\\dir|"), "a NULL value deletes");
     CHECK(setvar(&env, "TEMP", 0) == (vibeos_ntstatus_t)VIBEOS_STATUS_VARIABLE_NOT_FOUND &&

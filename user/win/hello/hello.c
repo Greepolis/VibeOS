@@ -541,6 +541,10 @@ __declspec(dllimport) int32_t RegQueryValueExA(uint64_t, const char *, uint32_t 
 __declspec(dllimport) int32_t RegDeleteTreeA(uint64_t, const char *);
 __declspec(dllimport) int32_t RegCloseKey(uint64_t);
 
+__declspec(dllimport) int32_t RegGetValueA(uint64_t, const char *, const char *, uint32_t, uint32_t *, void *,
+                                           uint32_t *);
+__declspec(dllimport) int32_t SetEnvironmentVariableA(const char *, const char *);
+
 static const char *advapi32_check(void) {
     const uint64_t hkcu = 0xFFFFFFFF80000001ull;   /* HKEY_CURRENT_USER, as a 64-bit HKEY holds it */
     uint64_t key = 0;
@@ -556,9 +560,75 @@ static const char *advapi32_check(void) {
         back[0] != 'h' || back[1] != 'i' || back[2] != 0) {
         return "NT_HELLO_FAIL advapi32_value\n";
     }
+    /* WO-094: a REG_EXPAND_SZ is handed over expanded, as a REG_SZ - and as
+     * stored to a caller who says RRF_NOEXPAND. */
+    len = 16;
+    if (!SetEnvironmentVariableA("VibeVar", "abc") ||
+        RegSetValueExA(key, "Expand", 0, 2u /* REG_EXPAND_SZ */, (const uint8_t *)"<%vibevar%>", 12u) != 0 ||
+        RegGetValueA(key, 0, "Expand", 2u /* RRF_RT_REG_SZ */, &type, back, &len) != 0 || type != 1u ||
+        len != 6u || back[0] != '<' || back[1] != 'a' || back[4] != '>' || back[5] != 0) {
+        return "NT_HELLO_FAIL advapi32_expand\n";
+    }
+    len = 16;
+    if (RegGetValueA(key, 0, "Expand", 0x10000004u, &type, back, &len) != 0 || type != 2u || len != 12u ||
+        back[1] != '%') {
+        return "NT_HELLO_FAIL advapi32_noexpand\n";
+    }
     (void)RegCloseKey(key);
     if (RegDeleteTreeA(hkcu, "Software\\VibeHello") != 0) {
         return "NT_HELLO_FAIL advapi32_delete\n";
+    }
+    return 0;
+}
+
+/* kernel32's functions the oracle stopped at (WO-060 to WO-074), each asked
+ * one thing whose answer is known. */
+__declspec(dllimport) int32_t DosDateTimeToFileTime(uint16_t, uint16_t, int64_t *);
+__declspec(dllimport) int32_t FileTimeToDosDateTime(const int64_t *, uint16_t *, uint16_t *);
+__declspec(dllimport) uint64_t VerSetConditionMask(uint64_t, uint32_t, uint8_t);
+__declspec(dllimport) int32_t VerifyVersionInfoA(const void *, uint32_t, uint64_t);
+__declspec(dllimport) int32_t GetVersionExA(void *);
+__declspec(dllimport) uint32_t GetDriveTypeA(const char *);
+__declspec(dllimport) int GetLocaleInfoA(uint32_t, uint32_t, char *, int);
+__declspec(dllimport) uint64_t CreateSemaphoreA(const void *, int32_t, int32_t, const char *);
+__declspec(dllimport) uint64_t OpenSemaphoreA(uint32_t, int32_t, const char *);
+
+static const char *kernel32_check(void) {
+    int64_t ft = 0;
+    uint16_t d = 0, t = 0;
+    uint32_t info[40];
+    uint8_t *b = (uint8_t *)info;
+    uint64_t s1, s2;
+    char text[16];
+
+    /* 2026-12-24 18:30:10 */
+    if (!DosDateTimeToFileTime(0x5D98u, 0x93C5u, &ft) || !FileTimeToDosDateTime(&ft, &d, &t) || d != 0x5D98u ||
+        t != 0x93C5u || ft != 134426106100000000ll || DosDateTimeToFileTime(0, 0, &ft)) {
+        return "NT_HELLO_FAIL k32_dos_time\n";
+    }
+    info[0] = 156u;
+    info[39] = 0xEEEEEEEEu;   /* the four bytes after the structure */
+    if (!GetVersionExA(info) || info[1] != 10u || b[154] != 1u || info[39] != 0xEEEEEEEEu) {
+        return "NT_HELLO_FAIL k32_version\n";
+    }
+    info[1] = 6u;
+    info[2] = 3u;
+    if (VerSetConditionMask(0, 2u, 3u) != 0x18u ||
+        !VerifyVersionInfoA(info, 3u, VerSetConditionMask(VerSetConditionMask(0, 2u, 3u), 1u, 3u))) {
+        return "NT_HELLO_FAIL k32_verify_version\n";
+    }
+    info[1] = 11u;
+    if (VerifyVersionInfoA(info, 2u, VerSetConditionMask(0, 2u, 3u))) {
+        return "NT_HELLO_FAIL k32_verify_version\n";
+    }
+    if (GetDriveTypeA("C:\\") != 3u || GetDriveTypeA("Q:\\") != 1u ||
+        GetLocaleInfoA(0x409u, 0x1002u, text, 16) != 14 || text[0] != 'U') {
+        return "NT_HELLO_FAIL k32_drive_locale\n";
+    }
+    s1 = CreateSemaphoreA(0, 0, 1, "VibeHelloSem");
+    s2 = OpenSemaphoreA(0x001F0003u, 0, "VibeHelloSem");
+    if (!s1 || !s2 || NtClose(s2) != 0 || NtClose(s1) != 0 || OpenSemaphoreA(0x001F0003u, 0, "VibeHelloSem")) {
+        return "NT_HELLO_FAIL k32_semaphore\n";
     }
     return 0;
 }
@@ -856,6 +926,9 @@ int nt_hello_start(void) {
         }
         if (!why) {
             why = advapi32_check();
+        }
+        if (!why) {
+            why = kernel32_check();
         }
         if (!why) {
             why = user32_gdi32_check();

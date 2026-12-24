@@ -1074,10 +1074,77 @@ static uint32_t rrf_of(uint32_t type) {
     }
 }
 
+/* A key's REG_EXPAND_SZ value, expanded, in the caller's width: *n is the room
+ * at `data` and then what the string takes, its terminator included. Read
+ * whole first, as the expansion of half a string is no part of the answer. */
+static LONG32 expanded_value(uint64_t k, const void *value, int wide, void *data, uint32_t *n) {
+    uint16_t wname[NAME_UNITS];
+    const uint16_t *name = wide ? (const uint16_t *)value : 0;
+    vibeos_ustring_t src, dst;
+    uint32_t raw = 0, t = 0, need = 0, i, bytes;
+    LONG32 e;
+
+    src.Buffer = 0;
+    dst.Buffer = 0;
+    dst.Length = dst.MaximumLength = 0;
+    if (!wide && value) {
+        i = alen((const char *)value);
+        if (i >= NAME_UNITS) {
+            return ERROR_INVALID_PARAMETER;
+        }
+        wname[widen_n((const char *)value, i, wname)] = 0;
+        name = wname;
+    }
+    e = RegQueryValueExW(k, name, 0, &t, 0, &raw);
+    if (e != ERROR_SUCCESS) {
+        return e;
+    }
+    if (raw > 0xFFFCu) {
+        return ERROR_INVALID_PARAMETER;   /* past what a counted string can say */
+    }
+    src.Buffer = (vibeos_wchar_t *)RtlAllocateHeap(heap(), 0, raw + 2u);
+    if (!src.Buffer) {
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    e = RegQueryValueExW(k, name, 0, &t, (uint8_t *)src.Buffer, &raw);
+    if (e == ERROR_SUCCESS) {
+        src.Length = (uint16_t)(raw & ~1u);
+        if (src.Length != 0 && src.Buffer[src.Length / 2u - 1u] == 0) {
+            src.Length = (uint16_t)(src.Length - 2u);
+        }
+        src.MaximumLength = src.Length;
+        (void)RtlExpandEnvironmentStrings_U(0, &src, &dst, &need);
+        dst.Buffer = need <= 0xFFFEu ? (vibeos_wchar_t *)RtlAllocateHeap(heap(), 0, need) : 0;
+        dst.MaximumLength = (uint16_t)need;
+        if (!dst.Buffer || RtlExpandEnvironmentStrings_U(0, &src, &dst, &need) != 0) {
+            e = ERROR_NOT_ENOUGH_MEMORY;
+        }
+    }
+    if (e == ERROR_SUCCESS && n) {
+        bytes = wide ? need : need / 2u;
+        if (data && *n < bytes) {
+            e = ERROR_MORE_DATA;
+        } else if (data) {
+            for (i = 0; i < need / 2u; i++) {
+                if (wide) {
+                    ((uint16_t *)data)[i] = dst.Buffer[i];
+                } else {
+                    ((char *)data)[i] = narrow(dst.Buffer[i]);
+                }
+            }
+        }
+        *n = bytes;
+    }
+    if (dst.Buffer) {
+        (void)RtlFreeHeap(heap(), 0, dst.Buffer);
+    }
+    (void)RtlFreeHeap(heap(), 0, src.Buffer);
+    return e;
+}
+
 /* RegGetValue: a value of a subkey, refused unless its type is one the flags
- * allow. A REG_EXPAND_SZ is not expanded here (WO-094): asked for without
- * RRF_NOEXPAND it is handed over as stored, typed REG_SZ as Windows types an
- * expanded one. */
+ * allow. Without RRF_NOEXPAND a REG_EXPAND_SZ is expanded and is a REG_SZ to
+ * the flags as well as to the caller (WO-094). */
 static LONG32 get_value(uint64_t h, const void *sub, const void *value, uint32_t flags, uint32_t *type,
                         void *data, uint32_t *len, int wide) {
     uint64_t k = h;
@@ -1098,14 +1165,16 @@ static LONG32 get_value(uint64_t h, const void *sub, const void *value, uint32_t
     n = cap;
     e = wide ? RegQueryValueExW(k, (const uint16_t *)value, 0, &t, (uint8_t *)data, len ? &n : 0)
              : RegQueryValueExA(k, (const char *)value, 0, &t, (uint8_t *)data, len ? &n : 0);
+    if ((e == ERROR_SUCCESS || e == ERROR_MORE_DATA) && t == REG_EXPAND_SZ && !(flags & RRF_NOEXPAND)) {
+        n = cap;
+        e = expanded_value(k, value, wide, data, len ? &n : 0);
+        t = REG_SZ;
+    }
     if (k != h) {
         (void)RegCloseKey(k);
     }
     if ((e == ERROR_SUCCESS || e == ERROR_MORE_DATA) && !(rrf_of(t) & flags)) {
         e = ERROR_UNSUPPORTED_TYPE;
-    }
-    if (e == ERROR_SUCCESS && t == REG_EXPAND_SZ && !(flags & RRF_NOEXPAND)) {
-        t = REG_SZ;
     }
     if (e != ERROR_SUCCESS && (flags & RRF_ZEROONFAILURE) && data && cap) {
         uint32_t i;

@@ -317,3 +317,23 @@ PeekConsoleInputW
 ReadConsoleInputW
 WriteConsoleInputW
 FlushConsoleInputBuffer
+; What Wine's tests stopped at after W7 step 4 (oracle_api.c).
+CreateHardLinkA
+DefineDosDeviceA
+DefineDosDeviceW
+DosDateTimeToFileTime
+FileTimeToDosDateTime
+GetDriveTypeA
+GetDriveTypeW
+GetLocaleInfoA
+GetLongPathNameA
+GetLongPathNameW
+GetSystemWow64DirectoryA
+GetSystemWow64DirectoryW
+OpenSemaphoreA
+OpenSemaphoreW
+SetLocalTime
+SetSystemTime
+VerSetConditionMask
+VerifyVersionInfoA
+VerifyVersionInfoW

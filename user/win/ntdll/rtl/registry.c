@@ -187,7 +187,37 @@ static vibeos_ntstatus_t direct(void *entry, uint32_t type, const void *data, ui
 /* One value to an entry: its routine, or DIRECT's EntryContext. A MULTI_SZ
  * goes to a routine one string at a time unless NOEXPAND asks for it whole. */
 static vibeos_ntstatus_t deliver(const rtl_query_entry_t *e, vibeos_wchar_t *name, uint32_t type,
-                                 void *data, uint32_t len, void *context) {
+                                 void *data, uint32_t len, void *context, const vibeos_wchar_t *env) {
+    if (type == REG_EXPAND_SZ && data && len <= 0xFFFEu && !(e->flags & RTL_QUERY_REGISTRY_NOEXPAND)) {
+        /* Handed over expanded, as the plain string it then is (WO-087). */
+        vibeos_ustring_t src, dst;
+        uint32_t need = 0;
+        vibeos_ntstatus_t st;
+
+        src.Buffer = (vibeos_wchar_t *)data;
+        src.Length = (uint16_t)(len & ~1u);
+        if (src.Length != 0 && src.Buffer[src.Length / 2u - 1u] == 0) {
+            src.Length = (uint16_t)(src.Length - 2u);
+        }
+        src.MaximumLength = src.Length;
+        dst.Buffer = 0;
+        dst.Length = dst.MaximumLength = 0;
+        (void)RtlExpandEnvironmentStrings_U(env, &src, &dst, &need);
+        if (need > 0xFFFEu) {
+            return VIBEOS_STATUS_BUFFER_TOO_SMALL;   /* past what a counted string can say */
+        }
+        dst.Buffer = (vibeos_wchar_t *)vibeos_rtl_alloc(need);
+        if (!dst.Buffer) {
+            return VIBEOS_STATUS_NO_MEMORY;
+        }
+        dst.MaximumLength = (uint16_t)need;
+        st = RtlExpandEnvironmentStrings_U(env, &src, &dst, &need);
+        if (st == VIBEOS_STATUS_SUCCESS) {
+            st = deliver(e, name, REG_SZ, dst.Buffer, dst.Length + 2u, context, env);
+        }
+        vibeos_rtl_free(dst.Buffer);
+        return st;
+    }
     if (e->flags & RTL_QUERY_REGISTRY_DIRECT) {
         return direct(e->entry, type, data, len);
     }
@@ -246,7 +276,6 @@ vibeos_ntstatus_t RtlQueryRegistryValues(uint32_t relative, const vibeos_wchar_t
     int close;
     NTSTATUS_T st;
 
-    (void)environment;
     if (!e) {
         return VIBEOS_STATUS_INVALID_PARAMETER;
     }
@@ -302,7 +331,7 @@ vibeos_ntstatus_t RtlQueryRegistryValues(uint32_t relative, const vibeos_wchar_t
                 }
                 st = (NTSTATUS_T)deliver(e, (vibeos_wchar_t *)(void *)(rec + 20), *(const uint32_t *)(rec + 4),
                                          rec + *(const uint32_t *)(rec + 8), *(const uint32_t *)(rec + 12),
-                                         context);
+                                         context, (const vibeos_wchar_t *)environment);
                 vibeos_rtl_free(rec);
                 if (st != 0) {
                     break;
@@ -329,7 +358,8 @@ vibeos_ntstatus_t RtlQueryRegistryValues(uint32_t relative, const vibeos_wchar_t
                         e->default_data) {
                         dl = (uint32_t)(rtl_wcslen((const vibeos_wchar_t *)e->default_data) + 1u) * 2u;
                     }
-                    st = (NTSTATUS_T)deliver(e, e->name, e->default_type, e->default_data, dl, context);
+                    st = (NTSTATUS_T)deliver(e, e->name, e->default_type, e->default_data, dl, context,
+                                             (const vibeos_wchar_t *)environment);
                 }
                 continue;
             }
@@ -338,7 +368,8 @@ vibeos_ntstatus_t RtlQueryRegistryValues(uint32_t relative, const vibeos_wchar_t
                 break;
             }
             st = (NTSTATUS_T)deliver(e, e->name, *(const uint32_t *)(rec + 4), rec + *(const uint32_t *)(rec + 8),
-                                     *(const uint32_t *)(rec + 12), context);
+                                     *(const uint32_t *)(rec + 12), context,
+                                     (const vibeos_wchar_t *)environment);
             vibeos_rtl_free(rec);
             if (st == 0 && (e->flags & RTL_QUERY_REGISTRY_DELETE)) {
                 (void)NtDeleteValueKey(cur, &us);
