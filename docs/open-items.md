@@ -6,7 +6,7 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-77 open in 2 registers.
+74 open in 2 registers.
 
 ## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 40
 
@@ -53,7 +53,7 @@ is [next-steps.md](next-steps.md).
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
 | M-331 | (internal, 2026-12-20) Ubuntu's static BusyBox resolves names by loading glibc's `libnss_dns`, which a production root does not have, so its `wget` and `ping` ... | open |
 
-## [Windows personality: open items](implementation_progress/windows_open_items.md) - 37
+## [Windows personality: open items](implementation_progress/windows_open_items.md) - 34
 
 | ID | What | Status |
 |---|---|---|
@@ -78,13 +78,11 @@ is [next-steps.md](next-steps.md).
 | WO-084 | The registry folds case for Latin, Greek and Cyrillic only; Windows' upcase table covers all of Unicode (W8 step 2) | open |
 | WO-085 | Symbolic keys (REG_OPTION_CREATE_LINK) are NOT_SUPPORTED (W8 step 3) | open |
 | WO-086 | Every process's current user is `\Registry\User\.DEFAULT`: there are no tokens to name another (W8 step 3; with SEC) | open |
-| WO-088 | A registry change made in the last second before nothing else calls the registry waits for the next call: no flush at shutdown or when idle (W8 step 3) | open |
 | WO-089 | NtNotifyChangeKey and NtNotifyChangeMultipleKeys are MISSING (ntdll:reg's test_notify) | open |
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
 | WO-096 | RegSaveKey, RegLoadKey, RegUnLoadKey, RegLoadAppKey, RegSetKeySecurity are refused | open |
 | WO-097 | No access tokens: OpenProcessToken fails, AdjustTokenPrivileges has nothing to adjust, SetEntriesInAcl and the ACL API are missing (advapi32:registry stops ... | open (with SEC) |
 | WO-098 | kernel32:console stops at FreeConsole; kernel32:debugger at GetSystemWow64DirectoryW | open: GetSystemWow64DirectoryW answers ERROR_CALL_NOT_IMPLEMENTED since ... |
-| WO-100 | gdi32's GetObject refuses only a buffer below 64 KiB; any other bad pointer faults, where Windows answers ERROR_NOACCESS from under an exception handler (W8 ... | open |
 | WO-101 | No window system: classes, windows, messages, cursors, icons, menus, accelerators, desktops (user32:class, static, resource, winstation stop there) | open (with the UI) |
 | WO-103 | SystemParametersInfo and EnumDisplayDevices are missing (user32:sysparams, monitor) | open (with the UI) |
 | WO-104 | GDI regions, mapping modes, graphics modes and paths are missing (gdi32:gdiobj, clipping, dc, mapping stop at CreateRectRgn, SetMapMode, SetGraphicsMode) | open |
@@ -92,5 +90,4 @@ is [next-steps.md](next-steps.md).
 | WO-113 | S7: A file associated with an I/O completion port: overlapped I/O does not complete into a port, so CreateIoCompletionPort with a file handle is refused with ... | open: needs overlapped I/O in the NT file layer, and is what Rust's socket and ... |
 | WO-114 | S7: The console's input records are keys only: no mouse, focus, menu or window-size events; a cursor position GetConsoleScreenBufferInfo does not know; ... | open |
 | WO-115 | S7: FinalCommander's Windows build takes some forty seconds for its first listing of `C:\` on the gate's machine, where the Linux build takes a few: not yet ... | open |
-| WO-117 | W7 step 2's remote-thread check failed once (2026-12-10, 1 boot of 6 on the #224-#226 fixes, which touch neither NT nor thread creation): hello.exe printed ... | open (one occurrence; next: have the check print the child's exit status, 42 ... |
 | WO-118 | Watching a directory: ReadDirectoryChangesW is refused with ERROR_INVALID_FUNCTION (2026-12-24). It was missing, which ended FinalCommander once a directory ... | open |
