@@ -34,6 +34,7 @@
 extern const uint8_t __ImageBase[];
 /* rtl/heap.c: the process heap's handle, the arena. */
 void *vibeos_rtl_process_heap(void);
+void *vibeos_rtl_fls_table(void);   /* rtl/fls.c */
 void *vibeos_rtl_alloc(size_t size);
 void vibeos_rtl_free(void *p);
 
@@ -852,6 +853,21 @@ static void tls_detach(void) {
     *(volatile uint64_t *)(uintptr_t)(vibeos_nt_teb() + VIBEOS_TEB_TLS_POINTER) = 0u;
 }
 
+/* RtlExitUserThread: the end a thread chooses, by returning or by ExitThread.
+ * Its fiber's storage goes first, while its thread-local block is there. */
+RTL_API __attribute__((noreturn)) void RtlExitUserThread(NTSTATUS_T status) {
+    volatile uint64_t *fls = (volatile uint64_t *)(uintptr_t)(vibeos_nt_teb() + VIBEOS_TEB_FLS_SLOTS);
+
+    RtlProcessFlsData((void *)(uintptr_t)*fls, 1u);
+    RtlProcessFlsData((void *)(uintptr_t)*fls, 2u);
+    *fls = 0;
+    tls_detach();
+    (void)NtTerminateThread(VIBEOS_NT_CURRENT_THREAD, status);
+    for (;;) {
+        /* NtTerminateThread of ourselves does not return. */
+    }
+}
+
 /* The entry the kernel starts every thread at. The first with the PEB in rcx;
  * every later one with rcx zero and its routine and parameter in rdx and r8
  * (docs/abi/windows.md W5) - Windows' RtlUserThreadStart, at an address the
@@ -909,15 +925,12 @@ __attribute__((noreturn)) void vibeos_nt_process_start(uint64_t peb, uint64_t st
             (void)NtTerminateThread(VIBEOS_NT_CURRENT_THREAD, st);
         }
         st = (NTSTATUS_T)routine((void *)(uintptr_t)param);
-        tls_detach();
-        (void)NtTerminateThread(VIBEOS_NT_CURRENT_THREAD, st);
-        for (;;) {
-            /* NtTerminateThread of ourselves does not return. */
-        }
+        RtlExitUserThread(st);
     }
     exe = vibeos_nt_rd64(peb + VIBEOS_PEB_IMAGE_BASE);
     entry_rva = pe_entry_rva(exe);
 
+    *(volatile uint64_t *)(uintptr_t)(peb + VIBEOS_PEB_FLS_CALLBACK) = (uint64_t)(uintptr_t)vibeos_rtl_fls_table();
     /* GetProcessHeap reads the PEB, inline in every program's own code. */
     *(volatile uint64_t *)(uintptr_t)(peb + VIBEOS_PEB_PROCESS_HEAP) =
         (uint64_t)(uintptr_t)vibeos_rtl_process_heap();

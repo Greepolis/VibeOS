@@ -369,6 +369,20 @@ RTL_API void *RtlImageDirectoryEntryToData(void *base, vibeos_boolean_t mapped_a
 RTL_API vibeos_ntstatus_t LdrFindResource_U(void *module, const uint64_t *info, uint32_t level, const void **entry);
 RTL_API vibeos_ntstatus_t LdrAccessResource(void *module, const void *entry, void **data, uint32_t *size);
 RTL_API const vibeos_wchar_t *vibeos_ntdll_string(void *module, uint32_t id, uint32_t *count);
+/* Fiber-local storage and a program's own stacks (ntdll/rtl/fls.c, stack.c),
+ * and a thread's end with what it owes (ntdll/start.c). */
+RTL_API vibeos_ntstatus_t RtlFlsAlloc(void *callback, uint32_t *index);
+RTL_API vibeos_ntstatus_t RtlFlsFree(uint32_t index);
+RTL_API vibeos_ntstatus_t RtlFlsGetValue(uint32_t index, void **value);
+RTL_API vibeos_ntstatus_t RtlFlsSetValue(uint32_t index, void *value);
+RTL_API void RtlProcessFlsData(void *data, uint32_t flags);
+RTL_API vibeos_ntstatus_t RtlCreateUserStack(size_t commit, size_t reserve, uint32_t zero_bits, size_t commit_align,
+                                             size_t reserve_align, void *initial_teb);
+RTL_API void RtlFreeUserStack(void *allocation);
+RTL_API __attribute__((noreturn)) void RtlExitUserThread(NTSTATUS_T status);
+/* UTF-7, for kernel32 (ntdll/rtl/utf7.c). */
+RTL_API uint32_t vibeos_ntdll_to_utf7(const vibeos_wchar_t *w, uint32_t wn, char *out, uint32_t cap, int *full);
+RTL_API uint32_t vibeos_ntdll_from_utf7(const char *in, uint32_t n, vibeos_wchar_t *out, uint32_t cap, int *full);
 /* Interlocked lists (ntdll/rtl/slist.c): the header is sixteen bytes. */
 RTL_API uint64_t *RtlInterlockedPushListSList(volatile uint64_t *head, uint64_t *first, uint64_t *last, uint32_t count);
 RTL_API uint64_t *RtlInterlockedPushListSListEx(volatile uint64_t *head, uint64_t *first, uint64_t *last, uint32_t count);

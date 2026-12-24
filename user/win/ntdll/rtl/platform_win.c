@@ -78,3 +78,18 @@ void vibeos_rtl_pages_free(void *base, size_t bytes) {
     (void)bytes;
     (void)NtFreeVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, &at, &size, VIBEOS_NT_MEM_RELEASE);
 }
+
+void vibeos_rtl_page_guard(void *base) {
+    uint64_t at = (uint64_t)(uintptr_t)base, size = 0x1000u;
+    uint32_t old = 0;
+
+    (void)NtProtectVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, &at, &size, VIBEOS_NT_PAGE_NOACCESS, &old);
+}
+
+void *vibeos_rtl_image_base(void) {
+    return (void *)(uintptr_t)vibeos_nt_rd64(vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_PEB) + VIBEOS_PEB_IMAGE_BASE);
+}
+
+void **vibeos_rtl_fls_slot(void) {
+    return (void **)(uintptr_t)(vibeos_nt_teb() + VIBEOS_TEB_FLS_SLOTS);
+}

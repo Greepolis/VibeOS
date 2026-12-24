@@ -732,6 +732,105 @@ static uint32_t __attribute__((ms_abi)) pipe_answers(void *arg) {
            WriteFile(g_pipe_server, "answer", 6u, &n, 0) ? 7u : 0u;
 }
 
+/* ---- fibers, their storage, and what a process can be asked (WO-015, WO-058) ---- */
+
+__declspec(dllimport) void *ConvertThreadToFiber(void *);
+__declspec(dllimport) int32_t ConvertFiberToThread(void);
+__declspec(dllimport) void *CreateFiber(size_t, void (*)(void *), void *);
+__declspec(dllimport) void SwitchToFiber(void *);
+__declspec(dllimport) void DeleteFiber(void *);
+__declspec(dllimport) int32_t IsThreadAFiber(void);
+__declspec(dllimport) uint32_t FlsAlloc(void *);
+__declspec(dllimport) int32_t FlsFree(uint32_t);
+__declspec(dllimport) void *FlsGetValue(uint32_t);
+__declspec(dllimport) int32_t FlsSetValue(uint32_t, void *);
+__declspec(dllimport) int32_t QueryFullProcessImageNameA(uint64_t, uint32_t, char *, uint32_t *);
+__declspec(dllimport) int32_t GetProcessHandleCount(uint64_t, uint32_t *);
+__declspec(dllimport) int32_t FreeConsole(void);
+__declspec(dllimport) int32_t AllocConsole(void);
+
+static void *g_fiber_home, *g_fiber_other;
+static uint32_t g_fiber_index;
+static volatile uint32_t g_fiber_turns, g_fls_freed;
+
+static void __attribute__((ms_abi)) fiber_value_gone(void *v) {
+    g_fls_freed += (uint32_t)(uintptr_t)v;
+}
+
+/* Its own stack, big enough to write on, its own value; and the registers a
+ * call keeps, changed here, are the other side's again after the switch. */
+static void __attribute__((ms_abi)) fiber_routine(void *arg) {
+    volatile uint8_t deep[2048];
+    uint64_t lo = vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_STACK_LIMIT), hi = vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_STACK_BASE);
+
+    deep[0] = 1;
+    deep[2047] = 2;
+    for (;;) {
+        if ((uint64_t)(uintptr_t)deep > lo && (uint64_t)(uintptr_t)deep < hi && *(uint32_t *)arg == 77u &&
+            deep[0] == 1 && deep[2047] == 2 && FlsGetValue(g_fiber_index) == (g_fiber_turns ? (void *)5 : (void *)0)) {
+            g_fiber_turns++;
+        }
+        FlsSetValue(g_fiber_index, (void *)5);
+        __asm__ __volatile__("xorps %%xmm6,%%xmm6\n\tmovq $-1,%%rbx" ::: "xmm6", "rbx");
+        SwitchToFiber(g_fiber_home);
+    }
+}
+
+static uint32_t __attribute__((ms_abi)) fls_thread(void *arg) {
+    (void)arg;
+    FlsSetValue(g_fiber_index, (void *)100);
+    return 0;
+}
+
+static const char *fiber_check(void) {
+    uint32_t arg = 77u, n = 0, more = 0;
+    uint64_t th = 0, kept = 0x1122334455667788ull, got = 0;
+    void *other;
+    char name[128];
+
+    g_fiber_index = FlsAlloc((void *)fiber_value_gone);
+    g_fiber_home = ConvertThreadToFiber(0);
+    if (!g_fiber_home || !IsThreadAFiber() || ConvertThreadToFiber(0) || GetLastError() != 1280u ||
+        !FlsSetValue(g_fiber_index, (void *)9)) {
+        return "NT_HELLO_FAIL k32_fiber_convert\n";
+    }
+    g_fiber_other = CreateFiber(0, fiber_routine, &arg);
+    if (!g_fiber_other) {
+        return "NT_HELLO_FAIL k32_fiber_create\n";
+    }
+    SwitchToFiber(g_fiber_other);
+    other = g_fiber_other;
+    /* xmm6 is a call's to keep: put a value there, switch, and look. */
+    __asm__ __volatile__("movq %2,%%xmm6\n\tsubq $32,%%rsp\n\tcall *%3\n\taddq $32,%%rsp\n\tmovq %%xmm6,%0"
+                         : "=r"(got), "+c"(other) : "r"(kept), "r"((void *)SwitchToFiber)
+                         : "rax", "rdx", "r8", "r9", "r10", "r11", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6",
+                           "memory", "cc");
+    if (g_fiber_turns != 2u || got != kept || FlsGetValue(g_fiber_index) != (void *)9) {
+        return "NT_HELLO_FAIL k32_fiber_switch\n";
+    }
+    DeleteFiber(g_fiber_other);
+    if (g_fls_freed != 5u || !ConvertFiberToThread() || IsThreadAFiber() || ConvertFiberToThread() ||
+        GetLastError() != 1281u) {
+        return "NT_HELLO_FAIL k32_fiber_delete\n";
+    }
+    if (NtCreateThreadEx(&th, 0x001FFFFFu, 0, VIBEOS_NT_CURRENT_PROCESS, (void *)fls_thread, 0, 0, 0, 0, 0, 0) != 0 ||
+        WaitForSingleObject(th, 10000u) != 0u || !CloseHandle(th) || g_fls_freed != 105u ||
+        !FlsFree(g_fiber_index) || g_fls_freed != 114u) {
+        return "NT_HELLO_FAIL k32_fls_thread\n";
+    }
+    n = (uint32_t)sizeof(name);
+    if (!QueryFullProcessImageNameA(VIBEOS_NT_CURRENT_PROCESS, 0, name, &n) || name[0] != 'C' || name[2] != '\\' ||
+        name[n] != 0 || name[n - 4u] != '.' || !GetProcessHandleCount(VIBEOS_NT_CURRENT_PROCESS, &n) || n == 0u ||
+        NtCreateEvent(&th, 0x001F0003u, 0, 0, 0) != 0 || !GetProcessHandleCount(VIBEOS_NT_CURRENT_PROCESS, &more) ||
+        more != n + 1u || !CloseHandle(th)) {
+        return "NT_HELLO_FAIL k32_process_query\n";
+    }
+    if (AllocConsole() || GetLastError() != 5u || !FreeConsole() || FreeConsole() || !AllocConsole()) {
+        return "NT_HELLO_FAIL k32_free_console\n";
+    }
+    return 0;
+}
+
 /* An anonymous pipe, drained after its writer closed; and a named one, asked
  * from another thread by CallNamedPipe. */
 static const char *pipe_check(void) {
@@ -816,6 +915,7 @@ static const char *sync_check(void) {
     {
         const char *bad = pipe_check();
 
+        bad = bad ? bad : fiber_check();
         return bad ? bad : library_check();
     }
 }

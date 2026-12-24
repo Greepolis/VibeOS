@@ -57,6 +57,14 @@ void vibeos_rtl_pages_free(void *base, size_t bytes);
  * thread holds it (NtYieldExecution on Windows' side). */
 void vibeos_rtl_yield(void);
 
+/* The first page of what vibeos_rtl_pages gave, made no memory at all. */
+void vibeos_rtl_page_guard(void *base);
+/* Where the program's image is, and the TEB's pointer to the running fiber's
+ * storage (fls.c). */
+void *vibeos_rtl_image_base(void);
+void **vibeos_rtl_fls_slot(void);
+void *vibeos_rtl_fls_table(void);
+
 /* PEB->ProcessParameters, as a byte block read through VIBEOS_RUPP_*; NULL when
  * the process has none. */
 uint8_t *vibeos_rtl_process_params(void);

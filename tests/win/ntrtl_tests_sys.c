@@ -1014,7 +1014,136 @@ static void t_dbgprint(void) {
     CHECK(DbgPrint(0) == 0 && g_host_dbg_len == 0, "a NULL format writes nothing");
 }
 
+/* ---- fiber-local storage, stacks, UTF-7 ---------------------------------------------- */
+
+extern uint8_t *g_host_guarded, *g_host_image, *g_host_pages_last;
+extern void *g_host_fls;
+
+static uint32_t g_fls_calls, g_fls_again;
+static uintptr_t g_fls_sum;
+
+static void __attribute__((ms_abi)) fls_gone(void *v) {
+    g_fls_calls++;
+    g_fls_sum += (uintptr_t)v;
+    if (g_fls_again != 0u) {
+        RtlFlsSetValue(g_fls_again, v);   /* a callback that sets the value again */
+    }
+}
+
+static void *fls_get(uint32_t i) {
+    void *v = (void *)(uintptr_t)0xBAD;
+
+    return RtlFlsGetValue(i, &v) == 0 ? v : (void *)(uintptr_t)0xBAD;
+}
+
+static void t_fls(void) {
+    uint32_t i, a = 0, b = 0, more = 0, last = 0;
+    void *one, *two;
+
+    g_host_fls = 0;
+    CHECK(RtlFlsAlloc((void *)(uintptr_t)fls_gone, &a) == 0 && a == 1, "index 0 is never given");
+    CHECK(RtlFlsAlloc(0, &b) == 0 && b == 2, "then the next");
+    CHECK(RtlFlsGetValue(a, &one) == (vibeos_ntstatus_t)VIBEOS_STATUS_INVALID_PARAMETER, "a fiber that set nothing has no values");
+    CHECK(RtlFlsSetValue(a, (void *)(uintptr_t)5) == 0 && fls_get(a) == (void *)(uintptr_t)5 && fls_get(b) == 0, "a value is its index's");
+    CHECK(RtlFlsSetValue(0, &a) != 0 && RtlFlsSetValue(128, &a) != 0 && RtlFlsSetValue(127, 0) == 0, "indices 1 to 127");
+    one = g_host_fls;
+    g_host_fls = 0;                                /* another fiber */
+    CHECK(RtlFlsSetValue(a, (void *)(uintptr_t)7) == 0 && fls_get(a) == (void *)(uintptr_t)7, "and its fiber's");
+    two = g_host_fls;
+    RtlFlsSetValue(b, (void *)(uintptr_t)100);
+    g_host_fls = one;
+    CHECK(fls_get(a) == (void *)(uintptr_t)5 && fls_get(b) == 0, "each its own");
+    RtlProcessFlsData(two, 1);
+    CHECK(g_fls_calls == 1 && g_fls_sum == 7, "a fiber gone: a callback for what it held, where there is one");
+    RtlProcessFlsData(two, 2);
+    g_host_fls = 0;
+    RtlFlsSetValue(a, (void *)(uintptr_t)11);
+    two = g_host_fls;
+    g_fls_calls = 0;
+    g_fls_sum = 0;
+    CHECK(RtlFlsFree(a) == 0 && g_fls_calls == 2 && g_fls_sum == 16, "an index gone: a callback for every fiber's");
+    CHECK(RtlFlsFree(a) == (vibeos_ntstatus_t)VIBEOS_STATUS_INVALID_PARAMETER && fls_get(a) == 0, "once");
+    RtlFlsSetValue(a, (void *)(uintptr_t)3);       /* works without being given */
+    CHECK(RtlFlsAlloc((void *)(uintptr_t)fls_gone, &a) == 0 && a == 1 && fls_get(a) == 0, "given again, it is empty");
+    g_fls_again = a;
+    g_fls_calls = 0;
+    RtlFlsSetValue(a, (void *)(uintptr_t)1);
+    CHECK(RtlFlsFree(a) == 0 && g_fls_calls == 1, "a callback that sets it again is not called for ever");
+    g_fls_again = 0;
+    for (i = 0; RtlFlsAlloc(0, &last) == 0; i++) {
+        more = last;
+    }
+    CHECK(i == 126 && more == 127, "127 of them (%u, %u)", i + 1u, more);
+    for (i = 1; i < 128; i++) {
+        RtlFlsFree(i);
+    }
+    RtlProcessFlsData(one, 3);
+    RtlProcessFlsData(two, 3);
+    g_host_fls = 0;
+}
+
+static void t_user_stack(void) {
+    uint8_t *s[5];
+
+    build_image(0x80, 1);
+    put32(g_img + 0x80 + 24 + 72, 0x200000);       /* SizeOfStackReserve, SizeOfStackCommit */
+    put32(g_img + 0x80 + 24 + 76, 0);
+    put32(g_img + 0x80 + 24 + 80, 0x3000);
+    put32(g_img + 0x80 + 24 + 84, 0);
+    g_host_image = g_img;
+    CHECK(RtlCreateUserStack(0, 0, 0, 1, 1, s) == 0 && !s[0] && !s[1] && s[2] - s[4] == 0x200000 && s[2] - s[3] == 0x3000 &&
+              s[4] == g_host_pages_last && g_host_guarded == s[4], "the program's own sizes, and a page that is none at the end");
+    CHECK(RtlCreateUserStack(0x11000, 0x110000, 0, 0x4000, 0x40000, s) == 0 && s[2] - s[4] == 0x140000 &&
+              s[2] - s[3] == 0x14000, "aligned as asked");
+    CHECK(RtlCreateUserStack(0x120000, 0x1000, 0, 1, 1, s) == 0 && s[2] - s[4] == 0x120000 &&
+              RtlCreateUserStack(1, 1, 0, 1, 1, s) == 0 && s[2] - s[4] == 0x100000, "no less than is committed, nor a megabyte");
+    CHECK(RtlCreateUserStack(1, 1, 0, 0, 1, s) == (vibeos_ntstatus_t)VIBEOS_STATUS_INVALID_PARAMETER &&
+              RtlCreateUserStack(1, (size_t)-1, 0, 1, 1, s) == (vibeos_ntstatus_t)VIBEOS_STATUS_NO_MEMORY,
+          "no alignment, and more than there is");
+}
+
+static int to7(const vibeos_wchar_t *w, uint32_t n, uint32_t cap, const char *want, uint32_t wrote, uint32_t need) {
+    char out[32];
+    int full = 9;
+    uint32_t got;
+
+    memset(out, '#', sizeof(out));
+    got = vibeos_ntdll_to_utf7(w, n, out, cap, &full);
+    return memcmp(out, want, wrote) == 0 && out[wrote] == '#' && full == (need == 0) && (full || got == need);
+}
+
+static int from7(const char *in, uint32_t n, uint32_t cap, const vibeos_wchar_t *want, uint32_t wrote, uint32_t need) {
+    vibeos_wchar_t out[16];
+    int full = 9;
+    uint32_t got;
+
+    memset(out, 0x23, sizeof(out));
+    got = vibeos_ntdll_from_utf7(in, n, out, cap, &full);
+    return memcmp(out, want, wrote * 2u) == 0 && out[wrote] == 0x2323 && full == (need == 0) && (full || got == need);
+}
+
+/* The expectations are those of Wine's kernel32:codepage, which Windows gave. */
+static void t_utf7(void) {
+    static const vibeos_wchar_t ni[] = { 0x4F60, 0x597D, 0x5417, 0 }, a1[] = { 0x4F60, 1, 0 }, plus[] = { '+', 0 },
+                                 mix[] = { 0x2672, '+', 0x2672 }, tilde[] = { '~', 'a' }, hi[] = { 0x4F60, 0x597D, 0 },
+                                 stray[] = { 0x80, 0x0400, 0 }, half[] = { 0x4F60, 'h' }, zero[] = { '%', 0, 0 };
+
+    CHECK(to7(ni, 4, 31, "+T2BZfVQX-", 11, 11) && to7(ni, 4, 0, "", 0, 11), "three characters and their end; and only counted");
+    CHECK(to7(ni, 2, 31, "+T2BZfQ-", 8, 8), "the bits left over are padded");
+    CHECK(to7(mix, 3, 31, "+JnI-+-+JnI-", 12, 12) && to7(tilde, 2, 31, "+AH4-a", 6, 6), "a plus, and a tilde, which is not direct");
+    CHECK(to7(a1, 3, 4, "+T2A", 4, 0) && to7(ni, 4, 9, "+T2BZfVQX", 9, 0) && to7(plus, 2, 1, "+", 1, 0), "what fits is written");
+    CHECK(to7(ni, 1, 4, "+T2", 3, 0), "the last character and the minus go together");
+    CHECK(from7("+T2BZfQ-", 9, 15, hi, 3, 3) && from7("+T2BZfQ-", 9, 0, hi, 0, 3) && from7("+T2BZfQ-", 9, 1, hi, 1, 0), "and back");
+    CHECK(from7("+-hi", 2, 15, plus, 1, 1) && from7("+", 1, 15, plus, 0, 0) == 0, "an escaped plus");
+    CHECK(from7("+T2B-h", 6, 15, half, 2, 2), "half a character is dropped");
+    CHECK(from7("+B%+AAA", 8, 15, zero, 3, 3), "also where a character ends the run");
+    CHECK(from7("+B\x80+AAA", 8, 15, stray, 3, 3), "but kept past a byte that is not ASCII");
+}
+
 void ntrtl_run_system(void) {
+    t_fls();
+    t_user_stack();
+    t_utf7();
     t_handles();
     t_image_synthetic();
     t_resources();

@@ -203,6 +203,7 @@ typedef struct {
 #define VIBEOS_TEB_DEALLOCATION_STACK 0x1478u /* the stack's reservation base */
 #define VIBEOS_TEB_TLS_SLOTS        0x1480u  /* TlsSlots[64]: TlsAlloc's   */
 #define VIBEOS_TEB_TLS_SLOT_COUNT   64u
+#define VIBEOS_TEB_FLS_SLOTS        0x17C8u  /* FlsSlots: rtl/fls.c's       */
 #define VIBEOS_TEB_SIZE             0x1838u  /* x64's TEB; we map two pages  */
 #define VIBEOS_TEB_PAGES            2u
 /* CONTEXT (x64): the two fields NtCreateThread reads - the start and its
@@ -222,6 +223,7 @@ typedef struct {
 #define VIBEOS_PEB_OS_BUILD         0x120u
 #define VIBEOS_PEB_OS_PLATFORM      0x124u
 #define VIBEOS_PEB_SESSION_ID       0x2C0u
+#define VIBEOS_PEB_FLS_CALLBACK     0x320u   /* FlsCallback: rtl/fls.c's table */
 #define VIBEOS_PEB_SIZE             0x7C8u
 
 /* ---- RTL_USER_PROCESS_PARAMETERS ------------------------------------------------- */

@@ -6,7 +6,7 @@
 # files as "anchor not found", which is expected here and not a defect. The
 # sections below are marked with the file they break.
 #
-# Target source: user/win/ntdll/rtl/heap.c; user/win/ntdll/rtl/string.c; user/win/ntdll/rtl/unicode.c; user/win/ntdll/rtl/misc.c; user/win/ntdll/rtl/ip.c; user/win/ntdll/rtl/handle.c; user/win/ntdll/rtl/image.c; user/win/ntdll/rtl/env.c; user/win/ntdll/rtl/critsec.c; user/win/ntdll/rtl/path.c; user/win/ntdll/rtl/printf.c; user/win/ntdll/rtl/dbgprint.c; user/win/ntdll/rtl/waitaddr.c; user/win/ntdll/rtl/resource.c; user/win/ntdll/rtl/slist.c
+# Target source: user/win/ntdll/rtl/heap.c; user/win/ntdll/rtl/string.c; user/win/ntdll/rtl/unicode.c; user/win/ntdll/rtl/misc.c; user/win/ntdll/rtl/ip.c; user/win/ntdll/rtl/handle.c; user/win/ntdll/rtl/image.c; user/win/ntdll/rtl/env.c; user/win/ntdll/rtl/critsec.c; user/win/ntdll/rtl/path.c; user/win/ntdll/rtl/printf.c; user/win/ntdll/rtl/dbgprint.c; user/win/ntdll/rtl/waitaddr.c; user/win/ntdll/rtl/resource.c; user/win/ntdll/rtl/slist.c; user/win/ntdll/rtl/fls.c; user/win/ntdll/rtl/stack.c; user/win/ntdll/rtl/utf7.c
 # Run: for f in heap string unicode misc ip handle image env critsec path printf dbgprint waitaddr resource slist; do SABOTAGE_VERIFY="bash scripts/dev/verify-ntrtl.sh build-gcc-Release" python3 scripts/dev/sabotage.py user/win/ntdll/rtl/$f.c scripts/dev/cases/win-ntrtl.txt build-gcc-Release; done
 
 # ==== heap.c ====
@@ -615,3 +615,120 @@ int32_t RtlCompareUnicodeString(
         *(volatile uint64_t *)last = seen[1] & ~15ull;
 +++ new
         *(volatile uint64_t *)last = 0;
+
+# ==== fls.c ====
+
+### index zero is given out
+--- old
+    for (i = 1; i < FLS_MAX && g_used[i]; i++) {
++++ new
+    for (i = 0; i < FLS_MAX && g_used[i]; i++) {
+
+### an index freed calls back for one fiber only
+--- old
+        left += d->v[index] != 0;
++++ new
+        left = d->v[index] != 0;
+
+### a callback that sets the value again keeps it
+--- old
+    for (d = g_all; d; d = d->next) {
+        d->v[index] = 0;
+    }
+    g_used[index] = 0;
++++ new
+    g_used[index] = 0;
+    return 0;
+
+### an index given again holds what was left in it
+--- old
+            d->v[i] = 0;
+        }
+    }
+    RtlReleaseSRWLockExclusive(&g_lock);
+    if (i == FLS_MAX) {
++++ new
+        }
+    }
+    RtlReleaseSRWLockExclusive(&g_lock);
+    if (i == FLS_MAX) {
+
+### a fiber gone stays on the list
+--- old
+        } else if (g_all == d) {
+            g_all = d->next;
+        }
++++ new
+        }
+
+# ==== stack.c ====
+
+### a stack has no end
+--- old
+    vibeos_rtl_page_guard(at);
++++ new
+
+### the alignment of the reservation is not asked for
+--- old
+    reserve = (reserve + reserve_align - 1u) & ~(reserve_align - 1u);
++++ new
+
+### a stack smaller than what it commits
+--- old
+    reserve = reserve < commit ? commit : reserve;
++++ new
+
+### a size that wraps is believed
+--- old
+    if (commit > VIBEOS_RTL_ALLOC_MAX || reserve > VIBEOS_RTL_ALLOC_MAX ||
++++ new
+    if (commit > VIBEOS_RTL_ALLOC_MAX ||
+
+# ==== utf7.c ====
+
+### the bits left over are not padded
+--- old
+        c[0] = g_b64[(bits << (6u - have)) & 63u];
++++ new
+        c[0] = g_b64[bits & 63u];
+
+### the end of a run is written in halves
+--- old
+        put(s, c, 2u);
++++ new
+        put1(s, c[0]);
+        put1(s, c[1]);
+
+### a plus is written as itself
+--- old
+                put1(&s, '-');
+            }
+            continue;
++++ new
+            }
+            continue;
+
+### a tilde is written as itself
+--- old
+    static const char set[] = "\t\n\r '(),-./:?";
++++ new
+    static const char set[] = "\t\n\r '(),-./:?~";
+
+### the bits of half a character go into the next run
+--- old
+            if (c < 0x80u) {
+                bits = have = 0;
+            }
++++ new
+
+### and are dropped at any byte
+--- old
+            if (c < 0x80u) {
++++ new
+            if (c < 0x100u) {
+
+### a result that does not fit is written past the end
+--- old
+            if (made == cap) {
++++ new
+            if (made > cap) {

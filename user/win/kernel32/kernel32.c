@@ -22,6 +22,7 @@ typedef int32_t BOOL32;
 #define INVALID_HANDLE       ((uint64_t)-1)
 
 #define ERROR_INVALID_PARAMETER   87u
+#define ERROR_INSUFFICIENT_BUFFER 122u
 #define ERROR_INVALID_HANDLE      6u
 #define ERROR_ALREADY_EXISTS      183u
 #define ERROR_MOD_NOT_FOUND       126u
@@ -69,7 +70,10 @@ uint32_t GetCurrentThreadId(void) {
     return (uint32_t)vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_CLIENT_THREAD);
 }
 
+/* The calling fiber's storage is given to its callbacks first, as a thread's
+ * end gives it. */
 __attribute__((noreturn)) void ExitProcess(uint32_t code) {
+    RtlProcessFlsData((void *)(uintptr_t)vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_FLS_SLOTS), 1u);
     (void)NtTerminateProcess(VIBEOS_NT_CURRENT_PROCESS, code);
     for (;;) {
         /* NtTerminateProcess of ourselves does not return. */
@@ -968,50 +972,6 @@ BOOL32 TlsSetValue(uint32_t i, void *v) {
     }
     *tls_slot(i) = (uint64_t)(uintptr_t)v;
     return 1;
-}
-
-/* ---- fiber-local storage (W5 step 6) --------------------------------------------------------
- * With no fibers, a fiber's slots are its thread's: FlsAlloc's index names a
- * TLS slot of this DLL's, and the callback runs for the calling thread's value
- * when the index is freed. A thread's own end does not run the callbacks yet,
- * which leaks what they would free and nothing else. */
-
-static void (*g_fls_callback[VIBEOS_TEB_TLS_SLOT_COUNT])(void *);
-
-uint32_t FlsAlloc(void (*callback)(void *)) {
-    uint32_t i = TlsAlloc();
-
-    if (i != 0xFFFFFFFFu) {
-        g_fls_callback[i] = callback;
-    }
-    return i;
-}
-
-BOOL32 FlsFree(uint32_t i) {
-    void *v;
-
-    if (i >= VIBEOS_TEB_TLS_SLOT_COUNT || !(g_tls_used & (1ull << i))) {
-        set_error(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    v = (void *)(uintptr_t)*tls_slot(i);
-    if (v && g_fls_callback[i]) {
-        g_fls_callback[i](v);
-    }
-    g_fls_callback[i] = 0;
-    return TlsFree(i);
-}
-
-void *FlsGetValue(uint32_t i) {
-    return TlsGetValue(i);
-}
-
-BOOL32 FlsSetValue(uint32_t i, void *v) {
-    if (i >= VIBEOS_TEB_TLS_SLOT_COUNT || !(g_tls_used & (1ull << i))) {
-        set_error(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    return TlsSetValue(i, v);
 }
 
 /* ---- the environment ------------------------------------------------------------------------ */
@@ -2142,10 +2102,7 @@ BOOL32 GetExitCodeThread(uint64_t h, uint32_t *code) {
 }
 
 __attribute__((noreturn)) void ExitThread(uint32_t code) {
-    (void)NtTerminateThread(VIBEOS_NT_CURRENT_THREAD, code);
-    for (;;) {
-        /* NtTerminateThread of ourselves does not return. */
-    }
+    RtlExitUserThread(code);
 }
 
 BOOL32 TerminateThread(uint64_t h, uint32_t code) {
@@ -2235,6 +2192,91 @@ BOOL32 GetThreadTimes(uint64_t h, int64_t *created, int64_t *exited, int64_t *ke
     *exited = t[1];
     *kernel = t[2];
     *user = t[3];
+    return 1;
+}
+
+BOOL32 GetProcessTimes(uint64_t h, int64_t *created, int64_t *exited, int64_t *kernel, int64_t *user) {
+    int64_t t[4];
+    NTSTATUS_T st = NtQueryInformationProcess(h, 4u, t, sizeof(t), 0);
+
+    if (failed(st)) {
+        return fail(st);
+    }
+    *created = t[0];
+    *exited = t[1];
+    *kernel = t[2];
+    *user = t[3];
+    return 1;
+}
+
+BOOL32 GetProcessHandleCount(uint64_t h, uint32_t *count) {
+    NTSTATUS_T st = NtQueryInformationProcess(h, 20u, count, sizeof(*count), 0);
+
+    return failed(st) ? fail(st) : 1;
+}
+
+/* NORMAL_PRIORITY_CLASS, the only one there is. */
+uint32_t GetPriorityClass(uint64_t h) {
+    uint8_t p[2];
+    NTSTATUS_T st = NtQueryInformationProcess(h, 18u, p, sizeof(p), 0);
+
+    return failed(st) ? (uint32_t)fail(st) : 0x20u;
+}
+
+BOOL32 CheckRemoteDebuggerPresent(uint64_t h, BOOL32 *present) {
+    uint64_t port = 0;
+    NTSTATUS_T st;
+
+    if (!h || !present) {
+        set_error(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    st = NtQueryInformationProcess(h, 7u, &port, sizeof(port), 0);
+    if (failed(st)) {
+        return fail(st);
+    }
+    *present = port != 0u;
+    return 1;
+}
+
+/* The image's path, by the drive or (PROCESS_NAME_NATIVE) by the device: *size
+ * is the room in characters, and becomes the length. */
+BOOL32 QueryFullProcessImageNameW(uint64_t h, uint32_t flags, uint16_t *name, uint32_t *size) {
+    uint16_t b[320] __attribute__((aligned(8)));   /* a UNICODE_STRING, then its characters */
+    const uint16_t *s = b + 8;
+    NTSTATUS_T st = NtQueryInformationProcess(h, (flags & 1u) ? 27u : 43u, b, sizeof(b), 0);
+    uint32_t n, i;
+
+    if (failed(st)) {
+        return fail(st);
+    }
+    n = b[0] / 2u;
+    if (n >= *size) {
+        set_error(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    for (i = 0; i <= n; i++) {
+        name[i] = s[i];
+    }
+    *size = n;
+    return 1;
+}
+
+BOOL32 QueryFullProcessImageNameA(uint64_t h, uint32_t flags, char *name, uint32_t *size) {
+    uint16_t w[300];
+    uint32_t n = 300u, i;
+
+    if (!QueryFullProcessImageNameW(h, flags, w, &n)) {
+        return 0;
+    }
+    if (n >= *size) {
+        set_error(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    for (i = 0; i <= n; i++) {
+        name[i] = narrow(w[i]);
+    }
+    *size = n;
     return 1;
 }
 
@@ -2886,7 +2928,6 @@ BOOL32 TerminateProcess(uint64_t h, uint32_t code) {
  * docs/implementation_progress/windows_open_items.md). Written to Windows'
  * behaviour as those tests check it, and no further. */
 
-#define ERROR_INSUFFICIENT_BUFFER 122u
 #define ERROR_DIRECTORY_INVALID   267u   /* ERROR_DIRECTORY */
 #define ERROR_INVALID_FLAGS       1004u
 #define ERROR_MR_MID_NOT_FOUND    317u
@@ -3247,6 +3288,7 @@ uint32_t GetShortPathNameA(const char *path, char *buf, uint32_t size) {
  * ntdll widens with, Windows-1252. */
 
 #define K32_CP_UTF8 65001u
+#define K32_CP_UTF7 65000u
 
 int32_t WideCharToMultiByte(uint32_t cp, uint32_t flags, const uint16_t *w, int32_t wn, char *out,
                             int32_t cap, const char *def, BOOL32 *used_def) {
@@ -3254,12 +3296,21 @@ int32_t WideCharToMultiByte(uint32_t cp, uint32_t flags, const uint16_t *w, int3
 
     (void)flags;
     if (!w || wn == 0 || cap < 0 || (cap > 0 && !out) ||
-        (cp == K32_CP_UTF8 && (def || used_def))) {
+        ((cp == K32_CP_UTF8 || cp == K32_CP_UTF7) && (def || used_def))) {
         set_error(ERROR_INVALID_PARAMETER);
         return 0;
     }
     if (wn < 0) {
         wn = (int32_t)wlen(w) + 1;
+    }
+    if (cp == K32_CP_UTF7) {
+        int full = 0;
+
+        n = (int32_t)vibeos_ntdll_to_utf7(w, (uint32_t)wn, out, (uint32_t)cap, &full);
+        if (full) {
+            set_error(ERROR_INSUFFICIENT_BUFFER);
+        }
+        return full ? 0 : n;
     }
     for (i = 0; i < wn; i++) {
         uint8_t b[4];
@@ -3332,6 +3383,15 @@ int32_t MultiByteToWideChar(uint32_t cp, uint32_t flags, const char *s, int32_t 
     }
     if (sn < 0) {
         sn = lstrlenA(s) + 1;
+    }
+    if (cp == K32_CP_UTF7) {
+        int full = 0;
+
+        n = (int32_t)vibeos_ntdll_from_utf7(s, (uint32_t)sn, out, (uint32_t)cap, &full);
+        if (full) {
+            set_error(ERROR_INSUFFICIENT_BUFFER);
+        }
+        return full ? 0 : n;
     }
     while (i < sn) {
         uint32_t c = b[i++], need = 0, k;
@@ -4056,13 +4116,8 @@ BOOL32 AreFileApisANSI(void) {
 
 /* The code pages WideCharToMultiByte and MultiByteToWideChar convert. */
 BOOL32 IsValidCodePage(uint32_t cp) {
-    return cp == 1252u || cp == 65001u /* UTF-8 */ || cp == 20127u /* US-ASCII */ ||
+    return cp == 1252u || cp == 65001u /* UTF-8 */ || cp == K32_CP_UTF7 || cp == 20127u /* US-ASCII */ ||
            cp == 437u;
-}
-
-/* There are no fibers here. */
-BOOL32 IsThreadAFiber(void) {
-    return 0;
 }
 
 /* The stack a thread keeps for its overflow handler. A thread's stack is all

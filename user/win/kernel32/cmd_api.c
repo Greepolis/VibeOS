@@ -246,10 +246,14 @@ static int console_info(uint64_t h, vibeos_nt_console_info_t *ci) {
            VIBEOS_STATUS_SUCCESS;
 }
 
+/* A program leaves its console and may take it again: the terminal stays where
+ * it is, and until then no handle of this process is a console's. */
+static int g_no_console;
+
 static int is_console(uint64_t h) {
     vibeos_nt_console_info_t ci;
 
-    if (console_info(h, &ci)) {
+    if (!g_no_console && console_info(h, &ci)) {
         return 1;
     }
     SetLastError(ERR_INVALID_HANDLE);
@@ -342,6 +346,33 @@ BOOL32 SetConsoleMode(uint64_t h, uint32_t mode) {
 /* No window: the console is a terminal somebody else draws. A null window is
  * what Windows answers for a process without a console window, and what a
  * program asking is ready for. */
+BOOL32 FreeConsole(void) {
+    if (g_no_console) {
+        SetLastError(87u /* ERROR_INVALID_PARAMETER */);
+        return 0;
+    }
+    g_no_console = 1;
+    return 1;
+}
+
+BOOL32 AllocConsole(void) {
+    if (!g_no_console) {
+        SetLastError(5u /* ERROR_ACCESS_DENIED: it has one */);
+        return 0;
+    }
+    g_no_console = 0;
+    return 1;
+}
+
+/* The parent's, which is the one there is; another process's is not looked for. */
+BOOL32 AttachConsole(uint32_t pid) {
+    if (g_no_console && pid != 0xFFFFFFFFu) {
+        SetLastError(ERR_INVALID_HANDLE);
+        return 0;
+    }
+    return AllocConsole();
+}
+
 uint64_t GetConsoleWindow(void) {
     return 0;
 }

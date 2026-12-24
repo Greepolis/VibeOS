@@ -126,3 +126,18 @@ void *vibeos_rtl_pages(size_t bytes) {
     g_host_pages_last = g_host_pool + at;
     return g_host_pages_last;
 }
+
+uint8_t *g_host_guarded, *g_host_image;
+void *g_host_fls;   /* the TEB's FlsSlots: a test switches fibers by changing it */
+
+void vibeos_rtl_page_guard(void *base) {
+    g_host_guarded = (uint8_t *)base;
+}
+
+void *vibeos_rtl_image_base(void) {
+    return g_host_image;
+}
+
+void **vibeos_rtl_fls_slot(void) {
+    return &g_host_fls;
+}
