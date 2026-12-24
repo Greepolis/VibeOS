@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# clang's static analyzer over the portable kernel, one file at a time.
+# clang's static analyzer over the portable kernel, a file to a core at a time.
 #
 #     scripts/dev/clang-analyze.sh [--sarif <dir>] [file.c ...]
 #
@@ -44,19 +44,37 @@ command -v "$CC" > /dev/null || { echo "clang-analyze=FAIL reason=no_clang"; exi
 known=scripts/dev/clang-analyze-known.txt
 
 n=0
-out=$(mktemp)
-for f in $files; do
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+
+# One file's analysis, its output and then its exit status kept under its name:
+# they run side by side, and are read below in the order of the list.
+analyse_one() {
+    local f=$1 name
+    name=$(echo "$f" | tr '/' '_')
     # unix.* is off: there is no malloc, no FILE and no fork in a kernel, and
     # its API checkers have nothing to say about ours. core, deadcode and
     # security stay.
     "$CC" --analyze -std=c11 -Iinclude -Ikernel -Ikernel/abi/linux \
         -Xclang -analyzer-disable-checker -Xclang unix \
-        -Xclang -analyzer-output=text -o /dev/null "$f" > "$out" 2>&1
+        -Xclang -analyzer-output=text -o /dev/null "$f" > "$dir/$name" 2>&1
+    echo $? > "$dir/$name.rc"
     if [ -n "$sarif" ]; then
         "$CC" --analyze -std=c11 -Iinclude -Ikernel -Ikernel/abi/linux \
             -Xclang -analyzer-disable-checker -Xclang unix \
-            -Xclang -analyzer-output=sarif \
-            -o "$sarif/$(echo "$f" | tr '/' '_').sarif" "$f" > /dev/null 2>&1
+            -Xclang -analyzer-output=sarif -o "$sarif/$name.sarif" "$f" > /dev/null 2>&1
+    fi
+}
+export -f analyse_one
+export CC dir sarif
+# shellcheck disable=SC2086
+printf '%s\n' $files | xargs -P "$(nproc)" -I{} bash -c 'analyse_one "$1"' _ {}
+
+for f in $files; do
+    out=$dir/$(echo "$f" | tr '/' '_')
+    if [ ! -f "$out.rc" ]; then
+        echo "clang-analyze=FAIL reason=not_analysed:$f"
+        exit 2
     fi
     while IFS= read -r line; do
         [ -n "$line" ] || continue
@@ -71,11 +89,14 @@ for f in $files; do
     if grep -q ': error: ' "$out"; then
         grep -m2 ': error: ' "$out"
         echo "clang-analyze=FAIL reason=does_not_compile:$f"
-        rm -f "$out"
+        exit 2
+    fi
+    if [ "$(cat "$out.rc")" -ne 0 ]; then
+        tail -3 "$out"
+        echo "clang-analyze=FAIL reason=clang_failed:$f"
         exit 2
     fi
 done
-rm -f "$out"
 # Without arguments, a run over a handful of files is a find that stopped
 # matching, not a clean tree (external review, 2026-10-07).
 nfiles=$(echo "$files" | wc -w)
