@@ -3209,6 +3209,22 @@ static const uint64_t *hw_walk_step(uint64_t entry) {
     return (const uint64_t *)(uintptr_t)next;
 }
 
+#define HW_OWNED_LEAF (0x000FFFFFFFFFF000ull | PTE_PRESENT | VIBEOS_PTE_OWNED)
+
+/* The next entry of `pt`, from `k` on, that is `want`; 512 for none.
+ *
+ * On its own, small and aligned: the walk below asks it of every entry of every
+ * process, and QEMU's translator chains two pieces of code only within a page.
+ * Inside the walk the loop came to lie across a page's end once, by nothing
+ * more than code before it growing, and svc-reclaim's unmaps went from five
+ * seconds to thirty - a boot was given up as wedged in the teardown after. */
+static __attribute__((noinline, aligned(128))) uint32_t hw_table_find(const uint64_t *pt, uint64_t want, uint32_t k) {
+    while (k < 512u && (pt[k] & HW_OWNED_LEAF) != want) {
+        k++;
+    }
+    return k;
+}
+
 /* out_va: the virtual address the surviving mapper holds it at.
  *
  * "A frame is still mapped" says a reference was lost; *where* says by whom and
@@ -3228,6 +3244,7 @@ static int hw_frame_still_mapped(uint64_t phys, uint32_t *out_pid,
      * was read as a lost reference and chased as a defect. Counting mappings
      * means counting address spaces, not tasks. */
     const uint64_t *seen[VIBEOS_HW_MAX_TASKS];
+    const uint64_t want = (phys & 0x000FFFFFFFFFF000ull) | PTE_PRESENT | VIBEOS_PTE_OWNED;
     int nseen = 0;
 
 
@@ -3289,19 +3306,15 @@ static int hw_frame_still_mapped(uint64_t phys, uint32_t *out_pid,
                     if (!pt) {
                         continue;
                     }
-                    for (k = 0; k < 512u; k++) {
-                        /* The ownership mark, not PTE_USER.
+                    for (k = 0; (k = hw_table_find(pt, want, k)) < 512u; k++) {
+                        /* Found by the ownership mark, not by PTE_USER.
                          *
                          * PTE_USER asks whether ring 3 can reach the page,
                          * which is a different question and misses exactly the
                          * cases that matter: a PROT_NONE thread guard is owned
                          * and unreachable, so a frame leaked or freed under one
                          * was invisible to this walk. */
-                        if ((pt[k] & PTE_PRESENT) == 0 ||
-                            (pt[k] & VIBEOS_PTE_OWNED) == 0) {
-                            continue;
-                        }
-                        if ((pt[k] & 0x000FFFFFFFFFF000ull) == phys) {
+                        {
                             if (out_pid) {
                                 *out_pid = hw_task_pid_of(&g_tasks[t]);
                             }
