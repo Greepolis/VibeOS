@@ -6315,7 +6315,7 @@ static void t_signals_l2(void) {
     {
         uint64_t fds, from, to;
         const int32_t *p;
-        uint32_t i, bad = 0;
+        uint32_t bad = 0;
 
         fresh(350);
         fds = kf_ualloc(8);
