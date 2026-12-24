@@ -597,11 +597,9 @@ true to report before they are worth a row, so L1 builds that first:
 - **A file is its directory entry.** The node id is where the 32-byte entry
   sits (sector and slot), which is the one thing FAT has that names a file
   without naming its path; every operation on a node reloads the entry from
-  there and refuses a slot that no longer holds a file (ENOENT). The known gap
-  is the one that follows from it: a description held across an unlink or a
-  rename loses its file, and after the slot is reused it names another. FAT has
-  no inode to keep; an in-memory one is a later step's work if a program needs
-  it.
+  there and refuses a slot that no longer holds a file (ENOENT). A file open
+  while its entry moves or goes keeps its number in memory (M-250): a rename or
+  an unlink used to leave the description on a slot the next file took.
 - **Writes in place**: `write_at` grows the chain as needed and zeroes the gap
   when the offset is past the end - FAT has no holes and a cluster comes back
   from the allocator with whatever its last file left; `truncate` cuts the
@@ -1101,8 +1099,7 @@ its oracle without them.)
   `rt_tgsigqueueinfo`; `SA_ONSTACK`, `SA_NODEFER`, `SA_RESETHAND` honoured.
 - **SIGCHLD** is raised when a child ends, with its pid, uid, status and how it
   ended. It never was.
-- **Not done, and said**: a real-time signal queued twice is delivered once
-  (the registry's gap on 129 and 297); signals sent to a process go to its
+- **Not done, and said**: signals sent to a process go to its
   leader rather than to any thread that does not block them; SIGCHLD on stop
   and continue, `SA_NOCLDWAIT`, and a parent that ignores SIGCHLD reaping its
   children automatically.

@@ -659,6 +659,8 @@ void kf_reset(void) {
     vibeos_flk_reset();
     vibeos_ptimer_set_lock(kf_pipe_lock, kf_pipe_unlock);
     vibeos_ptimer_reset();
+    vibeos_sigq_set_lock(kf_pipe_lock, kf_pipe_unlock);
+    vibeos_sigq_reset();
     /* A pool that is ready, as the machine's is a second after boot; a test
      * that wants the wait empties it with vibeos_random_reset. */
     vibeos_random_set_lock(kf_pipe_lock, kf_pipe_unlock);
@@ -1126,7 +1128,12 @@ int ks_signal_send(int slot, uint32_t sig, const vibeos_siginfo_t *info) {
         (g_t[slot].id.sig_blocked & (1ull << sig)) == 0u) {
         return 0;
     }
-    if ((g_t[slot].id.sig_pending & (1ull << sig)) == 0u) {
+    if ((g_t[slot].id.sig_pending & (1ull << sig)) != 0u) {
+        /* As the machine: a real-time one goes behind it. */
+        return sig >= VIBEOS_SIG_RT_FIRST && vibeos_sigq_add(slot, sig, info) != 0 ? VIBEOS_SIGNAL_NO_ROOM : 0;
+    }
+    vibeos_sigq_drop(slot, 1ull << sig);
+    {
         memset(&g_t[slot].info[sig], 0, sizeof(g_t[slot].info[sig]));
         if (info) {
             g_t[slot].info[sig] = *info;
@@ -1142,7 +1149,9 @@ int ks_signal_take(int slot, uint32_t sig, vibeos_siginfo_t *out) {
     if (out) {
         *out = g_t[slot].info[sig];
     }
-    g_t[slot].id.sig_pending &= ~(1ull << sig);
+    if (!vibeos_sigq_take(slot, sig, &g_t[slot].info[sig])) {
+        g_t[slot].id.sig_pending &= ~(1ull << sig);
+    }
     return 1;
 }
 const vibeos_siginfo_t *kf_siginfo(int slot, uint32_t sig) { return &g_t[slot].info[sig]; }

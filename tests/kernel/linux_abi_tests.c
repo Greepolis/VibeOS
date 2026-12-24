@@ -9754,7 +9754,7 @@ int test_linux_gaps(void) {
             }
             first = sys(128, set, 0, ts, 8, 0, 0, 0);
             second = sys(128, set, 0, ts, 8, 0, 0, 0);
-            gap(n, first == 34 && second == 34, "a real-time signal queued twice is taken twice");
+            expect(first == 34 && second == 34, "a real-time signal queued twice is taken twice");
         }
     }
 
@@ -9786,10 +9786,10 @@ int test_linux_gaps(void) {
         gap(314, SYS3(314, 0, at, 0) == 0, "SCHED_DEADLINE");
     }
 
-    /* setrlimit (160) and prlimit64 (302), L2: RLIMIT_SIGPENDING is kept, not
-     * enforced - a second queued signal past a limit of one is still queued.
-     * (RLIMIT_AS was this gap until the external review of 2026-10-07 had it
-     * enforced, with MEMLOCK and STACK.) */
+    /* setrlimit (160) and prlimit64 (302), L2: a second queued signal past a
+     * RLIMIT_SIGPENDING of one is EAGAIN (this gap until M-271; RLIMIT_AS was
+     * it before). The gap now is RLIMIT_RTTIME: a real-time task that runs past
+     * it without blocking gets SIGXCPU on Linux, and nothing here. */
     {
         uint64_t nl, qi;
         uint32_t n;
@@ -9809,7 +9809,23 @@ int test_linux_gaps(void) {
             ks_id(self)->sig_blocked = 1ull << 34;
             (void)SYS3(129, 73, 34, qi);
             r = SYS3(129, 73, 34, qi);
-            gap(n, r == -VIBEOS_EAGAIN, "a queued signal past RLIMIT_SIGPENDING is EAGAIN");
+            expect(r == -VIBEOS_EAGAIN, "a queued signal past RLIMIT_SIGPENDING is EAGAIN");
+            {
+                uint64_t sp = kf_ualloc(8);
+
+                ((uint64_t *)kf_uptr(nl))[0] = 1000;   /* microseconds */
+                ((uint64_t *)kf_uptr(nl))[1] = VIBEOS_RLIM_INFINITY;
+                if (n == 160) {
+                    r = SYS2(160, LINUX_RLIMIT_RTTIME, nl);
+                } else {
+                    r = SYS4(302, 0, LINUX_RLIMIT_RTTIME, nl, 0);
+                }
+                *(int32_t *)kf_uptr(sp) = 1;
+                r |= SYS3(144, 0, LINUX_SCHED_FIFO, sp);
+                kf_cpu(100, 1);
+                gap(n, r == 0 && (ks_id(self)->sig_pending & (1ull << VIBEOS_SIGXCPU)) != 0u,
+                    "RLIMIT_RTTIME: a real-time task that never blocks gets SIGXCPU");
+            }
         }
     }
 

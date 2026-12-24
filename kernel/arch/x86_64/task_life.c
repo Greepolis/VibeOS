@@ -1380,7 +1380,7 @@ uint64_t g_core_wakes;
  *
  * A waiter that looked just before the change and parks just after this misses
  * it and looks at its next tick, which is what all of them did before. */
-void hw_wake_parked(void) {
+static void hw_end_parks(void) {
     uint64_t rflags;
     uint32_t i, me;
 
@@ -1398,6 +1398,12 @@ void hw_wake_parked(void) {
     if (rflags & 0x200ull) {
         __asm__ __volatile__("sti" ::: "memory");
     }
+}
+
+void hw_wake_parked(void) {
+    uint32_t i;
+
+    hw_end_parks();
     /* A console reader is BLOCKED, not parked. Asked without the lock, which
      * is then taken only when there is one. */
     for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
@@ -2276,6 +2282,7 @@ int hw_signal_raise(int task_index, uint32_t sig) {
 int hw_signal_send(int task_index, uint32_t sig, const vibeos_siginfo_t *info) {
     hw_task_t *t;
     vibeos_procstate_t *ps;
+    int r = 0;
 
     if (task_index < 0 || task_index >= VIBEOS_HW_MAX_TASKS || sig == 0u || sig > VIBEOS_HW_SIG_MAX) {
         return -1;
@@ -2350,10 +2357,17 @@ int hw_signal_send(int task_index, uint32_t sig, const vibeos_siginfo_t *info) {
     }
     /* The reason goes in with the bit, under the task's signal lock, so that
      * delivery never reads one half-written. A signal already pending keeps
-     * the reason it was first raised with: one bit, one record. */
+     * the reason it was first raised with: one bit, one record. A real-time
+     * one is a message, and goes in line behind it (M-271). */
     t = &g_tasks[task_index];
     hw_spin_lock_named(&t->sig_lock, __func__);
-    if ((t->id.sig_pending & (1ull << sig)) == 0u) {
+    if ((t->id.sig_pending & (1ull << sig)) != 0u) {
+        if (sig >= VIBEOS_SIG_RT_FIRST && vibeos_sigq_add(task_index, sig, info) != 0) {
+            r = VIBEOS_SIGNAL_NO_ROOM;
+        }
+    } else {
+        /* Any left from pending ones thrown away whole, as exec does. */
+        vibeos_sigq_drop(task_index, 1ull << sig);
         if (info) {
             t->sig_info[sig] = *info;
         } else {
@@ -2376,7 +2390,12 @@ int hw_signal_send(int task_index, uint32_t sig, const vibeos_siginfo_t *info) {
         (void)hw_task_set_state(task_index, HW_TASK_READY, __func__);
         HW_TASK_MARK(task_index, ready_by, "signal_wake");
     }
-    return 0;
+    /* And one waiting in a call, on another core, looks now rather than at its
+     * next tick (M-271). One running its program hears of it at the tick. */
+    if (task_index != hw_current_task()) {
+        hw_end_parks();
+    }
+    return r;
 }
 
 /* A stop taken on the way out of a system call is a stop there, not at the next
@@ -2434,7 +2453,10 @@ int hw_signal_take(int task_index, uint32_t sig, vibeos_siginfo_t *out) {
         if (out) {
             *out = t->sig_info[sig];
         }
-        __sync_fetch_and_and(&t->id.sig_pending, ~(1ull << sig));
+        /* The next in line takes its place, and the signal stays pending. */
+        if (!vibeos_sigq_take(task_index, sig, &t->sig_info[sig])) {
+            __sync_fetch_and_and(&t->id.sig_pending, ~(1ull << sig));
+        }
     }
     hw_spin_unlock(&t->sig_lock);
     return had;

@@ -1448,6 +1448,16 @@ static void hw_ptimer_unlock(void) {
     hw_spin_unlock(&g_ptimer_lock);
 }
 
+static hw_lock_t g_sigq_lock;
+
+static void hw_sigq_lock(void) {
+    hw_spin_lock_named(&g_sigq_lock, "vibeos_sigq");
+}
+
+static void hw_sigq_unlock(void) {
+    hw_spin_unlock(&g_sigq_lock);
+}
+
 static void hw_fdtable_page_free(void *p) {
     hw_free_page_why(p, "fdtable page");
 }
@@ -1537,6 +1547,8 @@ void hw_pipe_init(void) {
     vibeos_flk_reset();
     vibeos_ptimer_set_lock(hw_ptimer_lock, hw_ptimer_unlock);
     vibeos_ptimer_reset();
+    vibeos_sigq_set_lock(hw_sigq_lock, hw_sigq_unlock);
+    vibeos_sigq_reset();
     hw_random_init();
     vibeos_tty_reset();
     vibeos_fdtable_set_pages(hw_fdtable_page, hw_fdtable_page_free);

@@ -7,7 +7,7 @@
  * write path (FSIZE: SIGXFSZ and EFBIG), brk (DATA), fork and clone (NPROC,
  * for a user who is not root) and two CPU-time timers in the process-timer
  * table (CPU: SIGXCPU every second past the soft limit, SIGKILL at the hard
- * one). The rest are kept and reported, and say so in the registry.
+ * one). Others since: AS, MEMLOCK, STACK, MSGQUEUE, SIGPENDING. The rest are kept and reported, and say so in the registry.
  *
  * Priorities are the scheduler's nice, per task, which is what Linux's
  * PRIO_PROCESS names too. */

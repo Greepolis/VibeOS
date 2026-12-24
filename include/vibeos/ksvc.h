@@ -51,6 +51,7 @@
 #include "vibeos/pageinfo.h"
 #include "vibeos/exec_stats.h"
 #include "vibeos/siginfo.h"
+#include "vibeos/sigqueue.h"
 #include "vibeos/sched_policy.h"
 
 /* A saved user register state: the trap frame a syscall arrived with. Opaque
@@ -136,8 +137,10 @@ void ks_wake_waiters(void);            /* data, room or an end of file appeared 
 int ks_signal_interrupts(int slot);    /* must a wait end, for a signal?           */
 int ks_signal_raise(int slot, uint32_t sig);   /* from the kernel           */
 /* Raise with a reason. A signal already pending keeps the reason it came with
- * (Linux's rule for the standard signals; queued real-time ones are not kept
- * apart yet). 0, or -1 if the task cannot take one. */
+ * (Linux's rule for the standard signals); a real-time one goes in line behind
+ * it with its own (M-271). 0, -1 if the task cannot take one, or
+ * VIBEOS_SIGNAL_NO_ROOM: the signal is pending, and this one of it is lost. */
+#define VIBEOS_SIGNAL_NO_ROOM 1
 int ks_signal_send(int slot, uint32_t sig, const vibeos_siginfo_t *info);
 /* Take `sig` off the pending set with its reason: 1 if it was pending. Raise and
  * take are one critical section each, so a reason is never read half-written. */

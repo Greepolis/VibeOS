@@ -686,6 +686,37 @@ static long linux_sys_rt_sigtimedwait(uint64_t set_uptr, uint64_t info_uptr,
 /* rt_sigqueueinfo() and rt_tgsigqueueinfo(): a signal with a reason the sender
  * wrote. Only to itself may a program claim a code that says the kernel or kill
  * sent it (si_code >= 0, or SI_TKILL); anything else could forge a sender. */
+/* Send a signal with its value, as a message is sent: a real-time one is
+ * queued behind any before it (M-271), and one there is no room for is EAGAIN -
+ * past the RLIMIT_SIGPENDING of the user it is for, or this machine's own line.
+ * kill's (SI_USER) is not refused: it arrives as one of those already waiting.
+ * Under the scheduler's lock. */
+static long linux_signal_queue(int target, uint32_t sig, const vibeos_siginfo_t *why) {
+    const vibeos_procstate_t *ps = ks_ps(target);
+    int message = sig >= VIBEOS_SIG_RT_FIRST && why->from == VIBEOS_SIG_FROM_QUEUE && why->code != LINUX_SI_USER;
+
+    if (message && ps) {
+        uint64_t waiting = 0, set;
+        uint32_t i;
+
+        for (i = 0; i < ks_slots(); i++) {
+            const vibeos_procstate_t *o = ks_ps((int)i);
+
+            if (o && o->cred.uid == ps->cred.uid) {
+                for (set = ks_id((int)i)->sig_pending; set != 0u; set &= set - 1u) {
+                    waiting++;
+                }
+                waiting += vibeos_sigq_count((int)i);
+            }
+        }
+        if (waiting >= ps->rlim_cur[LINUX_RLIMIT_SIGPENDING]) {
+            return -VIBEOS_EAGAIN;
+        }
+    }
+    /* A task on its way out takes nothing, and that is not an error: see kill. */
+    return ks_signal_send(target, sig, why) == VIBEOS_SIGNAL_NO_ROOM && message ? -VIBEOS_EAGAIN : 0;
+}
+
 static long linux_sys_rt_sigqueueinfo(uint64_t tgid, uint64_t tid, uint64_t sig,
                                       uint64_t info_uptr, int to_thread) {
     linux_siginfo_t in;
@@ -727,8 +758,7 @@ static long linux_sys_rt_sigqueueinfo(uint64_t tgid, uint64_t tid, uint64_t sig,
     } else if (sig == 0u) {
         r = 0;
     } else {
-        (void)ks_signal_send(target, (uint32_t)sig, &why);   /* exiting: see kill */
-        r = 0;
+        r = linux_signal_queue(target, (uint32_t)sig, &why);
     }
     ks_unlock(ks_sched_lock());
     return r;
@@ -855,10 +885,7 @@ static long linux_sys_pidfd_send_signal(uint64_t fd, uint64_t sig, uint64_t info
     } else if (!linux_signal_permitted(slot, (uint32_t)sig)) {
         r = -VIBEOS_EPERM;
     } else {
-        if (sig != 0u) {
-            (void)ks_signal_send(slot, (uint32_t)sig, &why);   /* exiting: see kill */
-        }
-        r = 0;
+        r = sig != 0u ? linux_signal_queue(slot, (uint32_t)sig, &why) : 0;
     }
     ks_unlock(ks_sched_lock());
     vibeos_file_put(f);

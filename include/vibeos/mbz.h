@@ -44,6 +44,7 @@ typedef enum {
     VIBEOS_MBZ_RANDOM_UNLOCKED,     /* the random pool was used with no lock registered (L2)       */
     VIBEOS_MBZ_PE_MALFORMED,        /* a structurally impossible PE image (docs/abi/windows.md W1) */
     VIBEOS_MBZ_MOUNT_COPIED,        /* a filesystem entered through a copy of its mount (M-174)    */
+    VIBEOS_MBZ_SIGQ_UNLOCKED,       /* the queued signals were used with no lock registered (M-271) */
     VIBEOS_MBZ_COUNT
 } vibeos_mbz_id_t;
 

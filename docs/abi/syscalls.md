@@ -9,8 +9,8 @@ the registry, not this page; `check.sh` fails while the two differ.
 
 | State | Count | What the kernel answers |
 | --- | --- | --- |
-| done | 240 | through its row |
-| partial | 34 | through its row, with the gap named |
+| done | 242 | through its row |
+| partial | 32 | through its row, with the gap named |
 | missing | 15 | ENOSYS, and the boot gate fails naming the number |
 | deferred | 50 | ENOSYS, and the boot gate fails naming the number |
 | refused | 34 | its errno, counted as refused - expected, never a failure |
@@ -165,7 +165,7 @@ calls, outside the Linux number space, are listed last.
 | 126 | `capset` | missing | L9 | ENOSYS |  | the security goals of docs/vision.md |
 | 127 | `rt_sigpending` | done | - | - | `sig.c` |  |
 | 128 | `rt_sigtimedwait` | done | - | - | `sig.c` |  |
-| 129 | `rt_sigqueueinfo` | partial | L2 | - | `sig.c` | a real-time signal sent twice before it is taken is delivered once: Linux queues each, this kernel keeps one per signal |
+| 129 | `rt_sigqueueinfo` | done | - | - | `sig.c` |  |
 | 130 | `rt_sigsuspend` | done | - | - | `sig.c` |  |
 | 131 | `sigaltstack` | done | - | - | `sig.c` |  |
 | 132 | `utime` | done | - | - | `names.c` |  |
@@ -196,7 +196,7 @@ calls, outside the Linux number space, are listed last.
 | 157 | `prctl` | done | - | - | `proc.c` |  |
 | 158 | `arch_prctl` | done | - | - | `proc.c` |  |
 | 159 | `adjtimex` | partial | R | - | `timer.c` | reads the clock's state; setting it is refused, EPERM, as clock_settime is |
-| 160 | `setrlimit` | partial | L2 | - | `limits.c` | NOFILE, FSIZE, DATA, NPROC, CPU, AS, MEMLOCK and STACK are enforced; the rest are kept and reported |
+| 160 | `setrlimit` | partial | L2 | - | `limits.c` | NOFILE, FSIZE, DATA, NPROC, CPU, AS, MEMLOCK, STACK, MSGQUEUE, SIGPENDING, NICE and RTPRIO are enforced; RTTIME is kept and reported, and there are no core dumps for CORE to bound |
 | 161 | `chroot` | missing | L8 | ENOSYS |  |  |
 | 162 | `sync` | done | - | - | `fs.c` |  |
 | 163 | `acct` | deferred | D | ENOSYS |  | no program in the corpus asks; revisit when one does |
@@ -333,7 +333,7 @@ calls, outside the Linux number space, are listed last.
 | 294 | `inotify_init1` | done | - | - | `inotify.c` |  |
 | 295 | `preadv` | done | - | - | `fs.c` |  |
 | 296 | `pwritev` | done | - | - | `fs.c` |  |
-| 297 | `rt_tgsigqueueinfo` | partial | L2 | - | `sig.c` | as rt_sigqueueinfo: one pending instance per signal |
+| 297 | `rt_tgsigqueueinfo` | done | - | - | `sig.c` |  |
 | 298 | `perf_event_open` | refused | R | ENOSYS |  | no performance-counter interface: a facility this kernel does not have |
 | 299 | `recvmmsg` | done | - | - | `net.c` |  |
 | 300 | `fanotify_init` | deferred | D | ENOSYS |  | no program in the corpus asks; revisit when one does |

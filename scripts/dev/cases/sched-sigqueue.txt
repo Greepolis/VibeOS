@@ -1,0 +1,34 @@
+# Real-time signals in line (M-271): kernel/sched/sigqueue.c, against its model.
+#
+# Target source: kernel/sched/sigqueue.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/sched/sigqueue.c scripts/dev/cases/sched-sigqueue.txt
+
+### the first found is taken, not the oldest
+--- old
+(!first || g_sq[i].seq < first->seq)
++++ new
+!first
+
+### one task may fill the table
+--- old
+    if (room && mine < VIBEOS_SIGQ_PER_TASK) {
++++ new
+    if (room) {
+
+### a timer's every expiry is another signal
+--- old
+q->info.code == info->code) {
++++ new
+q->info.code == info->code && mine == 0u) {
+
+### a task's end leaves its signals in the table
+--- old
+            put_back(&g_sq[i]);
++++ new
+            ;
+
+### no lock is not counted (sigq_unlocked)
+--- old
+        vibeos_mbz_hit(VIBEOS_MBZ_SIGQ_UNLOCKED, 0);
++++ new
+        ;

@@ -347,6 +347,35 @@ static int l2_checks(void) {
         }
         sigprocmask(SIG_SETMASK, &old, NULL);
     }
+    /* Real-time signals are messages: each one sent is taken, in order (M-271). */
+    {
+        struct timespec now = {0, 0};
+        union sigval v;
+        siginfo_t si;
+        int i;
+
+        sigemptyset(&set);
+        sigaddset(&set, SIGRTMIN);
+        sigprocmask(SIG_BLOCK, &set, &old);
+        for (i = 1; i <= 3; i++) {
+            v.sival_int = i;
+            if (sigqueue(getpid(), SIGRTMIN, v) != 0) {
+                printf("SIG_FAIL: sigqueue of a real-time signal, number %d\n", i);
+                ok = 0;
+            }
+        }
+        for (i = 1; i <= 3; i++) {
+            if (sigtimedwait(&set, &si, &now) != SIGRTMIN || si.si_value.sival_int != i) {
+                printf("SIG_FAIL: real-time signal %d of 3 was not the one taken\n", i);
+                ok = 0;
+            }
+        }
+        if (sigtimedwait(&set, &si, &now) != -1) {
+            printf("SIG_FAIL: a fourth real-time signal nobody sent\n");
+            ok = 0;
+        }
+        sigprocmask(SIG_SETMASK, &old, NULL);
+    }
     if (ok) {
         printf("SIG_L2_OK: siginfo, ucontext, sigaltstack, sigqueue, sigtimedwait, sigsuspend, pause, SIGCHLD\n");
         fflush(stdout);

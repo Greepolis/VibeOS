@@ -25,6 +25,7 @@
 #include "vibeos/services.h"
 #include "vibeos/exec_stats.h"
 #include "arch_hw_internal.h"
+#include "vibeos/sigqueue.h"
 #include "vibeos/account.h"
 #include "vibeos/forkguard.h"
 #include "vibeos/sched_policy.h"
@@ -464,6 +465,9 @@ void hw_task_release(int i) {
      * claims it, charging the new tenant's time to the old one's history. */
     if (i >= 0 && i < VIBEOS_HW_MAX_TASKS) {
         vibeos_sched_policy_forget((uint32_t)i);
+        /* And the signals nobody took, which would hold their places in the
+         * line for a task that has ended (M-271). */
+        vibeos_sigq_drop(i, ~0ull);
     }
     if (i >= 0) {
         (void)hw_task_set_state(i, HW_TASK_FREE, __func__);
