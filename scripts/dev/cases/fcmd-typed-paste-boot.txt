@@ -1,0 +1,20 @@
+# What M-162 was, on the Windows build: a name and its Enter found waiting
+# together are a paste to FinalCommander, and the Enter is dropped.
+#
+# Target source: tests/linux/musl_fcmd.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py tests/linux/musl_fcmd.c scripts/dev/cases/fcmd-typed-paste-boot.txt
+#
+# Expect: fcmd_exe_failed:F7_made_no_directory, the name on the screen and the
+# program waiting - the failure seen about one boot in six under load.
+
+### the name and Enter in one write
+--- old
+    keys("madebyf7");
+    if (!drawn(from, "madebyf7", 30000)) {
+        fail("the name typed was not drawn");
+    }
+    drain(300);
+    keys("\r");
++++ new
+    keys("madebyf7\r");
+    drain(1000);

@@ -244,6 +244,33 @@ static int shows(size_t from, const char *word, long ms) {
     }
 }
 
+/* Whether the characters of `word` have been drawn since `from`, in order and
+ * whatever escapes between them, waiting up to `ms`: a program that writes only
+ * the cells that changed does not print a word whole. */
+static int drawn(size_t from, const char *word, long ms) {
+    long end = now_ms() + ms;
+
+    for (;;) {
+        const char *w = word;
+
+        drain(100);
+        for (size_t i = from; i < g_len && *w; i++) {
+            if (g_buf[i] == 0x1b && i + 1 < g_len && g_buf[i + 1] == '[') {
+                for (i += 2; i < g_len && !(g_buf[i] >= 0x40 && g_buf[i] <= 0x7e); i++) {
+                }
+            } else if (g_buf[i] == *w) {
+                w++;
+            }
+        }
+        if (!*w) {
+            return 1;
+        }
+        if (now_ms() > end) {
+            return 0;
+        }
+    }
+}
+
 static void keys(const char *s) {
     if (write(g_m, s, strlen(s)) != (ssize_t)strlen(s)) {
         fail("the terminal refused a key");
@@ -268,6 +295,7 @@ static int exited(long ms, int *status) {
 
 int main(int argc, char **argv) {
     char dir[64], marker[96], made[96];
+    size_t from;
     struct winsize ws = {30, 100, 0, 0};
     struct stat st;
     int status = 0, fd;
@@ -328,12 +356,23 @@ int main(int argc, char **argv) {
     drain(800);
 
     /* F7: a new directory, named and confirmed. */
+    from = g_len;
     keys("\x1b[18~");
-    drain(1500);
-    /* The name and Enter apart: in one write a terminal program can take the
-     * whole as a paste, Enter included. */
-    keys("madebyf7");
+    if (!drawn(from, "Create the directory", 30000)) {
+        fail("F7 asked for no name");
+    }
     drain(800);
+    /* Enter only once the name is on the screen. Keys the program finds waiting
+     * together, a line's end among them, it takes for a paste, and a paste into
+     * a one-line field loses its Enter (read_input_loop_with, pasted). Eight
+     * tenths of a second stood here instead, and one boot in six under load was
+     * slower than that (M-162). */
+    from = g_len;
+    keys("madebyf7");
+    if (!drawn(from, "madebyf7", 30000)) {
+        fail("the name typed was not drawn");
+    }
+    drain(300);
     keys("\r");
     {
         long end = now_ms() + 15000;
