@@ -243,6 +243,18 @@ static void t_system(void) {
            sbi->active_processors_mask == 0xFu, "SystemBasicInformation: the page, the processors");
     expect(nt(VIBEOS_NT_NR_NtQuerySystemInformation, VIBEOS_NT_SYSTEM_BASIC_INFORMATION, buf, 60, 0, 0) ==
                ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH), "and a mismatched length");
+    {
+        uint64_t pb = kf_ualloc(VIBEOS_NT_SYSTEM_PERFORMANCE_SIZE);
+        const uint32_t *pi = (const uint32_t *)kf_uptr(pb);
+
+        expect(nt(VIBEOS_NT_NR_NtQuerySystemInformation, VIBEOS_NT_SYSTEM_PERFORMANCE_INFORMATION, pb,
+                  VIBEOS_NT_SYSTEM_PERFORMANCE_SIZE, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   pi[11] == (uint32_t)vibeos_mm_stats()->frames_free &&
+                   pi[11] + pi[12] == pi[13] && pi[13] == sbi->physical_pages &&
+                   nt(VIBEOS_NT_NR_NtQuerySystemInformation, VIBEOS_NT_SYSTEM_PERFORMANCE_INFORMATION, pb, 64, 0, 0) ==
+                       ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH),
+               "SystemPerformanceInformation: the pages free and in use add up to the machine's");
+    }
     expect(nt(VIBEOS_NT_NR_NtQuerySystemInformation, 5, buf, 64, 0, 0) ==
                ST(VIBEOS_STATUS_INVALID_INFO_CLASS), "a class W1 does not answer");
     {
@@ -729,10 +741,12 @@ static long open_file(uint64_t *h, uint32_t access, const char *nt_path) {
 /* The ShareAccess create_file passes: everything, unless a test says. */
 static uint32_t g_share = 7u;
 
+static uint32_t g_attributes;   /* NtCreateFile's FileAttributes */
+
 static long create_file(uint64_t *h, uint64_t *info, uint32_t access, const char *nt_path,
                         uint32_t disposition, uint32_t options) {
     uint64_t out = kf_ualloc(8), iosb = kf_ualloc(16);
-    uint64_t rest[7] = { 0, 0, g_share, disposition, options, 0, 0 };
+    uint64_t rest[7] = { 0, g_attributes, g_share, disposition, options, 0, 0 };
     long r;
 
     kf_next_sp(stack_args(rest, 7));
@@ -1091,8 +1105,29 @@ static void t_file_information(void) {
     b[0] = 1;
     expect(file_info(1, h, buf, 1, 13, &n) == ST(VIBEOS_STATUS_CANNOT_DELETE),
            "a read-only file is not given up for deletion");
-    expect(create_file(&h2, &info, rw, "\\??\\C:\\tmp\\moved.txt", 1, 0x1000u) == ST(VIBEOS_STATUS_CANNOT_DELETE),
+    expect(create_file(&h2, &info, VIBEOS_DELETE, "\\??\\C:\\tmp\\moved.txt", 1, 0x1000u) ==
+               ST(VIBEOS_STATUS_CANNOT_DELETE),
            "nor opened to be deleted on close");
+    expect(create_file(&h2, &info, VIBEOS_GENERIC_WRITE, "\\??\\C:\\tmp\\moved.txt", 1, 0) ==
+                   ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               create_file(&h2, &info, VIBEOS_GENERIC_READ, "\\??\\C:\\tmp\\moved.txt", 5, 0) ==
+                   ST(VIBEOS_STATUS_ACCESS_DENIED), "nor to be written or overwritten, by root neither");
+    expect(create_file(&h2, &info, VIBEOS_GENERIC_READ,
+                       "\\??\\volume{6F69622D-6f73-4943-8a3a-000000000001}\\tmp\\moved.txt", 1, 0) ==
+                   ST(VIBEOS_STATUS_SUCCESS) && nt(VIBEOS_NT_NR_NtClose, h2, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               create_file(&h2, &info, VIBEOS_GENERIC_READ,
+                           "\\??\\Volume{6f69622d-6f73-4943-8a3a-000000000002}\\tmp\\moved.txt", 1, 0) ==
+                   ST(VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND), "the volume by its own name, and no other one");
+    expect(create_file(&h2, &info, rw, "\\??\\C:\\tmp\\wh?t.txt", 2, 0) == ST(VIBEOS_STATUS_OBJECT_NAME_INVALID),
+           "no file is made whose name is a pattern");
+    g_attributes = 0x01u;
+    expect(create_file(&h2, &info, rw, "\\??\\C:\\tmp\\born.txt", 2, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               file_info(0, h2, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) && (*(uint32_t *)(b + 32) & 1u) == 1u,
+           "a file may be made read-only, by a handle that writes it");
+    g_attributes = 0;
+    expect(nt(VIBEOS_NT_NR_NtClose, h2, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               create_file(&h2, &info, rw, "\\??\\C:\\tmp\\born.txt", 1, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED),
+           "and the next one does not");
     memset(b, 0, 40);
     expect(file_info(1, h, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
                file_info(0, h, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) && (*(uint32_t *)(b + 32) & 1u) == 1u,

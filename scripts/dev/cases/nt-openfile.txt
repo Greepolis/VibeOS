@@ -12,9 +12,9 @@
 
 ### every drive is C:
 --- old
-    if ((n->chars[4] != 'C' && n->chars[4] != 'c') || n->chars[5] != ':') {
+    } else if ((n->chars[4] != 'C' && n->chars[4] != 'c') || n->chars[5] != ':') {
 +++ new
-    if (n->chars[5] != ':') {
+    } else if (n->chars[5] != ':') {
 
 ### a missing file is not "not found"
 --- old
@@ -208,9 +208,9 @@
 
 ### an overwrite comes before the share check (W4 step 7)
 --- old
-    f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u & ~umask, &err);
+    f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC,
 +++ new
-    f = vibeos_open_path(&w, flags, 0644u & ~umask, &err);
+    f = vibeos_open_path(&w, flags,
 
 
 ### an NT lock is advisory (W4 step 7)
@@ -345,9 +345,9 @@
 
 ### a file NT makes ignores the umask (M-288; "a file NT makes takes the process's umask")
 --- old
-    f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u & ~umask, &err);
+                         ((file_attributes & NT_ATTR_READONLY) ? 0444u : 0644u) & ~umask, &err);
 +++ new
-    f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u, &err);
+                         0644u, &err);
 
 ### a delete does not look again at what it judged (#195)
 --- old

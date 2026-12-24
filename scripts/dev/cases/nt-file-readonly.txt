@@ -33,3 +33,27 @@
             return replace ? VIBEOS_STATUS_NOT_SUPPORTED : VIBEOS_STATUS_OBJECT_NAME_COLLISION;
 +++ new
             return VIBEOS_STATUS_NOT_SUPPORTED;
+
+### a file made read-only is made writable
+--- old
+                         ((file_attributes & NT_ATTR_READONLY) ? 0444u : 0644u) & ~umask, &err);
++++ new
+                         0644u & ~umask, &err);
+
+### a read-only file is opened to be written
+--- old
+        if ((may & VIBEOS_MAY_WRITE) && nt_kept_readonly(w.node.mode, isdir)) {
++++ new
+        if (0) {
+
+### any volume's name is this one's
+--- old
+    if (volume[i] == 0) {
++++ new
+    if (i > 7u) {
+
+### a wildcard is a name like any other
+--- old
+        if (c < 0x20u || c == '?' || c == '*' || c == '<' || c == '>' || c == '|' || c == '"') {
++++ new
+        if (c < 0x20u) {

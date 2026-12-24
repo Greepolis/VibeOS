@@ -77,8 +77,30 @@ static long nt_random(uint64_t buf, uint32_t len, uint64_t ret_len) {
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
 }
 
+/* SystemPerformanceInformation: the pages free and the pages in use. The I/O,
+ * cache and pool counters after them are zero - nothing here counts them. */
+static long nt_system_performance(uint64_t buf, uint32_t len, uint64_t ret_len) {
+    uint8_t b[VIBEOS_NT_SYSTEM_PERFORMANCE_SIZE];
+    const vibeos_mm_stats_t *st = vibeos_mm_stats();
+    uint32_t i, got = sizeof(b);
+
+    if (len < sizeof(b)) {
+        return NT_STATUS(VIBEOS_STATUS_INFO_LENGTH_MISMATCH);
+    }
+    for (i = 0; i < sizeof(b); i++) {
+        b[i] = 0;
+    }
+    *(uint32_t *)(void *)(b + VIBEOS_NT_SPI_AVAILABLE_PAGES) = (uint32_t)st->frames_free;
+    *(uint32_t *)(void *)(b + VIBEOS_NT_SPI_COMMITTED_PAGES) = (uint32_t)(st->frames_total - st->frames_free);
+    *(uint32_t *)(void *)(b + VIBEOS_NT_SPI_COMMIT_LIMIT) = (uint32_t)st->frames_total;
+    if (nt_copy_out(buf, b, sizeof(b)) != 0 || (ret_len != 0u && nt_copy_out(ret_len, &got, sizeof(got)) != 0)) {
+        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+    }
+    return NT_STATUS(VIBEOS_STATUS_SUCCESS);
+}
+
 /* NtQuerySystemInformation(Class, Buffer, Length, ReturnLength). W1 answers
- * SystemBasicInformation; any other class is STATUS_INVALID_INFO_CLASS, and a
+ * SystemBasicInformation, and the class above; any other class is STATUS_INVALID_INFO_CLASS, and a
  * length other than the structure's STATUS_INFO_LENGTH_MISMATCH with nothing
  * written. The user address range is Windows' own until W3 decides where an NT
  * process's allocations go. */
@@ -92,6 +114,9 @@ static long nt_query_system_information(uint64_t cls, uint64_t buf, uint64_t len
 
     if ((uint32_t)cls == VIBEOS_NT_SYSTEM_VIBEOS_RANDOM) {
         return nt_random(buf, (uint32_t)len, ret_len);
+    }
+    if ((uint32_t)cls == VIBEOS_NT_SYSTEM_PERFORMANCE_INFORMATION) {
+        return nt_system_performance(buf, (uint32_t)len, ret_len);
     }
     if ((uint32_t)cls != VIBEOS_NT_SYSTEM_BASIC_INFORMATION) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_INFO_CLASS);

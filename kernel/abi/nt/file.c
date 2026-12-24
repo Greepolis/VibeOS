@@ -367,8 +367,8 @@ static int nt_windows_dir(char *path, uint32_t cap) {
 }
 
 uint32_t nt_vfs_path(const nt_name_t *n, char *out, uint32_t cap) {
-    static const char prefix[] = "\\??\\";
-    uint32_t i, o = 0, units = 1;
+    static const char prefix[] = "\\??\\", volume[] = VIBEOS_NT_VOLUME_NAME;
+    uint32_t i, o = 0, units = 1, at = 6;
 
     if (n->len < 7u) {
         return VIBEOS_STATUS_OBJECT_NAME_INVALID;
@@ -378,13 +378,18 @@ uint32_t nt_vfs_path(const nt_name_t *n, char *out, uint32_t cap) {
             return VIBEOS_STATUS_OBJECT_PATH_SYNTAX_BAD;
         }
     }
-    if ((n->chars[4] != 'C' && n->chars[4] != 'c') || n->chars[5] != ':') {
+    for (i = 0; volume[i] && 4u + i < n->len && (n->chars[4u + i] | (volume[i] >= 'A' ? 0x20u : 0u)) ==
+                                                    ((uint8_t)volume[i] | (volume[i] >= 'A' ? 0x20u : 0u)); i++) {
+    }
+    if (volume[i] == 0) {
+        at = 4u + i;   /* the volume by its own name: what follows is what follows C: */
+    } else if ((n->chars[4] != 'C' && n->chars[4] != 'c') || n->chars[5] != ':') {
         return VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND;   /* no other drive exists */
     }
-    if (n->chars[6] != '\\') {
+    if (at >= n->len || n->chars[at] != '\\') {
         return VIBEOS_STATUS_OBJECT_NAME_INVALID;
     }
-    for (i = 6; i < n->len; i += units) {
+    for (i = at; i < n->len; i += units) {
         uint32_t c = n->chars[i];
         uint8_t u[4];
         uint32_t k, len;
@@ -399,6 +404,11 @@ uint32_t nt_vfs_path(const nt_name_t *n, char *out, uint32_t cap) {
         }
         if (c == 0u || c == '/') {
             return VIBEOS_STATUS_OBJECT_NAME_INVALID;   /* '/' would split a name */
+        }
+        /* What no Windows name holds: a wildcard above all, which would
+         * otherwise name a file whose name is a pattern. */
+        if (c < 0x20u || c == '?' || c == '*' || c == '<' || c == '>' || c == '|' || c == '"') {
+            return VIBEOS_STATUS_OBJECT_NAME_INVALID;
         }
         if (c < 0x80u) {
             u[0] = c == '\\' ? (uint8_t)'/' : (uint8_t)c;
@@ -457,6 +467,8 @@ static uint32_t nt_status_of_open(long err) {
 static const nt_type_t g_file_type = {
     "File", NT_FILE_ALL_ACCESS, 0x00120089u, 0x00120116u, 0x001200A0u, 0, 0,
 };
+
+#define NT_ATTR_READONLY  0x01u
 
 /* A file nobody may write is Windows' read-only one, and that is not deleted
  * until the attribute is taken off - whoever asks, root as well (WO-068). Not
@@ -539,7 +551,8 @@ static int nt_parent_of(const vibeos_path_t *w, vibeos_fs_node_t *dir) {
  * the file as it was - an OVERWRITE refused for permission must not have
  * truncated anything. */
 static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa, uint64_t iosb_u,
-                             uint32_t share, uint32_t disposition, uint32_t options) {
+                             uint32_t share, uint32_t disposition, uint32_t options,
+                             uint32_t file_attributes) {
     nt_name_t name;
     uint32_t attributes = 0, st, access, flags, info, may;
     char path[VIBEOS_FILE_PATH], root[VIBEOS_PATH_MAX];
@@ -630,6 +643,11 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
         if (may != 0u && vibeos_cred_may(&who, 0, w.node.mode, w.node.uid, w.node.gid, may) != 0) {
             return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
         }
+        /* Nobody writes a read-only file, root neither, until the attribute is
+         * taken off. */
+        if ((may & VIBEOS_MAY_WRITE) && nt_kept_readonly(w.node.mode, isdir)) {
+            return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
+        }
         /* The rights that change the name or the file's own record are
          * judged here, once, as the mask a handle carries is what every
          * service asks later (v7 review): DELETE - and DELETE_ON_CLOSE,
@@ -692,7 +710,8 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
     /* The share check comes before the file is overwritten - a refused open
      * changes nothing - so the truncation waits for it. */
     trunc = (flags & VIBEOS_O_TRUNC) != 0u;
-    f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC, 0644u & ~umask, &err);
+    f = vibeos_open_path(&w, flags & ~VIBEOS_O_TRUNC,
+                         ((file_attributes & NT_ATTR_READONLY) ? 0444u : 0644u) & ~umask, &err);
     if (!f) {
         if (err == -VIBEOS_ESTALE) {
             return err;   /* another directory there now: from the walk again */
@@ -754,11 +773,13 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
 /* Again from the walk while the directory that was asked is not the one there
  * (#195); a path that never holds still names nothing. */
 static long nt_file_open_or_create(uint64_t out, uint32_t want, uint64_t oa, uint64_t iosb_u,
-                             uint32_t share, uint32_t disposition, uint32_t options) {
+                             uint32_t share, uint32_t disposition, uint32_t options,
+                             uint32_t file_attributes) {
     uint32_t tries;
 
     for (tries = 0; tries < NT_WALK_TRIES; tries++) {
-        long r = nt_file_open_or_create_once(out, want, oa, iosb_u, share, disposition, options);
+        long r = nt_file_open_or_create_once(out, want, oa, iosb_u, share, disposition, options,
+                                             file_attributes);
 
         if (r != -VIBEOS_ESTALE) {
             return r;
@@ -772,21 +793,23 @@ static long nt_file_open_or_create(uint64_t out, uint32_t want, uint64_t oa, uin
 static long nt_open_file(uint64_t out, uint64_t want, uint64_t oa, uint64_t iosb_u,
                          uint64_t share, uint64_t options) {
     return nt_file_open_or_create(out, (uint32_t)want, oa, iosb_u, (uint32_t)share, NT_FILE_OPEN,
-                                  (uint32_t)options);
+                                  (uint32_t)options, 0u);
 }
 
 /* NtCreateFile(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock,
  * AllocationSize, FileAttributes, ShareAccess, CreateDisposition,
- * CreateOptions, EaBuffer, EaLength). The allocation size is a hint and the
- * attributes ride on FAT's directory entry, which step 3 sets; extended
- * attributes are refused rather than dropped. */
+ * CreateOptions, EaBuffer, EaLength). The allocation size is a hint; of the
+ * attributes a file made here keeps the read-only one, and the handle that
+ * made it writes all the same; extended attributes are refused rather than
+ * dropped. */
 static long nt_create_file(uint64_t out, uint64_t want, uint64_t oa, uint64_t iosb_u, uint64_t share,
-                           uint64_t disposition, uint64_t options, uint64_t ea, uint64_t ea_len) {
+                           uint64_t disposition, uint64_t options, uint64_t ea, uint64_t ea_len,
+                           uint64_t file_attributes) {
     if (ea != 0u && ea_len != 0u) {
         return NT_STATUS(VIBEOS_STATUS_NOT_IMPLEMENTED);
     }
     return nt_file_open_or_create(out, (uint32_t)want, oa, iosb_u, (uint32_t)share, (uint32_t)disposition,
-                                  (uint32_t)options);
+                                  (uint32_t)options, (uint32_t)file_attributes);
 }
 
 /* ---- a file's information (W4 step 3) ---------------------------------------------
@@ -796,7 +819,6 @@ static long nt_create_file(uint64_t out, uint64_t want, uint64_t oa, uint64_t io
  * Windows', 100 ns since 1601; the attributes are what the mode says: a
  * directory, or a file that is read-only when nobody may write it. */
 #define NT_EPOCH_1601_100NS 116444736000000000ull
-#define NT_ATTR_READONLY  0x01u
 #define NT_ATTR_DIRECTORY 0x10u
 #define NT_ATTR_ARCHIVE   0x20u
 
@@ -2104,7 +2126,7 @@ static long nt_unlock_file(uint64_t file, uint64_t iosb_u, uint64_t off_u, uint6
     X(VIBEOS_NT_NR_NtCreateFile, NtCreateFile, OPEN, \
       PTRS(OUT(0, 8), OUT(3, sizeof(vibeos_nt_iosb_t))), \
       nt_create_file(ARG(0), NT_ARG32(1), ARG(2), ARG(3), NT_ARG32(6), NT_ARG32(7), NT_ARG32(8), ARG(9), \
-                     NT_ARG32(10))) \
+                     NT_ARG32(10), NT_ARG32(5))) \
     X(VIBEOS_NT_NR_NtQueryInformationFile, NtQueryInformationFile, FSTAT, \
       PTRS(OUT(1, sizeof(vibeos_nt_iosb_t)), NT_OUT_BUF(2, 3)), \
       nt_query_information_file(ARG(0), ARG(1), ARG(2), NT_ARG32(3), NT_ARG32(4))) \

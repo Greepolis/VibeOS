@@ -273,6 +273,18 @@ typedef struct {
 } vibeos_nt_system_basic_t;
 
 #define VIBEOS_NT_SYSTEM_BASIC_INFORMATION 0u
+
+/* The one volume's own name, which is C: by another: \\?\ and this and a
+ * backslash is its root. Not a number from the disk - there is one volume a
+ * Windows program sees, and it is the process's root. */
+#define VIBEOS_NT_VOLUME_NAME "Volume{6f69622d-6f73-4943-8a3a-000000000001}"
+
+/* SYSTEM_PERFORMANCE_INFORMATION (class 2): the fields filled here, by offset. */
+#define VIBEOS_NT_SYSTEM_PERFORMANCE_INFORMATION 2u
+#define VIBEOS_NT_SYSTEM_PERFORMANCE_SIZE 312u
+#define VIBEOS_NT_SPI_AVAILABLE_PAGES 44u
+#define VIBEOS_NT_SPI_COMMITTED_PAGES 48u
+#define VIBEOS_NT_SPI_COMMIT_LIMIT    52u
 /* Not Windows': random bytes from the kernel's pool, for our bcrypt,
  * bcryptprimitives and advapi32 (docs/shell/s7.md step 3). Windows reaches the
  * same pool through an ioctl on \Device\CNG, and this kernel has neither a
