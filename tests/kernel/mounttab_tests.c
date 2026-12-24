@@ -88,6 +88,79 @@ static int test_mounttab_locked(void) {
     return 0;
 }
 
+/* A mount closed under those who have found it and not entered (M-228). */
+static int g_inside, g_umounted, g_asked, g_busy_from;
+
+static int door_lookup(void *fs, const char *path, vibeos_fs_node_t *out) {
+    (void)fs;
+    g_inside++;
+    if (path[0] == 'u') {
+        g_umounted = vibeos_fs_umount("/usr");
+    }
+    out->id = 7;
+    return 0;
+}
+
+static long door_read(void *fs, const vibeos_fs_node_t *n, uint64_t off, void *buf, uint32_t len) {
+    (void)fs; (void)n; (void)off; (void)buf; (void)len;
+    g_inside++;
+    return 0;
+}
+
+static int door_busy(const vibeos_fsmount_t *m) {
+    (void)m;
+    g_asked++;
+    return g_busy_from != 0 && g_asked >= g_busy_from;
+}
+
+static int test_mount_door(void) {
+    static const vibeos_fs_ops_t ops = {.lookup = door_lookup, .read_at = door_read};
+    vibeos_fs_busy_query_t was = vibeos_fs_set_busy_query(door_busy);
+    vibeos_fs_node_t n;
+    const char *why = 0;
+    int at;
+
+    vibeos_fs_detach_all();
+    g_busy_from = 0;
+    if (vibeos_fs_mount(&g_usr, &ops, &g_inside, "door") != 0 || vibeos_fs_attach("/usr", &g_usr) != 0) {
+        why = "the door's mount";
+    } else if (vibeos_fs_lookup(&g_usr, "u", &n) != 0 || g_umounted == 0) {
+        why = "an unmount from inside an operation was let through";
+    } else if (!vibeos_fs_hold(&g_usr) || vibeos_fs_umount("/usr") == 0) {
+        why = "an unmount of a held mount was let through";
+    } else {
+        vibeos_fs_drop(&g_usr);
+        /* A description that appears between the two looks at the table. */
+        g_asked = 0;
+        g_busy_from = 2;
+        if (vibeos_fs_umount("/usr") == 0) {
+            why = "a description opened during the unmount was not seen";
+        } else if (vibeos_fs_lookup(&g_usr, "x", &n) != 0) {
+            why = "a refused unmount left the mount closed";
+        }
+        g_busy_from = 0;
+    }
+    if (!why && (vibeos_fs_attach("/lib", &g_usr) != 0 || vibeos_fs_umount("/lib") != 0 ||
+                 vibeos_fs_lookup(&g_usr, "x", &n) != 0)) {
+        why = "one attachment's unmount closed the other";
+    }
+    if (!why && vibeos_fs_umount("/usr") != 0) {
+        why = "nobody inside, and it did not unmount";
+    }
+    at = g_inside;
+    if (!why && (vibeos_fs_lookup(&g_usr, "x", &n) == 0 || vibeos_fs_read_at(&g_usr, &n, 0, &n, 1) >= 0 ||
+                 vibeos_fs_unlink(&g_usr, "x") == 0 || vibeos_fs_hold(&g_usr) || g_inside != at)) {
+        why = "an operation entered a mount that had been unmounted";
+    }
+    if (!why && (vibeos_fs_attach("/usr", &g_usr) != 0 || vibeos_fs_lookup(&g_usr, "x", &n) != 0)) {
+        why = "attached again, it did not open";
+    }
+    vibeos_fs_detach_all();
+    (void)vibeos_fs_set_busy_query(was);
+    memset(&g_usr, 0, sizeof(g_usr));
+    return why ? fail(why) : 0;
+}
+
 int test_mounttab(void) {
     vibeos_fsmount_t *m;
     const char *tail;
@@ -195,5 +268,5 @@ int test_mounttab(void) {
     if (vibeos_fs_mount_count() != 0u) {
         return fail("detach_all left something behind");
     }
-    return test_mounttab_locked();
+    return test_mounttab_locked() != 0 || test_mount_door() != 0 ? -1 : 0;
 }

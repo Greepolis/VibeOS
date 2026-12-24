@@ -108,10 +108,12 @@ static int file_node_open(const void *fs, uint64_t id) {
     return found;
 }
 
-/* vibeos_fs_set_busy_query (hierarchy F2 step 5): is any live description
+/* vibeos_fs_set_busy_query (hierarchy F2 step 5): is any description
  * on this mount - the same entry, or the same driver state, since the root is
  * attached as a copy of the scan's mount. A mount with no state of its own
- * (devfs) is matched by entry only. */
+ * (devfs) is matched by entry only. One whose last reference has gone counts
+ * until its release has run: that is what gives an unlinked file's space back,
+ * on this mount (M-228). */
 static int file_mount_busy(const vibeos_fsmount_t *mnt) {
     uint32_t i;
     int found = 0;
@@ -120,7 +122,7 @@ static int file_mount_busy(const vibeos_fsmount_t *mnt) {
     for (i = 0; i < VIBEOS_FILE_MAX && !found; i++) {
         const vibeos_file_t *f = &g_files[i];
 
-        found = f->ops != 0 && __atomic_load_n(&f->refs, __ATOMIC_ACQUIRE) != 0u && f->mnt != 0 &&
+        found = f->ops != 0 && f->mnt != 0 &&
                 (f->mnt == mnt || (mnt->fs != 0 && f->mnt->fs == mnt->fs));
     }
     unlock();
@@ -426,6 +428,10 @@ void vibeos_file_put(vibeos_file_t *f) {
     lock();
     mnt = f->mnt;
     node = f->isdir ? 0u : f->node;
+    /* Held before the slot stops saying that this mount is busy. */
+    if (node == 0u || !vibeos_fs_hold(mnt)) {
+        mnt = 0;
+    }
     f->ops = 0;
     if (mnt && node != 0u) {
         for (i = 0; i < VIBEOS_FILE_MAX; i++) {
@@ -441,8 +447,11 @@ void vibeos_file_put(vibeos_file_t *f) {
     /* The slot may be somebody else's already: what it named was copied out.
      * A file whose last name went while it was open is given back now
      * (E4-019); for every other node the driver has nothing to do. */
-    if (mnt && node != 0u) {
-        (void)vibeos_fs_release_node(mnt, node);
+    if (mnt) {
+        if (node != 0u) {
+            (void)vibeos_fs_release_node(mnt, node);
+        }
+        vibeos_fs_drop(mnt);
     }
 }
 

@@ -695,8 +695,7 @@ uint32_t vibeos_open_walk_flags(uint32_t flags) {
     return w;
 }
 
-vibeos_file_t *vibeos_open_path(const vibeos_path_t *w, uint32_t flags, uint32_t mode,
-                                long *err) {
+static vibeos_file_t *open_path_held(const vibeos_path_t *w, uint32_t flags, uint32_t mode, long *err) {
     const char *abs = w->path;
     const char *tail = *w->tail ? w->tail : "/";
     vibeos_fsmount_t *mnt = w->mnt;
@@ -811,5 +810,19 @@ vibeos_file_t *vibeos_open_path(const vibeos_path_t *w, uint32_t flags, uint32_t
         file_notify(f, VIBEOS_FSN_MODIFY);
     }
     file_notify(f, VIBEOS_FSN_OPEN);
+    return f;
+}
+
+/* The mount is held until the description that keeps it busy is in the table: an
+ * unmount in between left one standing on a mount that had gone (M-228). */
+vibeos_file_t *vibeos_open_path(const vibeos_path_t *w, uint32_t flags, uint32_t mode, long *err) {
+    vibeos_file_t *f;
+
+    if (!vibeos_fs_hold(w->mnt)) {
+        *err = -VIBEOS_ENOENT;
+        return 0;
+    }
+    f = open_path_held(w, flags, mode, err);
+    vibeos_fs_drop(w->mnt);
     return f;
 }

@@ -292,7 +292,7 @@ typedef struct {
     uint32_t umask;
     /* Operations inside the driver now (M-161): an unmount with any is
      * EBUSY, or it could take a tmpfs away from under one. */
-    volatile uint32_t inflight;
+    volatile uint32_t inflight;   /* and VIBEOS_FS_CLOSED once it is unmounted */
     /* Held across a change to names and the look at them before it, for every
      * filesystem, whether or not it serialises itself (issue #195). Taken
      * before the lock above, never inside it. */
@@ -302,6 +302,9 @@ typedef struct {
      * operation through one is counted as mount_copied. */
     const void *self;
 } vibeos_fsmount_t;
+
+/* In `inflight`: nobody may enter any more (M-228). */
+#define VIBEOS_FS_CLOSED 0x80000000u
 
 /* Mount options (hierarchy F2 step 4), as the manifest names them. ro is
  * enforced by the wrappers here; noexec, nodev and nosuid by the layers that
@@ -320,6 +323,11 @@ void vibeos_fs_set_umask(vibeos_fsmount_t *mnt, uint32_t umask);
 int vibeos_fs_mount(vibeos_fsmount_t *mnt, const vibeos_fs_ops_t *ops,
                      void *fs, const char *type);
 void vibeos_fs_unmount(vibeos_fsmount_t *mnt);
+
+/* Keep `mnt` from being unmounted over more than one operation; 0 if it has
+ * been already. Drop what a 1 took. */
+int vibeos_fs_hold(vibeos_fsmount_t *mnt);
+void vibeos_fs_drop(vibeos_fsmount_t *mnt);
 int vibeos_fs_is_mounted(const vibeos_fsmount_t *mnt);
 const char *vibeos_fs_type(const vibeos_fsmount_t *mnt);
 

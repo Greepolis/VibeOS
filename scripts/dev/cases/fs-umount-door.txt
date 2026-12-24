@@ -1,0 +1,37 @@
+# An unmount against those who have found the mount and not entered it (M-228),
+# broken. Caught by test_mount_door (mounttab_tests.c).
+#
+# Target source: kernel/fs/vfs.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/vfs.c scripts/dev/cases/fs-umount-door.txt build-gcc-Release
+
+### an unmount closes nothing
+--- old
+            busy = !__atomic_compare_exchange_n(&m->inflight, &none, VIBEOS_FS_CLOSED, 0, __ATOMIC_ACQ_REL,
++++ new
+            busy = !__atomic_compare_exchange_n(&m->inflight, &none, 0u, 0, __ATOMIC_ACQ_REL,
+
+### the descriptions are asked about once
+--- old
+            if (!busy && g_busy_query && g_busy_query(m)) {
++++ new
+            if (0) {
+
+### a refused unmount leaves it closed
+--- old
+                __atomic_fetch_and(&m->inflight, ~VIBEOS_FS_CLOSED, __ATOMIC_ACQ_REL);
+                busy = 1;
++++ new
+                busy = 1;
+
+### a mount attached twice is closed by the first unmount
+--- old
+            elsewhere |= (int)i != at && g_mounts[i].mnt == m;
++++ new
+            elsewhere |= 0;
+
+### attached again, it stays closed
+--- old
+    g_mount_count++;
+    __atomic_fetch_and(&mnt->inflight, ~VIBEOS_FS_CLOSED, __ATOMIC_ACQ_REL);
++++ new
+    g_mount_count++;

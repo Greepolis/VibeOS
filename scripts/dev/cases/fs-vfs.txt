@@ -20,11 +20,11 @@
 ### the node is not cleared before the driver is asked
 --- old
     fs_node_clear(out);
-    fs_enter(mnt);
-    r = mnt->ops->lookup(mnt->fs, path, out);
+    if (!fs_enter(mnt)) {
+        return -1;
 +++ new
-    fs_enter(mnt);
-    r = mnt->ops->lookup(mnt->fs, path, out);
+    if (!fs_enter(mnt)) {
+        return -1;
 
 ### a read-only filesystem answers EPERM
 --- old

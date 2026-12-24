@@ -23,14 +23,47 @@ void vibeos_fs_set_mount_lock(void (*lock)(volatile uint32_t *word), void (*unlo
     g_munlock = unlock;
 }
 
-static void fs_enter(vibeos_fsmount_t *mnt) {
+/* One more operation inside, unless the mount was closed: an unmount closes it
+ * in the same exchange that finds nobody inside, so an operation that found
+ * this mount by name and had not entered yet is refused here rather than run on
+ * a driver whose state is being taken away (M-228). */
+static int fs_count(vibeos_fsmount_t *mnt) {
+    uint32_t n = __atomic_load_n(&mnt->inflight, __ATOMIC_ACQUIRE);
+
+    do {
+        if (n & VIBEOS_FS_CLOSED) {
+            return 0;
+        }
+    } while (!__atomic_compare_exchange_n(&mnt->inflight, &n, n + 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+    return 1;
+}
+
+int vibeos_fs_hold(vibeos_fsmount_t *mnt) { return mnt && fs_count(mnt); }
+
+void vibeos_fs_drop(vibeos_fsmount_t *mnt) { __atomic_sub_fetch(&mnt->inflight, 1u, __ATOMIC_ACQ_REL); }
+
+static void fs_lock(vibeos_fsmount_t *mnt) {
     if (mnt->self != mnt) {
         vibeos_mbz_hit(VIBEOS_MBZ_MOUNT_COPIED, mnt->flags);   /* see vfs.h */
     }
-    __atomic_add_fetch(&mnt->inflight, 1u, __ATOMIC_ACQ_REL);
     if (mnt->ops->serialize && g_mlock) {
         g_mlock(&mnt->lock_word);
     }
+}
+
+static int fs_enter(vibeos_fsmount_t *mnt) {
+    if (!fs_count(mnt)) {
+        return 0;
+    }
+    fs_lock(mnt);
+    return 1;
+}
+
+/* For whoever has it open already: the names are held, or this is the shutdown
+ * or the reopening of a mount nobody else can enter. */
+static void fs_enter_held(vibeos_fsmount_t *mnt) {
+    __atomic_add_fetch(&mnt->inflight, 1u, __ATOMIC_ACQ_REL);
+    fs_lock(mnt);
 }
 
 static void fs_leave(vibeos_fsmount_t *mnt) {
@@ -65,8 +98,13 @@ int vibeos_fs_mount(vibeos_fsmount_t *mnt, const vibeos_fs_ops_t *ops,
         uint8_t *p = (uint8_t *)mnt;
         uint32_t i;
 
+        /* Closed until the rest of it is in place: an entry that is used again
+         * may still be looked at by somebody who found the last mount here. */
+        __atomic_store_n(&mnt->inflight, VIBEOS_FS_CLOSED, __ATOMIC_RELEASE);
         for (i = 0; i < (uint32_t)sizeof(*mnt); i++) {
-            p[i] = 0;
+            if (&p[i] < (uint8_t *)&mnt->inflight || &p[i] >= (uint8_t *)(&mnt->inflight + 1)) {
+                p[i] = 0;
+            }
         }
     }
     mnt->ops = ops;
@@ -74,13 +112,17 @@ int vibeos_fs_mount(vibeos_fsmount_t *mnt, const vibeos_fs_ops_t *ops,
     mnt->type = type;
     mnt->mounted = 1;
     mnt->self = mnt;
+    __atomic_store_n(&mnt->inflight, 0u, __ATOMIC_RELEASE);
     return 0;
 }
 
 void vibeos_fs_unmount(vibeos_fsmount_t *mnt) {
     if (mnt) {
+        __atomic_fetch_or(&mnt->inflight, VIBEOS_FS_CLOSED, __ATOMIC_ACQ_REL);
         mnt->mounted = 0;
-        mnt->ops = 0;
+        /* `ops` stays: it is a constant table, and somebody who asked whether
+         * this was mounted a moment ago reads it before the count above
+         * refuses them. */
         mnt->fs = 0;
     }
 }
@@ -127,7 +169,9 @@ int vibeos_fs_lookup(vibeos_fsmount_t *mnt, const char *path,
         return -1;
     }
     fs_node_clear(out);
-    fs_enter(mnt);
+    if (!fs_enter(mnt)) {
+        return -1;
+    }
     r = mnt->ops->lookup(mnt->fs, path, out);
     fs_leave(mnt);
     if (r == 0) {
@@ -144,7 +188,9 @@ long vibeos_fs_read_at(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node,
     {
         long r_;
 
-        fs_enter(mnt);
+        if (!fs_enter(mnt)) {
+            return -1;
+        }
         r_ = mnt->ops->read_at(mnt->fs, node, offset, buf, len);
         fs_leave(mnt);
         return r_;
@@ -171,7 +217,9 @@ long vibeos_fs_write_file(vibeos_fsmount_t *mnt, const char *path,
     {
         long r_;
 
-        fs_enter(mnt);
+        if (!fs_enter(mnt)) {
+            return -1;
+        }
         r_ = mnt->ops->write_file(mnt->fs, path, buf, len);
         fs_leave(mnt);
         if (r_ >= 0 && g_written) {
@@ -193,7 +241,9 @@ int vibeos_fs_list(vibeos_fsmount_t *mnt, const char *path, uint32_t index,
     {
         int r_;
 
-        fs_enter(mnt);
+        if (!fs_enter(mnt)) {
+            return -1;
+        }
         r_ = mnt->ops->list(mnt->fs, path, index, name, name_cap, out_size, out_is_dir);
         fs_leave(mnt);
         return r_;
@@ -252,11 +302,14 @@ static void fs_notify_made(vibeos_fsmount_t *mnt, const char *path) {
 /* The names of a mount, held still (issue #195), and the look at them a guard
  * asks for: 0, or -ESTALE when the directory or the file is not the one that
  * was judged. Entered with the names held. */
-static void names_enter(vibeos_fsmount_t *mnt) {
-    __atomic_add_fetch(&mnt->inflight, 1u, __ATOMIC_ACQ_REL);
+static int names_enter(vibeos_fsmount_t *mnt) {
+    if (!fs_count(mnt)) {
+        return 0;
+    }
     if (g_mlock) {
         g_mlock(&mnt->names_word);
     }
+    return 1;
 }
 
 static void names_leave(vibeos_fsmount_t *mnt) {
@@ -306,10 +359,12 @@ int vibeos_fs_list_at(vibeos_fsmount_t *mnt, const char *path, uint64_t pos, cha
     if (!vibeos_fs_is_mounted(mnt) || !path || !name || name_cap == 0u) {
         return -1;
     }
-    names_enter(mnt);
+    if (!names_enter(mnt)) {
+        return -1;
+    }
     if ((r = guard_holds(mnt, path, g)) == 0) {
         if (mnt->ops->list_from) {
-            fs_enter(mnt);
+            fs_enter_held(mnt);
             r = mnt->ops->list_from(mnt->fs, path, pos, name, name_cap, out_is_dir, next);
             fs_leave(mnt);
         } else if (pos >= (1u << 20)) {
@@ -333,10 +388,12 @@ int vibeos_fs_unlink_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs
     if (!vibeos_fs_is_mounted(mnt) || !path || !mnt->ops->unlink) {
         return -1;
     }
-    names_enter(mnt);
+    if (!names_enter(mnt)) {
+        return -1;
+    }
     if ((r = guard_holds(mnt, path, g)) == 0) {
         had = fs_peek(mnt, path, &n);
-        fs_enter(mnt);
+        fs_enter_held(mnt);
         r = mnt->ops->unlink(mnt->fs, path);
         fs_leave(mnt);
     }
@@ -377,7 +434,9 @@ int vibeos_fs_fallocate(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uin
     if (!mnt->ops->fallocate) {
         return -VIBEOS_EOPNOTSUPP;
     }
-    fs_enter(mnt);
+    if (!fs_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     r = mnt->ops->fallocate(mnt->fs, node, mode, offset, len);
     fs_leave(mnt);
     return r;
@@ -392,7 +451,9 @@ int vibeos_fs_getflags(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uint
     if (!mnt->ops->getflags) {
         return -VIBEOS_ENOTTY;
     }
-    fs_enter(mnt);
+    if (!fs_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     r = mnt->ops->getflags(mnt->fs, node, flags);
     fs_leave(mnt);
     return r;
@@ -410,7 +471,9 @@ int vibeos_fs_setflags(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uint
     if (!mnt->ops->setflags) {
         return mnt->ops->getflags && !vibeos_fs_writable(mnt) ? -VIBEOS_EROFS : -VIBEOS_ENOTTY;
     }
-    fs_enter(mnt);
+    if (!fs_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     r = mnt->ops->setflags(mnt->fs, node, flags);
     fs_leave(mnt);
     return r;
@@ -426,7 +489,9 @@ long vibeos_fs_getxattr(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uin
     if (!mnt->ops->getxattr) {
         return -VIBEOS_EOPNOTSUPP;
     }
-    fs_enter(mnt);
+    if (!fs_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     r = mnt->ops->getxattr(mnt->fs, node, index, name, nlen, buf, cap);
     fs_leave(mnt);
     return r;
@@ -445,7 +510,9 @@ int vibeos_fs_setxattr(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uint
     if (!mnt->ops->setxattr) {
         return vibeos_fs_writable(mnt) ? -VIBEOS_EOPNOTSUPP : -VIBEOS_EROFS;
     }
-    fs_enter(mnt);
+    if (!fs_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     r = mnt->ops->setxattr(mnt->fs, node, index, name, nlen, value, len, flags);
     fs_leave(mnt);
     return r;
@@ -464,7 +531,9 @@ int vibeos_fs_removexattr(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, u
     if (!mnt->ops->removexattr) {
         return vibeos_fs_writable(mnt) ? -VIBEOS_EOPNOTSUPP : -VIBEOS_EROFS;
     }
-    fs_enter(mnt);
+    if (!fs_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     r = mnt->ops->removexattr(mnt->fs, node, index, name, nlen);
     fs_leave(mnt);
     return r;
@@ -480,7 +549,9 @@ int vibeos_fs_listxattr(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uin
     if (!mnt->ops->listxattr) {
         return 1;   /* nothing to list: no attributes */
     }
-    fs_enter(mnt);
+    if (!fs_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     r = mnt->ops->listxattr(mnt->fs, node, k, index, name, cap, nlen);
     fs_leave(mnt);
     return r;
@@ -496,7 +567,9 @@ int vibeos_fs_release_node(vibeos_fsmount_t *mnt, uint64_t id) {
     if (!vibeos_fs_is_mounted(mnt) || !mnt->ops->release_node || id == 0u) {
         return 0;
     }
-    fs_enter(mnt);
+    if (!fs_enter(mnt)) {
+        return 0;
+    }
     r = mnt->ops->release_node(mnt->fs, id);
     fs_leave(mnt);
     return r;
@@ -516,9 +589,11 @@ int vibeos_fs_mkdir_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_
     if (!vibeos_fs_is_mounted(mnt) || !path || !mnt->ops->mkdir) {
         return -1;
     }
-    names_enter(mnt);
+    if (!names_enter(mnt)) {
+        return -1;
+    }
     if ((r = guard_holds(mnt, path, g)) == 0) {
-        fs_enter(mnt);
+        fs_enter_held(mnt);
         r = mnt->ops->mkdir(mnt->fs, path, as);
         fs_leave(mnt);
     }
@@ -576,7 +651,9 @@ long vibeos_fs_write_at(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node,
     {
         long r_;
 
-        fs_enter(mnt);
+        if (!fs_enter(mnt)) {
+            return -VIBEOS_EINVAL;
+        }
         r_ = mnt->ops->write_at(mnt->fs, node, offset, buf, len);
         fs_leave(mnt);
         if (r_ > 0 && g_written) {
@@ -599,7 +676,9 @@ int vibeos_fs_truncate(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uint
     {
         int r_;
 
-        fs_enter(mnt);
+        if (!fs_enter(mnt)) {
+            return -VIBEOS_EINVAL;
+        }
         r_ = mnt->ops->truncate(mnt->fs, node, size);
         fs_leave(mnt);
         if (r_ == 0 && g_written) {
@@ -620,7 +699,9 @@ int vibeos_fs_share_page(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, ui
     {
         int r_;
 
-        fs_enter(mnt);
+        if (!fs_enter(mnt)) {
+            return -VIBEOS_EINVAL;
+        }
         r_ = mnt->ops->share_page(mnt->fs, node, offset, page);
         fs_leave(mnt);
         return r_;
@@ -641,9 +722,11 @@ int vibeos_fs_create_at(vibeos_fsmount_t *mnt, const char *path, uint32_t mode, 
         return vibeos_fs_writable(mnt) ? -VIBEOS_EOPNOTSUPP : -VIBEOS_EROFS;
     }
     fs_node_clear(out);
-    names_enter(mnt);
+    if (!names_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     if ((r = guard_holds(mnt, path, g)) == 0) {
-        fs_enter(mnt);
+        fs_enter_held(mnt);
         r = mnt->ops->create(mnt->fs, path, mode, out);
         fs_leave(mnt);
     }
@@ -674,9 +757,11 @@ int vibeos_fs_mknod_at(vibeos_fsmount_t *mnt, const char *path, uint32_t mode, v
         return vibeos_fs_writable(mnt) ? -VIBEOS_EPERM : -VIBEOS_EROFS;
     }
     fs_node_clear(out);
-    names_enter(mnt);
+    if (!names_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     if ((r = guard_holds(mnt, path, g)) == 0) {
-        fs_enter(mnt);
+        fs_enter_held(mnt);
         r = mnt->ops->mknod(mnt->fs, path, mode, out);
         fs_leave(mnt);
     }
@@ -705,10 +790,12 @@ int vibeos_fs_rmdir_at(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_
     if (!mnt->ops->rmdir) {
         return fs_missing(mnt);
     }
-    names_enter(mnt);
+    if (!names_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     if ((r = guard_holds(mnt, path, g)) == 0) {
         had = fs_peek(mnt, path, &n);
-        fs_enter(mnt);
+        fs_enter_held(mnt);
         r = mnt->ops->rmdir(mnt->fs, path);
         fs_leave(mnt);
     }
@@ -739,11 +826,13 @@ int vibeos_fs_rename_at(vibeos_fsmount_t *mnt, const char *from, const vibeos_fs
     if (!mnt->ops->rename) {
         return fs_missing(mnt);
     }
-    names_enter(mnt);
+    if (!names_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     if ((r = guard_holds(mnt, from, gf)) == 0 && (r = guard_holds(mnt, to, gt)) == 0) {
         had = fs_peek(mnt, from, &n);
         had_old = fs_peek(mnt, to, &old);
-        fs_enter(mnt);
+        fs_enter_held(mnt);
         r = mnt->ops->rename(mnt->fs, from, to, flags);
         fs_leave(mnt);
     }
@@ -781,9 +870,11 @@ int vibeos_fs_link_at(vibeos_fsmount_t *mnt, const char *existing, const vibeos_
     if (!mnt->ops->link) {
         return fs_missing(mnt);
     }
-    names_enter(mnt);
+    if (!names_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     if ((r = guard_holds(mnt, existing, ge)) == 0 && (r = guard_holds(mnt, path, g)) == 0) {
-        fs_enter(mnt);
+        fs_enter_held(mnt);
         r = mnt->ops->link(mnt->fs, existing, path);
         fs_leave(mnt);
     }
@@ -820,9 +911,11 @@ int vibeos_fs_symlink_at(vibeos_fsmount_t *mnt, const char *target, const char *
     if (!mnt->ops->symlink) {
         return fs_missing(mnt);
     }
-    names_enter(mnt);
+    if (!names_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     if ((r = guard_holds(mnt, path, g)) == 0) {
-        fs_enter(mnt);
+        fs_enter_held(mnt);
         r = mnt->ops->symlink(mnt->fs, target, path, as);
         fs_leave(mnt);
     }
@@ -849,14 +942,18 @@ long vibeos_fs_readlink_at(vibeos_fsmount_t *mnt, const char *path, char *buf, u
         long r;
 
         if (!g) {
-            fs_enter(mnt);   /* a read nobody judged needs no name held */
+            if (!fs_enter(mnt)) {   /* a read nobody judged needs no name held */
+                return -VIBEOS_EINVAL;
+            }
             r = mnt->ops->readlink(mnt->fs, path, buf, cap);
             fs_leave(mnt);
             return r;
         }
-        names_enter(mnt);
+        if (!names_enter(mnt)) {
+            return -VIBEOS_EINVAL;
+        }
         if ((r = guard_holds(mnt, path, g)) == 0) {
-            fs_enter(mnt);
+            fs_enter_held(mnt);
             r = mnt->ops->readlink(mnt->fs, path, buf, cap);
             fs_leave(mnt);
         }
@@ -882,7 +979,9 @@ int vibeos_fs_setattr(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_a
     if (!mnt->ops->setattr) {
         return fs_missing(mnt);
     }
-    fs_enter(mnt);
+    if (!fs_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     r = mnt->ops->setattr(mnt->fs, path, attr);
     fs_leave(mnt);
     if (r == 0 && fs_peek(mnt, path, &n)) {
@@ -901,7 +1000,9 @@ int vibeos_fs_getattr(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, vibeo
         return -VIBEOS_ENOSYS;
     }
     fs_node_clear(out);
-    fs_enter(mnt);
+    if (!fs_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     r = mnt->ops->getattr(mnt->fs, node, out);
     fs_leave(mnt);
     if (r == 0) {
@@ -923,7 +1024,9 @@ int vibeos_fs_setattr_node(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, 
     if (!mnt->ops->setattr_node) {
         return -VIBEOS_ENOSYS;
     }
-    fs_enter(mnt);
+    if (!fs_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     r = mnt->ops->setattr_node(mnt->fs, node, attr);
     fs_leave(mnt);
     if (r == 0 && path) {
@@ -949,7 +1052,9 @@ int vibeos_fs_statfs(vibeos_fsmount_t *mnt, vibeos_fs_statfs_t *out) {
         int r;
 
         out->blocks_avail = ~(uint64_t)0;
-        fs_enter(mnt);
+        if (!fs_enter(mnt)) {
+            return -VIBEOS_EINVAL;
+        }
         r = mnt->ops->statfs(mnt->fs, out);
         fs_leave(mnt);
         if (r != 0) {
@@ -978,7 +1083,9 @@ int vibeos_fs_settle(vibeos_fsmount_t *mnt) {
     if (!mnt->ops->settle) {
         return vibeos_fs_sync(mnt);
     }
-    fs_enter(mnt);
+    if (!fs_enter(mnt)) {
+        return -VIBEOS_EINVAL;
+    }
     r = mnt->ops->settle(mnt->fs);
     fs_leave(mnt);
     return r;
@@ -996,6 +1103,8 @@ void vibeos_fs_settle_all(void) {
     }
 }
 
+/* Asked of a constant mount, so not counted: what it reads is a word of the
+ * driver's own state, and a volume's stays where the scan made it. */
 uint32_t vibeos_fs_errors(const vibeos_fsmount_t *mnt) {
     if (!vibeos_fs_is_mounted(mnt) || !mnt->ops->errors) {
         return 0u;
@@ -1012,7 +1121,7 @@ int vibeos_fs_shutdown(vibeos_fsmount_t *mnt) {
     if (!mnt->ops->shutdown) {
         return vibeos_fs_settle(mnt);
     }
-    fs_enter(mnt);
+    fs_enter_held(mnt);
     r = mnt->ops->shutdown(mnt->fs);
     fs_leave(mnt);
     return r;
@@ -1027,9 +1136,12 @@ int vibeos_fs_reopen(vibeos_fsmount_t *mnt, int ro) {
     if (!mnt->ops->reopen) {
         return 0;
     }
-    fs_enter(mnt);
+    fs_enter_held(mnt);
     r = mnt->ops->reopen(mnt->fs, ro);
     fs_leave(mnt);
+    if (r == 0) {
+        __atomic_fetch_and(&mnt->inflight, ~VIBEOS_FS_CLOSED, __ATOMIC_ACQ_REL);
+    }
     return r;
 }
 
@@ -1059,7 +1171,9 @@ int vibeos_fs_tick(vibeos_fsmount_t *mnt) {
     if (!vibeos_fs_is_mounted(mnt) || !mnt->ops->tick) {
         return 0;
     }
-    fs_enter(mnt);
+    if (!fs_enter(mnt)) {
+        return 0;
+    }
     r = mnt->ops->tick(mnt->fs);
     fs_leave(mnt);
     return r;
@@ -1083,7 +1197,9 @@ int vibeos_fs_sync(vibeos_fsmount_t *mnt) {
     {
         int r;
 
-        fs_enter(mnt);
+        if (!fs_enter(mnt)) {
+            return -VIBEOS_EINVAL;
+        }
         r = mnt->ops->sync(mnt->fs);
         fs_leave(mnt);
         return r;
@@ -1241,6 +1357,7 @@ int vibeos_fs_attach(const char *path, vibeos_fsmount_t *mnt) {
     g_mounts[g_mount_count].path_len = len;
     g_mounts[g_mount_count].mnt = mnt;
     g_mount_count++;
+    __atomic_fetch_and(&mnt->inflight, ~VIBEOS_FS_CLOSED, __ATOMIC_ACQ_REL);
     mt_unlock();
     return 0;
 }
@@ -1320,14 +1437,35 @@ int vibeos_fs_umount(const char *path) {
             return -VIBEOS_EBUSY;
         }
     }
-    /* Open descriptions, and operations inside the driver now (M-161): the
-     * second were not asked, and an unmount of a tmpfs during a stat on it
-     * took the driver's state away from under the stat. What is still open is
-     * an operation that has found this mount and not yet entered it. */
-    if ((g_busy_query && g_busy_query(g_mounts[at].mnt)) ||
-        __atomic_load_n(&g_mounts[at].mnt->inflight, __ATOMIC_ACQUIRE) != 0u) {
-        mt_unlock();
-        return -VIBEOS_EBUSY;
+    /* Open descriptions, and operations inside the driver now (M-161). Then the
+     * mount is closed, by the exchange that finds nobody inside: an operation
+     * that has found it by name and not entered is refused at the door (M-228).
+     * The descriptions are asked about again after that, for an open that was
+     * inside at the first look and has left with one since. A mount attached
+     * somewhere else too stays open. */
+    {
+        vibeos_fsmount_t *m = g_mounts[at].mnt;
+        uint32_t none = 0;
+        int elsewhere = 0, busy;
+
+        for (i = 0; i < g_mount_count; i++) {
+            elsewhere |= (int)i != at && g_mounts[i].mnt == m;
+        }
+        busy = g_busy_query && g_busy_query(m);
+        if (elsewhere) {
+            busy |= __atomic_load_n(&m->inflight, __ATOMIC_ACQUIRE) != 0u;
+        } else if (!busy) {
+            busy = !__atomic_compare_exchange_n(&m->inflight, &none, VIBEOS_FS_CLOSED, 0, __ATOMIC_ACQ_REL,
+                                                __ATOMIC_ACQUIRE);
+            if (!busy && g_busy_query && g_busy_query(m)) {
+                __atomic_fetch_and(&m->inflight, ~VIBEOS_FS_CLOSED, __ATOMIC_ACQ_REL);
+                busy = 1;
+            }
+        }
+        if (busy) {
+            mt_unlock();
+            return -VIBEOS_EBUSY;
+        }
     }
     g_mounts[at] = g_mounts[g_mount_count - 1u];
     g_mount_count--;

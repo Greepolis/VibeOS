@@ -8,7 +8,9 @@
 
 ### a read is made without the mount's lock
 --- old
-        fs_enter(mnt);
+        if (!fs_enter(mnt)) {
+            return -1;
+        }
         r_ = mnt->ops->read_at(mnt->fs, node, offset, buf, len);
 +++ new
         r_ = mnt->ops->read_at(mnt->fs, node, offset, buf, len);
