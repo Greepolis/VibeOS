@@ -3945,7 +3945,6 @@ static int test_network_policy_data_path(void) {
     inet_capture_t allowed_cap;
     uint8_t udp[8 + 2];
     int sock;
-    int second_sock;
     uint32_t owner_pid = 0;
     uint64_t denied;
 
@@ -8227,7 +8226,7 @@ static int test_vfs_serializes(void) {
         .mkdir = vl_mkdir, .rmdir = vl_path, .create = vl_create, .rename = vl_rename,
         .truncate = vl_truncate, .statfs = vl_statfs, .sync = vl_sync, .serialize = 1,
     };
-    vibeos_fsmount_t m;
+    static vibeos_fsmount_t m;   /* g_vl_names points into it */
     vibeos_fs_node_t n;
     vibeos_fs_statfs_t st;
     char buf[8];

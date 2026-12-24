@@ -3543,10 +3543,10 @@ static void t_epoll(void) {
          * is an edge only because a look saw it quiet in between. */
         long tfd = SYS2(283, 1, 0);
         uint64_t its = kf_ualloc(32), got = kf_ualloc(8);
-        uint64_t *t = (uint64_t *)kf_uptr(its);
+        uint64_t *every = (uint64_t *)kf_uptr(its);
 
-        t[0] = t[2] = 0;
-        t[1] = t[3] = 50000000u;
+        every[0] = every[2] = 0;
+        every[1] = every[3] = 50000000u;
         expect(tfd >= 0 && CTL(1, tfd, 1u | 0x80000000u, 9) == 0 && SYS4(286, (uint64_t)tfd, 0, its, 0) == 0 &&
                    SYS4(232, (uint64_t)ep, evu, 8, 200) == 1 && SYS3(0, (uint64_t)tfd, got, 8) == 8 &&
                    SYS4(232, (uint64_t)ep, evu, 8, 0) == 0,
@@ -4636,7 +4636,7 @@ static void t_futex_share(void) {
  * half a pool together, and the next user still gets theirs (M-266). */
 static void t_user_pool_shares(void) {
     int me = fresh(410), i, k, p[5];
-    long ep[4], ev, w, s, r = 0, sock[20];
+    long ep[4], ev, s, r = 0, sock[20];
     uint32_t added = 0, n;
     uint64_t arg = kf_ualloc(sizeof(linux_epoll_event_t)), vec, op;
     uint64_t word;

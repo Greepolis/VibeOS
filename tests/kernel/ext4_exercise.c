@@ -812,10 +812,10 @@ static int run(char **a, int n) {
     if (strcmp(c, "empty") == 0 && n == 2) {
         /* As rm -r does it: each entry goes as soon as it is read (M-258). */
         char name[256], path[4096];
-        uint64_t at = 0;
+        uint64_t pos = 0;
         int is_dir, r;
 
-        while (vibeos_fs_list_at(&g_mnt, a[1], at, name, sizeof(name), &is_dir, &at, 0) == 0) {
+        while (vibeos_fs_list_at(&g_mnt, a[1], pos, name, sizeof(name), &is_dir, &pos, 0) == 0) {
             if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
                 continue;
             }

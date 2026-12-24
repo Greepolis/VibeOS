@@ -217,6 +217,12 @@ set(VIBEOS_NTRTL_CORE
 if(VIBEOS_BUILD_TESTS)
     enable_testing()
 
+    # The kernel's own mem*, under other names so that a host program can hold
+    # them beside the C library's (tests/kernel/freestanding_tests.c).
+    add_library(vibeos_freestanding_renamed OBJECT boot/freestanding_runtime.c)
+    target_compile_definitions(vibeos_freestanding_renamed PRIVATE
+        memcpy=fr_memcpy memmove=fr_memmove memset=fr_memset memcmp=fr_memcmp)
+
     add_executable(vibeos_kernel_tests
         tests/kernel/kernel_tests.c
         tests/kernel/mm_stats_tests.c
@@ -246,6 +252,7 @@ if(VIBEOS_BUILD_TESTS)
         tests/kernel/ptimer_tests.c
         tests/kernel/sigqueue_tests.c
         tests/kernel/freestanding_tests.c
+        $<TARGET_OBJECTS:vibeos_freestanding_renamed>
         tests/kernel/random_tests.c
         tests/kernel/fat_tests.c
         tests/kernel/pipe_tests.c
@@ -1326,7 +1333,7 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
                     -L${VIBEOS_WIN_DIR} -lntdll -l:libkernel32.a -l:libmsvcrt.a -l:libvibeos_advapi32.a
                     -l:libvibeos_user32.a -l:libvibeos_gdi32.a
                     -e nt_hello_start -Wl,--dynamicbase
-            DEPENDS "${VIBEOS_WIN_SRC}/hello/hello.c" "${VIBEOS_WIN_DIR}/libntdll.a"
+            DEPENDS "${VIBEOS_WIN_SRC}/hello/hello.c" "${VIBEOS_WIN_DIR}/libntdll.a" "${VIBEOS_WIN_DIR}/kernel32.dll"
                     "${VIBEOS_WIN_DIR}/libvibeos_advapi32.a" "${VIBEOS_WIN_DIR}/libvibeos_user32.a"
                     "${VIBEOS_WIN_DIR}/libvibeos_gdi32.a"
             COMMENT "Building the first Windows program with mingw-w64"

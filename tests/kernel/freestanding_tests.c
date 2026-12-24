@@ -7,19 +7,12 @@
 
 int test_freestanding(void);
 
-#define memcpy fr_memcpy
-#define memmove fr_memmove
-#define memset fr_memset
-#define memcmp fr_memcmp
+/* boot/freestanding_runtime.c, built with these names in place of the standard
+ * ones (vibeos_freestanding_renamed in CMakeLists.txt). */
 void *fr_memcpy(void *dest, const void *src, size_t n);
 void *fr_memmove(void *dest, const void *src, size_t n);
 void *fr_memset(void *dest, int c, size_t n);
 int fr_memcmp(const void *a, const void *b, size_t n);
-#include "../../boot/freestanding_runtime.c"
-#undef memcpy
-#undef memmove
-#undef memset
-#undef memcmp
 
 #define ROOM 160u
 
