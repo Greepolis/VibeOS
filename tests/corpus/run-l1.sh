@@ -347,7 +347,9 @@ w_time() {
 }
 
 w_ps() {
-    sleep 3 &
+    # Far longer than the looks at it below take: it is killed, not waited for,
+    # and three seconds was less than they take on a loaded machine.
+    sleep 60 &
     p=$!
     # Until it is in its sleep: a child just forked is running, not waiting.
     n=0

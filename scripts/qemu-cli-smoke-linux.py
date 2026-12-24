@@ -1267,6 +1267,9 @@ def corpus_problems(serial_text):
             absent.append(name)
         elif mine != lines:
             differ.append(name)
+            # What it said, or the next step is a guess: a run on the CI is
+            # gone, and "differs" alone named a workload and no more.
+            print("[QEMU-CLI] corpus: %s linux=%r guest=%r" % (name, lines[:40], (mine or [])[:40]))
     problems = []
     if differ:
         problems.append("corpus_answers_differ:" + "+".join(differ))
