@@ -11,9 +11,14 @@ set -u
 cd "$(dirname "$0")/../.." || exit 1
 
 BUILD="${1:-build-gcc-Release}"
+# With VIBEOS_SMOKE_ID set, several run at once, each in a copy of the tree.
+ID="${VIBEOS_SMOKE_ID:-0}"
+SFX=""
+[ "$ID" = 0 ] || SFX="-$ID"
+LOG="/tmp/verify-boot-build$SFX.log"
 
-if ! cmake --build "$BUILD" -j8 > /tmp/verify-boot-build.log 2>&1; then
-    echo "BUILD_FAILED (see /tmp/verify-boot-build.log)"
+if ! cmake --build "$BUILD" -j8 > "$LOG" 2>&1; then
+    echo "BUILD_FAILED (see $LOG)"
     exit 1
 fi
 
@@ -24,6 +29,8 @@ fi
 # `missing:CLI_READY verdict=guest_still_talking` - a failure that was only
 # this number. A boot that passes stops when it has, so the larger budget
 # costs a failing case only.
+# The last verdict is moved aside, so a gate that dies cannot leave it to be read.
+[ -f "qemu-cli-summary$SFX.txt" ] && mv -f "qemu-cli-summary$SFX.txt" "qemu-cli-summary$SFX.prev.txt"
 python3 scripts/qemu-cli-smoke-linux.py "$BUILD" 300 > /dev/null 2>&1
-grep -o '^reason=.*' qemu-cli-summary.txt | cut -c1-110
-grep -q cli_and_network_verified qemu-cli-summary.txt
+grep -o '^reason=.*' "qemu-cli-summary$SFX.txt" | cut -c1-110
+grep -q cli_and_network_verified "qemu-cli-summary$SFX.txt"

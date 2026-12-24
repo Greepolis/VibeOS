@@ -125,7 +125,9 @@ def build_and_test(build_dir, verify=None):
             if ops:
                 return 'nobuild', ("SABOTAGE_VERIFY runs without a shell; it holds %s. "
                                    "Put the command in a script." % ' '.join(ops))
-            r = run_bounded(words, 300)
+            # Past the boot gate's own 300 and a build before it: a machine that
+            # wedged was stopped here first, and its verdict never written.
+            r = run_bounded(words, 480)
             if r.returncode == 0:
                 return 'pass', r.stdout
             # A verifier that could not build has not scored the case. Without
