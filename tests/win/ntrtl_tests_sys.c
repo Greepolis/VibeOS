@@ -190,7 +190,7 @@ static void t_resources(void) {
     res_entry(0x70, 0x80000188u, 0x80000080u);
     res_table(0x80, 0, 1);
     res_entry(0x90, 0x40C, 0x120);
-    res_entry(0x100, 0x1980, 8);                   /* leaves: an RVA and a size */
+    res_entry(0x100, 0x1980, 10);                  /* leaves: an RVA and a size */
     res_entry(0x110, 0x1990, 8);
     res_entry(0x120, 0x1990, 0x1000);
     put16(g_img + 0x1980, 3);                      /* "BIN", and as strings: 0 is "BIN" */
@@ -223,6 +223,11 @@ static void t_resources(void) {
     CHECK(vibeos_ntdll_string(g_img, 16, &n) == 0, "and there is no second block");
     res_table(0, 1, 0xFFFF);
     CHECK(LdrFindResource_U(g_img, own, 3, &e) != 0, "a table larger than the directory is not read");
+    str[0] = 7;                                    /* an entry the directory's end is in front of */
+    str[1] = 1;
+    str[2] = 0x410;
+    res_entry(0x200, 7, 0x80000020u);
+    CHECK(LdrFindResource_U(g_img, str, 3, &e) != 0, "nor is what lies past the directory");
     put32(g_img + 0x80 + 24 + 112 + 16, 0);
     CHECK(LdrFindResource_U(g_img, str, 3, &e) == (vibeos_ntstatus_t)0xC0000089u, "no resources at all");
 }

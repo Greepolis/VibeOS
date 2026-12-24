@@ -4521,6 +4521,11 @@ static uint64_t g_late;
 static void client_comes(void) { (void)pipe_join(&g_late, "\\??\\pipe\\t", 0xC0100000u); }
 static void client_writes(void) { (void)pipe_io(1, g_late, "late", 4); }
 
+static void message_client_comes(void) {
+    kf_on_wait(0);
+    (void)pipe_join(&g_late, "\\??\\pipe\\m", 0xC0100000u);
+}
+
 static void t_pipes(void) {
     uint64_t s, c, s2, root;
     uint32_t peek[8];
@@ -4601,6 +4606,19 @@ static void t_pipes(void) {
     expect(pipe_io(1, s, "ab", 2) == ST(VIBEOS_STATUS_SUCCESS) && pipe_io(1, s, "cd", 2) == ST(VIBEOS_STATUS_SUCCESS) &&
                pipe_io(0, c, b, 16) == ST(VIBEOS_STATUS_SUCCESS) && g_pipe_info == 4u && !memcmp(b, "abcd", 4),
            "a client that reads bytes gets them all");
+    /* What a client let go left behind is not the next one's. */
+    expect(pipe_io(1, c, "old", 3) == ST(VIBEOS_STATUS_SUCCESS) && pipe_io(1, c, "older", 5) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_io(0, s, b, 1) == ST(VIBEOS_STATUS_BUFFER_OVERFLOW) &&
+               pipe_control(s, VIBEOS_FSCTL_PIPE_DISCONNECT, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "a client is let go in the middle of a message");
+    kf_on_wait(message_client_comes);
+    expect(pipe_control(s, VIBEOS_FSCTL_PIPE_LISTEN, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_io(1, g_late, "new", 3) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_control(s, VIBEOS_FSCTL_PIPE_PEEK, 0, 0, peek, 32) == ST(VIBEOS_STATUS_SUCCESS) &&
+               peek[1] == 3u && peek[2] == 1u && peek[3] == 3u &&
+               pipe_io(0, s, b, 16) == ST(VIBEOS_STATUS_SUCCESS) && g_pipe_info == 3u && !memcmp(b, "new", 3),
+           "and the next one's messages are its own");
+    (void)nt(VIBEOS_NT_NR_NtClose, g_late, 0, 0, 0, 0);
     (void)nt(VIBEOS_NT_NR_NtClose, s, 0, 0, 0, 0);
     (void)nt(VIBEOS_NT_NR_NtClose, c, 0, 0, 0, 0);
 
