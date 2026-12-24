@@ -1,0 +1,35 @@
+# The read-only attribute and a file's second name (kernel/abi/nt/file.c,
+# WO-068 and WO-070); caught by tests/kernel/nt_abi_tests.c on the host.
+#
+# Target source: kernel/abi/nt/file.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/abi/nt/file.c scripts/dev/cases/nt-file-readonly.txt build-gcc-Release
+
+### a read-only file is given up for deletion
+--- old
+            if (b[0] && f->ops->stat && f->ops->stat(f, &now) == 0 && nt_kept_readonly(now.mode, f->isdir)) {
++++ new
+            if (0 && f->ops->stat && f->ops->stat(f, &now) == 0 && nt_kept_readonly(now.mode, f->isdir)) {
+
+### a read-only file is opened to be deleted on close
+--- old
+        if ((options & NT_FILE_DELETE_ON_CLOSE) && nt_kept_readonly(w.node.mode, isdir)) {
++++ new
+        if (0 && nt_kept_readonly(w.node.mode, isdir)) {
+
+### the read-only attribute is read and dropped
+--- old
+                a.valid |= VIBEOS_ATTR_MODE;
++++ new
+                a.valid |= 0u;
+
+### attributes of zero take read-only off
+--- old
+            if (attrs != 0u && !f->isdir && f->ops->stat
++++ new
+            if (!f->isdir && f->ops->stat
+
+### a link to a name that is taken is some other refusal
+--- old
+            return replace ? VIBEOS_STATUS_NOT_SUPPORTED : VIBEOS_STATUS_OBJECT_NAME_COLLISION;
++++ new
+            return VIBEOS_STATUS_NOT_SUPPORTED;

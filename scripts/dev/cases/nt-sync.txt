@@ -133,3 +133,10 @@
     if (o->u.mu.owner == tid && tid != 0u) {
 +++ new
     if (0) {
+
+### a wait that cannot be made signals all the same (WO-012)
+--- old
+    return nt_wait_after(1u, &h, 0, (int)(alertable & 0xFFu), timeout, &signal);
++++ new
+    (void)signal_one(signal);
+    return nt_wait_after(1u, &h, 0, (int)(alertable & 0xFFu), timeout, 0);

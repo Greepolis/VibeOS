@@ -747,6 +747,16 @@ static uint32_t key_ref(uint64_t h, uint32_t need, vibeos_reg_key_t *k) {
     return VIBEOS_STATUS_SUCCESS;
 }
 
+/* The path a key's handle names it by. A deleted key has none. */
+uint32_t nt_key_object_name(const vibeos_file_t *f, uint8_t *out, uint32_t cap) {
+    uint32_t n = 0, st;
+
+    io_lock();
+    st = vibeos_reg_path(key_of(f), (uint16_t *)(void *)out, cap, &n);
+    io_unlock();
+    return st == VIBEOS_STATUS_SUCCESS || st == VIBEOS_STATUS_BUFFER_OVERFLOW ? n : 0u;
+}
+
 /* A UNICODE_STRING of the program's, into `out` (`cap` units). */
 static uint32_t read_ustring(uint64_t us, uint16_t *out, uint32_t cap, uint32_t *n) {
     uint8_t s[16];

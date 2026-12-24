@@ -1063,6 +1063,45 @@ static void t_file_information(void) {
                create_file(&h2, &info, rw, "\\??\\C:\\tmp\\info.txt", 1, 0) ==
                    ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND),
            "FileRenameInformation moves the file to its new name");
+    /* WO-070: a second name for the same file. */
+    {
+        static const char second[] = "\\??\\C:\\tmp\\second.txt";
+        const uint32_t bytes = 20u + 2u * (uint32_t)(sizeof(second) - 1u);
+
+        memset(b, 0, 256);
+        *(uint32_t *)(b + 16) = bytes - 20u;
+        for (i = 0; second[i]; i++) {
+            b[20u + 2u * i] = (uint8_t)second[i];
+        }
+        expect(file_info(1, h, buf, bytes, 11, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   create_file(&h2, &info, rw, second, 1, 0) == ST(VIBEOS_STATUS_SUCCESS),
+               "FileLinkInformation gives the file a second name");
+        expect(file_info(1, h, buf, bytes, 11, &n) == ST(VIBEOS_STATUS_OBJECT_NAME_COLLISION),
+               "and not one that is taken");
+        expect(file_info(0, h2, buf, 24, 5, &n) == ST(VIBEOS_STATUS_SUCCESS) && *(uint64_t *)(b + 8) == 4u &&
+                   *(uint32_t *)(b + 16) == 2u && nt(VIBEOS_NT_NR_NtClose, h2, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+               "both name the four bytes, and there are two links");
+    }
+    /* WO-068: the read-only attribute is kept, and keeps the file. */
+    memset(b, 0, 40);
+    *(uint32_t *)(b + 32) = 0x01u;
+    expect(file_info(1, h, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
+               file_info(0, h, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) && (*(uint32_t *)(b + 32) & 1u) == 1u,
+           "FileBasicInformation: a file made read-only says so");
+    b[0] = 1;
+    expect(file_info(1, h, buf, 1, 13, &n) == ST(VIBEOS_STATUS_CANNOT_DELETE),
+           "a read-only file is not given up for deletion");
+    expect(create_file(&h2, &info, rw, "\\??\\C:\\tmp\\moved.txt", 1, 0x1000u) == ST(VIBEOS_STATUS_CANNOT_DELETE),
+           "nor opened to be deleted on close");
+    memset(b, 0, 40);
+    expect(file_info(1, h, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
+               file_info(0, h, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) && (*(uint32_t *)(b + 32) & 1u) == 1u,
+           "attributes of zero leave them as they are");
+    memset(b, 0, 40);
+    *(uint32_t *)(b + 32) = 0x80u;
+    expect(file_info(1, h, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
+               file_info(0, h, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) && (*(uint32_t *)(b + 32) & 1u) == 0u,
+           "FILE_ATTRIBUTE_NORMAL takes it off");
     b[0] = 1;
     expect(file_info(1, h, buf, 1, 13, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
                nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
@@ -3153,6 +3192,107 @@ static void t_terminate_zombie_leader(void) {
            "NtTerminateProcess kills its live thread, not the leader's zombie slot");
 }
 
+static long query_object(uint64_t h, uint32_t cls, uint64_t buf, uint32_t len, uint32_t *got) {
+    uint64_t ret = kf_ualloc(4);
+    long r;
+
+    kf_next_sp(stack_args_(&ret, 1));
+    r = nt(VIBEOS_NT_NR_NtQueryObject, h, cls, buf, len, 0);
+    *got = *(uint32_t *)kf_uptr(ret);
+    return r;
+}
+
+/* A UNICODE_STRING at `buf` pointing at what follows it, saying `text`. */
+static int says_at(uint64_t buf, uint32_t chars, const char *text) {
+    const uint8_t *b = (const uint8_t *)kf_uptr(buf);
+    uint32_t i, n = (uint32_t)strlen(text);
+
+    if (*(const uint16_t *)b != 2u * n || *(const uint64_t *)(b + 8) != buf + chars) {
+        return 0;
+    }
+    for (i = 0; i <= n; i++) {
+        if (b[chars + 2u * i] != (uint8_t)text[i] || b[chars + 2u * i + 1u] != 0u) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* NtQueryObject (WO-090): of an event, a key and a file. */
+static void t_query_object(void) {
+    uint64_t ev = 0, plain = 0, key = 0, file = 0, info = 0, buf = kf_ualloc(512);
+    uint8_t *b = (uint8_t *)kf_uptr(buf);
+    uint32_t got = 0;
+
+    fresh(66);
+    nt_reg_restart();
+    expect(create_event(&ev, VIBEOS_EVENT_QUERY_STATE, oattr("\\BaseNamedObjects\\asked", VIBEOS_OBJ_INHERIT), 0, 0) ==
+                   ST(VIBEOS_STATUS_SUCCESS) &&
+               create_event(&plain, VIBEOS_EVENT_ALL_ACCESS, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "an event with a name and one without");
+    expect(query_object(ev, 1, buf, 512, &got) == ST(VIBEOS_STATUS_SUCCESS) &&
+               says_at(buf, 16, "\\BaseNamedObjects\\asked") && got == 16u + 48u,
+           "ObjectNameInformation: the name an event was made with");
+    expect(query_object(ev, 1, buf, 16, &got) == ST(VIBEOS_STATUS_BUFFER_OVERFLOW) && got == 64u &&
+               query_object(ev, 1, buf, 8, &got) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH),
+           "no room for the name, and none for the string itself");
+    memset(b, 0xEE, 16);
+    expect(query_object(plain, 1, buf, 16, &got) == ST(VIBEOS_STATUS_SUCCESS) && *(uint16_t *)b == 0u &&
+               *(uint64_t *)(b + 8) == 0u, "no name is an empty string, not a failure");
+    expect(query_object(ev, 0, buf, 56, &got) == ST(VIBEOS_STATUS_SUCCESS) &&
+               *(uint32_t *)(b + 4) == VIBEOS_EVENT_QUERY_STATE && *(uint32_t *)b == VIBEOS_OBJ_INHERIT &&
+               *(uint32_t *)(b + 8) == 1u && *(uint32_t *)(b + 36) == 64u,
+           "ObjectBasicInformation: what the handle was granted, and the object's one holder");
+    expect(query_object(ev, 2, buf, 512, &got) == ST(VIBEOS_STATUS_SUCCESS) && says_at(buf, 104, "Event"),
+           "ObjectTypeInformation: an Event");
+    expect(query_object(ev, 4, buf, 2, &got) == ST(VIBEOS_STATUS_SUCCESS) && b[0] == 1u &&
+               query_object(plain, 4, buf, 2, &got) == ST(VIBEOS_STATUS_SUCCESS) && b[0] == 0u,
+           "ObjectHandleFlagInformation: inherited or not");
+    expect(open_key(&key, 0x000F003Fu, 0, "\\Registry\\Machine\\SOFTWARE") == ST(VIBEOS_STATUS_SUCCESS) &&
+               query_object(key, 1, buf, 512, &got) == ST(VIBEOS_STATUS_SUCCESS) && b[0] == 2u * 26u &&
+               query_object(key, 2, buf, 512, &got) == ST(VIBEOS_STATUS_SUCCESS) && says_at(buf, 104, "Key"),
+           "a key by its path from the top, and its type");
+    expect(create_file(&file, &info, VIBEOS_GENERIC_READ | VIBEOS_GENERIC_WRITE, "\\??\\C:\\tmp\\named.txt", 2, 0x40) ==
+                   ST(VIBEOS_STATUS_SUCCESS) &&
+               query_object(file, 1, buf, 512, &got) == ST(VIBEOS_STATUS_SUCCESS) &&
+               says_at(buf, 16, "\\Device\\HarddiskVolume1\\tmp\\named.txt") &&
+               query_object(file, 2, buf, 512, &got) == ST(VIBEOS_STATUS_SUCCESS) && says_at(buf, 104, "File"),
+           "a file by its volume's device, and its type");
+    expect(query_object(ev, 9, buf, 512, &got) == ST(VIBEOS_STATUS_INVALID_INFO_CLASS) &&
+               query_object(0x7F0u, 1, buf, 512, &got) == ST(VIBEOS_STATUS_INVALID_HANDLE),
+           "no such class, no such handle");
+}
+
+static long signal_and_wait(uint64_t signal, uint64_t wait) {
+    uint64_t t = kf_ualloc(8);
+
+    *(int64_t *)kf_uptr(t) = 0;
+    return nt(VIBEOS_NT_NR_NtSignalAndWaitForSingleObject, signal, wait, 0, t, 0);
+}
+
+/* NtSignalAndWaitForSingleObject (WO-012). */
+static void t_signal_and_wait(void) {
+    uint64_t a = 0, b = 0, m = 0;
+    int owned = 0;
+
+    fresh(67);
+    expect(create_event(&a, VIBEOS_EVENT_ALL_ACCESS, 0, VIBEOS_NT_SYNCHRONIZATION_EVENT, 0) ==
+                   ST(VIBEOS_STATUS_SUCCESS) &&
+               create_event(&b, VIBEOS_EVENT_ALL_ACCESS, 0, VIBEOS_NT_SYNCHRONIZATION_EVENT, 1) ==
+                   ST(VIBEOS_STATUS_SUCCESS) &&
+               create_mutant(&m, 0, 1) == ST(VIBEOS_STATUS_SUCCESS),
+           "two events and a mutant held");
+    expect(signal_and_wait(a, b) == ST(VIBEOS_STATUS_WAIT_0) && event_state(a) == 1 && event_state(b) == 0,
+           "one is signalled and the other taken");
+    expect(signal_and_wait(m, b) == ST(VIBEOS_STATUS_TIMEOUT) && mutant_count(m, &owned) == 1,
+           "a mutant is given up, and the wait may still run out");
+    expect(signal_and_wait(m, b) == ST(VIBEOS_STATUS_MUTANT_NOT_OWNED), "one not held is not given up");
+    (void)nt(VIBEOS_NT_NR_NtResetEvent, a, 0, 0, 0, 0);
+    expect(signal_and_wait(a, 0x7F0u) == ST(VIBEOS_STATUS_INVALID_HANDLE) && event_state(a) == 0,
+           "nothing is signalled for a wait that cannot be");
+    expect(signal_and_wait(8, b) == ST(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH), "a console is not signalled");
+}
+
 /* A key opened with the handle table full (v8 review, H-041): the install
  * fails, the description goes with the key's reference, and its release ran
  * under the registry lock key_open already held - a self-deadlock on the
@@ -4236,6 +4376,8 @@ int test_nt_abi(void) {
     t_semaphores();
     t_delay();
     t_handles_and_names();
+    t_query_object();
+    t_signal_and_wait();
     t_read_write_file();
     t_nt_file_sequence();
     t_file_information();

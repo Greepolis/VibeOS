@@ -98,3 +98,9 @@
     return !name_at(n, i, "\\BASENAMEDOBJECTS\\GLOBAL\\");
 +++ new
     return 1;
+
+### a handle's name is written as if it always fitted (WO-090)
+--- old
+    if ((uint32_t)len < need) {
++++ new
+    if (0) {

@@ -611,7 +611,147 @@ static long nt_duplicate_object(uint64_t src_proc, uint64_t src, uint64_t dst_pr
     return NT_STATUS(st);
 }
 
+static void ob_put32(uint8_t *b, uint32_t at, uint32_t v) {
+    uint32_t i;
+
+    for (i = 0; i < 4u; i++) {
+        b[at + i] = (uint8_t)(v >> (8u * i));
+    }
+}
+
+/* A UNICODE_STRING at `at` whose characters are `n` bytes, terminated, at
+ * `out + chars` in the program: where they will be copied to. */
+static void ob_ustring(uint8_t *b, uint32_t at, uint64_t out, uint32_t chars, uint32_t n) {
+    const uint64_t p = out + chars;
+
+    b[at] = (uint8_t)n;
+    b[at + 1u] = (uint8_t)(n >> 8);
+    b[at + 2u] = (uint8_t)(n + 2u);
+    b[at + 3u] = (uint8_t)((n + 2u) >> 8);
+    ob_put32(b, at + 4u, 0);
+    ob_put32(b, at + 8u, (uint32_t)p);
+    ob_put32(b, at + 12u, (uint32_t)(p >> 32));
+}
+
+/* The name of the object `f` is, into `out`: its size in bytes, 0 for none. */
+static uint32_t ob_name(const vibeos_file_t *f, uint8_t *out, uint32_t cap) {
+    uint32_t n = 0, i;
+    nt_ob_t *o;
+
+    if (!f->ops->nt_type) {
+        return nt_file_object_name(f, out, cap);
+    }
+    if (f->ops == &g_nt_key_ops) {
+        return nt_key_object_name(f, out, cap);
+    }
+    nt_ob_lock();
+    o = nt_ob_of(f);
+    if (o) {
+        n = 2u * o->name_len;
+        for (i = 0; i < o->name_len && 2u * i + 1u < cap; i++) {
+            out[2u * i] = (uint8_t)o->name[i];
+            out[2u * i + 1u] = (uint8_t)(o->name[i] >> 8);
+        }
+    }
+    nt_ob_unlock();
+    return n;
+}
+
+#define OB_BASIC 0u
+#define OB_NAME 1u
+#define OB_TYPE 2u
+#define OB_HANDLE_FLAGS 4u
+#define OB_BASIC_SIZE 56u
+#define OB_TYPE_SIZE 104u
+
+/* NtQueryObject(Handle, Class, Information, Length, ReturnLength): of any
+ * handle, whatever it was granted (WO-090). The basic class says the granted
+ * mask, how many hold the object and how long its name and type records are;
+ * a security descriptor there is none of. */
+static long nt_query_object(uint64_t h, uint64_t cls, uint64_t out, uint64_t len, uint64_t ret_u) {
+    uint8_t b[OB_TYPE_SIZE + 2u * VIBEOS_FILE_PATH + 64u];
+    uint32_t granted = 0, need = 0, n, i, fd, flags = 0, st;
+    vibeos_procstate_t *ps;
+    const nt_type_t *t;
+    vibeos_file_t *f;
+
+    if ((uint32_t)cls != OB_BASIC && (uint32_t)cls != OB_NAME && (uint32_t)cls != OB_TYPE &&
+        (uint32_t)cls != OB_HANDLE_FLAGS) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_INFO_CLASS);
+    }
+    st = nt_handle_ref(h, 0, 0, &f, &granted);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return NT_STATUS(st);
+    }
+    for (i = 0; i < sizeof(b); i++) {
+        b[i] = 0;
+    }
+    if (fd_of_handle(h, &fd) && (ps = ks_ps(ks_current())) != 0) {
+        ks_lock(&ps->files_lock, __func__);
+        flags = vibeos_fdtable_flags(&ps->files, fd);
+        ks_unlock(&ps->files_lock);
+    }
+    t = f->ops->nt_type ? f->ops->nt_type : nt_file_nt_type();
+    for (n = 0; t->name[n]; n++) {
+    }
+    switch ((uint32_t)cls) {
+        case OB_BASIC: {
+            uint32_t name = ob_name(f, b, 0);
+
+            need = OB_BASIC_SIZE;
+            ob_put32(b, 0, (flags & VIBEOS_FD_CLOEXEC) ? 0u : VIBEOS_OBJ_INHERIT);
+            ob_put32(b, 4u, granted);
+            ob_put32(b, 8u, __atomic_load_n(&f->refs, __ATOMIC_ACQUIRE) - 1u);   /* less this call's own */
+            ob_put32(b, 12u, __atomic_load_n(&f->refs, __ATOMIC_ACQUIRE));
+            ob_put32(b, 36u, name ? 16u + name + 2u : 0u);
+            ob_put32(b, 40u, OB_TYPE_SIZE + 2u * n + 2u);
+            break;
+        }
+        case OB_NAME: {
+            uint32_t name = ob_name(f, b + 16u, (uint32_t)sizeof(b) - 18u);
+
+            if (name > sizeof(b) - 18u) {
+                vibeos_file_put(f);
+                return NT_STATUS(VIBEOS_STATUS_INSUFFICIENT_RESOURCES);
+            }
+            need = 16u;   /* no name: an empty string, and nowhere */
+            if (name != 0u) {
+                need = 16u + name + 2u;
+                ob_ustring(b, 0, out, 16u, name);
+            }
+            break;
+        }
+        case OB_TYPE:
+            need = OB_TYPE_SIZE + 2u * n + 2u;
+            ob_ustring(b, 0, out, OB_TYPE_SIZE, 2u * n);
+            ob_put32(b, 68u, t->generic_read);
+            ob_put32(b, 72u, t->generic_write);
+            ob_put32(b, 76u, t->generic_execute);
+            ob_put32(b, 80u, t->all_access);
+            ob_put32(b, 84u, t->all_access);
+            for (i = 0; i < n; i++) {
+                b[OB_TYPE_SIZE + 2u * i] = (uint8_t)t->name[i];
+            }
+            break;
+        default:
+            need = 2u;
+            b[0] = (flags & VIBEOS_FD_CLOEXEC) ? 0u : 1u;   /* Inherit; ProtectFromClose never */
+            break;
+    }
+    vibeos_file_put(f);
+    if (ret_u != 0u && nt_copy_out(ret_u, &need, sizeof(need)) != 0) {
+        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+    }
+    if ((uint32_t)len < need) {
+        return NT_STATUS((uint32_t)cls == OB_NAME && (uint32_t)len >= 16u ? VIBEOS_STATUS_BUFFER_OVERFLOW
+                                                                        : VIBEOS_STATUS_INFO_LENGTH_MISMATCH);
+    }
+    return NT_STATUS(nt_copy_out(out, b, need) != 0 ? VIBEOS_STATUS_ACCESS_VIOLATION : VIBEOS_STATUS_SUCCESS);
+}
+
 #define NT_OBJECT_SERVICES(X) \
+    X(VIBEOS_NT_NR_NtQueryObject, NtQueryObject, FCNTL, PTRS(NT_OUT_BUF(2, 3), OUT_OPT(4, 4)), \
+      nt_query_object(ARG(0), NT_ARG32(1), ARG(2), NT_ARG32(3), ARG(4))) \
     X(VIBEOS_NT_NR_NtClose, NtClose, CLOSE, NOPTR, nt_close(ARG(0))) \
     X(VIBEOS_NT_NR_NtDuplicateObject, NtDuplicateObject, DUP, \
       PTRS(OUT_OPT(3, 8)), \

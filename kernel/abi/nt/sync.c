@@ -581,7 +581,21 @@ static int signaled_now(nt_ob_t *o, uint32_t tid, uint32_t pulses_at_start) {
     return o->u.ev.kind == VIBEOS_NT_NOTIFICATION_EVENT || o->u.ev.pulse_open != 0u;
 }
 
+static uint32_t signal_one(uint64_t h);
+static long nt_wait_after(uint32_t n, const uint64_t *handles, int all, int alertable, uint64_t timeout_u,
+                          const uint64_t *signal);
+
 long nt_wait(uint32_t n, const uint64_t *handles, int all, int alertable, uint64_t timeout_u) {
+    return nt_wait_after(n, handles, all, alertable, timeout_u, 0);
+}
+
+/* The wait, and with `signal` that object signalled first: once this thread is
+ * counted among the waiters, so that whoever the signal wakes and who pulses
+ * the event back finds it waiting - which is what
+ * NtSignalAndWaitForSingleObject is for (WO-012). A signal refused is a wait
+ * that never began. */
+static long nt_wait_after(uint32_t n, const uint64_t *handles, int all, int alertable, uint64_t timeout_u,
+                          const uint64_t *signal) {
     vibeos_file_t *f[VIBEOS_NT_MAX_WAIT_OBJECTS];
     nt_ob_t *o[VIBEOS_NT_MAX_WAIT_OBJECTS];
     uint32_t pulses[VIBEOS_NT_MAX_WAIT_OBJECTS];
@@ -639,6 +653,20 @@ long nt_wait(uint32_t n, const uint64_t *handles, int all, int alertable, uint64
         }
     }
     nt_ob_unlock();
+
+    if (signal && (st = signal_one(*signal)) != VIBEOS_STATUS_SUCCESS) {
+        nt_ob_lock();
+        for (i = 0; i < n; i++) {
+            if (o[i]) {
+                o[i]->waiters--;
+            }
+        }
+        nt_ob_unlock();
+        for (i = 0; i < n; i++) {
+            vibeos_file_put(f[i]);
+        }
+        return NT_STATUS(st);
+    }
 
     for (;;) {
         int done = 0;
@@ -859,6 +887,26 @@ static long nt_wait_for_alert(uint64_t addr, uint64_t timeout_u) {
 /* NtWaitForSingleObject(Handle, Alertable, Timeout). */
 static long nt_wait_single(uint64_t h, uint64_t alertable, uint64_t timeout) {
     return nt_wait(1u, &h, 0, (int)(alertable & 0xFFu), timeout);
+}
+
+/* An event set, a mutant given up, a semaphore released by one: whichever the
+ * handle is of. Anything else is not something to signal. */
+static uint32_t signal_one(uint64_t h) {
+    long st = nt_set_event(h, 0);
+
+    if (st == NT_STATUS(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH)) {
+        st = nt_release_mutant(h, 0);
+    }
+    if (st == NT_STATUS(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH)) {
+        st = nt_release_semaphore(h, 1u, 0);
+    }
+    return (uint32_t)st;
+}
+
+/* NtSignalAndWaitForSingleObject(ObjectToSignal, WaitableObject, Alertable,
+ * Timeout). */
+static long nt_signal_and_wait(uint64_t signal, uint64_t h, uint64_t alertable, uint64_t timeout) {
+    return nt_wait_after(1u, &h, 0, (int)(alertable & 0xFFu), timeout, &signal);
 }
 
 /* NtWaitForMultipleObjects(Count, Handles, WaitType, Alertable, Timeout):
@@ -1324,6 +1372,9 @@ static long nt_release_keyed(uint64_t h, uint64_t key, uint64_t alertable, uint6
       nt_apc_after(FRAME, nt_wait_for_alert(ARG(0), ARG(1)))) \
     X(VIBEOS_NT_NR_NtWaitForSingleObject, NtWaitForSingleObject, FUTEX, PTRS(IN_OPT(2, 8)), \
       nt_apc_after(FRAME, nt_wait_single(ARG(0), ARG(1), ARG(2)))) \
+    X(VIBEOS_NT_NR_NtSignalAndWaitForSingleObject, NtSignalAndWaitForSingleObject, FUTEX, \
+      PTRS(IN_OPT(3, 8)), \
+      nt_apc_after(FRAME, nt_signal_and_wait(ARG(0), ARG(1), ARG(2), ARG(3)))) \
     X(VIBEOS_NT_NR_NtWaitForMultipleObjects, NtWaitForMultipleObjects, FUTEX, \
       PTRS(IN_OPT(4, 8)), \
       nt_apc_after(FRAME, nt_wait_multiple(NT_ARG32(0), ARG(1), NT_ARG32(2), ARG(3), ARG(4)))) \

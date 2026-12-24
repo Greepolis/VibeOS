@@ -458,6 +458,13 @@ static const nt_type_t g_file_type = {
     "File", NT_FILE_ALL_ACCESS, 0x00120089u, 0x00120116u, 0x001200A0u, 0, 0,
 };
 
+/* A file nobody may write is Windows' read-only one, and that is not deleted
+ * until the attribute is taken off - whoever asks, root as well (WO-068). Not
+ * asked of a directory, whose attribute Windows only shows. */
+static int nt_kept_readonly(uint32_t mode, int isdir) {
+    return !isdir && (mode & 0222u) == 0u;
+}
+
 /* NtCreateFile's dispositions and the options both services read (W4 step 1). */
 #define NT_FILE_SUPERSEDE      0u
 #define NT_FILE_OPEN           1u
@@ -639,6 +646,9 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
                 return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
             }
         }
+        if ((options & NT_FILE_DELETE_ON_CLOSE) && nt_kept_readonly(w.node.mode, isdir)) {
+            return NT_STATUS(VIBEOS_STATUS_CANNOT_DELETE);
+        }
         if ((access & 0x100u /* FILE_WRITE_ATTRIBUTES */) && vibeos_cred_may_own(&who, w.node.uid) != 0 &&
             vibeos_cred_may(&who, 0, w.node.mode, w.node.uid, w.node.gid, VIBEOS_MAY_WRITE) != 0) {
             return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
@@ -792,6 +802,7 @@ static long nt_create_file(uint64_t out, uint64_t want, uint64_t oa, uint64_t io
 
 enum {
     NT_FI_BASIC = 4, NT_FI_STANDARD = 5, NT_FI_INTERNAL = 6, NT_FI_NAME = 9, NT_FI_RENAME = 10,
+    NT_FI_LINK = 11,
     NT_FI_DISPOSITION = 13, NT_FI_POSITION = 14, NT_FI_ALL = 18, NT_FI_ALLOCATION = 19,
     NT_FI_END_OF_FILE = 20, NT_FI_NETWORK_OPEN = 34, NT_FI_ATTRIBUTE_TAG = 35
 };
@@ -950,6 +961,35 @@ static uint32_t nt_name_info(uint8_t *b, uint32_t at, uint32_t cap, const vibeos
     return 4u + 2u * n;
 }
 
+/* A file as an object: on the one volume there is, by the device's name. A
+ * console or a pipe has no name here. */
+uint32_t nt_file_object_name(const vibeos_file_t *f, uint8_t *out, uint32_t cap) {
+    static const char dev[] = "\\Device\\HarddiskVolume1";
+    uint8_t b[4u + 2u * VIBEOS_FILE_PATH];
+    uint32_t n, i, at = 2u * (uint32_t)(sizeof(dev) - 1u);
+    char path[VIBEOS_FILE_PATH];
+
+    if (vibeos_file_path_copy(f, path) == 0u || path[0] != '/' || !f->mnt) {
+        return 0;
+    }
+    n = nt_name_info(b, 0, (uint32_t)sizeof(b), f) - 4u;
+    if (at + n > cap || 4u + n > sizeof(b)) {
+        return at + n;
+    }
+    for (i = 0; i < sizeof(dev) - 1u; i++) {
+        out[2u * i] = (uint8_t)dev[i];
+        out[2u * i + 1u] = 0;
+    }
+    for (i = 0; i < n; i++) {
+        out[at + i] = b[4u + i];
+    }
+    return at + n;
+}
+
+const nt_type_t *nt_file_nt_type(void) {
+    return &g_file_type;
+}
+
 /* What a handle must have been granted for each class, as Windows asks it:
  * the attributes and times FILE_READ_ATTRIBUTES to read and
  * FILE_WRITE_ATTRIBUTES to set, a rename and a disposition DELETE, the end of
@@ -959,7 +999,7 @@ static uint32_t nt_query_needs(uint32_t cls) {
 }
 
 static uint32_t nt_set_needs(uint32_t cls) {
-    return cls == NT_FI_BASIC ? 0x100u
+    return cls == NT_FI_BASIC || cls == NT_FI_LINK ? 0x100u
          : cls == NT_FI_RENAME || cls == NT_FI_DISPOSITION ? VIBEOS_DELETE
          : cls == NT_FI_ALLOCATION || cls == NT_FI_END_OF_FILE ? 0x2u : 0u;
 }
@@ -968,6 +1008,16 @@ static uint32_t nt_set_needs(uint32_t cls) {
  * its entry sits, which a rename moves. */
 static int nt_node_stable(const vibeos_file_t *f) {
     return vibeos_fs_ids_stay(f->mnt) && f->node != 0u;
+}
+
+/* The file `f` holds, and no other that has its name by the time it is used. */
+static void nt_guard_of(const vibeos_file_t *f, vibeos_fs_guard_t *g) {
+    *g = (vibeos_fs_guard_t){0};
+    if (nt_node_stable(f)) {
+        g->has_node = VIBEOS_FS_GUARD_IS;
+        g->node = f->node;
+        g->node_gen = f->node_gen;
+    }
 }
 
 /* May the caller take the name of the file `f` holds away - delete it or move
@@ -980,12 +1030,7 @@ static uint32_t nt_may_remove_path(const vibeos_file_t *f, const vibeos_cred_t *
     vibeos_path_t w;
     vibeos_fs_node_t dir;
 
-    *g = (vibeos_fs_guard_t){0};
-    if (nt_node_stable(f)) {
-        g->has_node = VIBEOS_FS_GUARD_IS;
-        g->node = f->node;
-        g->node_gen = f->node_gen;
-    }
+    nt_guard_of(f, g);
     if (who->fsuid == 0u) {
         return VIBEOS_STATUS_SUCCESS;
     }
@@ -1046,6 +1091,51 @@ static uint32_t nt_rename(vibeos_file_t *f, const char *to, int replace) {
         return VIBEOS_STATUS_SUCCESS;
     }
     return r == -VIBEOS_EEXIST ? VIBEOS_STATUS_OBJECT_NAME_COLLISION
+         : r == -VIBEOS_ESTALE ? VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND
+         : nt_status_of_open(r);
+}
+
+/* FILE_LINK_INFORMATION's second name for the file `f` holds, at the path
+ * `to` (WO-070): never a directory's, never on another volume, and never over
+ * a name that is there - replacing one is not done, and says so. The handle
+ * had to be granted FILE_WRITE_ATTRIBUTES, which its owner or somebody who may
+ * write the file is: nobody pins another user's file by a name of their own. */
+static uint32_t nt_link(vibeos_file_t *f, const char *to, int replace) {
+    char root[VIBEOS_PATH_MAX], was[VIBEOS_FILE_PATH];
+    vibeos_fs_guard_t from;
+    vibeos_cred_t who;
+    vibeos_path_t tw;
+    vibeos_fs_node_t dir;
+    uint32_t tries;
+    int r = -VIBEOS_ESTALE;
+
+    if (f->isdir) {
+        return VIBEOS_STATUS_FILE_IS_A_DIRECTORY;
+    }
+    if (!f->mnt) {
+        return VIBEOS_STATUS_INVALID_PARAMETER;
+    }
+    nt_cred(&who);
+    nt_root(root, sizeof(root));
+    nt_guard_of(f, &from);
+    for (tries = 0; tries < NT_WALK_TRIES && r == -VIBEOS_ESTALE; tries++) {
+        if (vibeos_path_walk_as(root, root, to, VIBEOS_PATH_CREATE | VIBEOS_PATH_NOFOLLOW, &who, &tw) != 0) {
+            return VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND;
+        }
+        if (tw.exists) {
+            return replace ? VIBEOS_STATUS_NOT_SUPPORTED : VIBEOS_STATUS_OBJECT_NAME_COLLISION;
+        }
+        if (nt_parent_of(&tw, &dir) != 0 || vibeos_cred_may_add(&who, dir.mode, dir.uid, dir.gid) != 0) {
+            return VIBEOS_STATUS_ACCESS_DENIED;
+        }
+        if (f->mnt != tw.mnt) {
+            return VIBEOS_STATUS_NOT_SAME_DEVICE;
+        }
+        (void)vibeos_file_path_copy(f, was);
+        r = vibeos_fs_link_at(f->mnt, was + f->tail, &from, tw.tail, &tw.guard);
+    }
+    return r == 0 ? VIBEOS_STATUS_SUCCESS
+         : r == -VIBEOS_EEXIST ? VIBEOS_STATUS_OBJECT_NAME_COLLISION
          : r == -VIBEOS_ESTALE ? VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND
          : nt_status_of_open(r);
 }
@@ -1240,7 +1330,7 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
         case NT_FI_BASIC: need = 40u; break;
         case NT_FI_POSITION: case NT_FI_END_OF_FILE: case NT_FI_ALLOCATION: need = 8u; break;
         case NT_FI_DISPOSITION: need = 1u; break;
-        case NT_FI_RENAME: need = 20u; break;
+        case NT_FI_RENAME: case NT_FI_LINK: need = 20u; break;
         case VIBEOS_NT_FILE_VIBEOS_CONSOLE: need = 4u; break;
         default: return NT_STATUS(VIBEOS_STATUS_INVALID_INFO_CLASS);
     }
@@ -1283,8 +1373,13 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
              * with the kernel's authority, so the caller's is asked now. */
             vibeos_cred_t who;
             vibeos_fs_guard_t g;   /* the release looks for its own file again */
+            vibeos_file_stat_t now;
 
             nt_cred(&who);
+            if (b[0] && f->ops->stat && f->ops->stat(f, &now) == 0 && nt_kept_readonly(now.mode, f->isdir)) {
+                st = VIBEOS_STATUS_CANNOT_DELETE;
+                break;
+            }
             if (b[0] && (st = nt_may_remove_path(f, &who, &g)) != VIBEOS_STATUS_SUCCESS) {
                 break;
             }
@@ -1293,11 +1388,16 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
         }
         case NT_FI_BASIC: {
             /* Times that are neither 0 (unchanged) nor -1 (do not update),
-             * as the access and write times setattr keeps. */
+             * as the access and write times setattr keeps; and of the
+             * attributes, unless they are 0 (unchanged), the read-only one,
+             * which is nobody's permission to write (WO-068). It was read
+             * and dropped, and the call said it had been set. */
             vibeos_fsmount_t *m = 0;
             const char *tail = 0;
             vibeos_fs_attr_t a;
             uint64_t at = get64(b, 8), wt = get64(b, 16);
+            uint32_t attrs = (uint32_t)get64(b, 32);
+            vibeos_file_stat_t is;
             char now[VIBEOS_FILE_PATH];
 
             (void)vibeos_file_path_copy(f, now);
@@ -1308,6 +1408,19 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
                 filetime_ns(wt, VIBEOS_ATTR_MTIME, &a.mtime_ns, &a.valid) != 0) {
                 st = VIBEOS_STATUS_INVALID_PARAMETER;
                 break;
+            }
+            if (attrs != 0u && !f->isdir && f->ops->stat && f->ops->stat(f, &is) == 0 &&
+                nt_kept_readonly(is.mode, 0) != ((attrs & NT_ATTR_READONLY) != 0u)) {
+                vibeos_cred_t who;
+
+                /* The mode is the owner's to change, whoever may write. */
+                nt_cred(&who);
+                if (vibeos_cred_may_own(&who, is.uid) != 0) {
+                    st = VIBEOS_STATUS_ACCESS_DENIED;
+                    break;
+                }
+                a.valid |= VIBEOS_ATTR_MODE;
+                a.mode = ((attrs & NT_ATTR_READONLY) ? is.mode & ~0222u : is.mode | 0200u) & 07777u;
             }
             if (a.valid != 0u && nt_node_stable(f)) {
                 /* The file the handle was granted the right on (#195). */
@@ -1325,7 +1438,8 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
             break;
         }
         default: {
-            /* FILE_RENAME_INFORMATION: replace if exists at 0, root directory
+            /* FILE_RENAME_INFORMATION, and FILE_LINK_INFORMATION, which is
+             * laid out alike: replace if exists at 0, root directory
              * at 8 (refused unless 0), name length at 16, name at 20 - an NT
              * path, onto the VFS as NtCreateFile's is. */
             nt_name_t name;
@@ -1345,7 +1459,7 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
             }
             st = nt_vfs_path(&name, to, sizeof(to));
             if (st == VIBEOS_STATUS_SUCCESS) {
-                st = nt_rename(f, to, b[0] != 0u);
+                st = (uint32_t)cls == NT_FI_LINK ? nt_link(f, to, b[0] != 0u) : nt_rename(f, to, b[0] != 0u);
             }
             break;
         }
@@ -1427,6 +1541,9 @@ static long nt_delete_file(uint64_t oa) {
     for (tries = 0; tries < NT_WALK_TRIES && r == -VIBEOS_ESTALE; tries++) {
         if ((st = nt_walk_attributes(oa, &w)) != VIBEOS_STATUS_SUCCESS) {
             return NT_STATUS(st);
+        }
+        if (nt_kept_readonly(w.node.mode, w.node.is_dir)) {
+            return NT_STATUS(VIBEOS_STATUS_CANNOT_DELETE);
         }
         if (nt_parent_of(&w, &dir) != 0 ||
             vibeos_cred_may_remove(&who, dir.mode, dir.uid, dir.gid, w.node.uid) != 0) {

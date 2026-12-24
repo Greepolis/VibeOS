@@ -204,6 +204,12 @@ uint32_t nt_map_access(const vibeos_file_ops_t *ops, uint32_t want);
  * *granted, or ACCESS_DENIED for a request past that. */
 uint32_t nt_ob_authorize(const vibeos_file_t *f, uint32_t want, uint32_t mapped, uint32_t *granted);
 uint32_t nt_map_access_with(const nt_type_t *t, uint32_t want);
+/* For NtQueryObject (object.c): what a plain file's handle is of, and the names
+ * a file and a key have as objects - UTF-16 into `out` (`cap` bytes), the size
+ * in bytes, which is more than `cap` when it did not fit. */
+const nt_type_t *nt_file_nt_type(void);
+uint32_t nt_file_object_name(const vibeos_file_t *f, uint8_t *out, uint32_t cap);
+uint32_t nt_key_object_name(const vibeos_file_t *f, uint8_t *out, uint32_t cap);
 /* Reset (set = 0) or set an event handle for an I/O (sync.c). */
 uint32_t nt_io_event(uint64_t h, int set);
 /* Committed read-write memory of the calling process's, `size` bytes, placed
