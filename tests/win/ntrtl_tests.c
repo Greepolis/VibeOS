@@ -553,6 +553,142 @@ static void t_duplicate(void) {
 }
 
 /* RtlAnsiStringToUnicodeString: whole or not at all. */
+/* ---- waiting on an address, and the locks made of it ---- */
+
+extern void (*g_host_meanwhile)(void);
+extern void *g_host_alerted[4];
+extern unsigned g_host_alerts, g_host_waits;
+
+static uint32_t g_word[2], g_far[0x1001];   /* 0x4000 bytes apart share a bucket */
+static uint64_t g_once;
+
+static void wake_other(void) { RtlWakeAddressAll(&g_far[0x1000]); }
+static void wake_word(void) { RtlWakeAddressSingle(&g_word[0]); }
+static void release_writer(void) { RtlReleaseSRWLockExclusive(g_word); }
+static void release_reader(void) { RtlReleaseSRWLockShared(g_word); }
+static void finish_once(void) { (void)RtlRunOnceComplete(&g_once, 0, (void *)(uintptr_t)0x40u); }
+
+/* Two threads wait: the second's wait happens inside the first's, and both are
+ * woken from inside that, longest wait first. */
+static void second_waiter(void) {
+    uint32_t zero = 0;
+
+    g_host_thread = (void *)(uintptr_t)0x222u;
+    g_host_meanwhile = wake_word;
+    (void)RtlWaitOnAddress(&g_word[0], &zero, 4, 0);
+    g_host_thread = (void *)(uintptr_t)0x111u;
+}
+
+static int32_t once_fn(uint64_t *once, void *parameter, void **context) {
+    (void)once;
+    *context = parameter;
+    return parameter != 0;
+}
+
+static void t_wait_on_address(void) {
+    uint32_t zero = 0, one = 1;
+    void *was = g_host_thread, *ctx = 0;
+    vibeos_ntstatus_t st;
+
+    g_word[0] = g_word[1] = 0;
+    g_host_waits = g_host_alerts = 0;
+    CHECK(RtlWaitOnAddress(&g_word[0], &one, 4, 0) == 0 && g_host_waits == 0, "a value that moved is not waited for");
+    CHECK(RtlWaitOnAddress(&g_word[0], &zero, 3, 0) == (vibeos_ntstatus_t)0xC000000Du, "three bytes are no size");
+    g_host_meanwhile = wake_other;
+    CHECK(RtlWaitOnAddress(&g_far[0], &zero, 4, 0) == 0x102 && g_host_waits == 1 && g_host_alerts == 0,
+          "another address's wake is not this one's");
+    g_host_meanwhile = wake_word;
+    CHECK(RtlWaitOnAddress(&g_word[0], &zero, 4, 0) == 0 && g_host_alerts == 1 && g_host_alerted[0] == was,
+          "a wake alerts the thread that waits");
+    wake_word();
+    CHECK(g_host_alerts == 1, "and nobody once it has left");
+    g_host_alerts = 0;
+    g_host_thread = (void *)(uintptr_t)0x111u;
+    g_host_meanwhile = second_waiter;
+    (void)RtlWaitOnAddress(&g_word[0], &zero, 4, 0);
+    CHECK(g_host_alerts == 1 && g_host_alerted[0] == (void *)(uintptr_t)0x111u, "the longest wait ends first");
+    g_host_thread = was;
+
+    CHECK(RtlTryAcquireSRWLockShared(g_word) && RtlTryAcquireSRWLockShared(g_word) &&
+              !RtlTryAcquireSRWLockExclusive(g_word), "two readers, and no writer beside them");
+    RtlReleaseSRWLockShared(g_word);
+    g_host_waits = g_host_alerts = 0;
+    g_host_meanwhile = release_reader;
+    RtlAcquireSRWLockExclusive(g_word);
+    CHECK(g_host_waits == 1 && g_host_alerts == 1 && !RtlTryAcquireSRWLockShared(g_word) && !RtlTryAcquireSRWLockExclusive(g_word),
+          "a writer waits for the last reader, and then has it alone");
+    g_host_meanwhile = release_writer;
+    RtlAcquireSRWLockShared(g_word);
+    CHECK(g_host_waits == 2 && g_host_alerts == 2 && RtlTryAcquireSRWLockShared(g_word), "a reader waits for the writer, others with it");
+    RtlReleaseSRWLockShared(g_word);
+    RtlReleaseSRWLockShared(g_word);
+    CHECK(g_word[0] == 0 && RtlTryAcquireSRWLockExclusive(g_word), "free again, the word is zero");
+    RtlReleaseSRWLockExclusive(g_word);
+
+    g_once = 0;
+    CHECK(RtlRunOnceExecuteOnce(&g_once, once_fn, 0, &ctx) != 0 && g_once == 0, "a failure leaves it not begun");
+    CHECK(RtlRunOnceExecuteOnce(&g_once, once_fn, (void *)(uintptr_t)0x30u, &ctx) == 0 && ctx == (void *)(uintptr_t)0x30u &&
+              RtlRunOnceExecuteOnce(&g_once, once_fn, (void *)(uintptr_t)0x50u, &ctx) == 0 &&
+              ctx == (void *)(uintptr_t)0x30u, "it runs once, and its context is kept");
+    g_once = 0;
+    CHECK(RtlRunOnceBeginInitialize(&g_once, 1u, &ctx) == (vibeos_ntstatus_t)0xC0000001u &&
+              RtlRunOnceBeginInitialize(&g_once, 0, &ctx) == 0x103 &&
+              RtlRunOnceBeginInitialize(&g_once, 2u, &ctx) == (vibeos_ntstatus_t)0xC000000Du,
+          "asked only, begun, and not to be begun the other way as well");
+    g_host_alerts = 0;
+    g_host_meanwhile = finish_once;
+    st = RtlRunOnceBeginInitialize(&g_once, 0, &ctx);
+    CHECK(st == 0 && g_host_alerts == 1 && ctx == (void *)(uintptr_t)0x40u, "a second thread waits for the first and has its context");
+    CHECK(RtlRunOnceComplete(&g_once, 0, 0) == (vibeos_ntstatus_t)0xC0000001u, "done is not done again");
+    g_once = 0;
+    CHECK(RtlRunOnceBeginInitialize(&g_once, 2u, &ctx) == 0x103 && RtlRunOnceBeginInitialize(&g_once, 2u, &ctx) == 0x103 &&
+              RtlRunOnceComplete(&g_once, 2u, (void *)(uintptr_t)0x60u) == 0 &&
+              RtlRunOnceComplete(&g_once, 2u, (void *)(uintptr_t)0x70u) != 0 && g_once == 0x62u,
+          "two at it at once, and the first to finish counts");
+}
+
+static vibeos_rtl_resource_t g_res;
+
+static void leave_resource(void) { RtlReleaseResource(&g_res); }
+
+static void t_resource_lock(void) {
+    void *was = g_host_thread;
+
+    memset(&g_res, 0xAA, sizeof(g_res));
+    RtlInitializeResource(&g_res);
+    CHECK(RtlAcquireResourceShared(&g_res, 0) && RtlAcquireResourceShared(&g_res, 0) &&
+              !RtlAcquireResourceExclusive(&g_res, 0), "readers keep a writer out");
+    RtlReleaseResource(&g_res);
+    g_host_waits = 0;
+    g_host_meanwhile = leave_resource;
+    CHECK(RtlAcquireResourceExclusive(&g_res, 1) && g_host_waits == 1, "who waits until the last has left");
+    CHECK(RtlAcquireResourceShared(&g_res, 0) && RtlAcquireResourceExclusive(&g_res, 0), "and may take it again both ways");
+    RtlReleaseResource(&g_res);
+    RtlReleaseResource(&g_res);
+    g_host_thread = (void *)(uintptr_t)0x777u;
+    CHECK(!RtlAcquireResourceShared(&g_res, 0) && !RtlAcquireResourceExclusive(&g_res, 0), "another thread may not");
+    g_host_thread = was;
+    RtlReleaseResource(&g_res);
+    RtlReleaseResource(&g_res);
+    CHECK(g_res.active == 0 && RtlAcquireResourceExclusive(&g_res, 0), "let go once too often, it is still free");
+    RtlReleaseResource(&g_res);
+}
+
+static void t_slist(void) {
+    static uint64_t head[2] __attribute__((aligned(16))), item[8] __attribute__((aligned(16)));
+
+    CHECK(RtlInterlockedPopEntrySList(head) == 0 && RtlInterlockedPushEntrySList(head, &item[0]) == 0, "empty, then one");
+    item[2] = (uint64_t)(uintptr_t)&item[4];
+    CHECK(RtlInterlockedPushListSList(head, &item[2], &item[4], 2) == &item[0] && RtlQueryDepthSList(head) == 3,
+          "a chain goes in front whole");
+    CHECK(RtlInterlockedPopEntrySList(head) == &item[2] && RtlInterlockedPopEntrySList(head) == &item[4] &&
+              RtlInterlockedPopEntrySList(head) == &item[0] && RtlInterlockedPopEntrySList(head) == 0 &&
+              RtlQueryDepthSList(head) == 0, "and comes out in its order");
+    (void)RtlInterlockedPushEntrySList(head, &item[6]);
+    CHECK(RtlInterlockedFlushSList(head) == &item[6] && RtlQueryDepthSList(head) == 0 && RtlInterlockedFlushSList(head) == 0,
+          "flushed, it is empty");
+}
+
 static void t_ansi_to_unicode(void) {
     vibeos_astring_t a;
     vibeos_ustring_t u;
@@ -855,6 +991,9 @@ int main(void) {
     t_create_free();
     t_duplicate();
     t_ansi_to_unicode();
+    t_wait_on_address();
+    t_resource_lock();
+    t_slist();
     t_compare();
     t_upper();
     t_chars();

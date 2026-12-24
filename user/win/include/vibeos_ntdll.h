@@ -201,6 +201,17 @@ NT_IMPORT NTSTATUS_T NtCreateThreadEx(uint64_t *thread, uint32_t access, void *a
                                       uint64_t process, void *start, void *param, uint32_t flags,
                                       uint64_t zero_bits, uint64_t stack_size, uint64_t max_stack,
                                       void *attribute_list);
+NT_IMPORT NTSTATUS_T NtCreateNamedPipeFile(uint64_t *file, uint32_t access, void *attributes, vibeos_nt_iosb_t *iosb,
+                                           uint32_t share, uint32_t disposition, uint32_t options, uint32_t type,
+                                           uint32_t mode, uint32_t completion, uint32_t instances, uint32_t in,
+                                           uint32_t out, const int64_t *wait);
+NT_IMPORT NTSTATUS_T NtFsControlFile(uint64_t file, uint64_t event, void *apc, void *context, vibeos_nt_iosb_t *iosb,
+                                     uint32_t code, const void *in, uint32_t in_len, void *out, uint32_t out_len);
+NT_IMPORT NTSTATUS_T NtLockFile(uint64_t file, uint64_t event, void *apc, void *context, vibeos_nt_iosb_t *iosb,
+                                const uint64_t *offset, const uint64_t *length, uint32_t key, uint8_t immediately,
+                                uint8_t exclusive);
+NT_IMPORT NTSTATUS_T NtUnlockFile(uint64_t file, vibeos_nt_iosb_t *iosb, const uint64_t *offset,
+                                  const uint64_t *length, uint32_t key);
 NT_IMPORT NTSTATUS_T NtDelayExecution(uint8_t alertable, const int64_t *interval);
 NT_IMPORT NTSTATUS_T NtDuplicateObject(uint64_t source_process, uint64_t source,
                                        uint64_t target_process, uint64_t *target,
@@ -257,6 +268,46 @@ RTL_API NTSTATUS_T LdrGetDllHandle(const uint16_t *path, const uint32_t *flags,
                                    const vibeos_ustring_t *name, void **handle);
 RTL_API NTSTATUS_T LdrLoadDll(const uint16_t *path, const uint32_t *flags,
                               const vibeos_ustring_t *name, void **handle);
+/* Waiting on an address, and the locks made of it (ntdll/rtl/waitaddr.c). An
+ * SRW lock and a condition variable are eight zero bytes, given here as the
+ * words they are. */
+typedef int32_t vibeos_run_once_fn_t(uint64_t *once, void *parameter, void **context);
+RTL_API vibeos_ntstatus_t RtlWaitOnAddress(const volatile void *address, const void *compare, size_t size,
+                                           const int64_t *timeout);
+RTL_API void RtlWakeAddressSingle(const void *address);
+RTL_API void RtlWakeAddressAll(const void *address);
+RTL_API void RtlInitializeSRWLock(uint32_t *lock);
+RTL_API vibeos_boolean_t RtlTryAcquireSRWLockExclusive(uint32_t *lock);
+RTL_API void RtlAcquireSRWLockExclusive(uint32_t *lock);
+RTL_API void RtlReleaseSRWLockExclusive(uint32_t *lock);
+RTL_API vibeos_boolean_t RtlTryAcquireSRWLockShared(uint32_t *lock);
+RTL_API void RtlAcquireSRWLockShared(uint32_t *lock);
+RTL_API void RtlReleaseSRWLockShared(uint32_t *lock);
+RTL_API void RtlInitializeConditionVariable(uint32_t *cv);
+RTL_API void RtlWakeConditionVariable(uint32_t *cv);
+RTL_API void RtlWakeAllConditionVariable(uint32_t *cv);
+RTL_API vibeos_ntstatus_t RtlSleepConditionVariableCS(uint32_t *cv, void *cs, const int64_t *timeout);
+RTL_API vibeos_ntstatus_t RtlSleepConditionVariableSRW(uint32_t *cv, uint32_t *lock, const int64_t *timeout,
+                                                       uint32_t flags);
+RTL_API void RtlRunOnceInitialize(uint64_t *once);
+RTL_API vibeos_ntstatus_t RtlRunOnceBeginInitialize(uint64_t *once, uint32_t flags, void **context);
+RTL_API vibeos_ntstatus_t RtlRunOnceComplete(uint64_t *once, uint32_t flags, void *context);
+RTL_API vibeos_ntstatus_t RtlRunOnceExecuteOnce(uint64_t *once, vibeos_run_once_fn_t *fn, void *parameter,
+                                                void **context);
+/* RTL_RESOURCE, 96 bytes of the caller's, from before SRW locks: many readers or
+ * one writer, who may take it again either way. */
+typedef struct {
+    uint8_t unused[68];
+    int32_t active;          /* readers, or minus how often the writer has it */
+    void *owner;
+    uint8_t unused2[16];
+} vibeos_rtl_resource_t;
+RTL_API void RtlInitializeResource(vibeos_rtl_resource_t *r);
+RTL_API void RtlDeleteResource(vibeos_rtl_resource_t *r);
+RTL_API vibeos_boolean_t RtlAcquireResourceExclusive(vibeos_rtl_resource_t *r, vibeos_boolean_t wait);
+RTL_API vibeos_boolean_t RtlAcquireResourceShared(vibeos_rtl_resource_t *r, vibeos_boolean_t wait);
+RTL_API void RtlReleaseResource(vibeos_rtl_resource_t *r);
+RTL_API NTSTATUS_T LdrGetDllFullName(void *module, vibeos_ustring_t *name);
 RTL_API NTSTATUS_T LdrGetProcedureAddress(void *module, const vibeos_astring_t *name,
                                           uint32_t ordinal, void **address);
 /* RtlWalkHeap's entry. */
@@ -313,6 +364,18 @@ RTL_API vibeos_ntstatus_t RtlDestroyHandleTable(vibeos_rtl_handle_table_t *table
 RTL_API vibeos_image_nt_headers64_t *RtlImageNtHeader(void *base);
 RTL_API void *RtlImageDirectoryEntryToData(void *base, vibeos_boolean_t mapped_as_image,
                                            uint16_t directory_entry, uint32_t *size);
+/* An image's resources (ntdll/rtl/resource.c): type, name and language, each a
+ * number or the first two a terminated name. The last is ours, for user32. */
+RTL_API vibeos_ntstatus_t LdrFindResource_U(void *module, const uint64_t *info, uint32_t level, const void **entry);
+RTL_API vibeos_ntstatus_t LdrAccessResource(void *module, const void *entry, void **data, uint32_t *size);
+RTL_API const vibeos_wchar_t *vibeos_ntdll_string(void *module, uint32_t id, uint32_t *count);
+/* Interlocked lists (ntdll/rtl/slist.c): the header is sixteen bytes. */
+RTL_API uint64_t *RtlInterlockedPushListSList(volatile uint64_t *head, uint64_t *first, uint64_t *last, uint32_t count);
+RTL_API uint64_t *RtlInterlockedPushListSListEx(volatile uint64_t *head, uint64_t *first, uint64_t *last, uint32_t count);
+RTL_API uint64_t *RtlInterlockedPushEntrySList(volatile uint64_t *head, uint64_t *entry);
+RTL_API uint64_t *RtlInterlockedPopEntrySList(volatile uint64_t *head);
+RTL_API uint64_t *RtlInterlockedFlushSList(volatile uint64_t *head);
+RTL_API uint16_t RtlQueryDepthSList(const volatile uint64_t *head);
 RTL_API vibeos_ntstatus_t RtlCreateEnvironment(vibeos_boolean_t inherit, vibeos_wchar_t **environment);
 RTL_API vibeos_ntstatus_t RtlDestroyEnvironment(void *environment);
 RTL_API void RtlSetCurrentEnvironment(void *environment, void **previous);

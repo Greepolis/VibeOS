@@ -70,6 +70,7 @@ typedef struct heap {
     size_t own_size;
     volatile int lock;
     uint32_t depth;
+    int unlocked;          /* HEAP_NO_SERIALIZE: RtlLockHeap holds nobody off */
     void *volatile owner;
 } heap_t;
 
@@ -436,6 +437,7 @@ RTL_API void *RtlCreateHeap(uint32_t flags, void *base, size_t reserve, size_t c
     h->cap = cap;
     h->own = h;
     h->own_size = bytes;
+    h->unlocked = (flags & 1u) != 0u;
     h->seg[0].base = (uint8_t *)h + record;
     h->seg[0].size = h->total = bytes - record;
     h->nseg = 1;
@@ -498,7 +500,7 @@ RTL_API uint32_t RtlGetProcessHeaps(uint32_t count, void **heaps) {
 RTL_API vibeos_boolean_t RtlLockHeap(void *heap) {
     heap_t *h = heap_of(heap);
 
-    if (h) {
+    if (h && !h->unlocked) {
         heap_lock(h);
     }
     return h != 0;
@@ -507,6 +509,9 @@ RTL_API vibeos_boolean_t RtlLockHeap(void *heap) {
 RTL_API vibeos_boolean_t RtlUnlockHeap(void *heap) {
     heap_t *h = heap_of(heap);
 
+    if (h && h->unlocked) {
+        return 1;
+    }
     if (!h || __atomic_load_n(&h->owner, __ATOMIC_RELAXED) != vibeos_rtl_current_thread() ||
         h->depth == 0u) {
         return 0;   /* a lock this thread does not hold is not its to give up */

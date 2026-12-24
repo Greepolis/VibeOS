@@ -606,13 +606,261 @@ __declspec(dllimport) int32_t GetVolumeInformationA(const char *, char *, uint32
                                                     uint32_t *, char *, uint32_t);
 
 /* A heap of its own, walked and destroyed; the machine's memory; the volume. */
-__declspec(dllimport) int32_t GetVolumeNameForVolumeMountPointA(const char *, char *, uint32_t);
-__declspec(dllimport) int32_t CopyFileExA(const char *, const char *, void *, void *, const int32_t *, uint32_t);
 __declspec(dllimport) uint64_t CreateFileA(const char *, uint32_t, uint32_t, void *, uint32_t, uint32_t, uint64_t);
 __declspec(dllimport) int32_t SetFileTime(uint64_t, const int64_t *, const int64_t *, const int64_t *);
 __declspec(dllimport) int32_t GetFileTime(uint64_t, int64_t *, int64_t *, int64_t *);
 __declspec(dllimport) int32_t CloseHandle(uint64_t);
 __declspec(dllimport) int32_t DeleteFileA(const char *);
+__declspec(dllimport) int32_t WriteFile(uint64_t, const void *, uint32_t, uint32_t *, void *);
+__declspec(dllimport) int32_t CreateDirectoryA(const char *, void *);
+__declspec(dllimport) int32_t RemoveDirectoryA(const char *);
+__declspec(dllimport) int32_t SetCurrentDirectoryA(const char *);
+__declspec(dllimport) uint32_t GetCurrentDirectoryA(uint32_t, char *);
+__declspec(dllimport) uint64_t FindFirstFileA(const char *, void *);
+__declspec(dllimport) int32_t FindClose(uint64_t);
+__declspec(dllimport) int32_t MoveFileExA(const char *, const char *, uint32_t);
+__declspec(dllimport) uint32_t GetModuleFileNameA(uint64_t, char *, uint32_t);
+__declspec(dllimport) int32_t GetModuleHandleExA(uint32_t, const char *, uint64_t *);
+__declspec(dllimport) uint64_t LoadLibraryA(const char *);
+__declspec(dllimport) uint64_t GetModuleHandleA(const char *);
+__declspec(dllimport) int32_t CopyFileExA(const char *, const char *, void *, void *, const int32_t *, uint32_t);
+__declspec(dllimport) void *InterlockedPushEntrySList(void *, void *);
+__declspec(dllimport) void *InterlockedPopEntrySList(void *);
+__declspec(dllimport) uint16_t QueryDepthSList(const void *);
+
+__declspec(dllimport) void AcquireSRWLockExclusive(void *);
+__declspec(dllimport) void ReleaseSRWLockExclusive(void *);
+__declspec(dllimport) void AcquireSRWLockShared(void *);
+__declspec(dllimport) void ReleaseSRWLockShared(void *);
+__declspec(dllimport) int32_t SleepConditionVariableSRW(void *, void *, uint32_t, uint32_t);
+__declspec(dllimport) void WakeAllConditionVariable(void *);
+__declspec(dllimport) int32_t ReadFile(uint64_t, void *, uint32_t, uint32_t *, void *);
+__declspec(dllimport) int32_t CreatePipe(uint64_t *, uint64_t *, const void *, uint32_t);
+__declspec(dllimport) uint64_t CreateNamedPipeA(const char *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+                                                const void *);
+__declspec(dllimport) int32_t ConnectNamedPipe(uint64_t, void *);
+__declspec(dllimport) int32_t CallNamedPipeA(const char *, const void *, uint32_t, void *, uint32_t, uint32_t *, uint32_t);
+__declspec(dllimport) int32_t PeekNamedPipe(uint64_t, void *, uint32_t, uint32_t *, uint32_t *, uint32_t *);
+__declspec(dllimport) int32_t LockFile(uint64_t, uint32_t, uint32_t, uint32_t, uint32_t);
+__declspec(dllimport) int32_t UnlockFile(uint64_t, uint32_t, uint32_t, uint32_t, uint32_t);
+__declspec(dllimport) uint64_t FindFirstVolumeA(char *, uint32_t);
+__declspec(dllimport) int32_t FindNextVolumeA(uint64_t, char *, uint32_t);
+__declspec(dllimport) int32_t FindVolumeClose(uint64_t);
+__declspec(dllimport) uint32_t GetLogicalDriveStringsA(uint32_t, char *);
+
+#define SYNC_THREADS 4u
+#define SYNC_ROUNDS  400u
+
+static uint64_t g_sync_lock, g_sync_cv;
+static volatile uint32_t g_sync_a, g_sync_b, g_sync_torn, g_sync_ready, g_sync_go;
+
+/* Two counters a writer moves one after the other, giving the core away in
+ * between now and then: a reader that sees them apart was let in beside it. */
+static uint32_t sync_routine(void *param) {
+    uint32_t i;
+
+    (void)param;
+    AcquireSRWLockExclusive(&g_sync_lock);
+    g_sync_ready++;
+    WakeAllConditionVariable(&g_sync_cv);
+    while (!g_sync_go) {
+        (void)SleepConditionVariableSRW(&g_sync_cv, &g_sync_lock, 0xFFFFFFFFu, 0);
+    }
+    ReleaseSRWLockExclusive(&g_sync_lock);
+    for (i = 0; i < SYNC_ROUNDS; i++) {
+        AcquireSRWLockExclusive(&g_sync_lock);
+        g_sync_a = g_sync_a + 1u;
+        if ((i & 31u) == 0u) {
+            (void)NtYieldExecution();
+        }
+        g_sync_b = g_sync_b + 1u;
+        ReleaseSRWLockExclusive(&g_sync_lock);
+        AcquireSRWLockShared(&g_sync_lock);
+        if (g_sync_a != g_sync_b) {
+            g_sync_torn = 1;
+        }
+        ReleaseSRWLockShared(&g_sync_lock);
+    }
+    return 0;
+}
+
+/* A DLL by its own path: that file, once, under that name, beside the one of
+ * system32 it is a copy of; what is no image, or not there, says which. */
+static const char *library_check(void) {
+    static const char here[] = "C:\\tmp\\plug.dll", up[] = "c:/tmp/PLUG";
+    char name[64];
+    uint64_t h, own, sys;
+    uint32_t i;
+
+    if (!CopyFileExA("C:\\Windows\\System32\\bcrypt.dll", here, 0, 0, 0, 0)) {
+        return "NT_HELLO_FAIL k32_plug_copy\n";
+    }
+    own = LoadLibraryA(here);
+    sys = LoadLibraryA("C:\\Windows\\System32\\bcrypt.dll");
+    if (!own || !sys || own == sys || LoadLibraryA(up) != own || GetModuleHandleA("plug.dll") != own ||
+        GetModuleHandleA("bcrypt") != sys || GetModuleHandleA("C:\\nowhere\\plug.dll") != 0u) {
+        return "NT_HELLO_FAIL k32_plug_load\n";
+    }
+    if (GetModuleFileNameA(own, name, 64u) != sizeof(here) - 1u) {
+        return "NT_HELLO_FAIL k32_plug_name\n";
+    }
+    for (i = 0; here[i]; i++) {
+        if (name[i] != here[i]) {
+            return "NT_HELLO_FAIL k32_plug_name\n";
+        }
+    }
+    h = CreateFileA("C:\\tmp\\text.dll", 0x40000000u, 0, 0, 2u, 0x80u, 0);
+    if (!WriteFile(h, "text", 4u, &i, 0) || !CloseHandle(h) || LoadLibraryA("C:\\tmp\\text.dll") ||
+        GetLastError() != 193u || !DeleteFileA("C:\\tmp\\text.dll") || LoadLibraryA("C:\\tmp\\text.dll") ||
+        GetLastError() != 126u) {
+        return "NT_HELLO_FAIL k32_plug_refused\n";
+    }
+    (void)DeleteFileA(here);   /* mapped, and stays so: whether it goes is not asked here */
+    return 0;
+}
+
+static uint64_t g_pipe_server;
+
+/* Answers one question, on the server's side of a pipe of messages. */
+static uint32_t __attribute__((ms_abi)) pipe_answers(void *arg) {
+    char b[8];
+    uint32_t n = 0;
+
+    (void)arg;
+    return (ConnectNamedPipe(g_pipe_server, 0) || GetLastError() == 535u) &&
+           ReadFile(g_pipe_server, b, sizeof(b), &n, 0) && n == 3u && b[0] == 'a' &&
+           WriteFile(g_pipe_server, "answer", 6u, &n, 0) ? 7u : 0u;
+}
+
+/* An anonymous pipe, drained after its writer closed; and a named one, asked
+ * from another thread by CallNamedPipe. */
+static const char *pipe_check(void) {
+    int64_t limit = -300000000;
+    uint64_t rd, wr, th;
+    char b[8];
+    uint32_t n = 0, there = 0;
+
+    if (!CreatePipe(&rd, &wr, 0, 0) || !WriteFile(wr, "pipe", 4u, &n, 0) || !PeekNamedPipe(rd, 0, 0, 0, &there, 0) ||
+        there != 4u || !CloseHandle(wr) || !ReadFile(rd, b, sizeof(b), &n, 0) || n != 4u || b[3] != 'e' ||
+        ReadFile(rd, b, sizeof(b), &n, 0) || GetLastError() != 109u || !CloseHandle(rd)) {
+        return "NT_HELLO_FAIL k32_pipe\n";
+    }
+    g_pipe_server = CreateNamedPipeA("\\\\.\\pipe\\hello", 3u, 6u, 1u, 0, 0, 0, 0);
+    if (g_pipe_server == ~0ull ||
+        NtCreateThreadEx(&th, 0x001FFFFFu, 0, VIBEOS_NT_CURRENT_PROCESS, (void *)pipe_answers, 0, 0, 0, 0, 0, 0) !=
+            VIBEOS_STATUS_SUCCESS ||
+        !CallNamedPipeA("\\\\.\\pipe\\hello", "ask", 3u, b, sizeof(b), &n, 10000u) || n != 6u || b[0] != 'a' ||
+        NtWaitForSingleObject(th, 0, &limit) != VIBEOS_STATUS_SUCCESS || !CloseHandle(g_pipe_server)) {
+        return "NT_HELLO_FAIL k32_named_pipe\n";
+    }
+    (void)NtClose(th);
+    return 0;
+}
+
+static const char *sync_check(void) {
+    int64_t limit = -300000000;   /* thirty seconds: a lost wake is a failure, not a hang */
+    uint64_t th[SYNC_THREADS], h, h2;
+    char name[64], roots[8];
+    uint32_t i, ok = 1;
+
+    for (i = 0; i < SYNC_THREADS; i++) {
+        if (NtCreateThreadEx(&th[i], 0x001FFFFFu, 0, VIBEOS_NT_CURRENT_PROCESS, (void *)sync_routine, 0, 0, 0, 0,
+                             0, 0) != VIBEOS_STATUS_SUCCESS) {
+            return "NT_HELLO_FAIL k32_sync_threads\n";
+        }
+    }
+    AcquireSRWLockExclusive(&g_sync_lock);
+    while (g_sync_ready < SYNC_THREADS && ok) {
+        ok = SleepConditionVariableSRW(&g_sync_cv, &g_sync_lock, 30000u, 0) != 0;
+    }
+    g_sync_go = 1;
+    WakeAllConditionVariable(&g_sync_cv);
+    ReleaseSRWLockExclusive(&g_sync_lock);
+    for (i = 0; i < SYNC_THREADS; i++) {
+        ok = ok && NtWaitForSingleObject(th[i], 0, &limit) == VIBEOS_STATUS_SUCCESS;
+        (void)NtClose(th[i]);
+    }
+    if (!ok) {
+        return "NT_HELLO_FAIL k32_sync_wake\n";
+    }
+    if (g_sync_torn || g_sync_a != SYNC_THREADS * SYNC_ROUNDS || g_sync_b != g_sync_a) {
+        return "NT_HELLO_FAIL k32_srw\n";
+    }
+    AcquireSRWLockExclusive(&g_sync_lock);
+    ok = !SleepConditionVariableSRW(&g_sync_cv, &g_sync_lock, 20u, 0) && GetLastError() == 1460u;
+    ReleaseSRWLockExclusive(&g_sync_lock);
+    if (!ok) {
+        return "NT_HELLO_FAIL k32_condvar_timeout\n";
+    }
+    h = CreateFileA("C:\\tmp\\kl", 0xC0000000u, 3u, 0, 2u, 0x80u, 0);
+    {
+        uint64_t at[4] = { 0, 0, 3u, 0 };
+        uint32_t n = 0;
+
+        if (!WriteFile(h, "0123456789", 10u, &n, 0) || !ReadFile(h, name, 4u, &n, at) || n != 4u || name[0] != '3' ||
+            at[1] != 4u || (at[2] = 10u, ReadFile(h, name, 4u, &n, at)) || GetLastError() != 38u) {
+            return "NT_HELLO_FAIL k32_read_at\n";
+        }
+    }
+    h2 = CreateFileA("C:\\tmp\\kl", 0xC0000000u, 3u, 0, 3u, 0x80u, 0);
+    if (!LockFile(h, 0, 0, 10u, 0) || LockFile(h2, 5u, 0, 10u, 0) || GetLastError() != 33u ||
+        !LockFile(h2, 10u, 0, 10u, 0) || !UnlockFile(h, 0, 0, 10u, 0) || UnlockFile(h, 0, 0, 10u, 0) ||
+        GetLastError() != 158u || !CloseHandle(h) || !CloseHandle(h2) || !DeleteFileA("C:\\tmp\\kl")) {
+        return "NT_HELLO_FAIL k32_lock_file\n";
+    }
+    h = FindFirstVolumeA(name, 64u);
+    if (h == ~0ull || name[48] != '\\' || FindNextVolumeA(h, name, 64u) || GetLastError() != 18u ||
+        !FindVolumeClose(h) || GetLogicalDriveStringsA(8u, roots) != 4u || roots[0] != 'C' || roots[4] != 0) {
+        return "NT_HELLO_FAIL k32_volumes\n";
+    }
+    {
+        const char *bad = pipe_check();
+
+        return bad ? bad : library_check();
+    }
+}
+
+/* The directory a process is in stays; "dir\\nul" is there while dir is, and
+ * writing to NUL keeps nothing; a move replaces when told to; a DLL has a path. */
+static const char *directory_check(void) {
+    static uint64_t list[2] __attribute__((aligned(16))), item[4] __attribute__((aligned(16)));
+    static uint8_t found[592];
+    char was[260], name[64];
+    uint64_t h, k = 0;
+    uint32_t n = 0;
+
+    if (!GetCurrentDirectoryA(260u, was) || !CreateDirectoryA("C:\\tmp\\kd", 0) ||
+        !SetCurrentDirectoryA("C:\\tmp\\kd") || RemoveDirectoryA("C:\\tmp\\kd") || GetLastError() != 32u) {
+        return "NT_HELLO_FAIL k32_curdir_held\n";
+    }
+    h = FindFirstFileA("C:\\tmp\\kd\\nul", found);
+    if (h == ~0ull || !FindClose(h) || !SetCurrentDirectoryA(was) || !RemoveDirectoryA("C:\\tmp\\kd") ||
+        FindFirstFileA("C:\\tmp\\kd\\nul", found) != ~0ull) {
+        return "NT_HELLO_FAIL k32_dir_nul\n";
+    }
+    h = CreateFileA("nul", 0x40000000u, 0, 0, 2u, 0x80u, 0);
+    if (h == ~0ull || !WriteFile(h, "gone", 4u, &n, 0) || n != 4u || !CloseHandle(h)) {
+        return "NT_HELLO_FAIL k32_nul\n";
+    }
+    if (!CloseHandle(CreateFileA("C:\\tmp\\k1", 0x40000000u, 0, 0, 2u, 0x80u, 0)) ||
+        !CloseHandle(CreateFileA("C:\\tmp\\k2", 0x40000000u, 0, 0, 2u, 0x80u, 0)) ||
+        MoveFileExA("C:\\tmp\\k1", "C:\\tmp\\k2", 0) || GetLastError() != 183u ||
+        !MoveFileExA("C:\\tmp\\k1", "C:\\tmp\\k2", 1u) || DeleteFileA("C:\\tmp\\k1") || !DeleteFileA("C:\\tmp\\k2")) {
+        return "NT_HELLO_FAIL k32_move_replace\n";
+    }
+    if (!GetModuleHandleExA(0, "kernel32", &k) || GetModuleFileNameA(k, name, 64u) != 32u || name[20] != 'k') {
+        return "NT_HELLO_FAIL k32_module_name\n";
+    }
+    if (InterlockedPushEntrySList(list, &item[0]) || InterlockedPushEntrySList(list, &item[2]) != &item[0] ||
+        QueryDepthSList(list) != 2u || InterlockedPopEntrySList(list) != &item[2] ||
+        InterlockedPopEntrySList(list) != &item[0] || InterlockedPopEntrySList(list) || QueryDepthSList(list) != 0u) {
+        return "NT_HELLO_FAIL k32_slist\n";
+    }
+    return sync_check();
+}
+
+__declspec(dllimport) int32_t GetVolumeNameForVolumeMountPointA(const char *, char *, uint32_t);
+__declspec(dllimport) int32_t CopyFileExA(const char *, const char *, void *, void *, const int32_t *, uint32_t);
 __declspec(dllimport) uint32_t SearchPathA(const char *, const char *, const char *, uint32_t, char *, char **);
 
 /* A file copied through the volume's own name, with its time; a copy that must
@@ -649,7 +897,7 @@ static const char *copy_check(void) {
         SearchPathA("C:\\tmp", "k9", 0, 64u, found, &part) != 0u) {
         return "NT_HELLO_FAIL k32_search_path\n";
     }
-    return DeleteFileA("C:\\tmp\\k") && DeleteFileA("C:\\tmp\\k0") ? 0 : "NT_HELLO_FAIL k32_copy_removed\n";
+    return DeleteFileA("C:\\tmp\\k") && DeleteFileA("C:\\tmp\\k0") ? directory_check() : "NT_HELLO_FAIL k32_copy_removed\n";
 }
 
 static const char *heap_volume_check(void) {

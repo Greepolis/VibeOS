@@ -62,6 +62,11 @@ void vibeos_rtl_yield(void);
 uint8_t *vibeos_rtl_process_params(void);
 /* TEB->ClientId.UniqueThread: who is calling. */
 void *vibeos_rtl_current_thread(void);
+/* Sleep until another thread alerts this one (NtWaitForAlertByThreadId): 1 if
+ * one did, 0 if the time ran out, -1 for anything else. An alert sent first is
+ * kept. And alert one, by what vibeos_rtl_current_thread said there. */
+int vibeos_rtl_alert_wait(const int64_t *timeout);
+void vibeos_rtl_alert(void *thread);
 /* A critical section is held by another thread. With one thread per process this
  * cannot happen, so it ends the process with STATUS_NOT_IMPLEMENTED rather than
  * spinning on a lock nobody can release; it does not return on Windows. */

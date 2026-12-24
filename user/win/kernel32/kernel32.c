@@ -424,20 +424,33 @@ uint64_t GetStdHandle(uint32_t which) {
     }
 }
 
+/* OVERLAPPED: a status block, the offset at 16 and an event at 24, whose low bit
+ * is a request to a completion port and no part of the handle. Every transfer
+ * is over when its call returns, whatever the file was opened for (WO-113). Only
+ * a disk file has offsets: a pipe's or the console's is not looked at. */
+uint32_t GetFileType(uint64_t h);
+
+static const int64_t *overlapped_offset(uint64_t h, void *overlapped) {
+    return overlapped && GetFileType(h) == 1u ? (const int64_t *)overlapped + 2 : 0;
+}
+
+static uint64_t overlapped_event(void *overlapped) {
+    return overlapped ? ((const uint64_t *)overlapped)[3] & ~1ull : 0u;
+}
+
 BOOL32 WriteFile(uint64_t h, const void *buf, uint32_t len, uint32_t *written, void *overlapped) {
-    vibeos_nt_iosb_t iosb;
+    vibeos_nt_iosb_t own = { 0 }, *iosb = overlapped ? (vibeos_nt_iosb_t *)overlapped : &own;
     NTSTATUS_T st;
 
-    (void)overlapped;   /* asynchronous I/O is W4's */
     if (written) {
         *written = 0;
     }
-    st = NtWriteFile(h, 0, 0, 0, &iosb, buf, len, 0, 0);
+    st = NtWriteFile(h, overlapped_event(overlapped), 0, 0, iosb, buf, len, overlapped_offset(h, overlapped), 0);
     if (failed(st)) {
         return fail(st);
     }
     if (written) {
-        *written = (uint32_t)iosb.information;
+        *written = (uint32_t)iosb->information;
     }
     return 1;
 }
@@ -766,7 +779,7 @@ void *GetProcAddress(uint64_t module, const char *name) {
     return at;
 }
 
-uint64_t LoadLibraryW(const uint16_t *name) {
+static uint64_t load_library(const uint16_t *name, uint32_t loader_flags) {
     vibeos_ustring_t us;
     void *h = 0;
     NTSTATUS_T st;
@@ -778,8 +791,12 @@ uint64_t LoadLibraryW(const uint16_t *name) {
     us.Length = (uint16_t)(wlen(name) * 2u);
     us.MaximumLength = us.Length;
     us.Buffer = (vibeos_wchar_t *)name;
-    st = LdrLoadDll(0, 0, &us, &h);
+    st = LdrLoadDll(0, &loader_flags, &us, &h);
     return failed(st) ? (uint64_t)fail(st) : (uint64_t)(uintptr_t)h;
+}
+
+uint64_t LoadLibraryW(const uint16_t *name) {
+    return load_library(name, 0);
 }
 
 uint64_t LoadLibraryA(const char *name) {
@@ -796,28 +813,33 @@ uint64_t LoadLibraryA(const char *name) {
     return LoadLibraryW(w);
 }
 
-/* The flags choose where Windows searches (LOAD_LIBRARY_SEARCH_*) and whether
- * a DLL is mapped as data; this loader has one search order, system32 first,
- * and maps every DLL as an image, so both are answered as a plain load - a
- * DLL loaded "as data" is a DLL whose code is also there. The reserved file
- * handle must be null, as on Windows. Rust's standard library calls this
- * before main (docs/shell/s7.md step 3). */
+/* The flags choose where Windows searches (LOAD_LIBRARY_SEARCH_*), which this
+ * loader does not - it has one order, system32 first - and whether the DLL is
+ * wanted as data or without what it refers to: then it is mapped as an image
+ * all the same, and nothing of it is run. The reserved file handle must be
+ * null, as on Windows. Rust's standard library calls this before main
+ * (docs/shell/s7.md step 3). */
+#define LOAD_WITHOUT_RUNNING 0x63u   /* DONT_RESOLVE_DLL_REFERENCES, AS_DATAFILE (_EXCLUSIVE), AS_IMAGE_RESOURCE */
 uint64_t LoadLibraryExW(const uint16_t *name, uint64_t file, uint32_t flags) {
-    (void)flags;
     if (file != 0u) {
         set_error(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    return LoadLibraryW(name);
+    return load_library(name, (flags & LOAD_WITHOUT_RUNNING) ? 2u : 0u);
 }
 
 uint64_t LoadLibraryExA(const char *name, uint64_t file, uint32_t flags) {
-    (void)flags;
-    if (file != 0u) {
+    uint16_t w[NAME_CHARS];
+
+    if (file != 0u || !name) {
         set_error(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    return LoadLibraryA(name);
+    if (widen(name, w, NAME_CHARS) < 0) {
+        set_error(ERROR_FILENAME_EXCED_RANGE);
+        return 0;
+    }
+    return LoadLibraryExW(w, 0, flags);
 }
 
 /* The loader never unloads: a DLL stays for the life of the process, and
@@ -1002,6 +1024,10 @@ uint32_t GetEnvironmentVariableW(const uint16_t *name, uint16_t *buf, uint32_t s
     NTSTATUS_T st;
     uint32_t cap = size > 0x7FFFu ? 0x7FFFu : size;
 
+    if (!name) {
+        set_error(ERROR_ENVVAR_NOT_FOUND);
+        return 0;
+    }
     n.Length = (uint16_t)(wlen(name) * 2u);
     n.MaximumLength = n.Length;
     n.Buffer = (vibeos_wchar_t *)name;
@@ -1010,6 +1036,9 @@ uint32_t GetEnvironmentVariableW(const uint16_t *name, uint16_t *buf, uint32_t s
     v.Buffer = buf;
     st = (NTSTATUS_T)RtlQueryEnvironmentVariable_U(0, &n, &v);
     if (st == VIBEOS_STATUS_BUFFER_TOO_SMALL || (st == 0 && v.Length / 2u >= cap)) {
+        if (buf && cap) {
+            buf[0] = 0;   /* nothing, rather than the value without its end */
+        }
         return v.Length / 2u + 1u;
     }
     if (failed(st)) {
@@ -1045,7 +1074,7 @@ uint32_t GetEnvironmentVariableA(const char *name, char *buf, uint32_t size) {
     uint16_t wn[NAME_CHARS], wv[1024];
     uint32_t r, i;
 
-    if (widen(name, wn, NAME_CHARS) < 0) {
+    if (!name || widen(name, wn, NAME_CHARS) < 0) {
         set_error(ERROR_ENVVAR_NOT_FOUND);
         return 0;
     }
@@ -1446,22 +1475,24 @@ static const uint16_t *wide_name(const char *name, uint16_t *w) {
 }
 
 BOOL32 ReadFile(uint64_t h, void *buf, uint32_t len, uint32_t *read, void *overlapped) {
-    vibeos_nt_iosb_t iosb;
+    vibeos_nt_iosb_t own = { 0 }, *iosb = overlapped ? (vibeos_nt_iosb_t *)overlapped : &own;
     NTSTATUS_T st;
 
-    (void)overlapped;   /* asynchronous I/O is W5's */
     if (read) {
         *read = 0;
     }
-    st = NtReadFile(h, 0, 0, 0, &iosb, buf, len, 0, 0);
-    if (st == 0xC0000011u) {
-        return 1;   /* END_OF_FILE: a read at the end succeeds and reads nothing */
+    st = NtReadFile(h, overlapped_event(overlapped), 0, 0, iosb, buf, len, overlapped_offset(h, overlapped), 0);
+    if (st == 0xC0000011u && !overlapped) {
+        return 1;   /* END_OF_FILE: a read at the end succeeds and reads nothing; at an offset it is an error */
     }
     if (failed(st)) {
         return fail(st);
     }
     if (read) {
-        *read = (uint32_t)iosb.information;
+        *read = (uint32_t)iosb->information;
+    }
+    if (st == VIBEOS_STATUS_BUFFER_OVERFLOW) {
+        return fail(st);   /* a pipe's message goes on: ERROR_MORE_DATA, with the start of it read */
     }
     return 1;
 }
@@ -1617,8 +1648,9 @@ BOOL32 RemoveDirectoryA(const char *name) {
     return wide_name(name, w) ? RemoveDirectoryW(w) : 0;
 }
 
-/* MoveFile: FileRenameInformation on an open of the source, without replacing. */
-BOOL32 MoveFileW(const uint16_t *from, const uint16_t *to) {
+/* MoveFile: FileRenameInformation on an open of the source, replacing what is
+ * there in the same step or not at all. */
+BOOL32 vibeos_k32_move(const uint16_t *from, const uint16_t *to, BOOL32 replace) {
     vibeos_ustring_t nt_to;
     vibeos_nt_iosb_t iosb;
     uint64_t h = 0;
@@ -1639,6 +1671,7 @@ BOOL32 MoveFileW(const uint16_t *from, const uint16_t *to) {
     for (i = 0; i < 20u; i++) {
         info[i] = 0;
     }
+    info[0] = replace ? 1u : 0u;
     *(uint32_t *)(info + 16) = len;
     for (i = 0; i < len; i++) {
         info[20u + i] = ((const uint8_t *)nt_to.Buffer)[i];
@@ -1650,6 +1683,10 @@ BOOL32 MoveFileW(const uint16_t *from, const uint16_t *to) {
         (void)NtClose(h);
     }
     return failed(st) ? fail(st) : 1;
+}
+
+BOOL32 MoveFileW(const uint16_t *from, const uint16_t *to) {
+    return vibeos_k32_move(from, to, 0);
 }
 
 BOOL32 MoveFileA(const char *from, const char *to) {
@@ -1782,6 +1819,20 @@ uint64_t FindFirstFileW(const uint16_t *pattern, void *data) {
     st = file_open(dir, 1u /* FILE_LIST_DIRECTORY */, 7u, 1u, 1u /* DIRECTORY_FILE */, &h);
     if (!failed(st)) {
         st = find_entry(h, &mask, 1, (uint8_t *)data);
+        /* "dir\\nul" is there whenever the directory is, though no listing has
+         * it: how a batch file asks whether a directory exists. The scan has
+         * found nothing, so FindNextFile ends it. */
+        if (st != 0u && len - cut == 3u && (pattern[cut] | 0x20u) == 'n' &&
+            (pattern[cut + 1u] | 0x20u) == 'u' && (pattern[cut + 2u] | 0x20u) == 'l') {
+            for (i = 0; i < 592u; i++) {
+                ((uint8_t *)data)[i] = 0;
+            }
+            *(uint32_t *)data = 0x20u;   /* FILE_ATTRIBUTE_ARCHIVE */
+            for (i = 0; i < 3u; i++) {
+                ((uint16_t *)data)[22u + i] = pattern[cut + i];
+            }
+            st = 0;
+        }
         if (st != 0u) {
             (void)NtClose(h);
         }
@@ -2468,11 +2519,26 @@ static uint32_t params_string_w(uint32_t field, uint16_t *buf, uint32_t size) {
 }
 
 uint32_t GetModuleFileNameW(uint64_t module, uint16_t *buf, uint32_t size) {
-    if (module != 0u && module != vibeos_nt_rd64(peb() + VIBEOS_PEB_IMAGE_BASE)) {
-        set_error(ERROR_MOD_NOT_FOUND);   /* a DLL's path: the loader's list is not asked yet */
+    vibeos_ustring_t u;
+    NTSTATUS_T st;
+
+    if (module == 0u || module == vibeos_nt_rd64(peb() + VIBEOS_PEB_IMAGE_BASE)) {
+        set_error(0);
+        return params_string_w(VIBEOS_RUPP_IMAGE_PATH, buf, size);
+    }
+    if (!buf || size == 0u) {
         return 0;
     }
-    return params_string_w(VIBEOS_RUPP_IMAGE_PATH, buf, size);
+    u.Length = 0;
+    u.MaximumLength = (uint16_t)(size > 0x7FFFu ? 0xFFFEu : size * 2u);
+    u.Buffer = buf;
+    st = LdrGetDllFullName((void *)(uintptr_t)module, &u);
+    if (st != 0u && st != 0xC0000023u /* BUFFER_TOO_SMALL: cut short */) {
+        set_error(ERROR_MOD_NOT_FOUND);
+        return 0;
+    }
+    set_error(st == 0u ? 0u : 122u);
+    return u.Length / 2u;
 }
 
 uint32_t GetModuleFileNameA(uint64_t module, char *buf, uint32_t size) {
@@ -2483,7 +2549,7 @@ uint32_t GetModuleFileNameA(uint64_t module, char *buf, uint32_t size) {
     for (i = 0; i < n; i++) {
         buf[i] = narrow(w[i]);
     }
-    if (size) {
+    if (size && n) {
         buf[n < size ? n : size - 1u] = 0;
     }
     return n;
@@ -2963,8 +3029,10 @@ BOOL32 Beep(uint32_t freq, uint32_t duration) {
 BOOL32 SetCurrentDirectoryW(const uint16_t *dir) {
     uint64_t params = vibeos_nt_rd64(peb() + VIBEOS_PEB_PROCESS_PARAMS);
     vibeos_ustring_t *u = (vibeos_ustring_t *)(uintptr_t)(params + VIBEOS_RUPP_CURDIR_PATH);
+    uint64_t *held = (uint64_t *)(uintptr_t)(params + VIBEOS_RUPP_CURDIR_HANDLE), h = 0, was;
     uint16_t full[NAME_CHARS + 2u];
     uint32_t n, a, i;
+    NTSTATUS_T st;
 
     if (!dir) {
         set_error(ERROR_INVALID_PARAMETER);
@@ -2983,6 +3051,12 @@ BOOL32 SetCurrentDirectoryW(const uint16_t *dir) {
         set_error(ERROR_DIRECTORY_INVALID);
         return 0;
     }
+    /* Held open, and not shared for deletion: nobody removes the directory a
+     * process is in, as on Windows. */
+    st = file_open(full, 0x20u /* FILE_TRAVERSE */, 3u, 1u, 1u /* DIRECTORY_FILE */, &h);
+    if (failed(st)) {
+        return fail(st);
+    }
     if (full[n - 1u] != '\\') {
         full[n++] = '\\';
     }
@@ -2991,6 +3065,7 @@ BOOL32 SetCurrentDirectoryW(const uint16_t *dir) {
         uint16_t *nb = (uint16_t *)HeapAlloc(GetProcessHeap(), 0, (NAME_CHARS + 2u) * 2u);
 
         if (!nb) {
+            (void)NtClose(h);
             set_error(8u);   /* ERROR_NOT_ENOUGH_MEMORY */
             return 0;
         }
@@ -3001,6 +3076,11 @@ BOOL32 SetCurrentDirectoryW(const uint16_t *dir) {
         u->Buffer[i] = full[i];
     }
     u->Length = (uint16_t)(n * 2u);
+    was = *held;
+    *held = h;
+    if (was != 0u) {
+        (void)NtClose(was);
+    }
     return 1;
 }
 
@@ -4027,37 +4107,6 @@ void *DecodePointer(void *p) {
     return (void *)(uintptr_t)(v ^ c);
 }
 
-/* ---- slim reader/writer locks, exclusive side ------------------------------------------
- * SRWLOCK_INIT is zero, so the word counts the threads that want the lock:
- * zero is free, and whoever takes it from nonzero waits on the keyed event
- * under the lock's address - the critical section's scheme with the count
- * starting at zero. The shared side is not written; nothing here imports it
- * yet, and a program that does is bound to a named stub and says so. */
-void InitializeSRWLock(void *lock) {
-    *(volatile int64_t *)lock = 0;
-}
-
-void AcquireSRWLockExclusive(void *lock) {
-    if (__atomic_fetch_add((volatile int64_t *)lock, 1, __ATOMIC_ACQ_REL) != 0) {
-        (void)NtWaitForKeyedEvent(0, lock, 0, 0);
-    }
-}
-
-uint8_t TryAcquireSRWLockExclusive(void *lock) {
-    int64_t free_ = 0;
-
-    return __atomic_compare_exchange_n((volatile int64_t *)lock, &free_, 1, 0, __ATOMIC_ACQ_REL,
-                                       __ATOMIC_ACQUIRE)
-               ? 1u
-               : 0u;
-}
-
-void ReleaseSRWLockExclusive(void *lock) {
-    if (__atomic_sub_fetch((volatile int64_t *)lock, 1, __ATOMIC_ACQ_REL) != 0) {
-        (void)NtReleaseKeyedEvent(0, lock, 0, 0);   /* somebody wanted it: hand it on */
-    }
-}
-
 /* ---- what the MSVC C runtime asks at start (docs/shell/s7.md step 3) -------------------
  * FinalCommander links Microsoft's C runtime statically, and its start builds
  * the ctype tables, the locale's case maps and the time zone from these. */
@@ -4424,6 +4473,9 @@ void *RtlPcToFileHeader(void *pc, void **base);   /* ntdll */
 BOOL32 GetModuleHandleExW(uint32_t flags, const uint16_t *name, uint64_t *module) {
     uint64_t h;
 
+    if (module) {
+        *module = 0;
+    }
     if (!module || (flags & ~7u) != 0u || (flags & 3u) == 3u) {
         set_error(ERROR_INVALID_PARAMETER);
         return 0;

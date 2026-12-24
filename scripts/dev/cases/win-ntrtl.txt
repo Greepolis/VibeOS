@@ -6,8 +6,8 @@
 # files as "anchor not found", which is expected here and not a defect. The
 # sections below are marked with the file they break.
 #
-# Target source: user/win/ntdll/rtl/heap.c; user/win/ntdll/rtl/string.c; user/win/ntdll/rtl/unicode.c; user/win/ntdll/rtl/misc.c; user/win/ntdll/rtl/ip.c; user/win/ntdll/rtl/handle.c; user/win/ntdll/rtl/image.c; user/win/ntdll/rtl/env.c; user/win/ntdll/rtl/critsec.c; user/win/ntdll/rtl/path.c; user/win/ntdll/rtl/printf.c; user/win/ntdll/rtl/dbgprint.c
-# Run: for f in heap string unicode misc ip handle image env critsec path printf dbgprint; do SABOTAGE_VERIFY="bash scripts/dev/verify-ntrtl.sh build-gcc-Release" python3 scripts/dev/sabotage.py user/win/ntdll/rtl/$f.c scripts/dev/cases/win-ntrtl.txt build-gcc-Release; done
+# Target source: user/win/ntdll/rtl/heap.c; user/win/ntdll/rtl/string.c; user/win/ntdll/rtl/unicode.c; user/win/ntdll/rtl/misc.c; user/win/ntdll/rtl/ip.c; user/win/ntdll/rtl/handle.c; user/win/ntdll/rtl/image.c; user/win/ntdll/rtl/env.c; user/win/ntdll/rtl/critsec.c; user/win/ntdll/rtl/path.c; user/win/ntdll/rtl/printf.c; user/win/ntdll/rtl/dbgprint.c; user/win/ntdll/rtl/waitaddr.c; user/win/ntdll/rtl/resource.c; user/win/ntdll/rtl/slist.c
+# Run: for f in heap string unicode misc ip handle image env critsec path printf dbgprint waitaddr resource slist; do SABOTAGE_VERIFY="bash scripts/dev/verify-ntrtl.sh build-gcc-Release" python3 scripts/dev/sabotage.py user/win/ntdll/rtl/$f.c scripts/dev/cases/win-ntrtl.txt build-gcc-Release; done
 
 # ==== heap.c ====
 
@@ -449,3 +449,169 @@ int32_t RtlCompareUnicodeString(
     if (at >= cap) {
 +++ new
     if (at > cap) {
+
+# ==== path.c: the null device (WO-108) ====
+
+### NUL is a file of that name
+--- old
+    if (is_null_device(dos_name, n)) {
++++ new
+    if (is_null_device(dos_name, n) && n == 0) {
+
+### any name ending in nul is the device
+--- old
+    if (n < 3 || (n > 3 && !is_sep(s[n - 4]) && s[n - 4] != ':')) {
++++ new
+    if (n < 3) {
+
+### trailing dots and spaces stay
+--- old
+            while (len > 0 && (in[s + len - 1] == '.' || in[s + len - 1] == ' ')) {
++++ new
+            while (0) {
+
+# ==== waitaddr.c ====
+
+### a value that moved is waited for all the same
+--- old
+    if (memcmp(addr, compare, size) != 0) {
++++ new
+    if (memcmp(addr, compare, size) != 0 && size == 0) {
+
+### a wake wakes whoever waits, for whatever address
+--- old
+        if (w->addr == addr) {
++++ new
+        if (w->addr != 0) {
+
+### a waiter whose time ran out stays on the list
+--- old
+        take(b, &me, before);
++++ new
+        (void)before;
+
+### the last to wait is woken first
+--- old
+        g_bucket[b].tail->next = &me;
+    } else {
+        g_bucket[b].head = &me;
+    }
++++ new
+        me.next = g_bucket[b].head;
+    }
+    g_bucket[b].head = &me;
+
+### a reader does not mind a writer
+--- old
+    while ((seen & SRW_WRITER) == 0u) {
++++ new
+    while (seen != 0xFFFFFFFFu) {
+
+### a writer does not mind readers
+--- old
+        if (owners == 0u) {
++++ new
+        if (owners != 0xFFFFu) {
+
+### the last reader out wakes no writer
+--- old
+    if (__atomic_sub_fetch(lock, SRW_OWNER, __ATOMIC_ACQ_REL) / SRW_OWNER == 0u) {
++++ new
+    if (__atomic_sub_fetch(lock, SRW_OWNER, __ATOMIC_ACQ_REL) == 0xFFFFFFFFu) {
+
+### a failed initialisation counts as done
+--- old
+        to = ONCE_NONE;
++++ new
+        to = ONCE_DONE;
+
+### nobody is told that the initialisation is done
+--- old
+    RtlWakeAddressAll(once);
++++ new
+    (void)once;
+
+### the writer of a resource may not take it again
+--- old
+        if (seen < 0 && __atomic_load_n(&r->owner, __ATOMIC_RELAXED) == me) {
++++ new
+        if (seen < 0 && me == 0) {
+
+### any thread is the writer of a resource
+--- old
+        if (seen < 0 && __atomic_load_n(&r->owner, __ATOMIC_RELAXED) == me) {
++++ new
+        if (seen < 0 && me != 0) {
+
+### a writer enters beside readers
+--- old
+        if (seen == 0 || (seen > 0 && !writer)) {
++++ new
+        if (seen >= 0) {
+
+### a resource let go once too often goes below zero
+--- old
+    if (seen == 0) {
+        return;
+    }
++++ new
+
+# ==== resource.c ====
+
+### a table is read without asking whether it fits
+--- old
+    if ((size - dir - 16u) / 8u < count) {
+        return 0;
+    }
++++ new
+
+### a leaf's address is believed
+--- old
+    if (rva > image || image - rva < n) {
++++ new
+    if (rva > image) {
+
+### a name that only starts alike is the name
+--- old
+    n = rd16(root + off);
+    if ((size - off - 2u) / 2u < n) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        if (want[i] == 0 || rd16(root + off + 2u + i * 2u) != want[i]) {
++++ new
+    n = rd16(root + off);
+    if ((size - off - 2u) / 2u < n) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        if (want[i] == 0) {
+            return 1;
+        }
+        if (rd16(root + off + 2u + i * 2u) != want[i]) {
+
+### a caller that names a language gets any
+--- old
+    return (lang & 0x3FFu) == 0u &&
++++ new
+    return (lang & 0x3FFu) != 0x3FFu &&
+
+### a string past the end of its block is read
+--- old
+        if ((size - at - 2u) / 2u < n) {
++++ new
+        if (n == 0xFFFFu) {
+
+# ==== slist.c ====
+
+### a chain counts as one entry
+--- old
+    } while (!slist_swap(head, seen, ((seen[0] & ~0xFFFFull) + 0x10000ull) | ((seen[0] + count) & 0xFFFFu),
++++ new
+    } while (!slist_swap(head, seen, ((seen[0] & ~0xFFFFull) + 0x10000ull) | ((seen[0] + (count != 0u)) & 0xFFFFu),
+
+### what was in the list is lost when a chain goes in front
+--- old
+        *(volatile uint64_t *)last = seen[1] & ~15ull;
++++ new
+        *(volatile uint64_t *)last = 0;

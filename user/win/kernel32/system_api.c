@@ -31,6 +31,8 @@ BOOL32 CopyFileExW(const uint16_t *from, const uint16_t *to, void *progress, voi
 uint32_t SearchPathW(const uint16_t *path, const uint16_t *file, const uint16_t *ext, uint32_t size,
                      uint16_t *buf, uint16_t **part);
 uint32_t GetFileType(uint64_t h);
+uint32_t GetCurrentDirectoryW(uint32_t size, uint16_t *buf);
+uint32_t GetLogicalDrives(void);
 BOOL32 FileTimeToSystemTime(const int64_t *ft, void *st);
 uint64_t GetProcessHeap(void);
 uint32_t ExpandEnvironmentStringsW(const uint16_t *src, uint16_t *dst, uint32_t size);
@@ -474,6 +476,393 @@ BOOL32 GetVolumeNameForVolumeMountPointA(const char *mount, char *name, uint32_t
     return 1;
 }
 
+/* The volume a path is on: C:\\, by whichever of its names the path used. A path
+ * need not exist; a drive must. A relative one is on the current directory's
+ * volume, and so is a "\\??\\" path, which Win32 does not read as one. */
+BOOL32 GetVolumePathNameW(const uint16_t *file, uint16_t *root, uint32_t cap) {
+    uint32_t n = 0, pre = 0, i;
+    uint16_t drive = 'C';
+
+    if (!file || !file[0] || !root || cap == 0u) {
+        return refuse(ERR_INVALID_PARAMETER);
+    }
+    if ((file[0] == '\\' || file[0] == '/') && (file[1] == '\\' || file[1] == '/')) {
+        if ((file[2] != '?' && file[2] != '.') || file[3] != '\\' || !file[4] || file[5] != ':') {
+            return refuse(ERR_INVALID_NAME);   /* no shares, and no volume by such a name */
+        }
+        pre = 4u;
+    }
+    if (file[pre] && file[pre + 1u] == ':') {
+        drive = file[pre];
+        if (drive != 'C' && drive != 'c') {
+            return refuse(2u);   /* ERROR_FILE_NOT_FOUND */
+        }
+        if (pre == 0u) {
+            drive = 'C';
+        }
+    }
+    n = pre + 2u;
+    if (cap < n + 1u) {
+        return refuse(ERR_FILENAME_EXCED_RANGE);
+    }
+    for (i = 0; i < pre; i++) {
+        root[i] = file[i];
+    }
+    root[pre] = drive;
+    root[pre + 1u] = ':';
+    if (cap > n + 1u) {
+        root[n++] = '\\';      /* left out when only the drive fits */
+    }
+    root[n] = 0;
+    return 1;
+}
+
+BOOL32 GetVolumePathNameA(const char *file, char *root, uint32_t cap) {
+    uint16_t f[PATH_UNITS], w[PATH_UNITS];
+    uint32_t i = 0;
+
+    if (!file || !root) {
+        return refuse(ERR_INVALID_PARAMETER);
+    }
+    if (!wide(file, f, PATH_UNITS) || !GetVolumePathNameW(f, w, cap < PATH_UNITS ? cap : PATH_UNITS)) {
+        return 0;
+    }
+    do {
+        root[i] = (char)w[i];
+    } while (w[i++]);
+    return 1;
+}
+
+/* The volumes there are, which is the one: the search's handle is no kernel
+ * object, only a value FindNextVolume and FindVolumeClose know. */
+#define VOLUME_SEARCH ((uint64_t)0x564F4C31u)
+
+uint64_t FindFirstVolumeW(uint16_t *name, uint32_t cap) {
+    static const uint16_t c_root[] = { 'C', ':', '\\', 0 };
+
+    return GetVolumeNameForVolumeMountPointW(c_root, name, cap) ? VOLUME_SEARCH : INVALID_H;
+}
+
+uint64_t FindFirstVolumeA(char *name, uint32_t cap) {
+    return GetVolumeNameForVolumeMountPointA("C:\\", name, cap) ? VOLUME_SEARCH : INVALID_H;
+}
+
+BOOL32 FindNextVolumeW(uint64_t h, uint16_t *name, uint32_t cap) {
+    (void)name;
+    (void)cap;
+    return refuse(h == VOLUME_SEARCH ? 18u /* ERROR_NO_MORE_FILES */ : ERR_INVALID_HANDLE);
+}
+
+BOOL32 FindNextVolumeA(uint64_t h, char *name, uint32_t cap) {
+    (void)name;
+    return FindNextVolumeW(h, 0, cap);
+}
+
+BOOL32 FindVolumeClose(uint64_t h) {
+    return h == VOLUME_SEARCH ? 1 : refuse(ERR_INVALID_HANDLE);
+}
+
+/* The drives' roots, each terminated and a terminator after the last: the
+ * characters without that one, or what it takes if it does not fit. */
+uint32_t GetLogicalDriveStringsW(uint32_t cap, uint16_t *buf) {
+    uint32_t drives = GetLogicalDrives(), n = 0, i;
+
+    for (i = 0; i < 26u; i++) {
+        n += ((drives >> i) & 1u) * 4u;
+    }
+    if (cap < n + 1u || !buf) {
+        return n + 1u;
+    }
+    n = 0;
+    for (i = 0; i < 26u; i++) {
+        if ((drives >> i) & 1u) {
+            buf[n] = (uint16_t)('A' + i);
+            buf[n + 1u] = ':';
+            buf[n + 2u] = '\\';
+            buf[n + 3u] = 0;
+            n += 4u;
+        }
+    }
+    buf[n] = 0;
+    return n;
+}
+
+uint32_t GetLogicalDriveStringsA(uint32_t cap, char *buf) {
+    uint16_t w[26u * 4u + 1u];
+    uint32_t n = GetLogicalDriveStringsW(sizeof(w) / 2u, w), i;
+
+    if (cap < n + 1u || !buf) {
+        return n + 1u;
+    }
+    for (i = 0; i <= n; i++) {
+        buf[i] = (char)w[i];
+    }
+    return n;
+}
+
+/* ---- byte ranges of a file ---------------------------------------------------------------- */
+
+static uint64_t join(uint32_t low, uint32_t high) {
+    return (uint64_t)high << 32 | low;
+}
+
+/* OVERLAPPED's Offset and OffsetHigh, together. */
+BOOL32 LockFileEx(uint64_t h, uint32_t flags, uint32_t reserved, uint32_t low, uint32_t high, void *overlapped) {
+    vibeos_nt_iosb_t iosb;
+    uint64_t at, len = join(low, high);
+    NTSTATUS_T st;
+
+    if (reserved || !overlapped) {
+        return refuse(ERR_INVALID_PARAMETER);
+    }
+    at = *(const uint64_t *)(const void *)((const uint8_t *)overlapped + 16);
+    st = NtLockFile(h, 0, 0, 0, &iosb, &at, &len, 0, (flags & 1u) != 0u, (flags & 2u) != 0u);
+    return (st & 0xC0000000u) != 0xC0000000u ? 1 : refuse(RtlNtStatusToDosError((vibeos_ntstatus_t)st));
+}
+
+/* Exclusive, and refused rather than waited for. */
+BOOL32 LockFile(uint64_t h, uint32_t off_low, uint32_t off_high, uint32_t low, uint32_t high) {
+    uint64_t overlapped[4] = { 0, 0, join(off_low, off_high), 0 };
+
+    return LockFileEx(h, 3u, 0, low, high, overlapped);
+}
+
+BOOL32 UnlockFileEx(uint64_t h, uint32_t reserved, uint32_t low, uint32_t high, void *overlapped) {
+    vibeos_nt_iosb_t iosb;
+    uint64_t at, len = join(low, high);
+    NTSTATUS_T st;
+
+    if (reserved || !overlapped) {
+        return refuse(ERR_INVALID_PARAMETER);
+    }
+    at = *(const uint64_t *)(const void *)((const uint8_t *)overlapped + 16);
+    st = NtUnlockFile(h, &iosb, &at, &len, 0);
+    return (st & 0xC0000000u) != 0xC0000000u ? 1 : refuse(RtlNtStatusToDosError((vibeos_ntstatus_t)st));
+}
+
+BOOL32 UnlockFile(uint64_t h, uint32_t off_low, uint32_t off_high, uint32_t low, uint32_t high) {
+    uint64_t overlapped[4] = { 0, 0, join(off_low, off_high), 0 };
+
+    return UnlockFileEx(h, 0, low, high, overlapped);
+}
+
+BOOL32 MoveFileExW(const uint16_t *from, const uint16_t *to, uint32_t flags);
+BOOL32 GetModuleHandleExW(uint32_t flags, const uint16_t *name, uint64_t *module);
+
+BOOL32 MoveFileExA(const char *from, const char *to, uint32_t flags) {
+    uint16_t f[PATH_UNITS], t[PATH_UNITS];
+
+    if (!from) {
+        return refuse(ERR_INVALID_PARAMETER);
+    }
+    return wide(from, f, PATH_UNITS) && (!to || wide(to, t, PATH_UNITS)) && MoveFileExW(f, to ? t : 0, flags);
+}
+
+BOOL32 GetModuleHandleExA(uint32_t flags, const char *name, uint64_t *module) {
+    uint16_t w[PATH_UNITS];
+
+    if (!name || (flags & 4u)) {   /* an address, not a name */
+        return GetModuleHandleExW(flags, (const uint16_t *)name, module);
+    }
+    if (!module) {
+        return refuse(ERR_INVALID_PARAMETER);
+    }
+    if (!wide(name, w, PATH_UNITS)) {
+        *module = 0;
+        return refuse(126u);   /* ERROR_MOD_NOT_FOUND: no module has so long a name */
+    }
+    return GetModuleHandleExW(flags, w, module);
+}
+
+/* ---- interlocked lists: ntdll's (rtl/slist.c) --------------------------------------------- */
+
+uint64_t *InterlockedPushEntrySList(volatile uint64_t *head, uint64_t *entry) {
+    return RtlInterlockedPushEntrySList(head, entry);
+}
+
+uint64_t *InterlockedPushListSListEx(volatile uint64_t *head, uint64_t *first, uint64_t *last, uint32_t count) {
+    return RtlInterlockedPushListSListEx(head, first, last, count);
+}
+
+uint64_t *InterlockedPopEntrySList(volatile uint64_t *head) {
+    return RtlInterlockedPopEntrySList(head);
+}
+
+uint64_t *InterlockedFlushSList(volatile uint64_t *head) {
+    return RtlInterlockedFlushSList(head);
+}
+
+uint16_t QueryDepthSList(const volatile uint64_t *head) {
+    return RtlQueryDepthSList(head);
+}
+
+/* ---- resources: ntdll's (rtl/resource.c) --------------------------------------------------- */
+
+static uint8_t *image_of(uint64_t module) {
+    uint64_t peb = vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_PEB);
+
+    return (uint8_t *)(uintptr_t)(module ? module : vibeos_nt_rd64(peb + VIBEOS_PEB_IMAGE_BASE));
+}
+
+/* A type or a name as the directory has it: a number, also one written "#12",
+ * or a name in upper case, put into `up`. */
+static BOOL32 resource_id(const uint16_t *s, uint16_t *up, uint64_t *id) {
+    uint32_t i, n = 0;
+
+    *id = (uint64_t)(uintptr_t)s;
+    if (*id < 0x10000u) {
+        return 1;
+    }
+    if (s[0] == '#') {
+        for (i = 1; s[i] >= '0' && s[i] <= '9' && n < 0x10000u; i++) {
+            n = n * 10u + (uint32_t)(s[i] - '0');
+        }
+        *id = n;
+        return s[i] == 0 && i > 1u && n < 0x10000u ? 1 : refuse(ERR_INVALID_PARAMETER);
+    }
+    for (i = 0; s[i]; i++) {
+        if (i + 1u == PATH_UNITS) {
+            return refuse(1814u);   /* ERROR_RESOURCE_NAME_NOT_FOUND */
+        }
+        up[i] = RtlUpcaseUnicodeChar(s[i]);
+    }
+    up[i] = 0;
+    *id = (uint64_t)(uintptr_t)up;
+    return 1;
+}
+
+const void *FindResourceExW(uint64_t module, const uint16_t *type, const uint16_t *name, uint16_t lang) {
+    uint16_t t[PATH_UNITS], n[PATH_UNITS];
+    uint64_t info[3];
+    const void *entry = 0;
+    vibeos_ntstatus_t st;
+
+    if (!resource_id(type, t, &info[0]) || !resource_id(name, n, &info[1])) {
+        return 0;
+    }
+    info[2] = lang;
+    st = LdrFindResource_U(image_of(module), info, 3u, &entry);
+    if (st != 0) {
+        SetLastError(RtlNtStatusToDosError(st));
+        return 0;
+    }
+    return entry;
+}
+
+const void *FindResourceW(uint64_t module, const uint16_t *name, const uint16_t *type) {
+    return FindResourceExW(module, type, name, 0);
+}
+
+const void *FindResourceExA(uint64_t module, const char *type, const char *name, uint16_t lang) {
+    uint16_t t[PATH_UNITS], n[PATH_UNITS];
+    int tn = (uintptr_t)type < 0x10000u, nn = (uintptr_t)name < 0x10000u;
+
+    if ((!tn && !wide(type, t, PATH_UNITS)) || (!nn && !wide(name, n, PATH_UNITS))) {
+        return 0;
+    }
+    return FindResourceExW(module, tn ? (const uint16_t *)(uintptr_t)type : t,
+                           nn ? (const uint16_t *)(uintptr_t)name : n, lang);
+}
+
+const void *FindResourceA(uint64_t module, const char *name, const char *type) {
+    return FindResourceExA(module, type, name, 0);
+}
+
+/* The bytes themselves: an image is mapped whole, so nothing is loaded or freed. */
+void *LoadResource(uint64_t module, const void *entry) {
+    void *data = 0;
+    vibeos_ntstatus_t st;
+
+    if (!entry) {
+        return 0;
+    }
+    st = LdrAccessResource(image_of(module), entry, &data, 0);
+    if (st != 0) {
+        SetLastError(RtlNtStatusToDosError(st));
+        return 0;
+    }
+    return data;
+}
+
+void *LockResource(void *data) {
+    return data;
+}
+
+BOOL32 FreeResource(void *data) {
+    (void)data;
+    return 0;
+}
+
+uint32_t SizeofResource(uint64_t module, const void *entry) {
+    uint32_t size = 0;
+    vibeos_ntstatus_t st;
+
+    if (!entry) {
+        return 0;
+    }
+    st = LdrAccessResource(image_of(module), entry, 0, &size);
+    if (st != 0) {
+        SetLastError(RtlNtStatusToDosError(st));
+        return 0;
+    }
+    return size;
+}
+
+/* MODULEINFO: where the module is, how large, and where it starts. Of this
+ * process's modules only: nothing here reads another's list. */
+BOOL32 K32GetModuleInformation(uint64_t process, uint64_t module, uint64_t *info, uint32_t cb) {
+    uint8_t *base = image_of(module);
+    const vibeos_image_nt_headers64_t *nt = RtlImageNtHeader(base);
+
+    if (process != VIBEOS_NT_CURRENT_PROCESS || !nt) {
+        return refuse(ERR_INVALID_HANDLE);
+    }
+    if (cb < 24u) {
+        return refuse(ERR_INSUFFICIENT_BUFFER);
+    }
+    info[0] = (uint64_t)(uintptr_t)base;
+    info[1] = nt->OptionalHeader.SizeOfImage;
+    info[2] = nt->OptionalHeader.AddressOfEntryPoint
+                  ? (uint64_t)(uintptr_t)base + nt->OptionalHeader.AddressOfEntryPoint
+                  : 0u;
+    return 1;
+}
+
+/* The whole environment replaced: every string a name, "=" and a value. */
+BOOL32 SetEnvironmentStringsW(const uint16_t *block) {
+    size_t n = 0, i;
+    uint16_t *copy;
+    void *old = 0;
+
+    if (!block) {
+        return refuse(ERR_INVALID_PARAMETER);
+    }
+    while (block[n]) {
+        size_t eq = n;
+
+        while (block[eq] && block[eq] != '=') {
+            eq++;
+        }
+        if (eq == n || block[eq] == 0) {
+            return refuse(ERR_INVALID_PARAMETER);
+        }
+        for (n = eq; block[n]; n++) {
+        }
+        n++;
+    }
+    copy = RtlAllocateHeap((void *)(uintptr_t)GetProcessHeap(), 0, (n + 2u) * 2u);
+    if (!copy) {
+        return refuse(ERR_NOT_ENOUGH_MEMORY);
+    }
+    for (i = 0; i < n; i++) {
+        copy[i] = block[i];
+    }
+    copy[n] = copy[n + 1u] = 0;
+    RtlSetCurrentEnvironment(copy, &old);
+    (void)RtlDestroyEnvironment(old);
+    return 1;
+}
+
 /* What this caller may have, and what is free: the same, there being no quota. */
 BOOL32 GetDiskFreeSpaceExW(const uint16_t *dir, uint64_t *avail, uint64_t *total, uint64_t *free_bytes) {
     fs_size_t s;
@@ -504,14 +893,22 @@ BOOL32 GetDiskFreeSpaceExA(const char *dir, uint64_t *avail, uint64_t *total, ui
 /* A volume here has no label and no serial number, and says neither. */
 BOOL32 GetVolumeInformationW(const uint16_t *root, uint16_t *name, uint32_t nsize, uint32_t *serial,
                              uint32_t *maxlen, uint32_t *flags, uint16_t *fs, uint32_t fsize) {
-    uint32_t a[16], n = 0, i;
+    static const uint16_t c_root[] = { 'C', ':', '\\', 0 };
+    uint32_t a[16], n = 0, i, pre = 0;
     const uint16_t *type = (const uint16_t *)(const void *)(a + 3);
 
     while (root && root[n]) {
         n++;
     }
-    if (root && n && root[n - 1u] != '\\' && root[n - 1u] != '/') {
+    if (n >= 4u && root[0] == '\\' && root[1] == '\\' && (root[2] == '?' || root[2] == '.') && root[3] == '\\') {
+        pre = 4u;
+    }
+    if (n == 2u && root[1] == ':' && GetCurrentDirectoryW(0, 0) == 4u) {
+        root = c_root;   /* the drive's directory, which is its root */
+    } else if (n && root[n - 1u] != '\\' && root[n - 1u] != '/') {
         return refuse(ERR_INVALID_NAME);
+    } else if (n - pre > 3u && root[pre + 1u] == ':') {
+        return refuse(144u);   /* ERROR_DIR_NOT_ROOT */
     }
     for (i = 0; i < 16u; i++) {
         a[i] = 0;
@@ -642,6 +1039,17 @@ BOOL32 ReadDirectoryChangesW(uint64_t dir, void *buf, uint32_t len, BOOL32 subtr
     (void)overlapped;
     (void)routine;
     return refuse(1u);   /* ERROR_INVALID_FUNCTION */
+}
+
+/* What the status block of a transfer that is over says. */
+BOOL32 GetOverlappedResult(uint64_t h, void *overlapped, uint32_t *moved, BOOL32 wait) {
+    const vibeos_nt_iosb_t *iosb = (const vibeos_nt_iosb_t *)overlapped;
+
+    (void)h;
+    (void)wait;   /* the transfer was over when its call returned */
+    *moved = (uint32_t)iosb->information;
+    return (iosb->status & 0xC0000000u) != 0xC0000000u
+               ? 1 : refuse(RtlNtStatusToDosError((vibeos_ntstatus_t)(uint32_t)iosb->status));
 }
 
 /* Every read and write has ended by the time its call returns: there is never

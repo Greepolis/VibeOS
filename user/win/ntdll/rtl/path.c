@@ -17,9 +17,10 @@
  *   \??\anything      unchanged
  *
  * '/' is a separator wherever the path is interpreted; empty components collapse,
- * "." goes, ".." removes the component before it and stops at the root. What is
- * not done: trailing dots and spaces in the last component are kept (Windows
- * strips them), and reserved device names (NUL, COM1...) are not recognised. */
+ * "." goes, ".." removes the component before it and stops at the root.
+ * Trailing dots and spaces of the last component go, and one dot of each before
+ * it. Of the reserved device names only NUL is recognised: there
+ * are no serial or printer ports, and kernel32 opens the console itself. */
 
 #include "rtl_internal.h"
 
@@ -91,6 +92,16 @@ static size_t normalise(const vibeos_wchar_t *in, size_t n, vibeos_wchar_t *out)
             }
             continue;
         }
+        if (i < n) {
+            len -= in[s + len - 1] == '.';
+        } else {
+            while (len > 0 && (in[s + len - 1] == '.' || in[s + len - 1] == ' ')) {
+                len--;
+            }
+        }
+        if (len == 0) {
+            continue;
+        }
         out[o++] = '\\';
         memcpy(out + o, in + s, len * sizeof(vibeos_wchar_t));
         o += len;
@@ -115,6 +126,33 @@ static vibeos_wchar_t *file_part_of(vibeos_wchar_t *res, size_t len) {
         k--;
     }
     return (k > 4 && k < len) ? res + k : 0;
+}
+
+static const vibeos_wchar_t k_nul[3] = {'N', 'U', 'L'};
+
+/* "NUL" is the device in whatever directory it is named, with a colon or
+ * spaces after it as well; not behind a \\?\ or \\.\, which name exactly. */
+static int is_null_device(const vibeos_wchar_t *s, size_t n) {
+    size_t i;
+
+    if (n >= 2 && is_sep(s[0]) && is_sep(s[1])) {
+        return 0;
+    }
+    while (n > 3 && s[n - 1] == ' ') {
+        n--;
+    }
+    if (n > 3 && s[n - 1] == ':') {
+        n--;
+    }
+    if (n < 3 || (n > 3 && !is_sep(s[n - 4]) && s[n - 4] != ':')) {
+        return 0;
+    }
+    for (i = 0; i < 3; i++) {
+        if (RtlUpcaseUnicodeChar(s[n - 3 + i]) != k_nul[i]) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static vibeos_boolean_t finish(vibeos_ustring_t *nt_name, vibeos_wchar_t **file_part,
@@ -154,6 +192,15 @@ vibeos_boolean_t RtlDosPathNameToNtPathName_U(const vibeos_wchar_t *dos_name, vi
     n = rtl_wcslen(dos_name);
     if (n * 2u > MAX_BYTES) {
         return 0;
+    }
+    if (is_null_device(dos_name, n)) {
+        res = (vibeos_wchar_t *)vibeos_rtl_alloc(8u * sizeof(vibeos_wchar_t));
+        if (!res) {
+            return 0;
+        }
+        memcpy(res, k_nt_prefix, sizeof(k_nt_prefix));
+        memcpy(res + 4, k_nul, sizeof(k_nul));
+        return finish(nt_name, 0, res, 7);
     }
 
     /* \\?\ and \??\ : the rest is the NT name as it stands. */

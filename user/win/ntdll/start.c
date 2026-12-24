@@ -34,6 +34,8 @@
 extern const uint8_t __ImageBase[];
 /* rtl/heap.c: the process heap's handle, the arena. */
 void *vibeos_rtl_process_heap(void);
+void *vibeos_rtl_alloc(size_t size);
+void vibeos_rtl_free(void *p);
 
 static uint16_t rd16(uint64_t a) { return *(const volatile uint16_t *)(uintptr_t)a; }
 static uint32_t rd32(uint64_t a) { return *(const volatile uint32_t *)(uintptr_t)a; }
@@ -163,7 +165,7 @@ static uint64_t pe_export_raw(uint64_t base, const char *name) {
     return 0;
 }
 
-static uint64_t load_dll(const char *name, int optional);
+static uint64_t load_dll(const char *name, int optional, int bare);
 
 /* pe_export_raw, following forwarders: "NTDLL.RtlCaptureContext" is the
  * function of that name in ntdll.dll, loaded if it is not yet. Windows'
@@ -201,7 +203,7 @@ static uint64_t pe_export_depth(uint64_t base, const char *name, uint32_t depth)
         fn[i] = f[dot + 1u + i];
     }
     fn[i] = 0;
-    base = load_dll(dll, 1);
+    base = load_dll(dll, 1, 0);
     return base ? pe_export_depth(base, fn, depth + 1u) : 0;
 }
 
@@ -241,13 +243,15 @@ static uint64_t stub_for(const char *dll, const char *name) {
 #define MODULES 32u
 typedef struct {
     char name[64];       /* as the importer spelled it, without a path */
-    uint64_t base;
+    uint64_t base;       /* 0: a DLL that refused to start, whose place is not used again */
+    uint16_t *path;      /* C:\\dir\\name.dll, or null for system32's */
+    int started;         /* its imports bound and its DllMain called, or neither yet */
 } module_t;
 
 static module_t g_mod[MODULES];
 static uint32_t g_mods;
 
-static void add_module(const char *name, uint64_t base) {
+static void add_module(const char *name, uint16_t *path, uint64_t base) {
     uint32_t i;
 
     if (g_mods >= MODULES) {
@@ -258,6 +262,8 @@ static void add_module(const char *name, uint64_t base) {
     }
     g_mod[g_mods].name[i] = 0;
     g_mod[g_mods].base = base;
+    g_mod[g_mods].path = path;
+    g_mod[g_mods].started = 0;
     g_mods++;
 }
 
@@ -268,10 +274,9 @@ uint64_t vibeos_ntdll_module_of(uint64_t pc) {
 
     for (i = 0; i < g_mods; i++) {
         uint64_t base = g_mod[i].base;
-        uint32_t pe = rd32(base + 0x3Cu);
-        uint32_t size = rd32(base + pe + 24u + 56u);   /* OptionalHeader.SizeOfImage */
 
-        if (pc >= base && pc - base < size) {
+        if (base != 0u && pc >= base &&
+            pc - base < rd32(base + rd32(base + 0x3Cu) + 24u + 56u)) {   /* OptionalHeader.SizeOfImage */
             return base;
         }
     }
@@ -281,7 +286,7 @@ uint64_t vibeos_ntdll_module_of(uint64_t pc) {
 static uint64_t find_module(const char *name) {
     uint32_t i;
     for (i = 0; i < g_mods; i++) {
-        if (dll_eq(g_mod[i].name, name)) {
+        if (g_mod[i].base != 0u && dll_eq(g_mod[i].name, name)) {
             return g_mod[i].base;
         }
     }
@@ -290,31 +295,15 @@ static uint64_t find_module(const char *name) {
 
 static void resolve_imports(uint64_t base);
 
-/* Bring `name` in from \??\C:\Windows\System32\ - our DLLs, where Windows
- * keeps its own, and where the kernel finds /usr/lib/windows/system32 - or end
- * the process saying it is
- * not there - unless the caller can take an answer: LoadLibrary is told no, with
- * STATUS_DLL_NOT_FOUND, where an import the program cannot run without ends it. */
-static uint64_t load_dll(const char *name, int optional) {
-    static const char dir[] = "\\??\\C:\\Windows\\System32\\";
-    uint16_t path[128];
-    uint8_t us[VIBEOS_USTR_SIZE], oa[VIBEOS_OA_SIZE];
-    uint64_t file = 0, section = 0, base = 0, size = 0;
-    vibeos_nt_iosb_t iosb;
-    NTSTATUS_T st;
-    uint32_t n = 0, i;
-    int done_entry;
+static const char g_system32[] = "\\??\\C:\\Windows\\System32\\";
+static NTSTATUS_T g_load_status;   /* why the last optional load gave nothing */
 
-    base = find_module(name);
-    if (base) {
-        return base;
-    }
-    for (i = 0; dir[i]; i++) {
-        path[n++] = (uint8_t)dir[i];
-    }
-    for (i = 0; name[i] && n < 127u; i++) {
-        path[n++] = (uint8_t)lower(name[i]);
-    }
+/* Open the image whose NT name is the `n` characters at `path`. */
+static NTSTATUS_T open_image(const uint16_t *path, uint32_t n, uint64_t *file) {
+    uint8_t us[VIBEOS_USTR_SIZE], oa[VIBEOS_OA_SIZE];
+    vibeos_nt_iosb_t iosb;
+    uint32_t i;
+
     for (i = 0; i < sizeof(us); i++) {
         us[i] = 0;
     }
@@ -327,42 +316,138 @@ static uint64_t load_dll(const char *name, int optional) {
     *(uint32_t *)(oa + VIBEOS_OA_LENGTH) = VIBEOS_OA_SIZE;
     *(uint64_t *)(oa + VIBEOS_OA_OBJECT_NAME) = (uint64_t)(uintptr_t)us;
     *(uint32_t *)(oa + VIBEOS_OA_ATTRIBUTES) = VIBEOS_OBJ_CASE_INSENSITIVE;
+    /* FILE_READ_DATA | SYNCHRONIZE, shared for reading. Not FILE_EXECUTE,
+     * which is the x bit here: a file a Windows program wrote has none, and
+     * Linux's dlopen asks for none either. */
+    return NtOpenFile(file, 0x00100001u, oa, &iosb, 1u, 0x20u);
+}
 
-    /* FILE_READ_DATA | FILE_EXECUTE | SYNCHRONIZE, shared for reading, as a
-     * loader opens an image. */
-    st = NtOpenFile(&file, 0x00100021u, oa, &iosb, 1u, 0x20u);
-    if (st != VIBEOS_STATUS_SUCCESS) {
-        if (optional) {
-            return 0;
-        }
-        give_up(name, "(no such DLL)", VIBEOS_STATUS_DLL_NOT_FOUND);
+/* A load that failed: the caller's answer if it can take one, else the end. */
+static uint64_t not_loaded(const char *name, const char *why, NTSTATUS_T st, int optional) {
+    if (!optional) {
+        give_up(name, why, st);
     }
+    g_load_status = st;
+    return 0;
+}
+
+/* Bring in what a mapped module imports and call its DllMain, once, unless it
+ * is wanted `bare`: for its resources, by a caller that must not run it. A
+ * program loaded as a library is that whatever the caller said - its entry
+ * point is not a DllMain. */
+static uint64_t start_module(uint64_t base, const char *name, int optional, int bare) {
+    uint32_t at;
+
+    for (at = 0; at < g_mods && g_mod[at].base != base; at++) {
+    }
+    if (at == g_mods || g_mod[at].started || bare ||
+        (rd16(base + rd32(base + 0x3Cu) + 22u) & 0x2000u /* IMAGE_FILE_DLL */) == 0u) {
+        return base;
+    }
+    /* Marked first: a DLL importing one that imports it back finds it here
+     * instead of starting it again. */
+    g_mod[at].started = 1;
+    resolve_imports(base);
+    if (pe_entry_rva(base) != 0u) {
+        /* DllMain(instance, DLL_PROCESS_ATTACH, 0): false refuses the load. */
+        int (*dll_main)(uint64_t, uint32_t, void *) =
+            (int (*)(uint64_t, uint32_t, void *))(uintptr_t)(base + pe_entry_rva(base));
+        if (!dll_main(base, 1u, 0)) {
+            g_mod[at].base = 0;
+            g_mod[at].path = 0;
+            (void)NtUnmapViewOfSection(VIBEOS_NT_CURRENT_PROCESS, base);
+            return not_loaded(name, "(DllMain refused to load)", 0xC0000142u /* DLL_INIT_FAILED */, optional);
+        }
+    }
+    return base;
+}
+
+/* Map the opened image and start it. `path` is its place in the module list,
+ * null for system32's; `file` is closed. */
+static uint64_t load_image(const char *name, uint16_t *path, uint64_t file, int optional, int bare) {
+    uint64_t section = 0, base = 0, size = 0;
+    NTSTATUS_T st;
+
     st = NtCreateSection(&section, 0x000F001Fu, 0, 0, 0x02u /* PAGE_READONLY */,
                          0x01000000u /* SEC_IMAGE */, file);
     (void)NtClose(file);
     if (st != VIBEOS_STATUS_SUCCESS) {
-        give_up(name, "(not an image)", VIBEOS_STATUS_INVALID_IMAGE_FORMAT);
+        return not_loaded(name, "(not an image)", VIBEOS_STATUS_INVALID_IMAGE_FORMAT, optional);
     }
     st = NtMapViewOfSection(section, VIBEOS_NT_CURRENT_PROCESS, &base, 0, 0, 0, &size,
                             1u /* ViewShare */, 0, 0x02u);
     (void)NtClose(section);
     if (st != VIBEOS_STATUS_SUCCESS && st != 0x40000003u /* IMAGE_NOT_AT_BASE */) {
-        give_up(name, "(could not be mapped)", st);
+        return not_loaded(name, "(could not be mapped)", st, optional);
     }
-    /* In the list before its imports: a DLL importing one that imports it back
-     * finds it here instead of loading it again. */
-    add_module(name, base);
-    resolve_imports(base);
-    done_entry = pe_entry_rva(base) != 0u;
-    if (done_entry) {
-        /* DllMain(instance, DLL_PROCESS_ATTACH, 0): false refuses the load. */
-        int (*dll_main)(uint64_t, uint32_t, void *) =
-            (int (*)(uint64_t, uint32_t, void *))(uintptr_t)(base + pe_entry_rva(base));
-        if (!dll_main(base, 1u, 0)) {
-            give_up(name, "(DllMain refused to load)", VIBEOS_STATUS_DLL_NOT_FOUND);
-        }
+    add_module(name, path, base);
+    return start_module(base, name, optional, bare);
+}
+
+/* The directory the program was started from, as an NT name with its last
+ * backslash, followed by `name`: on the heap, `n` characters and a zero, or null. */
+static uint16_t *beside_program(const char *name, uint32_t *n) {
+    uint64_t peb = vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_PEB);
+    const uint8_t *image = (const uint8_t *)(uintptr_t)vibeos_nt_rd64(peb + VIBEOS_PEB_PROCESS_PARAMS) +
+                           VIBEOS_RUPP_IMAGE_PATH;
+    const uint16_t *from = (const uint16_t *)(uintptr_t)*(const uint64_t *)(const void *)(image + VIBEOS_USTR_BUFFER);
+    uint32_t len = *(const uint16_t *)(const void *)image / 2u, i, k = 0;
+    uint16_t *out;
+
+    while (len > 0u && from[len - 1u] != '\\') {
+        len--;
     }
-    return base;
+    if (len < 3u || from[1] != ':') {
+        return 0;
+    }
+    out = (uint16_t *)vibeos_rtl_alloc((4u + len + slen(name) + 1u) * 2u);
+    if (!out) {
+        return 0;
+    }
+    for (i = 0; i < 4u; i++) {
+        out[k++] = (uint8_t)g_system32[i];
+    }
+    for (i = 0; i < len; i++) {
+        out[k++] = from[i];
+    }
+    for (i = 0; name[i]; i++) {
+        out[k++] = (uint8_t)name[i];
+    }
+    out[k] = 0;
+    *n = k;
+    return out;
+}
+
+/* Bring `name` in from system32 - our DLLs, where Windows keeps its own, and
+ * where the kernel finds /usr/lib/windows/system32 - or from beside the
+ * program, or end the process saying it is not there; unless the caller can
+ * take an answer: LoadLibrary is told no, with STATUS_DLL_NOT_FOUND, where an
+ * import the program cannot run without ends it. System32 is asked first, where
+ * Windows asks it first only for the DLLs it knows: a program that carries its
+ * own copy of one of ours gets ours. */
+static uint64_t load_dll(const char *name, int optional, int bare) {
+    uint16_t path[128], *own;
+    uint64_t file = 0, base = find_module(name);
+    uint32_t n = 0, i;
+
+    if (base) {
+        return start_module(base, name, optional, bare);
+    }
+    for (i = 0; g_system32[i]; i++) {
+        path[n++] = (uint8_t)g_system32[i];
+    }
+    for (i = 0; name[i] && n < 127u; i++) {
+        path[n++] = (uint8_t)lower(name[i]);
+    }
+    if (open_image(path, n, &file) == VIBEOS_STATUS_SUCCESS) {
+        return load_image(name, 0, file, optional, bare);
+    }
+    own = beside_program(name, &n);
+    if (own && open_image(own, n, &file) == VIBEOS_STATUS_SUCCESS) {
+        return load_image(name, own + 4, file, optional, bare);
+    }
+    vibeos_rtl_free(own);
+    return not_loaded(name, "(no such DLL)", VIBEOS_STATUS_DLL_NOT_FOUND, optional);
 }
 
 /* Fill an image's import address table: every function by name from its DLL,
@@ -380,7 +465,7 @@ static void resolve_imports(uint64_t base) {
         const char *dll = (const char *)(uintptr_t)(base + rd32(d + 12u));
         uint64_t lookup = base + (rd32(d) ? rd32(d) : rd32(d + 16u));
         uint64_t iat = base + rd32(d + 16u);
-        uint64_t from = load_dll(dll, 0);
+        uint64_t from = load_dll(dll, 0, 0);
         uint64_t span_base = iat, span = 8u, n = 0;
         uint32_t old = 0;
 
@@ -457,22 +542,96 @@ static int module_name(const uint16_t *s, uint32_t n, char *name, uint32_t cap) 
     return 1;
 }
 
+static uint16_t fold(uint16_t c) {
+    return c == '/' ? '\\' : RtlUpcaseUnicodeChar(c);
+}
+
+/* A module named with its directory: its NT name, on the heap, with ".dll"
+ * where the last component has no dot - and null for a name without a
+ * directory, or one in system32, which is found by its last component. */
+static uint16_t *own_path(const uint16_t *s, uint32_t n, uint32_t *len) {
+    vibeos_ustring_t nt;
+    uint16_t *copy;
+    uint32_t i, dirs = 0, dot = 0;
+
+    for (i = 0; i < n; i++) {
+        if (s[i] == '\\' || s[i] == '/' || s[i] == ':') {
+            dirs = i + 1u;
+            dot = 0;
+        }
+        dot = s[i] == '.' ? 1u : dot;
+    }
+    copy = dirs ? (uint16_t *)vibeos_rtl_alloc((n + 5u) * 2u) : 0;
+    if (!copy) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        copy[i] = s[i];
+    }
+    for (i = 0; !dot && i < 4u; i++) {
+        copy[n++] = (uint8_t)".dll"[i];
+    }
+    copy[n] = 0;
+    i = RtlDosPathNameToNtPathName_U(copy, &nt, 0, 0);
+    vibeos_rtl_free(copy);
+    if (!i) {
+        return 0;
+    }
+    for (i = 0, dirs = 4u; i < nt.Length / 2u; i++) {
+        dirs = nt.Buffer[i] == '\\' ? i + 1u : dirs;
+    }
+    for (i = 0; g_system32[i] && i < dirs && fold(nt.Buffer[i]) == fold((uint8_t)g_system32[i]); i++) {
+    }
+    if (g_system32[i] == 0 && i == dirs) {
+        vibeos_rtl_free(nt.Buffer);
+        return 0;
+    }
+    *len = nt.Length / 2u;
+    return nt.Buffer;
+}
+
+static uint64_t find_path(const uint16_t *path) {
+    uint32_t i, k;
+
+    for (i = 0; i < g_mods; i++) {
+        if (g_mod[i].base != 0u && g_mod[i].path) {
+            for (k = 0; path[k] && fold(path[k]) == fold(g_mod[i].path[k]); k++) {
+            }
+            if (path[k] == 0 && g_mod[i].path[k] == 0) {
+                return g_mod[i].base;
+            }
+        }
+    }
+    return 0;
+}
+
 static uint64_t module_by_wide(const uint16_t *s, uint32_t n) {
     char name[64];
+    uint32_t len;
+    uint16_t *path = own_path(s, n, &len);
+    uint64_t base;
 
+    if (path) {
+        base = find_path(path + 4);
+        vibeos_rtl_free(path);
+        return base;
+    }
     return module_name(s, n, name, sizeof(name)) ? find_module(name) : 0;
 }
 
-/* LdrLoadDll(SearchPath, Flags, DllName, BaseAddress): LoadLibrary. Every DLL
- * of ours is in C:\win, so the search path is not consulted. Nothing is ever
- * unloaded; a second load is the module already there. */
+/* LdrLoadDll(SearchPath, Flags, DllName, BaseAddress): LoadLibrary. With a
+ * directory, that file; without, system32 and then the program's directory -
+ * the search path is not consulted. Nothing is ever unloaded; a second load is
+ * the module already there. */
 NTSTATUS_T LdrLoadDll(const uint16_t *path, const uint32_t *flags, const vibeos_ustring_t *name,
                       void **handle) {
     char n[64];
-    uint64_t base;
+    uint64_t base, file = 0;
+    uint16_t *own;
+    uint32_t len = 0;
+    int bare = flags && (*flags & 2u) != 0u;   /* DONT_RESOLVE_DLL_REFERENCES, as the loader spells it */
 
     (void)path;
-    (void)flags;
     if (!name || !handle) {
         return VIBEOS_STATUS_INVALID_PARAMETER;
     }
@@ -480,9 +639,23 @@ NTSTATUS_T LdrLoadDll(const uint16_t *path, const uint32_t *flags, const vibeos_
     if (!module_name(name->Buffer, name->Length / 2u, n, sizeof(n))) {
         return VIBEOS_STATUS_DLL_NOT_FOUND;
     }
-    base = load_dll(n, 1);
+    own = own_path(name->Buffer, name->Length / 2u, &len);
+    if (!own) {
+        base = load_dll(n, 1, bare);
+    } else if ((base = find_path(own + 4)) != 0u) {
+        vibeos_rtl_free(own);
+        base = start_module(base, n, 1, bare);
+    } else if (open_image(own, len, &file) == VIBEOS_STATUS_SUCCESS) {
+        base = load_image(n, own + 4, file, 1, bare);   /* the list keeps the name */
+        if (!base) {
+            vibeos_rtl_free(own);
+        }
+    } else {
+        vibeos_rtl_free(own);
+        g_load_status = VIBEOS_STATUS_DLL_NOT_FOUND;
+    }
     *handle = (void *)(uintptr_t)base;
-    return base ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_DLL_NOT_FOUND;
+    return base ? VIBEOS_STATUS_SUCCESS : g_load_status;
 }
 
 /* LdrGetDllHandle(DllPath, DllCharacteristics, DllName, DllHandle). */
@@ -498,6 +671,41 @@ NTSTATUS_T LdrGetDllHandle(const uint16_t *path, const uint32_t *flags,
     base = module_by_wide(name->Buffer, name->Length / 2u);
     *handle = (void *)(uintptr_t)base;
     return base ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_DLL_NOT_FOUND;
+}
+
+/* LdrGetDllFullName(Module, Name): the path the module was loaded from, into
+ * the string's own buffer, cut short and terminated if it does not fit. */
+NTSTATUS_T LdrGetDllFullName(void *module, vibeos_ustring_t *name) {
+    static const char dir[] = "C:\\Windows\\System32\\";
+    uint32_t i, k, n = 0, cap = name->MaximumLength / 2u;
+
+    for (i = 0; i < g_mods && g_mod[i].base != (uint64_t)(uintptr_t)module; i++) {
+    }
+    if (i == g_mods) {
+        return VIBEOS_STATUS_DLL_NOT_FOUND;
+    }
+    if (cap == 0u) {
+        return 0xC0000023u;   /* BUFFER_TOO_SMALL */
+    }
+    if (g_mod[i].path) {
+        for (; g_mod[i].path[n] && n + 1u < cap; n++) {
+            name->Buffer[n] = g_mod[i].path[n];
+        }
+        name->Buffer[n] = 0;
+        name->Length = (uint16_t)(n * 2u);
+        return g_mod[i].path[n] == 0 ? VIBEOS_STATUS_SUCCESS : 0xC0000023u;
+    }
+    for (k = 0; dir[k] && n + 1u < cap; k++) {
+        name->Buffer[n++] = (uint8_t)dir[k];
+    }
+    for (k = 0; g_mod[i].name[k] && n + 1u < cap; k++) {
+        char c = g_mod[i].name[k];   /* as the program that imported it spelled it; the file is lower case */
+
+        name->Buffer[n++] = (uint8_t)(c >= 'A' && c <= 'Z' ? c + 0x20 : c);
+    }
+    name->Buffer[n] = 0;
+    name->Length = (uint16_t)(n * 2u);
+    return n + 1u < cap || (n == sizeof(dir) - 1u + k && g_mod[i].name[k] == 0) ? VIBEOS_STATUS_SUCCESS : 0xC0000023u;
 }
 
 static int is_module(uint64_t base) {
@@ -713,10 +921,11 @@ __attribute__((noreturn)) void vibeos_nt_process_start(uint64_t peb, uint64_t st
     /* GetProcessHeap reads the PEB, inline in every program's own code. */
     *(volatile uint64_t *)(uintptr_t)(peb + VIBEOS_PEB_PROCESS_HEAP) =
         (uint64_t)(uintptr_t)vibeos_rtl_process_heap();
-    add_module("ntdll.dll", (uint64_t)(uintptr_t)__ImageBase);
+    add_module("ntdll.dll", 0, (uint64_t)(uintptr_t)__ImageBase);
     /* The program too, under a name no DLL has: its code is where most
      * exceptions happen, and its unwind tables are found through this list. */
-    add_module("<exe>", exe);
+    add_module("<exe>", 0, exe);
+    g_mod[0].started = g_mod[1].started = 1;   /* neither is started from here */
     resolve_imports(exe);
     g_tls_exe = exe;
     if (entry_rva == 0u) {

@@ -61,6 +61,29 @@ uint8_t *g_host_pages_last;
 void vibeos_rtl_yield(void) {
 }
 
+/* One thread: a wait runs what the test says another would do meanwhile, and
+ * times out if that alerted nobody. */
+void (*g_host_meanwhile)(void);
+void *g_host_alerted[4];
+unsigned g_host_alerts, g_host_waits;
+
+int vibeos_rtl_alert_wait(const int64_t *timeout) {
+    unsigned before = g_host_alerts;
+    void (*fn)(void) = g_host_meanwhile;
+
+    (void)timeout;
+    g_host_waits++;
+    g_host_meanwhile = 0;
+    if (fn) {
+        fn();
+    }
+    return g_host_alerts != before;
+}
+
+void vibeos_rtl_alert(void *thread) {
+    g_host_alerted[g_host_alerts++ % 4u] = thread;
+}
+
 size_t g_host_pages_freed;
 
 /* The pool is not reused: what was given back is spoilt, so that a heap that

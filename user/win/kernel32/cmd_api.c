@@ -371,13 +371,13 @@ static uint32_t g_ev_head, g_ev_count;
  * the next one typed. So the queue has a lock, and an event that is set while
  * it holds anything, waited on beside the terminal. FinalCommander's Enter was
  * lost about one boot in six under load (M-162). */
-static int64_t g_ev_lock;
+static uint32_t g_ev_lock[2];
 static uint64_t g_ev_ready;
 
-void AcquireSRWLockExclusive(void *lock);
-void ReleaseSRWLockExclusive(void *lock);
+void AcquireSRWLockExclusive(uint32_t *lock);
+void ReleaseSRWLockExclusive(uint32_t *lock);
 
-static void ev_enter(void) { AcquireSRWLockExclusive(&g_ev_lock); }
+static void ev_enter(void) { AcquireSRWLockExclusive(g_ev_lock); }
 
 static void ev_leave(void) {
     if (g_ev_ready != 0u) {
@@ -387,7 +387,7 @@ static void ev_leave(void) {
             (void)NtResetEvent(g_ev_ready, 0);
         }
     }
-    ReleaseSRWLockExclusive(&g_ev_lock);
+    ReleaseSRWLockExclusive(g_ev_lock);
 }
 
 #define SHIFT_PRESSED 0x10u
@@ -1143,16 +1143,13 @@ BOOL32 CopyFileW(const uint16_t *from, const uint16_t *to, BOOL32 fail_if_exists
     return CopyFileExW(from, to, 0, 0, 0, fail_if_exists ? 1u : 0u);
 }
 
-/* MOVEFILE_REPLACE_EXISTING removes the target first: not atomic, as a rename
- * over it would be, which MoveFileW's service does not offer yet. */
+BOOL32 vibeos_k32_move(const uint16_t *from, const uint16_t *to, BOOL32 replace);   /* kernel32.c */
+
 BOOL32 MoveFileExW(const uint16_t *from, const uint16_t *to, uint32_t flags) {
     if (!to) {
         return DeleteFileW(from);
     }
-    if ((flags & 1u) && GetFileAttributesW(from) != 0xFFFFFFFFu) {
-        (void)DeleteFileW(to);
-    }
-    return MoveFileW(from, to);
+    return vibeos_k32_move(from, to, (flags & 1u) != 0u);   /* MOVEFILE_REPLACE_EXISTING */
 }
 
 uint8_t CreateSymbolicLinkW(const uint16_t *link, const uint16_t *target, uint32_t flags) {

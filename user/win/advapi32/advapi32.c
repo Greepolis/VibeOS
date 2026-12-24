@@ -1414,30 +1414,107 @@ LONG32 RegConnectRegistryA(const char *machine, uint64_t h, uint64_t *out) {
     return RegOpenKeyExW(h, 0, 0, MAXIMUM_ALLOWED, out);
 }
 
-/* RegLoadMUIString: a value's string as it is stored; one naming a resource
- * ("@file,-id") needs resource loading, which is not here (WO-095). */
+#define MUI_UNITS 1024u   /* the value, and the path it names, with their terminators */
+#define MUI_TRUNCATE 1u
+
+/* The text "@file,-id" at `ref` names, in the file below `dir` or in the
+ * current directory: its characters and their count, or an error. The file is
+ * mapped for its resources alone (LdrLoadDll's flag 2) and stays mapped. */
+static LONG32 mui_text(uint16_t *ref, const uint16_t *dir, uint16_t *path, const uint16_t **text, uint32_t *len) {
+    static const uint16_t here[] = { '.', 0 };
+    uint32_t n, comma = 0, id = 0, k = 0, bare = 2u, i;
+    vibeos_ustring_t name;
+    void *module = 0;
+    NTSTATUS_T st;
+
+    for (n = 1; ref[n]; n++) {
+        comma = ref[n] == ',' ? n : comma;
+    }
+    if (comma < 2u || ref[comma + 1u] != '-' || ref[comma + 2u] < '0' || ref[comma + 2u] > '9') {
+        return ERROR_INVALID_DATA;
+    }
+    for (i = comma + 2u; ref[i] >= '0' && ref[i] <= '9' && id < 0x10000u; i++) {
+        id = id * 10u + (uint32_t)(ref[i] - '0');
+    }
+    if (dir || ref[2] != ':') {
+        const uint16_t *d = dir ? dir : here;
+
+        if (wlen(d) + 1u + comma >= MUI_UNITS) {
+            return ERROR_BAD_PATHNAME;
+        }
+        for (; d[k]; k++) {
+            path[k] = d[k];
+        }
+        path[k++] = '\\';
+    }
+    for (i = 1; i < comma; i++) {
+        path[k++] = ref[i];
+    }
+    path[k] = 0;
+    name.Buffer = path;
+    name.Length = name.MaximumLength = (uint16_t)(k * 2u);
+    st = LdrLoadDll(0, &bare, &name, &module);
+    if (st != 0) {
+        return st == VIBEOS_STATUS_DLL_NOT_FOUND ? ERROR_FILE_NOT_FOUND : err_of(st);
+    }
+    *text = id < 0x10000u ? vibeos_ntdll_string(module, id, len) : 0;
+    return !*text ? 1814 /* ERROR_RESOURCE_NAME_NOT_FOUND */ : *len == 0u ? 1168 /* ERROR_NOT_FOUND */ : ERROR_SUCCESS;
+}
+
+/* RegLoadMUIString: the text a value names in a file's string resources, with
+ * the variables in the name put in whatever the value's type. A value that
+ * names none is ERROR_INVALID_DATA. The size needed counts the terminator, and a
+ * buffer too small is left alone unless what fits was asked for. */
 LONG32 RegLoadMUIStringW(uint64_t h, const uint16_t *value, uint16_t *buf, uint32_t size, uint32_t *needed,
                          uint32_t flags, const uint16_t *dir) {
-    uint32_t type = 0, n = size;
+    uint32_t type = 0, n = (MUI_UNITS - 1u) * 2u, len = 0, i;
+    vibeos_ustring_t from, to;
+    const uint16_t *text = 0;
+    uint16_t *room;
     LONG32 e;
 
-    (void)dir;
-    if (flags & ~1u /* REG_MUI_STRING_TRUNCATE */) {
+    if ((flags & ~MUI_TRUNCATE) || ((flags & MUI_TRUNCATE) && needed) || (size & 1u) || (!buf && size)) {
         return ERROR_INVALID_PARAMETER;
     }
-    e = RegQueryValueExW(h, value, 0, &type, (uint8_t *)buf, &n);
-    if (needed) {
-        *needed = n;
+    room = RtlAllocateHeap(heap(), 0, 3u * MUI_UNITS * 2u);   /* the value, expanded, and the path */
+    if (!room) {
+        return ERROR_NOT_ENOUGH_MEMORY;
     }
+    e = RegQueryValueExW(h, value, 0, &type, (uint8_t *)room, &n);
+    if (e == ERROR_SUCCESS) {
+        room[n / 2u] = 0;
+        from.Buffer = room;
+        from.Length = from.MaximumLength = (uint16_t)(wlen(room) * 2u);
+        to.Buffer = room + MUI_UNITS;
+        to.Length = 0;
+        to.MaximumLength = (uint16_t)(MUI_UNITS * 2u);
+        if ((type != REG_SZ && type != REG_EXPAND_SZ) || room[0] != '@') {
+            e = ERROR_INVALID_DATA;
+        } else {
+            e = err_of((NTSTATUS_T)RtlExpandEnvironmentStrings_U(0, &from, &to, 0));
+        }
+    }
+    if (e == ERROR_SUCCESS) {
+        room[MUI_UNITS + to.Length / 2u] = 0;
+        e = mui_text(room + MUI_UNITS, dir, room + 2u * MUI_UNITS, &text, &len);
+    }
+    (void)RtlFreeHeap(heap(), 0, room);
     if (e != ERROR_SUCCESS) {
         return e;
     }
-    if (type != REG_SZ && type != REG_EXPAND_SZ) {
-        return ERROR_INVALID_DATA;
+    if (needed) {
+        *needed = (len + 1u) * 2u;
     }
-    if (buf && n >= 2u && buf[0] == '@') {
-        return ERROR_CALL_NOT_IMPLEMENTED;
+    if (size / 2u < len + 1u) {
+        if (!(flags & MUI_TRUNCATE) || size == 0u) {
+            return ERROR_MORE_DATA;
+        }
+        len = size / 2u - 1u;
     }
+    for (i = 0; i < len; i++) {
+        buf[i] = text[i];
+    }
+    buf[len] = 0;
     return ERROR_SUCCESS;
 }
 

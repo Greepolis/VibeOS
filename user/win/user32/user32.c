@@ -479,75 +479,59 @@ BOOL32 IsWindow(uint64_t wnd) { return wnd == DESKTOP_WINDOW; }
 uint32_t RegisterClipboardFormatA(const char *name) { (void)name; return (uint32_t)no_windows(); }
 uint32_t RegisterClipboardFormatW(const uint16_t *name) { (void)name; return (uint32_t)no_windows(); }
 
-/* Resources need the image's resource directory, which nothing reads yet
- * (WO register); a missing string is what Windows answers too. */
-int32_t LoadStringA(uint64_t inst, uint32_t id, char *buf, int32_t size) {
-    (void)inst, (void)id;
-    if (buf && size > 0) {
-        buf[0] = 0;
-    }
-    set_error(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-/* One level of a PE resource directory: the entry for `id`, or the first if
- * `id` is ~0 (a language, when any will do). 0 if there is none. */
-static uint32_t res_entry(const uint8_t *root, uint32_t dir, uint32_t id) {
-    const uint8_t *d = root + dir;
-    uint32_t named = *(const uint16_t *)(const void *)(d + 12);
-    uint32_t ids = *(const uint16_t *)(const void *)(d + 14), i;
-
-    for (i = named; i < named + ids; i++) {
-        const uint32_t *e = (const uint32_t *)(const void *)(d + 16u + i * 8u);
-
-        if (id == 0xFFFFFFFFu || e[0] == id) {
-            return e[1];
-        }
-    }
-    return 0;
-}
-
-/* A string out of the module's own RT_STRING resources: blocks of sixteen, each
- * string counted. With size 0 the caller gets a pointer to it, as Windows does. */
+/* A string out of the module's own RT_STRING resources. With size 0 the caller
+ * gets a pointer to it, as Windows does. */
 int32_t LoadStringW(uint64_t inst, uint32_t id, uint16_t *buf, int32_t size) {
     uint64_t peb = vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_PEB);
-    const uint8_t *image = (const uint8_t *)(uintptr_t)(inst ? inst : vibeos_nt_rd64(peb + VIBEOS_PEB_IMAGE_BASE));
-    uint32_t pe = *(const uint32_t *)(const void *)(image + 0x3C);
-    uint32_t rva = *(const uint32_t *)(const void *)(image + pe + 24u + 128u), e, i, len;
-    const uint8_t *root = image + rva;
+    uint32_t len = 0, i;
     const uint16_t *s;
 
-    if (buf && size > 0) {
-        buf[0] = 0;
-    }
-    if (!buf || size < 0 || rva == 0u) {
-        set_error(rva == 0u ? 1814u /* ERROR_RESOURCE_DATA_NOT_FOUND */ : ERROR_INVALID_PARAMETER);
+    if (!buf || size < 0) {
+        set_error(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    e = res_entry(root, 0, 6u);                                 /* RT_STRING */
-    e = (e & 0x80000000u) ? res_entry(root, e & 0x7FFFFFFFu, id / 16u + 1u) : 0u;
-    e = (e & 0x80000000u) ? res_entry(root, e & 0x7FFFFFFFu, 0xFFFFFFFFu) : 0u;
-    if (e == 0u || (e & 0x80000000u)) {
-        set_error(1814u);
-        return 0;
-    }
-    s = (const uint16_t *)(const void *)(image + *(const uint32_t *)(const void *)(root + e));
-    for (i = 0; i < (id & 15u); i++) {
-        s += 1u + *s;
-    }
-    len = *s++;
+    s = vibeos_ntdll_string((void *)(uintptr_t)(inst ? inst : vibeos_nt_rd64(peb + VIBEOS_PEB_IMAGE_BASE)), id, &len);
     if (size == 0) {
         *(const uint16_t **)(void *)buf = s;
-        return (int32_t)len;
+    } else {
+        len = len > (uint32_t)size - 1u ? (uint32_t)size - 1u : len;
+        for (i = 0; i < len; i++) {
+            buf[i] = s[i];
+        }
+        buf[len] = 0;
     }
-    if (len > (uint32_t)size - 1u) {
-        len = (uint32_t)size - 1u;
+    if (!s) {
+        set_error(1814u);   /* ERROR_RESOURCE_NAME_NOT_FOUND */
     }
-    for (i = 0; i < len; i++) {
-        buf[i] = s[i];
-    }
-    buf[len] = 0;
     return (int32_t)len;
+}
+
+int32_t LoadStringA(uint64_t inst, uint32_t id, char *buf, int32_t size) {
+    const uint16_t *s = 0;
+    vibeos_ustring_t from;
+    vibeos_astring_t to;
+    int32_t len;
+
+    if (!buf || size <= 0) {
+        set_error(ERROR_INVALID_PARAMETER);
+        return size == 0 ? -1 : 0;
+    }
+    buf[0] = 0;
+    len = LoadStringW(inst, id, (uint16_t *)(void *)&s, 0);
+    if (len == 0) {
+        return 0;
+    }
+    len = len > size - 1 ? size - 1 : len;   /* the ANSI code page has one byte for each */
+    from.Buffer = (vibeos_wchar_t *)(uintptr_t)s;
+    from.Length = from.MaximumLength = (uint16_t)(len * 2);
+    to.Buffer = buf;
+    to.Length = 0;
+    to.MaximumLength = (uint16_t)(size > 0xFFFF ? 0xFFFF : size);
+    if (RtlUnicodeStringToAnsiString(&to, &from, 0) != 0) {
+        buf[0] = 0;
+        return 0;
+    }
+    return to.Length;
 }
 
 char *CharNextExA(uint16_t codepage, const char *p, uint32_t flags) {

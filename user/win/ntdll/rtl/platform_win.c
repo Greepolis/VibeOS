@@ -45,6 +45,16 @@ void vibeos_rtl_dbg_write(const char *buf, size_t len) {
     (void)NtWriteFile(h, 0, 0, 0, &iosb, buf, (uint32_t)len, 0, 0);
 }
 
+int vibeos_rtl_alert_wait(const int64_t *timeout) {
+    NTSTATUS_T st = NtWaitForAlertByThreadId(0, timeout);
+
+    return st == VIBEOS_STATUS_ALERTED ? 1 : st == VIBEOS_STATUS_TIMEOUT ? 0 : -1;
+}
+
+void vibeos_rtl_alert(void *thread) {
+    (void)NtAlertThreadByThreadId((uint64_t)(uintptr_t)thread);
+}
+
 void vibeos_rtl_yield(void) {
     (void)NtYieldExecution();
 }

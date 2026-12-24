@@ -212,7 +212,8 @@ set(VIBEOS_NTRTL_CORE
     ${VIBEOS_NTRTL_DIR}/misc.c ${VIBEOS_NTRTL_DIR}/critsec.c ${VIBEOS_NTRTL_DIR}/ip.c
     ${VIBEOS_NTRTL_DIR}/handle.c ${VIBEOS_NTRTL_DIR}/image.c ${VIBEOS_NTRTL_DIR}/env.c
     ${VIBEOS_NTRTL_DIR}/path.c ${VIBEOS_NTRTL_DIR}/printf.c ${VIBEOS_NTRTL_DIR}/dbgprint.c
-    ${VIBEOS_NTRTL_DIR}/process.c)
+    ${VIBEOS_NTRTL_DIR}/process.c ${VIBEOS_NTRTL_DIR}/waitaddr.c
+    ${VIBEOS_NTRTL_DIR}/resource.c ${VIBEOS_NTRTL_DIR}/slist.c)
 
 if(VIBEOS_BUILD_TESTS)
     enable_testing()
@@ -1346,11 +1347,11 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             OUTPUT "${VIBEOS_WIN_DIR}/kernel32.dll"
             COMMAND "${VIBEOS_MINGW_GCC}" ${VIBEOS_WIN_FLAGS} -shared
                     -o "${VIBEOS_WIN_DIR}/kernel32.dll"
-                    "${VIBEOS_WIN_SRC}/kernel32/kernel32.c" "${VIBEOS_WIN_SRC}/kernel32/cmd_api.c" "${VIBEOS_WIN_SRC}/kernel32/oracle_api.c" "${VIBEOS_WIN_SRC}/kernel32/system_api.c"
+                    "${VIBEOS_WIN_SRC}/kernel32/kernel32.c" "${VIBEOS_WIN_SRC}/kernel32/cmd_api.c" "${VIBEOS_WIN_SRC}/kernel32/oracle_api.c" "${VIBEOS_WIN_SRC}/kernel32/system_api.c" "${VIBEOS_WIN_SRC}/kernel32/sync_api.c" "${VIBEOS_WIN_SRC}/kernel32/pipe_api.c"
                     "${VIBEOS_WIN_SRC}/kernel32/kernel32.def"
                     -e vibeos_kernel32_main -Wl,--image-base=0x8006000000
                     -L${VIBEOS_WIN_DIR} -lntdll
-            DEPENDS "${VIBEOS_WIN_SRC}/kernel32/kernel32.c" "${VIBEOS_WIN_SRC}/kernel32/cmd_api.c" "${VIBEOS_WIN_SRC}/kernel32/oracle_api.c" "${VIBEOS_WIN_SRC}/kernel32/system_api.c"
+            DEPENDS "${VIBEOS_WIN_SRC}/kernel32/kernel32.c" "${VIBEOS_WIN_SRC}/kernel32/cmd_api.c" "${VIBEOS_WIN_SRC}/kernel32/oracle_api.c" "${VIBEOS_WIN_SRC}/kernel32/system_api.c" "${VIBEOS_WIN_SRC}/kernel32/sync_api.c" "${VIBEOS_WIN_SRC}/kernel32/pipe_api.c"
                     "${VIBEOS_WIN_SRC}/kernel32/kernel32.def"
                     "${VIBEOS_WIN_SRC}/include/vibeos_ntdll.h" "${VIBEOS_WIN_DIR}/libntdll.a"
                     "${CMAKE_CURRENT_SOURCE_DIR}/include/vibeos/nt_layout.h"

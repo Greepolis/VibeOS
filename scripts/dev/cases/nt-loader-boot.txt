@@ -30,7 +30,7 @@ void vibeos_nt_unimplemented(uint32_t k) {
 
 ### a DLL's own imports are never bound (nt_dll_not_loaded)
 --- old
-    add_module(name, base);
+    g_mod[at].started = 1;
     resolve_imports(base);
 +++ new
-    add_module(name, base);
+    g_mod[at].started = 1;

@@ -152,6 +152,81 @@ static void build_image(uint32_t lfanew, int pe32plus) {
     put32(sec + 20, 0x800);
 }
 
+/* One type by number (6, strings: block 1, in two languages) and one by name
+ * ("BIN", a resource "A" in French), at RVA 0x1800. */
+static void res_table(uint32_t at, uint32_t named, uint32_t ids) {
+    put16(g_img + 0x1800 + at + 12, (uint16_t)named);
+    put16(g_img + 0x1800 + at + 14, (uint16_t)ids);
+}
+
+static void res_entry(uint32_t at, uint32_t id, uint32_t to) {
+    put32(g_img + 0x1800 + at, id);
+    put32(g_img + 0x1800 + at + 4, to);
+}
+
+static void t_resources(void) {
+    static const vibeos_wchar_t bin[] = { 'B', 'I', 'N', 0 }, bi[] = { 'B', 'I', 0 }, a[] = { 'A', 0 };
+    uint64_t str[3] = { 6, 1, 0x410 }, own[3] = { (uint64_t)(uintptr_t)bin, (uint64_t)(uintptr_t)a, 0 };
+    const void *e = 0;
+    const vibeos_wchar_t *s;
+    void *data = 0;
+    uint32_t n = 0;
+
+    memset(g_img, 0xEE, sizeof(g_img));
+    build_image(0x80, 1);
+    memset(g_img + 0x1800, 0, 0x200);
+    put32(g_img + 0x80 + 24 + 56, 0x2000);         /* SizeOfImage */
+    put32(g_img + 0x80 + 24 + 112 + 16, 0x1800);
+    put32(g_img + 0x80 + 24 + 112 + 20, 0x200);
+    res_table(0, 1, 1);
+    res_entry(0x10, 0x80000180u, 0x80000060u);
+    res_entry(0x18, 6, 0x80000020u);
+    res_table(0x20, 0, 1);
+    res_entry(0x30, 1, 0x80000040u);
+    res_table(0x40, 0, 2);
+    res_entry(0x50, 0x409, 0x100);
+    res_entry(0x58, 0x410, 0x110);
+    res_table(0x60, 1, 0);
+    res_entry(0x70, 0x80000188u, 0x80000080u);
+    res_table(0x80, 0, 1);
+    res_entry(0x90, 0x40C, 0x120);
+    res_entry(0x100, 0x1980, 8);                   /* leaves: an RVA and a size */
+    res_entry(0x110, 0x1990, 8);
+    res_entry(0x120, 0x1990, 0x1000);
+    put16(g_img + 0x1980, 3);                      /* "BIN", and as strings: 0 is "BIN" */
+    put16(g_img + 0x1982, 'B');
+    put16(g_img + 0x1984, 'I');
+    put16(g_img + 0x1986, 'N');
+    put16(g_img + 0x1988, 1);
+    put16(g_img + 0x198A, 'A');
+    put16(g_img + 0x1990, 0);                      /* 0 is empty, 1 is "xy", 2 is cut off */
+    put16(g_img + 0x1992, 2);
+    put16(g_img + 0x1994, 'x');
+    put16(g_img + 0x1996, 'y');
+    put16(g_img + 0x1998, 1);
+
+    CHECK(LdrFindResource_U(g_img, str, 3, &e) == 0 && e == g_img + 0x1910, "type, name and language lead to the leaf");
+    CHECK(LdrAccessResource(g_img, e, &data, &n) == 0 && data == g_img + 0x1990 && n == 8, "which says where and how much");
+    str[2] = 0x810;
+    CHECK(LdrFindResource_U(g_img, str, 3, &e) == (vibeos_ntstatus_t)0xC0000204u, "a language it does not have");
+    str[2] = 0;
+    CHECK(LdrFindResource_U(g_img, str, 3, &e) == 0 && e == g_img + 0x1900, "no language in particular: English first");
+    CHECK(LdrFindResource_U(g_img, own, 3, &e) == 0 && e == g_img + 0x1920, "by name, and then whatever language there is");
+    CHECK(LdrAccessResource(g_img, e, &data, &n) == (vibeos_ntstatus_t)0xC0000089u, "a leaf that leaves the image is refused");
+    own[0] = (uint64_t)(uintptr_t)bi;
+    CHECK(LdrFindResource_U(g_img, own, 3, &e) == (vibeos_ntstatus_t)0xC000008Au, "the start of a name is not the name");
+    str[1] = 2;
+    CHECK(LdrFindResource_U(g_img, str, 3, &e) == (vibeos_ntstatus_t)0xC000008Bu, "a name it does not have");
+    s = vibeos_ntdll_string(g_img, 0, &n);
+    CHECK(s && n == 3 && s[0] == 'B' && s[2] == 'N', "string 0 of the English block");
+    CHECK(vibeos_ntdll_string(g_img, 1, &n) == 0, "string 1 runs past the block's bytes");
+    CHECK(vibeos_ntdll_string(g_img, 16, &n) == 0, "and there is no second block");
+    res_table(0, 1, 0xFFFF);
+    CHECK(LdrFindResource_U(g_img, own, 3, &e) != 0, "a table larger than the directory is not read");
+    put32(g_img + 0x80 + 24 + 112 + 16, 0);
+    CHECK(LdrFindResource_U(g_img, str, 3, &e) == (vibeos_ntstatus_t)0xC0000089u, "no resources at all");
+}
+
 static void t_image_synthetic(void) {
     vibeos_image_nt_headers64_t *h;
     uint32_t sz;
@@ -696,6 +771,13 @@ static void t_paths(void) {
         {"C:\\Dir", "\\??\\C:\\x\\y", "\\??\\C:\\x\\y", "y"},
         {"C:\\Dir", "\\\\.\\COM1", "\\??\\COM1", 0},
         {"C:\\Dir", "\\\\.\\PIPE\\a\\..\\b", "\\??\\PIPE\\b", "b"},
+        {"C:\\Dir", "nul", "\\??\\NUL", 0},
+        {"C:\\Dir", "a\\Nul: ", "\\??\\NUL", 0},
+        {"C:\\Dir", "C:NUL", "\\??\\NUL", 0},
+        {"C:\\Dir", "annul", "\\??\\C:\\Dir\\annul", "annul"},
+        {"C:\\Dir", "\\\\?\\C:\\nul", "\\??\\C:\\nul", "nul"},
+        {"C:\\Dir", "x. .", "\\??\\C:\\Dir\\x", "x"},
+        {"C:\\Dir", "C:\\a.\\b..\\c ", "\\??\\C:\\a\\b.\\c", "c"},
         {0, "a", "\\??\\C:\\a", "a"},
         {0, "..\\a", "\\??\\C:\\a", "a"},
         {0, "\\a", "\\??\\C:\\a", "a"},
@@ -930,6 +1012,7 @@ static void t_dbgprint(void) {
 void ntrtl_run_system(void) {
     t_handles();
     t_image_synthetic();
+    t_resources();
     t_image_mingw();
     t_environment();
     t_critsec();
