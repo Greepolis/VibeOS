@@ -1469,6 +1469,7 @@ static void hw_idle_loop(void) {
                 if (now != 0u && now - last >= 1000000000ull) {
                     last = now;
                     vibeos_fs_tick_all();
+                    vibeos_logsink_drain();
                     hw_rtc_resync();
                     hw_boot_stack_check();
                 }

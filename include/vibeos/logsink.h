@@ -38,6 +38,7 @@ typedef struct {
     uint64_t bad_records;      /* a slot whose checksum did not hold         */
     uint64_t scanned;          /* slots read at attach                       */
     uint64_t truncated;        /* a line longer than a record                */
+    uint64_t deferred;         /* lines kept for a drain (M-300)             */
     uint64_t highest_seq_seen; /* at attach: the previous machine's last one */
 } vibeos_logsink_stats_t;
 
@@ -69,6 +70,16 @@ int vibeos_logsink_attach(const vibeos_logsink_dev_t *dev);
  *
  * Safe from a panic handler and from any core, without taking a lock. */
 int vibeos_logsink_write(const char *text, uint32_t len);
+
+/* A line that cannot be written now: one from an interrupt, which may have
+ * stopped this very core inside the disk's driver, holding its lock. It is kept
+ * in memory until the next drain; -1, and counted, when there is no room. Any
+ * core, no lock. */
+int vibeos_logsink_defer(const char *text, uint32_t len);
+
+/* Write what was deferred, oldest first. Not from an interrupt. One caller at a
+ * time: a second returns at once. */
+void vibeos_logsink_drain(void);
 
 /* Read back the nth-newest record. 0 is the newest. Returns 0 on success. */
 int vibeos_logsink_read(uint32_t back, vibeos_logsink_record_t *out);

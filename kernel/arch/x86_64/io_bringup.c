@@ -250,6 +250,8 @@ void vibeos_x86_64_logdisk_tail(uint32_t want) {
     vibeos_x86_64_serial_print_hex(vibeos_logsink_stats()->write_failed);
     vibeos_x86_64_serial_puts(" truncated=0x");
     vibeos_x86_64_serial_print_hex(vibeos_logsink_stats()->truncated);
+    vibeos_x86_64_serial_puts(" deferred=0x");
+    vibeos_x86_64_serial_print_hex(vibeos_logsink_stats()->deferred);
     vibeos_x86_64_serial_puts("\n");
     vibeos_x86_64_serial_unlock();
 }
@@ -319,6 +321,10 @@ static int hw_logsink_write(void *ctx, uint64_t lba, const void *buf) {
  * where the console's `log` reads it. */
 static int hw_disk_sink_write(void *ctx, const char *line, uint32_t len) {
     (void)ctx;
+    if (hw_in_irq()) {
+        return vibeos_logsink_defer(line, len);   /* M-300: written by the next line, or the idle loop */
+    }
+    vibeos_logsink_drain();
     return vibeos_logsink_write(line, len);
 }
 

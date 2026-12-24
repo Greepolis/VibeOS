@@ -826,6 +826,20 @@ static int hw_tick_was_user(hw_cpu_t *cpu, const vibeos_x86_64_isr_frame_t *fram
     return (frame->cs & 3u) == 3u && frame->rip != back;
 }
 
+/* Asked with interrupts off: a task moved to another core between finding its
+ * block and reading it would answer for the core it left. */
+int hw_in_irq(void) {
+    uint64_t flags;
+    int in;
+
+    __asm__ __volatile__("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+    in = hw_this_cpu()->in_irq != 0u;
+    if (flags & 0x200u) {
+        __asm__ __volatile__("sti" ::: "memory");
+    }
+    return in;
+}
+
 /* Called from the assembly common stub with a pointer to the saved frame. */
 void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
     vibeos_trap_frame_t tf;
@@ -882,6 +896,7 @@ void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
                 __asm__ __volatile__("cli; hlt");
             }
         }
+        hw_this_cpu()->in_irq = 1u;
         if (frame->vector == VIBEOS_HW_IRQ_TIMER) {
             /* Every core, before the clock-owner test: a core that keeps
              * running the same task never reloads CR3 on its own, and that is
@@ -955,6 +970,7 @@ void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
                 vibeos_display_tick();
             }
             hw_schedule(frame); /* may rewrite the frame to switch tasks */
+            hw_this_cpu()->in_irq = 0u;
             /* Only when returning to ring 3: a signal frame goes on the user
              * stack, and there is not one to build on if the interrupt hit
              * kernel code. */
@@ -979,6 +995,7 @@ void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
             if (vibeos_device_irq_vector((uint32_t)frame->vector) < 0) {
                 g_device_stray_irqs++;
             }
+            hw_this_cpu()->in_irq = 0u;
             hw_pic_send_eoi((uint32_t)frame->vector);
             return;
         }
@@ -990,6 +1007,7 @@ void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
             g_input_irq_wakes++;
             hw_keyboard_wake();
         }
+        hw_this_cpu()->in_irq = 0u;
         hw_pic_send_eoi((uint32_t)frame->vector);
         return;
     }

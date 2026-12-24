@@ -1,0 +1,23 @@
+# Lines kept for later because they came from an interrupt (M-300), broken.
+# Caught by test_logsink_defers.
+#
+# Target source: kernel/io/logsink.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/io/logsink.c scripts/dev/cases/io-logsink-defer.txt
+
+### one too many goes over the oldest
+--- old
+        if (h - __atomic_load_n(&g_later_tail, __ATOMIC_ACQUIRE) >= LOG_LATER) {
++++ new
+        if (0) {
+
+### a drained line stays to be written again
+--- old
+        __atomic_store_n(&g_later_tail, t + 1u, __ATOMIC_RELEASE);
++++ new
+
+### the drain is never let go of
+--- old
+    __atomic_store_n(&g_draining, 0u, __ATOMIC_RELEASE);
+}
++++ new
+}

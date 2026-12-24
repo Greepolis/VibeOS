@@ -311,6 +311,7 @@ void hw_panic(const char *why) {
      * kernel/diag/klog.c - so this line can be written from here. It goes first
      * because every line after it is one more chance to stop before reaching
      * the disk. */
+    hw_this_cpu()->in_irq = 0u;   /* nothing comes after this to write a line kept for later */
     vibeos_klog_panic(why);
     /* The screen is everybody's again: a panic is the one kernel message the
      * person at the terminal must see (serial.c, g_screen_is_users). */

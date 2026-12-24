@@ -108,6 +108,11 @@ typedef struct vibeos_blk_driver {
 /* Forget every device. For tests, and for a re-probe. */
 void vibeos_blk_reset(void);
 
+/* Who says whether this core is in an interrupt's handler. A driver's lock
+ * leaves interrupts on, so a request from one may wait for the very code it
+ * stopped: counted as disk_in_interrupt, a must-be-zero (M-300). */
+void vibeos_blk_set_in_interrupt(int (*fn)(void));
+
 /* Register a device and report the index it was given. Refuses a table with no
  * submit, no name, a zero sector size or a zero length: a device that cannot
  * say how big it is cannot have its requests bounds-checked, and an unchecked

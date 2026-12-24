@@ -34,6 +34,7 @@
 #include "vibeos/arch_x86_64.h"
 #include "vibeos/blkdev.h"
 #include "vibeos/device.h"
+#include "arch_hw_internal.h"   /* hw_in_irq */
 
 /* ---- and, since I5b, more than one of them ---------------------------------
  *
@@ -225,6 +226,7 @@ void vibeos_x86_64_blk_bind(const char *name, const void *ops_v, uint32_t unit,
      * device that cannot order its own writes. */
     drv.barrier = ops->barrier ? adapt_barrier : 0;
     drv.ctx = a;
+    vibeos_blk_set_in_interrupt(hw_in_irq);
     if (vibeos_blk_register(&drv, &dev) == 0) {
         a->device = (int)dev;
         g_adapter_count++;   /* published last: the entry is complete first */

@@ -11,6 +11,7 @@
 #include <string.h>
 #include "vibeos/blkdev.h"
 #include "vibeos/io_stats.h"
+#include "vibeos/mbz.h"
 
 /* Small and fixed. This layer is reached from paths that must not allocate -
  * a page fault reading an executable, and eventually a log written from a
@@ -290,6 +291,12 @@ void vibeos_blk_complete(vibeos_blk_request_t *req, vibeos_blk_result_t r,
  * enforces it. */
 static int g_in_enqueue;
 
+static int (*g_in_interrupt)(void);
+
+void vibeos_blk_set_in_interrupt(int (*fn)(void)) {
+    g_in_interrupt = fn;
+}
+
 int vibeos_blk_enqueue(vibeos_blk_request_t *req) {
     int rc;
 
@@ -314,6 +321,9 @@ int vibeos_blk_submit(vibeos_blk_request_t *req) {
 
     if (!req) {
         return -1;
+    }
+    if (g_in_interrupt && g_in_interrupt()) {
+        vibeos_mbz_hit(VIBEOS_MBZ_DISK_IN_INTERRUPT, req->lba);
     }
     /* Reset before anything else, so a request that is refused below carries a
      * reason rather than whatever the caller left in the struct. */

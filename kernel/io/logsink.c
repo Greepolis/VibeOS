@@ -246,6 +246,62 @@ int vibeos_logsink_write(const char *text, uint32_t len) {
     return 0;
 }
 
+/* ---- lines from an interrupt (M-300) ---------------------------------------
+ *
+ * The disks' drivers leave interrupts on while they hold a queue, because
+ * nothing in an interrupt used them. A log line did: raised by the timer over a
+ * core inside the driver, it spun for a lock that core itself held. Such a line
+ * waits here, a few at most, for whoever writes next with nothing under it. */
+#define LOG_LATER 32u
+#define LOG_LATER_TEXT 256u
+
+/* quota: none - the kernel's own lines, gone at the next drain. */
+static struct {
+    volatile uint32_t ready;
+    uint32_t len;
+    char text[LOG_LATER_TEXT];
+} g_later[LOG_LATER];
+static uint32_t g_later_head;    /* the next ticket to hand out */
+static uint32_t g_later_tail;    /* the oldest not written, the drainer's alone */
+static volatile uint32_t g_draining;
+
+int vibeos_logsink_defer(const char *text, uint32_t len) {
+    uint32_t h = __atomic_load_n(&g_later_head, __ATOMIC_ACQUIRE), i;
+
+    if (!g_ready || !text) {
+        return -1;
+    }
+    do {
+        if (h - __atomic_load_n(&g_later_tail, __ATOMIC_ACQUIRE) >= LOG_LATER) {
+            __atomic_add_fetch(&g_stats.write_failed, 1u, __ATOMIC_RELAXED);
+            return -1;
+        }
+    } while (!__atomic_compare_exchange_n(&g_later_head, &h, h + 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+    len = len < LOG_LATER_TEXT ? len : LOG_LATER_TEXT;
+    for (i = 0; i < len; i++) {
+        g_later[h % LOG_LATER].text[i] = text[i];
+    }
+    g_later[h % LOG_LATER].len = len;
+    __atomic_store_n(&g_later[h % LOG_LATER].ready, 1u, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&g_stats.deferred, 1u, __ATOMIC_RELAXED);
+    return 0;
+}
+
+void vibeos_logsink_drain(void) {
+    uint32_t t;
+
+    if (__atomic_load_n(&g_later_head, __ATOMIC_ACQUIRE) == __atomic_load_n(&g_later_tail, __ATOMIC_ACQUIRE) ||
+        __atomic_exchange_n(&g_draining, 1u, __ATOMIC_ACQUIRE) != 0u) {
+        return;
+    }
+    for (t = g_later_tail; __atomic_load_n(&g_later[t % LOG_LATER].ready, __ATOMIC_ACQUIRE) != 0u; t++) {
+        (void)vibeos_logsink_write(g_later[t % LOG_LATER].text, g_later[t % LOG_LATER].len);
+        __atomic_store_n(&g_later[t % LOG_LATER].ready, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_later_tail, t + 1u, __ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&g_draining, 0u, __ATOMIC_RELEASE);
+}
+
 int vibeos_logsink_read(uint32_t back, vibeos_logsink_record_t *out) {
     uint8_t sec[VIBEOS_LOGSINK_SECTOR];
     uint64_t seq;
@@ -298,6 +354,11 @@ void vibeos_logsink_reset(void) {
     g_next_seq = 0;
     g_capacity = 0;
     g_cpu_id = 0;
+    g_later_head = g_later_tail = 0;
+    g_draining = 0;
+    for (i = 0; i < LOG_LATER; i++) {
+        g_later[i].ready = 0;
+    }
     for (i = 0; i < sizeof(g_stats) / sizeof(uint64_t); i++) {
         ((uint64_t *)&g_stats)[i] = 0ull;
     }

@@ -24,6 +24,7 @@
 #include "vibeos/blkdev.h"
 #include "vibeos/blockdev.h"
 #include "vibeos/io_stats.h"
+#include "vibeos/mbz.h"
 
 #define BQ_SECTORS 32u
 
@@ -266,7 +267,34 @@ static int test_bq_synchronous_path_unchanged(void) {
     return 0;
 }
 
+static int bq_yes(void) {
+    return 1;
+}
+
+/* A request from an interrupt's handler is counted, one from a task is not (M-300). */
+static int test_bq_counts_a_request_from_an_interrupt(void) {
+    static uint8_t buf[VIBEOS_BLOCK_SIZE];
+    uint64_t before = vibeos_mbz_count(VIBEOS_MBZ_DISK_IN_INTERRUPT);
+    uint32_t dev;
+
+    bq_reset();
+    dev = bq_attach();
+    if (vibeos_blk_read(dev, 1u, 1u, buf) != 0 || vibeos_mbz_count(VIBEOS_MBZ_DISK_IN_INTERRUPT) != before) {
+        printf("FAIL:blkqueue a task's request was taken for an interrupt's\n");
+        return -1;
+    }
+    vibeos_blk_set_in_interrupt(bq_yes);
+    (void)vibeos_blk_read(dev, 1u, 1u, buf);
+    vibeos_blk_set_in_interrupt(0);
+    if (vibeos_mbz_count(VIBEOS_MBZ_DISK_IN_INTERRUPT) != before + 1u) {
+        printf("FAIL:blkqueue a request from an interrupt was not counted\n");
+        return -1;
+    }
+    return 0;
+}
+
 int test_blkqueue(void) {
+    if (test_bq_counts_a_request_from_an_interrupt() != 0) { return -1; }
     if (test_bq_completes_once() != 0) { return -1; }
     if (test_bq_refuses_a_second_completion() != 0) { return -1; }
     if (test_bq_refuses_a_stray_completion() != 0) { return -1; }

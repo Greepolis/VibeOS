@@ -351,6 +351,42 @@ static int test_logsink_leaves_sector_zero_alone(void) {
     return 1;
 }
 
+/* A line from an interrupt touches no disk until a drain, keeps its order, and
+ * one too many is refused rather than put over the oldest (M-300). */
+static int test_logsink_defers(void) {
+    vibeos_logsink_record_t r;
+    char line[8] = "later00";
+    uint32_t i, n = 0, before;
+
+    memset(g_medium, 0, sizeof(g_medium));
+    g_fail_write_after = -1;
+    if (lt_reattach() != 0) {
+        return 0;
+    }
+    before = g_writes;
+    if (vibeos_logsink_defer("one", 3) != 0 || vibeos_logsink_defer("two", 3) != 0 || g_writes != before) {
+        return 0;
+    }
+    vibeos_logsink_drain();
+    if (g_writes != before + 2u || vibeos_logsink_read(0, &r) != 0 || !lt_is(&r, "two") ||
+        vibeos_logsink_read(1, &r) != 0 || !lt_is(&r, "one")) {
+        return 0;
+    }
+    for (i = 0; i < 100u && vibeos_logsink_defer(line, 7) == 0; i++) {
+        line[5] = (char)('0' + (i + 1u) / 10u);
+        line[6] = (char)('0' + (i + 1u) % 10u);
+    }
+    n = i;
+    before = g_writes;
+    vibeos_logsink_drain();
+    vibeos_logsink_drain();
+    if (n == 0u || n == 100u || g_writes != before + n || vibeos_logsink_read(n - 1u, &r) != 0 ||
+        !lt_is(&r, "later00")) {
+        return 0;
+    }
+    return vibeos_logsink_defer("again", 5) == 0;
+}
+
 int test_logsink(void) {
     struct { const char *name; int (*fn)(void); } cases[] = {
         { "writes and reads back", test_logsink_writes_and_reads_back },
@@ -366,6 +402,7 @@ int test_logsink(void) {
         { "refuses an unusable medium",
           test_logsink_refuses_an_unusable_medium },
         { "leaves sector zero alone", test_logsink_leaves_sector_zero_alone },
+        { "keeps an interrupt's line for later", test_logsink_defers },
     };
     unsigned i;
     int failures = 0;

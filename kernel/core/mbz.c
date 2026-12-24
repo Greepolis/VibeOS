@@ -36,6 +36,7 @@ static const char *const g_name[VIBEOS_MBZ_COUNT] = {
     "random_unlocked",
     "pe_malformed",
     "mount_copied",
+    "disk_in_interrupt",
     "sigq_unlocked",
 };
 

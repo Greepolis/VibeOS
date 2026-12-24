@@ -387,6 +387,9 @@ typedef struct hw_cpu {
     /* 1 while the task here waits in a hlt for something to change, and the
      * next hw_wake_parked is to end it. */
     uint32_t parked;
+    /* 1 while a hardware interrupt's handler runs here: the timer, a device.
+     * What it stopped may hold any lock that leaves interrupts on. */
+    uint32_t in_irq;
     /* Ticks left in the current task's slice. See hw_schedule. */
     uint32_t slice_left;
     /* The last "nothing of a higher class is runnable" this core worked out,
@@ -546,6 +549,7 @@ typedef struct {
 
 
 hw_cpu_t *hw_this_cpu(void);
+int hw_in_irq(void);   /* a hardware interrupt's handler is running on this core */
 uint32_t vibeos_x86_64_cpu_id(void);
 extern hw_lock_t g_sched_lock;
 void hw_spin_lock_preemptible(hw_lock_t *lock);
