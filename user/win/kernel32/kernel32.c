@@ -501,13 +501,16 @@ static int console_name(const uint16_t *s) {
  * trusting its standard handles (crossterm does, for FinalCommander - S7
  * step 3). The console here is the terminal the standard handles were given,
  * so the name opens a second handle to that: CONIN$ to the input's, CONOUT$
- * and CON to the output's. A process whose standard handle is not a terminal
- * has no console, and the name is not found, as for a detached process on
- * Windows. */
+ * and CON to the output's. Where that one is a file or a pipe, it is the
+ * terminal the process was started from; without one the name is not found, as
+ * for a detached process on Windows. */
 uint32_t GetFileType(uint64_t h);
 uint64_t GetStdHandle(uint32_t which);
 
 void vibeos_k32_console_input(uint64_t h, int input);   /* cmd_api.c */
+
+uint64_t CreateFileW(const uint16_t *name, uint32_t access, uint32_t share, const void *sa,
+                     uint32_t disposition, uint32_t flags, uint64_t template_file);
 
 static uint64_t open_console(const uint16_t *name, int inherit) {
     uint64_t std = GetStdHandle(console_name(name) == 1 ? 0xFFFFFFF6u /* STD_INPUT */
@@ -516,8 +519,17 @@ static uint64_t open_console(const uint16_t *name, int inherit) {
     NTSTATUS_T st;
 
     if (std == 0u || std == INVALID_HANDLE || GetFileType(std) != 2u /* FILE_TYPE_CHAR */) {
-        set_error(2u /* ERROR_FILE_NOT_FOUND */);
-        return INVALID_HANDLE;
+        static const uint16_t tty[] = {'C', ':', '\\', 'd', 'e', 'v', '\\', 't', 't', 'y', 0};
+        const uint32_t sa[6] = {24u, 0, 0, 0, inherit ? 1u : 0u, 0};   /* SECURITY_ATTRIBUTES */
+
+        h = CreateFileW(tty, 0xC0000000u, 3u, sa, 3u /* OPEN_EXISTING */, 0, 0);
+        if (h == INVALID_HANDLE) {
+            set_error(2u /* ERROR_FILE_NOT_FOUND */);
+            return INVALID_HANDLE;
+        }
+        vibeos_k32_console_input(h, console_name(name) == 1);
+        set_error(0);
+        return h;
     }
     st = NtDuplicateObject(VIBEOS_NT_CURRENT_PROCESS, std, VIBEOS_NT_CURRENT_PROCESS, &h, 0,
                            inherit ? VIBEOS_OBJ_INHERIT : 0u, 2u /* DUPLICATE_SAME_ACCESS */);
@@ -923,7 +935,7 @@ size_t HeapSize(uint64_t heap, uint32_t flags, const void *p) {
  * bitmap of slots in use is this DLL's, and freeing a slot clears it in the
  * only TEB there is. The expansion slots past sixty-four are not provided. */
 
-static uint64_t g_tls_used;
+static uint64_t g_tls_used = 1u;   /* index 0 is never given: a thread's slot 0 stays null, as on Windows */
 
 static volatile uint64_t *tls_slot(uint32_t i) {
     return (volatile uint64_t *)(uintptr_t)(vibeos_nt_teb() + VIBEOS_TEB_TLS_SLOTS + 8u * i);
@@ -933,8 +945,7 @@ uint32_t TlsAlloc(void) {
     uint32_t i;
 
     for (i = 0; i < VIBEOS_TEB_TLS_SLOT_COUNT; i++) {
-        if (!(g_tls_used & (1ull << i))) {
-            g_tls_used |= 1ull << i;
+        if (!(__atomic_fetch_or(&g_tls_used, 1ull << i, __ATOMIC_ACQ_REL) & (1ull << i))) {
             *tls_slot(i) = 0;
             set_error(0);
             return i;
@@ -945,12 +956,12 @@ uint32_t TlsAlloc(void) {
 }
 
 BOOL32 TlsFree(uint32_t i) {
-    if (i >= VIBEOS_TEB_TLS_SLOT_COUNT || !(g_tls_used & (1ull << i))) {
+    if (i == 0u || i >= VIBEOS_TEB_TLS_SLOT_COUNT || !(__atomic_load_n(&g_tls_used, __ATOMIC_ACQUIRE) & (1ull << i))) {
         set_error(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    g_tls_used &= ~(1ull << i);
     *tls_slot(i) = 0;
+    (void)__atomic_fetch_and(&g_tls_used, ~(1ull << i), __ATOMIC_ACQ_REL);
     return 1;
 }
 
@@ -1908,18 +1919,39 @@ uint32_t GetWindowsDirectoryA(char *buf, uint32_t size) { return put_path_a("C:\
 
 /* ---- strings, times and the rest the file tests reach first (W4 step 9) ---------- */
 
-int32_t lstrlenA(const char *s) {
-    int32_t n = 0;
+/* A pointer that cannot be read has length 0, as on Windows, which looks under
+ * an exception handler (kernel32:thread passes one). A leaf with a handler of
+ * its own: a fault in it goes on at the return, with 0. */
+int32_t lstrlenA(const char *s);
+int32_t lstrlenW(const uint16_t *s);
 
-    while (s && s[n]) {
-        n++;
+__attribute__((used)) int32_t vibeos_k32_strlen_fault(const uint32_t *rec, void *frame, uint8_t *ctx, void *disp) {
+    (void)frame;
+    (void)disp;
+    if (rec[0] != 0xC0000005u || (rec[1] & 0x66u) != 0u) {
+        return 1;   /* ExceptionContinueSearch: not a bad pointer, or an unwind */
     }
-    return n;
+    *(uint64_t *)(void *)(ctx + 0x78) = 0;            /* Rax */
+    *(uint64_t *)(void *)(ctx + 0xF8) = *(const uint64_t *)(const void *)(ctx + 0xB8);   /* Rip = R8, the way out */
+    return 0;       /* ExceptionContinueExecution */
 }
 
-int32_t lstrlenW(const uint16_t *s) {
-    return s ? (int32_t)wlen(s) : 0;
-}
+#define K32_STRLEN(name, cmp0)                               \
+    ".globl " name "\n\t.p2align 4\n\t.seh_proc " name "\n" name ":\n\t" \
+    ".seh_handler vibeos_k32_strlen_fault, @except\n\t"      \
+    ".seh_endprologue\n\t"                                  \
+    "leaq 2f(%rip),%r8\n\t"                                 \
+    "xorl %eax,%eax\n\t"                                    \
+    "testq %rcx,%rcx\n\t"                                   \
+    "je 2f\n"                                               \
+    "1:\t" cmp0 "\n\t"                                      \
+    "je 2f\n\t"                                             \
+    "incq %rax\n\t"                                         \
+    "jmp 1b\n"                                              \
+    "2:\tret\n\t"                                           \
+    ".seh_endproc\n\t"
+
+__asm__(".text\n\t" K32_STRLEN("lstrlenA", "cmpb $0,(%rcx,%rax)") K32_STRLEN("lstrlenW", "cmpw $0,(%rcx,%rax,2)"));
 
 uint16_t *lstrcpyW(uint16_t *dst, const uint16_t *src) {
     uint32_t i = 0;

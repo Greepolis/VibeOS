@@ -424,16 +424,11 @@ int32_t GetObjectW(uint64_t h, int32_t size, void *out) {
     }
     /* Windows copies under an exception handler and answers ERROR_NOACCESS for
      * a buffer it cannot write; gdiobj passes a small integer as the buffer on
-     * purpose. Nothing is ever mapped in the low 64 KiB, so that much is
-     * refused here. A wild pointer elsewhere still faults (WO-100): asking the
-     * kernel instead does not work, because NtWriteVirtualMemory refuses the
-     * main thread's own stack (WO-099). */
-    if ((uintptr_t)out < 0x10000u) {
+     * purpose. Here the kernel is asked to copy, which refuses the same. */
+    if (NtWriteVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, (uint64_t)(uintptr_t)out, src, (uint64_t)n, 0) !=
+        VIBEOS_STATUS_SUCCESS) {
         set_error(998u);   /* ERROR_NOACCESS */
         return 0;
-    }
-    for (int32_t i = 0; i < n; i++) {
-        ((uint8_t *)out)[i] = ((const uint8_t *)src)[i];
     }
     return n;
 }

@@ -610,6 +610,10 @@ __declspec(dllimport) uint64_t CreateFileA(const char *, uint32_t, uint32_t, voi
 __declspec(dllimport) int32_t SetFileTime(uint64_t, const int64_t *, const int64_t *, const int64_t *);
 __declspec(dllimport) int32_t GetFileTime(uint64_t, int64_t *, int64_t *, int64_t *);
 __declspec(dllimport) int32_t CloseHandle(uint64_t);
+__declspec(dllimport) uint64_t CreateEventA(const void *, int32_t, int32_t, const char *);
+__declspec(dllimport) int32_t lstrlenA(const char *);
+__declspec(dllimport) uint32_t TlsAlloc(void);
+__declspec(dllimport) int32_t TlsFree(uint32_t);
 __declspec(dllimport) int32_t DeleteFileA(const char *);
 __declspec(dllimport) int32_t WriteFile(uint64_t, const void *, uint32_t, uint32_t *, void *);
 __declspec(dllimport) int32_t CreateDirectoryA(const char *, void *);
@@ -824,6 +828,10 @@ static const char *fiber_check(void) {
         NtCreateEvent(&th, 0x001F0003u, 0, 0, 0) != 0 || !GetProcessHandleCount(VIBEOS_NT_CURRENT_PROCESS, &more) ||
         more != n + 1u || !CloseHandle(th)) {
         return "NT_HELLO_FAIL k32_process_query\n";
+    }
+    n = TlsAlloc();
+    if (lstrlenA((const char *)0xDEADBEEFull) != 0 || lstrlenA("four") != 4 || n == 0u || !TlsFree(n)) {
+        return "NT_HELLO_FAIL k32_strlen_tls\n";
     }
     if (AllocConsole() || GetLastError() != 5u || !FreeConsole() || FreeConsole() || !AllocConsole()) {
         return "NT_HELLO_FAIL k32_free_console\n";
@@ -1116,6 +1124,9 @@ static const char *user32_gdi32_check(void) {
     if (GetObjectW(pen, (int32_t)sizeof(lp), &lp) != (int32_t)sizeof(lp)) {
         return "NT_HELLO_FAIL gdi32_getobject\n";
     }
+    if (GetObjectW(pen, (int32_t)sizeof(lp), (void *)0xDEADBEEFull) != 0 || GetLastError() != 998u) {
+        return "NT_HELLO_FAIL gdi32_noaccess\n";
+    }
     if (lp.width_x != 3 || lp.color != 0x00123456u) {
         return "NT_HELLO_FAIL gdi32_pen\n";
     }
@@ -1135,7 +1146,8 @@ static const char *remote_thread_check(void) {
     vibeos_nt_process_basic_t pbi;
     void *params = 0;
     uint64_t ph = 0, th = 0, rth = 0;
-    int64_t settle = -2000000;   /* 200 ms: the child past its loader */
+    /* The child past its loader. A fixed 200 ms were not always enough (WO-117). */
+    uint64_t up = CreateEventA(0, 1, 0, "hello-sleeps");
 
     RtlInitUnicodeString(&img, image);
     RtlInitUnicodeString(&line, cmd);
@@ -1144,7 +1156,9 @@ static const char *remote_thread_check(void) {
             VIBEOS_STATUS_SUCCESS) {
         return "NT_HELLO_FAIL remote_thread_child\n";
     }
-    (void)NtDelayExecution(0, &settle);
+    if (WaitForSingleObject(up, 15000u) != 0u || !CloseHandle(up)) {
+        return "NT_HELLO_FAIL remote_thread_child_up\n";
+    }
     if (NtCreateThreadEx(&rth, 0x001FFFFFu, 0, ph, (void *)remote_routine, (void *)(uintptr_t)77u, 0, 0, 0,
                          0, 0) != VIBEOS_STATUS_SUCCESS) {
         return "NT_HELLO_FAIL remote_thread_create\n";
@@ -1300,6 +1314,9 @@ int nt_hello_start(void) {
     }
     if (is_child_as(peb, " sleep")) {
         int64_t long_wait = -200000000;   /* twenty seconds */
+        uint64_t up = CreateEventA(0, 1, 0, "hello-sleeps");
+
+        (void)NtSetEvent(up, 0);
 
         (void)NtDelayExecution(0, &long_wait);
         (void)NtTerminateProcess(VIBEOS_NT_CURRENT_PROCESS, 42u);
