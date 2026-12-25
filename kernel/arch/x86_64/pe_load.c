@@ -500,6 +500,8 @@ int hw_pe_probe(const vibeos_file_t *f, uint64_t *image_size) {
     n = hw_ntmap_read(f, &id);
     if (n < 0) {
         rc = (int)n;
+    } else if (n < 2 || g_ntmap_hdr[0] != 'M' || g_ntmap_hdr[1] != 'Z') {
+        rc = -VIBEOS_ENODATA;
     } else if (vibeos_pe_parse(g_ntmap_hdr, (uint64_t)n < HW_NTMAP_WINDOW ? (uint64_t)n
                                                                          : HW_NTMAP_WINDOW,
                                (uint64_t)n, 0, ~0ull, pe) != VIBEOS_PE_OK) {

@@ -239,3 +239,15 @@
     uint32_t st = nt_mm_get(process, 0x0008u /* PROCESS_VM_OPERATION */, &m);
 +++ new
     uint32_t st = nt_mm_get(process, 0u, &m);
+
+### an image nobody may read is made (WO-077)
+--- old
+    if (!section_prot_ok((uint32_t)protection)) {
++++ new
+    if (0) {
+
+### an empty file is read for an image (WO-077)
+--- old
+    if (file->ops->stat && file->ops->stat(file, &is) == 0 && is.size == 0u) {
++++ new
+    if (0) {

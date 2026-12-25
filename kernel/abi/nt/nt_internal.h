@@ -70,10 +70,12 @@ uint32_t nt_status_of_errno(long err);
 
 /* ---- the object manager (object.c, W2) --------------------------------------------- */
 
-#define NT_OB_MAX 256u
+#define NT_OB_MAX 1024u
 /* The most objects one process may have made and still have alive: a quarter of
  * the table, as M-092 bounds the timers - one process making events in a loop
- * took all 256 and every other process's NtCreate failed (M-110). */
+ * took all there were and every other process's NtCreate failed (M-110). It was
+ * 64, which is one wait's worth of events: a program that made that many beside
+ * anything else was refused the last ones. */
 #define NT_OB_PER_PROCESS (NT_OB_MAX / 4u)
 #define NT_NAME_MAX 128u   /* characters of a whole path; more is refused */
 

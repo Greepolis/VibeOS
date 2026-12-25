@@ -388,7 +388,8 @@ int ks_tls_set(int slot, uint64_t base);
 /* The task's %gs base: Linux's ARCH_SET_GS, and the TEB an NT thread finds
  * through %gs (docs/abi/windows.md W1). */
 /* PE images (docs/abi/windows.md W2): is the file at `path` one, and how much
- * address space it spans - 0, -ENOENT or -ENOEXEC; and map it into `slot`'s
+ * address space it spans - 0, -ENOENT, -ENODATA when it does not so much as begin
+ * as one, or -ENOEXEC; and map it into `slot`'s
  * address space where it asks if it can, somewhere else otherwise, relocated -
  * 0 at its own base, 1 moved, or a negated errno. */
 /* The image a section's file is - read through the description, by its node,

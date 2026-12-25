@@ -246,6 +246,7 @@ static long create_data_section(uint64_t out, uint32_t want, uint64_t oa, uint64
 static long nt_create_section(uint64_t out, uint64_t want, uint64_t oa, uint64_t max_size,
                               uint64_t protection, uint64_t attributes, uint64_t file_h) {
     vibeos_file_t *file;
+    vibeos_file_stat_t is;
     section_ctx_t ctx;
     uint64_t size = 0;
     uint32_t st, granted = 0;
@@ -266,6 +267,9 @@ static long nt_create_section(uint64_t out, uint64_t want, uint64_t oa, uint64_t
     if (!(attributes & NT_SEC_IMAGE)) {
         return create_data_section(out, (uint32_t)want, oa, max_size, (uint32_t)protection,
                                    (uint32_t)attributes, file_h);
+    }
+    if (!section_prot_ok((uint32_t)protection)) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PAGE_PROTECTION);
     }
     if (file_h == 0u) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_FILE_FOR_SECTION);   /* an image is a file's */
@@ -293,9 +297,17 @@ static long nt_create_section(uint64_t out, uint64_t want, uint64_t oa, uint64_t
         vibeos_file_put(file);
         return NT_STATUS(VIBEOS_STATUS_FILE_RENAMED);
     }
+    vibeos_file_stat_clear(&is);
+    if (file->ops->stat && file->ops->stat(file, &is) == 0 && is.size == 0u) {
+        vibeos_file_put(file);
+        return NT_STATUS(VIBEOS_STATUS_INVALID_FILE_FOR_SECTION);
+    }
     pr = ks_pe_probe(file, &size);
     if (pr != 0) {
         vibeos_file_put(file);
+        if (pr == -VIBEOS_ENODATA) {
+            return NT_STATUS(VIBEOS_STATUS_INVALID_IMAGE_NOT_MZ);
+        }
         return NT_STATUS(pr == -VIBEOS_ENOENT ? VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND
                                               : NT_STATUS_INVALID_IMAGE_FORMAT);
     }

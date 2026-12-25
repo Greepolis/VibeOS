@@ -1808,7 +1808,7 @@ long ks_read_file_cached(const char *path, void *buf, uint32_t cap, uint32_t *ou
  * .bss: the fake fills no page of an image. Where it goes is the machine's rule in miniature: where it asks if that
  * is above KF_PE_DLL_BASE, otherwise at the next free place there. */
 #define KF_PE_DLL_BASE 0x8002000000ull
-static uint8_t g_kf_pe[1u << 18];
+static uint8_t g_kf_pe[sizeof(g_files[0].data)];
 static uint64_t g_kf_pe_next = KF_PE_DLL_BASE + 0x01000000ull;
 
 /* The image a description holds, by its node, as the machine reads it (M-106):
@@ -1821,7 +1821,10 @@ static long kf_pe_read(const vibeos_file_t *f, vibeos_pe_image_t *pe) {
         return -VIBEOS_ENOENT;
     }
     len = kf_fs_read_at(0, &n, 0, g_kf_pe, sizeof(g_kf_pe));
-    if (len <= 0 || vibeos_pe_parse(g_kf_pe, (uint64_t)len, (uint64_t)len, 0, ~0ull, pe) !=
+    if (len < 2 || g_kf_pe[0] != 'M' || g_kf_pe[1] != 'Z') {
+        return -VIBEOS_ENODATA;
+    }
+    if (vibeos_pe_parse(g_kf_pe, (uint64_t)len, (uint64_t)len, 0, ~0ull, pe) !=
                         VIBEOS_PE_OK) {
         return -VIBEOS_ENOEXEC;
     }

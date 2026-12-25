@@ -22,6 +22,9 @@
 
 /* quota: NT_OB_PER_PROCESS a process, enforced where one is made. */
 static nt_ob_t g_ob[NT_OB_MAX];
+/* No slot from here on is used: a wait looks through the table at every turn,
+ * and a machine has a handful of objects, not a table full. */
+static uint32_t g_ob_end;
 static vibeos_lock_t g_ob_lock;
 
 void nt_ob_lock(void) {
@@ -37,12 +40,13 @@ void nt_ob_reset(void) {
     for (i = 0; i < NT_OB_MAX; i++) {
         g_ob[i].used = 0;
     }
+    g_ob_end = 0;
 }
 
 void nt_ob_each(const vibeos_file_ops_t *ops, void (*fn)(nt_ob_t *o, void *ctx), void *ctx) {
     uint32_t i;
 
-    for (i = 0; i < NT_OB_MAX; i++) {
+    for (i = 0; i < g_ob_end; i++) {
         if (g_ob[i].used && g_ob[i].file && g_ob[i].file->ops == ops) {
             fn(&g_ob[i], ctx);
         }
@@ -63,6 +67,9 @@ void nt_ob_release(vibeos_file_t *f) {
     if (f->nt_ob >= 0 && f->nt_ob < (int)NT_OB_MAX) {
         g_ob[f->nt_ob].used = 0;
         g_ob[f->nt_ob].file = 0;
+        while (g_ob_end != 0u && !g_ob[g_ob_end - 1u].used) {
+            g_ob_end--;
+        }
     }
     f->nt_ob = -1;
     nt_ob_unlock();
@@ -130,7 +137,7 @@ static int find_named(const nt_name_t *n) {
     int me = ks_current(), own = name_is_private(n);
     uint32_t i, euid = (me >= 0 && ks_ps(me)) ? ks_ps(me)->cred.euid : 0u;
 
-    for (i = 0; i < NT_OB_MAX; i++) {
+    for (i = 0; i < g_ob_end; i++) {
         if (g_ob[i].used && g_ob[i].file && (!own || g_ob[i].owner_uid == euid) && name_eq(&g_ob[i], n)) {
             return (int)i;
         }
@@ -243,8 +250,11 @@ uint32_t nt_ob_create(const vibeos_file_ops_t *ops, const nt_name_t *name, uint3
     {
         uint32_t mine = 0, his = 0, users = 0;
 
-        for (i = 0; i < NT_OB_MAX; i++) {
-            if (!g_ob[i].used && slot < 0) {
+        if (g_ob_end < NT_OB_MAX) {
+            slot = (int)g_ob_end;
+        }
+        for (i = 0; i < g_ob_end; i++) {
+            if (!g_ob[i].used && (slot < 0 || (int)i < slot)) {
                 slot = (int)i;
             }
             mine += g_ob[i].used && g_ob[i].owner == creator;
@@ -273,6 +283,9 @@ uint32_t nt_ob_create(const vibeos_file_ops_t *ops, const nt_name_t *name, uint3
             raw[i] = 0;   /* the slot's last tenant leaves nothing behind */
         }
         o->used = 1;
+        if ((uint32_t)slot >= g_ob_end) {
+            g_ob_end = (uint32_t)slot + 1u;
+        }
         o->owner = creator;
         o->charged = uid;
         o->owner_uid = (me >= 0 && ks_ps(me)) ? ks_ps(me)->cred.euid : 0u;

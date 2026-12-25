@@ -104,3 +104,9 @@
     if ((uint32_t)len < need) {
 +++ new
     if (0) {
+
+### the end of the used slots is not moved up for a new object (WO-077)
+--- old
+            g_ob_end = (uint32_t)slot + 1u;
++++ new
+            g_ob_end = (uint32_t)slot;
