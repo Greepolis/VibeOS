@@ -2488,7 +2488,7 @@ int hw_user_range_why(uint64_t va, uint64_t len, int need_write,
          * the swap-out (M-056). Refused here, a syscall writing a buffer that
          * reclaim happened to be evicting would get EFAULT for nothing - the
          * second of the three places copy-on-write taught this file about. */
-        if (need_write && (e & PTE_WRITE) == 0 && (e & PTE_COW) == 0 &&
+        if (need_write && (e & PTE_WRITE) == 0 && (e & (PTE_COW | VIBEOS_PTE_NOSTORE)) != PTE_COW &&
             (e & VIBEOS_PTE_SWAPOUT) == 0) {
             *why = HW_RANGE_READONLY;
             return 0;

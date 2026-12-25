@@ -283,6 +283,25 @@ int test_vmspace(void) {
     if (vibeos_frame_owners(f1) != 2u) { goto fail; }
     if (vibeos_vmspace_owned_count(&as) != 1ull) { goto fail; }
 
+    /* A page beside it nobody mapped is the kernel's, and no permission makes
+     * it the program's; opened, it is empty, and what is mapped stays (WO-001). */
+    {
+        uint64_t *e = vibeos_vmspace_entry(&as, 0x401000ull);
+
+        if (!e || !(*e & 1ull) || vibeos_vmspace_protect(&as, 0x401000ull, VIBEOS_PROT_READ | VIBEOS_PROT_USER) == 0 ||
+            vibeos_vmspace_set_copied(&as, 0x401000ull, 1, 0) == 0 || (*e & 4ull)) {
+            printf("FAIL:a program was given the kernel's identity map\n");
+            goto fail;
+        }
+        if (vibeos_vmspace_open_low(&as, 0x400000ull, 0x403000ull) != 0 || *e != 0ull || e[1] != 0ull ||
+            !(e[2] & 1ull) || (e[-1] & 0x000FFFFFFFFFF000ull) != f1 ||
+            vibeos_vmspace_open_low(&as, 0x700000ull, 0x701000ull) != 0 ||
+            (e = vibeos_vmspace_entry(&as, 0x700000ull)) == 0 || *e != 0ull) {
+            printf("FAIL:the low window was not opened for memory made on first touch\n");
+            goto fail;
+        }
+    }
+
     /* The shared tables were copied, not modified: the kernel's originals are
      * untouched, and the copy still identity-maps everything except the one
      * page the process asked for. */
@@ -395,7 +414,9 @@ int test_vmspace(void) {
                            VIBEOS_PROT_READ | VIBEOS_PROT_USER) != 0) { goto fail; }
 
     /* Widen to writable, then take it away again. The frame and the ownership
-     * mark must survive both, because neither is a permission. */
+     * mark must survive both, because neither is a permission. The mapping is
+     * the frame's one owner meanwhile: with another it is copied first. */
+    (void)vibeos_frame_put(f1);
     if (vibeos_vmspace_protect(&as, 0x8000000000ull,
                                VIBEOS_PROT_READ | VIBEOS_PROT_WRITE |
                                VIBEOS_PROT_USER) != 0) { goto fail; }
@@ -419,10 +440,54 @@ int test_vmspace(void) {
         if ((*e & (2ull | 4ull)) != 0ull) { goto fail; }          /* no access */
         if ((*e & VIBEOS_PTE_OWNED) == 0ull) { goto fail; }
     }
+    if (!vibeos_frame_try_get(f1)) { goto fail; }
     /* ...and the frame is still released at teardown, which is what makes the
      * ownership mark surviving a permission change matter at all. */
     if (vibeos_vmspace_destroy(&as) != 0) { goto fail; }
     if (vibeos_frame_owners(f1) != 1u) { goto fail; }
+
+    /* ---- a fork, and then a change of protection -------------------------
+     *
+     * Whether a frame is shared and whether the program may store into it are
+     * two questions. A page made read-only after a fork took a store all the
+     * same, as the copy's (M-340); one that was read-only at the fork and made
+     * writable after it was written in both processes at once (M-341). */
+    if (setup(0) != 0) { goto fail; }
+    {
+        const uint64_t va = 0x8000000000ull, ro = va + 0x1000ull;
+        const vibeos_prot_t r = (vibeos_prot_t)(VIBEOS_PROT_READ | VIBEOS_PROT_USER);
+        const vibeos_prot_t w = (vibeos_prot_t)(r | VIBEOS_PROT_WRITE);
+        vibeos_vmspace_t a, b, c;
+        uint64_t f2, *e;
+
+        f1 = vibeos_frame_alloc(VIBEOS_FRAME_ALLOCATED);
+        f2 = vibeos_frame_alloc(VIBEOS_FRAME_ALLOCATED);
+        if (vibeos_vmspace_create(&a) != 0 || vibeos_vmspace_create(&b) != 0 || vibeos_vmspace_create(&c) != 0 ||
+            vibeos_vmspace_map(&a, va, f1, w) != 0 || vibeos_vmspace_map(&a, ro, f2, r) != 0) { goto fail; }
+        (void)vibeos_frame_put(f1);
+        (void)vibeos_frame_put(f2);
+        if (vibeos_vmspace_clone_cow(&b, &a) != 0 || vibeos_vmspace_protect(&b, va, r) != 0) { goto fail; }
+        if (vibeos_vmspace_fault(&b, va, 1) != 0 || vibeos_vmspace_clone_cow(&c, &b) != 0 ||
+            vibeos_vmspace_fault(&c, va, 1) != 0) {
+            printf("FAIL:a page made read-only after a fork was stored into\n");
+            goto fail;
+        }
+        e = vibeos_vmspace_entry(&b, va);
+        if (vibeos_vmspace_protect(&b, va, w) != 0 || vibeos_vmspace_fault(&b, va, 1) != 1 || !(*e & 2ull) ||
+            (*e & 0x000FFFFFFFFFF000ull) == f1) {
+            printf("FAIL:made writable again, it was not copied\n");
+            goto fail;
+        }
+        e = vibeos_vmspace_entry(&b, ro);
+        if (vibeos_vmspace_protect(&b, ro, w) != 0 || (*e & 2ull) || vibeos_vmspace_fault(&b, ro, 1) != 1 ||
+            !(*e & 2ull) || (*e & 0x000FFFFFFFFFF000ull) == f2 ||
+            (*vibeos_vmspace_entry(&a, ro) & 0x000FFFFFFFFFF000ull) != f2) {
+            printf("FAIL:a page read-only at the fork is written in both processes\n");
+            goto fail;
+        }
+        if (vibeos_vmspace_destroy(&c) != 0 || vibeos_vmspace_destroy(&b) != 0 ||
+            vibeos_vmspace_destroy(&a) != 0) { goto fail; }
+    }
 
     /* ---- protect never grants write over a copy-on-write page ------------
      *

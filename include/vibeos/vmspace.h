@@ -106,6 +106,15 @@
  * makes, a change of protection, a move to another address - keeps it. */
 #define VIBEOS_PTE_LOCKED (1ull << 54)
 
+/* A copy-on-write page the program may not store into as things are (M-340).
+ *
+ * Bit 55, meaningful only beside the copy-on-write mark. That mark says the
+ * frame may be somebody else's too, which is true whatever the protection is;
+ * without this one a store into a page made read-only after a fork was taken
+ * for the copy's, and granted. mprotect sets and clears it, fork, page-out and
+ * page-in carry it, and the fault refuses the store. */
+#define VIBEOS_PTE_NOSTORE (1ull << 55)
+
 typedef struct vibeos_vmspace {
     uint64_t root_phys;     /* what goes in CR3 */
     uint64_t *root;         /* the same table, through the backend's mapping */
@@ -236,6 +245,13 @@ int vibeos_vmspace_create(vibeos_vmspace_t *out);
  * four attempts to get right. */
 int vibeos_vmspace_destroy(vibeos_vmspace_t *as);
 
+/* Make [va, end) of the low window empty in this address space, where the
+ * kernel's identity map would otherwise stand: present for ring 0, so a first
+ * touch would arrive as a protection fault on a page that is there and never be
+ * given one. For memory made on first touch; what is mapped is left. 0, or -1
+ * without memory for the tables. Above the window it does nothing. */
+int vibeos_vmspace_open_low(vibeos_vmspace_t *as, uint64_t va, uint64_t end);
+
 /* Map one 4 KiB page, taking a reference on the frame.
  *
  * Chooses between the two windows by address: above `identity_limit` this walks
@@ -281,6 +297,17 @@ int vibeos_vmspace_map_raw(vibeos_vmspace_t *as, uint64_t va, uint64_t pa,
  * `mark` is set on success to the pending access, so the caller can record
  * that the page will still take a fault. Pass null to ignore it. */
 int vibeos_vmspace_protect(vibeos_vmspace_t *as, uint64_t va, vibeos_prot_t prot);
+
+/* Make the page at `va` one its next store copies, for a mapping whose program
+ * asked for exactly that (NT's PAGE_WRITECOPY), or make it what it was. With
+ * `shared` the mapping is of a file's own pages: only a page still marked
+ * shared is changed, and undoing gives the mark back to a page not copied yet;
+ * without it any page is changed, and undoing changes nothing - the fault finds
+ * a page with one owner and hands it over as it is. 0, or -1 with nothing
+ * mapped there. Never leaves the page writable: vibeos_vmspace_protect after. */
+int vibeos_vmspace_set_copied(vibeos_vmspace_t *as, uint64_t va, int on, int shared);
+/* Is the page at `va` still to be copied by a store? 1 too when none is there. */
+int vibeos_vmspace_copy_pending(vibeos_vmspace_t *as, uint64_t va);
 
 /* Unmap one page, releasing the reference if this address space owned it.
  * Returns 1 if an owned entry was released, 0 if there was nothing mapped or

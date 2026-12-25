@@ -310,6 +310,38 @@ static int unshare_low(vibeos_vmspace_t *as, uint64_t va, uint64_t **out_pt) {
     return *out_pt ? 0 : -1;
 }
 
+int vibeos_vmspace_open_low(vibeos_vmspace_t *as, uint64_t va, uint64_t end) {
+    int changed = 0, rc = 0;
+
+    vm_op("open_low");
+    if (!g_ready || !as || !as->root) {
+        return -1;
+    }
+    for (; va < end && va < g_be.identity_limit; va += 4096ull) {
+        uint64_t *pt = 0, *pte, entry;
+
+        if (unshare_low(as, va, &pt) != 0) {
+            rc = -1;
+            break;
+        }
+        pte = &pt[(va >> 12) & 0x1FFu];
+        entry = __atomic_load_n(pte, __ATOMIC_ACQUIRE);
+        if ((entry & PTE_PRESENT) && !(entry & VIBEOS_PTE_OWNED) &&
+            __atomic_compare_exchange_n(pte, &entry, 0ull, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            changed = 1;
+            if (g_be.invlpg) {
+                g_be.invlpg(va);
+            }
+        }
+    }
+    /* Another thread's core may hold the identity entry: its touch would be
+     * the same protection fault. */
+    if (changed && g_be.shootdown) {
+        g_be.shootdown(as->root_phys);
+    }
+    return rc;
+}
+
 /* ---- create and destroy -------------------------------------------------- */
 
 int vibeos_vmspace_create(vibeos_vmspace_t *out) {
@@ -616,10 +648,16 @@ int vibeos_vmspace_protect(vibeos_vmspace_t *as, uint64_t va,
         if ((before & (PTE_PRESENT | VIBEOS_PTE_SWAPPED)) == 0u) {
             return -1;   /* unmapped under us: not a permission change */
         }
+        /* The kernel's own identity entry, in the low window: the program was
+         * never given it, and a permission on it would be the program's into
+         * whatever physical page has that address. */
+        if ((before & PTE_PRESENT) && !(before & VIBEOS_PTE_OWNED)) {
+            return -1;
+        }
         /* The swap-out marker goes too: it promises a write bit back to the
          * next store, and after an mprotect that promise is this call's to
          * make, not the swap-out's (M-056). */
-        desired = before & ~(PTE_USER | PTE_WRITE | PTE_NX | VIBEOS_PTE_SWAPOUT);
+        desired = before & ~(PTE_USER | PTE_WRITE | PTE_NX | VIBEOS_PTE_SWAPOUT | VIBEOS_PTE_NOSTORE);
         if (!(prot & VIBEOS_PROT_EXEC)) {
             desired |= PTE_NX;   /* PROT_NONE too: nothing to execute either */
         }
@@ -628,8 +666,18 @@ int vibeos_vmspace_protect(vibeos_vmspace_t *as, uint64_t va,
                 desired |= PTE_USER;
             }
             if ((prot & VIBEOS_PROT_WRITE) && (before & PTE_COW_BIT) == 0u) {
-                desired |= PTE_WRITE;
+                /* A read-only page is shared by fork as it stands, and an
+                 * image's by the page cache: granting the write on such a
+                 * frame let one process store into the other's (M-341). Its
+                 * owners cannot grow meanwhile from one: only this space's
+                 * fork could add another, and it is under the same lock. */
+                desired |= (before & (PTE_PRESENT | PTE_WRITE | VIBEOS_PTE_SHARED)) == PTE_PRESENT &&
+                                   vibeos_frame_owners(before & PTE_ADDR_MASK) > 1u
+                               ? PTE_COW_BIT : PTE_WRITE;
             }
+        }
+        if ((before & PTE_COW_BIT) && !(prot & VIBEOS_PROT_WRITE)) {
+            desired |= VIBEOS_PTE_NOSTORE;   /* still to copy, but not to store into (M-340) */
         }
         if (__atomic_compare_exchange_n(pte, &before, desired, 0,
                                         __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
@@ -664,6 +712,56 @@ int vibeos_vmspace_protect(vibeos_vmspace_t *as, uint64_t va,
  * fault hooks are: a test changes the entry there the way the accessed bit
  * or a swap-in on another core would (M-309). Null unless a test sets it. */
 static void (*g_unmap_race_hook)(uint64_t *pte);
+
+int vibeos_vmspace_set_copied(vibeos_vmspace_t *as, uint64_t va, int on, int shared) {
+    uint64_t *pte;
+    uint64_t before, desired;
+
+    vm_op("set_copied");
+    if (!g_ready || !as || !as->root) {
+        return -1;
+    }
+    pte = walk(as, va, 0);
+    if (!pte) {
+        return -1;
+    }
+    /* By compare-exchange, as protect: a store's fault may be copying the page
+     * at this moment, and what it installs is what this decides from next. */
+    before = __atomic_load_n(pte, __ATOMIC_ACQUIRE);
+    do {
+        if ((before & (PTE_PRESENT | VIBEOS_PTE_SWAPPED)) == 0u ||
+            ((before & PTE_PRESENT) && !(before & VIBEOS_PTE_OWNED))) {
+            return -1;   /* nothing there, or the kernel's identity map: protect */
+        }
+        if (on) {
+            if (shared && !(before & VIBEOS_PTE_SHARED)) {
+                return 0;   /* the program's own already, or as asked */
+            }
+            /* The file keeps its reference to a shared frame, so the frame has
+             * two owners and the fault copies it. */
+            desired = (before & ~(VIBEOS_PTE_SHARED | VIBEOS_PTE_SWAPOUT | PTE_WRITE)) | PTE_COW_BIT;
+        } else {
+            if (!shared || !(before & PTE_COW_BIT) || !(before & PTE_PRESENT)) {
+                return 0;
+            }
+            desired = (before & ~(PTE_COW_BIT | VIBEOS_PTE_NOSTORE)) | VIBEOS_PTE_SHARED;
+        }
+    } while (!__atomic_compare_exchange_n(pte, &before, desired, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+    if (g_be.invlpg) {
+        g_be.invlpg(va);
+    }
+    if (g_be.shootdown && (before & ~desired & PTE_WRITE)) {
+        g_be.shootdown(as->root_phys);   /* nobody stores through the old entry */
+    }
+    return 0;
+}
+
+int vibeos_vmspace_copy_pending(vibeos_vmspace_t *as, uint64_t va) {
+    const uint64_t *pte = g_ready && as && as->root ? walk(as, va, 0) : 0;
+    const uint64_t entry = pte ? __atomic_load_n(pte, __ATOMIC_ACQUIRE) : 0u;
+
+    return entry == 0u || (entry & PTE_COW_BIT) != 0u;
+}
 
 void vibeos_vmspace_set_unmap_race_hook(void (*fn)(uint64_t *pte)) {
     g_unmap_race_hook = fn;
@@ -963,7 +1061,7 @@ again:
     phys = entry & PTE_ADDR_MASK;
     flags = entry & (PTE_PRESENT | PTE_USER | PTE_NX);
     if (entry & PTE_COW_BIT) {
-        flags |= PTE_COW_BIT;
+        flags |= PTE_COW_BIT | (entry & VIBEOS_PTE_NOSTORE);
         if (g_be.invlpg) {
             g_be.invlpg(va);
         }
@@ -1268,8 +1366,8 @@ int vibeos_vmspace_fault(vibeos_vmspace_t *as, uint64_t va, int write) {
         return 1;
     }
 
-    if ((entry & PTE_COW_BIT) == 0u || (entry & VIBEOS_PTE_OWNED) == 0u) {
-        return 0;   /* not a shared page: a genuine protection violation */
+    if ((entry & (PTE_COW_BIT | VIBEOS_PTE_NOSTORE)) != PTE_COW_BIT || (entry & VIBEOS_PTE_OWNED) == 0u) {
+        return 0;   /* not a shared page, or made read-only since: a genuine protection violation */
     }
     phys = entry & PTE_ADDR_MASK;
 
@@ -1647,7 +1745,7 @@ int vibeos_vmspace_swap_out(vibeos_vmspace_t *as, uint64_t va, uint32_t slot) {
      * `entry` is the entry before the swap-out marked it, so its write bit is
      * the page's own. */
     desired = ((uint64_t)slot << 12) | PTE_SWAPPED |
-              (entry & (PTE_NX | PTE_USER | PTE_WRITE | PTE_COW_BIT));
+              (entry & (PTE_NX | PTE_USER | PTE_WRITE | PTE_COW_BIT | VIBEOS_PTE_NOSTORE));
     {
         uint64_t expect = marked;
         if (!__atomic_compare_exchange_n(pte, &expect, desired, 0,
@@ -1726,7 +1824,7 @@ int vibeos_vmspace_swap_in(vibeos_vmspace_t *as, uint64_t va, uint64_t frame) {
      * most, false of a read-only mapping and of a PROT_NONE guard, which came
      * back as ordinary memory (M-063). */
     desired = (frame & PTE_ADDR_MASK) | PTE_PRESENT | VIBEOS_PTE_OWNED |
-              (entry & (PTE_NX | PTE_USER | PTE_WRITE | PTE_COW_BIT));
+              (entry & (PTE_NX | PTE_USER | PTE_WRITE | PTE_COW_BIT | VIBEOS_PTE_NOSTORE));
     /* The mapping takes over the reference the caller allocated the frame
      * with; it does not take another. It used to - a vibeos_frame_get here on
      * top of the allocation's reference, which the fault handler never gave

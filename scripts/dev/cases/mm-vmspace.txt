@@ -84,9 +84,9 @@
 
 ### protect rewrites the entry instead of modifying it, losing the ownership mark
 --- old
-        desired = before & ~(PTE_USER | PTE_WRITE | PTE_NX | VIBEOS_PTE_SWAPOUT);
+        desired = before & ~(PTE_USER | PTE_WRITE | PTE_NX | VIBEOS_PTE_SWAPOUT | VIBEOS_PTE_NOSTORE);
 +++ new
-        desired = before & ~(PTE_USER | PTE_WRITE | PTE_NX | VIBEOS_PTE_SWAPOUT | VIBEOS_PTE_OWNED);
+        desired = before & ~(PTE_USER | PTE_WRITE | PTE_NX | VIBEOS_PTE_SWAPOUT | VIBEOS_PTE_NOSTORE | VIBEOS_PTE_OWNED);
 
 ### fork selects pages by user-reachability, as the low-window walk used to
 --- old
@@ -97,7 +97,7 @@
 ### fork treats an already-shared page as plain read-only, dropping the mark
 --- old
     if (entry & PTE_COW_BIT) {
-        flags |= PTE_COW_BIT;
+        flags |= PTE_COW_BIT | (entry & VIBEOS_PTE_NOSTORE);
         if (g_be.invlpg) {
 +++ new
     if (entry & PTE_COW_BIT) {
@@ -133,7 +133,7 @@
 
 ### the fault resolves a write to a page that was never shared
 --- old
-    if ((entry & PTE_COW_BIT) == 0u || (entry & VIBEOS_PTE_OWNED) == 0u) {
+    if ((entry & (PTE_COW_BIT | VIBEOS_PTE_NOSTORE)) != PTE_COW_BIT || (entry & VIBEOS_PTE_OWNED) == 0u) {
 +++ new
     if ((entry & VIBEOS_PTE_OWNED) == 0u) {
 
@@ -148,3 +148,46 @@
             goto again;   /* changed meanwhile; if unmapped, theirs to release */
 +++ new
             return 0;
+
+### protect gives a program the kernel's identity map ("a program was given the kernel's identity map")
+--- old
+        if ((before & PTE_PRESENT) && !(before & VIBEOS_PTE_OWNED)) {
+            return -1;
+        }
++++ new
+
+### the low window is opened over what the program has mapped there ("the low window was not opened")
+--- old
+        if ((entry & PTE_PRESENT) && !(entry & VIBEOS_PTE_OWNED) &&
++++ new
+        if ((entry & PTE_PRESENT) &&
+
+### a page not copied stays one its store copies (WO-077; "copying undone")
+--- old
+            desired = (before & ~(PTE_COW_BIT | VIBEOS_PTE_NOSTORE)) | VIBEOS_PTE_SHARED;
++++ new
+            desired = before;
+
+### a page the program copied is made the section's to copy again (WO-077)
+--- old
+            if (shared && !(before & VIBEOS_PTE_SHARED)) {
++++ new
+            if (0) {
+
+### a store into a page made read-only after a fork is granted (M-340)
+--- old
+            desired |= VIBEOS_PTE_NOSTORE;   /* still to copy, but not to store into (M-340) */
++++ new
+            (void)0;
+
+### a second fork forgets that the page is read-only (M-340)
+--- old
+        flags |= PTE_COW_BIT | (entry & VIBEOS_PTE_NOSTORE);
++++ new
+        flags |= PTE_COW_BIT;
+
+### a page forked read-only is made writable for both (M-341)
+--- old
+                                   vibeos_frame_owners(before & PTE_ADDR_MASK) > 1u
++++ new
+                                   0

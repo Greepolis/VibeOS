@@ -49,7 +49,7 @@
 
 ### mprotect keeps the marker
 --- old
-        desired = before & ~(PTE_USER | PTE_WRITE | PTE_NX | VIBEOS_PTE_SWAPOUT);
+        desired = before & ~(PTE_USER | PTE_WRITE | PTE_NX | VIBEOS_PTE_SWAPOUT | VIBEOS_PTE_NOSTORE);
 +++ new
         desired = before & ~(PTE_USER | PTE_WRITE | PTE_NX);
 
