@@ -283,6 +283,32 @@ typedef struct {
     uint64_t information;
 } vibeos_nt_iosb_t;
 
+/* PS_ATTRIBUTE and PS_CREATE_INFO, NtCreateUserProcess's last two arguments.
+ * A list is its length in bytes, itself counted, and the attributes. */
+typedef struct {
+    uint64_t attribute;       /* the number, and VIBEOS_PS_ATTRIBUTE_INPUT */
+    uint64_t size;
+    uint64_t value;           /* or a pointer to it */
+    uint64_t return_length;   /* a pointer, or 0 */
+} vibeos_nt_ps_attribute_t;
+
+typedef struct {
+    uint64_t size;
+    uint32_t state;
+    uint32_t pad;
+    uint64_t out[9];          /* by state; for success the handles and the PEB */
+} vibeos_nt_ps_create_info_t;
+
+#define VIBEOS_PS_ATTRIBUTE_NUMBER   0xFFFFu
+#define VIBEOS_PS_ATTR_PARENT        0u
+#define VIBEOS_PS_ATTR_DEBUG_PORT    1u
+#define VIBEOS_PS_ATTR_TOKEN         2u
+#define VIBEOS_PS_ATTR_CLIENT_ID     3u
+#define VIBEOS_PS_ATTR_IMAGE_NAME    5u
+#define VIBEOS_PS_ATTR_HANDLE_LIST   11u
+#define VIBEOS_PS_ATTR_JOB_LIST      19u
+#define VIBEOS_PS_CREATE_SUCCESS     6u
+
 /* PROCESS_BASIC_INFORMATION, ProcessBasicInformation (class 0). */
 typedef struct {
     uint64_t exit_status;

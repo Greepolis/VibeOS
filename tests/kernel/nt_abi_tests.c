@@ -2412,6 +2412,68 @@ static long qthread(uint64_t h, uint32_t cls, uint64_t buf, uint32_t len) {
     return nt(VIBEOS_NT_NR_NtQueryInformationThread, h, cls, buf, len, 0);
 }
 
+/* NtCreateUserProcess's attribute list and create information (WO-016), as far
+ * as the image, which is not there: a call that got that far says so. */
+static long spawn_with(uint64_t params, uint32_t pflags, uint32_t tflags, uint64_t info, uint64_t list) {
+    uint64_t rest[7] = { 0, 0, pflags, tflags, params, info, list };
+    uint64_t ph = kf_ualloc(8);
+
+    kf_next_sp(stack_args(rest, 7));
+    return nt(VIBEOS_NT_NR_NtCreateUserProcess, ph, 0, 0, 0, 0);
+}
+
+static void t_spawn_extra(void) {
+    static const char image[] = "\\??\\C:\\nowhere.exe";
+    const uint32_t n = (uint32_t)sizeof(image) - 1u;
+    uint64_t params = kf_ualloc(VIBEOS_RUPP_SIZE), name = kf_ualloc(2u * n), info = kf_ualloc(88), list = kf_ualloc(40);
+    uint8_t *p;
+    uint64_t *l = (uint64_t *)kf_uptr(list);
+    const int me = fresh(59);
+    long gone;
+    uint32_t i;
+
+    ks_image(me)->entry = kf_ualloc(16);
+    p = (uint8_t *)kf_uptr(params);
+    memset(p, 0, VIBEOS_RUPP_SIZE);
+    p[VIBEOS_RUPP_FLAGS] = VIBEOS_RUPP_FLAG_NORMALIZED;
+    for (i = 0; i < n; i++) {
+        ((uint16_t *)kf_uptr(name))[i] = (uint16_t)(uint8_t)image[i];
+    }
+    p[VIBEOS_RUPP_IMAGE_PATH] = p[VIBEOS_RUPP_IMAGE_PATH + 2u] = (uint8_t)(2u * n);
+    memcpy(&p[VIBEOS_RUPP_IMAGE_PATH + 8u], &name, 8u);
+    *(uint64_t *)kf_uptr(info) = 88u;
+    gone = spawn_with(params, 0, 0, info, 0);
+    expect(gone != ST(VIBEOS_STATUS_INVALID_PARAMETER) && gone != ST(VIBEOS_STATUS_SUCCESS) &&
+               gone != ST(VIBEOS_STATUS_ACCESS_VIOLATION),
+           "an image that is not there is what is wrong with it");
+    expect(spawn_with(params, 0, 5u, 0, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
+           "a first thread is not hidden from a debugger");
+    *(uint64_t *)kf_uptr(info) = 80u;
+    expect(spawn_with(params, 0, 0, info, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
+           "create information of another size");
+    l[0] = 39u;
+    expect(spawn_with(params, 0, 0, 0, list) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
+           "a list that is no whole number of attributes");
+    l[0] = 40u;
+    l[1] = 0x60000u;   /* the parent */
+    l[2] = 8u;
+    l[3] = 4u;
+    l[4] = 0u;
+    expect(spawn_with(params, 0, 0, 0, list) == ST(VIBEOS_STATUS_NOT_SUPPORTED), "somebody else's child is refused");
+    l[1] = 0x2000Bu;   /* the handles to inherit */
+    expect(spawn_with(params, 4u, 0, 0, list) == ST(VIBEOS_STATUS_NOT_SUPPORTED) &&
+               spawn_with(params, 0, 0, 0, list) == gone,
+           "a list of handles is not passed over when handles cross");
+    /* The image from the list, with none in the parameters. */
+    p[VIBEOS_RUPP_IMAGE_PATH] = 0;
+    l[1] = 0x20005u;
+    l[2] = 2u * n;
+    l[3] = name;
+    expect(spawn_with(params, 0, 0, 0, list) == gone &&
+               spawn_with(params, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
+           "the image's name is the attribute's");
+}
+
 /* ThreadNameInformation: what a thread is called (WO-020). */
 static void t_thread_name(void) {
     uint64_t s = kf_ualloc(16), text = kf_ualloc(600), buf = kf_ualloc(300), ret = kf_ualloc(4), out = kf_ualloc(8);
@@ -5621,6 +5683,7 @@ int test_nt_abi(void) {
     t_create_thread();
     t_thread_nproc();
     t_remote_thread();
+    t_spawn_extra();
     t_thread_name();
     t_thread_info();
     t_timers();

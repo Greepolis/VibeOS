@@ -800,6 +800,8 @@ __declspec(dllimport) uint64_t CreateFileA(const char *, uint32_t, uint32_t, voi
 __declspec(dllimport) int32_t SetFileTime(uint64_t, const int64_t *, const int64_t *, const int64_t *);
 __declspec(dllimport) int32_t GetFileTime(uint64_t, int64_t *, int64_t *, int64_t *);
 __declspec(dllimport) int32_t CloseHandle(uint64_t);
+__declspec(dllimport) uint32_t GetProcessId(uint64_t);
+__declspec(dllimport) uint32_t GetThreadId(uint64_t);
 __declspec(dllimport) uint64_t CreateEventA(const void *, int32_t, int32_t, const char *);
 __declspec(dllimport) int32_t lstrlenA(const char *);
 __declspec(dllimport) uint32_t TlsAlloc(void);
@@ -1589,10 +1591,22 @@ static const char *process_check(void) {
     {
         int64_t wait1s = -10000000;
         uint32_t prev = 0;
+        uint64_t cid[2] = { 0, 0 }, got = 0;
+        vibeos_nt_ps_create_info_t info = { sizeof(info), 0, 0, { 0 } };
+        struct {
+            uint64_t bytes;
+            vibeos_nt_ps_attribute_t a[1];
+        } list = { sizeof(list), { { 0x10000u | VIBEOS_PS_ATTR_CLIENT_ID, sizeof(cid), 0, 0 } } };
 
+        list.a[0].value = (uint64_t)(uintptr_t)cid;
+        list.a[0].return_length = (uint64_t)(uintptr_t)&got;
         if (NtCreateUserProcess(&ph, &th, 0x001FFFFFu, 0x001FFFFFu, 0, 0, 0, 1u /* suspended */, params,
-                                0, 0) != VIBEOS_STATUS_SUCCESS) {
+                                &info, &list) != VIBEOS_STATUS_SUCCESS) {
             return "NT_HELLO_FAIL process_suspended_create\n";
+        }
+        if (cid[0] == 0u || cid[0] != GetProcessId(ph) || cid[1] != GetThreadId(th) || got != sizeof(cid) ||
+            info.state != VIBEOS_PS_CREATE_SUCCESS) {
+            return "NT_HELLO_FAIL process_create_answers\n";
         }
         if (NtWaitForSingleObject(ph, 0, &wait1s) != VIBEOS_STATUS_TIMEOUT) {
             return "NT_HELLO_FAIL process_ran_suspended\n";

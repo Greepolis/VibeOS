@@ -585,6 +585,93 @@ static int spawn_child(ks_regs_t *frame, uint64_t handle_u, long *result) {
     return 1;
 }
 
+/* What the attribute list and the create information ask for (WO-016). */
+typedef struct {
+    uint64_t name, name_bytes;     /* the image, instead of the parameters' */
+    uint64_t cid, cid_bytes, cid_ret;
+} spawn_extra_t;
+
+#define NT_THREAD_HIDE_FROM_DEBUGGER 0x0004u
+#define NT_PS_ATTRIBUTES_MAX 32u    /* Windows has as many kinds */
+
+/* Read both. What would change whose child it is, whose rights it has or which
+ * handles it gets, and is not done here, is refused rather than passed over:
+ * a caller that names the handles to inherit must not have them all cross. */
+static uint32_t spawn_extra(uint32_t pflags, uint32_t tflags, uint64_t info, uint64_t list, spawn_extra_t *x) {
+    vibeos_nt_ps_attribute_t a;
+    uint64_t bytes = 0, i, n;
+
+    x->name = x->name_bytes = x->cid = x->cid_bytes = x->cid_ret = 0;
+    if ((tflags & NT_THREAD_HIDE_FROM_DEBUGGER) != 0u) {
+        return VIBEOS_STATUS_INVALID_PARAMETER;   /* for NtCreateThreadEx only */
+    }
+    if (info != 0u) {
+        if (nt_copy_in(&bytes, info, 8u) != 0) {
+            return VIBEOS_STATUS_ACCESS_VIOLATION;
+        }
+        if (bytes != sizeof(vibeos_nt_ps_create_info_t)) {
+            return VIBEOS_STATUS_INVALID_PARAMETER;
+        }
+    }
+    if (list == 0u) {
+        return VIBEOS_STATUS_SUCCESS;
+    }
+    if (nt_copy_in(&bytes, list, 8u) != 0) {
+        return VIBEOS_STATUS_ACCESS_VIOLATION;
+    }
+    n = bytes >= 8u ? (bytes - 8u) / sizeof(a) : 0u;
+    if (bytes < 8u || (bytes - 8u) % sizeof(a) != 0u || n > NT_PS_ATTRIBUTES_MAX) {
+        return VIBEOS_STATUS_INVALID_PARAMETER;
+    }
+    for (i = 0; i < n; i++) {
+        if (nt_copy_in(&a, list + 8u + i * sizeof(a), sizeof(a)) != 0) {
+            return VIBEOS_STATUS_ACCESS_VIOLATION;
+        }
+        switch ((uint32_t)a.attribute & VIBEOS_PS_ATTRIBUTE_NUMBER) {
+            case VIBEOS_PS_ATTR_IMAGE_NAME:
+                if (a.size == 0u || (a.size & 1u) != 0u || a.size > 2u * NT_NAME_MAX) {
+                    return VIBEOS_STATUS_INVALID_PARAMETER;
+                }
+                x->name = a.value;
+                x->name_bytes = a.size;
+                break;
+            case VIBEOS_PS_ATTR_CLIENT_ID:
+                x->cid = a.value;
+                x->cid_bytes = a.size < 16u ? a.size : 16u;
+                x->cid_ret = a.return_length;
+                break;
+            case VIBEOS_PS_ATTR_HANDLE_LIST:
+                if ((pflags & NT_PROCESS_CREATE_FLAGS_INHERIT_HANDLES) != 0u) {
+                    return VIBEOS_STATUS_NOT_SUPPORTED;
+                }
+                break;
+            case VIBEOS_PS_ATTR_PARENT:
+            case VIBEOS_PS_ATTR_DEBUG_PORT:
+            case VIBEOS_PS_ATTR_TOKEN:
+            case VIBEOS_PS_ATTR_JOB_LIST:
+                return VIBEOS_STATUS_NOT_SUPPORTED;
+            default:
+                break;   /* a hint, or an answer we have not: its length stays as it was */
+        }
+    }
+    return VIBEOS_STATUS_SUCCESS;
+}
+
+/* The answers, once there is a child. It exists whatever becomes of them. */
+static void spawn_extra_done(const spawn_extra_t *x, int slot, uint64_t info) {
+    vibeos_nt_ps_create_info_t ci = { sizeof(ci), VIBEOS_PS_CREATE_SUCCESS, 0, { 0 } };
+    uint64_t cid[2];
+
+    cid[0] = ks_id(slot)->tgid;
+    cid[1] = ks_id(slot)->pid;
+    if (x->cid != 0u && nt_copy_out(x->cid, cid, x->cid_bytes) == 0 && x->cid_ret != 0u) {
+        (void)nt_copy_out(x->cid_ret, &x->cid_bytes, 8u);
+    }
+    if (info != 0u) {
+        (void)nt_copy_out(info, &ci, sizeof(ci));
+    }
+}
+
 /* NtCreateUserProcess(ProcessHandle, ThreadHandle, ProcessDesiredAccess,
  * ThreadDesiredAccess, ProcessObjectAttributes, ThreadObjectAttributes,
  * ProcessFlags, ThreadFlags, ProcessParameters, CreateInfo, AttributeList).
@@ -596,10 +683,12 @@ static int spawn_child(ks_regs_t *frame, uint64_t handle_u, long *result) {
  * suspended first thread is stopped as NtSuspendThread stops one, before it
  * reaches the image, and NtResumeThread lets it go. */
 static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, uint32_t paccess,
-                                   uint32_t taccess, uint32_t pflags, uint32_t tflags, uint64_t params) {
+                                   uint32_t taccess, uint32_t pflags, uint32_t tflags, uint64_t params,
+                                   uint64_t info, uint64_t list) {
     static uint8_t g_blk[NT_SPAWN_BYTES];   /* under g_spawn_lock */
     static vibeos_lock_t g_spawn_lock;
     spawn_blk_t k;
+    spawn_extra_t extra;
     nt_name_t name;
     char path[VIBEOS_PATH_MAX];
     uint64_t buf, base = 0, vec[NT_SPAWN_ARGS + NT_SPAWN_ENVS + 2u], hdr[NT_SPAWN_HDR], env = 0, h = 0;
@@ -614,13 +703,20 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
     if (params == 0u || !self || !self->entry) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);
     }
+    st = spawn_extra(pflags, tflags, info, list, &extra);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return NT_STATUS(st);
+    }
     if (nt_copy_in(&flags, params + VIBEOS_RUPP_FLAGS, 4u) != 0) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     normalised = (flags & VIBEOS_RUPP_FLAG_NORMALIZED) != 0u;
     /* The image: an NT path, or a DOS one, which RtlCreateProcessParametersEx
      * is given by most callers and passes on as it was given. */
-    if (spawn_ustr(params, VIBEOS_RUPP_IMAGE_PATH, normalised, &buf, &chars) != 0 || chars == 0u) {
+    if (extra.name != 0u) {
+        buf = extra.name;
+        chars = (uint32_t)(extra.name_bytes / 2u);
+    } else if (spawn_ustr(params, VIBEOS_RUPP_IMAGE_PATH, normalised, &buf, &chars) != 0 || chars == 0u) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);
     }
     name.len = 0;
@@ -788,6 +884,7 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
             return NT_STATUS(st);
         }
     }
+    spawn_extra_done(&extra, slot, info);
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
 }
 
@@ -976,6 +1073,6 @@ static long nt_query_information_process(uint64_t process, uint64_t cls, uint64_
       nt_open_process(ARG(0), NT_ARG32(1), ARG(3))) \
     X(VIBEOS_NT_NR_NtCreateUserProcess, NtCreateUserProcess, EXEC, PTRS(OUT(0, 8)), \
       nt_create_user_process(FRAME, ARG(0), ARG(1), NT_ARG32(2), NT_ARG32(3), NT_ARG32(6), NT_ARG32(7), \
-                             ARG(8)))
+                             ARG(8), ARG(9), ARG(10)))
 
 NT_DEFINE_SERVICES(process, NT_PROCESS_SERVICES)
