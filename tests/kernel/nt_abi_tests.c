@@ -1738,6 +1738,34 @@ static void t_file_information(void) {
     expect(file_info(1, h, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
                file_info(0, h, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) && (*(uint32_t *)(b + 32) & 1u) == 0u,
            "FILE_ATTRIBUTE_NORMAL takes it off");
+    /* Hidden and system, which no mode says (WO-005). */
+    memset(b, 0, 40);
+    *(uint32_t *)(b + 32) = 0x06u;
+    expect(file_info(1, h, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
+               file_info(0, h, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
+               (*(uint32_t *)(b + 32) & 0x27u) == 0x26u, "hidden and system are kept, and said");
+    expect(nt(VIBEOS_NT_NR_NtQueryAttributesFile, oattr("\\??\\C:\\tmp\\moved.txt", VIBEOS_OBJ_CASE_INSENSITIVE),
+              buf, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) && (*(uint32_t *)(b + 32) & 6u) == 6u,
+           "by its name too");
+    g_attributes = 0x02u;
+    expect(create_file(&h2, &info, rw, "\\??\\C:\\tmp\\moved.txt", 5, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED),
+           "written over by one who calls it hidden and not a system file: refused");
+    g_attributes = 0x06u;
+    expect(create_file(&h2, &info, rw, "\\??\\C:\\tmp\\moved.txt", 5, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtClose, h2, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "by one who says both, it is");
+    g_attributes = 0x02u;
+    expect(create_file(&h2, &info, rw, "\\??\\C:\\tmp\\hid.txt", 2, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               file_info(0, h2, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
+               (*(uint32_t *)(b + 32) & 6u) == 2u &&
+               nt(VIBEOS_NT_NR_NtClose, h2, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "a file made hidden is");
+    g_attributes = 0;
+    memset(b, 0, 40);
+    *(uint32_t *)(b + 32) = 0x80u;
+    expect(file_info(1, h, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
+               file_info(0, h, buf, 40, 4, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
+               (*(uint32_t *)(b + 32) & 6u) == 0u, "and FILE_ATTRIBUTE_NORMAL is neither");
     b[0] = 1;
     expect(file_info(1, h, buf, 1, 13, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
                nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&

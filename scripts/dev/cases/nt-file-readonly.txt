@@ -63,3 +63,21 @@
             } else if (a.valid == 0u && attrs != 0u && f->mnt) {
 +++ new
             } else if (0) {
+
+### the hidden and the system attribute are dropped (WO-005)
+--- old
+                if ((st = nt_dos_set(f->mnt, &held, attrs)) != VIBEOS_STATUS_SUCCESS) {
++++ new
+                if ((st = nt_dos_set(f->mnt, &held, 0u)) != VIBEOS_STATUS_SUCCESS) {
+
+### a hidden file is written over by anybody (WO-005)
+--- old
+        if (nt_dos_attrs(w.mnt, &w.node) & ~file_attributes) {
++++ new
+        if (0) {
+
+### a file made hidden is not (WO-005)
+--- old
+        (void)nt_dos_set(f->mnt, &made, file_attributes);
++++ new
+        (void)nt_dos_set(f->mnt, &made, 0u);

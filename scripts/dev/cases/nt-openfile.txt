@@ -112,10 +112,10 @@
 ### NtQueryFullAttributesFile leaves out the size (W4 step 4)
 --- old
         put64(b, 40u, s.size);
-        put32(b, 48u, nt_attrs_of(&s));
+        put32(b, 48u, nt_attrs_of(&s, dos));
     }
 +++ new
-        put32(b, 48u, nt_attrs_of(&s));
+        put32(b, 48u, nt_attrs_of(&s, dos));
     }
 
 ### a directory mask matches with case (W4 step 5)

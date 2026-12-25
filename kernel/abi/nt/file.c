@@ -529,6 +529,69 @@ static const nt_type_t g_file_type = {
 
 #define NT_ATTR_READONLY  0x01u
 
+/* The hidden and the system attribute: nothing a mode says, so they are kept
+ * beside the file as Samba keeps them on Linux, in user.DOSATTRIB as "0x6"
+ * (WO-005). A filesystem with no extended attributes has files that are
+ * neither, and setting them there is no error, as it never was. */
+#define NT_ATTR_HIDDEN 0x02u
+#define NT_ATTR_SYSTEM 0x04u
+#define NT_ATTR_KEPT   (NT_ATTR_HIDDEN | NT_ATTR_SYSTEM)
+#define NT_DOS_NAME    "DOSATTRIB"
+#define NT_DOS_LEN     9u
+
+static uint32_t nt_dos_attrs(vibeos_fsmount_t *m, const vibeos_fs_node_t *node) {
+    uint8_t v[64];
+    uint32_t a = 0, i;
+    long n = m ? vibeos_fs_getxattr(m, node, VIBEOS_XATTR_USER, NT_DOS_NAME, NT_DOS_LEN, v, sizeof(v)) : 0;
+
+    if (n < 3 || v[0] != '0' || v[1] != 'x') {
+        return 0;
+    }
+    /* Up to its end, or the NUL Samba has after it with more behind. */
+    for (i = 2u; i < (uint32_t)n && i < 10u; i++) {
+        uint32_t c = v[i] | 0x20u;
+
+        if (c >= '0' && c <= '9') {
+            a = a << 4 | (c - '0');
+        } else if (c >= 'a' && c <= 'f') {
+            a = a << 4 | (c - 'a' + 10u);
+        } else {
+            break;
+        }
+    }
+    return a & NT_ATTR_KEPT;
+}
+
+/* The two set to what `attrs` says, by a caller already found to be allowed. */
+static uint32_t nt_dos_set(vibeos_fsmount_t *m, const vibeos_fs_node_t *node, uint32_t attrs) {
+    char v[3] = { '0', 'x', (char)('0' + (attrs & NT_ATTR_KEPT)) };
+    int r;
+
+    if (!m || nt_dos_attrs(m, node) == (attrs & NT_ATTR_KEPT)) {
+        return VIBEOS_STATUS_SUCCESS;
+    }
+    r = (attrs & NT_ATTR_KEPT)
+            ? vibeos_fs_setxattr(m, node, VIBEOS_XATTR_USER, NT_DOS_NAME, NT_DOS_LEN, v, sizeof(v), 0)
+            : vibeos_fs_removexattr(m, node, VIBEOS_XATTR_USER, NT_DOS_NAME, NT_DOS_LEN);
+    return r == 0 || r == -VIBEOS_EOPNOTSUPP ? VIBEOS_STATUS_SUCCESS : nt_status_of_errno(r);
+}
+
+/* The file a description holds, as the filesystem names it. */
+static vibeos_fs_node_t nt_node_held(const vibeos_file_t *f) {
+    vibeos_fs_node_t n = {0};
+
+    n.id = f->node;
+    n.gen = f->node_gen;
+    n.is_dir = f->isdir;
+    return n;
+}
+
+static uint32_t nt_dos_of(const vibeos_file_t *f) {
+    vibeos_fs_node_t n = nt_node_held(f);
+
+    return f->node != 0u ? nt_dos_attrs(f->mnt, &n) : 0u;
+}
+
 /* A file nobody may write is Windows' read-only one, and that is not deleted
  * until the attribute is taken off - whoever asks, root as well (WO-068). Not
  * asked of a directory, whose attribute Windows only shows. */
@@ -704,6 +767,10 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
     info = NT_FILE_OPENED;
     if (w.exists && (disposition == NT_FILE_SUPERSEDE || disposition == NT_FILE_OVERWRITE ||
                      disposition == NT_FILE_OVERWRITE_IF)) {
+        /* A hidden or a system file is written over only by who says it is. */
+        if (nt_dos_attrs(w.mnt, &w.node) & ~file_attributes) {
+            return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
+        }
         flags |= VIBEOS_O_TRUNC;
         info = disposition == NT_FILE_SUPERSEDE ? NT_FILE_SUPERSEDED : NT_FILE_OVERWRITTEN;
     }
@@ -835,6 +902,13 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
             vibeos_file_put(f);
             return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
         }
+    }
+    /* A file made or written over has the attributes its maker gave. One the
+     * filesystem has no room to say it of is made all the same. */
+    if (info != NT_FILE_OPENED && !device) {
+        vibeos_fs_node_t made = nt_node_held(f);
+
+        (void)nt_dos_set(f->mnt, &made, file_attributes);
     }
     if (keep) {
         *keep = f;
@@ -973,18 +1047,18 @@ static uint64_t get64(const uint8_t *b, uint32_t at) {
     return v;
 }
 
-static uint32_t nt_attrs_of(const vibeos_file_stat_t *s) {
-    uint32_t a = (s->mode & 0170000u) == 0040000u ? NT_ATTR_DIRECTORY : NT_ATTR_ARCHIVE;
+static uint32_t nt_attrs_of(const vibeos_file_stat_t *s, uint32_t dos) {
+    uint32_t a = dos | ((s->mode & 0170000u) == 0040000u ? NT_ATTR_DIRECTORY : NT_ATTR_ARCHIVE);
     return (s->mode & 0222u) == 0u ? a | NT_ATTR_READONLY : a;
 }
 
 /* FILE_BASIC_INFORMATION: creation, access, write, change; attributes at 32. */
-static void nt_basic(uint8_t *b, uint32_t at, const vibeos_file_stat_t *s) {
+static void nt_basic(uint8_t *b, uint32_t at, const vibeos_file_stat_t *s, uint32_t dos) {
     put64(b, at + 0u, nt_time_of(s->ctime_ns));
     put64(b, at + 8u, nt_time_of(s->atime_ns));
     put64(b, at + 16u, nt_time_of(s->mtime_ns));
     put64(b, at + 24u, nt_time_of(s->ctime_ns));
-    put32(b, at + 32u, nt_attrs_of(s));
+    put32(b, at + 32u, nt_attrs_of(s, dos));
 }
 
 /* FILE_STANDARD_INFORMATION: allocation, end of file, links, delete pending,
@@ -1414,7 +1488,7 @@ static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t o
     done = need;
     switch ((uint32_t)cls) {
         case NT_FI_BASIC:
-            nt_basic(b, 0, &s);
+            nt_basic(b, 0, &s, nt_dos_of(f));
             break;
         case NT_FI_STANDARD:
             nt_standard(b, 0, &s, f);
@@ -1433,7 +1507,7 @@ static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t o
             vibeos_file_pos_give(f);
             break;
         case NT_FI_ATTRIBUTE_TAG:
-            put32(b, 0, nt_attrs_of(&s));
+            put32(b, 0, nt_attrs_of(&s, nt_dos_of(f)));
             break;
         case VIBEOS_NT_FILE_NOTIFY:
             put32(b, 0, __atomic_load_n(&f->nt_notify, __ATOMIC_ACQUIRE));
@@ -1469,10 +1543,10 @@ static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t o
             }
             break;
         case NT_FI_NETWORK_OPEN:
-            nt_basic(b, 0, &s);       /* the four times, then sizes, then attributes */
+            nt_basic(b, 0, &s, 0u);   /* the four times, then sizes, then attributes */
             put64(b, 32u, (s.size + 4095u) & ~4095ull);
             put64(b, 40u, s.size);
-            put32(b, 48u, nt_attrs_of(&s));
+            put32(b, 48u, nt_attrs_of(&s, nt_dos_of(f)));
             break;
         default: {
             /* NAME alone, or ALL: basic 0, standard 40, internal 64, EA 72,
@@ -1482,7 +1556,7 @@ static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t o
             uint32_t whole;
 
             if ((uint32_t)cls == NT_FI_ALL) {
-                nt_basic(b, 0, &s);
+                nt_basic(b, 0, &s, nt_dos_of(f));
                 nt_standard(b, 40u, &s, f);
                 put64(b, 64u, s.ino);
                 vibeos_file_pos_take(f);
@@ -1632,13 +1706,18 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
                 a.valid |= VIBEOS_ATTR_MODE;
                 a.mode = ((attrs & NT_ATTR_READONLY) ? is.mode & ~0222u : is.mode | 0200u) & 07777u;
             }
+            if (attrs != 0u && f->node != 0u) {
+                vibeos_fs_node_t held = nt_node_held(f);
+
+                /* FILE_WRITE_ATTRIBUTES was judged when the handle was made. */
+                if ((st = nt_dos_set(f->mnt, &held, attrs)) != VIBEOS_STATUS_SUCCESS) {
+                    break;
+                }
+            }
             if (a.valid != 0u && nt_node_stable(f)) {
                 /* The file the handle was granted the right on (#195). */
-                vibeos_fs_node_t held = {0};
+                vibeos_fs_node_t held = nt_node_held(f);
 
-                held.id = f->node;
-                held.gen = f->node_gen;
-                held.is_dir = f->isdir;
                 st = vibeos_fs_setattr_node(f->mnt, &held, now[f->tail] ? now + f->tail : "/", &a) == 0
                          ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_ACCESS_DENIED;
             } else if (a.valid != 0u && (vibeos_fs_resolve(now, &m, &tail) != 0 ||
@@ -1723,7 +1802,7 @@ static long nt_query_attributes(uint64_t oa, uint64_t out, int full) {
     vibeos_path_t w;
     vibeos_file_stat_t s;
     uint8_t b[56];
-    uint32_t i, st = nt_walk_attributes(oa, &w);
+    uint32_t i, dos, st = nt_walk_attributes(oa, &w);
 
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
@@ -1732,11 +1811,12 @@ static long nt_query_attributes(uint64_t oa, uint64_t out, int full) {
         b[i] = 0;
     }
     vibeos_file_stat_from_node(&s, &w.node);
-    nt_basic(b, 0, &s);
+    dos = nt_dos_attrs(w.mnt, &w.node);
+    nt_basic(b, 0, &s, dos);
     if (full) {
         put64(b, 32u, (s.size + 4095u) & ~4095ull);
         put64(b, 40u, s.size);
-        put32(b, 48u, nt_attrs_of(&s));
+        put32(b, 48u, nt_attrs_of(&s, dos));
     }
     if (nt_copy_out(out, b, full ? 56u : 40u) != 0) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
@@ -2110,7 +2190,7 @@ static long nt_query_directory_into(uint8_t *b, uint64_t file, uint64_t event, u
     for (;;) {
         vibeos_dirent_t de;
         vibeos_file_stat_t s;
-        uint32_t nl = 0, rec, at;
+        uint32_t nl = 0, dos = 0, rec, at;
         int got = f->ops->readdir(f, f->nt_scan, &de);
 
         if (got == VIBEOS_READDIR_END) {
@@ -2165,6 +2245,7 @@ static long nt_query_directory_into(uint8_t *b, uint64_t file, uint64_t event, u
             inside = nt_in_root(child, root);
             if (inside && vibeos_path_walk_as(root, root, inside, 0u, &who, &w) == 0 && w.exists) {
                 vibeos_file_stat_from_node(&s, &w.node);
+                dos = (uint32_t)cls == 12u ? 0u : nt_dos_attrs(w.mnt, &w.node);   /* names alone: not asked */
             }
         }
         if ((uint32_t)cls == 12u) {
@@ -2172,10 +2253,10 @@ static long nt_query_directory_into(uint8_t *b, uint64_t file, uint64_t event, u
             put32(b, at + 8u, 2u * nl);
         } else {
             put32(b, at + 4u, (uint32_t)f->nt_scan);
-            nt_basic(b, at + 8u, &s);   /* the four times; its attributes word lands on EndOfFile and is overwritten */
+            nt_basic(b, at + 8u, &s, 0u);   /* the four times; its attributes word lands on EndOfFile and is overwritten */
             put64(b, at + 40u, (s.mode & 0170000u) == 0040000u ? 0u : s.size);
             put64(b, at + 48u, (s.mode & 0170000u) == 0040000u ? 0u : (s.size + 4095u) & ~4095ull);
-            put32(b, at + 56u, nt_attrs_of(&s));
+            put32(b, at + 56u, nt_attrs_of(&s, dos));
             put32(b, at + 60u, 2u * nl);
             if ((uint32_t)cls == 37u) {
                 put64(b, at + 96u, s.ino);
