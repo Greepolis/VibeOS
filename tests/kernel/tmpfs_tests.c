@@ -390,6 +390,46 @@ int test_tmpfs(void) {
         expect(node("far", &fn) == 0 && vibeos_fs_truncate(&g_m, &fn, 0) == 0 && g_t.pages_used == before,
                "and a truncate gives back the pointer pages it left");
     }
+    /* Extended attributes: a page of records an inode. */
+    fresh(64);
+    expect(mk("x") == 0 && node("x", &n) == 0, "a file for attributes");
+    {
+        const uint32_t u = VIBEOS_XATTR_USER;
+        uint64_t before = g_t.pages_used;
+        uint32_t ix = 0, nl = 0;
+        char got[16], nm[32];
+
+        memset(got, 0, sizeof(got));
+        expect(vibeos_fs_getxattr(&g_m, &n, u, "a", 1, got, 16) == -VIBEOS_ENODATA &&
+                   vibeos_fs_setxattr(&g_m, &n, u, "a", 1, "one", 3, VIBEOS_XATTR_REPLACE) == -VIBEOS_ENODATA,
+               "an attribute it does not have");
+        expect(vibeos_fs_setxattr(&g_m, &n, u, "a", 1, "one", 3, 0) == 0 &&
+                   vibeos_fs_setxattr(&g_m, &n, u, "ab", 2, "two", 3, 0) == 0 &&
+                   vibeos_fs_setxattr(&g_m, &n, VIBEOS_XATTR_TRUSTED, "a", 1, "three", 5, 0) == 0 &&
+                   vibeos_fs_setxattr(&g_m, &n, u, "a", 1, "x", 1, VIBEOS_XATTR_CREATE) == -VIBEOS_EEXIST &&
+                   g_t.pages_used == before + 1u, "three attributes in one page");
+        expect(vibeos_fs_setxattr(&g_m, &n, u, "a", 1, "longer", 6, 0) == 0 &&
+                   vibeos_fs_getxattr(&g_m, &n, u, "a", 1, got, 16) == 6 && memcmp(got, "longer", 6) == 0 &&
+                   vibeos_fs_getxattr(&g_m, &n, u, "ab", 2, got, 16) == 3 && memcmp(got, "two", 3) == 0 &&
+                   vibeos_fs_getxattr(&g_m, &n, VIBEOS_XATTR_TRUSTED, "a", 1, got, 16) == 5 &&
+                   memcmp(got, "three", 5) == 0, "one replaced leaves the others as they were");
+        expect(vibeos_fs_getxattr(&g_m, &n, u, "a", 1, 0, 0) == 6 &&
+                   vibeos_fs_getxattr(&g_m, &n, u, "a", 1, got, 5) == -VIBEOS_ERANGE,
+               "its length alone, and a buffer too small");
+        expect(vibeos_fs_listxattr(&g_m, &n, 0, &ix, nm, sizeof(nm), &nl) == 0 && ix == u && nl == 2u &&
+                   vibeos_fs_listxattr(&g_m, &n, 2, &ix, nm, sizeof(nm), &nl) == 0 && nl == 1u && nm[0] == 'a' &&
+                   vibeos_fs_listxattr(&g_m, &n, 3, &ix, nm, sizeof(nm), &nl) == 1, "listed, and an end to the list");
+        expect(vibeos_fs_setxattr(&g_m, &n, u, "a", 1, big, 4085, 0) == -VIBEOS_ENOSPC &&
+                   vibeos_fs_getxattr(&g_m, &n, u, "a", 1, got, 16) == 6, "no room: the old value stands");
+        expect(vibeos_fs_setxattr(&g_m, &n, VIBEOS_XATTR_ACL_ACCESS, "", 0, "x", 1, 0) == -VIBEOS_EOPNOTSUPP,
+               "no access lists");
+        expect(vibeos_fs_removexattr(&g_m, &n, u, "a", 1) == 0 && vibeos_fs_removexattr(&g_m, &n, u, "ab", 2) == 0 &&
+                   vibeos_fs_removexattr(&g_m, &n, u, "ab", 2) == -VIBEOS_ENODATA &&
+                   vibeos_fs_removexattr(&g_m, &n, VIBEOS_XATTR_TRUSTED, "a", 1) == 0 && g_t.pages_used == before,
+               "the last one gone, so is the page");
+        expect(vibeos_fs_setxattr(&g_m, &n, u, "a", 1, "one", 3, 0) == 0 && vibeos_fs_unlink(&g_m, "x") == 0 &&
+                   g_t.pages_used <= before, "and with the file");
+    }
     fresh(64);
     g_alloc_limit = 0;
     expect(mk("y") == -VIBEOS_ENOSPC, "no page for a directory record is ENOSPC");

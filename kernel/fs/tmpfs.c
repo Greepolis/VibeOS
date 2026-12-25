@@ -318,6 +318,9 @@ static int tf_alloc_inode(vibeos_tmpfs_t *t, uint32_t mode, uint32_t *out) {
 static void tf_free_inode(vibeos_tmpfs_t *t, uint32_t i) {
     vibeos_tmpfs_inode_t *in = &t->inode[i];
     tf_drop_pages(t, in, 0);
+    tf_unpage(t, in->xattr);
+    in->xattr = 0;
+    in->xattr_used = 0;
     in->mode = 0;
     in->gen++;          /* a description still holding the old id is refused */
     t->inodes_used--;
@@ -1234,6 +1237,185 @@ static int tf_op_setattr_node(void *fs, const vibeos_fs_node_t *node, const vibe
     return r;
 }
 
+/* ---- extended attributes -------------------------------------------------------
+ *
+ * A page an inode, made by its first attribute and given back with its last:
+ * records one after another, each its namespace, its name's length, its value's
+ * in two bytes, the name and the value. user.*, trusted.* and security.*, as
+ * Linux's tmpfs has them; no access lists, which nothing here would ask. */
+#define TF_XATTR_HEAD 4u
+
+static uint32_t tf_xattr_size(const uint8_t *rec) {
+    return TF_XATTR_HEAD + rec[1] + ((uint32_t)rec[2] | (uint32_t)rec[3] << 8);
+}
+
+static int tf_xattr_kept(uint32_t index) {
+    return index == VIBEOS_XATTR_USER || index == VIBEOS_XATTR_TRUSTED || index == VIBEOS_XATTR_SECURITY;
+}
+
+/* Where the attribute's record starts, or `xattr_used` when it has none. */
+static uint32_t tf_xattr_find(const vibeos_tmpfs_inode_t *in, uint32_t index, const char *name, uint32_t nlen) {
+    uint32_t at = 0, i;
+
+    while (at < in->xattr_used) {
+        const uint8_t *rec = in->xattr + at;
+
+        if (rec[0] == index && rec[1] == nlen) {
+            for (i = 0; i < nlen && rec[TF_XATTR_HEAD + i] == (uint8_t)name[i]; i++) {
+            }
+            if (i == nlen) {
+                return at;
+            }
+        }
+        at += tf_xattr_size(rec);
+    }
+    return in->xattr_used;
+}
+
+/* The record at `at` goes, and the ones after it move down. */
+static void tf_xattr_cut(vibeos_tmpfs_inode_t *in, uint32_t at) {
+    uint32_t n = tf_xattr_size(in->xattr + at);
+
+    tf_copy(in->xattr + at, in->xattr + at + n, in->xattr_used - at - n);   /* downwards, byte by byte */
+    in->xattr_used -= n;
+}
+
+static long tf_op_getxattr(void *fs, const vibeos_fs_node_t *node, uint32_t index, const char *name, uint32_t nlen,
+                           void *buf, uint32_t cap) {
+    uint32_t ino, at;
+    long r;
+
+    if (!tf_xattr_kept(index)) {
+        return -VIBEOS_EOPNOTSUPP;
+    }
+    T->lock();
+    r = tf_from_id(T, node->id, &ino);
+    if (r == 0) {
+        const vibeos_tmpfs_inode_t *in = &T->inode[ino];
+
+        at = tf_xattr_find(in, index, name, nlen);
+        if (at == in->xattr_used) {
+            r = -VIBEOS_ENODATA;
+        } else {
+            uint32_t len = tf_xattr_size(in->xattr + at) - TF_XATTR_HEAD - nlen;
+
+            r = (long)len;
+            if (cap != 0u && len > cap) {
+                r = -VIBEOS_ERANGE;
+            } else if (cap != 0u) {
+                tf_copy(buf, in->xattr + at + TF_XATTR_HEAD + nlen, len);
+            }
+        }
+    }
+    T->unlock();
+    return r;
+}
+
+static int tf_op_setxattr(void *fs, const vibeos_fs_node_t *node, uint32_t index, const char *name, uint32_t nlen,
+                          const void *value, uint32_t len, uint32_t flags) {
+    tf_ctx_t cx = {0};
+    uint32_t ino;
+    int r;
+
+    if (!tf_xattr_kept(index)) {
+        return -VIBEOS_EOPNOTSUPP;
+    }
+    if (nlen > 255u || len > VIBEOS_TMPFS_PAGE) {
+        return nlen > 255u ? -VIBEOS_ERANGE : -VIBEOS_ENOSPC;
+    }
+    tf_ctx_fill(T, &cx, 1u);
+    T->lock();
+    r = tf_from_id(T, node->id, &ino);
+    if (r == 0) {
+        vibeos_tmpfs_inode_t *in = &T->inode[ino];
+        uint32_t at = tf_xattr_find(in, index, name, nlen);
+        uint32_t old = in->xattr && at < in->xattr_used ? tf_xattr_size(in->xattr + at) : 0u;
+
+        if (old != 0u && (flags & VIBEOS_XATTR_CREATE)) {
+            r = -VIBEOS_EEXIST;
+        } else if (old == 0u && (flags & VIBEOS_XATTR_REPLACE)) {
+            r = -VIBEOS_ENODATA;
+        } else if (in->xattr_used - old + TF_XATTR_HEAD + nlen + len > VIBEOS_TMPFS_PAGE ||
+                   (!in->xattr && !(in->xattr = tf_page(T, &cx)))) {
+            r = -VIBEOS_ENOSPC;   /* asked before the old value goes */
+        } else {
+            uint8_t *rec;
+
+            if (old != 0u) {
+                tf_xattr_cut(in, at);
+            }
+            rec = in->xattr + in->xattr_used;
+            rec[0] = (uint8_t)index;
+            rec[1] = (uint8_t)nlen;
+            rec[2] = (uint8_t)len;
+            rec[3] = (uint8_t)(len >> 8);
+            tf_copy(rec + TF_XATTR_HEAD, name, nlen);
+            tf_copy(rec + TF_XATTR_HEAD + nlen, value, len);
+            in->xattr_used += TF_XATTR_HEAD + nlen + len;
+            in->ctime_ns = vibeos_fs_now_ns();
+        }
+    }
+    T->unlock();
+    tf_ctx_drain(T, &cx);
+    return r;
+}
+
+static int tf_op_removexattr(void *fs, const vibeos_fs_node_t *node, uint32_t index, const char *name,
+                             uint32_t nlen) {
+    uint32_t ino;
+    int r;
+
+    if (!tf_xattr_kept(index)) {
+        return -VIBEOS_EOPNOTSUPP;
+    }
+    T->lock();
+    r = tf_from_id(T, node->id, &ino);
+    if (r == 0) {
+        vibeos_tmpfs_inode_t *in = &T->inode[ino];
+        uint32_t at = tf_xattr_find(in, index, name, nlen);
+
+        if (at == in->xattr_used) {
+            r = -VIBEOS_ENODATA;
+        } else {
+            tf_xattr_cut(in, at);
+            if (in->xattr_used == 0u) {
+                tf_unpage(T, in->xattr);
+                in->xattr = 0;
+            }
+            in->ctime_ns = vibeos_fs_now_ns();
+        }
+    }
+    T->unlock();
+    return r;
+}
+
+static int tf_op_listxattr(void *fs, const vibeos_fs_node_t *node, uint32_t k, uint32_t *index, char *name,
+                           uint32_t cap, uint32_t *nlen) {
+    uint32_t ino, at = 0;
+    int r;
+
+    T->lock();
+    r = tf_from_id(T, node->id, &ino);
+    if (r == 0) {
+        const vibeos_tmpfs_inode_t *in = &T->inode[ino];
+
+        while (at < in->xattr_used && k > 0u) {
+            at += tf_xattr_size(in->xattr + at);
+            k--;
+        }
+        if (at >= in->xattr_used) {
+            r = 1;   /* past the last */
+        } else if (in->xattr[at + 1u] > cap) {
+            r = -VIBEOS_ERANGE;
+        } else {
+            *index = in->xattr[at];
+            *nlen = in->xattr[at + 1u];
+            tf_copy(name, in->xattr + at + TF_XATTR_HEAD, *nlen);
+        }
+    }
+    T->unlock();
+    return r;
+}
 
 static int tf_op_statfs(void *fs, vibeos_fs_statfs_t *out) {
     T->lock();
@@ -1273,6 +1455,10 @@ static const vibeos_fs_ops_t g_tmpfs_ops = {
     .release_node = tf_op_release_node,
     .setattr_node = tf_op_setattr_node,
     .statfs = tf_op_statfs,
+    .getxattr = tf_op_getxattr,
+    .setxattr = tf_op_setxattr,
+    .removexattr = tf_op_removexattr,
+    .listxattr = tf_op_listxattr,
     .share_page = tf_op_share_page,
 };
 

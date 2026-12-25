@@ -1,6 +1,7 @@
 # Extended attributes (kernel/abi/linux/names.c, docs/abi/ L1 step 6), proved by
-# the handlers' host tests in tests/kernel/linux_abi_tests.c, on tmpfs, which
-# stores none: what is tested is that the refusal is Linux's, in Linux's order.
+# the handlers' host tests in tests/kernel/linux_abi_tests.c, on tmpfs. What
+# is tested is that a refusal is Linux's, in Linux's order; tmpfs's storage has
+# its cases in fs-tmpfs.txt.
 # ext4's storage has its own cases (ext4-xattr.txt).
 #
 # Target source: kernel/abi/linux/names.c

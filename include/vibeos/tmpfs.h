@@ -54,6 +54,8 @@ typedef struct {
     uint32_t dind_top;            /* one past the highest middle page made: a
                                    * write past the end can make one and then
                                    * fail, leaving it beyond the size (v7 review) */
+    uint8_t *xattr;               /* one page of extended attributes, or 0      */
+    uint32_t xattr_used;          /* bytes of it: records, one after another    */
 } vibeos_tmpfs_inode_t;
 
 typedef struct {

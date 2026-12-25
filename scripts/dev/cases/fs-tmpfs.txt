@@ -123,3 +123,33 @@
     if (tf_from_id(T, id, &ino) == 0 && !tf_is(&T->inode[ino], VIBEOS_S_IFDIR) && T->inode[ino].nlink == 0u) {
 +++ new
     if (0) {
+
+### an attribute replaced takes the next one with it
+--- old
+    uint32_t n = tf_xattr_size(in->xattr + at);
++++ new
+    uint32_t n = in->xattr_used - at;
+
+### a file's attributes outlive it
+--- old
+    tf_unpage(t, in->xattr);
+    in->xattr = 0;
+    in->xattr_used = 0;
+    in->mode = 0;
++++ new
+    in->xattr = 0;
+    in->xattr_used = 0;
+    in->mode = 0;
+
+### an attribute's old value goes before the room for the new one is asked
+--- old
+        } else if (in->xattr_used - old + TF_XATTR_HEAD + nlen + len > VIBEOS_TMPFS_PAGE ||
++++ new
+        } else if (old != 0u && (tf_xattr_cut(in, at), old = 0u, at = in->xattr_used, 0)) {
+        } else if (in->xattr_used - old + TF_XATTR_HEAD + nlen + len > VIBEOS_TMPFS_PAGE ||
+
+### an attribute is found by its name in any namespace
+--- old
+        if (rec[0] == index && rec[1] == nlen) {
++++ new
+        if (rec[1] == nlen) {

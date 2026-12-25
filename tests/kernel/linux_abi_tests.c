@@ -1993,18 +1993,25 @@ static void t_xattr_and_unshare(void) {
     ((char *)kf_uptr(big))[299] = 0;
     tmp_put("/tmp/x", "x");
     fd = tmp_open("/tmp/x", 2, 0);
-    expect(sys(188, ustr("/tmp/x"), ustr("user.k"), buf, 4, 0, 0, 0) == -VIBEOS_EOPNOTSUPP &&
-           sys(189, ustr("/tmp/x"), ustr("user.k"), buf, 4, 0, 0, 0) == -VIBEOS_EOPNOTSUPP &&
-           sys(190, (uint64_t)fd, ustr("user.k"), buf, 4, 0, 0, 0) == -VIBEOS_EOPNOTSUPP,
-           "setting an attribute is EOPNOTSUPP: no filesystem here stores them");
-    expect(SYS4(191, ustr("/tmp/x"), ustr("user.k"), buf, 64) == -VIBEOS_EOPNOTSUPP &&
-           SYS4(192, ustr("/tmp/x"), ustr("user.k"), buf, 64) == -VIBEOS_EOPNOTSUPP &&
-           SYS4(193, (uint64_t)fd, ustr("user.k"), buf, 64) == -VIBEOS_EOPNOTSUPP, "so is getting one");
-    expect(SYS3(194, ustr("/tmp/x"), buf, 64) == 0 && SYS3(195, ustr("/tmp/x"), buf, 64) == 0 &&
-           SYS3(196, (uint64_t)fd, buf, 64) == 0, "the list is empty, which is how ls and cp find out");
-    expect(SYS2(197, ustr("/tmp/x"), ustr("user.k")) == -VIBEOS_EOPNOTSUPP &&
-           SYS2(198, ustr("/tmp/x"), ustr("user.k")) == -VIBEOS_EOPNOTSUPP &&
-           SYS2(199, (uint64_t)fd, ustr("user.k")) == -VIBEOS_EOPNOTSUPP, "removing one is EOPNOTSUPP");
+    /* /tmp keeps them (WO-005), as Linux's tmpfs does; what no filesystem here
+     * keeps is an access list on it. */
+    memcpy(kf_uptr(buf), "one2", 4);
+    expect(SYS4(191, ustr("/tmp/x"), ustr("user.k"), buf, 64) == -VIBEOS_ENODATA &&
+           SYS2(197, ustr("/tmp/x"), ustr("user.k")) == -VIBEOS_ENODATA &&
+           SYS3(194, ustr("/tmp/x"), buf, 64) == 0, "a file with no attributes: none to get, remove or list");
+    expect(sys(188, ustr("/tmp/x"), ustr("user.k"), buf, 3, 0, 0, 0) == 0 &&
+           sys(189, ustr("/tmp/x"), ustr("user.l"), buf, 4, 1 /* XATTR_CREATE */, 0, 0) == 0 &&
+           sys(190, (uint64_t)fd, ustr("user.l"), buf, 4, 1, 0, 0) == -VIBEOS_EEXIST, "set by path and by descriptor");
+    memset(kf_uptr(buf), 0, 64);
+    expect(SYS4(191, ustr("/tmp/x"), ustr("user.k"), buf, 64) == 3 && memcmp(kf_uptr(buf), "one", 4) == 0 &&
+           SYS4(192, ustr("/tmp/x"), ustr("user.l"), buf, 64) == 4 &&
+           SYS4(193, (uint64_t)fd, ustr("user.k"), 0, 0) == 3, "and got, or their length alone");
+    expect(SYS3(194, ustr("/tmp/x"), buf, 64) == 14 && memcmp(kf_uptr(buf), "user.k\0user.l", 14) == 0 &&
+           SYS3(195, ustr("/tmp/x"), 0, 0) == 14 && SYS3(196, (uint64_t)fd, buf, 13) == -VIBEOS_ERANGE,
+           "listed with their prefixes");
+    expect(SYS2(197, ustr("/tmp/x"), ustr("user.k")) == 0 && SYS2(199, (uint64_t)fd, ustr("user.l")) == 0 &&
+           SYS2(198, ustr("/tmp/x"), ustr("user.l")) == -VIBEOS_ENODATA &&
+           SYS3(196, (uint64_t)fd, buf, 64) == 0, "and removed");
     expect(sys(188, ustr("/tmp/nope"), ustr("user.k"), buf, 4, 0, 0, 0) == -VIBEOS_ENOENT &&
            SYS4(191, ustr("/tmp/nope"), ustr("user.k"), buf, 64) == -VIBEOS_ENOENT &&
            SYS3(194, ustr("/tmp/nope"), buf, 64) == -VIBEOS_ENOENT &&
@@ -9410,7 +9417,7 @@ static void t_credentials(void) {
                "a program whose interpreter the user may not run is EACCES");
         /* security.* is changed by the superuser only (M-155), as Linux's
          * cap_inode_setxattr has it with no module; the question comes
-         * before the filesystem, whose answer for root is EOPNOTSUPP here. */
+         * before the filesystem, which keeps it for root. */
         expect(sys(188, ustr("/tmp/c/dyn"), ustr("security.selinux"), uelf, 4, 0, 0, 0) == -VIBEOS_EPERM,
                "a user may not set a security.* attribute");
         kf_set_current(root);
