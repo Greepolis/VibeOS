@@ -1052,7 +1052,7 @@ jobs:
     # The disk and image parsers consume attacker-controlled binary formats.
     # Keep this separate from the network job so each target gets a real budget.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -1084,7 +1084,7 @@ jobs:
       - name: Build filesystem and executable fuzzers
         run: |
           set -euo pipefail
-          cmake --build build-fuzz --parallel --target fuzz_exec_images fuzz_ext2_image fuzz_fs_images
+          cmake --build build-fuzz --parallel --target fuzz_exec_images fuzz_ext2_image fuzz_fs_images fuzz_reg_hive
 
       - name: Verify sanitizer negative control
         run: python3 tests/fuzz/verify_sanitizer.py clang
@@ -1103,7 +1103,7 @@ jobs:
       - name: Fuzz ext2/ext4 metadata parser (ASan + UBSan)
         run: |
           set -euo pipefail
-          ./build-fuzz/fuzz_ext2_image fuzz-corpus/ext2 fuzz-corpus/ext4 \
+          ./build-fuzz/fuzz_ext2_image fuzz-corpus/ext2 fuzz-corpus/ext4 fuzz-corpus/ext4-journal \
             -max_total_time=600 -max_len=8388608 -print_final_stats=1 \
             -artifact_prefix=fuzz-artifacts/ext2-
 
@@ -1113,6 +1113,13 @@ jobs:
           ./build-fuzz/fuzz_fs_images fuzz-corpus/fs \
             -max_total_time=600 -max_len=8388608 -print_final_stats=1 \
             -artifact_prefix=fuzz-artifacts/fs-
+
+      - name: Fuzz registry hives (ASan + UBSan)
+        run: |
+          set -euo pipefail
+          ./build-fuzz/fuzz_reg_hive fuzz-corpus/hive \
+            -max_total_time=300 -max_len=65536 -print_final_stats=1 \
+            -artifact_prefix=fuzz-artifacts/hive-
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()

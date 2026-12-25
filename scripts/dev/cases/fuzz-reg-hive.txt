@@ -1,0 +1,12 @@
+# Target source: kernel/abi/nt/registry/reg.c
+# Run: SABOTAGE_VERIFY="bash tests/fuzz/verify_fs_fuzzer_finds.sh build-fuzz 60 fuzz_reg_hive hive" python3 scripts/dev/sabotage.py kernel/abi/nt/registry/reg.c scripts/dev/cases/fuzz-reg-hive.txt build
+#
+# M-172: a hive's value record says how long its name and data are. Expect
+# AddressSanitizer.
+
+### a value longer than the hive is read
+--- old
+            if ((nl & 1u) || nl / 2u > VIBEOS_REG_VALUE_NAME_MAX || dl > VIBEOS_REG_DATA_MAX ||
+                len - at - 12u < (uint64_t)nl + dl) {
++++ new
+            if ((nl & 1u) || nl / 2u > VIBEOS_REG_VALUE_NAME_MAX || dl > VIBEOS_REG_DATA_MAX) {

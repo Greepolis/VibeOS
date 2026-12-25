@@ -65,6 +65,60 @@ def mark_ext4_block_bitmap_uninitialized(image):
     image[desc_offset:desc_offset + 32] = desc
 
 
+def journal_seeds(out, tmp, seed_root):
+    """ext4 volumes stopped with transactions still in the log, so that a mount
+    replays them (M-172). debugfs writes the log: blocks, a revoke and commits.
+    Without checksums too, where a mutation is not refused before it is read."""
+    folder = out / "ext4-journal"
+    folder.mkdir(parents=True, exist_ok=True)
+    payload = tmp / "journal-payload"
+    payload.write_bytes(b"replayed from the log\n" * 200)
+    script = tmp / "journal-script"
+    script.write_text("jo\njw -b 3000,3001 %s\njw -r 3001\njw -b 3002 %s\njc\n" % (payload, payload),
+                      encoding="ascii")
+    for name, csum in (("plain", "^metadata_csum"), ("csum", "metadata_csum")):
+        image = folder / ("ext4-dirty-%s.img" % name)
+        with image.open("wb") as stream:
+            stream.truncate(4 << 20)
+        run(["mke2fs", "-q", "-F", "-t", "ext4", "-b", "1024", "-I", "256", "-J", "size=1",
+             "-O", "extent,has_journal,^64bit,^flex_bg,^orphan_file," + csum,
+             "-E", "lazy_itable_init=0,lazy_journal_init=0", "-d", str(seed_root), str(image)])
+        run(["debugfs", "-w", "-f", str(script), str(image)])
+        data = bytearray(image.read_bytes())
+        if not struct.unpack_from("<I", data, 1024 + 0x60)[0] & 0x4:
+            raise SystemExit("debugfs left no transaction to replay")
+        # A revoke block (type 5) that claims more bytes than a block holds.
+        at = next((o for o in range(0, len(data), 1024)
+                   if data[o:o + 8] == b"\xc0\x3b\x39\x98\0\0\0\x05"), None)
+        if at is None:
+            raise SystemExit("debugfs wrote no revoke block")
+        struct.pack_into(">I", data, at + 12, 0x7FFFFFF0)
+        (folder / ("ext4-bad-revoke-%s.img" % name)).write_bytes(data)
+
+
+def hive_seeds(out):
+    """The records of a registry hive. The format is this project's own, so there
+    is no other tool to write one; the harness adds the header."""
+    def key(depth, name, link=0):
+        raw = name.encode("utf-16-le")
+        return struct.pack("<cBHHHQ", b"K", link, depth, len(raw), 0, 1) + raw
+
+    def value(name, kind, data):
+        raw = name.encode("utf-16-le")
+        return struct.pack("<cBHII", b"V", 0, len(raw), kind, len(data)) + raw + data
+
+    folder = out / "hive"
+    folder.mkdir(parents=True, exist_ok=True)
+    good = (value("top", 4, b"\1\0\0\0") + key(1, "Software") + value("", 1, "x\0".encode("utf-16-le")) +
+            key(2, "Vibe") + value("long", 3, bytes(5000)) + key(3, "Deep") + key(2, "Zed") +
+            key(1, "Link", 1) + value("SymbolicLinkValue", 6, "\\Registry\\Machine".encode("utf-16-le")))
+    (folder / "tree").write_bytes(good)
+    (folder / "empty").write_bytes(b"")
+    (folder / "value-past-the-end").write_bytes(struct.pack("<cBHII", b"V", 0, 2, 3, 4096) + b"a\0")
+    (folder / "key-past-the-end").write_bytes(struct.pack("<cBHHHQ", b"K", 0, 1, 510, 0, 1) + b"a\0")
+    (folder / "depth-skipped").write_bytes(key(1, "a") + key(3, "b"))
+
+
 def fs_seeds(out, tmp, seed_root):
     """FAT, exFAT, NTFS, ISO9660, MBR and GPT images, each written by the
     format's own tool (issue #199): a fixture this project writes can only
@@ -196,6 +250,8 @@ def main():
         mark_ext4_block_bitmap_uninitialized(bad_geometry)
         (out / "ext4" / "ext4-bad-bitmap-geometry.img").write_bytes(bad_geometry)
 
+        journal_seeds(out, tmp, seed_root)
+        hive_seeds(out)
         fs_seeds(out, tmp, seed_root)
 
 

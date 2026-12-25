@@ -186,6 +186,10 @@ if(VIBEOS_BUILD_FUZZERS)
         kernel/core/log.c
     )
     target_compile_definitions(fuzz_ext2_image PRIVATE VIBEOS_EXT2_FUZZ_CANARY=1)
+    vibeos_add_fuzzer(fuzz_reg_hive
+        tests/fuzz/fuzz_reg_hive.c
+        kernel/abi/nt/registry/reg.c
+    )
     # FAT, exFAT, NTFS, ISO9660 and the partition tables, one image at a time
     # offered to each (issue #199).
     vibeos_add_fuzzer(fuzz_fs_images

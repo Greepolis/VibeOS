@@ -408,7 +408,7 @@ jobs:
             -DVIBEOS_BUILD_TESTS=OFF \
             -DVIBEOS_BUILD_KERNEL_IMAGE=OFF \
             -DVIBEOS_ENABLE_TLS=OFF
-          cmake --build build-fuzz --parallel --target fuzz_exec_images fuzz_ext2_image fuzz_fs_images
+          cmake --build build-fuzz --parallel --target fuzz_exec_images fuzz_ext2_image fuzz_fs_images fuzz_reg_hive
 
       - name: Verify sanitizer negative control
         run: python3 tests/fuzz/verify_sanitizer.py clang
@@ -435,14 +435,27 @@ jobs:
           SABOTAGE_VERIFY: bash tests/fuzz/verify_fs_fuzzer_finds.sh build-fuzz 120
         run: python3 scripts/dev/sabotage.py kernel/fs/partition.c scripts/dev/cases/fuzz-gpt-header-size.txt build
 
+      - name: Prove the ext4 fuzzer reaches the journal's replay
+        env:
+          SABOTAGE_VERIFY: bash tests/fuzz/verify_fs_fuzzer_finds.sh build-fuzz 60 fuzz_ext2_image ext4-journal
+        run: python3 scripts/dev/sabotage.py kernel/fs/ext4_journal.c scripts/dev/cases/fuzz-journal-revoke.txt build
+
+      - name: Prove the hive fuzzer reads the records
+        env:
+          SABOTAGE_VERIFY: bash tests/fuzz/verify_fs_fuzzer_finds.sh build-fuzz 60 fuzz_reg_hive hive
+        run: python3 scripts/dev/sabotage.py kernel/abi/nt/registry/reg.c scripts/dev/cases/fuzz-reg-hive.txt build
+
       - name: Rebuild the restored production parsers
-        run: cmake --build build-fuzz --parallel --target fuzz_ext2_image fuzz_fs_images
+        run: cmake --build build-fuzz --parallel --target fuzz_ext2_image fuzz_fs_images fuzz_reg_hive
 
       - name: Smoke ELF/PE fuzzer
         run: ./build-fuzz/fuzz_exec_images fuzz-corpus/exec_images -max_total_time=20 -max_len=1048576
 
       - name: Smoke ext2 fuzzer
-        run: ./build-fuzz/fuzz_ext2_image fuzz-corpus/ext2 fuzz-corpus/ext4 -max_total_time=20 -max_len=8388608
+        run: ./build-fuzz/fuzz_ext2_image fuzz-corpus/ext2 fuzz-corpus/ext4 fuzz-corpus/ext4-journal -max_total_time=20 -max_len=8388608
+
+      - name: Smoke registry hive fuzzer
+        run: ./build-fuzz/fuzz_reg_hive fuzz-corpus/hive -max_total_time=20 -max_len=65536
 
       - name: Smoke FAT/exFAT/NTFS/ISO9660/partition fuzzer
         run: ./build-fuzz/fuzz_fs_images fuzz-corpus/fs -max_total_time=20 -max_len=8388608
