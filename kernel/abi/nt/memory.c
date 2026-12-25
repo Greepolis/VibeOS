@@ -51,20 +51,16 @@
 
 /* A Windows protection as the region's, or -1 for one Windows refuses: exactly
  * one of the eight base values, at most one of the caching modifiers, and no
- * guard on a page nobody may touch. `copy_ok` says whether the copy-on-write
- * pair is allowed - not for private memory being allocated, where Windows
- * answers STATUS_INVALID_PAGE_PROTECTION. PAGE_GUARD's region allows nothing:
+ * guard on a page nobody may touch. Whether the copy-on-write pair fits what it
+ * is asked for is the caller's question. PAGE_GUARD's region allows nothing:
  * the first touch is what takes the guard away (WO-003). */
-int nt_prot_to_region(uint32_t page, int copy_ok, vibeos_prot_t *out) {
+int nt_prot_to_region(uint32_t page, vibeos_prot_t *out) {
     const uint32_t base = page & 0xFFu;
     const vibeos_prot_t r = (vibeos_prot_t)(VIBEOS_PROT_READ | VIBEOS_PROT_USER);
 
     if ((page & ~(0xFFu | NT_PAGE_MODIFIERS)) != 0u || base == 0u || (base & (base - 1u)) != 0u ||
         ((page & VIBEOS_NT_PAGE_NOCACHE) && (page & VIBEOS_NT_PAGE_WRITECOMBINE)) ||
         (base == VIBEOS_NT_PAGE_NOACCESS && (page & NT_PAGE_MODIFIERS))) {
-        return -1;
-    }
-    if (!copy_ok && (base == VIBEOS_NT_PAGE_WRITECOPY || base == VIBEOS_NT_PAGE_EXECUTE_WRITECOPY)) {
         return -1;
     }
     switch (base) {
@@ -99,7 +95,7 @@ static int nt_put64(uint64_t uptr, uint64_t v);
 static int nt_page_as(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_t page, uint32_t protect) {
     vibeos_prot_t prot = VIBEOS_PROT_NONE;
 
-    if (nt_prot_to_region(protect, 1, &prot) != 0 ||
+    if (nt_prot_to_region(protect, &prot) != 0 ||
         vibeos_vma_change(&ps->mm->vmas, page, 0x1000u, VIBEOS_VMA_CHANGE_PROT | VIBEOS_VMA_CHANGE_STATE,
                           prot, protect, VIBEOS_VMA_DEMAND) != 0) {
         return -1;
@@ -393,6 +389,9 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
     uint64_t start = 0, end = 0;
     uint32_t st = VIBEOS_STATUS_SUCCESS;
     int reserved;
+    /* Private memory has nobody to copy from; a commit may be in a view. */
+    const int copies = (protect & 0xFFu) == VIBEOS_NT_PAGE_WRITECOPY ||
+                       (protect & 0xFFu) == VIBEOS_NT_PAGE_EXECUTE_WRITECOPY;
 
     if (!(type & (VIBEOS_NT_MEM_COMMIT | VIBEOS_NT_MEM_RESERVE | VIBEOS_NT_MEM_RESET |
                   VIBEOS_NT_MEM_RESET_UNDO))) {
@@ -421,7 +420,8 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
         return VIBEOS_STATUS_INVALID_PARAMETER;
     }
     if (!(type & (VIBEOS_NT_MEM_RESET | VIBEOS_NT_MEM_RESET_UNDO)) &&
-        nt_prot_to_region(protect, 0, &prot) != 0) {
+        (nt_prot_to_region(protect, &prot) != 0 ||
+         (copies && (want == 0u || (type & VIBEOS_NT_MEM_RESERVE))))) {
         return VIBEOS_STATUS_INVALID_PAGE_PROTECTION;
     }
     /* ZeroBits bounds where the kernel places an allocation - below 2^(32 -
@@ -443,8 +443,8 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
         {
             const vibeos_vma_t *r = vibeos_vma_find(&ps->mm->vmas, start);
 
-            if (!r || !nt_in_alloc(ps, start, end, r->alloc_base, &reserved) || reserved) {
-                st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;
+            if (!r || !nt_in_alloc(ps, start, end, r->alloc_base, &reserved)) {
+                st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;   /* reserved pages may be: there is nothing to forget */
             }
         }
     } else if (type & VIBEOS_NT_MEM_REPLACE_PLACEHOLDER) {
@@ -514,8 +514,8 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
         if (r && r->alloc_base != 0u && nt_is_view(r) && nt_in_alloc(ps, start, end, r->alloc_base, &reserved)) {
             /* A view is committed already. Of memory alone, committing again
              * gives it the protection; of a file it is refused (WO-019). */
-            st = r->backing != VIBEOS_BACKING_SHARED ? VIBEOS_STATUS_ALREADY_COMMITTED
-                                                     : nt_protect_allowed(r, protect);
+            st = !(r->alloc_prot & VIBEOS_NT_ALLOC_MEMORY_VIEW) ? VIBEOS_STATUS_ALREADY_COMMITTED
+                                                                : nt_protect_allowed(r, protect);
             if (st == VIBEOS_STATUS_SUCCESS &&
                 vibeos_vma_change(&ps->mm->vmas, start, end - start, VIBEOS_VMA_CHANGE_PROT, prot,
                                   protect, VIBEOS_VMA_DEMAND) != 0) {
@@ -532,6 +532,8 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
             (r->alloc_prot & NT_ALLOC_FREE_PLACEHOLDER) ||
             !nt_in_alloc(ps, start, end, r->alloc_base, &reserved)) {
             st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;
+        } else if (copies) {
+            st = VIBEOS_STATUS_INVALID_PAGE_PROTECTION;
         } else if (vibeos_vma_change(&ps->mm->vmas, start, end - start,
                                      VIBEOS_VMA_CHANGE_PROT | VIBEOS_VMA_CHANGE_STATE, prot,
                                      protect, VIBEOS_VMA_DEMAND) != 0) {
@@ -1013,8 +1015,8 @@ static long nt_protect_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t 
         return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);
     }
     /* `full` is what it allows once a guard is touched, and is judged now. */
-    if (nt_prot_to_region((uint32_t)protect, 1, &prot) != 0 ||
-        nt_prot_to_region((uint32_t)protect & ~VIBEOS_NT_PAGE_GUARD, 1, &full) != 0) {
+    if (nt_prot_to_region((uint32_t)protect, &prot) != 0 ||
+        nt_prot_to_region((uint32_t)protect & ~VIBEOS_NT_PAGE_GUARD, &full) != 0) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_PAGE_PROTECTION);
     }
     start = want & ~0xFFFull;
@@ -1123,7 +1125,7 @@ static long nt_query_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t va
 
         mbi.allocation_base = r->alloc_base ? r->alloc_base : r->base;
         mbi.allocation_protect =
-            r->alloc_prot ? (r->alloc_prot & ~(NT_ALLOC_MARKS | VIBEOS_NT_ALLOC_IMAGE)) : nt_protect_of(r);
+            r->alloc_prot ? (r->alloc_prot & ~(NT_ALLOC_MARKS | VIBEOS_NT_ALLOC_IMAGE | VIBEOS_NT_ALLOC_MEMORY_VIEW)) : nt_protect_of(r);
         mbi.state = r->state == VIBEOS_VMA_RESERVED ? VIBEOS_NT_MEM_RESERVE : VIBEOS_NT_MEM_COMMIT;
         mbi.protect = protect;
         mbi.type = (r->alloc_prot & VIBEOS_NT_ALLOC_IMAGE) ? VIBEOS_NT_MEM_IMAGE :

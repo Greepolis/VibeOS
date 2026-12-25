@@ -298,10 +298,9 @@ uint32_t nt_close_handle(uint64_t h);
 
 /* ---- memory (memory.c, W3) ---------------------------------------------------------- */
 
-/* A PAGE_* protection as a region's, or -1 for one Windows refuses. `copy_ok`:
- * whether the copy-on-write pair is allowed - by views and protection changes,
- * not by private memory being allocated. */
-int nt_prot_to_region(uint32_t page, int copy_ok, vibeos_prot_t *out);
+/* A PAGE_* protection as a region's, or -1 for one Windows refuses. The
+ * copy-on-write pair is taken: private memory's allocation refuses it itself. */
+int nt_prot_to_region(uint32_t page, vibeos_prot_t *out);
 /* A fault at `addr`: no guard page, one whose touch the program is told of,
  * the caller's stack grown - the access is tried again - or at its end. */
 #define NT_GUARD_NONE     0

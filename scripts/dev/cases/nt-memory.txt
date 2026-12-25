@@ -40,13 +40,11 @@
             (r->alloc_prot & NT_ALLOC_FREE_PLACEHOLDER) ||
             !nt_in_alloc(ps, start, end, r->alloc_base, &reserved)) {
             st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;
-        } else if (vibeos_vma_change(&ps->mm->vmas, start, end - start,
-                                     VIBEOS_VMA_CHANGE_PROT | VIBEOS_VMA_CHANGE_STATE, prot,
+        } else if (copies) {
 +++ new
         if (!r) {
             st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;
-        } else if (vibeos_vma_change(&ps->mm->vmas, start, end - start,
-                                     VIBEOS_VMA_CHANGE_PROT | VIBEOS_VMA_CHANGE_STATE, prot,
+        } else if (copies) {
 
 ### a commit leaves the pages already made as they were
 --- old
@@ -56,9 +54,9 @@
 
 ### copy-on-write private memory is allocated
 --- old
-    if (!copy_ok && (base == VIBEOS_NT_PAGE_WRITECOPY || base == VIBEOS_NT_PAGE_EXECUTE_WRITECOPY)) {
+         (copies && (want == 0u || (type & VIBEOS_NT_MEM_RESERVE))))) {
 +++ new
-    if (0) {
+         0)) {
 
 ### a guarded no-access page is allowed
 --- old
@@ -380,6 +378,20 @@ nt_page_as(ps, &v, page, was) == 0) {
 
 ### a commit in a view of a file is taken (WO-019)
 --- old
-            st = r->backing != VIBEOS_BACKING_SHARED ? VIBEOS_STATUS_ALREADY_COMMITTED
+            st = !(r->alloc_prot & VIBEOS_NT_ALLOC_MEMORY_VIEW) ? VIBEOS_STATUS_ALREADY_COMMITTED
 +++ new
             st = 0 ? VIBEOS_STATUS_ALREADY_COMMITTED
+
+### private pages are committed copy-on-write (WO-077)
+--- old
+        } else if (copies) {
++++ new
+        } else if (0) {
+
+### a reset may run past its reservation (WO-077)
+--- old
+            if (!r || !nt_in_alloc(ps, start, end, r->alloc_base, &reserved)) {
+                st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;   /*
++++ new
+            if (!r) {
+                st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;   /*

@@ -102,8 +102,13 @@ HeapValidate
 InitializeCriticalSection
 InitializeCriticalSectionAndSpinCount
 InitializeCriticalSectionEx
+IsBadCodePtr
+IsBadHugeReadPtr
+IsBadHugeWritePtr
+IsBadReadPtr
 IsBadStringPtrA
 IsBadStringPtrW
+IsBadWritePtr
 LeaveCriticalSection
 LoadLibraryA
 LoadLibraryW

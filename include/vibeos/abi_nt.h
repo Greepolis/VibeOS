@@ -111,6 +111,8 @@ int vibeos_nt_fault(struct ks_regs *frame, const struct vibeos_siginfo *why);
  * the allocation is an image's. Its .bss has no file behind it and is a view
  * all the same. */
 #define VIBEOS_NT_ALLOC_IMAGE 0x10000000u
+/* A view of a section with no file under it, which may be committed again. */
+#define VIBEOS_NT_ALLOC_MEMORY_VIEW 0x08000000u
 
 /* A thread of an NT task is ending, by whatever path: every mutant it owns
  * is abandoned, so the next waiter gets it with STATUS_ABANDONED (#147). */

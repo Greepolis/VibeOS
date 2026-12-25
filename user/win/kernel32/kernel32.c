@@ -904,33 +904,52 @@ BOOL32 FreeLibrary(uint64_t module) {
     return 1;
 }
 
-/* Whether `max` characters at `s` - or up to its terminator - can be read.
- * Windows answers by catching the fault, and there is no exception dispatch
- * until W5: so what is answered here is the part that needs none - a null
- * pointer, or one in the first 64 KiB that nothing maps, is bad - and any
- * other string is read. A bad pointer elsewhere therefore ends the process
- * with its fault instead of being answered TRUE: a wrong answer that is loud,
- * never one that is quiet. */
+/* Can [first, last] be read - or written? One byte of every page is touched,
+ * under a handler as Windows does it (the stub beside lstrlenA's). */
+BOOL32 vibeos_k32_probe(const void *first, const void *last, BOOL32 write);
+
+static BOOL32 bad_ptr(const void *p, uintptr_t size, BOOL32 write) {
+    const uintptr_t at = (uintptr_t)p;
+
+    if (size == 0u) {
+        return 0;
+    }
+    return at == 0u || size - 1u > ~at || !vibeos_k32_probe(p, (const uint8_t *)p + (size - 1u), write);
+}
+
+BOOL32 IsBadReadPtr(const void *p, uintptr_t size) { return bad_ptr(p, size, 0); }
+BOOL32 IsBadWritePtr(void *p, uintptr_t size) { return bad_ptr(p, size, 1); }
+BOOL32 IsBadHugeReadPtr(const void *p, uintptr_t size) { return bad_ptr(p, size, 0); }
+BOOL32 IsBadHugeWritePtr(void *p, uintptr_t size) { return bad_ptr(p, size, 1); }
+BOOL32 IsBadCodePtr(const void *p) { return bad_ptr(p, 1u, 0); }
+
+/* `max` characters, or up to the terminator. */
 BOOL32 IsBadStringPtrA(const char *str, uintptr_t max) {
-    const volatile char *s = str;   /* read, not optimised away */
     uintptr_t i;
 
-    if ((uintptr_t)s < 0x10000u) {
-        return max != 0u;
-    }
-    for (i = 0; i < max && s[i]; i++) {
+    for (i = 0; i < max; i++) {
+        if ((i == 0u || ((uintptr_t)(str + i) & 0xFFFu) == 0u) && bad_ptr(str + i, 1u, 0)) {
+            return 1;
+        }
+        if (!str[i]) {
+            break;
+        }
     }
     return 0;
 }
 
 BOOL32 IsBadStringPtrW(const uint16_t *str, uintptr_t max) {
-    const volatile uint16_t *s = str;
     uintptr_t i;
 
-    if ((uintptr_t)s < 0x10000u) {
-        return max != 0u;
-    }
-    for (i = 0; i < max && s[i]; i++) {
+    for (i = 0; i < max; i++) {
+        /* The first of a page may have begun on the one before. */
+        if ((i == 0u || ((uintptr_t)(str + i) & 0xFFFu) <= 1u || ((uintptr_t)(str + i) & 0xFFFu) == 0xFFFu) &&
+            bad_ptr(str + i, 2u, 0)) {
+            return 1;
+        }
+        if (!str[i]) {
+            break;
+        }
     }
     return 0;
 }
@@ -1230,9 +1249,16 @@ uint64_t VirtualQuery(const void *addr, void *info, uint64_t len) {
  * NtRead/WriteVirtualMemory with Win32's shape. A partial copy is a failure
  * here, though its status is only a warning: the count says how far it got. */
 
+/* `done` first: a buffer of the caller's with a bad page in it is refused before
+ * the service counts anything, and Windows says that nothing was moved. */
 BOOL32 ReadProcessMemory(uint64_t process, const void *addr, void *buf, uint64_t size,
                          uint64_t *done) {
-    NTSTATUS_T st = NtReadVirtualMemory(process, (uint64_t)(uintptr_t)addr, buf, size, done);
+    NTSTATUS_T st;
+
+    if (done) {
+        *done = 0;
+    }
+    st = NtReadVirtualMemory(process, (uint64_t)(uintptr_t)addr, buf, size, done);
 
     return st != 0 ? fail(st) : 1;
 }
@@ -1247,6 +1273,9 @@ BOOL32 WriteProcessMemory(uint64_t process, void *addr, const void *buf, uint64_
     NTSTATUS_T st;
     int changed = 0;
 
+    if (done) {
+        *done = 0;
+    }
     if (!VirtualQueryEx(process, addr, &mbi, sizeof(mbi))) {
         return 0;
     }
@@ -1308,8 +1337,13 @@ uint64_t CreateFileMappingW(uint64_t file, const void *sa, uint32_t protect, uin
     uint64_t h = 0;
     int64_t size = (int64_t)(((uint64_t)size_hi << 32) | size_lo);
     uint32_t sec = protect & SEC_MASK, page = protect & ~SEC_MASK;
-    void *oa = attributes_w(&n, name, inherits(sa), 1);
+    void *oa;
 
+    if (page == VIBEOS_NT_PAGE_EXECUTE) {   /* the kernel takes it, this never has */
+        set_error(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    oa = attributes_w(&n, name, inherits(sa), 1);
     if (!oa) {
         return 0;
     }
@@ -1340,9 +1374,14 @@ uint64_t OpenFileMappingW(uint32_t access, BOOL32 inherit, const uint16_t *name)
         set_error(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    /* FILE_MAP_* are the section's rights by number; FILE_MAP_COPY reads. */
-    if (access & FILE_MAP_COPY) {
-        access = (access & ~FILE_MAP_COPY) | FILE_MAP_READ;
+    /* FILE_MAP_* are the section's rights by number, but for two: alone,
+     * FILE_MAP_COPY reads - with others the bit is SECTION_QUERY - and
+     * FILE_MAP_EXECUTE is a number of its own. */
+    if (access == FILE_MAP_COPY) {
+        access = FILE_MAP_READ;
+    }
+    if (access & FILE_MAP_EXECUTE) {
+        access = (access & ~FILE_MAP_EXECUTE) | SECTION_MAP_EXECUTE_K32;
     }
     oa = attributes_w(&n, name, inherit, 0);
     return oa ? opened(NtOpenSection(&h, access, oa), &h) : 0;
@@ -1990,7 +2029,8 @@ int32_t lstrlenW(const uint16_t *s);
 __attribute__((used)) int32_t vibeos_k32_strlen_fault(const uint32_t *rec, void *frame, uint8_t *ctx, void *disp) {
     (void)frame;
     (void)disp;
-    if (rec[0] != 0xC0000005u || (rec[1] & 0x66u) != 0u) {
+    /* A guard page is one too, and is gone once touched, as on Windows. */
+    if ((rec[0] != 0xC0000005u && rec[0] != 0x80000001u) || (rec[1] & 0x66u) != 0u) {
         return 1;   /* ExceptionContinueSearch: not a bad pointer, or an unwind */
     }
     *(uint64_t *)(void *)(ctx + 0x78) = 0;            /* Rax */
@@ -2012,6 +2052,23 @@ __attribute__((used)) int32_t vibeos_k32_strlen_fault(const uint32_t *rec, void 
     "jmp 1b\n"                                              \
     "2:\tret\n\t"                                           \
     ".seh_endproc\n\t"
+
+/* vibeos_k32_probe(first, last, write): 1, or the handler's 0. */
+__asm__(".text\n\t.globl vibeos_k32_probe\n\t.p2align 4\n\t.seh_proc vibeos_k32_probe\nvibeos_k32_probe:\n\t"
+        ".seh_handler vibeos_k32_strlen_fault, @except\n\t.seh_endprologue\n\t"
+        "movl %r8d,%r9d\n\t"
+        "leaq 2f(%rip),%r8\n"
+        "1:\tmovb (%rcx),%al\n\t"
+        "testl %r9d,%r9d\n\t"
+        "je 3f\n\t"
+        "lock orb $0,(%rcx)\n"       /* a store that changes nothing, whoever else writes there */
+        "3:\torq $0xFFF,%rcx\n\t"
+        "cmpq %rdx,%rcx\n\t"
+        "jae 4f\n\t"
+        "incq %rcx\n\t"
+        "jmp 1b\n"
+        "4:\tmovl $1,%eax\n"
+        "2:\tret\n\t.seh_endproc\n\t");
 
 __asm__(".text\n\t" K32_STRLEN("lstrlenA", "cmpb $0,(%rcx,%rax)") K32_STRLEN("lstrlenW", "cmpw $0,(%rcx,%rax,2)"));
 

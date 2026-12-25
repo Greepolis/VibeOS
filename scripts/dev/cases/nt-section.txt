@@ -171,3 +171,27 @@
     if ((need & ~granted) != 0u) {
 +++ new
     if (0) {
+
+### a writable view needs the right to read too (WO-077)
+--- old
+        *need = NT_SECTION_MAP_WRITE;   /*
++++ new
+        *need |= NT_SECTION_MAP_WRITE;   /*
+
+### a view of memory is one of a file (WO-077)
+--- old
+    t.alloc_prot = protect | (sec->of_file ? 0u : VIBEOS_NT_ALLOC_MEMORY_VIEW);
++++ new
+    t.alloc_prot = protect;
+
+### a section is neither reserved nor committed (WO-077)
+--- old
+                                     : kind != NT_SEC_COMMIT && kind != NT_SEC_RESERVE)) {
++++ new
+                                     : 0)) {
+
+### a file's section forgets how its pages are cached (WO-077)
+--- old
+        ctx.attributes = NT_SEC_FILE | (attributes & (NT_SEC_NOCACHE | NT_SEC_WRITECOMBINE));
++++ new
+        ctx.attributes = NT_SEC_FILE;

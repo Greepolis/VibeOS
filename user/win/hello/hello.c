@@ -1385,6 +1385,10 @@ static const char *heap_volume_check(void) {
     return copy_check();
 }
 
+__declspec(dllimport) int32_t ReadProcessMemory(uint64_t, const void *, void *, uint64_t, uint64_t *);
+__declspec(dllimport) int32_t IsBadReadPtr(const void *p, uintptr_t size);
+__declspec(dllimport) int32_t IsBadWritePtr(void *p, uintptr_t size);
+
 static const char *kernel32_check(void) {
     int64_t ft = 0;
     uint16_t d = 0, t = 0;
@@ -1397,6 +1401,21 @@ static const char *kernel32_check(void) {
     if (!DosDateTimeToFileTime(0x5D98u, 0x93C5u, &ft) || !FileTimeToDosDateTime(&ft, &d, &t) || d != 0x5D98u ||
         t != 0x93C5u || ft != 134426106100000000ll || DosDateTimeToFileTime(0, 0, &ft)) {
         return "NT_HELLO_FAIL k32_dos_time\n";
+    }
+    /* WO-077: asked under a handler, so a bad one is an answer and not a fault. */
+    {
+        uint8_t *low = (uint8_t *)(uintptr_t)vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_PEB);
+
+        if (IsBadReadPtr(0, 0) || !IsBadReadPtr(0, 1u) || !IsBadReadPtr((void *)(uintptr_t)0xDEADBEEFu, 4u) ||
+            IsBadReadPtr(text, sizeof(text)) || IsBadWritePtr(text, sizeof(text)) || IsBadReadPtr(low, 8u) ||
+            IsBadReadPtr((void *)(uintptr_t)kernel32_check, 16u) ||
+            !IsBadWritePtr((void *)(uintptr_t)kernel32_check, 16u)) {
+            return "NT_HELLO_FAIL k32_bad_ptr\n";
+        }
+        s1 = 7u;
+        if (ReadProcessMemory(VIBEOS_NT_CURRENT_PROCESS, text, (void *)(uintptr_t)0xDEADBEEFu, 4u, &s1) || s1 != 0u) {
+            return "NT_HELLO_FAIL k32_read_process\n";
+        }
     }
     info[0] = 156u;
     info[39] = 0xEEEEEEEEu;   /* the four bytes after the structure */

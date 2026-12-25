@@ -26,6 +26,7 @@
 #define NT_SEC_RESERVE               0x04000000u
 #define NT_SEC_COMMIT                0x08000000u
 #define NT_SEC_NOCACHE               0x10000000u
+#define NT_SEC_WRITECOMBINE          0x40000000u
 #define NT_SECTION_QUERY             0x0001u
 #define NT_SECTION_MAP_WRITE         0x0002u
 #define NT_SECTION_MAP_READ          0x0004u
@@ -116,7 +117,7 @@ static uint32_t view_allowed(uint32_t section, uint32_t view, uint32_t *need) {
     case VIBEOS_NT_PAGE_READONLY:
         return s_read ? 0u : VIBEOS_STATUS_SECTION_PROTECTION;
     case VIBEOS_NT_PAGE_READWRITE:
-        *need |= NT_SECTION_MAP_WRITE;
+        *need = NT_SECTION_MAP_WRITE;   /* alone: a handle that may only write maps this */
         return s_write ? 0u : VIBEOS_STATUS_SECTION_PROTECTION;
     case VIBEOS_NT_PAGE_WRITECOPY:
         /* The copies are the process's own, so reading is all it takes of the
@@ -127,7 +128,7 @@ static uint32_t view_allowed(uint32_t section, uint32_t view, uint32_t *need) {
         *need |= NT_SECTION_MAP_EXECUTE;
         return s_exec ? 0u : VIBEOS_STATUS_SECTION_PROTECTION;
     case VIBEOS_NT_PAGE_EXECUTE_READWRITE:
-        *need |= NT_SECTION_MAP_EXECUTE | NT_SECTION_MAP_WRITE;
+        *need = NT_SECTION_MAP_EXECUTE | NT_SECTION_MAP_WRITE;
         return s_exec && s_write ? 0u : VIBEOS_STATUS_SECTION_PROTECTION;
     case VIBEOS_NT_PAGE_EXECUTE_WRITECOPY:
         *need |= NT_SECTION_MAP_EXECUTE;
@@ -169,7 +170,7 @@ static long create_data_section(uint64_t out, uint32_t want, uint64_t oa, uint64
     }
     ctx.data = 1u;
     ctx.protect = protect;
-    ctx.attributes = (attributes & NT_SEC_RESERVE) ? NT_SEC_RESERVE : NT_SEC_COMMIT;
+    ctx.attributes = attributes;
     if (file_h == 0u) {
         /* Memory alone: a size is required, and the file it lives in is as
          * long as the size in whole pages - the pages its views map. */
@@ -223,7 +224,8 @@ static long create_data_section(uint64_t out, uint32_t want, uint64_t oa, uint64
             return NT_STATUS(VIBEOS_STATUS_SECTION_TOO_BIG);
         }
         ctx.shared = 0u;
-        ctx.attributes |= NT_SEC_FILE;
+        /* A file is there already, neither to reserve nor to commit. */
+        ctx.attributes = NT_SEC_FILE | (attributes & (NT_SEC_NOCACHE | NT_SEC_WRITECOMBINE));
     }
     ctx.size = size;
     r = nt_create_common(&g_nt_section_ops, out, want, oa, 0, section_init, &ctx);
@@ -242,8 +244,15 @@ static long nt_create_section(uint64_t out, uint64_t want, uint64_t oa, uint64_t
     long r;
     int pr;
 
-    if ((attributes & NT_SEC_IMAGE) &&
-        (attributes & (NT_SEC_COMMIT | NT_SEC_RESERVE | NT_SEC_NOCACHE))) {
+    /* An image, on whose pages only "no cache" may be said - with it, an image
+     * not to be run - or memory either reserved or committed, one of the two.
+     * SEC_FILE is Windows' own to say, and large pages are not to be had. */
+    const uint32_t kind = (uint32_t)attributes & (NT_SEC_COMMIT | NT_SEC_RESERVE);
+
+    if ((attributes & ~(uint64_t)(NT_SEC_IMAGE | NT_SEC_COMMIT | NT_SEC_RESERVE | NT_SEC_NOCACHE |
+                                  NT_SEC_WRITECOMBINE)) != 0u ||
+        ((attributes & NT_SEC_IMAGE) ? kind != 0u || (attributes & NT_SEC_WRITECOMBINE)
+                                     : kind != NT_SEC_COMMIT && kind != NT_SEC_RESERVE)) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER_6);
     }
     if (!(attributes & NT_SEC_IMAGE)) {
@@ -303,7 +312,7 @@ static long nt_open_section(uint64_t out, uint64_t want, uint64_t oa) {
  * given (a multiple of 64 KiB) or wherever there is room. */
 typedef struct {
     uint64_t size;
-    uint32_t data, shared, protect;
+    uint32_t data, shared, protect, of_file;
 } section_view_t;
 
 static long map_data_view(const section_view_t *sec, vibeos_file_t *file, uint32_t granted,
@@ -352,12 +361,12 @@ static long map_data_view(const section_view_t *sec, vibeos_file_t *file, uint32
         return NT_STATUS(VIBEOS_STATUS_INVALID_VIEW_SIZE);
     }
     len = (want_size + 0xFFFull) & ~0xFFFull;
-    (void)nt_prot_to_region(protect, 1, &access);
+    (void)nt_prot_to_region(protect, &access);
     t.prot = access;
     t.backing_id = 0;
     t.backing_offset = 0;
     t.user_prot = protect;
-    t.alloc_prot = protect;
+    t.alloc_prot = protect | (sec->of_file ? 0u : VIBEOS_NT_ALLOC_MEMORY_VIEW);
 
     ks_mm_lock(ps);
     if (want_base != 0u) {
@@ -421,7 +430,7 @@ static long nt_map_view_of_section(uint64_t sec_h, uint64_t process, uint64_t ba
                                    uint64_t zero_bits, uint64_t commit, uint64_t offset_u,
                                    uint64_t size_u, uint64_t protect) {
     vibeos_file_t *f, *file;
-    section_view_t sec = { 0, 0, 0, 0 };
+    section_view_t sec = { 0, 0, 0, 0, 0 };
     uint64_t want_base = 0, base = 0, size = 0;
     uint32_t st, granted = 0, need = 0;
     nt_ob_t *o;
@@ -434,7 +443,7 @@ static long nt_map_view_of_section(uint64_t sec_h, uint64_t process, uint64_t ba
     if (zero_bits > 21u && zero_bits < 32u) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER_4);
     }
-    st = nt_handle_ref(sec_h, &g_nt_section_ops, NT_SECTION_MAP_READ, &f, &granted);
+    st = nt_handle_ref(sec_h, &g_nt_section_ops, 0, &f, &granted);   /* its rights: view_allowed's */
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
@@ -447,6 +456,7 @@ static long nt_map_view_of_section(uint64_t sec_h, uint64_t process, uint64_t ba
         sec.data = o->u.sec.data;
         sec.shared = o->u.sec.shared;
         sec.protect = o->u.sec.protect;
+        sec.of_file = o->u.sec.attributes & NT_SEC_FILE;
     }
     nt_ob_unlock();
     vibeos_file_put(f);

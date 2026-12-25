@@ -4153,6 +4153,22 @@ static void t_virtual_memory(void) {
                valloc(&x, &xs, 0, VIBEOS_NT_MEM_RESERVE | VIBEOS_NT_MEM_WRITE_WATCH,
                       VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_NOT_SUPPORTED),
            "no type, a reset in an allocation, ZeroBits past 21, a write watch");
+    {
+        uint64_t rb = 0, rz = 0x4000u;
+
+        expect(valloc(&rb, &rz, 0, VIBEOS_NT_MEM_RESERVE, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   (rz = 0x2000u, valloc(&rb, &rz, 0, VIBEOS_NT_MEM_RESET, VIBEOS_NT_PAGE_NOACCESS)) ==
+                       ST(VIBEOS_STATUS_SUCCESS) &&
+                   (rz = 0x5000u, valloc(&rb, &rz, 0, VIBEOS_NT_MEM_RESET, VIBEOS_NT_PAGE_NOACCESS)) ==
+                       ST(VIBEOS_STATUS_CONFLICTING_ADDRESSES),
+               "a reset of reserved pages has nothing to do, one past them is refused");
+        rz = 0x1000u;
+        expect(valloc(&rb, &rz, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_WRITECOPY) ==
+                   ST(VIBEOS_STATUS_INVALID_PAGE_PROTECTION),
+               "nor is a reserved page committed copy-on-write");
+        rz = 0;
+        (void)vfree(&rb, &rz, VIBEOS_NT_MEM_RELEASE);
+    }
     xs = 0;
     expect(valloc(&x, &xs, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READWRITE) ==
                ST(VIBEOS_STATUS_INVALID_PARAMETER), "a size of zero");
@@ -4915,12 +4931,44 @@ static void t_data_sections(void) {
                m.region_size == 0x5000u,
            "a view is an allocation of its own, mapped memory");
 
+    /* What a section may be said to be (kernel32:virtual, WO-077). */
+    {
+        static const uint32_t bad[] = { 0u, 0x0C000000u, 0x10000000u, 0x40000000u, 0x08800000u, 0x88000000u,
+                                        0x09000000u, 0x41000000u };
+        uint32_t i, wrong = 0;
+
+        for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+            uint64_t sx = 0;
+
+            wrong += sec_create(&sx, 0, 0x1000u, VIBEOS_NT_PAGE_READWRITE, bad[i], 0) !=
+                     ST(VIBEOS_STATUS_INVALID_PARAMETER_6);
+        }
+        expect(wrong == 0u, "a section neither reserved nor committed, both, a file by its caller's word, large pages");
+    }
+
     /* Copy-on-write: the process's own copy, which nobody else sees. */
     expect(sec_map(s1, &b3, ~0ull, &z3, VIBEOS_NT_PAGE_WRITECOPY) == ST(VIBEOS_STATUS_SUCCESS) &&
                kf_peek(b3 + 0x1234u, &y, 1) == 0 && y == 'Q' && kf_poke(b3 + 0x1234u, &w, 1) == 0 &&
                kf_peek(b1 + 0x1234u, &y, 1) == 0 && y == 'Q' &&
                kf_peek(b3 + 0x1234u, &y, 1) == 0 && y == 'W',
            "a copy-on-write view starts with the section's bytes and keeps its stores");
+
+    x = b3;
+    xs = 0x1000u;
+    expect(valloc(&x, &xs, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_WRITECOPY) == ST(VIBEOS_STATUS_SUCCESS),
+           "and of memory alone it may be committed again, as it was");
+    /* Opened to be written only: FILE_MAP_WRITE's handle. */
+    {
+        uint64_t out = kf_ualloc(8), bo = 0, zo = 0, only;
+
+        (void)nt(VIBEOS_NT_NR_NtOpenSection, out, 0x0002u /* SECTION_MAP_WRITE */,
+                 oattr("\\BaseNamedObjects\\vibesec", 0), 0, 0);
+        only = *(uint64_t *)kf_uptr(out);
+        expect(sec_map(only, &bo, ~0ull, &zo, VIBEOS_NT_PAGE_READONLY) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+                   sec_map(only, &bo, ~0ull, &zo, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   sec_unmap(bo) == ST(VIBEOS_STATUS_SUCCESS),
+               "a handle with SECTION_MAP_WRITE alone maps a writable view, and no other (WO-077)");
+    }
 
     /* Opened by its name: the same memory. */
     {
@@ -4986,9 +5034,7 @@ static void t_data_sections(void) {
                "a writable view of a read-only section, through a handle with every right");
         zr = 0;
         expect(sec_map(sr, &br, ~0ull, &zr, VIBEOS_NT_PAGE_WRITECOPY) == ST(VIBEOS_STATUS_SUCCESS) &&
-                   kf_poke(br, &q, 1) == 0 && (xs = 0x1000u, x = br, 1) &&
-                   valloc(&x, &xs, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READONLY) ==
-                       ST(VIBEOS_STATUS_ALREADY_COMMITTED) && sec_unmap(br) == ST(VIBEOS_STATUS_SUCCESS),
+                   kf_poke(br, &q, 1) == 0 && sec_unmap(br) == ST(VIBEOS_STATUS_SUCCESS),
                "a copy-on-write view of it: reading is all that takes (WO-019)");
     }
     /* #149: an execute-only section has nothing to read. */
@@ -5052,14 +5098,28 @@ static void t_data_sections(void) {
                ST(VIBEOS_STATUS_SECTION_TOO_BIG), "a section longer than a file nobody can grow");
     expect(sec_create(&s3, 0, 0, VIBEOS_NT_PAGE_WRITECOPY, 0x08000000u, fh) == ST(VIBEOS_STATUS_SUCCESS) &&
                sec_query(s3, 0, sizeof(sb), &sb) == ST(VIBEOS_STATUS_SUCCESS) && sb.size == 12u &&
-               sb.attributes == (0x08000000u | 0x00800000u),
-           "a copy-on-write section of the file: its size, SEC_FILE");
+               sb.attributes == 0x00800000u,
+           "a copy-on-write section of the file: its size, SEC_FILE and not SEC_COMMIT");
+    {
+        uint64_t sx = 0;
+
+        expect(sec_create(&sx, 0, 0, VIBEOS_NT_PAGE_READONLY, 0x14000000u, fh) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   sec_query(sx, 0, sizeof(sb), &sb) == ST(VIBEOS_STATUS_SUCCESS) && sb.attributes == 0x10800000u &&
+                   sec_create(&sx, 0, 0x1000u, VIBEOS_NT_PAGE_READWRITE, 0x44000000u, 0) ==
+                       ST(VIBEOS_STATUS_SUCCESS) &&
+                   sec_query(sx, 0, sizeof(sb), &sb) == ST(VIBEOS_STATUS_SUCCESS) && sb.attributes == 0x44000000u,
+               "how its pages are cached is kept and reported (WO-077)");
+    }
     bx = 0;
     zx = 0;
     expect(sec_map(s3, &bx, ~0ull, &zx, VIBEOS_NT_PAGE_WRITECOPY) == ST(VIBEOS_STATUS_SUCCESS) &&
                zx == 0x1000u && kf_peek(bx, text, 12) == 0 && memcmp(text, "twelve bytes", 12) == 0 &&
                kf_peek(bx + 12u, &y, 1) == 0 && y == 0 && kf_poke(bx, &w, 1) == 0,
            "its view holds the file's bytes, zeros after them, and takes a store of its own");
+    x = bx;
+    xs = 0x1000u;
+    expect(valloc(&x, &xs, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READONLY) ==
+               ST(VIBEOS_STATUS_ALREADY_COMMITTED), "and is not committed again: a file's is, already");
     {
         uint64_t fe = 0, se = 0;
 
