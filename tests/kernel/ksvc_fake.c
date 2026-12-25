@@ -1432,6 +1432,14 @@ int ks_copy_user_string(uint64_t uptr, char *dst, int max) {
 }
 
 void ks_mm_lock(vibeos_procstate_t *ps) { ps->mm->mm_busy = 1u; }
+uint64_t ks_mm_lock_exiting(vibeos_procstate_t *ps) {
+    ks_mm_lock(ps);
+    return 0;
+}
+void ks_mm_unlock_exiting(vibeos_procstate_t *ps, uint64_t was) {
+    (void)was;
+    ks_mm_unlock(ps);
+}
 /* A lock already held is one the fake would wait on for ever: the caller
  * is told what a signal would tell it on the machine (M-316). */
 int ks_mm_lock_other(vibeos_procstate_t *ps) {

@@ -62,8 +62,12 @@ static const struct {
     { nt_key_rows, &nt_key_row_count },
 };
 
+int nt_user_there(uint64_t base, uint64_t len, int write) { return ks_user_ok(base, len, write); }
+
 int nt_user_ok(uint64_t base, uint64_t len, int write) {
-    return ks_user_ok(base, len, write);
+    /* The stack's next page is a guard until somebody touches it, and a
+     * system call told to write there is somebody (WO-120). */
+    return nt_user_there(base, len, write) || (nt_stack_reach(base, len) && nt_user_there(base, len, write));
 }
 
 /* The only two places this personality touches a program's memory: the range

@@ -22,14 +22,14 @@ SINK = re.compile(r"^(vibeos_uaccess_\w+|ks_copy_\w*user\w*|ks_user_cmpxchg32|nt
                   r"hw_copy_\w*user\w*|vibeos_pipe_(?:read|write|peek|splice)\w*)$")
 CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
 FUNC = re.compile(r"^(?!typedef|struct|enum|union|#)[A-Za-z_][\w \*]*?\b([A-Za-z_]\w*)\s*\(")
-LOCK = re.compile(r"\b(ks_mm_lock|ks_mm_lock_other|nt_mm_lock)\s*\(")
+LOCK = re.compile(r"\b(ks_mm_lock|ks_mm_lock_other|ks_mm_lock_exiting|nt_mm_lock)\s*\(")
 
 # "function -> callee": why the path does not touch user memory there.
 ALLOWED = {
     "map_data_view -> nt_copy_out": "after the unlock; the lock is taken once more to undo the view",
 }
 # Taking the lock is not holding it: what the wait does, it does before.
-LOCKS = ("ks_mm_lock", "ks_mm_lock_other", "nt_mm_lock")
+LOCKS = ("ks_mm_lock", "ks_mm_lock_other", "ks_mm_lock_exiting", "nt_mm_lock")
 
 
 def strip(text):

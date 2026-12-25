@@ -613,12 +613,36 @@ void vibeos_k32_contexts_gone(void);   /* actctx.c */
 void *vibeos_k32_context_start(void *start, void **param);
 void vibeos_k32_context_unstart(void *param);
 
+/* SizeOfStackReserve or SizeOfStackCommit of the program: what a thread gets
+ * when nobody says (WO-120). */
+uint64_t GetModuleHandleW(const uint16_t *name);
+
+static uint64_t stack_default(uint32_t off) {
+    const uint8_t *image = (const uint8_t *)GetModuleHandleW(0);
+    uint64_t v = 0;
+    uint32_t i;
+
+    if (image) {
+        image += *(const uint32_t *)(const void *)(image + 0x3C) + 24u + off;
+        for (i = 0; i < 8u; i++) {
+            v |= (uint64_t)image[i] << (8u * i);
+        }
+    }
+    return v;
+}
+
 uint64_t CreateRemoteThread(uint64_t process, const void *sa, size_t stack, void *start, void *param,
                             uint32_t flags, uint32_t *tid) {
     named_t n;
     uint64_t h = 0;
     NTSTATUS_T st;
     void *const own = start;
+    /* The size is what is committed, or with STACK_SIZE_PARAM_IS_A_RESERVATION
+     * what is reserved; the other is the program's own. */
+    uint64_t commit = (flags & 0x10000u) ? 0u : stack, reserve = (flags & 0x10000u) ? stack : 0u;
+
+    commit = commit ? commit : stack_default(80u);
+    reserve = reserve ? reserve : stack_default(72u);
 
     if (process == VIBEOS_NT_CURRENT_PROCESS) {
         start = vibeos_k32_context_start(start, &param);   /* a thread begins in its maker's context */
@@ -626,7 +650,7 @@ uint64_t CreateRemoteThread(uint64_t process, const void *sa, size_t stack, void
     (void)attributes_w(&n, 0, inherits(sa), 0);
     st = NtCreateThreadEx(&h, 0x001FFFFFu /* THREAD_ALL_ACCESS */, n.oa, process,
                           start, param, (flags & 4u) ? 1u : 0u /* CREATE_SUSPENDED */, 0,
-                          (flags & 0x10000u) ? 0 : stack, (flags & 0x10000u) ? stack : 0, 0);
+                          commit, reserve, 0);
     if (failed(st)) {
         if (start != own) {
             vibeos_k32_context_unstart(param);
@@ -1345,14 +1369,18 @@ void *MapViewOfFileEx(uint64_t mapping, uint32_t access, uint32_t off_hi, uint32
     uint32_t page;
     NTSTATUS_T st;
 
-    if (access & FILE_MAP_COPY) {
-        page = VIBEOS_NT_PAGE_WRITECOPY;
-    } else if (access & FILE_MAP_WRITE) {
+    /* The strongest asked for decides: copy-on-write only when it is all that
+     * was, and a request for none of them is a view nobody can touch. */
+    if (access & FILE_MAP_WRITE) {
         page = VIBEOS_NT_PAGE_READWRITE;
-    } else {
+    } else if (access & FILE_MAP_READ) {
         page = VIBEOS_NT_PAGE_READONLY;
+    } else if ((access & (FILE_MAP_COPY | SECTION_MAP_EXECUTE_K32)) == FILE_MAP_COPY) {
+        page = VIBEOS_NT_PAGE_WRITECOPY;
+    } else {
+        page = VIBEOS_NT_PAGE_NOACCESS;
     }
-    if (access & FILE_MAP_EXECUTE) {
+    if ((access & FILE_MAP_EXECUTE) && page != VIBEOS_NT_PAGE_NOACCESS) {
         page <<= 4;   /* READONLY to EXECUTE_READ, and so on: Windows' own encoding */
     }
     st = NtMapViewOfSection(mapping, VIBEOS_NT_CURRENT_PROCESS, &base, 0, 0, &off, &size, 1, 0,

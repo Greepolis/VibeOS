@@ -104,7 +104,6 @@ static uint32_t view_allowed(uint32_t section, uint32_t view, uint32_t *need) {
     const int s_exec = (s & (VIBEOS_NT_PAGE_EXECUTE | VIBEOS_NT_PAGE_EXECUTE_READ |
                              VIBEOS_NT_PAGE_EXECUTE_READWRITE | VIBEOS_NT_PAGE_EXECUTE_WRITECOPY)) != 0u;
     const int s_write = (s & (VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_EXECUTE_READWRITE)) != 0u;
-    const int s_copy = s_write || (s & (VIBEOS_NT_PAGE_WRITECOPY | VIBEOS_NT_PAGE_EXECUTE_WRITECOPY)) != 0u;
     /* Every protection but execute-only and no-access lets the section be
      * read. A read-only view of an execute-only section was granted, which
      * the section's own protection refuses (issue #149). */
@@ -120,7 +119,9 @@ static uint32_t view_allowed(uint32_t section, uint32_t view, uint32_t *need) {
         *need |= NT_SECTION_MAP_WRITE;
         return s_write ? 0u : VIBEOS_STATUS_SECTION_PROTECTION;
     case VIBEOS_NT_PAGE_WRITECOPY:
-        return s_copy ? 0u : VIBEOS_STATUS_SECTION_PROTECTION;
+        /* The copies are the process's own, so reading is all it takes of the
+         * section: refused of a read-only one until WO-019. */
+        return s_read ? 0u : VIBEOS_STATUS_SECTION_PROTECTION;
     case VIBEOS_NT_PAGE_EXECUTE:
     case VIBEOS_NT_PAGE_EXECUTE_READ:
         *need |= NT_SECTION_MAP_EXECUTE;
@@ -130,7 +131,7 @@ static uint32_t view_allowed(uint32_t section, uint32_t view, uint32_t *need) {
         return s_exec && s_write ? 0u : VIBEOS_STATUS_SECTION_PROTECTION;
     case VIBEOS_NT_PAGE_EXECUTE_WRITECOPY:
         *need |= NT_SECTION_MAP_EXECUTE;
-        return s_exec && s_copy ? 0u : VIBEOS_STATUS_SECTION_PROTECTION;
+        return s_exec && s_read ? 0u : VIBEOS_STATUS_SECTION_PROTECTION;
     default:
         return VIBEOS_STATUS_INVALID_PAGE_PROTECTION;
     }
@@ -323,11 +324,14 @@ static long map_data_view(const section_view_t *sec, vibeos_file_t *file, uint32
     if (st == 0u && (protect & ~(0xFFu | VIBEOS_NT_PAGE_NOCACHE | VIBEOS_NT_PAGE_WRITECOMBINE))) {
         st = VIBEOS_STATUS_INVALID_PAGE_PROTECTION;
     }
-    if (st != 0u) {
-        return NT_STATUS(st);
-    }
+    /* The handle's rights before the section's protection: of a read-only
+     * mapping, whose handle CreateFileMapping gave no right to write, a
+     * writable view is ERROR_ACCESS_DENIED. */
     if ((granted & need) != need) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
+    }
+    if (st != 0u) {
+        return NT_STATUS(st);
     }
     if (nt_copy_in(&want_base, base_u, sizeof(want_base)) != 0 ||
         nt_copy_in(&want_size, size_u, sizeof(want_size)) != 0 ||
@@ -419,7 +423,7 @@ static long nt_map_view_of_section(uint64_t sec_h, uint64_t process, uint64_t ba
     vibeos_file_t *f, *file;
     section_view_t sec = { 0, 0, 0, 0 };
     uint64_t want_base = 0, base = 0, size = 0;
-    uint32_t st, granted = 0;
+    uint32_t st, granted = 0, need = 0;
     nt_ob_t *o;
     int rc, me = ks_current();
 
@@ -455,6 +459,13 @@ static long nt_map_view_of_section(uint64_t sec_h, uint64_t process, uint64_t ba
 
         vibeos_file_put(file);
         return r;
+    }
+    /* An image's pages have protections of their own, so the one asked for
+     * decides nothing but the rights the handle needs for it (WO-019). */
+    (void)view_allowed(sec.protect, (uint32_t)protect, &need);
+    if ((need & ~granted) != 0u) {
+        vibeos_file_put(file);
+        return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
     }
     if (nt_copy_in(&want_base, base_u, sizeof(want_base)) != 0) {
         vibeos_file_put(file);

@@ -205,6 +205,10 @@ void ks_mm_lock(vibeos_procstate_t *ps);
  * signal for the caller ends the wait (M-316). */
 int ks_mm_lock_other(vibeos_procstate_t *ps);
 void ks_mm_unlock(vibeos_procstate_t *ps);
+/* The calling thread's own, from its exit: held with interrupts off whatever
+ * they were, and no signal ends the wait. The unlock takes what the lock gave. */
+uint64_t ks_mm_lock_exiting(vibeos_procstate_t *ps);
+void ks_mm_unlock_exiting(vibeos_procstate_t *ps, uint64_t was);
 vibeos_vmspace_t ks_vm(int slot);
 int ks_map_anon(int slot, uint64_t va, vibeos_prot_t prot);
 /* Make the page at `va` of a region the fault would fill from a file - a

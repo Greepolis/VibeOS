@@ -188,3 +188,9 @@
     if (v.slot == ks_current() && thread_live(&v)) {
 +++ new
     if (thread_live(&v)) {
+
+### a thread's stack is all committed from the start (WO-120)
+--- old
+    commit = commit < NT_THREAD_STACK_COMMIT ? NT_THREAD_STACK_COMMIT : commit;
++++ new
+    commit = 0xFF000u;

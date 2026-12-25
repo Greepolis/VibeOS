@@ -340,6 +340,7 @@ void vibeos_nt_thread_exit(int slot) {
     nt_ob_each(&g_nt_mutant_ops, mutant_abandon, &tid);
     nt_ob_unlock();
     nt_change_thread_gone(tid);
+    nt_thread_memory_release(slot);   /* last: nothing of the thread's own is read after it */
 }
 
 /* NtCreateMutant(MutantHandle, DesiredAccess, ObjectAttributes, InitialOwner). */

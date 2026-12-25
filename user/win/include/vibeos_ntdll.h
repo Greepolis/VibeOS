@@ -386,6 +386,9 @@ RTL_API void RtlProcessFlsData(void *data, uint32_t flags);
 RTL_API vibeos_ntstatus_t RtlCreateUserStack(size_t commit, size_t reserve, uint32_t zero_bits, size_t commit_align,
                                              size_t reserve_align, void *initial_teb);
 RTL_API void RtlFreeUserStack(void *allocation);
+RTL_API NTSTATUS_T RtlCreateUserThread(uint64_t process, void *descriptor, uint8_t suspended, uint32_t zero_bits,
+                                       size_t reserve, size_t commit, void *start, void *param, uint64_t *thread,
+                                       uint64_t *client);
 RTL_API __attribute__((noreturn)) void RtlExitUserThread(NTSTATUS_T status);
 RTL_API uint32_t RtlGetThreadErrorMode(void);
 RTL_API void LdrShutdownProcess(void);

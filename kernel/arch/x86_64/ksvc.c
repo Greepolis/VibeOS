@@ -318,10 +318,12 @@ const char *ks_user_range_why_name(uint32_t why) {
  * one is this thread's problem, and a bound that rebooted the machine made any
  * long operation under the lock an unprivileged way to do it. A wait past the
  * old bound says so once in the log. */
-/* `other`: the lock is another process's, taken only to read it. Its
+/* `other`, MM_OTHER: the lock is another process's, taken only to read it. Its
  * holder is not this caller's to wait out for ever (M-316): a path that
  * never releases would leave `ps` reading /proc spinning with no way out,
  * so a signal ends the wait instead and the caller says EINTR. */
+enum { MM_OWN = 0, MM_OTHER = 1, MM_EXITING = 2 };
+
 static int mm_lock_wait(vibeos_procstate_t *ps, int other) {
     uint64_t rflags, spins = 0;
 
@@ -376,7 +378,14 @@ static int mm_lock_wait(vibeos_procstate_t *ps, int other) {
                    (uint64_t)hw_current_task(),
                    "mm lock held long (a0 = holder slot + 1, a1 = waiter slot); still waiting");
         }
-        if (other && hw_current_task() >= 0 && hw_signal_interrupts(hw_current_task())) {
+        /* And a moment in which one is sure to land. Four cores spun here in
+         * step with their timers never taken, and the holder was a fifth
+         * thread, preempted and waiting for any of them (WO-120): halted with
+         * interrupts on, a core takes its next tick and lets it run. */
+        if ((spins & 0xFFFFu) == 0u) {
+            __asm__ __volatile__("sti; hlt; cli" ::: "memory");
+        }
+        if (other == MM_OTHER && hw_current_task() >= 0 && hw_signal_interrupts(hw_current_task())) {
             if (rflags & 0x200ull) {
                 __asm__ __volatile__("sti" ::: "memory");
             }
@@ -386,9 +395,9 @@ static int mm_lock_wait(vibeos_procstate_t *ps, int other) {
          * holds it on return - but a signal that kills the process ends the
          * wait by ending the process (M-316), as Linux's killable wait does.
          * A holder that never releases used to leave its siblings waiting
-         * here past kill -9 for ever. Nothing is held at this point, and exit
-         * does not take this lock. */
-        if (!other && hw_current_task() >= 0) {
+         * here past kill -9 for ever. Nothing is held at this point. Exit
+         * itself waits as MM_EXITING: it is what this would start again. */
+        if (other == MM_OWN && hw_current_task() >= 0) {
             uint32_t sig = hw_signal_fatal(hw_current_task());
 
             if (sig != 0u) {
@@ -400,11 +409,29 @@ static int mm_lock_wait(vibeos_procstate_t *ps, int other) {
 }
 
 void ks_mm_lock(vibeos_procstate_t *ps) {
-    (void)mm_lock_wait(ps, 0);
+    (void)mm_lock_wait(ps, MM_OWN);
 }
 
 int ks_mm_lock_other(vibeos_procstate_t *ps) {
-    return mm_lock_wait(ps, 1) == 0 ? 0 : -VIBEOS_EINTR;
+    return mm_lock_wait(ps, MM_OTHER) == 0 ? 0 : -VIBEOS_EINTR;
+}
+
+/* A thread's own exit. It comes from wherever the thread was - a wait it was
+ * killed out of has interrupts on - and a holder that can be preempted leaves
+ * its siblings spinning for a lock nobody is running to release. */
+uint64_t ks_mm_lock_exiting(vibeos_procstate_t *ps) {
+    uint64_t rflags;
+
+    __asm__ __volatile__("pushfq; popq %0; cli" : "=r"(rflags) : : "memory");
+    (void)mm_lock_wait(ps, MM_EXITING);
+    return rflags;
+}
+
+void ks_mm_unlock_exiting(vibeos_procstate_t *ps, uint64_t was) {
+    ks_mm_unlock(ps);
+    if (was & 0x200ull) {
+        __asm__ __volatile__("sti" ::: "memory");
+    }
 }
 
 void ks_mm_unlock(vibeos_procstate_t *ps) {

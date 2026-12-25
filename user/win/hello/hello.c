@@ -204,10 +204,11 @@ static const char *sec_check(void) {
 static const uint8_t g_untouched[0x3000] = { [0 ... 0x2FFF] = 0x5Au };   /* WO-018: read by nobody but the kernel */
 
 static volatile uint64_t g_thread_saw;
-static volatile uint64_t g_thread_teb;
+static volatile uint64_t g_thread_teb, g_thread_self;
 
 static uint32_t thread_routine(void *param) {
     g_thread_teb = vibeos_nt_teb();
+    g_thread_self = vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_SELF);   /* gone with the thread */
     g_thread_saw = (uint64_t)(uintptr_t)param;
     return 42u;
 }
@@ -462,8 +463,70 @@ static const char *console_check(void) {
     return 0;
 }
 
+/* WO-120: a thread's stack starts with two pages, grows as it is touched - by
+ * the program, and by the kernel told to write there - and has a guard below. */
+static volatile uint32_t g_stack_seen;
+
+static uint64_t stack_now(void) { return vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_STACK_LIMIT); }
+
+static uint32_t __attribute__((noinline)) stack_deeper(uint32_t n) {
+    volatile uint8_t frame[2048];
+
+    frame[0] = (uint8_t)n;
+    return n == 0u ? frame[0] : stack_deeper(n - 1u) + frame[0];
+}
+
+static volatile uint64_t g_stack_low;
+
+static uint32_t stack_routine(void *param) {
+    const uint64_t base = vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_STACK_BASE);
+    uint64_t limit = stack_now(), got = 0;
+    vibeos_nt_memory_basic_t m;
+
+    (void)param;
+    g_stack_low = vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_DEALLOCATION_STACK);
+    g_stack_seen |= base - limit == 0x2000u ? 1u : 0u;
+    g_stack_seen |= stack_deeper(20u) == 210u && base - stack_now() >= 20u * 2048u ? 2u : 0u;
+    limit = stack_now();
+    g_stack_seen |= NtQueryVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, limit - 1u, VIBEOS_NT_MEMORY_BASIC_INFORMATION,
+                                         &m, sizeof(m), &got) == VIBEOS_STATUS_SUCCESS &&
+                            m.protect == (VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_GUARD) ? 4u : 0u;
+    g_stack_seen |= NtQuerySystemTime((void *)(uintptr_t)(limit - 16u)) == VIBEOS_STATUS_SUCCESS &&
+                            stack_now() == limit - 0x1000u ? 8u : 0u;
+    return 0;
+}
+
 static const char *thread_check(void) {
     uint64_t th = 0;
+
+    if (NtCreateThreadEx(&th, 0x001FFFFFu, 0, VIBEOS_NT_CURRENT_PROCESS, (void *)stack_routine, 0, 0, 0, 0, 0, 0) !=
+            VIBEOS_STATUS_SUCCESS || NtWaitForSingleObject(th, 0, 0) != VIBEOS_STATUS_SUCCESS ||
+        g_stack_seen != 15u) {
+        return "NT_HELLO_FAIL thread_stack\n";
+    }
+    (void)NtClose(th);
+    th = 0;
+    /* Its stack goes with it - just after its handle is signalled, so asked
+     * for up to two seconds. */
+    {
+        int64_t ms10 = -100000;
+        uint64_t got = 0;
+        uint32_t i;
+        vibeos_nt_memory_basic_t m;
+
+        for (i = 0, m.state = 0; i < 200u && m.state != 0x10000u /* MEM_FREE */; i++) {
+            if (NtQueryVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, g_stack_low, VIBEOS_NT_MEMORY_BASIC_INFORMATION,
+                                     &m, sizeof(m), &got) != VIBEOS_STATUS_SUCCESS) {
+                break;
+            }
+            if (m.state != 0x10000u) {
+                (void)NtDelayExecution(0, &ms10);
+            }
+        }
+        if (m.state != 0x10000u) {
+            return "NT_HELLO_FAIL thread_stack_kept\n";
+        }
+    }
 
     if (NtCreateThreadEx(&th, 0x001FFFFFu, 0, VIBEOS_NT_CURRENT_PROCESS, (void *)thread_routine,
                          (void *)(uintptr_t)0x5EEDu, 0, 0, 0, 0, 0) != VIBEOS_STATUS_SUCCESS) {
@@ -476,7 +539,7 @@ static const char *thread_check(void) {
         return "NT_HELLO_FAIL thread_ran\n";
     }
     if (g_thread_teb == 0u || g_thread_teb == vibeos_nt_teb() ||
-        vibeos_nt_rd64(g_thread_teb + VIBEOS_TEB_SELF) != g_thread_teb) {
+        g_thread_self != g_thread_teb) {
         return "NT_HELLO_FAIL thread_teb\n";
     }
     if (NtClose(th) != VIBEOS_STATUS_SUCCESS) {

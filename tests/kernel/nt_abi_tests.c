@@ -2201,6 +2201,8 @@ static void recycle_slot(void) {
     ks_id(g_recycle_slot)->pid = ks_id(g_recycle_slot)->tgid = 99u;
 }
 
+static long valloc(uint64_t *base, uint64_t *size, uint64_t zero, uint32_t type, uint32_t prot);   /* below */
+
 static void t_create_thread(void) {
     uint64_t h = 0, routine = kf_ualloc(16), peb = kf_ualloc(64), ntdll_entry = kf_ualloc(16);
     uint64_t teb, sp, v = 0;
@@ -2237,11 +2239,47 @@ static void t_create_thread(void) {
                kf_peek(teb + VIBEOS_TEB_STACK_BASE, &v, 8) == 0 && v > sp &&
                kf_peek(teb + VIBEOS_TEB_STACK_LIMIT, &v, 8) == 0 && v < sp,
            "the TEB names itself, the PEB, the thread, and the stack around its sp");
+    {
+        uint64_t hi = 0, lo = 0;
+        const vibeos_vma_t *guard, *below;
+
+        (void)kf_peek(teb + VIBEOS_TEB_STACK_BASE, &hi, 8);
+        (void)kf_peek(teb + VIBEOS_TEB_DEALLOCATION_STACK, &lo, 8);
+        expect(v == hi - 0x2000u && lo == hi - 0x100000u, "two pages of a megabyte are the stack's yet");
+        guard = vibeos_vma_find(&ks_ps(me)->mm->vmas, v - 1u);
+        below = vibeos_vma_find(&ks_ps(me)->mm->vmas, v - 0x1001u);
+        expect(guard && guard->len == 0x1000u &&
+                   guard->user_prot == (VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_GUARD) && below &&
+                   below->state == VIBEOS_VMA_RESERVED && below->base == lo,
+               "then a guard page, and the rest is reserved (WO-120)");
+    }
     expect(wait1(h, 0) == ST(VIBEOS_STATUS_TIMEOUT), "a running thread's handle is not signalled");
     kf_set_current(child);
     (void)nt(VIBEOS_NT_NR_NtTerminateThread, VIBEOS_NT_CURRENT_THREAD, 77, 0, 0, &how);
     expect(how == KF_EXITED && kf_exit_code() == 77u && !kf_exit_was_group(),
            "NtTerminateThread ends the thread, not the process, with its status");
+    {
+        vibeos_vma_list_t *vm = &ks_ps(me)->mm->vmas;
+        uint64_t lo = 0, up;
+
+        (void)kf_peek(teb + VIBEOS_TEB_DEALLOCATION_STACK, &lo, 8);
+        /* A base the program made up, inside its stack: that is no
+         * allocation, and nothing of it goes. The TEB is one, and goes. */
+        up = lo + 0x1000u;
+        (void)kf_poke(teb + VIBEOS_TEB_DEALLOCATION_STACK, &up, 8);
+        vibeos_nt_thread_exit(child);
+        expect(vibeos_vma_find(vm, lo) && vibeos_vma_find(vm, up) && !vibeos_vma_find(vm, teb),
+               "a thread's end frees its TEB, and no stack that is not an allocation's base");
+        expect(valloc(&teb, &(uint64_t){ VIBEOS_TEB_PAGES * 4096u }, 0,
+                      VIBEOS_NT_MEM_RESERVE | VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READWRITE) ==
+                       ST(VIBEOS_STATUS_SUCCESS) &&
+                   kf_poke(teb + VIBEOS_TEB_DEALLOCATION_STACK, &lo, 8) == 0,
+               "a TEB again, telling the truth");
+        (void)ks_gs_set(child, teb);
+        vibeos_nt_thread_exit(child);
+        expect(!vibeos_vma_find(vm, lo) && !vibeos_vma_find(vm, sp) && !vibeos_vma_find(vm, teb),
+               "and its whole stack, reserved pages and guard with it (WO-120)");
+    }
     kf_set_current(me);
     (void)vibeos_task_transition((uint32_t)child, VIBEOS_TASK_ZOMBIE, "test");
     (void)vibeos_task_transition((uint32_t)child, VIBEOS_TASK_FREE, "test");
@@ -2883,13 +2921,15 @@ static void t_raise_exception(void) {
            "a second chance ends the process with the exception's code");
 }
 
+static uint32_t g_section_want = 0x000F001Fu;
+
 static long create_section(uint64_t *h, uint32_t attributes, uint64_t file) {
     uint64_t out = kf_ualloc(8);
     uint64_t rest[3] = { 0x02u /* PAGE_READONLY */, attributes, file };
     long r;
 
     kf_next_sp(stack_args(rest, 3));
-    r = nt(VIBEOS_NT_NR_NtCreateSection, out, 0x000F001Fu, 0, 0, 0);
+    r = nt(VIBEOS_NT_NR_NtCreateSection, out, g_section_want, 0, 0, 0);
     *h = *(uint64_t *)kf_uptr(out);
     return r;
 }
@@ -2897,9 +2937,11 @@ static long create_section(uint64_t *h, uint32_t attributes, uint64_t file) {
 #ifdef VIBEOS_PE_FIXTURE_DIR
 /* Only the fixture's part of t_sections maps a view: without mingw-w64 there is
  * no image to map, and the helper would be defined for nothing. */
+static uint32_t g_view_protect = 0x02u;
+
 static long map_view(uint64_t sec, uint64_t process, uint64_t *base, uint64_t *size) {
     uint64_t b = kf_ualloc(8), s = kf_ualloc(8);
-    uint64_t rest[6] = { 0, 0, s, 1, 0, 0x02u };
+    uint64_t rest[6] = { 0, 0, s, 1, 0, g_view_protect };
 
     *(uint64_t *)kf_uptr(b) = 0;
     kf_next_sp(stack_args(rest, 6));
@@ -2997,6 +3039,18 @@ static void t_sections(void) {
             }
             expect(ro == ST(VIBEOS_STATUS_SUCCESS) && rc == ST(VIBEOS_STATUS_SUCCESS),
                    "an image section over mingw's image");
+        }
+        {
+            uint64_t reader = 0, b = 0, z = 0;
+
+            g_section_want = 0x000F0005u;   /* SECTION_QUERY, SECTION_MAP_READ */
+            g_view_protect = VIBEOS_NT_PAGE_READWRITE;
+            expect(create_section(&reader, 0x01000000u, fh) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       map_view(reader, VIBEOS_NT_CURRENT_PROCESS, &b, &z) == ST(VIBEOS_STATUS_ACCESS_DENIED),
+                   "an image through a handle that may only read, asked for writable");
+            g_section_want = 0x000F001Fu;
+            g_view_protect = 0x02u;
+            (void)nt(VIBEOS_NT_NR_NtClose, reader, 0, 0, 0, 0);
         }
         expect(nt(VIBEOS_NT_NR_NtClose, fh, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
                "the file's handle can go: the section holds the file");
@@ -4072,6 +4126,17 @@ static void t_virtual_memory(void) {
                       VIBEOS_NT_PAGE_NOACCESS | VIBEOS_NT_PAGE_GUARD) ==
                ST(VIBEOS_STATUS_INVALID_PAGE_PROTECTION),
            "copy-on-write private memory, two protections at once, a guarded no-access page");
+    {
+        uint32_t was = 0;
+        uint64_t pb = 0, pz = 0x1000u;
+
+        expect(valloc(&pb, &pz, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   vprotect(pb, 0x1000u, VIBEOS_NT_PAGE_WRITECOPY, &was) ==
+                       ST(VIBEOS_STATUS_INVALID_PAGE_PROTECTION),
+               "private memory is not made copy-on-write either");
+        pz = 0;
+        (void)vfree(&pb, &pz, VIBEOS_NT_MEM_RELEASE);
+    }
     /* ZeroBits with an address the caller names: the address decides, and a
      * conflict there is a conflict (Wine's ntdll:virtual). */
     x = a;
@@ -4174,6 +4239,22 @@ static void t_virtual_memory(void) {
         expect(vibeos_nt_fault(kf_last_frame_mut(), &why) == 1, "at its end");
         rec = kf_last_frame()->other[0];
         expect(kf_peek(rec, &v, 4) == 0 && (uint32_t)v == 0xC00000FDu, "it is a stack overflow");
+        /* WO-120: a guard put into the stack is its end from then on, and a
+         * service told to write there grows it as the program would. */
+        expect(vprotect(b + 0x6000u, 0x1000u, VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_GUARD, &old) ==
+                       ST(VIBEOS_STATUS_SUCCESS) &&
+                   *(uint64_t *)kf_uptr(teb + VIBEOS_TEB_STACK_LIMIT) == b + 0x7000u,
+               "a guard page made in the stack is where it ends");
+        expect(nt(VIBEOS_NT_NR_NtQuerySystemTime, b + 0x6ff0u, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   *(uint64_t *)kf_uptr(teb + VIBEOS_TEB_STACK_LIMIT) == b + 0x6000u &&
+                   kf_peek(b + 0x6ff0u, &v, 8) == 0,
+               "a service writes to the stack's next page, and the stack grows");
+        expect(nt(VIBEOS_NT_NR_NtQuerySystemTime, b + 0x3ff0u, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   vprotect(b + 0x3000u, 0x1000u, VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_GUARD, &old) ==
+                       ST(VIBEOS_STATUS_SUCCESS) &&
+                   nt(VIBEOS_NT_NR_NtQuerySystemTime, b + 0x3ff0u, 0, 0, 0, 0) ==
+                       ST(VIBEOS_STATUS_ACCESS_VIOLATION),
+               "a guard page that is not the stack's stops a service");
         (void)ks_gs_set(me, was_gs);
         x = b + 0x4000u;
         xs = 0x4000u;
@@ -4859,7 +4940,12 @@ static void t_data_sections(void) {
         {
             uint32_t old = 0;
 
-            expect(vprotect(bo, 0x1000u, VIBEOS_NT_PAGE_READWRITE, &old) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+            expect(vprotect(bo, 0x1000u, VIBEOS_NT_PAGE_READWRITE, &old) == ST(VIBEOS_STATUS_SECTION_PROTECTION) &&
+                       vprotect(bo, 0x1000u, VIBEOS_NT_PAGE_EXECUTE_READ, &old) == ST(VIBEOS_STATUS_SECTION_PROTECTION),
+                   "a view is given no more than it was mapped with");
+            /* The page is the section's own, so copy-on-write would be a store
+             * into the section. */
+            expect(vprotect(bo, 0x1000u, VIBEOS_NT_PAGE_WRITECOPY, &old) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
                        kf_poke(bo, &q, 1) != 0 && kf_peek(b1, &y, 1) == 0 && y != q,
                    "nor makes its read-only view writable afterwards (H-033's ceiling)");
         }
@@ -4898,6 +4984,12 @@ static void t_data_sections(void) {
                    sec_map(sr, &br, ~0ull, &zr, VIBEOS_NT_PAGE_READWRITE) ==
                    ST(VIBEOS_STATUS_SECTION_PROTECTION),
                "a writable view of a read-only section, through a handle with every right");
+        zr = 0;
+        expect(sec_map(sr, &br, ~0ull, &zr, VIBEOS_NT_PAGE_WRITECOPY) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   kf_poke(br, &q, 1) == 0 && (xs = 0x1000u, x = br, 1) &&
+                   valloc(&x, &xs, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READONLY) ==
+                       ST(VIBEOS_STATUS_ALREADY_COMMITTED) && sec_unmap(br) == ST(VIBEOS_STATUS_SUCCESS),
+               "a copy-on-write view of it: reading is all that takes (WO-019)");
     }
     /* #149: an execute-only section has nothing to read. */
     {
@@ -4931,8 +5023,11 @@ static void t_data_sections(void) {
            "NtFreeVirtualMemory does not release a view");
     x = b1;
     xs = 0x1000u;
-    expect(valloc(&x, &xs, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READWRITE) ==
-               ST(VIBEOS_STATUS_CONFLICTING_ADDRESSES), "nor commits into one");
+    expect(valloc(&x, &xs, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READONLY) == ST(VIBEOS_STATUS_SUCCESS) &&
+               kf_poke(b1, &q, 1) != 0 &&
+               valloc(&x, &xs, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_EXECUTE_READ) ==
+                   ST(VIBEOS_STATUS_SECTION_PROTECTION),
+           "a commit in a view of memory protects it, within what it was mapped with");
     /* Wine's NtUnmapViewOfSection takes the view an address is in, wherever in
      * it, and so does this. */
     expect(sec_unmap(b1 + 0x1000u) == ST(VIBEOS_STATUS_SUCCESS) && kf_peek(b1, &y, 1) != 0 &&

@@ -249,7 +249,12 @@ typedef struct {
 uint32_t nt_mm_get(uint64_t process, uint32_t need, nt_mm_t *m);
 void nt_mm_put(nt_mm_t *m);
 uint32_t nt_mm_alloc_rw(nt_mm_t *m, uint64_t size, uint64_t *base);
+/* A thread's stack: `reserve` bytes at *base, the last `commit` committed and
+ * the page below them a guard. */
+uint32_t nt_mm_alloc_stack(nt_mm_t *m, uint64_t reserve, uint64_t commit, uint64_t *base);
 void nt_mm_free(nt_mm_t *m, uint64_t base, uint64_t size);
+/* The ending thread's stack and TEB, given back. Only from its own exit. */
+void nt_thread_memory_release(int slot);
 uint32_t nt_mm_write(nt_mm_t *m, uint64_t va, void *src, uint64_t len);
 
 /* ---- the registry (key.c, W8 step 3) ------------------------------------------------ */
@@ -304,6 +309,13 @@ int nt_prot_to_region(uint32_t page, int copy_ok, vibeos_prot_t *out);
 #define NT_GUARD_GREW     2
 #define NT_GUARD_OVERFLOW 3
 int nt_guard_touched(uint64_t addr);
+/* Grow the calling thread's stack until [base, base + len) is part of it, as
+ * the program touching it would. 1 if it grew, 0 if the range is not the
+ * stack's to grow to. */
+int nt_stack_reach(uint64_t base, uint64_t len);
+/* The question under nt_user_ok, asked without growing anything: only for the
+ * code that grows the stack. */
+int nt_user_there(uint64_t base, uint64_t len, int write);
 
 /* ---- creating objects and waiting on them (sync.c) ---------------------------------- */
 

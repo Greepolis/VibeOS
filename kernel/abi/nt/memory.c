@@ -153,6 +153,79 @@ int nt_guard_touched(uint64_t addr) {
     return what;
 }
 
+int nt_stack_reach(uint64_t base, uint64_t len) {
+    const uint64_t teb = ks_gs_get(ks_current());
+    uint64_t top = 0, bottom = 0, page;
+    int grew = 0;
+
+    /* The TEB judged by the machine's own question: nt_get64's would come
+     * back here for a TEB that is not there. */
+    if (len == 0u || !nt_user_there(teb, 0x1800u, 0) || nt_get64(teb + VIBEOS_TEB_STACK_BASE, &top) != 0 ||
+        nt_get64(teb + VIBEOS_TEB_DEALLOCATION_STACK, &bottom) != 0 || base < bottom || base >= top ||
+        len > top - base) {
+        return 0;
+    }
+    /* From the top of the range down, as a frame is probed. */
+    for (page = (base + len - 1u) & ~0xFFFull; page >= bottom && page + 0x1000u > base; page -= 0x1000u) {
+        if (!nt_user_there(page, 1u, 0)) {
+            if (nt_guard_touched(page) != NT_GUARD_GREW) {
+                break;
+            }
+            grew = 1;
+        }
+    }
+    return grew;
+}
+
+/* A page made a guard inside the calling thread's own stack is where the
+ * stack ends from then on: what is below it is not the stack's until it has
+ * grown back over the guard. */
+static void nt_stack_guarded(nt_mm_t *m, uint64_t start, uint64_t end, uint64_t protect) {
+    const uint64_t teb = ks_gs_get(ks_current());
+    uint64_t top = 0, bottom = 0;
+
+    if ((protect & VIBEOS_NT_PAGE_GUARD) && m->slot == ks_current() &&
+        nt_get64(teb + VIBEOS_TEB_STACK_BASE, &top) == 0 &&
+        nt_get64(teb + VIBEOS_TEB_DEALLOCATION_STACK, &bottom) == 0 && start >= bottom && end < top) {
+        (void)nt_put64(teb + VIBEOS_TEB_STACK_LIMIT, end);
+    }
+}
+
+/* What a protection lets a program do, for one asked for later to be compared
+ * with: a view is never given more than it was mapped with. A copy-on-write
+ * page is only ever read, as far as the section is concerned. */
+static uint32_t nt_prot_access(uint32_t protect) {
+    switch (protect & 0xFFu) {
+    case VIBEOS_NT_PAGE_NOACCESS:
+        return 0u;
+    case VIBEOS_NT_PAGE_READONLY:
+    case VIBEOS_NT_PAGE_WRITECOPY:
+        return 1u;
+    case VIBEOS_NT_PAGE_READWRITE:
+        return 1u | 2u;
+    case VIBEOS_NT_PAGE_EXECUTE_READWRITE:
+        return 1u | 2u | 4u;
+    default:
+        return 1u | 4u;
+    }
+}
+
+/* May a page of `r` be made `protect`? 0, or the refusal. An image's pages may
+ * always be written, each process its own copy; private memory has nobody to
+ * copy from. */
+static uint32_t nt_protect_allowed(const vibeos_vma_t *r, uint32_t protect) {
+    const uint32_t base = protect & 0xFFu, want = nt_prot_access(protect);
+
+    if (!nt_is_view(r)) {
+        return base == VIBEOS_NT_PAGE_WRITECOPY || base == VIBEOS_NT_PAGE_EXECUTE_WRITECOPY
+                   ? VIBEOS_STATUS_INVALID_PAGE_PROTECTION : 0u;
+    }
+    if (r->alloc_prot & VIBEOS_NT_ALLOC_IMAGE) {
+        return 0u;
+    }
+    return (nt_prot_access(r->alloc_prot) & want) == want ? 0u : VIBEOS_STATUS_SECTION_PROTECTION;
+}
+
 /* A region's protection as Windows reports it: as it was spelled, if it was;
  * otherwise read from what the region allows - an image's pages, say, which
  * the loader mapped and nobody spelled. */
@@ -438,10 +511,24 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
         start = want & ~0xFFFull;
         end = NT_PAGE_ROUND(want + size);
         r = vibeos_vma_find(&ps->mm->vmas, start);
+        if (r && r->alloc_base != 0u && nt_is_view(r) && nt_in_alloc(ps, start, end, r->alloc_base, &reserved)) {
+            /* A view is committed already. Of memory alone, committing again
+             * gives it the protection; of a file it is refused (WO-019). */
+            st = r->backing != VIBEOS_BACKING_SHARED ? VIBEOS_STATUS_ALREADY_COMMITTED
+                                                     : nt_protect_allowed(r, protect);
+            if (st == VIBEOS_STATUS_SUCCESS &&
+                vibeos_vma_change(&ps->mm->vmas, start, end - start, VIBEOS_VMA_CHANGE_PROT, prot,
+                                  protect, VIBEOS_VMA_DEMAND) != 0) {
+                st = VIBEOS_STATUS_NO_MEMORY;
+            }
+            if (st == VIBEOS_STATUS_SUCCESS) {
+                vibeos_umem_protect_vm(v, start, end, prot);
+            }
+        } else
         /* Inside one allocation of this personality's: an image's pages, or
          * address space nobody reserved, are not committed by asking - nor is
          * a placeholder, which only replacing fills. */
-        if (!r || r->alloc_base == 0u || nt_is_view(r) ||
+        if (!r || r->alloc_base == 0u ||
             (r->alloc_prot & NT_ALLOC_FREE_PLACEHOLDER) ||
             !nt_in_alloc(ps, start, end, r->alloc_base, &reserved)) {
             st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;
@@ -487,6 +574,63 @@ uint32_t nt_mm_alloc_rw(nt_mm_t *m, uint64_t size, uint64_t *base) {
 
     *base = st == VIBEOS_STATUS_SUCCESS ? start : 0u;
     return st;
+}
+
+uint32_t nt_mm_alloc_stack(nt_mm_t *m, uint64_t reserve, uint64_t commit, uint64_t *base) {
+    const nt_place_t anywhere = { 0u, 0u, 0u };
+    uint64_t start = 0, end = 0, low, a, b;
+    uint32_t st = nt_allocate(m->ps, &m->v, 0u, reserve, VIBEOS_NT_MEM_RESERVE,
+                              VIBEOS_NT_PAGE_READWRITE, 0u, &anywhere, &start, &end);
+
+    *base = 0u;
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return st;
+    }
+    low = end - commit;
+    st = nt_allocate(m->ps, &m->v, low, commit, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READWRITE, 0u,
+                     &anywhere, &a, &b);
+    if (st == VIBEOS_STATUS_SUCCESS && low > start) {
+        st = nt_allocate(m->ps, &m->v, low - 0x1000u, 0x1000u, VIBEOS_NT_MEM_COMMIT,
+                         VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_GUARD, 0u, &anywhere, &a, &b);
+    }
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        nt_mm_free(m, start, reserve);
+        return st;
+    }
+    *base = start;
+    return st;
+}
+
+/* A thread that ends takes its stack and its TEB with it, as on Windows; the
+ * process going whole takes everything anyway. Nobody did until WO-120: a
+ * process that waited on a hundred objects one after another ran out of
+ * regions (kernel32:thread). Where they are is read from the TEB, which is the
+ * program's to write, so only what begins an allocation of its own goes: not
+ * the first thread's, which are the kernel's, nor a view. */
+void nt_thread_memory_release(int slot) {
+    const uint64_t teb = ks_gs_get(slot);
+    vibeos_procstate_t *ps = ks_ps(slot);
+    uint64_t at[2] = { 0u, teb }, was;
+    uint32_t i;
+
+    if (!ps || !ps->mm || slot != ks_current() || __atomic_load_n(&ps->exit_group, __ATOMIC_ACQUIRE) != 0u ||
+        nt_get64(teb + VIBEOS_TEB_DEALLOCATION_STACK, &at[0]) != 0) {
+        return;
+    }
+    was = ks_mm_lock_exiting(ps);
+    for (i = 0; i < 2u; i++) {
+        const vibeos_vma_t *r = at[i] ? vibeos_vma_find(&ps->mm->vmas, at[i]) : 0;
+        uint64_t end;
+
+        if (!r || r->alloc_base != at[i] || nt_is_view(r)) {
+            continue;
+        }
+        end = nt_alloc_end(ps, at[i]);
+        if (i == 0u || end - teb == VIBEOS_TEB_PAGES * 4096u) {
+            (void)vibeos_umem_unmap(slot, ps, at[i], end);
+        }
+    }
+    ks_mm_unlock_exiting(ps, was);
 }
 
 /* An allocation whose base or size could not be told to the caller is taken
@@ -547,6 +691,7 @@ static long nt_allocate_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
+    nt_stack_guarded(m, start, end, protect);
     if (nt_put64(base_u, start) != 0 || nt_put64(size_u, end - start) != 0) {
         nt_allocate_undo(ps, &m->v, want, (uint32_t)type, start, end);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
@@ -883,6 +1028,8 @@ static long nt_protect_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t 
         st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;
     } else if (reserved) {
         st = VIBEOS_STATUS_NOT_COMMITTED;
+    } else if (r->alloc_base != 0u && (st = nt_protect_allowed(r, (uint32_t)protect)) != 0u) {
+        /* refused as it is */
     } else {
         const vibeos_vma_t *c;
         uint64_t va;
@@ -917,6 +1064,7 @@ static long nt_protect_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t 
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
+    nt_stack_guarded(m, start, end, protect);
     if (nt_copy_out(old_u, &old, sizeof(old)) != 0 ||
         nt_put64(base_u, start) != 0 || nt_put64(size_u, end - start) != 0) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);

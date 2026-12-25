@@ -36,7 +36,7 @@
 
 ### a commit outside every reservation is taken
 --- old
-        if (!r || r->alloc_base == 0u || nt_is_view(r) ||
+        if (!r || r->alloc_base == 0u ||
             (r->alloc_prot & NT_ALLOC_FREE_PLACEHOLDER) ||
             !nt_in_alloc(ps, start, end, r->alloc_base, &reserved)) {
             st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;
@@ -335,3 +335,51 @@ nt_page_as(ps, &v, page, was) == 0) {
                 r = page - bottom > 0x1000u ? vibeos_vma_find(&ps->mm->vmas, page - 0x1000u) : 0;
 +++ new
                 r = vibeos_vma_find(&ps->mm->vmas, page - 0x1000u);
+
+### a thread's stack has no guard page (WO-120)
+--- old
+    if (st == VIBEOS_STATUS_SUCCESS && low > start) {
++++ new
+    if (0) {
+
+### a service told to write to the stack's next page grows nothing (WO-120)
+--- old
+            if (nt_guard_touched(page) != NT_GUARD_GREW) {
++++ new
+            if (1) {
+
+### a guard page made in the stack leaves its limit where it was (WO-120)
+--- old
+        (void)nt_put64(teb + VIBEOS_TEB_STACK_LIMIT, end);
++++ new
+        ;
+
+### a view is given more than it was mapped with (WO-019)
+--- old
+    return (nt_prot_access(r->alloc_prot) & want) == want ? 0u : VIBEOS_STATUS_SECTION_PROTECTION;
++++ new
+    return 0u;
+
+### private memory is made copy-on-write (WO-019)
+--- old
+                   ? VIBEOS_STATUS_INVALID_PAGE_PROTECTION : 0u;
++++ new
+                   ? 0u : 0u;
+
+### an ended thread keeps its stack (WO-120)
+--- old
+        if (i == 0u || end - teb == VIBEOS_TEB_PAGES * 4096u) {
++++ new
+        if (i != 0u && end - teb == VIBEOS_TEB_PAGES * 4096u) {
+
+### an ended thread keeps its TEB (WO-120)
+--- old
+        if (i == 0u || end - teb == VIBEOS_TEB_PAGES * 4096u) {
++++ new
+        if (i == 0u) {
+
+### a commit in a view of a file is taken (WO-019)
+--- old
+            st = r->backing != VIBEOS_BACKING_SHARED ? VIBEOS_STATUS_ALREADY_COMMITTED
++++ new
+            st = 0 ? VIBEOS_STATUS_ALREADY_COMMITTED

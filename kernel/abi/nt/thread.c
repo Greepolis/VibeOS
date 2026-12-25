@@ -21,7 +21,9 @@
 #define NT_THREAD_TERMINATE         0x0001u
 #define NT_THREAD_CREATE_SUSPENDED  0x0001u   /* NtCreateThreadEx's flag   */
 #define NT_PROCESS_CREATE_THREAD    0x0002u   /* a thread made in it       */
+#define NT_THREAD_STACK_COMMIT      0x2000u           /* the least a thread starts with */
 #define NT_THREAD_STACK_DEFAULT     (1024u * 1024u)   /* Windows' default reserve */
+#define NT_THREAD_STACK_MAX         0x100000000ull
 #define NT_STILL_ACTIVE             0x00000103u       /* STATUS_PENDING         */
 #define NT_THREAD_HIDE_FROM_DEBUGGER 0x0004u
 #define NT_THREAD_SKIP_ATTACH       0x0002u   /* accepted and taken as asked: */
@@ -313,8 +315,8 @@ static uint32_t thread_spawn(nt_mm_t *m, ks_regs_t *frame, uint64_t start, uint6
 static uint32_t thread_terminate_other(uint64_t h, uint32_t status);
 static uint32_t thread_terminate_obj(vibeos_file_t *f, uint32_t status);
 static long thread_create(ks_regs_t *frame, uint64_t out, uint32_t want, uint64_t oa, uint64_t process,
-                          uint64_t start, uint64_t param, int suspended, int hidden, uint64_t reserve,
-                          uint64_t client_u) {
+                          uint64_t start, uint64_t param, int suspended, int hidden, uint64_t commit,
+                          uint64_t reserve, uint64_t client_u) {
     vibeos_file_t *f = 0;
     nt_ob_t *o;
     uint64_t h = 0, teb = 0, stack = 0, top;
@@ -346,10 +348,21 @@ static long thread_create(ks_regs_t *frame, uint64_t out, uint32_t want, uint64_
         nt_mm_put(&m);
         return NT_STATUS(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH);
     }
+    if (commit > NT_THREAD_STACK_MAX || reserve > NT_THREAD_STACK_MAX) {
+        st = VIBEOS_STATUS_NO_MEMORY;   /* and no sum below can wrap */
+        commit = reserve = 0;
+    }
+    commit = (commit + 0xFFFu) & ~0xFFFull;
+    commit = commit < NT_THREAD_STACK_COMMIT ? NT_THREAD_STACK_COMMIT : commit;
     reserve = reserve ? (reserve + 0xFFFFu) & ~0xFFFFull : NT_THREAD_STACK_DEFAULT;
-    st = nt_mm_alloc_rw(&m, VIBEOS_TEB_PAGES * 4096u, &teb);
+    if (commit >= reserve) {   /* no room for a guard: whole megabytes, as Windows rounds it */
+        reserve = (commit + 0xFFFFFu) & ~0xFFFFFull;
+    }
     if (st == VIBEOS_STATUS_SUCCESS) {
-        st = nt_mm_alloc_rw(&m, reserve, &stack);
+        st = nt_mm_alloc_rw(&m, VIBEOS_TEB_PAGES * 4096u, &teb);
+    }
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        st = nt_mm_alloc_stack(&m, reserve, commit, &stack);
     }
     top = stack + reserve - 0x28u;   /* a call's frame: aligned to 16 once the return is pushed */
     if (st == VIBEOS_STATUS_SUCCESS) {
@@ -357,12 +370,12 @@ static long thread_create(ks_regs_t *frame, uint64_t out, uint32_t want, uint64_
     }
     if (st == VIBEOS_STATUS_SUCCESS) {
         /* The stack's own range, now that it is known. */
-        uint64_t lo = stack, hi = stack + reserve;
+        uint64_t lo = stack, hi = stack + reserve, limit = hi - commit;
 
         uint32_t ws = nt_mm_write(&m, teb + VIBEOS_TEB_STACK_BASE, &hi, 8u);
 
         if (ws == VIBEOS_STATUS_SUCCESS) {
-            ws = nt_mm_write(&m, teb + VIBEOS_TEB_STACK_LIMIT, &lo, 8u);
+            ws = nt_mm_write(&m, teb + VIBEOS_TEB_STACK_LIMIT, &limit, 8u);
         }
         if (ws == VIBEOS_STATUS_SUCCESS) {
             ws = nt_mm_write(&m, teb + VIBEOS_TEB_DEALLOCATION_STACK, &lo, 8u);
@@ -436,8 +449,9 @@ static long thread_create(ks_regs_t *frame, uint64_t out, uint32_t want, uint64_
 
 /* NtCreateThreadEx(ThreadHandle, DesiredAccess, ObjectAttributes, ProcessHandle,
  * StartRoutine, Argument, CreateFlags, ZeroBits, StackSize, MaximumStackSize,
- * AttributeList). The stack is MaximumStackSize, or StackSize, or a megabyte,
- * committed as it is touched; the attribute list - client id, TEB address -
+ * AttributeList). The stack is MaximumStackSize of address space, a megabyte if
+ * that is zero, with StackSize committed at its top and a guard page below that
+ * moves down as the stack grows (WO-120); the attribute list - client id, TEB address -
  * is read for the client id only. */
 static long nt_create_thread_ex(ks_regs_t *frame, uint64_t out, uint64_t want, uint64_t oa,
                                 uint64_t process, uint64_t start, uint64_t param, uint64_t flags,
@@ -450,7 +464,7 @@ static long nt_create_thread_ex(ks_regs_t *frame, uint64_t out, uint64_t want, u
     return thread_create(frame, out, (uint32_t)want, oa, process, start, param,
                          (flags & NT_THREAD_CREATE_SUSPENDED) != 0u,
                          (flags & NT_THREAD_HIDE_FROM_DEBUGGER) != 0u,
-                         max_stack ? max_stack : stack_size, 0u);
+                         stack_size, max_stack, 0u);
 }
 
 /* NtCreateThread(ThreadHandle, DesiredAccess, ObjectAttributes, ProcessHandle,
@@ -468,7 +482,7 @@ static long nt_create_thread(ks_regs_t *frame, uint64_t out, uint64_t want, uint
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     return thread_create(frame, out, (uint32_t)want, oa, process, rip, rcx, suspended != 0u, 0, 0u,
-                         client_u);
+                         0u, client_u);
 }
 
 /* ---- naming one: the calling thread or a handle's --------------------------------------- */

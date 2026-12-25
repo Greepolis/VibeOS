@@ -93,3 +93,34 @@ void *vibeos_rtl_image_base(void) {
 void **vibeos_rtl_fls_slot(void) {
     return (void **)(uintptr_t)(vibeos_nt_teb() + VIBEOS_TEB_FLS_SLOTS);
 }
+
+/* RtlCreateUserThread(Process, SecurityDescriptor, CreateSuspended, ZeroBits,
+ * StackReserve, StackCommit, Start, Parameter, Thread, ClientId): not a hook,
+ * and here because it asks the kernel. The descriptor is not kept, as no
+ * thread's is; no arena answers ZeroBits (WO-001). */
+RTL_API NTSTATUS_T RtlCreateUserThread(uint64_t process, void *descriptor, uint8_t suspended, uint32_t zero_bits,
+                                       size_t reserve, size_t commit, void *start, void *param, uint64_t *thread,
+                                       uint64_t *client) {
+    uint64_t h = 0, info[6] = { 0 };   /* THREAD_BASIC_INFORMATION: the client id is its third and fourth */
+    NTSTATUS_T st;
+
+    (void)descriptor;
+    if (zero_bits != 0u) {
+        return VIBEOS_STATUS_NO_MEMORY;
+    }
+    st = NtCreateThreadEx(&h, 0x001FFFFFu /* THREAD_ALL_ACCESS */, 0, process, start, param,
+                          suspended ? 1u /* CREATE_SUSPENDED */ : 0u, 0, commit, reserve, 0);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return st;
+    }
+    if (client && NtQueryInformationThread(h, 0u, info, sizeof(info), 0) == VIBEOS_STATUS_SUCCESS) {
+        client[0] = info[2];
+        client[1] = info[3];
+    }
+    if (thread) {
+        *thread = h;
+    } else {
+        (void)NtClose(h);
+    }
+    return st;
+}

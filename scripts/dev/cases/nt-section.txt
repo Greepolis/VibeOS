@@ -150,8 +150,24 @@
 +++ new
             (void)0;
 
-### an execute-only section takes a read-only view (#149)
+### a copy-on-write view of a read-only section is refused (WO-019)
 --- old
+         * section: refused of a read-only one until WO-019. */
         return s_read ? 0u : VIBEOS_STATUS_SECTION_PROTECTION;
 +++ new
+         * section: refused of a read-only one until WO-019. */
+        return s_write ? 0u : VIBEOS_STATUS_SECTION_PROTECTION;
+
+### an execute-only section takes a read-only view (#149)
+--- old
+    case VIBEOS_NT_PAGE_READONLY:
+        return s_read ? 0u : VIBEOS_STATUS_SECTION_PROTECTION;
++++ new
+    case VIBEOS_NT_PAGE_READONLY:
         return 0u;
+
+### an image is viewed with rights the handle has not (WO-019)
+--- old
+    if ((need & ~granted) != 0u) {
++++ new
+    if (0) {
