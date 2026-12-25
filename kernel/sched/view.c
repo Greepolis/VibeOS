@@ -124,6 +124,8 @@ void vibeos_task_print_stats(void) {
      * asserts it is not zero on a boot that exited anything. */
     vibeos_x86_64_serial_puts(" dead_kstacks_freed=0x");
     view_hex(s->dead_kstacks_freed);
+    vibeos_x86_64_serial_puts(" kstack_deepest=0x");
+    view_hex(s->kstack_deepest);
     vibeos_x86_64_serial_puts(" slice_ended_asleep=0x");
     view_hex(s->slice_ended_asleep);
     vibeos_x86_64_serial_puts(" slice_kept_alone=0x");

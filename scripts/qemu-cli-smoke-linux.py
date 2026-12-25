@@ -2662,6 +2662,14 @@ def main():
                 problems.append("dead_kstack_counter_missing")
             elif int(mks.group(1), 16) == 0:
                 problems.append("dead_kstacks_never_freed")
+            # The deepest of those stacks (M-178). Sixteen kilobytes with a
+            # guard page below: past three quarters the next frame somebody
+            # adds is a panic some program can reach, so it is said here first.
+            mkd = re.search(r"kstack_deepest=0x([0-9a-f]{16})", text)
+            if mkd is None or int(mkd.group(1), 16) == 0:
+                problems.append("kstack_depth_not_measured")
+            elif int(mkd.group(1), 16) > 12288:
+                problems.append("kstack_too_deep:%d" % int(mkd.group(1), 16))
             # The scheduling policy is charged, which is what it picks by. It
             # was neither initialised nor charged for a month and nothing said
             # so: the picker fell back to round robin on every tick (L2 step 4).

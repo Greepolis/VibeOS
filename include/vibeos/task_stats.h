@@ -36,6 +36,10 @@ typedef struct vibeos_task_stats {
      * on any boot that exited a task, because a deferred free that silently
      * never happens is a leak that looks exactly like a fix. */
     uint64_t dead_kstacks_freed;
+    /* The deepest any of those stacks was ever used, in bytes (M-178): the
+     * largest call chain a boot really made, indirect calls and interrupts
+     * included. The gate holds it to a margin short of the guard page. */
+    uint64_t kstack_deepest;
     /* Slices ended because the task was asleep in a wait (WO-116), and ticks
      * a mount lock's holder kept its core (M-146). Not must-be-zero: each says
      * its mechanism ran, and the gate asserts the first moved. */

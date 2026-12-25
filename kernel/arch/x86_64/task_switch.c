@@ -181,12 +181,32 @@ void hw_kstack_check(int slot) {
     hw_panic("kernel stack overflow: a task ran past the base of its kernel stack");
 }
 
+/* How deep a stack about to be freed was ever used. Its pages were handed out
+ * zeroed, so the lowest word that is not zero is the deepest anything was
+ * pushed - past the canary, which is the base's own. */
+static void hw_kstack_measure(uint64_t base, uint32_t pages) {
+    const volatile uint64_t *w = (const volatile uint64_t *)(uintptr_t)base;
+    const uint64_t words = (uint64_t)pages * 512u;
+    uint64_t *deepest = &vibeos_task_stats()->kstack_deepest;
+    uint64_t i = 1u, used, seen;
+
+    while (i < words && w[i] == 0u) {
+        i++;
+    }
+    used = (words - i) * 8u;
+    seen = __atomic_load_n(deepest, __ATOMIC_RELAXED);
+    while (used > seen &&
+           !__atomic_compare_exchange_n(deepest, &seen, used, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+    }
+}
+
 static void hw_free_kstack_pages(uint64_t base, uint32_t pages) {
     uint32_t i;
 
     if (base >= VIBEOS_HW_KSTACK_REGION) {
         /* A window of the region: its frames back, its entries empty, and the
          * window free once nothing in it is mapped. */
+        hw_kstack_measure(base, pages);
         hw_kstack_unmap(base, pages, 1);
         __atomic_store_n(&g_kstack_window[(base - VIBEOS_HW_KSTACK_REGION) / VIBEOS_HW_KSTACK_STRIDE],
                          0u, __ATOMIC_RELEASE);
