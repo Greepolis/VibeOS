@@ -587,6 +587,7 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
         r = vibeos_vma_find(&ps->mm->vmas, start);
         if (r && r->alloc_base != 0u && nt_is_view(r) && nt_in_alloc(ps, start, end, r->alloc_base, &reserved)) {
             const int shared = r->backing == VIBEOS_BACKING_SHARED;
+            const uint32_t kept = r->alloc_prot & (VIBEOS_NT_PAGE_NOCACHE | VIBEOS_NT_PAGE_WRITECOMBINE);
 
             /* A view is committed already. Of memory alone, committing again
              * gives it the protection; of a file it is refused (WO-019). */
@@ -594,7 +595,8 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
                                                                 : nt_protect_allowed(r, protect);
             if (st == VIBEOS_STATUS_SUCCESS &&
                 vibeos_vma_change(&ps->mm->vmas, start, end - start, VIBEOS_VMA_CHANGE_PROT, prot,
-                                  protect, VIBEOS_VMA_DEMAND) != 0) {
+                                  protect | kept /* how it is cached is the section's */,
+                                  VIBEOS_VMA_DEMAND) != 0) {
                 st = VIBEOS_STATUS_NO_MEMORY;
             }
             if (st == VIBEOS_STATUS_SUCCESS) {
@@ -1450,6 +1452,25 @@ static int nt_watch_find(nt_mm_t *m, uint64_t *va, uint64_t end, uint64_t *hit, 
         }
     }
     return (int)n;
+}
+
+void nt_watch_filled(uint64_t base, uint64_t len) {
+    const int me = ks_current();
+    vibeos_procstate_t *ps = me >= 0 && ks_id(me)->is_user ? ks_ps(me) : 0;
+    const uint64_t end = base + len;
+    const vibeos_vma_t *r;
+    vibeos_vmspace_t v;
+    uint64_t va;
+
+    if (!ps || len == 0u || end < base || nt_mm_lock(ps) != 0) {
+        return;
+    }
+    v = ks_vm(me);
+    for (va = base & ~0xFFFull; va < end && (r = vibeos_vma_find(&ps->mm->vmas, va)) != 0 &&
+                                (r->alloc_prot & NT_ALLOC_WATCHED); va += 0x1000u) {
+        vibeos_vmspace_mark_written(&v, va);
+    }
+    ks_mm_unlock(ps);
 }
 
 /* The same with the lock taken for it, the pages found forgotten as well with

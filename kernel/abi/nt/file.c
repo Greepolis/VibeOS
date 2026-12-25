@@ -143,6 +143,9 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
         vibeos_file_put(f);
         return NT_STATUS(st);
     }
+    if (!write) {
+        nt_watch_filled(buf, len);
+    }
     if (nt_pipe_is(f)) {
         uint32_t moved;   /* it has no offsets, and says more than an errno can */
 
@@ -700,7 +703,11 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
                    ? VIBEOS_MAY_READ : 0u) |
               ((flags & VIBEOS_O_ACCMODE) != VIBEOS_O_RDONLY || (flags & VIBEOS_O_TRUNC) || adds
                    ? VIBEOS_MAY_WRITE : 0u) |
-              ((access & NT_FILE_EXECUTE) && !isdir ? VIBEOS_MAY_EXEC : 0u);
+              ((access & NT_FILE_EXECUTE) && !isdir && vibeos_cred_may_own(&who, w.node.uid) != 0
+                   ? VIBEOS_MAY_EXEC : 0u);
+        /* FILE_EXECUTE is the owner's without asking, as Windows gives a file's
+         * maker every right to it: a program that makes a file and opens it to
+         * map it and run is common, and the owner could set the bit. */
         if (may != 0u && vibeos_cred_may(&who, 0, w.node.mode, w.node.uid, w.node.gid, may) != 0) {
             return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
         }

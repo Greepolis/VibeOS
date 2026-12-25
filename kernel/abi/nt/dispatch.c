@@ -26,6 +26,8 @@ extern const vibeos_row_t nt_change_rows[];
 extern const uint32_t nt_change_row_count;
 extern const vibeos_row_t nt_pipe_rows[];
 extern const uint32_t nt_pipe_row_count;
+extern const vibeos_row_t nt_directory_rows[];
+extern const uint32_t nt_directory_row_count;
 extern const vibeos_row_t nt_iocp_rows[];
 extern const uint32_t nt_iocp_row_count;
 extern const uint32_t nt_sync_row_count;
@@ -53,6 +55,7 @@ static const struct {
     { nt_sync_rows, &nt_sync_row_count },
     { nt_iocp_rows, &nt_iocp_row_count },
     { nt_pipe_rows, &nt_pipe_row_count },
+    { nt_directory_rows, &nt_directory_row_count },
     { nt_change_rows, &nt_change_row_count },
     { nt_section_rows, &nt_section_row_count },
     { nt_memory_rows, &nt_memory_row_count },

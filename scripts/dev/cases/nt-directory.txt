@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Object directories listed and symbolic links read (WO-013). Host test:
+# t_namespace in tests/kernel/nt_abi_tests.c.
+# Target source: kernel/abi/nt/directory.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/directory.c scripts/dev/cases/nt-directory.txt
+
+### a target that does not fit is cut
+--- old
+    if (get16(us, VIBEOS_USTR_MAXIMUM) < need) {
++++ new
+    if (get16(us, VIBEOS_USTR_MAXIMUM) + 4u < need) {
+
+### the length returned leaves the terminator out
+--- old
+    need = 2u * len + 2u;
++++ new
+    need = 2u * len;
+
+### a link found is said to have been there
+--- old
+    return r == NT_STATUS(VIBEOS_STATUS_OBJECT_NAME_EXISTS) ? NT_STATUS(VIBEOS_STATUS_SUCCESS) : r;
++++ new
+    return r;
+
+### the empty record that ends the list is left as it was
+--- old
+        if (nt_copy_out(out + i * ENTRY, none, sizeof(none)) != 0) {
++++ new
+        if (i < n && nt_copy_out(out + i * ENTRY, none, sizeof(none)) != 0) {
+
+### the context moves on when nothing was given
+--- old
+        (st != VIBEOS_STATUS_NO_MORE_ENTRIES && st != VIBEOS_STATUS_BUFFER_TOO_SMALL &&
++++ new
+        (st != VIBEOS_STATUS_NO_MORE_ENTRIES &&
+
+### a restart goes on from the context
+--- old
+    first = restart ? 0u : first;
++++ new
+    first = restart ? first : first;
+
+### one byte short is enough for one more
+--- old
+        while (more && size + ENTRY + entry_text(&e) <= len) {
++++ new
+        while (more && size + ENTRY + entry_text(&e) <= len + 1u) {

@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The object manager's names walked through directories and links (WO-013).
+# Host test: t_namespace in tests/kernel/nt_abi_tests.c.
+# Target source: kernel/abi/nt/object.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/object.c scripts/dev/cases/nt-namespace.txt
+
+### a directory that is not there is not missed
+--- old
+            return VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND;
+        } else if (g_ob[named].file->ops != &g_nt_directory_ops) {
++++ new
+            parent = 0;
+        } else if (g_ob[named].file->ops != &g_nt_directory_ops) {
+
+### an event is walked into like a directory
+--- old
+        } else if (g_ob[named].file->ops != &g_nt_directory_ops) {
+            return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;
++++ new
+        } else if (g_ob[named].file->ops == &g_nt_symlink_ops) {
+            return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;
+
+### a name is the same whatever directory it is in
+--- old
+    if (o->name_len != len || o->name_len == 0u || o->parent != parent) {
++++ new
+    if (o->name_len != len || o->name_len == 0u) {
+
+### links in a ring are followed for longer than it takes to notice
+--- old
+            if (++hops > NT_LINK_HOPS) {
++++ new
+            if (++hops > 1u) {
+
+### a create that did not say OBJ_OPENIF is handed the object there
+--- old
+        if (st == VIBEOS_STATUS_SUCCESS && !(attributes & VIBEOS_OBJ_OPENIF)) {
++++ new
+        if (st == VIBEOS_STATUS_SUCCESS && !(attributes & VIBEOS_OBJ_VALID_ATTRIBUTES)) {
+            nt_ob_unlock();
+            *existed = 1;
+            return VIBEOS_STATUS_OBJECT_NAME_EXISTS;
+        }
+        if (st == VIBEOS_STATUS_SUCCESS && !(attributes & VIBEOS_OBJ_OPENIF)) {
+
+### anybody adds a name to anybody's directory
+--- old
+                return g_ob[i].owner_uid == euid;
++++ new
+                return 1;
+
+### and to any of the system's
+--- old
+        if (g_system_names[i].open == 0u || ascii_len(g_system_names[i].path) != end) {
++++ new
+        if (ascii_len(g_system_names[i].path) != end) {
+
+### a system directory somebody has open is that user's alone
+--- old
+        owner = euid;
++++ new
+        owner += 0u;
+
+### a link's handle is a place to look names up in
+--- old
+    st = nt_handle_ref(h, &g_nt_directory_ops, 0, &f, 0);
++++ new
+    st = nt_handle_ref(h, 0, 0, &f, 0);
+
+### a path in a directory's handle may start at the root
+--- old
+    if ((out->chars[0] == '\\') != (root == 0u)) {
++++ new
+    if (out->chars[0] != '\\' && root == 0u) {

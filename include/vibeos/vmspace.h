@@ -311,6 +311,9 @@ int vibeos_vmspace_copy_pending(vibeos_vmspace_t *as, uint64_t va);
 /* Has anything been stored through the entry at `va`? The CPU's own mark. A
  * copy a store made counts from that store. 0 when nothing is there. */
 int vibeos_vmspace_written(vibeos_vmspace_t *as, uint64_t va);
+/* Make that mark, as if a store had been: for a buffer a read may fill. Nothing
+ * where nothing is mapped, or where no store may be. */
+void vibeos_vmspace_mark_written(vibeos_vmspace_t *as, uint64_t va);
 /* Take that mark off the `n` pages at `va`, for a program that asks what was
  * written since it last asked. When it returns, a store on any core marks its
  * page again. */

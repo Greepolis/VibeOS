@@ -151,6 +151,39 @@ static void t_write_watch(void) {
     (void)vfree(&b, &z, VIBEOS_NT_MEM_RELEASE);
 }
 
+static long open_file(uint64_t *h, uint32_t access, const char *nt_path);
+static long rw_file(int write, uint64_t h, uint64_t event, uint64_t buf, uint32_t len, const uint64_t *offset,
+                    uint64_t *count);
+
+/* A read's buffer is written as far as a watch is concerned, all of it. */
+static void t_write_watch_read(void) {
+    const uint32_t type = VIBEOS_NT_MEM_RESERVE | VIBEOS_NT_MEM_COMMIT | VIBEOS_NT_MEM_WRITE_WATCH;
+    uint64_t b = 0, z = 0x5000u, list[41], n = 41, fh = 0, got = 0, i;
+
+    fresh(44);
+    kf_fs_add("/win", 0, 0, 1);
+    kf_fs_add("/win/few.txt", "few", 3, 0);
+    expect(valloc(&b, &z, 0, type, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_SUCCESS) &&
+               open_file(&fh, 0x00120089u, "\\??\\C:\\win\\few.txt") == ST(VIBEOS_STATUS_SUCCESS),
+           "watched memory and a short file");
+    for (i = 0; i < 5u; i++) {
+        store(b + i * 0x1000u);
+    }
+    expect(watch(1, b, z, list, &n) == ST(VIBEOS_STATUS_SUCCESS) && n == 5u &&
+               rw_file(0, fh, 0, b + 0x1800u, 0x2000u, 0, &got) == ST(VIBEOS_STATUS_SUCCESS) && got == 3u &&
+               (n = 41, watch(1, b, z, list, &n)) == ST(VIBEOS_STATUS_SUCCESS) && n == 3u && list[0] == b + 0x1000u &&
+               list[2] == b + 0x3000u,
+           "three bytes read into a buffer of three pages: three pages");
+    n = 41;
+    expect(rw_file(0, fh, 0, b, 0x1000u, 0, &got) == ST(VIBEOS_STATUS_END_OF_FILE) &&
+               watch(1, b, z, list, &n) == ST(VIBEOS_STATUS_SUCCESS) && n == 1u && list[0] == b,
+           "nothing read, at the end: written all the same");
+    n = 41;
+    expect(rw_file(0, 0xDEACu, 0, b, 0x1000u, 0, &got) == ST(VIBEOS_STATUS_INVALID_HANDLE) &&
+               watch(1, b, z, list, &n) == ST(VIBEOS_STATUS_SUCCESS) && n == 0u,
+           "but of a file that is none, nothing");
+}
+
 static void t_registry(void) {
     static const vibeos_row_t past[] = {
         { VIBEOS_NT_SERVICES, "past", VIBEOS_OP_WRITE, (vibeos_handler_t)0 },
@@ -632,6 +665,33 @@ static void t_dup_other_fault(void) {
            "with somewhere to put the number, the handle goes into the other process");
 }
 
+/* A process that ended is there while somebody holds a handle to it. */
+static void t_open_ended(void) {
+    uint64_t cid = kf_ualloc(16), out = kf_ualloc(8), first;
+    int other;
+    vibeos_cred_t *cr;
+
+    (void)fresh(68);
+    cr = &ks_ps(ks_current())->cred;
+    other = kf_spawn(69, 69);
+    ((uint64_t *)kf_uptr(cid))[0] = 69u;
+    ((uint64_t *)kf_uptr(cid))[1] = 0u;
+    expect(nt(VIBEOS_NT_NR_NtOpenProcess, out, 0x1000u, 0, cid, 0) == ST(VIBEOS_STATUS_SUCCESS), "a process");
+    first = *(uint64_t *)kf_uptr(out);
+    ks_id(other)->pid = 0x7001u;   /* collected: nothing has its id any more */
+    ks_id(other)->tgid = 0x7001u;
+    expect(nt(VIBEOS_NT_NR_NtOpenProcess, out, 0x1000u, 0, cid, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               *(uint64_t *)kf_uptr(out) != first, "ended and collected, and held: its id opens it still");
+    cr->euid = 1000u;
+    expect(nt(VIBEOS_NT_NR_NtOpenProcess, out, 0x1000u, 0, cid, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED),
+           "not for somebody else");
+    cr->euid = 0;
+    (void)nt(VIBEOS_NT_NR_NtClose, first, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, first + 4u, 0, 0, 0, 0);
+    expect(nt(VIBEOS_NT_NR_NtOpenProcess, out, 0x1000u, 0, cid, 0) == ST(VIBEOS_STATUS_INVALID_CID),
+           "and with the last handle closed it is gone");
+}
+
 /* WO-014: a handle out of another process, and out of its table with
  * CLOSE_SOURCE - never the caller's handle of the same number. */
 static void t_dup_from_other(void) {
@@ -778,6 +838,8 @@ static void t_mutants(void) {
                   oattr("\\BaseNamedObjects\\mu", 0), 0, 0) == ST(VIBEOS_STATUS_PRIVILEGE_NOT_HELD),
            "for nothing, or for a right a mutant has not, it is not opened");
     expect(create_mutant(&other, oattr("\\BaseNamedObjects\\mu", 0), 1) ==
+               ST(VIBEOS_STATUS_OBJECT_NAME_COLLISION), "made again by name without OBJ_OPENIF: a collision");
+    expect(create_mutant(&other, oattr("\\BaseNamedObjects\\mu", VIBEOS_OBJ_OPENIF), 1) ==
                ST(VIBEOS_STATUS_OBJECT_NAME_EXISTS) && mutant_count(other, &owned) == 0 &&
                owned == 0, "created again by name: the existing one, its owner unchanged");
     expect(wait1(other, 0) == ST(VIBEOS_STATUS_TIMEOUT), "held by somebody else: the wait times out");
@@ -911,11 +973,11 @@ static void t_handles_and_names(void) {
 
         cr->euid = 1000u;
         expect(create_event(&d, VIBEOS_EVENT_ALL_ACCESS, oattr("\\BaseNamedObjects\\vibe",
-                                                               VIBEOS_OBJ_CASE_INSENSITIVE),
+                                                               VIBEOS_OBJ_CASE_INSENSITIVE | VIBEOS_OBJ_OPENIF),
                             VIBEOS_NT_NOTIFICATION_EVENT, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED),
                "another user opening a named event for all access is ACCESS_DENIED (#170)");
         expect(create_event(&d, VIBEOS_SYNCHRONIZE, oattr("\\BaseNamedObjects\\vibe",
-                                                          VIBEOS_OBJ_CASE_INSENSITIVE),
+                                                          VIBEOS_OBJ_CASE_INSENSITIVE | VIBEOS_OBJ_OPENIF),
                             VIBEOS_NT_NOTIFICATION_EVENT, 0) == ST(VIBEOS_STATUS_OBJECT_NAME_EXISTS) &&
                    nt(VIBEOS_NT_NR_NtSetEvent, d, 0, 0, 0, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
                    nt(VIBEOS_NT_NR_NtClose, d, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
@@ -924,7 +986,7 @@ static void t_handles_and_names(void) {
         {
             /* A session's names are the user's; Global\ ones everybody's (M-282). */
             uint64_t g = 0, mine = 0, his = 0, own = oattr("\\Sessions\\1\\BaseNamedObjects\\app", 0),
-                     all = oattr("\\Sessions\\1\\BaseNamedObjects\\Global\\app", 0);
+                     all = oattr("\\Sessions\\1\\BaseNamedObjects\\Global\\app", VIBEOS_OBJ_OPENIF);
 
             expect(create_event(&mine, VIBEOS_EVENT_ALL_ACCESS, own, VIBEOS_NT_NOTIFICATION_EVENT, 0) ==
                            ST(VIBEOS_STATUS_SUCCESS) &&
@@ -945,7 +1007,7 @@ static void t_handles_and_names(void) {
         }
     }
     r = create_event(&c, VIBEOS_EVENT_ALL_ACCESS, oattr("\\BaseNamedObjects\\VIBE",
-                                                        VIBEOS_OBJ_CASE_INSENSITIVE),
+                                                        VIBEOS_OBJ_CASE_INSENSITIVE | VIBEOS_OBJ_OPENIF),
                      VIBEOS_NT_SYNCHRONIZATION_EVENT, 1);
     expect(r == ST(VIBEOS_STATUS_OBJECT_NAME_EXISTS) && c != b,
            "creating it again opens it, says it existed, and is another handle");
@@ -982,6 +1044,163 @@ static void t_handles_and_names(void) {
               oattr("\\BaseNamedObjects\\EXACT", VIBEOS_OBJ_CASE_INSENSITIVE), 0, 0) ==
                ST(VIBEOS_STATUS_SUCCESS),
            "case matters unless somebody asked for it not to");
+}
+
+/* An object's attributes in the directory held by `dir`. */
+static uint64_t oattr_in(uint64_t dir, const char *name, uint32_t attributes) {
+    uint64_t oa = oattr(name, attributes);
+
+    *(uint64_t *)(void *)((uint8_t *)kf_uptr(oa) + VIBEOS_OA_ROOT_DIRECTORY) = dir;
+    return oa;
+}
+
+static uint64_t name_str(const char *s) {
+    return *(uint64_t *)(void *)((uint8_t *)kf_uptr(oattr(s, 0)) + VIBEOS_OA_OBJECT_NAME);
+}
+
+static uint32_t ob_make_(uint32_t nr, uint64_t *h, uint64_t oa, const char *target) {
+    uint64_t out = kf_ualloc(8);
+    long r = nt(nr, out, 1u, oa, target ? name_str(target) : 0, 0);
+
+    *h = *(uint64_t *)kf_uptr(out);
+    return (uint32_t)r;
+}
+
+#define MKDIR(h, oa) ob_make_(VIBEOS_NT_NR_NtCreateDirectoryObject, h, oa, 0)
+#define OPENDIR(h, oa) ob_make_(VIBEOS_NT_NR_NtOpenDirectoryObject, h, oa, 0)
+#define MKLINK(h, oa, t) ob_make_(VIBEOS_NT_NR_NtCreateSymbolicLinkObject, h, oa, t)
+#define OPENLINK(h, oa) ob_make_(VIBEOS_NT_NR_NtOpenSymbolicLinkObject, h, oa, 0)
+
+static uint32_t mkevent(uint64_t *h, uint64_t oa) {
+    return (uint32_t)create_event(h, VIBEOS_EVENT_ALL_ACCESS, oa, VIBEOS_NT_NOTIFICATION_EVENT, 0);
+}
+
+static uint32_t openevent(uint64_t oa) {
+    uint64_t out = kf_ualloc(8);
+    long r = nt(VIBEOS_NT_NR_NtOpenEvent, out, VIBEOS_SYNCHRONIZE, oa, 0, 0);
+
+    if (r == 0) {
+        (void)nt(VIBEOS_NT_NR_NtClose, *(uint64_t *)kf_uptr(out), 0, 0, 0, 0);
+    }
+    return (uint32_t)r;
+}
+
+static uint32_t querydir(uint64_t dir, uint64_t buf, uint32_t len, uint64_t single, uint64_t restart, uint64_t ctx,
+                         uint64_t ret) {
+    kf_next_sp(stack_args_((const uint64_t[3]){ restart, ctx, ret }, 3));
+    return (uint32_t)nt(VIBEOS_NT_NR_NtQueryDirectoryObject, dir, buf, len, single, 0);
+}
+
+/* Directories of objects and links to them (WO-013). */
+static void t_namespace(void) {
+    const uint64_t buf = kf_ualloc(1024), ctx = kf_ualloc(8), ret = kf_ualloc(8), us = kf_ualloc(VIBEOS_USTR_SIZE);
+    uint8_t *b = (uint8_t *)kf_uptr(buf), *u = (uint8_t *)kf_uptr(us);
+    uint32_t *c = (uint32_t *)kf_uptr(ctx), *n = (uint32_t *)kf_uptr(ret), all;
+    uint64_t dir, sub, e, e2, link, h;
+    vibeos_cred_t *cr;
+
+    fresh(57);
+    cr = &ks_ps(ks_current())->cred;
+    expect(openevent(oattr("\\BaseNamedObjects\\d\\e", 0)) == VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND &&
+               openevent(oattr("\\BaseNamedObjects\\\\e", 0)) == VIBEOS_STATUS_OBJECT_NAME_INVALID &&
+               openevent(oattr("\\BaseNamedObjects\\", 0)) == VIBEOS_STATUS_OBJECT_NAME_INVALID &&
+               openevent(oattr("\\BASENAMEDOBJECTS\\e", 0)) == VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND &&
+               openevent(0) == VIBEOS_STATUS_INVALID_PARAMETER,
+           "a name in no directory, with a part of nothing, in another case, and none");
+    expect(MKDIR(&dir, oattr("\\BaseNamedObjects\\d", 0)) == 0 &&
+               MKDIR(&h, oattr("\\BaseNamedObjects\\d", 0)) == VIBEOS_STATUS_OBJECT_NAME_COLLISION &&
+               MKDIR(&h, oattr("\\", VIBEOS_OBJ_OPENIF)) == VIBEOS_STATUS_OBJECT_NAME_EXISTS &&
+               mkevent(&e, oattr("\\BaseNamedObjects\\d", 0)) == VIBEOS_STATUS_OBJECT_TYPE_MISMATCH,
+           "a directory, made once, and no event");
+    expect(MKDIR(&sub, oattr_in(dir, "sub", 0)) == 0 && mkevent(&e, oattr_in(sub, "e", 0)) == 0 &&
+               openevent(oattr("\\BaseNamedObjects\\d\\sub\\e", 0)) == 0 &&
+               openevent(oattr_in(dir, "sub\\e", 0)) == 0 &&
+               openevent(oattr_in(dir, "\\e", 0)) == VIBEOS_STATUS_OBJECT_PATH_SYNTAX_BAD &&
+               openevent(oattr("\\BaseNamedObjects\\d\\sub\\e\\x", 0)) == VIBEOS_STATUS_OBJECT_TYPE_MISMATCH &&
+               openevent(oattr_in(e, "x", 0)) == VIBEOS_STATUS_OBJECT_TYPE_MISMATCH,
+           "names in a directory by its handle, and by the whole path; none in an event");
+    expect(OPENDIR(&h, oattr_in(h, 0, 0)) == VIBEOS_STATUS_OBJECT_NAME_INVALID && OPENDIR(&h, oattr_in(dir, "", 0)) == 0 &&
+               openevent(oattr_in(h, "sub\\e", 0)) == 0, "an empty name in a directory is the directory");
+    (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
+    /* Links. */
+    expect(OPENLINK(&link, oattr("\\BaseNamedObjects\\Local", 0)) == 0 &&
+               openevent(oattr_in(link, "d\\sub\\e", 0)) == VIBEOS_STATUS_OBJECT_TYPE_MISMATCH &&
+               openevent(oattr("\\BaseNamedObjects\\Local\\d\\sub\\e", 0)) == 0 &&
+               openevent(oattr("\\Sessions\\1\\BaseNamedObjects\\Global\\d\\sub\\e", 0)) == 0,
+           "a link is walked through, and is not a directory");
+    expect(mkevent(&h, oattr("\\BaseNamedObjects\\Session\\1\\far", 0)) == 0 &&
+               openevent(oattr("\\Sessions\\1\\BaseNamedObjects\\far", 0)) == 0,
+           "and one after another, to the session's own names");
+    (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, link, 0, 0, 0, 0);
+    expect(MKLINK(&link, oattr("\\DosDevices\\l", 0), "\\BaseNamedObjects\\d") == 0 &&
+               openevent(oattr("\\??\\l\\sub\\e", 0)) == 0 &&
+               mkevent(&e2, oattr("\\??\\l\\sub\\e", 0)) == VIBEOS_STATUS_OBJECT_NAME_COLLISION &&
+               MKLINK(&h, oattr("\\??\\l", 0), "\\x") == VIBEOS_STATUS_OBJECT_NAME_COLLISION &&
+               MKLINK(&h, oattr("\\??\\l", VIBEOS_OBJ_OPENIF), "\\x") == 0 &&
+               MKLINK(&h, oattr("\\??\\m", 0), "") == VIBEOS_STATUS_INVALID_PARAMETER,
+           "one made here: what it points to is found through it");
+    *(uint64_t *)(void *)(u + VIBEOS_USTR_BUFFER) = buf;
+    *(uint16_t *)(void *)(u + VIBEOS_USTR_LENGTH) = 0x4444;
+    *(uint16_t *)(void *)(u + VIBEOS_USTR_MAXIMUM) = 38;
+    expect(nt(VIBEOS_NT_NR_NtQuerySymbolicLinkObject, link, us, ret, 0, 0) == ST(VIBEOS_STATUS_BUFFER_TOO_SMALL) &&
+               *n == 40u && *(uint16_t *)(void *)(u + VIBEOS_USTR_LENGTH) == 0x4444,
+           "a link's target in too little room: how much it takes, and the string as it was");
+    *(uint16_t *)(void *)(u + VIBEOS_USTR_MAXIMUM) = 40;
+    expect(nt(VIBEOS_NT_NR_NtQuerySymbolicLinkObject, link, us, ret, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               *(uint16_t *)(void *)(u + VIBEOS_USTR_LENGTH) == 38u && b[0] == '\\' && b[36] == 'd' && b[38] == 0,
+           "and in enough");
+    {
+        uint64_t a = 0, z = 0;
+
+        expect(MKLINK(&a, oattr("\\??\\a", 0), "\\??\\z") == 0 && MKLINK(&z, oattr("\\??\\z", 0), "\\??\\a") == 0 &&
+                   openevent(oattr("\\??\\a\\e", 0)) == VIBEOS_STATUS_OBJECT_NAME_INVALID,
+               "two links to each other are followed so many times and no more");
+        (void)nt(VIBEOS_NT_NR_NtClose, a, 0, 0, 0, 0);
+        (void)nt(VIBEOS_NT_NR_NtClose, z, 0, 0, 0, 0);
+    }
+    (void)nt(VIBEOS_NT_NR_NtClose, link, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
+    /* Listing one. */
+    (void)mkevent(&e2, oattr_in(dir, "second", 0));
+    *c = 7;
+    memset(b, 0xCC, 1024);
+    expect(querydir(dir, buf, 1024, 1, 1, ctx, ret) == 0 && *c == 1u && *(uint16_t *)(void *)b == 6u &&
+               *(uint16_t *)(void *)(b + 16) == 18u && *(uint64_t *)(void *)(b + 32) == 0u &&
+               *n == 64u + 8u + 20u && *(uint16_t *)(void *)((uint8_t *)kf_uptr(*(uint64_t *)(void *)(b + 8))) == 's',
+           "the first name and its type, then an empty record");
+    expect(querydir(dir, buf, 91, 1, 1, ctx, ret) == VIBEOS_STATUS_BUFFER_TOO_SMALL && *n == 92u && *c == 1u &&
+               querydir(dir, buf, 1024, 1, 0, ctx, ret) == 0 && *c == 2u && *(uint16_t *)(void *)b == 12u &&
+               querydir(dir, buf, 1024, 1, 0, ctx, ret) == VIBEOS_STATUS_NO_MORE_ENTRIES && *c == 2u && *n == 32u,
+           "one byte short, the second, and then no more");
+    expect(querydir(dir, buf, 1024, 0, 1, ctx, ret) == 0 && *c == 2u && *(uint16_t *)(void *)(b + 32) == 12u &&
+               *(uint64_t *)(void *)(b + 64) == 0u, "both at once");
+    all = *n;
+    memset(b, 0xCC, 1024);
+    expect(querydir(dir, buf, all - 1u, 0, 1, ctx, ret) == VIBEOS_STATUS_MORE_ENTRIES && *c == 1u && *n < all &&
+               *(uint64_t *)(void *)(b + 32) == 0u && b[all - 1u] == 0xCC,
+           "a byte short of both: the first, and that there are more");
+    /* Whose they are. */
+    expect(OPENDIR(&link, oattr("\\BaseNamedObjects", 0)) == 0, "one of the system's, held by root");
+    cr->euid = 1000u;
+    expect(mkevent(&h, oattr("\\BaseNamedObjects\\d\\mine", 0)) == VIBEOS_STATUS_ACCESS_DENIED &&
+               mkevent(&h, oattr("\\mine", 0)) == VIBEOS_STATUS_ACCESS_DENIED &&
+               mkevent(&h, oattr("\\BaseNamedObjects\\mine", 0)) == 0,
+           "a user adds no name to another's directory, nor to the system's root");
+    (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
+    expect(OPENDIR(&h, oattr("\\BaseNamedObjects", 0)) == 0, "and may look in the ones that are everybody's");
+    (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
+    cr->euid = 0;
+    (void)nt(VIBEOS_NT_NR_NtClose, link, 0, 0, 0, 0);
+    /* A directory made again is another: what was left in the first is not in it. */
+    (void)nt(VIBEOS_NT_NR_NtClose, dir, 0, 0, 0, 0);
+    expect(MKDIR(&dir, oattr("\\BaseNamedObjects\\d", 0)) == 0 &&
+               openevent(oattr_in(dir, "second", 0)) == VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND,
+           "a directory made again under its name starts empty");
+    (void)nt(VIBEOS_NT_NR_NtClose, dir, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, sub, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, e, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, e2, 0, 0, 0, 0);
 }
 
 /* ---- files and image sections (W2) ----------------------------------------------- */
@@ -2032,6 +2251,9 @@ static void t_open_file_permissions(void) {
     expect(open_file(&fh, 0x001200A9u /* + FILE_EXECUTE */, "\\??\\C:\\tmp\\open") ==
                ST(VIBEOS_STATUS_ACCESS_DENIED),
            "and FILE_EXECUTE asks for execute permission, which 0644 does not give");
+    ks_ps(me)->cred.euid = ks_ps(me)->cred.fsuid = 0u;
+    expect(open_file(&fh, 0x001200A9u, "\\??\\C:\\tmp\\open") == ST(VIBEOS_STATUS_SUCCESS),
+           "but not of the one whose file it is");
 }
 
 /* The paths that change the filesystem ask who is asking (v7 review): DELETE,
@@ -3565,6 +3787,18 @@ static void t_blocks(void) {
                    rd64(rupp + VIBEOS_RUPP_ENVIRONMENT) == 0u && rd16(rupp + VIBEOS_RUPP_WINDOW_TITLE) == 0u,
                "said of another process, it is nothing to this one");
         s.pid = 7;
+        {
+            static char wide[9000];
+            const char *much[] = { "=VibeOS:f=00000007", wide, 0 };
+
+            memset(wide, 'e', sizeof(wide) - 1u);
+            wide[1] = '=';
+            s.envp = much;
+            memset(mem, 0, sizeof(mem));
+            expect(vibeos_nt_block_pages(&s) >= 8u &&
+                       vibeos_nt_build_blocks(pages, vibeos_nt_block_pages(&s), base, &s) == 0,
+                   "room is asked for an environment of more than a page or two");
+        }
         s.envp = none;
         memset(mem, 0xFF, sizeof(mem));
         expect(vibeos_nt_build_blocks(pages, vibeos_nt_block_pages(&s), base, &s) == 0 &&
@@ -5542,6 +5776,20 @@ static void t_data_sections(void) {
                m.state == VIBEOS_NT_MEM_COMMIT && m.protect == VIBEOS_NT_PAGE_READWRITE &&
                m.region_size == 0x5000u,
            "a view is an allocation of its own, mapped memory");
+    {
+        uint64_t sn = 0, bn = 0, zn = 0, one = 0x1000u;
+
+        expect(sec_create(&sn, 0, 0x2000u, VIBEOS_NT_PAGE_READWRITE, 0x18000000u /* COMMIT, NOCACHE */, 0) ==
+                       ST(VIBEOS_STATUS_SUCCESS) &&
+                   sec_map(sn, &bn, 0, &zn, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   vquery(bn, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) && m.protect == 0x204u &&
+                   m.allocation_protect == 0x204u &&
+                   valloc(&bn, &one, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READONLY) ==
+                       ST(VIBEOS_STATUS_SUCCESS) &&
+                   vquery(bn, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) && m.protect == 0x202u &&
+                   m.region_size == 0x1000u && m.allocation_protect == 0x204u,
+               "a section not to be cached: its views say so, whatever they are made");
+    }
 
     /* What a section may be said to be (kernel32:virtual, WO-077). */
     {
@@ -6404,8 +6652,10 @@ int test_nt_abi(void) {
     t_open_thread_recycled();
     t_dup_other_fault();
     t_dup_from_other();
+    t_open_ended();
     t_process_classes();
     t_mutants();
+    t_namespace();
     t_semaphores();
     t_delay();
     t_handles_and_names();
@@ -6440,6 +6690,7 @@ int test_nt_abi(void) {
     t_object_share();
     t_user_share();
     t_virtual_memory();
+    t_write_watch_read();
     t_prefetch();
     t_remote_memory();
     t_reg_keys();

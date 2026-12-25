@@ -74,15 +74,27 @@ long nt_create_common_obj(const vibeos_file_ops_t *ops, uint64_t handle_u, uint3
                           vibeos_file_t **obj, uint64_t *handle) {
     nt_name_t name;
     uint32_t attributes = 0, st, done;
-    vibeos_file_t *f = 0;
+    vibeos_file_t *f = 0, *root = 0;
     uint64_t h = 0;
     int existed = 0;
 
-    st = nt_read_attributes(oa, &name, &attributes);
+    if (open_only && oa == 0u) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);   /* there is nothing it names */
+    }
+    st = nt_read_object_attributes(oa, &name, &attributes, &root);
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
-    if (open_only) {
+    if (open_only && root && name.len == 0u) {
+        /* An empty name in a directory is the directory; no name is a mistake. */
+        st = name.null ? VIBEOS_STATUS_OBJECT_NAME_INVALID
+             : root->ops != ops ? VIBEOS_STATUS_OBJECT_TYPE_MISMATCH : VIBEOS_STATUS_SUCCESS;
+        if (st == VIBEOS_STATUS_SUCCESS) {
+            vibeos_file_get(root);
+            f = root;
+        }
+        done = st;
+    } else if (open_only) {
         st = nt_ob_open(ops, &name, &f);
         done = st;
     } else {
@@ -91,6 +103,9 @@ long nt_create_common_obj(const vibeos_file_ops_t *ops, uint64_t handle_u, uint3
         if (st == VIBEOS_STATUS_OBJECT_NAME_EXISTS) {
             st = VIBEOS_STATUS_SUCCESS;
         }
+    }
+    if (root) {
+        vibeos_file_put(root);
     }
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);

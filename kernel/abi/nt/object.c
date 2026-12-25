@@ -13,9 +13,11 @@
  * name hands out another reference to the same object; and the access masks,
  * checked for every operation as Windows checks them.
  *
- * The namespace is flat in W2: a name is a whole path ("\BaseNamedObjects\x")
- * and nothing checks that its directory exists. Directory and symbolic-link
- * objects come with ntdll:om, which tests them. */
+ * An object's name is kept as its whole path ("\BaseNamedObjects\x"), with
+ * the serial of the directory it is in; a name asked for is walked a component
+ * at a time, through the directories and symbolic links there are (WO-013). The
+ * ones Windows makes at boot are a list here, and become objects only while
+ * somebody has one open. */
 
 #include "nt_internal.h"
 #include "vibeos/nt_upcase.h"
@@ -25,6 +27,7 @@ static nt_ob_t g_ob[NT_OB_MAX];
 /* No slot from here on is used: a wait looks through the table at every turn,
  * and a machine has a handful of objects, not a table full. */
 static uint32_t g_ob_end;
+static uint32_t g_ob_serial;
 static vibeos_lock_t g_ob_lock;
 
 void nt_ob_lock(void) {
@@ -81,13 +84,14 @@ static uint16_t fold(uint16_t c) {
     return vibeos_nt_upcase(c);
 }
 
-static int name_eq(const nt_ob_t *o, const nt_name_t *n) {
+/* Is `o` what the first `len` characters of `n` name, in directory `parent`? */
+static int name_eq(const nt_ob_t *o, const nt_name_t *n, uint32_t len, uint32_t parent) {
     uint32_t i;
 
-    if (o->name_len != n->len || o->name_len == 0u) {
+    if (o->name_len != len || o->name_len == 0u || o->parent != parent) {
         return 0;
     }
-    for (i = 0; i < n->len; i++) {
+    for (i = 0; i < len; i++) {
         uint16_t a = o->name[i], b = n->chars[i];
         /* Case is ignored when either asked for it: the existing object's
          * creator or this caller - Windows' rule is the caller's attribute,
@@ -103,12 +107,13 @@ static int name_eq(const nt_ob_t *o, const nt_name_t *n) {
     return 1;
 }
 
-/* `at` in `n`, ignoring case: does it go on with `s`, which is upper case? */
-static int name_at(const nt_name_t *n, uint32_t at, const char *s) {
+/* Do the `len` characters at `name` start with `s`, which is upper case,
+ * ignoring case? */
+static int name_at(const uint16_t *name, uint32_t len, const char *s) {
     uint32_t i;
 
     for (i = 0; s[i]; i++) {
-        if (at + i >= n->len || fold(n->chars[at + i]) != (uint8_t)s[i]) {
+        if (i >= len || fold(name[i]) != (uint8_t)s[i]) {
             return 0;
         }
     }
@@ -118,34 +123,230 @@ static int name_at(const nt_name_t *n, uint32_t at, const char *s) {
 /* Is it a name of the caller's own session? Everybody here is in session 1,
  * the PEB says, so what tells one user's names from another's is whose they
  * are: on Windows two users have two sessions, and one's "App" is not the
- * other's - nor can it be taken first to refuse them (M-282). A Global\ name,
- * or one that is not a session's at all, is everybody's. */
+ * other's - nor can it be taken first to refuse them (M-282). A Global\ name
+ * is by now what the link points to, and everybody's. */
 static int name_is_private(const nt_name_t *n) {
-    uint32_t i = 10u;   /* past \Sessions\ */
-
-    if (!name_at(n, 0, "\\SESSIONS\\")) {
-        return 0;
-    }
-    while (i < n->len && n->chars[i] != '\\') {
-        i++;
-    }
-    return !name_at(n, i, "\\BASENAMEDOBJECTS\\GLOBAL\\");
+    return name_at(n->chars, n->len, "\\SESSIONS\\1\\BASENAMEDOBJECTS\\");
 }
 
-/* Under the lock. */
-static int find_named(const nt_name_t *n) {
-    int me = ks_current(), own = name_is_private(n);
-    uint32_t i, euid = (me >= 0 && ks_ps(me)) ? ks_ps(me)->cred.euid : 0u;
+static int name_at_session(const nt_ob_t *o) {
+    return name_at(o->name, o->name_len, "\\SESSIONS\\1\\BASENAMEDOBJECTS\\");
+}
+
+static uint32_t caller_euid(void) {
+    int me = ks_current();
+
+    return (me >= 0 && ks_ps(me)) ? ks_ps(me)->cred.euid : 0u;
+}
+
+/* What the first `len` characters of `n` name in directory `parent`: its slot,
+ * or -1. Under the lock. */
+static int find_named(const nt_name_t *n, uint32_t len, uint32_t parent) {
+    int own = name_is_private(n);
+    uint32_t i, euid = caller_euid();
 
     for (i = 0; i < g_ob_end; i++) {
-        if (g_ob[i].used && g_ob[i].file && (!own || g_ob[i].owner_uid == euid) && name_eq(&g_ob[i], n)) {
+        if (g_ob[i].used && g_ob[i].file && (!own || g_ob[i].owner_uid == euid) &&
+            name_eq(&g_ob[i], n, len, parent)) {
             return (int)i;
         }
     }
     return -1;
 }
 
-uint32_t nt_read_attributes(uint64_t oa, nt_name_t *out, uint32_t *attributes) {
+/* The names Windows has made by the time a program runs: directories, and the
+ * links that make "Local\x" and "Global\x" the session's and everybody's.
+ * `open` is where an ordinary user may add a name; the rest is the system's. */
+static const struct {
+    const char *path;
+    const char *target;   /* null: a directory */
+    uint32_t open;
+} g_system_names[] = {
+    { "\\", 0, 0 },
+    { "\\??", 0, 1u },
+    { "\\DosDevices", "\\??", 0 },
+    { "\\BaseNamedObjects", 0, 1u },
+    { "\\BaseNamedObjects\\Global", "\\BaseNamedObjects", 0 },
+    { "\\BaseNamedObjects\\Local", "\\BaseNamedObjects", 0 },
+    { "\\BaseNamedObjects\\Session", "\\Sessions\\BNOLINKS", 0 },
+    { "\\Sessions", 0, 0 },
+    { "\\Sessions\\BNOLINKS", 0, 0 },
+    { "\\Sessions\\BNOLINKS\\1", "\\Sessions\\1\\BaseNamedObjects", 0 },
+    { "\\Sessions\\1", 0, 0 },
+    { "\\Sessions\\1\\BaseNamedObjects", 0, 1u },
+    { "\\Sessions\\1\\BaseNamedObjects\\Global", "\\BaseNamedObjects", 0 },
+    { "\\Sessions\\1\\BaseNamedObjects\\Local", "\\Sessions\\1\\BaseNamedObjects", 0 },
+    { "\\Sessions\\1\\BaseNamedObjects\\Session", "\\Sessions\\BNOLINKS", 0 },
+};
+#define SYSTEM_NAMES ((uint32_t)(sizeof(g_system_names) / sizeof(g_system_names[0])))
+
+static uint32_t ascii_len(const char *s) {
+    uint32_t n = 0;
+
+    while (s[n]) {
+        n++;
+    }
+    return n;
+}
+
+/* The system's name the first `len` characters of `n` are, and one; 0 for none.
+ * Found, `n` is given its spelling: names are kept with their whole path. */
+static uint32_t find_system(nt_name_t *n, uint32_t len) {
+    uint32_t i, k;
+
+    for (i = 0; i < SYSTEM_NAMES; i++) {
+        const char *s = g_system_names[i].path;
+
+        if (ascii_len(s) != len) {
+            continue;
+        }
+        for (k = 0; k < len; k++) {
+            uint16_t a = n->chars[k], b = (uint8_t)s[k];
+
+            if (n->insensitive ? fold(a) != fold(b) : a != b) {
+                break;
+            }
+        }
+        if (k == len) {
+            for (k = 0; k < len; k++) {
+                n->chars[k] = (uint8_t)s[k];
+            }
+            return i + 1u;
+        }
+    }
+    return 0;
+}
+
+#define NT_LINK_HOPS 32u
+
+/* The link whose name ends at `end` in `n` becomes where it points. */
+static uint32_t follow(nt_name_t *n, uint32_t end, const uint16_t *wide, const char *ascii, uint32_t len) {
+    uint32_t i, rest = n->len - end;
+
+    if (len != 0u && rest != 0u && (wide ? wide[len - 1u] : (uint8_t)ascii[len - 1u]) == '\\') {
+        len--;   /* "\" and "\x" are "\x" */
+    }
+    if (len + rest > NT_NAME_MAX) {
+        return VIBEOS_STATUS_OBJECT_NAME_INVALID;
+    }
+    if (len > end) {
+        for (i = rest; i-- > 0u;) {
+            n->chars[len + i] = n->chars[end + i];
+        }
+    } else {
+        for (i = 0; i < rest; i++) {
+            n->chars[len + i] = n->chars[end + i];
+        }
+    }
+    for (i = 0; i < len; i++) {
+        n->chars[i] = wide ? wide[i] : (uint8_t)ascii[i];
+    }
+    n->len = len + rest;
+    return n->len != 0u && n->chars[0] == '\\' ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_OBJECT_PATH_SYNTAX_BAD;
+}
+
+/* Walk `n` to its last component, under the lock: every one before it has to be
+ * a directory, or a link to one. A link that is the last is followed too,
+ * unless it is links the caller is after. SUCCESS says where the name is, not
+ * that there is anything at it: n->parent, n->system. */
+static uint32_t resolve(nt_name_t *n, int links) {
+    uint32_t at = n->base, parent = n->from, hops = 0;
+
+    n->system = 0;
+    n->parent = 0;
+    while (n->len != 1u || at != 0u || n->chars[0] != '\\') {
+        uint32_t end = at + 1u, sys, st, i;
+        int named, last;
+
+        while (end < n->len && n->chars[end] != '\\') {
+            end++;
+        }
+        if (end >= n->len) {
+            end = n->len;
+        }
+        if (end <= at + 1u) {
+            return VIBEOS_STATUS_OBJECT_NAME_INVALID;   /* "\\", or nothing after the last */
+        }
+        last = end == n->len;
+        sys = parent == 0u ? find_system(n, end) : 0u;
+        named = sys != 0u ? -1 : find_named(n, end, parent);
+        if (sys != 0u ? g_system_names[sys - 1u].target != 0
+                      : named >= 0 && g_ob[named].file->ops == &g_nt_symlink_ops) {
+            if (last && links) {
+                n->parent = parent;
+                n->system = sys;
+                return VIBEOS_STATUS_SUCCESS;
+            }
+            if (++hops > NT_LINK_HOPS) {
+                return VIBEOS_STATUS_OBJECT_NAME_INVALID;   /* links in a ring */
+            }
+            st = sys != 0u ? follow(n, end, 0, g_system_names[sys - 1u].target,
+                                    ascii_len(g_system_names[sys - 1u].target))
+                           : follow(n, end, g_ob[named].u.dir.target, 0, g_ob[named].u.dir.len);
+            if (st != VIBEOS_STATUS_SUCCESS) {
+                return st;
+            }
+            at = 0;
+            parent = 0;
+            continue;
+        }
+        if (last) {
+            n->parent = parent;
+            n->system = sys;
+            return VIBEOS_STATUS_SUCCESS;
+        }
+        if (sys != 0u) {
+            parent = 0;
+        } else if (named < 0) {
+            return VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND;
+        } else if (g_ob[named].file->ops != &g_nt_directory_ops) {
+            return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;
+        } else {
+            parent = g_ob[named].serial;
+            for (i = 0; i < end; i++) {
+                n->chars[i] = g_ob[named].name[i];   /* the directory's own spelling */
+            }
+        }
+        at = end;
+    }
+    n->system = 1u;   /* the root */
+    return VIBEOS_STATUS_SUCCESS;
+}
+
+/* May the caller put a name where the walk ended? In a directory of the
+ * system's that is for everybody, in one of its own; root anywhere. */
+static int may_add(const nt_name_t *n) {
+    uint32_t i, k, end = n->len, euid = caller_euid();
+
+    if (euid == 0u) {
+        return 1;
+    }
+    if (n->parent != 0u) {
+        for (i = 0; i < g_ob_end; i++) {
+            if (g_ob[i].used && g_ob[i].serial == n->parent) {
+                return g_ob[i].owner_uid == euid;
+            }
+        }
+        return 0;
+    }
+    while (end > 0u && n->chars[end - 1u] != '\\') {
+        end--;
+    }
+    end = end > 1u ? end - 1u : end;   /* the directory's own name */
+    for (i = 0; i < SYSTEM_NAMES; i++) {
+        if (g_system_names[i].open == 0u || ascii_len(g_system_names[i].path) != end) {
+            continue;
+        }
+        for (k = 0; k < end && n->chars[k] == (uint8_t)g_system_names[i].path[k]; k++) {
+        }
+        if (k == end) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static uint32_t read_attributes(uint64_t oa, nt_name_t *out, uint32_t *attributes, uint64_t *root_out) {
     uint8_t blk[VIBEOS_OA_SIZE];
     uint8_t us[VIBEOS_USTR_SIZE];
     uint64_t root, uname, buf;
@@ -154,6 +355,12 @@ uint32_t nt_read_attributes(uint64_t oa, nt_name_t *out, uint32_t *attributes) {
 
     out->len = 0;
     out->insensitive = 0;
+    out->null = 1;
+    out->base = 0;
+    out->from = 0;
+    out->parent = 0;
+    out->system = 0;
+    *root_out = 0;
     *attributes = 0;
     if (oa == 0u) {
         return VIBEOS_STATUS_SUCCESS;   /* no attributes: an unnamed object */
@@ -176,6 +383,7 @@ uint32_t nt_read_attributes(uint64_t oa, nt_name_t *out, uint32_t *attributes) {
         return VIBEOS_STATUS_INVALID_PARAMETER;
     }
     out->insensitive = (*attributes & VIBEOS_OBJ_CASE_INSENSITIVE) ? 1 : 0;
+    *root_out = root;
     if (uname == 0u) {
         return VIBEOS_STATUS_SUCCESS;
     }
@@ -190,6 +398,7 @@ uint32_t nt_read_attributes(uint64_t oa, nt_name_t *out, uint32_t *attributes) {
     if ((length & 1u) != 0u) {
         return VIBEOS_STATUS_OBJECT_NAME_INVALID;
     }
+    out->null = 0;
     if (length == 0u) {
         return VIBEOS_STATUS_SUCCESS;   /* an empty name is no name */
     }
@@ -201,52 +410,157 @@ uint32_t nt_read_attributes(uint64_t oa, nt_name_t *out, uint32_t *attributes) {
         return VIBEOS_STATUS_ACCESS_VIOLATION;
     }
     out->len = length / 2u;
-    /* A directory to look in is the namespace's next step; without one, a
-     * name is a path and must start at the root. */
-    if (root != 0u) {
-        return VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND;
-    }
-    if (out->chars[0] != '\\') {
+    /* A name is a path and starts at the root, or it is in a directory and does
+     * not. */
+    if ((out->chars[0] == '\\') != (root == 0u)) {
         return VIBEOS_STATUS_OBJECT_PATH_SYNTAX_BAD;
     }
     return VIBEOS_STATUS_SUCCESS;
 }
 
+/* A file's: one relative to a directory's handle is not opened yet. */
+uint32_t nt_read_attributes(uint64_t oa, nt_name_t *out, uint32_t *attributes) {
+    uint64_t root = 0;
+    uint32_t st = read_attributes(oa, out, attributes, &root);
+
+    return st == VIBEOS_STATUS_SUCCESS && root != 0u && out->len != 0u ? VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND : st;
+}
+
+uint32_t nt_read_object_attributes(uint64_t oa, nt_name_t *out, uint32_t *attributes, vibeos_file_t **root) {
+    uint64_t h = 0;
+    uint32_t i, sep, st = read_attributes(oa, out, attributes, &h);
+    vibeos_file_t *f;
+    nt_ob_t *o;
+
+    *root = 0;
+    if (st != VIBEOS_STATUS_SUCCESS || h == 0u) {
+        return st;
+    }
+    st = nt_handle_ref(h, &g_nt_directory_ops, 0, &f, 0);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return st;
+    }
+    if (out->len == 0u) {
+        *root = f;   /* the directory itself, to an open that says so */
+        return VIBEOS_STATUS_SUCCESS;
+    }
+    nt_ob_lock();
+    o = nt_ob_of(f);
+    /* "\" already ends in the separator a name in it needs. */
+    sep = o && o->name_len == 1u ? 0u : 1u;
+    if (!o || o->name_len + sep + out->len > NT_NAME_MAX) {
+        nt_ob_unlock();
+        vibeos_file_put(f);
+        return VIBEOS_STATUS_OBJECT_NAME_INVALID;
+    }
+    out->base = o->name_len + sep - 1u;
+    out->from = o->u.dir.system ? 0u : o->serial;
+    for (i = out->len; i-- > 0u;) {
+        out->chars[out->base + 1u + i] = out->chars[i];
+    }
+    for (i = 0; i < o->name_len; i++) {
+        out->chars[i] = o->name[i];
+    }
+    out->chars[out->base] = '\\';
+    out->len += out->base + 1u;
+    nt_ob_unlock();
+    *root = f;
+    return VIBEOS_STATUS_SUCCESS;
+}
+
 /* ---- creating and opening ---------------------------------------------------------- */
 
-uint32_t nt_ob_create(const vibeos_file_ops_t *ops, const nt_name_t *name, uint32_t attributes,
+/* The object at `name`, which was walked: SUCCESS with a reference to it. One of
+ * the system's that nobody has open is made, for as long as somebody does. Under
+ * the lock. */
+static uint32_t ob_make(const vibeos_file_ops_t *ops, const nt_name_t *name, uint32_t attributes, uint32_t creator,
+                        uint32_t uid, vibeos_file_t **out, void (*init)(nt_ob_t *o, const void *ctx),
+                        const void *ctx);
+
+static void system_init(nt_ob_t *o, const void *ctx) {
+    const char *target = g_system_names[*(const uint32_t *)ctx - 1u].target;
+    uint32_t i;
+
+    o->u.dir.system = 1u;
+    for (i = 0; target && target[i]; i++) {
+        o->u.dir.target[i] = (uint8_t)target[i];
+        o->u.dir.len = i + 1u;
+    }
+}
+
+static uint32_t ob_at(const vibeos_file_ops_t *ops, const nt_name_t *name, uint32_t creator, uint32_t uid,
+                      vibeos_file_t **out) {
+    int named = find_named(name, name->len, name->parent);
+
+    if (named < 0 && name->system == 0u) {
+        return VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    if (ops != (named >= 0 ? g_ob[named].file->ops
+                           : g_system_names[name->system - 1u].target ? &g_nt_symlink_ops : &g_nt_directory_ops)) {
+        return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;
+    }
+    if (named < 0) {
+        return ob_make(ops, name, 0, creator, uid, out, system_init, &name->system);
+    }
+    if (!vibeos_file_try_get(g_ob[named].file)) {
+        return VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;   /* going as we look */
+    }
+    *out = g_ob[named].file;
+    return VIBEOS_STATUS_SUCCESS;
+}
+
+uint32_t nt_ob_create(const vibeos_file_ops_t *ops, nt_name_t *name, uint32_t attributes,
                       vibeos_file_t **out, int *existed,
                       void (*init)(nt_ob_t *o, const void *ctx), const void *ctx) {
-    vibeos_file_t *f;
-    int slot = -1, named, me = ks_current();
-    uint32_t i, creator = me >= 0 ? ks_id(me)->tgid : 0u;
+    int me = ks_current();
+    uint32_t st, creator = me >= 0 ? ks_id(me)->tgid : 0u;
     uint32_t uid = creator != 0u ? vibeos_files_charge() : 0u;
 
     *out = 0;
     *existed = 0;
     nt_ob_lock();
     if (name && name->len) {
-        named = find_named(name);
-        if (named >= 0) {
-            vibeos_file_t *have = g_ob[named].file;
+        st = resolve(name, ops == &g_nt_symlink_ops);
+        if (st == VIBEOS_STATUS_SUCCESS) {
+            st = ob_at(ops, name, creator, uid, out);
+        }
+        /* An existing name: the same object, for a create of its type that said
+         * OBJ_OPENIF, a collision for one that did not - it was handed
+         * somebody's object, and told so by a success - and a type mismatch
+         * for any other. */
+        if (st == VIBEOS_STATUS_SUCCESS && !(attributes & VIBEOS_OBJ_OPENIF)) {
+            vibeos_file_t *have = *out;
 
-            /* An existing name: the same object, for a create that would
-             * have made one of its type - OBJ_OPENIF or not, Windows opens it
-             * and says the name existed - and a type mismatch for any other. */
-            if (have->ops != ops) {
-                nt_ob_unlock();
-                return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;
-            }
-            if (!vibeos_file_try_get(have)) {
-                nt_ob_unlock();
-                return VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;   /* going as we look */
-            }
             nt_ob_unlock();
-            *out = have;
+            vibeos_file_put(have);   /* after the lock: the last one takes it */
+            *out = 0;
+            return VIBEOS_STATUS_OBJECT_NAME_COLLISION;
+        }
+        if (st == VIBEOS_STATUS_SUCCESS) {
+            nt_ob_unlock();
             *existed = 1;
             return VIBEOS_STATUS_OBJECT_NAME_EXISTS;
         }
+        if (st == VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND && !may_add(name)) {
+            st = VIBEOS_STATUS_ACCESS_DENIED;
+        }
+        if (st != VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND) {
+            nt_ob_unlock();
+            return st;
+        }
     }
+    st = ob_make(ops, name, attributes, creator, uid, out, init, ctx);
+    nt_ob_unlock();
+    return st;
+}
+
+static uint32_t ob_make(const vibeos_file_ops_t *ops, const nt_name_t *name, uint32_t attributes, uint32_t creator,
+                        uint32_t uid, vibeos_file_t **out, void (*init)(nt_ob_t *o, const void *ctx),
+                        const void *ctx) {
+    vibeos_file_t *f;
+    int slot = -1;
+    uint32_t i;
+
     {
         uint32_t mine = 0, his = 0, users = 0;
 
@@ -263,17 +577,14 @@ uint32_t nt_ob_create(const vibeos_file_ops_t *ops, const nt_name_t *name, uint3
         }
         if ((creator != 0u && mine >= NT_OB_PER_PROCESS) ||
             vibeos_share_refused(uid, his, users, 1u, NT_OB_MAX)) {
-            nt_ob_unlock();
             return VIBEOS_STATUS_QUOTA_EXCEEDED;   /* its share (M-110), or its user's (M-284) */
         }
     }
     if (slot < 0) {
-        nt_ob_unlock();
         return VIBEOS_STATUS_INSUFFICIENT_RESOURCES;
     }
     f = vibeos_file_alloc(ops, 0);
     if (!f) {
-        nt_ob_unlock();
         return VIBEOS_STATUS_INSUFFICIENT_RESOURCES;
     }
     {
@@ -288,14 +599,17 @@ uint32_t nt_ob_create(const vibeos_file_ops_t *ops, const nt_name_t *name, uint3
         }
         o->owner = creator;
         o->charged = uid;
-        o->owner_uid = (me >= 0 && ks_ps(me)) ? ks_ps(me)->cred.euid : 0u;
+        o->owner_uid = caller_euid();
         o->file = f;
+        g_ob_serial += g_ob_serial == 0xFFFFFFFFu ? 2u : 1u;   /* 0 is the system's directories' */
+        o->serial = g_ob_serial;
         o->name_ci = (attributes & VIBEOS_OBJ_CASE_INSENSITIVE) ? 1u : 0u;
         if (name) {
             for (i = 0; i < name->len; i++) {
                 o->name[i] = name->chars[i];
             }
             o->name_len = name->len;
+            o->parent = name->parent;
         }
         /* Its state before the lock goes, which is when the name is there for
          * anybody to open: a mutant created owned was, for a moment, a free
@@ -305,37 +619,94 @@ uint32_t nt_ob_create(const vibeos_file_ops_t *ops, const nt_name_t *name, uint3
         }
     }
     f->nt_ob = slot;
-    nt_ob_unlock();
     *out = f;
     return VIBEOS_STATUS_SUCCESS;
 }
 
-uint32_t nt_ob_open(const vibeos_file_ops_t *ops, const nt_name_t *name, vibeos_file_t **out) {
-    int named;
-    vibeos_file_t *have;
+uint32_t nt_ob_open(const vibeos_file_ops_t *ops, nt_name_t *name, vibeos_file_t **out) {
+    int me = ks_current();
+    uint32_t st, creator = me >= 0 ? ks_id(me)->tgid : 0u;
+    uint32_t uid = creator != 0u ? vibeos_files_charge() : 0u;
 
     *out = 0;
     if (!name || name->len == 0u) {
         return VIBEOS_STATUS_OBJECT_PATH_SYNTAX_BAD;
     }
     nt_ob_lock();
-    named = find_named(name);
-    if (named < 0) {
-        nt_ob_unlock();
-        return VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;
-    }
-    have = g_ob[named].file;
-    if (have->ops != ops) {
-        nt_ob_unlock();
-        return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;
-    }
-    if (!vibeos_file_try_get(have)) {
-        nt_ob_unlock();
-        return VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;
+    st = resolve(name, ops == &g_nt_symlink_ops);
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        st = ob_at(ops, name, creator, uid, out);
     }
     nt_ob_unlock();
-    *out = have;
-    return VIBEOS_STATUS_SUCCESS;
+    return st;
+}
+
+/* The last component of `name` into `e`, if the rest is the `dir` characters
+ * at `in` and the separator. */
+static int entry_in(const uint16_t *in, uint32_t dir, uint32_t (*at)(const void *, uint32_t), const void *name,
+                    uint32_t len, nt_ob_entry_t *e) {
+    uint32_t i, k = dir == 1u ? 1u : dir + 1u;   /* "\" is its own separator */
+
+    if (len <= k || at(name, k - 1u) != '\\') {
+        return 0;
+    }
+    for (i = 0; i < dir; i++) {
+        if (at(name, i) != in[i]) {
+            return 0;
+        }
+    }
+    for (e->len = 0; k < len; k++) {
+        if (at(name, k) == '\\') {
+            return 0;   /* deeper than this */
+        }
+        e->name[e->len++] = (uint16_t)at(name, k);
+    }
+    return 1;
+}
+
+static uint32_t at_ascii(const void *s, uint32_t i) {
+    return ((const uint8_t *)s)[i];
+}
+
+static uint32_t at_wide(const void *s, uint32_t i) {
+    return ((const uint16_t *)s)[i];
+}
+
+int nt_ob_entry(const vibeos_file_t *f, uint32_t want, nt_ob_entry_t *out) {
+    uint32_t i, n = 0, serial, euid = caller_euid();
+    const nt_ob_t *d;
+    int found = 0;
+
+    nt_ob_lock();
+    d = nt_ob_of(f);
+    serial = d && !d->u.dir.system ? d->serial : 0u;
+    for (i = 0; d && d->u.dir.system && !found && i < SYSTEM_NAMES; i++) {
+        const char *s = g_system_names[i].path;
+
+        if (entry_in(d->name, d->name_len, at_ascii, s, ascii_len(s), out) && n++ == want) {
+            out->type = g_system_names[i].target ? "SymbolicLink" : "Directory";
+            found = 1;
+        }
+    }
+    for (i = 0; d && !found && i < g_ob_end; i++) {
+        const nt_ob_t *o = &g_ob[i];
+        const nt_type_t *t = o->used && o->file ? o->file->ops->nt_type : 0;
+
+        /* The system's are above, open or not; a session's are its user's. */
+        if (!t || o->name_len == 0u || o->parent != serial ||
+            ((o->file->ops == &g_nt_directory_ops || o->file->ops == &g_nt_symlink_ops) && o->u.dir.system)) {
+            continue;
+        }
+        if (d->u.dir.system && name_at_session(o) && o->owner_uid != euid) {
+            continue;
+        }
+        if (entry_in(d->name, d->name_len, at_wide, o->name, o->name_len, out) && n++ == want) {
+            out->type = t->name;
+            found = 1;
+        }
+    }
+    nt_ob_unlock();
+    return found;
 }
 
 /* ---- access ------------------------------------------------------------------------ */
@@ -351,6 +722,11 @@ uint32_t nt_ob_authorize(const vibeos_file_t *f, uint32_t want, uint32_t mapped,
     }
     nt_ob_lock();
     owner = g_ob[f->nt_ob].owner_uid;
+    /* The system's directories and links are everybody's to look in: who may
+     * add a name to one is may_add's to say. */
+    if ((f->ops == &g_nt_directory_ops || f->ops == &g_nt_symlink_ops) && g_ob[f->nt_ob].u.dir.system) {
+        owner = euid;
+    }
     nt_ob_unlock();
     if (owner == euid) {
         return VIBEOS_STATUS_SUCCESS;

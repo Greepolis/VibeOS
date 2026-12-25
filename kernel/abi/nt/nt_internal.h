@@ -111,6 +111,8 @@ typedef struct nt_ob {
     uint32_t charged;             /* the user whose share it is of, 0 for root's (M-284) */
     uint32_t owner_uid;           /* whose it is, until descriptors exist (#170) */
     vibeos_file_t *file;          /* no reference: the description owns the slot */
+    uint32_t serial;              /* which object: a slot is used again          */
+    uint32_t parent;              /* its directory's, 0 for one of the system's  */
     uint16_t name[NT_NAME_MAX];
     uint32_t name_len;            /* characters; 0 for an unnamed object         */
     uint32_t name_ci;
@@ -178,6 +180,11 @@ typedef struct nt_ob {
             uint32_t protect;     /* the section's page protection            */
             uint32_t attributes;  /* SEC_*, as NtQuerySection reports them    */
         } sec;
+        struct {
+            uint32_t system;      /* one of the system's, there without this  */
+            uint32_t len;         /* a symbolic link's target, in characters  */
+            uint16_t target[NT_NAME_MAX];
+        } dir;
     } u;
 } nt_ob_t;
 
@@ -185,6 +192,15 @@ typedef struct {
     uint16_t chars[NT_NAME_MAX];
     uint32_t len;
     int insensitive;
+    int null;          /* no string at all, which is not an empty one          */
+    /* Where the walk starts, when it is from a directory's handle: past its
+     * own name, in the directory of this serial. */
+    uint32_t base;
+    uint32_t from;
+    /* What the walk found: the directory's serial, and one of the system's
+     * names (its place in object.c's list and one), or 0. */
+    uint32_t parent;
+    uint32_t system;
 } nt_name_t;
 
 void nt_ob_lock(void);
@@ -200,12 +216,22 @@ void nt_ob_release(vibeos_file_t *f);   /* a type's release */
 
 /* OBJECT_ATTRIBUTES from a program: the name and the attributes. A status. */
 uint32_t nt_read_attributes(uint64_t oa, nt_name_t *out, uint32_t *attributes);
+/* The same for an object, whose name may be in a directory held by its handle:
+ * `*root` is that directory, the caller's to put, or null. */
+uint32_t nt_read_object_attributes(uint64_t oa, nt_name_t *out, uint32_t *attributes, vibeos_file_t **root);
+/* The `i`th name in directory `f`, as the caller sees it: 0 past the last. */
+typedef struct {
+    uint16_t name[NT_NAME_MAX];
+    uint32_t len;
+    const char *type;
+} nt_ob_entry_t;
+int nt_ob_entry(const vibeos_file_t *f, uint32_t i, nt_ob_entry_t *out);
 /* A new object of `ops`'s type, or - for a name that exists - the one there,
  * with OBJECT_NAME_EXISTS; the reference is the caller's. */
-uint32_t nt_ob_create(const vibeos_file_ops_t *ops, const nt_name_t *name, uint32_t attributes,
+uint32_t nt_ob_create(const vibeos_file_ops_t *ops, nt_name_t *name, uint32_t attributes,
                       vibeos_file_t **out, int *existed,
                       void (*init)(struct nt_ob *o, const void *ctx), const void *ctx);
-uint32_t nt_ob_open(const vibeos_file_ops_t *ops, const nt_name_t *name, vibeos_file_t **out);
+uint32_t nt_ob_open(const vibeos_file_ops_t *ops, nt_name_t *name, vibeos_file_t **out);
 /* What `want` grants of `ops`'s type: the generic rights mapped onto its own. */
 uint32_t nt_rights_known(const vibeos_file_ops_t *ops, uint32_t want);
 uint32_t nt_map_access(const vibeos_file_ops_t *ops, uint32_t want);
@@ -263,6 +289,9 @@ typedef struct {
 
 /* PAGE_WRITECOPY, executable or not. */
 int nt_copies(uint32_t protect);
+/* A read is about to fill [base, base + len) of the calling process: every page
+ * of it counts as written to NtGetWriteWatch, whatever the read then brings. */
+void nt_watch_filled(uint64_t base, uint64_t len);
 /* The ceiling ZeroBits sets, for a value a service has let through: 0 is none. */
 uint64_t nt_zero_bits_top(uint64_t zero_bits);
 /* The extended parameters: the place, the attribute flags, the image's machine. */
@@ -416,6 +445,7 @@ long nt_apc_after(ks_regs_t *frame, long result);
 /* The thread a handle names, granted `need`: its slot and tenancy (thread.c). */
 uint32_t nt_thread_target(uint64_t h, uint32_t need, int *slot, uint32_t *seq);
 extern const vibeos_file_ops_t g_nt_event_ops;
+extern const vibeos_file_ops_t g_nt_directory_ops, g_nt_symlink_ops;   /* directory.c */
 /* An event set by the kernel, by a reference held since its handle was judged. */
 void nt_event_set(vibeos_file_t *f);
 

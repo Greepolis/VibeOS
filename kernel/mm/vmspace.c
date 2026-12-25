@@ -770,6 +770,15 @@ int vibeos_vmspace_written(vibeos_vmspace_t *as, uint64_t va) {
     return pte && (__atomic_load_n(pte, __ATOMIC_ACQUIRE) & PTE_DIRTY) != 0u;
 }
 
+void vibeos_vmspace_mark_written(vibeos_vmspace_t *as, uint64_t va) {
+    uint64_t *pte = g_ready && as && as->root ? walk(as, va, 0) : 0;
+    uint64_t entry = pte ? __atomic_load_n(pte, __ATOMIC_ACQUIRE) : 0u;
+
+    while ((entry & (PTE_PRESENT | PTE_WRITE)) == (PTE_PRESENT | PTE_WRITE) && !(entry & PTE_DIRTY) &&
+           !__atomic_compare_exchange_n(pte, &entry, entry | PTE_DIRTY, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    }
+}
+
 void vibeos_vmspace_forget_written(vibeos_vmspace_t *as, const uint64_t *va, uint32_t n) {
     uint32_t i;
     int any = 0;

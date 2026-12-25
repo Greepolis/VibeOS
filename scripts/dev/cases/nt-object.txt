@@ -24,11 +24,15 @@
 
 ### creating an existing name makes a second object
 --- old
-        named = find_named(name);
-        if (named >= 0) {
+        if (st == VIBEOS_STATUS_SUCCESS) {
+            st = ob_at(ops, name, creator, uid, out);
+        }
+        /* An existing name
 +++ new
-        named = find_named(name);
-        if (named >= 0 && 0) {
+        if (st == VIBEOS_STATUS_SUCCESS) {
+            st = VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;
+        }
+        /* An existing name
 
 ### a released object keeps its name
 --- old
@@ -52,15 +56,15 @@
 
 ### an existing named object is reinitialised by a second create (moved from nt-sync.txt with the init, M-115)
 --- old
+        if (st == VIBEOS_STATUS_SUCCESS) {
             nt_ob_unlock();
-            *out = have;
             *existed = 1;
 +++ new
+        if (st == VIBEOS_STATUS_SUCCESS) {
             if (init) {
-                init(&g_ob[named], ctx);
+                init(nt_ob_of(*out), ctx);
             }
             nt_ob_unlock();
-            *out = have;
             *existed = 1;
 
 ### a process may make every object there is (M-110)
@@ -74,12 +78,6 @@
             vibeos_share_refused(uid, his, users, 1u, NT_OB_MAX)) {
 +++ new
             0) {
-
-### the marks alone are taken for a handle
---- old
-    if (h < 4u || h / 4u > (uint64_t)VIBEOS_FD_MAX) {
-+++ new
-    if (h == 0u || h / 4u > (uint64_t)VIBEOS_FD_MAX) {
 
 ### a marked handle is no handle
 --- old
@@ -101,9 +99,9 @@
 
 ### a Global name is one user's (M-282)
 --- old
-    return !name_at(n, i, "\\BASENAMEDOBJECTS\\GLOBAL\\");
+    { "\\Sessions\\1\\BaseNamedObjects\\Global", "\\BaseNamedObjects", 0 },
 +++ new
-    return 1;
+    { "\\Sessions\\1\\BaseNamedObjects\\Global", "\\Sessions\\1\\BaseNamedObjects", 0 },
 
 ### a handle's name is written as if it always fitted (WO-090)
 --- old

@@ -333,6 +333,7 @@ static long nt_open_section(uint64_t out, uint64_t want, uint64_t oa) {
 typedef struct {
     uint64_t size;
     uint32_t data, shared, protect, of_file;
+    uint32_t cache;   /* PAGE_NOCACHE or PAGE_WRITECOMBINE, as the section was made */
 } section_view_t;
 
 static long map_data_view(const section_view_t *sec, nt_mm_t *m, vibeos_file_t *file, uint32_t granted,
@@ -383,6 +384,7 @@ static long map_data_view(const section_view_t *sec, nt_mm_t *m, vibeos_file_t *
     }
     len = (want_size + 0xFFFull) & ~0xFFFull;
     (void)nt_prot_to_region(protect, &access);
+    protect |= sec->cache;   /* reported, and no more: the machine's memory is cached (WO-077) */
     t.prot = access;
     t.backing_id = 0;
     t.backing_offset = 0;
@@ -465,7 +467,7 @@ static long map_data_view(const section_view_t *sec, nt_mm_t *m, vibeos_file_t *
 static long map_view_in(nt_mm_t *m, uint64_t sec_h, uint64_t process, uint64_t base_u, const nt_place_t *at,
                         uint32_t machine, uint64_t offset_u, uint64_t size_u, uint64_t protect) {
     vibeos_file_t *f, *file;
-    section_view_t sec = { 0, 0, 0, 0, 0 };
+    section_view_t sec = { 0, 0, 0, 0, 0, 0 };
     uint64_t want_base = 0, base = 0, size = 0;
     uint32_t st, granted = 0, need = 0;
     nt_ob_t *o;
@@ -489,6 +491,8 @@ static long map_view_in(nt_mm_t *m, uint64_t sec_h, uint64_t process, uint64_t b
         sec.shared = o->u.sec.shared;
         sec.protect = o->u.sec.protect;
         sec.of_file = o->u.sec.attributes & NT_SEC_FILE;
+        sec.cache = ((o->u.sec.attributes & NT_SEC_NOCACHE) ? VIBEOS_NT_PAGE_NOCACHE : 0u) |
+                    ((o->u.sec.attributes & NT_SEC_WRITECOMBINE) ? VIBEOS_NT_PAGE_WRITECOMBINE : 0u);
     }
     nt_ob_unlock();
     vibeos_file_put(f);

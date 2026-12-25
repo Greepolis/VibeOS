@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A process that ended, opened by its id while a handle to it is held
+# (kernel32:process). Host test: t_open_ended in tests/kernel/nt_abi_tests.c.
+# Target source: kernel/abi/nt/process.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/process.c scripts/dev/cases/nt-open-ended.txt
+
+### nothing is looked for among the handles
+--- old
+    if (!e->file && o->u.pr.pid == e->pid && vibeos_file_try_get(o->file)) {
++++ new
+    if (!e->file && o->u.pr.pid == 0u && vibeos_file_try_get(o->file)) {
+
+### nobody asks whose it is
+--- old
+    st = nt_ob_authorize(e.file, want, nt_map_access(&g_nt_process_ops, want), &access);
++++ new
+    access = nt_map_access(&g_nt_process_ops, want);
+    st = VIBEOS_STATUS_SUCCESS;

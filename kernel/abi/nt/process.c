@@ -334,6 +334,45 @@ static long nt_terminate_process(uint64_t process, uint64_t status) {
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
 }
 
+typedef struct {
+    uint32_t pid;
+    vibeos_file_t *file;
+} ended_t;
+
+static void ended_match(nt_ob_t *o, void *ctx) {
+    ended_t *e = (ended_t *)ctx;
+
+    if (!e->file && o->u.pr.pid == e->pid && vibeos_file_try_get(o->file)) {
+        e->file = o->file;
+    }
+}
+
+/* A process that has ended and been collected is still there for as long as
+ * somebody holds a handle to it, as on Windows: its id opens that object. */
+static long open_ended(uint64_t out, uint32_t want, uint32_t pid) {
+    ended_t e = { pid, 0 };
+    uint32_t access, st;
+    uint64_t h = 0;
+
+    nt_ob_lock();
+    nt_ob_each(&g_nt_process_ops, ended_match, &e);
+    nt_ob_unlock();
+    if (!e.file) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_CID);
+    }
+    st = nt_ob_authorize(e.file, want, nt_map_access(&g_nt_process_ops, want), &access);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        vibeos_file_put(e.file);
+        return NT_STATUS(st);
+    }
+    st = nt_handle_install(e.file, access, 0, &h);
+    if (st == VIBEOS_STATUS_SUCCESS && nt_copy_out(out, &h, sizeof(h)) != 0) {
+        (void)nt_close_handle(h);
+        st = VIBEOS_STATUS_ACCESS_VIOLATION;
+    }
+    return NT_STATUS(st);
+}
+
 /* NtOpenProcess(ProcessHandle, DesiredAccess, ObjectAttributes, ClientId): a
  * handle to the process the client id's first word names. */
 static long nt_open_process(uint64_t out, uint32_t want, uint64_t cid) {
@@ -372,7 +411,8 @@ static long nt_open_process(uint64_t out, uint32_t want, uint64_t cid) {
     ks_unlock(ks_sched_lock());
     ks_irq_on();
     if (slot < 0 || !ps) {
-        return NT_STATUS(VIBEOS_STATUS_INVALID_CID);
+        return pid != 0u && pid <= 0xFFFFFFFFu ? open_ended(out, want, (uint32_t)pid)
+                                               : NT_STATUS(VIBEOS_STATUS_INVALID_CID);
     }
     /* Who may have a handle to it at all (v8 review, H-040). Any mask was
      * granted to anybody, and since W7 a handle reads and writes the process's
