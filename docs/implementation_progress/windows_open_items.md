@@ -98,7 +98,7 @@ or a subsystem of its own.
 | WO-056 | Resource updating (BeginUpdateResourceA) | resource | writes PE images |
 | WO-057 | Activation contexts | actctx (skips itself) | SxS manifests |
 | WO-058 | Fibers | fiber (skips itself) | closed 2026-12-24 (kernel32/fiber_api.c): `kernel32:fiber` has no failure up to CreateActCtxW, where it stops |
-| WO-059 | Toolhelp snapshots | toolhelp (skips itself) | a process/thread walk API |
+| WO-059 | Toolhelp snapshots | toolhelp (skipped itself) | closed 2026-12-25: SystemProcessInformation, the loader's lists in the PEB and kernel32/toolhelp_api.c (`nt-system-processes.txt`, `k32-toolhelp-boot.txt`); 90 tests, no failure |
 
 ## W8 (from 2026-11-01)
 
@@ -146,5 +146,5 @@ or a subsystem of its own.
 | WO-119 | UTF-7 (code page 65000) is not converted: WideCharToMultiByte and MultiByteToWideChar take it for Windows-1252, so `kernel32:codepage`, which tries every character of the BMP twice, prints a failure for each and does not reach its end in a boot (2026-12-24) | closed 2026-12-24 (rtl/utf7.c): its UTF-7 tests pass, and it goes on to GetThreadLocale, which is missing |
 | WO-120 | A thread's stack is one committed reservation of 4 MiB with no guard page, where Windows commits the first pages, puts a guard below them and grows; VirtualQuery finds the first thread's stack free. The guard and the growth themselves are there (WO-003) - `ntdll:virtual` (about 40 failures) | closed 2026-12-25: a megabyte or what the program's header says, the first pages committed, a guard page, growth from the program and from a service, and stack and TEB given back when the thread ends, which nobody did (`nt-thread.txt`, `nt-memory.txt`, hello.exe). The first thread's stack is still the kernel's, with no allocation base of its own |
 | WO-121 | `kernel32:process` stops at GetStartupInfoA and WritePrivateProfileStringA, which are missing (2026-12-25) | closed 2026-12-25: both, and the rest of the profile calls (`k32-profile-boot.txt`). The test goes on to GetHandleInformation |
-| WO-122 | A child's command line is put together again from its arguments, so its quoting is not what its creator wrote, and the creator's STARTUPINFO reaches it only as the three standard handles (`kernel32:process` 899-972, 2026-12-25) | open |
+| WO-122 | A child's command line is put together again from its arguments, so its quoting is not what its creator wrote, and the creator's STARTUPINFO reaches it only as the three standard handles (`kernel32:process` 899-972, 2026-12-25) | closed 2026-12-25: the line as written, the directory, the environment and STARTUPINFO are carried to the child (`nt-start-carried.txt`, `nt-spawn-split.txt`, `k32-child-boot.txt`), and none of those checks fails |
 | WO-123 | `kernel32:virtual` does not end: its write-watch test reads overlapped from a named pipe that has nothing in it (2026-12-25) | closed 2026-12-25: an end opened for overlapped I/O keeps what cannot be done yet, in the order asked, and tells by its event, its handle, an APC or a port (`nt-pipe.txt`, `k32-pipe-boot.txt`) |

@@ -6,7 +6,7 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-57 open in 2 registers.
+56 open in 2 registers.
 
 ## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 40
 
@@ -53,7 +53,7 @@ is [next-steps.md](next-steps.md).
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
 | M-331 | (internal, 2026-12-20) Ubuntu's static BusyBox resolves names by loading glibc's `libnss_dns`, which a production root does not have, so its `wget` and `ping` ... | open |
 
-## [Windows personality: open items](implementation_progress/windows_open_items.md) - 17
+## [Windows personality: open items](implementation_progress/windows_open_items.md) - 16
 
 | ID | What | Status |
 |---|---|---|
@@ -73,4 +73,3 @@ is [next-steps.md](next-steps.md).
 | WO-105 | Pattern and DIB brushes, ExtCreatePen, DIBs and DIB sections, palettes, fonts and ICM are missing, and nothing is drawn (gdi32:brush, pen, bitmap, path, ... | open |
 | WO-114 | S7: The console's input records are keys only: no mouse, focus, menu or window-size events; a cursor position GetConsoleScreenBufferInfo does not know; ... | open |
 | WO-115 | S7: FinalCommander's Windows build takes some forty seconds for its first listing of `C:\` on the gate's machine, where the Linux build takes a few: not yet ... | open |
-| WO-122 | A child's command line is put together again from its arguments, so its quoting is not what its creator wrote, and the creator's STARTUPINFO reaches it only as ... | open |

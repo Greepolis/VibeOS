@@ -995,8 +995,8 @@ stopped them is not identified - left open, not closed.
 |---|---|---|---|
 | `ntdll:thread` | 23 tests, 0 failures | **20 tests, 0 failures** | - |
 | `kernel32:thread` | 907 tests, 0 failures | **954 tests, 0 failures** | closed (WO-020) |
-| `kernel32:process` | 2,564 tests, 44 failures | stops | GetHandleInformation; the child's command line and STARTUPINFO (WO-122) |
-| `kernel32:virtual` | rc 5, no summary on Wine either | 26,671 tests, 554 failures, then its write-watch test does not end | an overlapped read of an empty pipe (WO-123, there since) |
+| `kernel32:process` | 2,564 tests, 44 failures | stops | GetEnvironmentStringsA; a process's creator once it has ended |
+| `kernel32:virtual` | rc 5, no summary on Wine either | 26,873 tests, 557 failures, to its end | files opened to execute by their owner (nearly all), SEC_RESERVE (WO-077) |
 | `kernel32:power` | 5 tests, 0 failures | **as Wine** | - |
 | `kernel32:generated` | 0 tests | **as Wine** | - |
 | `kernel32:directory` | 104 tests, 0 failures | **107 tests, 27 failures, to its end** | WO-064 |
@@ -1015,7 +1015,8 @@ stopped them is not identified - left open, not closed.
 | `kernel32:sync` | 354,502 tests | 3,207,110 tests, 17 failures, to its end | waits on marked handles and on the caller itself; BindIoCompletionCallback |
 | `kernel32:environ` | 130 tests | no summary | WO-075 |
 | `kernel32:module` | 639 tests | stops | AreFileApisANSI (WO-076) |
-| `kernel32:actctx`, `fiber`, `toolhelp` | - | skip themselves | out of plan (WO-057 to WO-059) |
+| `kernel32:toolhelp` | 104 tests, 0 failures | **90 tests, 0 failures** | closed (WO-059) |
+| `kernel32:actctx` | - | skips itself | out of plan (WO-057) |
 | `kernel32:atom`, `change`, `comm`, `console`, `debugger`, `mailslot`, `pipe`, `profile`, `resource` | - | stop at another DLL or subsystem | out of plan (WO-050 to WO-056) |
 
 W7 is closed here, as its row asked - kernel32 and the console as far as the
