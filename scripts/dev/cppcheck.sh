@@ -37,8 +37,11 @@ known=scripts/dev/cppcheck-known.txt
 # the freestanding headers, which it does not need to judge this code.
 out=$(mktemp)
 found=$(mktemp)
+# A file to a core: one after another they took eleven minutes, and were the
+# last of the analysers to end by nine. Sorted, so that what is printed does
+# not depend on which ended first.
 # shellcheck disable=SC2086
-cppcheck --quiet --std=c11 --enable=warning,portability \
+cppcheck -j "$(nproc)" --quiet --std=c11 --enable=warning,portability \
     --inline-suppr --suppress=missingIncludeSystem --suppress=unknownMacro \
     -Iinclude -Ikernel -Ikernel/abi/linux \
     --template='{file}:{line}:{column}: warning: {message} [{id}]' \
@@ -57,7 +60,7 @@ while IFS= read -r line; do
     echo "$line"
     echo "$line" >> "$found"
     n=$((n + 1))
-done < <(grep ': warning: ' "$out")
+done < <(grep ': warning: ' "$out" | sort)
 rm -f "$out"
 [ -n "$sarif" ] && python3 scripts/dev/findings-to-sarif.py cppcheck "$found" "$sarif"
 rm -f "$found"
