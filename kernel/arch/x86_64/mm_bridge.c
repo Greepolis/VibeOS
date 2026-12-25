@@ -2372,6 +2372,7 @@ static uint64_t g_cow_ring_at;
 uint64_t g_cow_copy_changed;
 /* Copy-on-write faults resolved, of any kind. See the fold. */
 uint64_t g_cow_resolved;
+static uint32_t g_cow_asked;   /* one in sixteen has its copy read back */
 
 /* Validate that [va, va+len) is mapped in the *calling task's* address space
  * and reachable from ring 3. Without this the kernel would happily dereference
@@ -2986,10 +2987,10 @@ int hw_handle_cow_fault(uint64_t fault_va, uint64_t error_code,
      * differ, the copy is not a copy. If they agree, the data was already gone
      * and the store is the thing to chase.
      *
-     * 512 reads twice per fault, on a path that runs a few hundred times a
-     * boot. Left unconditional deliberately: this is cheap next to the copy it
-     * checks, and a check that has to be turned on is one that is off when the
-     * defect happens. */
+     * One copy in sixteen: 512 reads twice over cost more than the copy they
+     * check (M-311), and a boot makes hundreds of copies. Never off, since a
+     * check that has to be turned on is one that is off when the defect
+     * happens. */
     {
         const uint64_t *pg = (const uint64_t *)(uintptr_t)(fault_va & ~0xFFFull);
         const uint64_t *ent = vibeos_vmspace_entry(&v, fault_va & ~0xFFFull);
@@ -3002,6 +3003,7 @@ int hw_handle_cow_fault(uint64_t fault_va, uint64_t error_code,
          * that leaves meanwhile only makes this fold a page that was not
          * copied after all, which agrees with itself. */
         int check = ent && (*ent & 1ull) &&
+                    __atomic_fetch_add(&g_cow_asked, 1u, __ATOMIC_RELAXED) % 16u == 0u &&
                     vibeos_frame_owners(*ent & 0x000FFFFFFFFFF000ull) > 1u;
 
         for (q = 0; check && q < 512u; q++) {

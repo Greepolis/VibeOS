@@ -34,6 +34,9 @@
 # quadword only moves the fold when that quadword was not already zero, and a
 # freshly faulted page is mostly zeros.
 #
+# Since M-311 one copy in sixteen is read back, so the same sabotage shows two
+# or three times a boot and not forty.
+#
 # So a zero here is weak aggregate evidence and must not be read as "the copy is
 # faithful". It is strong for a *specific* page whose lost bytes are known to be
 # non-zero, and that is the only way this detector was used to conclude
