@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-51 open in 2 registers.
+47 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 38
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 34
 
 | ID | What | Status |
 |---|---|---|
@@ -20,7 +20,6 @@ is [next-steps.md](next-steps.md).
 | M-178 | (review v13 2.4) No gate on kernel stack depth: M-142 was measured once with `-fstack-usage`; largest frame `ext2_map_indirect` 4,192 B, 4 KiB buffers in ... | open, in part (2026-12-21): the kernel image is built with ... |
 | M-184 | (review v12 2.3) TCP sends no options: fixed MSS 1024, no window scale (64 KiB window), no SACK, no congestion control (`cwnd`/`ssthresh`). First throughput ... | open (to the network roadmap, with the firewall M-280 left: rules exist and ... |
 | M-187 | (review v12 2.6/2.7, structure) Seven functions over 300 lines (`hw_sched_bringup` 583, `linux_sys_execve` 578 with eight manual unlocks of `g_exec_lock` - all ... | open |
-| M-188 | (review v12 2.8, performance) Linear scans of fixed tables on hot paths: epoll's 512 on every `epoll_ctl`/`epoll_wait` since the high-water mark was withdrawn ... | open (2026-12-16, #80: epoll walks only its own entries now - a list per ... |
 | H-054 | One gate boot of six (2026-12-10, the #233 run, three at a time) wedged at `busybox_cat` while a run of BusyBox processes were exiting: CPU#0 stopped in ... | open (one window closed, instrumented). 2026-12-10, the fix leaked: counting a ... |
 | M-198 | BootServices memory stays reserved; Unaccepted/Persistent memory become RESERVED (confidential VMs never get their RAM) (R-007) | open |
 | M-201 | ACPI tables taken without checksums or signature checks; MADT ignores x2APIC and LAPIC override, 8 CPUs, first IO-APIC only, GSI not bounded by the IO-APIC's ... | open, in part (2026-12-21): tables are checksummed and the 64-bit local APIC ... |
@@ -28,9 +27,7 @@ is [next-steps.md](next-steps.md).
 | M-205 | PCI: CF8/CFC only (no ECAM), silent truncation at HW_PCI_MAX, config accesses unlocked (R-017) | open, in part (2026-12-21): every configuration access - the scan and the three ... |
 | M-210 | VMA pool global with a 1/4 per-list cap (four processes exhaust it), one global vma_lock, linear searches (R-023) | open |
 | M-213 | Swap pages written in clear and not cleared on release; owner count saturates at 0xFFFF and leaks the frame; poison check covers 16 of 512 words; reclaim on ... | open, in part (2026-12-24): a user string is checked once a page and not once a ... |
-| M-230 | The block cache holds one global lock with IF=0 across driver reads/writes: a slow device stalls the CPU and spins every other CPU on any cache, and past ... | open |
-| M-236 | ext4 extent lookups walk the tree from the root per block, linearly, re-CRCing the leaf each time; reads map one block at a time (R-050) | open |
-| M-238 | Journal open maps every log block (up to 4 Mi) and is repeated several times per mount (R-052) | open |
+| M-230 | The block cache holds one global lock with IF=0 across driver reads/writes: a slow device stalls the CPU and spins every other CPU on any cache, and past ... | open, in part (2026-12-25): the slot to reuse is the end of a list in order of ... |
 | M-241 | Per-mount serialize lock is an unfair TAS spin with no sleep: writers to one volume busy-wait through each other's journal commits (R-055) | open |
 | M-251 | One lock for every FAT volume (busy-wait), a flush after every sector outside batches, FAT_MAX_VOLUMES = 4, FAT16 reads the high cluster word (EA handle on ... | open, in part (2026-12-24): on FAT16 bytes 20 and 21 of an entry are neither ... |
 | M-262 | VIBEOS_PATH_MAX 256 for cwd/root and the rename rewriter (silently stale over 255), st_blksize 512, setuid/setgid ignored by exec, a bounce page allocated per ... | open, in part (2026-12-20): st_blksize and stx_blksize are 4096, so a C library ... |
@@ -41,7 +38,6 @@ is [next-steps.md](next-steps.md).
 | M-305 | vibeos-install auto overwrites the first free whole disk without confirmation; a failure after the GPT leaves a half-installed disk, dd not verified; ... | open, in part: normalise_modes gives /etc/shadow 0600 itself ... |
 | M-306 | Kernel built -fno-stack-protector, -no-pie at a fixed 0x4000000, no -fcf-protection/-fstack-clash-protection, no -Werror on the core: every gadget's address is ... | open |
 | M-310 | mremap growth maps every new page eagerly (alloc+zero) instead of a DEMAND VMA, and moves page by page even where nothing is mapped, under the mm lock; ... | open, in part: the per-page cost is gone with H-049's walker for the parts that ... |
-| M-311 | Debug of historical bugs in hot paths: a 512-word fold before and after each COW copy, a page hash and six per-slot arrays per swap-out (same as R-v13-6) ... | open |
 | M-313 | One gate boot of six (2026-12-10, three TCG guests at once, TSC calibrated at 4.2 GHz) had a virtio-blk write time out during the boot volume's mount, before ... | open |
 | M-317 | R-135: munmap's cost now follows the page tables present rather than the pages mapped, so about 1 GiB of tables is seconds of CPU under the lock. What is left ... | open |
 | M-319 | R-137: ACPI tables above 4 GiB are refused (#246), which matches the 4 GiB identity map, but on firmware that puts them higher the kernel boots without ACPI | open (by design until the kernel maps above 4 GiB) |
@@ -55,7 +51,7 @@ is [next-steps.md](next-steps.md).
 
 | ID | What | Status |
 |---|---|---|
-| WO-005 | `ntdll:directory` fails 70 of 2,707 checks | open |
+| WO-005 | `ntdll:directory` fails 70 of 2,707 checks | open, in part (2026-12-25): 31 of 3,259 fail. A mask is matched in UTF-16 by ... |
 | WO-017 | A suspended child has not exec'd its image yet (fork then exec), so memory written or a thread made in it before resume belongs to the forked copy and goes ... | open |
 | WO-077 | `kernel32:virtual` runs to its end: 29,367 tests, 16 failures (557 before a file's owner could open it to execute, 2026-12-25). `ntdll:virtual` has about ten, ... | open |
 | WO-086 | Every process's current user is `\Registry\User\.DEFAULT`: there are no tokens to name another (W8 step 3; with SEC) | open |
