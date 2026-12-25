@@ -111,13 +111,13 @@ extern volatile uint64_t g_tsc_hz;
 void hw_tsc_calibrate(uint64_t ticks);
 #define VIBEOS_HW_NET_TIMEOUT_TICKS (VIBEOS_HW_TIMER_HZ * 10u)   /* 10 seconds */
 
-/* Kernel + user processes + one idle task per CPU. 64 since docs/abi/ L6
- * step 3, from 32: a program with a few dozen threads, or a test with that many
- * children, ran out. 64 is where it stops for now - the scheduler's runnable
- * sets are 64-bit masks (sched_policy.c, task_switch.c asserts it) - and LTP's
- * futex_wake02 (55 threads), futex_wake03 (55 children) and
- * futex_cmp_requeue01 (100 waiters) still ask for more. */
-#define VIBEOS_HW_MAX_TASKS 64
+#define VIBEOS_HW_MAX_CPUS 32u   /* a bit each in an affinity mask, which is 32 wide */
+
+/* The kernel task and the programs', 64 since docs/abi/ L6 step 3, and one idle
+ * task for each processor there can be: out of the same 64 those took 32 on a
+ * machine of 32, and a shell could not start its commands (M-201). The sum is
+ * at most VIBEOS_SCHED_MAX_SLOTS, a bit each in the runnable sets. */
+#define VIBEOS_HW_MAX_TASKS (64 + (int)VIBEOS_HW_MAX_CPUS)
 #define VIBEOS_HW_MAX_FDS ((int)VIBEOS_FD_SLOTS)
 #define VIBEOS_HW_NSIG VIBEOS_NSIG
 /* The pending/blocked masks are uint64_t keyed by signal number, so bit 63
@@ -730,7 +730,6 @@ void hw_file_id_init(void);       /* M-209: register the VFS write hook */
  * the list is the honest size of that seam. */
 
 #define VIBEOS_HW_KERNEL_CS 0x08u
-#define VIBEOS_HW_MAX_CPUS 8u
 
 /* Kernel stacks (M-108, docs/abi/windows.md W3 step 8): a region of their own
  * at 256 GiB - PML4 slot 0, PDPT entry 256, above the identity map and below

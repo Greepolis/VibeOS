@@ -21,6 +21,7 @@
 
 #include <stdint.h>
 
+#include "vibeos/madt.h"
 #include "vibeos/arch_x86_64.h"
 
 /* ---- port I/O ------------------------------------------------------------ */
@@ -71,30 +72,8 @@ static inline void mmio_write32(uint64_t addr, uint32_t val) {
 
 /* ---- ACPI tables --------------------------------------------------------- */
 
-#define MADT_TYPE_LAPIC 0u
-#define MADT_TYPE_IOAPIC 1u
-#define MADT_TYPE_ISO 2u
-#define MADT_TYPE_LAPIC_OVERRIDE 5u   /* 64-bit local APIC address (#247) */
-
-#define VIBEOS_APIC_MAX_CPUS 8u
-#define VIBEOS_APIC_MAX_ISO 16u
-
-typedef struct {
-    uint8_t source;   /* ISA IRQ number      */
-    uint32_t gsi;     /* global system interrupt it actually arrives on */
-    uint16_t flags;   /* polarity / trigger mode */
-} apic_iso_t;
-
-static uint32_t g_lapic_ids[VIBEOS_APIC_MAX_CPUS];
-static uint32_t g_cpu_count;
-static uint64_t g_lapic_base = 0xFEE00000ull;
-static uint64_t g_ioapic_base;
-static uint32_t g_ioapic_gsi_base;
-/* quota: none - the machine's own hardware; no program adds one. */
-static apic_iso_t g_iso[VIBEOS_APIC_MAX_ISO];
-static uint32_t g_iso_count;
+static vibeos_madt_t g_madt = { .lapic_base = 0xFEE00000ull };   /* what the firmware described */
 static int g_acpi_ok;
-static uint64_t g_lapic_override;   /* MADT type 5, 0 when none (#247) */
 
 static int sig_eq(const uint8_t *p, const char *sig, uint32_t n) {
     uint32_t i;
@@ -170,57 +149,6 @@ static uint32_t acpi_table_len(uint64_t addr, const char *sig) {
     return len;
 }
 
-static void apic_parse_madt(const uint8_t *madt, uint32_t len) {
-    uint32_t off = 44;
-
-    if (len < 44u) {
-        return;   /* no room for the local APIC address and flags */
-    }
-    g_lapic_base = (uint64_t)ld32(madt + 36);
-    while (off <= len && len - off >= 2u) {
-        uint8_t type = madt[off];
-        uint8_t elen = madt[off + 1];
-        if (elen < 2u || elen > len - off) {
-            break;
-        }
-        if (type == MADT_TYPE_LAPIC && elen >= 8u) {
-            uint32_t flags = ld32(madt + off + 4);
-            /* bit0 = enabled, bit1 = online-capable; either can be started. */
-            if ((flags & 3u) != 0u && g_cpu_count < VIBEOS_APIC_MAX_CPUS) {
-                g_lapic_ids[g_cpu_count++] = madt[off + 3];
-            }
-        } else if (type == MADT_TYPE_IOAPIC && elen >= 12u) {
-            if (g_ioapic_base == 0u) {
-                g_ioapic_base = (uint64_t)ld32(madt + off + 4);
-                g_ioapic_gsi_base = ld32(madt + off + 8);
-            }
-        } else if (type == MADT_TYPE_LAPIC_OVERRIDE && elen >= 12u) {
-            /* The 64-bit local APIC address, which replaces the 32-bit one in
-             * the header wherever it appears (#247). Taken only inside the
-             * window this kernel maps; a firmware that moves it above 4 GiB
-             * keeps the header's address, said so rather than faulting. */
-            uint64_t a = ld64(madt + off + 4);
-            if (a != 0u && a < 0x100000000ull) {
-                g_lapic_override = a;
-            } else {
-                vibeos_x86_64_serial_puts("[ACPI] local APIC override above 4 GiB ignored\n");
-            }
-        } else if (type == MADT_TYPE_ISO && elen >= 10u) {
-            if (g_iso_count < VIBEOS_APIC_MAX_ISO) {
-                g_iso[g_iso_count].source = madt[off + 3];
-                g_iso[g_iso_count].gsi = ld32(madt + off + 4);
-                g_iso[g_iso_count].flags =
-                    (uint16_t)((uint16_t)madt[off + 8] | ((uint16_t)madt[off + 9] << 8));
-                g_iso_count++;
-            }
-        }
-        off += elen;
-    }
-    if (g_lapic_override != 0u) {
-        g_lapic_base = g_lapic_override;
-    }
-}
-
 /* Walk RSDP -> XSDT/RSDT -> MADT. Firmware tables live in ACPI-reclaimable
  * memory below 4 GiB, which the kernel identity-maps, so they can be read
  * directly. */
@@ -230,10 +158,7 @@ int vibeos_x86_64_acpi_init(uint64_t rsdp_addr) {
     uint32_t entry_size = 4;
     uint32_t sdt_len, i, entries;
 
-    g_cpu_count = 0;
-    g_ioapic_base = 0;
-    g_iso_count = 0;
-    g_lapic_override = 0;
+    g_madt = (vibeos_madt_t){ .lapic_base = 0xFEE00000ull };
 
     if (rsdp_addr == 0u || rsdp_addr >= 0x100000000ull) {
         vibeos_x86_64_serial_puts("[ACPI] no usable RSDP from firmware: 0x");
@@ -286,25 +211,31 @@ int vibeos_x86_64_acpi_init(uint64_t rsdp_addr) {
         }
         tbl = (const uint8_t *)(uintptr_t)addr;
         if (sig_eq(tbl, "APIC", 4)) {
-            apic_parse_madt(tbl, tlen);
+            vibeos_madt_parse(tbl, tlen, &g_madt);
         } else if (sig_eq(tbl, "FACP", 4)) {
             acpi_parse_fadt(tbl, tlen);
         }
     }
 
-    if (g_cpu_count == 0u) {
+    if (g_madt.cpus == 0u) {
         vibeos_x86_64_serial_puts("[ACPI] MADT not found or lists no CPUs\n");
         return -1;
     }
 
     g_acpi_ok = 1;
     vibeos_x86_64_serial_puts("[ACPI] MADT: cpus=0x");
-    vibeos_x86_64_serial_print_hex(g_cpu_count);
+    vibeos_x86_64_serial_print_hex(g_madt.cpus);
     vibeos_x86_64_serial_puts(" lapic=0x");
-    vibeos_x86_64_serial_print_hex(g_lapic_base);
+    vibeos_x86_64_serial_print_hex(g_madt.lapic_base);
     vibeos_x86_64_serial_puts(" ioapic=0x");
-    vibeos_x86_64_serial_print_hex(g_ioapic_base);
-    vibeos_x86_64_serial_puts("\n");
+    vibeos_x86_64_serial_print_hex(g_madt.ioapics ? g_madt.ioapic[0].base : 0u);
+    vibeos_x86_64_serial_puts(" ioapics=0x");
+    vibeos_x86_64_serial_print_hex(g_madt.ioapics);
+    vibeos_x86_64_serial_puts(" cpus_left_out=0x");
+    vibeos_x86_64_serial_print_hex(g_madt.cpus_left_out);
+    vibeos_x86_64_serial_puts(" ioapics_left_out=0x");
+    vibeos_x86_64_serial_print_hex(g_madt.ioapics_left_out);
+    vibeos_x86_64_serial_puts(g_madt.lapic_override_refused ? " lapic_override=refused\n" : "\n");
     return 0;
 }
 
@@ -334,9 +265,9 @@ static void acpi_parse_fadt(const uint8_t *fadt, uint32_t len) {
     vibeos_x86_64_serial_unlock();
 }
 
-uint32_t vibeos_x86_64_acpi_cpu_count(void) { return g_cpu_count; }
+uint32_t vibeos_x86_64_acpi_cpu_count(void) { return g_madt.cpus; }
 uint32_t vibeos_x86_64_acpi_lapic_id(uint32_t index) {
-    return (index < g_cpu_count) ? g_lapic_ids[index] : 0xFFFFFFFFu;
+    return (index < g_madt.cpus) ? g_madt.cpu[index] : 0xFFFFFFFFu;
 }
 
 /* ---- local APIC ---------------------------------------------------------- */
@@ -361,8 +292,8 @@ uint32_t vibeos_x86_64_acpi_lapic_id(uint32_t index) {
 
 static uint32_t g_timer_count;   /* LAPIC timer initial count for the tick rate */
 
-static uint32_t lapic_read(uint32_t reg) { return mmio_read32(g_lapic_base + reg); }
-static void lapic_write(uint32_t reg, uint32_t val) { mmio_write32(g_lapic_base + reg, val); }
+static uint32_t lapic_read(uint32_t reg) { return mmio_read32(g_madt.lapic_base + reg); }
+static void lapic_write(uint32_t reg, uint32_t val) { mmio_write32(g_madt.lapic_base + reg, val); }
 
 uint32_t vibeos_x86_64_lapic_id(void) {
     return lapic_read(LAPIC_ID) >> 24;
@@ -530,9 +461,35 @@ void vibeos_x86_64_lapic_timer_start(uint32_t hz, uint32_t vector) {
 
 /* ---- IO-APIC ------------------------------------------------------------- */
 
-static uint32_t ioapic_read(uint32_t reg) {
-    mmio_write32(g_ioapic_base + 0x00, reg);
-    return mmio_read32(g_ioapic_base + 0x10);
+static uint32_t ioapic_read(uint64_t base, uint32_t reg) {
+    mmio_write32(base + 0x00, reg);
+    return mmio_read32(base + 0x10);
+}
+
+static void ioapic_write(uint64_t base, uint32_t reg, uint32_t val) {
+    mmio_write32(base + 0x00, reg);
+    mmio_write32(base + 0x10, val);
+}
+
+/* The IO-APIC `gsi` arrives on and its redirection register pair there, or -1
+ * when none has a pin for it (M-201). A GSI past the last pin used to become a
+ * register index past the table, and the IO-APIC's answer to that is its own
+ * business - on some, a write to whatever the index wraps onto. The pin count
+ * is the chip's own: IOAPICVER, bits 16-23, the last entry's number. */
+static int ioapic_pin(uint32_t gsi, uint64_t *base, uint32_t *reg) {
+    const int i = vibeos_madt_ioapic_for(&g_madt, gsi);
+    uint32_t pins;
+
+    if (i < 0) {
+        return -1;
+    }
+    *base = g_madt.ioapic[i].base;
+    pins = ((ioapic_read(*base, 0x01u) >> 16) & 0xFFu) + 1u;
+    if (gsi - g_madt.ioapic[i].gsi_base >= pins) {
+        return -1;
+    }
+    *reg = 0x10u + (gsi - g_madt.ioapic[i].gsi_base) * 2u;
+    return 0;
 }
 
 /* The three facts an interrupt that never arrives needs, in one line.
@@ -547,16 +504,15 @@ static uint32_t ioapic_read(uint32_t reg) {
  * masks. A machine still listening to the 8259 and one whose IOAPIC entry did
  * not take are different problems with the same symptom. */
 void vibeos_x86_64_irq_probe(uint8_t gsi) {
+    uint64_t base;
     uint32_t reg;
     uint32_t lo = 0, hi = 0;
     uint32_t svr = 0;
     uint8_t m1 = 0xFFu, m2 = 0xFFu;
 
-    if (g_ioapic_base != 0u && gsi >= g_ioapic_gsi_base &&
-        (uint32_t)(gsi - g_ioapic_gsi_base) <= ((ioapic_read(0x01u) >> 16) & 0xFFu)) {
-        reg = 0x10u + (gsi - g_ioapic_gsi_base) * 2u;
-        lo = ioapic_read(reg);
-        hi = ioapic_read(reg + 1u);
+    if (ioapic_pin(gsi, &base, &reg) == 0) {
+        lo = ioapic_read(base, reg);
+        hi = ioapic_read(base, reg + 1u);
     }
     svr = lapic_read(LAPIC_SVR);
     m1 = ap_inb(0x21u);
@@ -574,33 +530,9 @@ void vibeos_x86_64_irq_probe(uint8_t gsi) {
     vibeos_x86_64_serial_puts(" pic_mask=0x");
     vibeos_x86_64_serial_print_hex(((uint64_t)m2 << 8) | (uint64_t)m1);
     vibeos_x86_64_serial_puts(" iso_count=0x");
-    vibeos_x86_64_serial_print_hex((uint64_t)g_iso_count);
+    vibeos_x86_64_serial_print_hex((uint64_t)g_madt.isos);
     vibeos_x86_64_serial_puts("\n");
     vibeos_x86_64_serial_unlock();
-}
-
-static void ioapic_write(uint32_t reg, uint32_t val) {
-    mmio_write32(g_ioapic_base + 0x00, reg);
-    mmio_write32(g_ioapic_base + 0x10, val);
-}
-
-/* The redirection register pair for `gsi`, or -1 when this IO-APIC has no pin
- * for it (M-201). A GSI past the last pin used to become a register index
- * past the table, and the IO-APIC's answer to that is its own business - on
- * some, a write to whatever the index wraps onto. The pin count is the
- * chip's own: IOAPICVER, bits 16-23, the last entry's number. */
-static int ioapic_pin(uint32_t gsi, uint32_t *reg) {
-    uint32_t pins;
-
-    if (g_ioapic_base == 0u || gsi < g_ioapic_gsi_base) {
-        return -1;
-    }
-    pins = ((ioapic_read(0x01u) >> 16) & 0xFFu) + 1u;
-    if (gsi - g_ioapic_gsi_base >= pins) {
-        return -1;
-    }
-    *reg = 0x10u + (gsi - g_ioapic_gsi_base) * 2u;
-    return 0;
 }
 
 /* Route an ISA IRQ to `vector` on the CPU with `dest` local-APIC id, honouring
@@ -620,36 +552,35 @@ static int ioapic_pin(uint32_t gsi, uint32_t *reg) {
  * device that does not interrupt. */
 int vibeos_x86_64_ioapic_route_pci(uint8_t irq, uint8_t vector, uint32_t dest) {
     uint32_t gsi = irq;
+    uint64_t base;
     uint32_t low, high, reg;
 
-    if (ioapic_pin(gsi, &reg) != 0) {
+    if (ioapic_pin(gsi, &base, &reg) != 0) {
         return -1;
     }
 
     low = vector | 0x2000u | 0x8000u;   /* active low, level triggered */
     high = dest << 24;
 
-    ioapic_write(reg + 1u, high);
-    ioapic_write(reg, low);
+    ioapic_write(base, reg + 1u, high);
+    ioapic_write(base, reg, low);
     return 0;
 }
 
 int vibeos_x86_64_ioapic_route(uint8_t irq, uint8_t vector, uint32_t dest) {
     uint32_t gsi = irq;
     uint16_t flags = 0;
+    uint64_t base;
     uint32_t low, high, reg, i;
 
-    if (g_ioapic_base == 0u) {
-        return -1;
-    }
-    for (i = 0; i < g_iso_count; i++) {
-        if (g_iso[i].source == irq) {
-            gsi = g_iso[i].gsi;
-            flags = g_iso[i].flags;
+    for (i = 0; i < g_madt.isos; i++) {
+        if (g_madt.iso[i].source == irq) {
+            gsi = g_madt.iso[i].gsi;
+            flags = g_madt.iso[i].flags;
             break;
         }
     }
-    if (ioapic_pin(gsi, &reg) != 0) {
+    if (ioapic_pin(gsi, &base, &reg) != 0) {
         return -1;
     }
 
@@ -662,8 +593,8 @@ int vibeos_x86_64_ioapic_route(uint8_t irq, uint8_t vector, uint32_t dest) {
     }
     high = dest << 24;
 
-    ioapic_write(reg + 1u, high);
-    ioapic_write(reg, low);
+    ioapic_write(base, reg + 1u, high);
+    ioapic_write(base, reg, low);
     return 0;
 }
 
@@ -802,5 +733,5 @@ void vibeos_x86_64_pic_disable(void) {
 }
 
 int vibeos_x86_64_apic_available(void) {
-    return g_acpi_ok && g_ioapic_base != 0u;
+    return g_acpi_ok && g_madt.ioapics != 0u;
 }

@@ -1346,14 +1346,14 @@ long linux_shm_unmap(uint64_t addr) {
 }
 
 uint32_t linux_shm_attached(uint32_t tag) {
-    vibeos_procstate_t *held[64];
+    vibeos_procstate_t *held[VIBEOS_SCHED_MAX_SLOTS];
     uint32_t n = 0, i, k, count = 0, slots = ks_slots();
 
     /* Every process's state once, held so that an exit cannot take it while
      * its regions are read - a thread shares its process's, and a CLONE_VM
      * process has its own list. */
     ks_lock(ks_sched_lock(), __func__);
-    for (i = 0; i < slots && n < 64u; i++) {
+    for (i = 0; i < slots && n < VIBEOS_SCHED_MAX_SLOTS; i++) {
         vibeos_procstate_t *ps = ks_ps((int)i);
 
         for (k = 0; ps && k < n && held[k] != ps; k++) {

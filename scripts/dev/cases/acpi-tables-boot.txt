@@ -14,9 +14,3 @@
     if (len < 36u || len > ACPI_TABLE_MAX || addr + len > 0x100000000ull) {
 +++ new
     if (len < 36u) {
-
-### a MADT record may run past the table
---- old
-        if (elen < 2u || elen > len - off) {
-+++ new
-        if (elen < 2u) {

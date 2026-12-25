@@ -19,8 +19,8 @@
  * to make a check pass, which is what lets the boot gate assert it.
  */
 
-#define VIBEOS_ACCOUNT_MAX_SLOTS 64u
-#define VIBEOS_ACCOUNT_MAX_CPUS 8u
+#define VIBEOS_ACCOUNT_MAX_SLOTS 128u
+#define VIBEOS_ACCOUNT_MAX_CPUS 32u
 
 typedef struct vibeos_task_account {
     uint64_t ticks;      /* ticks this task was the one running        */

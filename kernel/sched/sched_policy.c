@@ -263,7 +263,7 @@ int vibeos_sched_policy_set_affinity(uint32_t slot, uint32_t cpu_mask) {
     return 0;
 }
 
-void vibeos_sched_policy_place(uint32_t slot, uint32_t cpu_mask, uint64_t runnable) {
+void vibeos_sched_policy_place(uint32_t slot, uint32_t cpu_mask, vibeos_slot_set_t runnable) {
     uint64_t lowest = 0, mine;
     uint32_t i;
     int found = 0;
@@ -274,7 +274,7 @@ void vibeos_sched_policy_place(uint32_t slot, uint32_t cpu_mask, uint64_t runnab
     for (i = 0; i < g_slots; i++) {
         uint32_t theirs = g_task[i].cpu_mask;
 
-        if (i == slot || (runnable & (1ull << i)) == 0ull || !g_task[i].present ||
+        if (i == slot || (runnable & VIBEOS_SLOT_BIT(i)) == 0u || !g_task[i].present ||
             g_task[i].cls != g_task[slot].cls || (theirs != 0u && (theirs & cpu_mask) == 0u)) {
             continue;
         }
@@ -289,7 +289,7 @@ void vibeos_sched_policy_place(uint32_t slot, uint32_t cpu_mask, uint64_t runnab
     }
 }
 
-void vibeos_sched_policy_rejoin(uint32_t slot, uint64_t runnable, uint64_t allowance_ticks) {
+void vibeos_sched_policy_rejoin(uint32_t slot, vibeos_slot_set_t runnable, uint64_t allowance_ticks) {
     uint64_t lowest = 0, cap;
     uint32_t i;
     int found = 0;
@@ -298,7 +298,7 @@ void vibeos_sched_policy_rejoin(uint32_t slot, uint64_t runnable, uint64_t allow
         return;
     }
     for (i = 0; i < g_slots; i++) {
-        if (i == slot || (runnable & (1ull << i)) == 0ull || !g_task[i].present ||
+        if (i == slot || (runnable & VIBEOS_SLOT_BIT(i)) == 0u || !g_task[i].present ||
             g_task[i].cls != g_task[slot].cls) {
             continue;
         }
@@ -359,12 +359,12 @@ int vibeos_sched_policy_allows(uint32_t slot, uint32_t cpu) {
     return !slot_ok(slot) || may_run_here(slot, cpu);
 }
 
-int vibeos_sched_policy_pick(uint32_t cpu, uint64_t runnable) {
+int vibeos_sched_policy_pick(uint32_t cpu, vibeos_slot_set_t runnable) {
     uint32_t i;
     int best = -1;
 
     for (i = 0; i < g_slots; i++) {
-        if ((runnable & (1ull << i)) == 0ull) {
+        if ((runnable & VIBEOS_SLOT_BIT(i)) == 0u) {
             continue;
         }
         /* A slot the policy has never been told about is skipped even though
@@ -424,7 +424,7 @@ uint64_t vibeos_sched_policy_vruntime(uint32_t slot) {
     return slot_ok(slot) ? g_task[slot].vruntime : 0ull;
 }
 
-uint64_t vibeos_sched_policy_max_lag(uint64_t runnable) {
+uint64_t vibeos_sched_policy_max_lag(vibeos_slot_set_t runnable) {
     uint64_t worst = 0;
     uint32_t cls;
 
@@ -434,7 +434,7 @@ uint64_t vibeos_sched_policy_max_lag(uint64_t runnable) {
         uint32_t i;
 
         for (i = 0; i < g_slots; i++) {
-            if ((runnable & (1ull << i)) == 0ull || !g_task[i].present ||
+            if ((runnable & VIBEOS_SLOT_BIT(i)) == 0u || !g_task[i].present ||
                 g_task[i].cls != (uint8_t)cls) {
                 continue;
             }
@@ -461,7 +461,7 @@ uint64_t vibeos_sched_policy_max_lag(uint64_t runnable) {
  * NORMAL one for the rest of its slice (M-035) while the picker's own ordering
  * said KERNEL wins. Written as candidate < mine, a class added later is handled
  * without another special case. */
-int vibeos_sched_policy_should_preempt(uint32_t cpu, int current, uint64_t runnable) {
+int vibeos_sched_policy_should_preempt(uint32_t cpu, int current, vibeos_slot_set_t runnable) {
     uint32_t i;
     uint8_t mine;
 
@@ -473,7 +473,7 @@ int vibeos_sched_policy_should_preempt(uint32_t cpu, int current, uint64_t runna
      * "unknown" as "preempt me" made it lose the core every tick. */
     mine = (uint8_t)vibeos_sched_policy_class((uint32_t)current);
     for (i = 0; i < g_slots; i++) {
-        if ((int)i == current || (runnable & (1ull << i)) == 0ull) {
+        if ((int)i == current || (runnable & VIBEOS_SLOT_BIT(i)) == 0u) {
             continue;
         }
         if (!g_task[i].present || !may_run_here(i, cpu)) {

@@ -1,0 +1,11 @@
+# The set of runnable slots, as wide as the table (M-201), broken; caught by
+# test_sched_policy in the host tests.
+#
+# Target source: include/vibeos/sched_policy.h
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py include/vibeos/sched_policy.h scripts/dev/cases/sched-slots.txt build-gcc-Release
+
+### a slot's bit is one of sixty-four
+--- old
+\#define VIBEOS_SLOT_BIT(slot) ((vibeos_slot_set_t)1u << (slot))
++++ new
+\#define VIBEOS_SLOT_BIT(slot) ((vibeos_slot_set_t)1u << ((slot) & 63u))

@@ -7,8 +7,9 @@
 
 #include "vibeos/task.h"
 #include "vibeos/account.h"
+#include "vibeos/sched_policy.h"
 
-#define VIBEOS_TASK_MAX_SLOTS 64u
+#define VIBEOS_TASK_MAX_SLOTS VIBEOS_SCHED_MAX_SLOTS
 
 /* volatile: read by other cores while a transition writes it, and the one copy of the
  * truth - the architecture used to keep a second, and two opinions about what READY

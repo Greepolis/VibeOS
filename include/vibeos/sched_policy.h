@@ -23,7 +23,14 @@
  * why.
  */
 
-#define VIBEOS_SCHED_MAX_SLOTS 64u
+#define VIBEOS_SCHED_MAX_SLOTS 128u
+
+/* A set of slots, a bit each. Sixty-four of them were the whole table while a
+ * core's idle task took one: on a machine of thirty-two cores programs were
+ * left with half (M-201). */
+__extension__ typedef unsigned __int128 vibeos_slot_set_t;
+#define VIBEOS_SLOT_BIT(slot) ((vibeos_slot_set_t)1u << (slot))
+_Static_assert(sizeof(vibeos_slot_set_t) * 8u >= VIBEOS_SCHED_MAX_SLOTS, "a bit for every slot");
 
 /* Classes, highest first. A runnable task in a higher class always runs before
  * any task in a lower one - that is what makes it a class rather than a large
@@ -78,7 +85,7 @@ vibeos_sched_class_t vibeos_sched_policy_class(uint32_t slot);
 
 /* Does a runnable slot outrank `current` by class? See sched_policy.c. */
 uint64_t vibeos_sched_policy_generation(void);
-int vibeos_sched_policy_should_preempt(uint32_t cpu, int current, uint64_t runnable);
+int vibeos_sched_policy_should_preempt(uint32_t cpu, int current, vibeos_slot_set_t runnable);
 int vibeos_sched_policy_set_affinity(uint32_t slot, uint32_t cpu_mask);
 
 /* A task moved to cores it is not on: its virtual time taken down to the
@@ -90,7 +97,7 @@ int vibeos_sched_policy_set_affinity(uint32_t slot, uint32_t cpu_mask);
  * it: THREADS' C6_SCHED pinned a thread to core 1 and it was still elsewhere
  * three seconds later, on a loaded host. Called by the arch only when the task
  * is not already on an allowed core, so calling it in a loop gains nothing. */
-void vibeos_sched_policy_place(uint32_t slot, uint32_t cpu_mask, uint64_t runnable);
+void vibeos_sched_policy_place(uint32_t slot, uint32_t cpu_mask, vibeos_slot_set_t runnable);
 
 /* A task that was waiting rejoins the runnable set no further ahead than
  * `allowance_ticks` of its own, charged at its weight (M-168), above the
@@ -102,7 +109,7 @@ void vibeos_sched_policy_place(uint32_t slot, uint32_t cpu_mask, uint64_t runnab
  * Windows build's idle threads for 38 seconds of a healthy boot and past the
  * gate's 45 in about one parallel boot in six (WO-116). A task that never
  * waits is never moved, so weighting between busy tasks is untouched. */
-void vibeos_sched_policy_rejoin(uint32_t slot, uint64_t runnable, uint64_t allowance_ticks);
+void vibeos_sched_policy_rejoin(uint32_t slot, vibeos_slot_set_t runnable, uint64_t allowance_ticks);
 uint32_t vibeos_sched_policy_affinity(uint32_t slot);
 /* May this slot run on this core? 1 for a slot the policy was never told
  * about, which has no mask to break. Whatever picks a task without asking
@@ -135,7 +142,7 @@ uint64_t vibeos_sched_policy_charged(void);
  * of `runnable` is slot N; a slot that was never admitted is ignored even if
  * its bit is set, because a picker that schedules something it knows nothing
  * about would charge it nothing and prefer it forever. */
-int vibeos_sched_policy_pick(uint32_t cpu, uint64_t runnable);
+int vibeos_sched_policy_pick(uint32_t cpu, vibeos_slot_set_t runnable);
 
 /* The virtual time a slot has accumulated: the number the picker orders by, and
  * the number a test measures a weight against. */
@@ -147,6 +154,6 @@ uint64_t vibeos_sched_policy_vruntime(uint32_t slot);
  * This is the starvation number. A weighted queue cannot promise that everybody
  * runs equally, only that nobody is left behind indefinitely - so what is worth
  * asserting is that this stays bounded, not that it is small. */
-uint64_t vibeos_sched_policy_max_lag(uint64_t runnable);
+uint64_t vibeos_sched_policy_max_lag(vibeos_slot_set_t runnable);
 
 #endif /* VIBEOS_SCHED_POLICY_H */

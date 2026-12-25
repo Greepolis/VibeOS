@@ -885,7 +885,7 @@ static long nt_yield_execution(void) {
  * An alert wakes the waiting cores at once (ks_wake_waiters) rather than at
  * the next tick: a Rust lock handed from one thread to another was a tick per
  * hand-over, and FinalCommander's first listing took twenty seconds of them. */
-#define NT_ALERT_SLOTS 256u
+#define NT_ALERT_SLOTS VIBEOS_SCHED_MAX_SLOTS
 
 typedef struct {
     uint32_t seq;

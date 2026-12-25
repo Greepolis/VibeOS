@@ -374,5 +374,17 @@ int test_sched_policy(void) {
     expect(runs[1] >= 5u,
            "a task back from a long block does not own the class until it catches up");
 
+    /* A slot past the sixty-fourth is one like any other (M-201). */
+    if (!expect(vibeos_sched_policy_init(VIBEOS_SCHED_MAX_SLOTS) == 0, "every slot there is")) { return -1; }
+    (void)vibeos_sched_policy_admit(3, VIBEOS_SCHED_NORMAL, 0, 0);
+    (void)vibeos_sched_policy_admit(67, VIBEOS_SCHED_KERNEL, 0, 0);
+    (void)vibeos_sched_policy_admit(VIBEOS_SCHED_MAX_SLOTS - 1u, VIBEOS_SCHED_NORMAL, 0, 0);
+    vibeos_sched_policy_charge(3, 100u);
+    expect(vibeos_sched_policy_pick(0, VIBEOS_SLOT_BIT(3) | VIBEOS_SLOT_BIT(67)) == 67 &&
+               vibeos_sched_policy_pick(0, VIBEOS_SLOT_BIT(3) | VIBEOS_SLOT_BIT(127)) == 127 &&
+               vibeos_sched_policy_pick(0, VIBEOS_SLOT_BIT(3)) == 3 &&
+               vibeos_sched_policy_should_preempt(0, 3, VIBEOS_SLOT_BIT(67)) == 1,
+           "a slot past the sixty-fourth is picked, and is not the one sixty-four before it");
+
     return g_fail ? -1 : 0;
 }

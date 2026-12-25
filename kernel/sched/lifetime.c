@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* The decisions a task's death involves. Phase S-P3 of docs/sched/. */
 
+#include "vibeos/sched_policy.h"
 #include "vibeos/lifetime.h"
 
 /* ---- wait status -------------------------------------------------------- */
@@ -54,7 +55,7 @@ vibeos_reap_verdict_t vibeos_reap_check(vibeos_task_ref_t child,
 
 /* ---- teardown order ------------------------------------------------------ */
 
-#define LIFETIME_MAX_SLOTS 64u
+#define LIFETIME_MAX_SLOTS VIBEOS_SCHED_MAX_SLOTS
 
 static uint8_t g_step[LIFETIME_MAX_SLOTS];
 

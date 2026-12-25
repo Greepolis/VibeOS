@@ -19,7 +19,7 @@
 #define NT_JOB_MAX 64u
 #define NT_JOB_PER_PROCESS 16u
 #define NT_JOB_PER_USER 32u
-#define NT_JOB_SLOTS 64u   /* tasks */
+#define NT_JOB_SLOTS VIBEOS_SCHED_MAX_SLOTS   /* tasks */
 
 #define JOB_ASSIGN_PROCESS 0x1u
 #define JOB_SET_ATTRIBUTES 0x2u

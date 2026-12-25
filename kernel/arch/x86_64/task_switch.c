@@ -563,7 +563,7 @@ uint32_t hw_slice_for(int slot) {
  * a promise with an asterisk. */
 static int hw_higher_class_runnable(hw_cpu_t *cpu, int current) {
     uint32_t i;
-    uint64_t runnable = 0;
+    vibeos_slot_set_t runnable = 0;
     /* Read before the walk: a change during it moves them, and the next tick
      * then walks again. */
     uint64_t tg = vibeos_task_runnable_gen(), pg = vibeos_sched_policy_generation();
@@ -577,7 +577,7 @@ static int hw_higher_class_runnable(hw_cpu_t *cpu, int current) {
     }
     for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
         if ((int)i != current && hw_task_runnable(0, i, (uint32_t)cpu->index)) {
-            runnable |= 1ull << i;
+            runnable |= VIBEOS_SLOT_BIT(i);
         }
     }
     /* The rule itself lives with the policy, so this cannot half-implement it:
@@ -591,7 +591,7 @@ static int hw_higher_class_runnable(hw_cpu_t *cpu, int current) {
 }
 
 int hw_pick_next(hw_cpu_t *cpu) {
-    uint64_t runnable = 0;
+    vibeos_slot_set_t runnable = 0;
     uint32_t i;
     int chosen;
 
@@ -603,16 +603,16 @@ int hw_pick_next(hw_cpu_t *cpu) {
      * definition of runnable, so a task the scheduler would not have run
      * cannot become runnable by being favoured.
      */
-    /* The bitmask is 64 bits wide, so the table must fit in it. This was a
+    /* The set has so many bits, and the table must fit in it. This was a
      * runtime `i < 64u` that has never once been false, which is worse than no
      * check at all: it reads as a guard, it costs a comparison per slot, and
      * it would have silently dropped slots 64 and up rather than failing. A
      * static assertion cannot be true-by-accident. */
-    _Static_assert(VIBEOS_HW_MAX_TASKS <= 64,
-                   "the runnable bitmask is 64 bits wide");
+    _Static_assert((uint32_t)VIBEOS_HW_MAX_TASKS <= VIBEOS_SCHED_MAX_SLOTS,
+                   "the runnable set has a bit for every slot");
     for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
         if (hw_task_runnable(0, i, (uint32_t)cpu->index)) {
-            runnable |= (1ull << i);
+            runnable |= VIBEOS_SLOT_BIT(i);
         }
     }
 
@@ -1007,12 +1007,12 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
         /* A waiter, taken off its core in hlt: back among the runnable no
          * further ahead than one slice (vibeos_sched_policy_rejoin, WO-116). */
         if (asleep) {
-            uint64_t runnable = 0;
+            vibeos_slot_set_t runnable = 0;
             uint32_t i;
 
             for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
                 if (hw_task_runnable(0, i, 0)) {
-                    runnable |= 1ull << i;
+                    runnable |= VIBEOS_SLOT_BIT(i);
                 }
             }
             vibeos_sched_policy_rejoin((uint32_t)cur, runnable, hw_slice_for(cur));

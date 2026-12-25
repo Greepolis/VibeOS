@@ -821,7 +821,7 @@ typedef struct {
     uint8_t text[NT_NAME_BYTES];
 } thread_name_t;
 /* quota: none - one a task, which is what is counted */
-static thread_name_t g_thread_names[64];
+static thread_name_t g_thread_names[VIBEOS_SCHED_MAX_SLOTS];
 
 static uint32_t thread_name_set(const thread_view_t *v, const uint8_t *text, uint32_t len) {
     uint32_t st = VIBEOS_STATUS_THREAD_IS_TERMINATING, i;

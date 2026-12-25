@@ -24,7 +24,7 @@
 /* At most this many cores may write concurrently without a lock. There is no
  * lock on the write path on purpose - see the .c file - and the per-core
  * staging buffers are what make that safe. */
-#define VIBEOS_LOGSINK_MAX_CPUS 8u
+#define VIBEOS_LOGSINK_MAX_CPUS 32u
 
 typedef struct {
     uint64_t seq;                            /* monotonic, never reused      */

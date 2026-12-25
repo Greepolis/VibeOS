@@ -491,7 +491,7 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
      * to the current count silently refused three quarters of the ticks while
      * balancing perfectly. */
     (void)vibeos_account_init((uint32_t)VIBEOS_HW_MAX_TASKS, VIBEOS_HW_MAX_CPUS);
-    /* Four slots held back, and half the table's children to any one task.
+    /* Four slots held back, and half the programs' slots in children to any one task.
      *
      * Four is one per core, which is the smallest reserve that lets every core
      * still start something. The ceiling was eight - "comfortably more than
@@ -499,9 +499,9 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
      * children and was refused at the ninth (docs/abi/ L7): a workload that
      * needed more, as this comment said one might. Linux has no such ceiling,
      * only RLIMIT_NPROC per user; this one stays because the reserve alone
-     * lets a bomb take every slot above it. Half the table still refuses
+     * lets a bomb take every slot above it. Half of them still refuses
      * svc-bomb's sixty-four long before the floor. */
-    (void)vibeos_forkguard_init((uint32_t)VIBEOS_HW_MAX_TASKS, 4u, (uint32_t)VIBEOS_HW_MAX_TASKS / 2u);
+    (void)vibeos_forkguard_init((uint32_t)VIBEOS_HW_MAX_TASKS, 4u, ((uint32_t)VIBEOS_HW_MAX_TASKS - VIBEOS_HW_MAX_CPUS) / 2u);
 
     /* The user-access recovery, exercised on every boot (H-003, H-010).
      *

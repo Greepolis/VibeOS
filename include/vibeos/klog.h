@@ -46,7 +46,7 @@
 
 #define VIBEOS_KLOG_MAX_SINKS 4u
 /* Execution contexts the reentrancy guard tells apart; see vibeos_klog_set_context. */
-#define VIBEOS_KLOG_MAX_CONTEXTS 80u
+#define VIBEOS_KLOG_MAX_CONTEXTS 128u
 /* A whole line: prefix, level, a 96-byte message, three 18-character fields and
  * the line number, with room to spare. Longer is truncated, never overrun. */
 #define VIBEOS_KLOG_LINE 256u

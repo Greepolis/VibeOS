@@ -16,7 +16,7 @@
  * this layer cannot develop a second opinion about what READY means.
  */
 
-#define VIBEOS_RUNQ_MAX_CPUS 8u
+#define VIBEOS_RUNQ_MAX_CPUS 32u
 
 /* Is this slot a candidate for `cpu`? Supplied by the caller because the
  * answer involves the task table, which this layer deliberately cannot see. */

@@ -7,6 +7,6 @@
 
 ### the pin count read as one
 --- old
-    pins = ((ioapic_read(0x01u) >> 16) & 0xFFu) + 1u;
+    pins = ((ioapic_read(*base, 0x01u) >> 16) & 0xFFu) + 1u;
 +++ new
     pins = 1u;

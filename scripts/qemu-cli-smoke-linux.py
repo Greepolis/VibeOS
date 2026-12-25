@@ -2421,8 +2421,10 @@ def main():
                 # defect - something released twice - and is never acceptable.
                 if lost < 0:
                     problems.append(f"userland_frames_gained={-lost}")
-                elif lost > 64:
-                    problems.append(f"userland_frames_lost={lost}_ceiling=64")
+                # A core keeps the last kernel stack it left, four pages: at
+                # twelve cores exactly thirty-two more than at four (M-201).
+                elif lost > 48 + 4 * EXPECTED_CPUS:
+                    problems.append(f"userland_frames_lost={lost}_ceiling={48 + 4 * EXPECTED_CPUS}")
 
             # Swap, on a machine that now has some.
             #
