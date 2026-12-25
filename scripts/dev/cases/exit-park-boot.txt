@@ -1,15 +1,25 @@
 # What an exiting task leaves on its core, written over by the next (M-337):
 # read by the gate as task_exit_park_lost, and as userland_frames_lost with
 # swap_slots_leaked when the stack's task was the last of its process.
-# FinalCommander's threads ending together are what does it, in about half the
-# boots: a green run of the case is to be repeated before it is believed.
+# FinalCommander's threads ending together are what does it, in some boots and
+# not in others, so the case holds the window open too: an exit that may be
+# preempted waits three ticks before its second drain, which does nothing. The
+# same wait with the drain left in is green (2026-12-25).
 #
 # Target source: kernel/arch/x86_64/task_life.c
 # Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/task_life.c scripts/dev/cases/exit-park-boot.txt build-gcc-Release
 
 ### an exit resumed by another exit does not free what that one parked
 --- old
-        vibeos_task_stats()->exit_drained_late++;
-        hw_drain_dead_kstack();
+    /* Off, and not turned back on by anything below: the iretq at the end of
 +++ new
-        vibeos_task_stats()->exit_drained_late++;
+    if (dying >= 0 && g_tasks[dying].id.is_user) {
+        uint64_t fl_, t_ = g_timer_ticks;
+
+        __asm__ __volatile__("pushfq; popq %0" : "=r"(fl_));
+        while ((fl_ & 0x200ull) && g_timer_ticks < t_ + 3u) {
+            __asm__ __volatile__("pause" ::: "memory");
+        }
+    }
+\#define hw_drain_dead_kstack() ((void)0)
+    /* Off, and not turned back on by anything below: the iretq at the end of
