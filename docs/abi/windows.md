@@ -116,7 +116,7 @@ and VibeOS is compared with the answer, not with a pass:
 | Test | Wine's answer | What it means for the plan |
 |---|---|---|
 | `ntdll:exception` | stops at the 38th case of its fault table, no summary | W5 cannot take this file whole as its measure; its cases before the stop can |
-| `kernel32:virtual` | stops; 679 failures printed, the process that printed them never summarised | On VibeOS since W3: no failure, then CreateProcessA (W6) |
+| `kernel32:virtual` | stops; 679 failures printed, the process that printed them never summarised | 26,623 tests, 1,454 failures, to its end | low arena, copy-on-write of a shared read-only view (WO-001, WO-077) |
 | `kernel32:loader` | 48 failures, all one check of section protections (`got 0x4, expected 0x8`) | W1's loader is compared per check, not per file |
 | `kernel32:process` | 44 failures: console modes, a standard handle of a GUI program, one error code | W6 |
 | `ntdll:wow64` | 4 failures | 32-bit programs: not planned |
@@ -697,8 +697,8 @@ ntdll:exception ntdll:sync kernel32:sync ntdll:om` (2026-10-28):
 
 | Test | Wine on Linux | VibeOS | Where it ends |
 |---|---|---|---|
-| `ntdll:thread` | 23 tests, 0 failures | no failure printed | `RtlCreateProcessParametersEx` (a child process: W6) |
-| `kernel32:thread` | 907 tests, 0 failures | 3 failures | `CreateProcessA` (W6); NtQueryInformationThread classes 0, 1 and 12 on another process's thread answer ACCESS_DENIED |
+| `ntdll:thread` | 23 tests, 0 failures | 20 tests, 2 failures, to its end | a process made from the path GetModuleFileName gives |
+| `kernel32:thread` | 907 tests, 0 failures | **954 tests, 0 failures** | closed (WO-020) |
 | `ntdll:exception` | rc=5, no summary on Wine either | 2 failures before the end | single-stepping: the trap flag is neither cleared nor delivered |
 | `ntdll:sync` | 250 tests, 0 failures | 5 failures, no summary | keyed events waited on by a second thread time out |
 | `kernel32:sync` | 354,502 tests, 0 failures | 4 failures | `SignalObjectAndWait` |
@@ -905,7 +905,7 @@ other test ends at once, at the first function nobody has written:
 | `kernel32:drive` | 130 tests | stops | `GetLogicalDrives` |
 | `kernel32:environ` | 130 tests | **hangs**, nothing printed | - |
 | `kernel32:fiber` | 32,951 tests | 0 tests, 1 skipped | skips itself: no fiber API |
-| `kernel32:format_msg` | 1,551 tests | stops | `FormatMessageA` |
+| `kernel32:format_msg` | 1,551 tests | **1,551 tests, 2 failures, to its end** | closed (WO-071) |
 | `kernel32:generated` | 0 tests | **as Wine** | - |
 | `kernel32:heap` | 272,701 tests | stops | `GetProcessHeaps` |
 | `kernel32:loader` | 17,345 tests, 48 failures | stops | `GetShortPathNameA` |

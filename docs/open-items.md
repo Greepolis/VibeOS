@@ -6,7 +6,7 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-64 open in 2 registers.
+61 open in 2 registers.
 
 ## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 40
 
@@ -53,7 +53,7 @@ is [next-steps.md](next-steps.md).
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
 | M-331 | (internal, 2026-12-20) Ubuntu's static BusyBox resolves names by loading glibc's `libnss_dns`, which a production root does not have, so its `wget` and `ping` ... | open |
 
-## [Windows personality: open items](implementation_progress/windows_open_items.md) - 24
+## [Windows personality: open items](implementation_progress/windows_open_items.md) - 21
 
 | ID | What | Status |
 |---|---|---|
@@ -62,12 +62,9 @@ is [next-steps.md](next-steps.md).
 | WO-005 | `ntdll:directory` fails 70 of 2,707 checks | open |
 | WO-009 | A DLL's static TLS; FLS callbacks at a thread's end | open in part: the callbacks run at a thread's, a fiber's and the process's end ... |
 | WO-013 | Named pipes and object directories | open, in part (2026-12-24): named pipes are there, of bytes and of messages, ... |
-| WO-016 | NtCreateUserProcess ignores create_info and the attribute list; HIDE_FROM_DEBUGGER is not refused as Windows refuses it | open |
 | WO-017 | A suspended child has not exec'd its image yet (fork then exec), so memory written or a thread made in it before resume belongs to the forked copy and goes ... | open |
-| WO-020 | `kernel32:thread` prints no failure but its process dies of an access violation after the TLS tests: no summary. 2026-12-25: it hung at SuspendThread, which ... | open, in part. The same day it runs to its end: 903 tests, 15 failures |
 | WO-063 | `kernel32:process` starts `winver.exe`, which is not on the volume, and ends without a summary | open |
-| WO-071 | `kernel32:format_msg` runs to its end: 1,551 tests, 319 failures - message tables, width wrapping and the rest FormatMessage does not do | open |
-| WO-077 | `kernel32:virtual` runs to its end since 2026-12-25: 26,623 tests, 1,506 failures. Done: IsBadReadPtr and its family, a section's rights, its attributes, ... | open (with WO-001) |
+| WO-077 | `kernel32:virtual` runs to its end since 2026-12-25: 26,623 tests, 1,454 failures. Done: IsBadReadPtr and its family, a section's rights, its attributes, ... | open (with WO-001). Nearly all of the 1,454 are one thing: VirtualProtect to a ... |
 | WO-085 | Symbolic keys (REG_OPTION_CREATE_LINK) are NOT_SUPPORTED (W8 step 3) | open |
 | WO-086 | Every process's current user is `\Registry\User\.DEFAULT`: there are no tokens to name another (W8 step 3; with SEC) | open |
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
