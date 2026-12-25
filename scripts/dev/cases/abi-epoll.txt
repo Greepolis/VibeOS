@@ -56,9 +56,20 @@
 
 ### an entry outlives its description
 --- old
-        if (g_ep[i].owner != 0 && (g_ep[i].file == f || g_ep[i].owner == f)) {
+    for (i = 0; i < EP_MAX && f->ep_watched != 0u; i++) {
 +++ new
-        if (g_ep[i].owner != 0 && g_ep[i].owner == f) {
+    for (i = 0; i < 0u; i++) {
+
+### nobody counts who watches a description
+--- old
+            __atomic_add_fetch(&f->ep_watched, 1u, __ATOMIC_ACQ_REL);
++++ new
+
+### an epoll's entries outlive it
+--- old
+    while (EP_FIRST(f) != 0u) {
++++ new
+    while (0) {
 
 ### an entry dies with a descriptor
 --- old

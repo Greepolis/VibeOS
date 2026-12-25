@@ -208,25 +208,36 @@ const vibeos_file_ops_t linux_fops_epoll = {
     .release = ep_release,
 };
 
-/* A description going: every entry that watches it, and if it is an epoll, every
- * entry it owns. Registered with the file layer (linux_epoll_init); runs for
- * every description, so it returns at once while no entry exists. */
 static uint32_t g_ep_used;
 
+static void ep_drop(vibeos_file_t *ep, uint32_t at) {
+    ep_unlink(ep, at);
+    __atomic_sub_fetch(&g_ep[at].file->ep_watched, 1u, __ATOMIC_ACQ_REL);
+    g_ep[at].owner = 0;
+    g_ep[at].file = 0;
+    g_ep[at].gen++;
+    __atomic_sub_fetch(&g_ep_used, 1u, __ATOMIC_ACQ_REL);
+}
+
+/* A description going: every entry it owns, if it is an epoll, and every entry
+ * that watches it. Registered with the file layer (linux_epoll_init); runs for
+ * every description, and nearly none was ever in a set: those return at once,
+ * without the lock or a search of the pool (M-188). Whoever adds an entry
+ * holds a reference, so the last one going sees the count it left. */
 static void ep_forget(vibeos_file_t *f) {
     uint32_t i;
 
-    if (__atomic_load_n(&g_ep_used, __ATOMIC_ACQUIRE) == 0u) {
+    if (__atomic_load_n(&f->ep_watched, __ATOMIC_ACQUIRE) == 0u &&
+        __atomic_load_n(&EP_FIRST(f), __ATOMIC_ACQUIRE) == 0u) {
         return;
     }
     ks_lock(&g_ep_lock, __func__);
-    for (i = 0; i < EP_MAX; i++) {
-        if (g_ep[i].owner != 0 && (g_ep[i].file == f || g_ep[i].owner == f)) {
-            ep_unlink(g_ep[i].owner, i);
-            g_ep[i].owner = 0;
-            g_ep[i].file = 0;
-            g_ep[i].gen++;
-            __atomic_sub_fetch(&g_ep_used, 1u, __ATOMIC_ACQ_REL);
+    while (EP_FIRST(f) != 0u) {
+        ep_drop(f, EP_FIRST(f) - 1u);
+    }
+    for (i = 0; i < EP_MAX && f->ep_watched != 0u; i++) {
+        if (g_ep[i].owner != 0 && g_ep[i].file == f) {
+            ep_drop(g_ep[i].owner, i);
         }
     }
     ks_unlock(&g_ep_lock);
@@ -359,14 +370,6 @@ static long ep_bounds(void) {
     return 0;
 }
 
-static void ep_drop(vibeos_file_t *ep, uint32_t at) {
-    ep_unlink(ep, at);
-    g_ep[at].owner = 0;
-    g_ep[at].file = 0;
-    g_ep[at].gen++;
-    __atomic_sub_fetch(&g_ep_used, 1u, __ATOMIC_ACQ_REL);
-}
-
 static long ep_ctl_locked(vibeos_file_t *ep, uint64_t op, vibeos_file_t *f, int32_t fd,
                           const linux_epoll_event_t *ev) {
     int at = ep_find(ep, f, fd);
@@ -403,6 +406,7 @@ static long ep_ctl_locked(vibeos_file_t *ep, uint64_t op, vibeos_file_t *f, int3
             g_ep[i].gen++;
             g_ep[i].owner = ep;
             ep_link(ep, i);
+            __atomic_add_fetch(&f->ep_watched, 1u, __ATOMIC_ACQ_REL);
             __atomic_add_fetch(&g_ep_used, 1u, __ATOMIC_ACQ_REL);
             /* Only an epoll in another makes a chain, or an entry in one that
              * others look through. */

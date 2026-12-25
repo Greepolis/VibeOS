@@ -217,6 +217,7 @@ struct vibeos_file {
      * that pool's lock: an instance's entries are a list in index order, so
      * a readiness check visits its own and not the pool's 512 (#80). */
     uint32_t ep_first;
+    uint32_t ep_watched;          /* and how many entries of any instance watch it */
     /* regular file or directory: which mount, and the absolute path - the
      * part inside the mount starts at path + tail (docs/abi/ A4) */
     vibeos_fsmount_t *mnt;
