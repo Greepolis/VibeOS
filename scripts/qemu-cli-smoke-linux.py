@@ -1005,6 +1005,9 @@ def stage_corpus(efi_root, build_dir):
             lines += (b'/win/' + dll.encode() + b'_test.exe ' + test.encode() +
                       b' > /tmp/wt.out 2>&1\n'
                       b'rc=$?\n'
+                      # What fails first is often why the rest does.
+                      b'[ $(wc -l < /tmp/wt.out) -gt 60 ] && head -n 20 /tmp/wt.out | sed "s/^/C:wt-' +
+                      t.encode() + b': /"\n'
                       b'tail -n 40 /tmp/wt.out | sed "s/^/C:wt-' + t.encode() + b': /"\n'
                       b'echo "C:wt: ' + t.encode() + b' rc=$rc"\n')
         script = script.replace(b'echo "C:done: ', lines + b'echo "C:done: ')
