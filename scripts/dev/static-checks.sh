@@ -100,6 +100,7 @@ run task-identity          python3 scripts/dev/check-task-identity.py
 run user-access            python3 scripts/dev/check-user-access.py
 # A walk with the kernel's authority only where it is decided (M-163, M-172).
 run path-authority         python3 scripts/dev/check-path-authority.py
+run personality-twin       python3 scripts/dev/check-personality-twin.py
 # The NT personality: every copy judged, every change to a directory asked (v7 review).
 run nt-user-copy           python3 scripts/dev/check-nt-user-copy.py
 run nt-fs-permission       python3 scripts/dev/check-nt-fs-permission.py
