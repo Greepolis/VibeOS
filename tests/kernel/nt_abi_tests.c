@@ -4941,8 +4941,171 @@ static void t_pipes(void) {
     }
 }
 
+/* ---- a directory watched (WO-118) ------------------------------------------------------------ */
+
+typedef struct {
+    uint64_t h, iosb, buf;
+} watch_t;
+
+static long watch_dir(const watch_t *w, uint64_t event, uint32_t len, uint32_t filter, int subtree) {
+    uint64_t rest[5] = { w->iosb, len ? w->buf : 0u, len, filter, (uint64_t)subtree };
+
+    ((uint64_t *)kf_uptr(w->iosb))[0] = 0x1234u;
+    kf_next_sp(stack_args(rest, 5));
+    return nt(VIBEOS_NT_NR_NtNotifyChangeDirectoryFile, w->h, event, 0, 0, 0);
+}
+
+static uint32_t watch_status(const watch_t *w) {
+    (void)nt(VIBEOS_NT_NR_NtYieldExecution, 0, 0, 0, 0, 0);   /* any service: the answer is written on its way out */
+    return (uint32_t)((uint64_t *)kf_uptr(w->iosb))[0];
+}
+
+/* Is the record at `at` this action and name, and where is the next (0: none)? */
+static int record_is(const watch_t *w, uint32_t *at, uint32_t action, const char *name) {
+    const uint8_t *r = (const uint8_t *)kf_uptr(w->buf) + *at;
+    const uint32_t *d = (const uint32_t *)(const void *)r;
+
+    *at = d[0] ? *at + d[0] : 0u;
+    return d[1] == action && d[2] == 2u * strlen(name) && wide_is(r + 12, d[2], name);
+}
+
+static int dir_signalled(uint64_t h) {
+    uint64_t t = kf_ualloc(8);
+
+    *(int64_t *)kf_uptr(t) = 0;
+    return nt(VIBEOS_NT_NR_NtWaitForSingleObject, h, 0, t, 0, 0) == ST(VIBEOS_STATUS_SUCCESS);
+}
+
+static void make_later(void) {
+    kf_on_wait(0);
+    (void)lsys(83, lstr("/tmp/w/later"), 0755, 0);
+}
+
+static void t_watched_directory(void) {
+    const long pending = ST(VIBEOS_STATUS_PENDING), good = ST(VIBEOS_STATUS_SUCCESS);
+    const uint32_t names = 0x3u, all = 0x17Fu;
+    watch_t w, w2;
+    uint64_t info, ev, f, i2, e3, one, basic;
+    uint32_t at = 0, i;
+    long r;
+    int me = fresh(71);
+
+    e3 = kf_ualloc(16);
+    w.iosb = kf_ualloc(16);
+    w.buf = kf_ualloc(4096);
+    w2.iosb = kf_ualloc(16);
+    w2.buf = kf_ualloc(4096);
+    expect(lsys(83, lstr("/tmp/w"), 0755, 0) == 0 && lsys(83, lstr("/tmp/w/sub"), 0755, 0) == 0 &&
+               create_file(&w.h, &info, 0x80100000u, "\\??\\C:\\tmp\\w", 1, 0x1) == good &&
+               create_event(&ev, 0x001F0003u, 0, 1, 0) == good, "a directory, open, and an event");
+    expect(watch_dir(&w, ev, 4096, 0, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER) &&
+               watch_dir(&w, ev, 4096, 0xFFFFFFFFu, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
+           "no filter, or one there is not, is refused");
+    expect(watch_dir(&w, ev, 4096, all, 0) == pending && watch_status(&w) == 0x1234u && !event_state(ev),
+           "a watch is pending, and says nothing yet");
+    (void)lsys(83, lstr("/tmp/w/hoo"), 0755, 0);
+    expect(watch_status(&w) == 0u && event_state(ev) == 1 && ((uint64_t *)kf_uptr(w.iosb))[1] == 0x12u &&
+               record_is(&w, &at, 1u, "hoo") && at == 0u && !dir_signalled(w.h), "a directory made in it: its name, added");
+    (void)lsys(84, lstr("/tmp/w/hoo"), 0, 0);
+    (void)lsys(85, lstr("/tmp/w/new"), 0644, 0);
+    (void)lsys(82 /* rename */, lstr("/tmp/w/new"), lstr("/tmp/w/newer"), 0);
+    (void)lsys(82, lstr("/tmp/w/newer"), lstr("/tmp/w/sub/gone"), 0);
+    (void)lsys(83, lstr("/tmp/w/sub/deep"), 0755, 0);
+    kf_cpu(4, 0);
+    expect(watch_dir(&w, 0, 4096, names, 1) == pending && watch_status(&w) == 0u && record_is(&w, &at, 2u, "hoo") &&
+               record_is(&w, &at, 1u, "new") && record_is(&w, &at, 4u, "new") && record_is(&w, &at, 5u, "newer") &&
+               record_is(&w, &at, 2u, "newer") && at == 0u,
+           "what happened between two calls is told by the second: a rename by both names, a move away as a name "
+           "gone, and nothing of below, which the first did not ask for");
+    expect(watch_dir(&w, 0, 4096, names, 0) == pending && !dir_signalled(w.h), "with no event, the handle waits");
+    kf_on_wait(make_later);
+    expect(nt(VIBEOS_NT_NR_NtWaitForSingleObject, w.h, 0, 0, 0, 0) == good &&
+               (uint32_t)((uint64_t *)kf_uptr(w.iosb))[0] == 0u && record_is(&w, &at, 1u, "later"),
+           "and is signalled once the answer is written");
+    expect(watch_dir(&w, 0, 0, names, 0) == pending && lsys(84, lstr("/tmp/w/later"), 0, 0) == 0 &&
+               watch_status(&w) == VIBEOS_STATUS_NOTIFY_ENUM_DIR && ((uint64_t *)kf_uptr(w.iosb))[1] == 0u &&
+               dir_signalled(w.h), "no buffer: that something changed, and to look");
+
+    /* A handle whose first call had no buffer never says what, buffer or not. */
+    expect(create_file(&w2.h, &info, 0x80100000u, "\\??\\C:\\tmp\\w", 1, 0x1) == good &&
+               watch_dir(&w2, 0, 0, 0x4u, 0) == pending &&
+               create_file(&i2, &info, 0x00100100u, "\\??\\C:\\tmp\\w\\sub", 1, 0x20) == good, "a watch of attributes");
+    basic = kf_ualloc(40);
+    memset(kf_uptr(basic), 0, 40);
+    ((uint32_t *)kf_uptr(basic))[8] = 0x80u;
+    expect(file_info(1, i2, basic, 40, 4, &one) == good &&
+               watch_status(&w2) == VIBEOS_STATUS_NOTIFY_ENUM_DIR, "attributes set to what they were are told");
+    expect(watch_dir(&w2, 0, 4096, 0x4u, 0) == pending &&
+               file_info(1, i2, basic, 40, 4, &one) == good &&
+               watch_status(&w2) == VIBEOS_STATUS_NOTIFY_ENUM_DIR && ((uint64_t *)kf_uptr(w2.iosb))[1] == 0u,
+           "and still only that something changed");
+    (void)nt(VIBEOS_NT_NR_NtClose, w2.h, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, i2, 0, 0, 0, 0);
+
+    /* Its own filter, and everything below. */
+    expect(create_file(&w2.h, &info, 0x80100000u, "\\??\\C:\\tmp\\w", 1, 0x1) == good &&
+               watch_dir(&w2, 0, 4096, 0x18u, 1) == pending, "a second watch, of what is written, with the subtree");
+    f = (uint64_t)lsys(2 /* open */, lstr("/tmp/w/sub/gone"), 1, 0);
+    one = kf_ualloc(8);
+    (void)lsys(1, f, one, 4);
+    (void)lsys(1, f, one, 4);
+    expect(watch_status(&w2) == 0u && record_is(&w2, &at, 3u, "sub\\gone") && at == 0u,
+           "a file further down, by its path from here, once for two writes");
+    (void)watch_dir(&w2, 0, 4096, 0x18u, 1);
+    (void)lsys(83, lstr("/tmp/w/other"), 0755, 0);
+    expect(watch_status(&w2) == 0x1234u, "a name is not what it asked for");
+    expect(watch_dir(&w, 0, 4096, names, 0) == pending && watch_status(&w) == 0u && record_is(&w, &at, 3u, "sub") &&
+               record_is(&w, &at, 1u, "other") && at == 0u, "and is told, after the attributes, to the watch that did");
+
+    /* Cancelled, by a call and by a close. */
+    expect(nt(VIBEOS_NT_NR_NtCancelIoFileEx, w2.h, w2.iosb, e3, 0, 0) == good &&
+               watch_status(&w2) == VIBEOS_STATUS_CANCELLED, "one cancelled says so");
+    (void)watch_dir(&w2, 0, 4096, 0x18u, 1);
+    expect(nt(VIBEOS_NT_NR_NtClose, w2.h, 0, 0, 0, 0) == good &&
+               (uint32_t)((uint64_t *)kf_uptr(w2.iosb))[0] == VIBEOS_STATUS_CANCELLED, "as does a handle closed");
+
+    /* Another process makes the change: this one's memory is written by itself. */
+    (void)watch_dir(&w, ev, 4096, names, 0);
+    kf_set_current(kf_spawn(72, 72));
+    (void)lsys(83, lstr("/tmp/w/theirs"), 0755, 0);
+    (void)nt(VIBEOS_NT_NR_NtYieldExecution, 0, 0, 0, 0, 0);
+    kf_set_current(me);
+    expect((uint32_t)((uint64_t *)kf_uptr(w.iosb))[0] == 0x1234u, "another process's service answers nobody else");
+    expect(watch_status(&w) == 0u && event_state(ev) == 1, "its own does");
+
+    /* More than is kept is said, not cut. */
+    for (i = 0; i < 200u; i++) {
+        char p[32];
+
+        (void)snprintf(p, sizeof(p), "/tmp/w/many%u", i);
+        (void)lsys(83, lstr(p), 0755, 0);
+        (void)lsys(84, lstr(p), 0, 0);
+    }
+    (void)watch_dir(&w, 0, 4096, names, 0);
+    expect(watch_status(&w) == VIBEOS_STATUS_NOTIFY_ENUM_DIR, "too much happened to say what: look");
+
+    for (i = 0, r = pending; i < 64u && r == pending; i++) {
+        r = watch_dir(&w, 0, 4096, names, 0);
+    }
+    expect(r == ST(VIBEOS_STATUS_INSUFFICIENT_RESOURCES) && i == 17u, "a process has a quarter of the table");
+    (void)nt(VIBEOS_NT_NR_NtCancelIoFile, w.h, e3, 0, 0, 0);
+    (void)watch_dir(&w, 0, 4096, names, 0);
+    vibeos_nt_thread_exit(me);
+    (void)lsys(83, lstr("/tmp/w/after"), 0755, 0);
+    expect(watch_status(&w) == 0x1234u, "what a thread asked for ends with it");
+
+    expect(lsys(83, lstr("/tmp/w3"), 0755, 0) == 0 &&
+               create_file(&w2.h, &info, 0x80100000u, "\\??\\C:\\tmp\\w3", 1, 0x1) == good &&
+               watch_dir(&w2, 0, 4096, names, 0) == pending && lsys(84, lstr("/tmp/w3"), 0, 0) == 0 &&
+               watch_status(&w2) == VIBEOS_STATUS_DELETE_PENDING, "the watched directory itself deleted");
+    expect(create_file(&i2, &info, 0x80100000u, "\\??\\C:\\tmp\\w\\sub\\gone", 1, 0x40) == good, "a file");
+    w2.h = i2;
+    expect(watch_dir(&w2, 0, 4096, names, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER), "is not watched so");
+}
+
 int test_nt_abi(void) {
     g_fail = 0;
+    t_watched_directory();
     t_registry();
     t_dispatch_refusals();
     t_write_file();

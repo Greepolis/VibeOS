@@ -267,7 +267,7 @@ static uint32_t iocp_take(uint64_t h, nt_iocp_entry_t *out, uint32_t max, uint32
             st = VIBEOS_STATUS_USER_APC;
             break;
         }
-        ks_wait_tick();
+        nt_wait_tick();
     }
     vibeos_file_put(f);
     return st;

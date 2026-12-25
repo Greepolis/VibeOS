@@ -138,8 +138,7 @@ long nt_apc_after(ks_regs_t *frame, long result) {
 /* NtQueueApcThread(ThreadHandle, ApcRoutine, Arg1, Arg2, Arg3). */
 static long nt_queue_apc_thread(uint64_t h, uint64_t routine, uint64_t a1, uint64_t a2, uint64_t a3) {
     int slot;
-    uint32_t seq, i, mine = 0, proc = 0, st, tgid, uid = vibeos_files_charge(), his = 0, users = 0;
-    int at = -1;
+    uint32_t seq, st;
 
     if (routine == 0u || !nt_user_ok(routine, 1u, 0)) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);
@@ -148,7 +147,13 @@ static long nt_queue_apc_thread(uint64_t h, uint64_t routine, uint64_t a1, uint6
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
-    tgid = ks_id(slot)->tgid;
+    return NT_STATUS(nt_apc_put(slot, seq, ks_id(slot)->tgid, routine, a1, a2, a3));
+}
+
+uint32_t nt_apc_put(int slot, uint32_t seq, uint32_t tgid, uint64_t routine, uint64_t a1, uint64_t a2, uint64_t a3) {
+    uint32_t i, mine = 0, proc = 0, uid = vibeos_files_charge(), his = 0, users = 0;
+    int at = -1;
+
     nt_ob_lock();
     for (i = 0; i < NT_APC_MAX; i++) {
         /* An APC for a thread that has ended will never be taken: its slot's
@@ -172,7 +177,7 @@ static long nt_queue_apc_thread(uint64_t h, uint64_t routine, uint64_t a1, uint6
     if (at < 0 || mine >= NT_APC_PER_THREAD || proc >= NT_APC_PER_PROCESS ||
         vibeos_share_refused(uid, his, users, 1u, NT_APC_MAX)) {
         nt_ob_unlock();
-        return NT_STATUS(VIBEOS_STATUS_NO_MEMORY);
+        return VIBEOS_STATUS_NO_MEMORY;
     }
     g_apc[at].used = 1;
     g_apc[at].slot = slot;
@@ -184,7 +189,7 @@ static long nt_queue_apc_thread(uint64_t h, uint64_t routine, uint64_t a1, uint6
     g_apc[at].arg[1] = a2;
     g_apc[at].arg[2] = a3;
     nt_ob_unlock();
-    return NT_STATUS(VIBEOS_STATUS_SUCCESS);
+    return VIBEOS_STATUS_SUCCESS;
 }
 
 /* NtTestAlert(): deliver the caller's APCs now, as an alertable wait would -

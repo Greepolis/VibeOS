@@ -252,23 +252,32 @@ int vibeos_fs_list(vibeos_fsmount_t *mnt, const char *path, uint32_t index,
 
 /* ---- what happened, for whoever listens (docs/abi/ L4 step 6) ------------------- */
 
-static vibeos_fs_notify_fn g_notify;
+/* quota: none - a slot for each personality, set by the kernel. */
+static vibeos_fs_notify_fn g_notify[2];   /* by VIBEOS_FS_LISTENER_* */
 static uint32_t g_notify_cookie;
 
 void vibeos_fs_set_notify(vibeos_fs_notify_fn fn) {
-    __atomic_store_n(&g_notify, fn, __ATOMIC_RELEASE);
+    vibeos_fs_listen(VIBEOS_FS_LISTENER_LINUX, fn);
+}
+
+void vibeos_fs_listen(uint32_t who, vibeos_fs_notify_fn fn) {
+    __atomic_store_n(&g_notify[who & 1u], fn, __ATOMIC_RELEASE);
 }
 
 int vibeos_fs_notify_active(void) {
-    return __atomic_load_n(&g_notify, __ATOMIC_ACQUIRE) != 0;
+    return __atomic_load_n(&g_notify[0], __ATOMIC_ACQUIRE) != 0 || __atomic_load_n(&g_notify[1], __ATOMIC_ACQUIRE) != 0;
 }
 
 void vibeos_fs_notify(vibeos_fsmount_t *mnt, const char *path, uint64_t id, uint32_t event, uint32_t cookie,
                       int is_dir) {
-    vibeos_fs_notify_fn fn = __atomic_load_n(&g_notify, __ATOMIC_ACQUIRE);
+    uint32_t i;
 
-    if (fn && mnt && path) {
-        fn(mnt, path, id, event, cookie, is_dir);
+    for (i = 0; i < 2u; i++) {
+        vibeos_fs_notify_fn fn = __atomic_load_n(&g_notify[i], __ATOMIC_ACQUIRE);
+
+        if (fn && mnt && path) {
+            fn(mnt, path, id, event, cookie, is_dir);
+        }
     }
 }
 

@@ -758,7 +758,7 @@ static uint32_t thread_set_affinity(const thread_view_t *v, uint64_t mask) {
     ks_unlock(ks_sched_lock());
     for (ticks = 0; st == VIBEOS_STATUS_SUCCESS && v->slot == ks_current() && ticks < 100u &&
                     !(mask & (1ull << ks_cpu_id())); ticks++) {
-        ks_wait_tick();
+        nt_wait_tick();
     }
     return st;
 }

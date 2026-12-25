@@ -1,0 +1,80 @@
+# A directory watched (WO-118): kernel/abi/nt/change.c. Host test:
+# t_watched_directory in tests/kernel/nt_abi_tests.c.
+#
+# Target source: kernel/abi/nt/change.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/change.c scripts/dev/cases/nt-change.txt
+
+### a rename is a name gone and a name made
+--- old
+        d->q[d->last] = CH_OLD_NAME;
+        action = CH_NEW_NAME;
++++ new
+        action = CH_ADDED;
+
+### a move away is never told
+--- old
+    return d->gone || d->lost || (d->used != 0u && (d->cookie == 0u || ks_ticks() - d->half_at >= 2u));
++++ new
+    return d->gone || d->lost || (d->used != 0u && d->cookie == 0u);
+
+### every watch hears of what is below it
+--- old
+(d->filter & want) && (near || d->subtree)) {
++++ new
+(d->filter & want)) {
+
+### a filter is not asked
+--- old
+                if (d->f && d->mnt == mnt && d->node == n.id && (d->filter & want) && (near || d->subtree)) {
++++ new
+                if (d->f && d->mnt == mnt && d->node == n.id && (near || d->subtree)) {
+
+### two writes are told twice
+--- old
+    if (d->lost || (action == CH_MODIFIED && same_as_last(d, action, name, n))) {
++++ new
+    if (d->lost) {
+
+### what does not fit is dropped and not said
+--- old
+        d->lost = 1;   /* said as "look for yourself", STATUS_NOTIFY_ENUM_DIR */
++++ new
+        d->lost = 0;
+
+### whoever calls first writes the answer, in its own memory
+--- old
+                if (g_req[i].owner == ks_id(me)->tgid && (at == CH_REQUESTS || g_req[i].used < g_req[at].used)) {
++++ new
+                if (at == CH_REQUESTS || g_req[i].used < g_req[at].used) {
+
+### a closed handle's requests are left waiting
+--- old
+            if (g_req[i].used && g_req[i].f == f) {
+                g_req[i].f = 0;
++++ new
+            if (g_req[i].used && g_req[i].f == f) {
+                g_req[i].used = 0;
+
+### a request outlives the thread that made it
+--- old
+        if (g_req[i].used && g_req[i].tid == tid) {
++++ new
+        if (0) {
+
+### a handle that waits says it is signalled
+--- old
+            __atomic_store_n(&f->nt_busy, 1u, __ATOMIC_RELEASE);
++++ new
+            __atomic_store_n(&f->nt_busy, ev == 0, __ATOMIC_RELEASE);
+
+### one process may take every request there is
+--- old
+        if (at == CH_REQUESTS || mine >= CH_REQUESTS_EACH || !dir_for(f, owner, filter, subtree, len)) {
++++ new
+        if (at == CH_REQUESTS || !dir_for(f, owner, filter, subtree, len)) {
+
+### a first call without a buffer is forgotten
+--- old
+    free_->blind = len == 0u;
++++ new
+    free_->blind = 0;

@@ -367,6 +367,10 @@ GetVolumeNameForVolumeMountPointW
 HeapQueryInformation
 HeapSetInformation
 ReadDirectoryChangesW
+FindFirstChangeNotificationA
+FindFirstChangeNotificationW
+FindNextChangeNotification
+FindCloseChangeNotification
 SearchPathA
 GetModuleHandleExA
 GetVolumePathNameA
@@ -414,6 +418,7 @@ LockResource
 SetEnvironmentStringsW
 SizeofResource
 GetOverlappedResult
+CancelIoEx
 CreatePipe
 CreateNamedPipeA
 CreateNamedPipeW

@@ -460,8 +460,9 @@ int vibeos_fs_privileged(void);
  * (docs/abi/ L4 step 6): here for the operations on names, and in the regular
  * file type for open, read, write and close. The numbering is the file layer's;
  * it happens to be Linux's inotify numbering, which a personality maps rather
- * than assumes. One listener, registered - Linux's inotify - and nothing is
- * looked up for anybody while there is none. */
+ * than assumes. A listener for each personality, registered while somebody
+ * watches - Linux's inotify, NT's watched directories - and nothing is looked
+ * up for anybody while there is none. */
 #define VIBEOS_FSN_ACCESS        0x0001u
 #define VIBEOS_FSN_MODIFY        0x0002u
 #define VIBEOS_FSN_ATTRIB        0x0004u
@@ -481,7 +482,10 @@ int vibeos_fs_privileged(void);
  * a delete); `cookie` ties the two halves of a rename, 0 otherwise. */
 typedef void (*vibeos_fs_notify_fn)(vibeos_fsmount_t *mnt, const char *path, uint64_t id, uint32_t event,
                                     uint32_t cookie, int is_dir);
-void vibeos_fs_set_notify(vibeos_fs_notify_fn fn);
+#define VIBEOS_FS_LISTENER_LINUX 0u
+#define VIBEOS_FS_LISTENER_NT    1u
+void vibeos_fs_listen(uint32_t who, vibeos_fs_notify_fn fn);   /* 0: no longer */
+void vibeos_fs_set_notify(vibeos_fs_notify_fn fn);              /* Linux's */
 int vibeos_fs_notify_active(void);
 void vibeos_fs_notify(vibeos_fsmount_t *mnt, const char *path, uint64_t id, uint32_t event, uint32_t cookie,
                       int is_dir);

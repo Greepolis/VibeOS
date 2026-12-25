@@ -172,7 +172,7 @@ static uint32_t pipe_pause(void) {
     if (me >= 0 && nt_signal_ends_wait(me)) {
         return VIBEOS_STATUS_USER_APC;
     }
-    ks_wait_tick();
+    nt_wait_tick();
     return VIBEOS_STATUS_SUCCESS;
 }
 

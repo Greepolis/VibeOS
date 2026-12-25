@@ -671,6 +671,9 @@ __declspec(dllimport) int32_t SleepConditionVariableSRW(void *, void *, uint32_t
 __declspec(dllimport) void WakeAllConditionVariable(void *);
 __declspec(dllimport) int32_t ReadFile(uint64_t, void *, uint32_t, uint32_t *, void *);
 __declspec(dllimport) int32_t CreatePipe(uint64_t *, uint64_t *, const void *, uint32_t);
+__declspec(dllimport) int32_t ReadDirectoryChangesW(uint64_t, void *, uint32_t, int32_t, uint32_t, uint32_t *, void *,
+                                                    void *);
+__declspec(dllimport) int32_t GetOverlappedResult(uint64_t, void *, uint32_t *, int32_t);
 __declspec(dllimport) uint64_t CreateNamedPipeA(const char *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
                                                 const void *);
 __declspec(dllimport) int32_t ConnectNamedPipe(uint64_t, void *);
@@ -895,6 +898,38 @@ static const char *pipe_check(void) {
     return 0;
 }
 
+static void watched_makes(void) {
+    int64_t soon = -500000;   /* 50 ms: the watch is waiting by then */
+
+    (void)NtDelayExecution(0, &soon);
+    (void)CreateDirectoryA("C:\\tmp\\kw\\made", 0);
+    RtlExitUserThread(0);
+}
+
+/* A directory watched, and what another thread makes in it told by name. */
+static const char *watch_check(void) {
+    int64_t limit = -300000000;
+    uint64_t dir, th, ov[4] = { 0, 0, 0, 0 };
+    uint32_t buf[64], n = 0;
+    int ok;
+
+    if (!CreateDirectoryA("C:\\tmp\\kw", 0)) {
+        return "NT_HELLO_FAIL k32_watch_dir\n";
+    }
+    dir = CreateFileA("C:\\tmp\\kw", 0x80000000u, 7u, 0, 3u, 0x42000000u, 0);
+    ov[3] = CreateEventA(0, 1, 0, 0);
+    ok = dir != ~0ull && ReadDirectoryChangesW(dir, buf, sizeof(buf), 0, 0x2u, 0, ov, 0) &&
+         !GetOverlappedResult(dir, ov, &n, 0) && GetLastError() == 996u &&
+         NtCreateThreadEx(&th, 0x001FFFFFu, 0, VIBEOS_NT_CURRENT_PROCESS, (void *)watched_makes, 0, 0, 0, 0, 0, 0) ==
+             VIBEOS_STATUS_SUCCESS &&
+         GetOverlappedResult(dir, ov, &n, 1) && n == 20u && buf[0] == 0u && buf[1] == 1u && buf[2] == 8u &&
+         buf[3] == 0x0061006Du && NtWaitForSingleObject(th, 0, &limit) == VIBEOS_STATUS_SUCCESS;
+    (void)CloseHandle(dir);
+    (void)CloseHandle(ov[3]);
+    (void)RemoveDirectoryA("C:\\tmp\\kw\\made");
+    return ok && RemoveDirectoryA("C:\\tmp\\kw") ? 0 : "NT_HELLO_FAIL k32_watch\n";
+}
+
 static const char *sync_check(void) {
     int64_t limit = -300000000;   /* thirty seconds: a lost wake is a failure, not a hang */
     uint64_t th[SYNC_THREADS], h, h2;
@@ -954,6 +989,7 @@ static const char *sync_check(void) {
     {
         const char *bad = pipe_check();
 
+        bad = bad ? bad : watch_check();
         bad = bad ? bad : fiber_check();
         return bad ? bad : library_check();
     }

@@ -57,3 +57,9 @@
         if (c < 0x20u || c == '?' || c == '*' || c == '<' || c == '>' || c == '|' || c == '"') {
 +++ new
         if (c < 0x20u) {
+
+### attributes set to what they were are not told (WO-118)
+--- old
+            } else if (a.valid == 0u && attrs != 0u && f->mnt) {
++++ new
+            } else if (0) {

@@ -131,6 +131,11 @@ NT_IMPORT NTSTATUS_T NtOpenKeyEx(uint64_t *key, uint32_t access, void *attribute
 NT_IMPORT NTSTATUS_T NtDeleteKey(uint64_t key);
 NT_IMPORT NTSTATUS_T NtRenameKey(uint64_t key, const void *new_name);
 NT_IMPORT NTSTATUS_T NtFlushKey(uint64_t key);
+NT_IMPORT NTSTATUS_T NtNotifyChangeDirectoryFile(uint64_t file, uint64_t event, void *apc, void *apc_ctx,
+                                                 vibeos_nt_iosb_t *iosb, void *buf, uint32_t len,
+                                                 uint32_t filter, uint8_t subtree);
+NT_IMPORT NTSTATUS_T NtCancelIoFile(uint64_t file, vibeos_nt_iosb_t *iosb);
+NT_IMPORT NTSTATUS_T NtCancelIoFileEx(uint64_t file, vibeos_nt_iosb_t *which, vibeos_nt_iosb_t *iosb);
 NT_IMPORT NTSTATUS_T NtNotifyChangeKey(uint64_t key, uint64_t event, void *apc, void *apc_ctx, void *iosb,
                                        uint32_t filter, uint8_t subtree, void *buf, uint32_t len, uint8_t async);
 NT_IMPORT NTSTATUS_T NtSetValueKey(uint64_t key, const void *name, uint32_t title_index, uint32_t type,

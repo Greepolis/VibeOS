@@ -265,6 +265,7 @@ struct vibeos_file {
      * core hands a key out (vibeos/ntreg.h). */
     uint64_t nt_key;
     uint32_t nt_watch;            /* what its first watch asked for (key.c); 0: none */
+    uint32_t nt_busy;             /* a watch of a directory waits: not signalled (change.c) */
     /* The mask NtQueryDirectoryFile was given with the first call on this
      * handle, or after a restart (W4 step 5): kept by the description, as
      * Windows keeps it by the handle. Empty matches everything. */
@@ -359,7 +360,8 @@ void vibeos_file_paths_moved(const char *from, const char *to);
 
 /* Called with every description whose last reference has gone, before its type's
  * release and before the slot can be handed out again: whoever keeps pointers
- * without references forgets them here. One hook. */
+ * without references forgets them here. Two hooks at most, one a
+ * personality. */
 void vibeos_file_on_release(void (*fn)(vibeos_file_t *f));
 
 /* What a close does whether or not the description lives on - POSIX's record

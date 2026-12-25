@@ -376,10 +376,18 @@ void vibeos_file_closed(const vibeos_file_t *f) {
     }
 }
 
-static void (*g_on_release)(vibeos_file_t *f);
+/* One a personality: Linux's epoll, NT's watched directories. */
+static void (*g_on_release[2])(vibeos_file_t *f);
 
 void vibeos_file_on_release(void (*fn)(vibeos_file_t *f)) {
-    g_on_release = fn;
+    uint32_t i;
+
+    for (i = 0; i < 2u; i++) {
+        if (g_on_release[i] == 0 || g_on_release[i] == fn) {
+            g_on_release[i] = fn;
+            return;
+        }
+    }
 }
 
 void vibeos_file_put(vibeos_file_t *f) {
@@ -419,8 +427,10 @@ void vibeos_file_put(vibeos_file_t *f) {
         vibeos_flk_drop_owner(VIBEOS_FLK_OWNER_FILE(f));
         vibeos_flk_drop_owner(VIBEOS_FLK_OWNER_NT(f));
     }
-    if (g_on_release) {
-        g_on_release(f);
+    for (i = 0; i < 2u; i++) {
+        if (g_on_release[i]) {
+            g_on_release[i](f);
+        }
     }
     if (f->ops && f->ops->release) {
         f->ops->release(f);

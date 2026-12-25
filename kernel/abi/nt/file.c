@@ -937,7 +937,7 @@ static void nt_standard(uint8_t *b, uint32_t at, const vibeos_file_stat_t *s, co
  * (W4 step 6): the number of UTF-16 units the whole name takes. A byte that
  * does not start a sequence UTF-8 allows is taken as itself, so a name some
  * other system wrote in Latin-1 still comes back as something to open. */
-static uint32_t nt_utf16_put(const char *s, uint8_t *b, uint32_t at, uint32_t cap) {
+uint32_t nt_utf16_put(const char *s, uint8_t *b, uint32_t at, uint32_t cap) {
     const uint8_t *p = (const uint8_t *)s;
     uint32_t units = 0;
 
@@ -1533,6 +1533,10 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
             } else if (a.valid != 0u && (vibeos_fs_resolve(now, &m, &tail) != 0 ||
                                          vibeos_fs_setattr(m, *tail ? tail : "/", &a) != 0)) {
                 st = VIBEOS_STATUS_ACCESS_DENIED;
+            } else if (a.valid == 0u && attrs != 0u && f->mnt) {
+                /* Set to what they were: nothing to write, and told all the
+                 * same (kernel32:change), as chmod to the same mode is. */
+                vibeos_fs_notify(f->mnt, now[f->tail] ? now + f->tail : "/", f->node, VIBEOS_FSN_ATTRIB, 0, f->isdir);
             }
             break;
         }
@@ -1686,27 +1690,29 @@ static long nt_flush_buffers_file(uint64_t file, uint64_t iosb_u) {
     return nt_iosb_done(iosb_u, r == 0 ? VIBEOS_STATUS_SUCCESS : nt_status_of_errno(r), 0);
 }
 
-/* The cancels: nothing is ever pending here - every I/O completes before its
- * call returns - so NtCancelIoFile has cancelled all there was, and the two
- * that name one request have found none. */
+/* The cancels. A read or a write is never pending here - it completes before
+ * its call returns - so what there may be is a watched directory's. */
 static long nt_cancel_io_file(uint64_t file, uint64_t iosb_u) {
     vibeos_file_t *f = nt_file_get(file, 0u, 0);
 
     if (!f) {
         return NT_STATUS(nt_file_refusal(file, 0u));
     }
+    (void)nt_change_cancel(f, 0, 0);
     vibeos_file_put(f);
     return nt_iosb_done(iosb_u, VIBEOS_STATUS_SUCCESS, 0);
 }
 
-static long nt_cancel_io_file_ex(uint64_t file) {
+static long nt_cancel_io_file_ex(uint64_t file, uint64_t which, uint64_t iosb_u) {
     vibeos_file_t *f = nt_file_get(file, 0u, 0);
+    uint32_t n;
 
     if (!f) {
         return NT_STATUS(nt_file_refusal(file, 0u));
     }
+    n = nt_change_cancel(f, which, 1);
     vibeos_file_put(f);
-    return NT_STATUS(VIBEOS_STATUS_NOT_FOUND);
+    return nt_iosb_done(iosb_u, n != 0u ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_NOT_FOUND, 0);
 }
 
 /* NtQueryVolumeInformationFile(File, IoStatusBlock, Information, Length,
@@ -2228,7 +2234,8 @@ static long nt_unlock_file(uint64_t file, uint64_t iosb_u, uint64_t off_u, uint6
       PTRS(OUT(1, sizeof(vibeos_nt_iosb_t))), nt_flush_buffers_file(ARG(0), ARG(1))) \
     X(VIBEOS_NT_NR_NtCancelIoFile, NtCancelIoFile, FSTAT, \
       PTRS(OUT(1, sizeof(vibeos_nt_iosb_t))), nt_cancel_io_file(ARG(0), ARG(1))) \
-    X(VIBEOS_NT_NR_NtCancelIoFileEx, NtCancelIoFileEx, FSTAT, NOPTR, nt_cancel_io_file_ex(ARG(0))) \
+    X(VIBEOS_NT_NR_NtCancelIoFileEx, NtCancelIoFileEx, FSTAT, \
+      PTRS(OUT(2, sizeof(vibeos_nt_iosb_t))), nt_cancel_io_file_ex(ARG(0), ARG(1), ARG(2))) \
     X(VIBEOS_NT_NR_NtQueryVolumeInformationFile, NtQueryVolumeInformationFile, FSTAT, \
       PTRS(OUT(1, sizeof(vibeos_nt_iosb_t)), NT_OUT_BUF(2, 3)), \
       nt_query_volume_information_file(ARG(0), ARG(1), ARG(2), NT_ARG32(3), NT_ARG32(4))) \

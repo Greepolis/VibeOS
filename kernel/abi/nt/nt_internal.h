@@ -315,6 +315,18 @@ uint32_t nt_alertable_end(int me);
 uint64_t nt_wait_deadline(int64_t t);   /* sync.c: an NT timeout as a tick */
 int nt_signal_ends_wait(int me);        /* sync.c: a signal that must end a wait */
 void nt_iocp_reset(void);               /* iocp.c */
+/* Watched directories (change.c): the answers this process is due, written by
+ * whichever thread of it asks first; a thread's requests gone with it; and those
+ * of a handle cancelled - all, or the one at `iosb` - and how many there were. */
+void nt_change_reset(void);
+void nt_change_deliver(void);
+void nt_change_thread_gone(uint32_t tid);
+uint32_t nt_change_cancel(const vibeos_file_t *f, uint64_t iosb, int any_thread);
+void nt_wait_tick(void);                /* sync.c: a wait's look, a tick apart */
+/* An APC for the thread that is `slot` in its tenancy `seq` (apc.c). */
+uint32_t nt_apc_put(int slot, uint32_t seq, uint32_t tgid, uint64_t routine, uint64_t a1, uint64_t a2, uint64_t a3);
+/* A path as UTF-16 at b + at, as much as fits below `cap`: its units (file.c). */
+uint32_t nt_utf16_put(const char *s, uint8_t *b, uint32_t at, uint32_t cap);
 /* Named pipes (pipe.c): the pipe's name inside an NT one, 0 for no pipe's;
  * opening one; and what the file services do with an end of one. */
 void nt_pipe_reset(void);

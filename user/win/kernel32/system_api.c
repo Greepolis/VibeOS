@@ -31,6 +31,7 @@ BOOL32 CopyFileExW(const uint16_t *from, const uint16_t *to, void *progress, voi
 uint32_t SearchPathW(const uint16_t *path, const uint16_t *file, const uint16_t *ext, uint32_t size,
                      uint16_t *buf, uint16_t **part);
 uint32_t GetFileType(uint64_t h);
+uint32_t GetFileAttributesW(const uint16_t *name);
 uint32_t GetCurrentDirectoryW(uint32_t size, uint16_t *buf);
 uint32_t GetLogicalDrives(void);
 BOOL32 FileTimeToSystemTime(const int64_t *ft, void *st);
@@ -1022,42 +1023,126 @@ uint32_t SearchPathA(const char *path, const char *file, const char *ext, uint32
     return n;
 }
 
-/* ---- watching a directory ---------------------------------------------------------------
- * Nothing tells a Windows program of a change yet (WO-118). A file system that
- * cannot is refused so by Windows too, and a program that watches falls back to
- * looking - as FinalCommander does, which ended here when the call was missing
- * and it could, at last, open the directory. */
+/* ---- watching a directory (WO-118) ------------------------------------------------------- */
+
+static BOOL32 refuse_status(NTSTATUS_T st) {
+    return refuse(RtlNtStatusToDosError((vibeos_ntstatus_t)st));
+}
+
+/* The caller's completion routine, from the APC the kernel queues: a status
+ * block for a Win32 error, a count and the OVERLAPPED it is the start of. */
+static void change_done(void *routine, vibeos_nt_iosb_t *iosb, uint32_t zero) {
+    (void)zero;
+    ((void (*)(uint32_t, uint32_t, void *))routine)(RtlNtStatusToDosError((vibeos_ntstatus_t)(uint32_t)iosb->status),
+                                                    (uint32_t)iosb->information, iosb);
+}
 
 BOOL32 ReadDirectoryChangesW(uint64_t dir, void *buf, uint32_t len, BOOL32 subtree, uint32_t filter,
                              uint32_t *got, void *overlapped, void *routine) {
-    (void)dir;
-    (void)buf;
-    (void)len;
-    (void)subtree;
-    (void)filter;
-    (void)got;
-    (void)overlapped;
-    (void)routine;
-    return refuse(1u);   /* ERROR_INVALID_FUNCTION */
+    vibeos_nt_iosb_t own = { VIBEOS_STATUS_PENDING, 0 }, *iosb = overlapped ? (vibeos_nt_iosb_t *)overlapped : &own;
+    const uint64_t event = overlapped && !routine ? ((const uint64_t *)overlapped)[3] & ~1ull : 0u;
+    NTSTATUS_T st;
+
+    iosb->status = VIBEOS_STATUS_PENDING;
+    st = NtNotifyChangeDirectoryFile(dir, event, routine ? (void *)change_done : 0, routine, iosb, buf, len, filter,
+                                     subtree != 0);
+    if (st == VIBEOS_STATUS_PENDING && !overlapped) {
+        do {
+            st = NtWaitForSingleObject(dir, 0, 0);
+        } while ((*(volatile uint64_t *)&own.status & 0xFFFFFFFFu) == VIBEOS_STATUS_PENDING && st == 0u);
+        if (st != 0u) {
+            vibeos_nt_iosb_t none;
+
+            (void)NtCancelIoFile(dir, &none);   /* `own` is this call's, and must not be written after it */
+        } else {
+            st = (NTSTATUS_T)(uint32_t)own.status;
+        }
+        if (got) {
+            *got = (uint32_t)own.information;
+        }
+    }
+    return (st & 0xC0000000u) == 0xC0000000u ? refuse_status(st) : 1;
 }
 
-/* What the status block of a transfer that is over says. */
+/* The older way, which says that something changed and not what: a handle on
+ * the directory, signalled. */
+static vibeos_nt_iosb_t g_change_iosb;   /* nobody reads it, and it must outlive the call */
+
+uint64_t FindFirstChangeNotificationW(const uint16_t *path, BOOL32 subtree, uint32_t filter) {
+    uint32_t attributes;
+    uint64_t h = CreateFileW(path, 0x80000000u /* GENERIC_READ */, 7u, 0, 3u /* OPEN_EXISTING */,
+                             0x42000000u /* BACKUP_SEMANTICS | OVERLAPPED */, 0);
+    NTSTATUS_T st;
+
+    if (h == INVALID_H) {
+        return h;
+    }
+    attributes = GetFileAttributesW(path);
+    if (attributes != 0xFFFFFFFFu && !(attributes & 0x10u)) {
+        (void)CloseHandle(h);
+        SetLastError(267u);   /* ERROR_DIRECTORY */
+        return INVALID_H;
+    }
+    st = NtNotifyChangeDirectoryFile(h, 0, 0, 0, &g_change_iosb, 0, 0, filter, subtree != 0);
+    if ((st & 0xC0000000u) == 0xC0000000u) {
+        (void)CloseHandle(h);
+        (void)refuse_status(st);
+        return INVALID_H;
+    }
+    return h;
+}
+
+uint64_t FindFirstChangeNotificationA(const char *path, BOOL32 subtree, uint32_t filter) {
+    uint16_t w[PATH_UNITS];
+
+    if (path && !wide(path, w, PATH_UNITS)) {
+        return INVALID_H;
+    }
+    return FindFirstChangeNotificationW(path ? w : 0, subtree, filter);
+}
+
+BOOL32 FindNextChangeNotification(uint64_t h) {
+    /* The filter is the first call's, whatever is said here. */
+    NTSTATUS_T st = NtNotifyChangeDirectoryFile(h, 0, 0, 0, &g_change_iosb, 0, 0, 8u, 0);
+
+    return (st & 0xC0000000u) == 0xC0000000u ? refuse_status(st) : 1;
+}
+
+BOOL32 FindCloseChangeNotification(uint64_t h) {
+    return CloseHandle(h);
+}
+
+/* What the status block of a transfer says. A read or a write was over when its
+ * call returned; a watched directory's may not be. */
 BOOL32 GetOverlappedResult(uint64_t h, void *overlapped, uint32_t *moved, BOOL32 wait) {
     const vibeos_nt_iosb_t *iosb = (const vibeos_nt_iosb_t *)overlapped;
 
-    (void)h;
-    (void)wait;   /* the transfer was over when its call returned */
+    while ((*(const volatile uint64_t *)&iosb->status & 0xFFFFFFFFu) == VIBEOS_STATUS_PENDING) {
+        const uint64_t event = ((const uint64_t *)overlapped)[3] & ~1ull;
+
+        if (!wait) {
+            return refuse(996u);   /* ERROR_IO_INCOMPLETE */
+        }
+        if (NtWaitForSingleObject(event ? event : h, 0, 0) != 0u) {
+            return refuse(ERR_INVALID_HANDLE);
+        }
+    }
     *moved = (uint32_t)iosb->information;
     return (iosb->status & 0xC0000000u) != 0xC0000000u
                ? 1 : refuse(RtlNtStatusToDosError((vibeos_ntstatus_t)(uint32_t)iosb->status));
 }
 
-/* Every read and write has ended by the time its call returns: there is never
- * one to cancel, only a handle to be wrong about. */
+/* Of what may be pending, a watched directory's is all there is. */
 BOOL32 CancelIo(uint64_t h) {
-    SetLastError(0);
-    if (GetFileType(h) == 0u) {
-        return refuse(ERR_INVALID_HANDLE);
-    }
-    return 1;
+    vibeos_nt_iosb_t iosb;
+    NTSTATUS_T st = NtCancelIoFile(h, &iosb);
+
+    return (st & 0xC0000000u) == 0xC0000000u ? refuse_status(st) : 1;
+}
+
+BOOL32 CancelIoEx(uint64_t h, void *overlapped) {
+    vibeos_nt_iosb_t iosb;
+    NTSTATUS_T st = NtCancelIoFileEx(h, (vibeos_nt_iosb_t *)overlapped, &iosb);
+
+    return (st & 0xC0000000u) == 0xC0000000u ? refuse_status(st) : 1;
 }

@@ -321,6 +321,11 @@ static void mutant_abandon(nt_ob_t *o, void *ctx) {
     }
 }
 
+void nt_wait_tick(void) {
+    ks_wait_tick();
+    nt_change_deliver();
+}
+
 void vibeos_nt_thread_exit(int slot) {
     uint32_t tid;
 
@@ -331,6 +336,7 @@ void vibeos_nt_thread_exit(int slot) {
     nt_ob_lock();
     nt_ob_each(&g_nt_mutant_ops, mutant_abandon, &tid);
     nt_ob_unlock();
+    nt_change_thread_gone(tid);
 }
 
 /* NtCreateMutant(MutantHandle, DesiredAccess, ObjectAttributes, InitialOwner). */
@@ -682,7 +688,8 @@ static long nt_wait_after(uint32_t n, const uint64_t *handles, int all, int aler
          * input handle is on Windows (S7 step 3). Asked before the object lock:
          * its own lock is not one to take under it. */
         for (i = 0; i < n; i++) {
-            fready[i] = !o[i] && (!f[i]->ops->ready || (f[i]->ops->ready(f[i]) & VIBEOS_READY_IN));
+            fready[i] = !o[i] && !__atomic_load_n(&f[i]->nt_busy, __ATOMIC_ACQUIRE) &&
+                        (!f[i]->ops->ready || (f[i]->ops->ready(f[i]) & VIBEOS_READY_IN));
         }
         nt_ob_lock();
         if (all) {
@@ -735,7 +742,7 @@ static long nt_wait_after(uint32_t n, const uint64_t *handles, int all, int aler
             result = NT_STATUS(VIBEOS_STATUS_USER_APC);
             break;
         }
-        ks_wait_tick();
+        nt_wait_tick();
     }
     if (result == NT_STATUS(VIBEOS_STATUS_TIMEOUT) || result == NT_STATUS(VIBEOS_STATUS_USER_APC) ||
         result == NT_STATUS(VIBEOS_STATUS_ALERTED)) {
@@ -776,7 +783,7 @@ static long nt_delay_execution(uint64_t alertable, uint64_t interval_u) {
         if (nt_interrupted(me)) {
             return NT_STATUS(VIBEOS_STATUS_USER_APC);
         }
-        ks_wait_tick();
+        nt_wait_tick();
     } while (ks_ticks() < deadline);
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
 }
@@ -907,7 +914,7 @@ static long nt_wait_for_alert(uint64_t addr, uint64_t timeout_u) {
         if (nt_interrupted(me)) {
             return NT_STATUS(VIBEOS_STATUS_USER_APC);
         }
-        ks_wait_tick();
+        nt_wait_tick();
     }
 }
 
@@ -1352,7 +1359,7 @@ static long keyed_meet(uint64_t h, uint64_t key, int release, int alertable, uin
             result = NT_STATUS(VIBEOS_STATUS_USER_APC);
             break;
         }
-        ks_wait_tick();
+        nt_wait_tick();
     }
     if (f) {
         vibeos_file_put(f);
