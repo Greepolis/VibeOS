@@ -6,7 +6,7 @@
 # files as "anchor not found", which is expected here and not a defect. The
 # sections below are marked with the file they break.
 #
-# Target source: user/win/ntdll/rtl/heap.c; user/win/ntdll/rtl/string.c; user/win/ntdll/rtl/unicode.c; user/win/ntdll/rtl/misc.c; user/win/ntdll/rtl/ip.c; user/win/ntdll/rtl/handle.c; user/win/ntdll/rtl/image.c; user/win/ntdll/rtl/env.c; user/win/ntdll/rtl/critsec.c; user/win/ntdll/rtl/path.c; user/win/ntdll/rtl/printf.c; user/win/ntdll/rtl/dbgprint.c; user/win/ntdll/rtl/waitaddr.c; user/win/ntdll/rtl/resource.c; user/win/ntdll/rtl/slist.c; user/win/ntdll/rtl/fls.c; user/win/ntdll/rtl/stack.c; user/win/ntdll/rtl/utf7.c
+# Target source: user/win/ntdll/rtl/heap.c; user/win/ntdll/rtl/string.c; user/win/ntdll/rtl/unicode.c; user/win/ntdll/rtl/misc.c; user/win/ntdll/rtl/ip.c; user/win/ntdll/rtl/handle.c; user/win/ntdll/rtl/image.c; user/win/ntdll/rtl/env.c; user/win/ntdll/rtl/critsec.c; user/win/ntdll/rtl/path.c; user/win/ntdll/rtl/printf.c; user/win/ntdll/rtl/dbgprint.c; user/win/ntdll/rtl/waitaddr.c; user/win/ntdll/rtl/resource.c; user/win/ntdll/rtl/slist.c; user/win/ntdll/rtl/fls.c; user/win/ntdll/rtl/stack.c; user/win/ntdll/rtl/utf7.c; user/win/ntdll/rtl/message.c
 # Run: for f in heap string unicode misc ip handle image env critsec path printf dbgprint waitaddr resource slist; do SABOTAGE_VERIFY="bash scripts/dev/verify-ntrtl.sh build-gcc-Release" python3 scripts/dev/sabotage.py user/win/ntdll/rtl/$f.c scripts/dev/cases/win-ntrtl.txt build-gcc-Release; done
 
 # ==== heap.c ====
@@ -745,3 +745,43 @@ int32_t RtlCompareUnicodeString(
             if (made == cap) {
 +++ new
             if (made > cap) {
+
+### a line breaks after its width, not before (WO-071)
+--- old
+    if (o->width == 0u || o->n - o->line < o->width) {
++++ new
+    if (o->width == 0u || o->n - o->line <= o->width) {
+
+### a line broken at a run of spaces keeps all but one (WO-071)
+--- old
+    for (from = to; from > o->line && o->b[from - 1u] == ' '; from--) {
++++ new
+    for (from = to; from > to - 1u; from--) {
+
+### stars out of a va_list count as arguments like any other (WO-071)
+--- old
+    if (stars && a->list) {
++++ new
+    if (0) {
+
+### a message's text may have no end (WO-071)
+--- old
+                if ((unit == 2u ? (len & 1u) != 0u || rd16(b + at + len - 2u) != 0u : b[at + len - 1u] != 0u)) {
++++ new
+                if (unit == 0u) {
+
+### a message table's ranges are counted by the table alone (WO-071)
+--- old
+    if (size < 4u || (size - 4u) / 12u < (count = rd32(b))) {
++++ new
+    if (size < 4u || (count = rd32(b)) == 0u) {
+
+### the arguments after the text no longer fits are taken all the same (WO-071)
+--- old
+                if (st != 0) {
+                    return st;
+                }
+                ok = 1;
++++ new
+                (void)st;
+                ok = 1;

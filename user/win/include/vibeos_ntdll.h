@@ -378,6 +378,11 @@ RTL_API void *RtlImageDirectoryEntryToData(void *base, vibeos_boolean_t mapped_a
 RTL_API vibeos_ntstatus_t LdrFindResource_U(void *module, const uint64_t *info, uint32_t level, const void **entry);
 RTL_API vibeos_ntstatus_t LdrAccessResource(void *module, const void *entry, void **data, uint32_t *size);
 RTL_API const vibeos_wchar_t *vibeos_ntdll_string(void *module, uint32_t id, uint32_t *count);
+/* Messages (ntdll/rtl/message.c). */
+RTL_API vibeos_ntstatus_t RtlFormatMessage(const vibeos_wchar_t *src, uint32_t width, vibeos_boolean_t ignore,
+                                           vibeos_boolean_t ansi, vibeos_boolean_t array, void *arguments,
+                                           vibeos_wchar_t *buffer, uint32_t size, uint32_t *returned);
+RTL_API vibeos_ntstatus_t RtlFindMessage(void *module, uint32_t type, uint32_t lang, uint32_t id, const void **entry);
 /* Fiber-local storage and a program's own stacks (ntdll/rtl/fls.c, stack.c),
  * and a thread's end with what it owes (ntdll/start.c). */
 RTL_API vibeos_ntstatus_t RtlFlsAlloc(void *callback, uint32_t *index);

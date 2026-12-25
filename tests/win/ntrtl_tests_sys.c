@@ -232,6 +232,120 @@ static void t_resources(void) {
     CHECK(LdrFindResource_U(g_img, str, 3, &e) == (vibeos_ntstatus_t)0xC0000089u, "no resources at all");
 }
 
+/* An image whose message table has ids 5 to 6 and 0x80000001: an ANSI one, a
+ * wide one, and one whose length runs past the table. */
+static void t_find_message(void) {
+    const void *e = 0;
+    uint8_t *m = g_img + 0x1980;
+
+    memset(g_img, 0, sizeof(g_img));
+    build_image(0x80, 1);
+    put32(g_img + 0x80 + 24 + 56, 0x2000);         /* SizeOfImage */
+    put32(g_img + 0x80 + 24 + 112 + 16, 0x1800);
+    put32(g_img + 0x80 + 24 + 112 + 20, 0x200);
+    res_table(0, 0, 1);
+    res_entry(0x10, 11, 0x80000020u);
+    res_table(0x20, 0, 1);
+    res_entry(0x30, 1, 0x80000040u);
+    res_table(0x40, 0, 1);
+    res_entry(0x50, 0x409, 0x100);
+    res_entry(0x100, 0x1980, 56);
+    put32(m, 2);
+    put32(m + 4, 5);
+    put32(m + 8, 6);
+    put32(m + 12, 28);
+    put32(m + 16, 0x80000001u);
+    put32(m + 20, 0x80000001u);
+    put32(m + 24, 48);
+    put16(m + 28, 8);
+    memcpy(m + 32, "abc", 4);
+    put16(m + 36, 8);
+    put16(m + 38, 1);
+    put16(m + 40, 'w');
+    put16(m + 48, 10);
+    CHECK(RtlFindMessage(g_img, 11, 0, 5, &e) == 0 && e == m + 28, "the first of a range");
+    CHECK(RtlFindMessage(g_img, 11, 0, 6, &e) == 0 && e == m + 36, "the next is behind it");
+    CHECK(RtlFindMessage(g_img, 11, 0, 7, &e) == (vibeos_ntstatus_t)0xC0000109u &&
+              RtlFindMessage(g_img, 11, 0, 4, &e) == (vibeos_ntstatus_t)0xC0000109u, "an id between the ranges");
+    CHECK(RtlFindMessage(g_img, 11, 0, 0x80000001u, &e) == (vibeos_ntstatus_t)0xC0000109u, "an entry that leaves the table");
+    m[35] = 'd';
+    CHECK(RtlFindMessage(g_img, 11, 0, 5, &e) == (vibeos_ntstatus_t)0xC0000109u, "a text that has no end");
+    put32(m, 5);
+    CHECK(RtlFindMessage(g_img, 11, 0, 6, &e) == (vibeos_ntstatus_t)0xC0000109u, "more ranges than the table holds");
+    CHECK(RtlFindMessage(g_img, 12, 0, 6, &e) == (vibeos_ntstatus_t)0xC000008Au, "no table");
+}
+
+static vibeos_wchar_t g_msg[80];
+static uint32_t g_msg_bytes;
+
+/* Message `src` with `slots` for arguments, by width: as text it must be `want`. */
+static int msg_is(const char *src, uint32_t width, int ignore, int array, const uint64_t *slots, const char *want) {
+    vibeos_wchar_t w[80];
+    const uint64_t *at = slots;
+    uint32_t i, n = (uint32_t)strlen(want);
+
+    for (i = 0; i < 79u && src[i]; i++) {
+        w[i] = (vibeos_wchar_t)src[i];
+    }
+    w[i] = 0;
+    memset(g_msg, 0x23, sizeof(g_msg));
+    g_msg_bytes = 0;
+    if (RtlFormatMessage(w, width, ignore != 0, 1, array != 0, array ? (void *)(uintptr_t)slots : (void *)&at, g_msg,
+                         sizeof(g_msg), &g_msg_bytes) != 0 || g_msg_bytes != 2u * n + 2u) {
+        return 0;
+    }
+    for (i = 0; i <= n; i++) {
+        if (g_msg[i] != (vibeos_wchar_t)(unsigned char)want[i]) {
+            return 0;
+        }
+    }
+    return width != 0u || g_msg[n + 1u] == 0x2323;   /* a run of spaces gone leaves what was moved */
+}
+
+/* The expectations are those of Wine's kernel32:format_msg, which Windows gave. */
+static void t_format_message(void) {
+    static const vibeos_wchar_t w_arg[] = { 'w', 'x', 0 }, two[] = { '%', '1', ' ', '%', '2', 0 }, end[] = { 'a', '%', 0 },
+                                 open[] = { '%', '1', '!', 's', 0 };
+    const uint64_t s[2] = { (uint64_t)(uintptr_t)"eaten", (uint64_t)(uintptr_t)"left" }, *at = s;
+    const uint64_t v[6] = { 5, 3, 1, 6, 4, 2 }, v2[5] = { 5, 3, 1, 4, 2 }, ar[6] = { 6, 4, 2, 5, 3, 1 };
+    const uint64_t neg[1] = { (uint64_t)-1 }, big[1] = { 0xFFFFFFFFFFFFFFFFull }, k[1] = { 0x1AB }, c[1] = { 'x' };
+    const uint64_t w1[1] = { (uint64_t)(uintptr_t)w_arg }, null_[1] = { 0 };
+
+    CHECK(msg_is("test", 0, 0, 0, s, "test") && msg_is("", 0, 0, 0, s, ""), "text");
+    CHECK(msg_is("hi\n", 0, 0, 0, s, "hi\r\n") && msg_is("\r\r\n", 0, 1, 0, s, "\r\n\r\n"), "its line ends");
+    CHECK(msg_is("a%n%r%t%%%.%!% %0z", 0, 0, 0, s, "a\r\n\r\t%.! "), "the escapes, and the end");
+    CHECK(msg_is("%n%%% %.%1!s!%0z", 0, 1, 0, s, "\r\n%%% %.%1!s!"), "inserts ignored are left as they are");
+    CHECK(msg_is("%1 %2!5.2s!|%2!-3.1s!|", 0, 0, 0, s, "eaten    le|l  |"), "strings");
+    CHECK(msg_is("%1!S!%1!ls!%1!ws!", 0, 0, 0, w1, "wxwxwx") && msg_is("%1", 0, 0, 0, null_, "(null)"), "of the other form, and none");
+    CHECK(msg_is("%1!4X!|%1!-4x!|%1!#x!|%1!05u!|%1!.4d!|%1!+d!", 0, 0, 0, k, " 1AB|1ab |0x1ab|00427|0427|+427"), "numbers");
+    CHECK(msg_is("%1!d! %1!u! %1!hd! %1!I64d!", 0, 0, 0, neg, "-1 4294967295 -1 -1") &&
+              msg_is("%1!I64u!", 0, 0, 0, big, "18446744073709551615") && msg_is("%1!3c!%1!-2c!|", 0, 0, 0, c, "  xx |"),
+          "and their sizes");
+    CHECK(msg_is("%1!*.*u!,%1!*.*u!", 0, 0, 0, v2, "  001, 0002") && msg_is("%1!*.*u!,%3!*.*u!", 0, 0, 0, v, "  001,  0002"),
+          "stars take arguments, one fewer than they take");
+    CHECK(msg_is("%1!*.*u!,%1!*.*u!", 0, 0, 1, ar, "  0002, 00003") && msg_is("%1!*.*u!,%4!*.*u!", 0, 0, 1, ar, "  0002,  001"),
+          "but not out of an array");
+    CHECK(msg_is("short long line", 20, 0, 0, s, "short long line") && msg_is("short long line", 11, 0, 0, s, "short long\r\nline") &&
+              msg_is("short long line", 10, 0, 0, s, "short\r\nlong line"), "a line is shorter than the width");
+    CHECK(msg_is("short long    line", 16, 0, 0, s, "short long\r\nline") &&
+              msg_is("short long    wordlongerthanaline", 12, 0, 0, s, "short long\r\n\r\nwordlongerth\r\nanaline") &&
+              msg_is("   shortlong line", 11, 0, 0, s, "\r\nshortlong\r\nline") &&
+              msg_is("                ", 5, 0, 0, s, "\r\n\r\n\r\n "), "the spaces it breaks at go");
+    CHECK(msg_is("shortlon", 8, 0, 0, s, "shortlon\r\n") && msg_is("shortlongline", 8, 0, 0, s, "shortlon\r\ngline"), "or inside a word");
+    CHECK(msg_is("short%nlong line", 8, 0, 0, s, "short\r\nlong\r\nline") && msg_is("short%rlong line", 8, 0, 0, s, "short\rlong\r\nline") &&
+              msg_is("short\nlong line", 11, 0, 0, s, "short long\r\nline") && msg_is("hi\r\n", ~0u, 0, 0, s, "hi "),
+          "a break of its own starts a line, the source's is a space");
+    memset(g_msg, 0x23, sizeof(g_msg));
+    CHECK(RtlFormatMessage(two, 0, 0, 1, 0, &at, g_msg, 8, 0) == (vibeos_ntstatus_t)VIBEOS_STATUS_BUFFER_OVERFLOW && at == s + 1 &&
+              g_msg[2] == 't' && g_msg[3] == 0 && g_msg[4] == 0x2323, "what does not fit is cut, the rest not taken");
+    CHECK(RtlFormatMessage(two, 0, 0, 1, 0, &at, g_msg, 0, 0) == (vibeos_ntstatus_t)VIBEOS_STATUS_BUFFER_OVERFLOW &&
+              g_msg[0] == 'e', "no room at all");
+    CHECK(RtlFormatMessage(end, 0, 0, 1, 0, &at, g_msg, sizeof(g_msg), 0) == (vibeos_ntstatus_t)VIBEOS_STATUS_INVALID_PARAMETER &&
+              RtlFormatMessage(open, 0, 0, 1, 0, &at, g_msg, sizeof(g_msg), 0) == (vibeos_ntstatus_t)VIBEOS_STATUS_INVALID_PARAMETER &&
+              RtlFormatMessage(two, 0, 0, 1, 0, 0, g_msg, sizeof(g_msg), 0) == (vibeos_ntstatus_t)VIBEOS_STATUS_INVALID_PARAMETER,
+          "an escape or a format cut off, and no arguments");
+}
+
 static void t_image_synthetic(void) {
     vibeos_image_nt_headers64_t *h;
     uint32_t sz;
@@ -1163,6 +1277,8 @@ void ntrtl_run_system(void) {
     t_handles();
     t_image_synthetic();
     t_resources();
+    t_find_message();
+    t_format_message();
     t_image_mingw();
     t_environment();
     t_critsec();
