@@ -25,8 +25,10 @@
  * MEM_TOP_DOWN places as any other request does. The arena is above four
  * gigabytes, so ZeroBits and a ceiling below that place in the eight megabytes
  * there are at the bottom (ks_low_arena), and are STATUS_NO_MEMORY when those
- * are full. MEM_WRITE_WATCH and MEM_LARGE_PAGES are
- * STATUS_NOT_SUPPORTED.
+ * are full. MEM_LARGE_PAGES is STATUS_NOT_SUPPORTED. MEM_WRITE_WATCH stands on
+ * the CPU's own mark of a store (vibeos_vmspace_written), so a decommitted page
+ * forgets, and a service that fills a buffer marks the pages it stored into
+ * rather than, as Windows, all of the buffer.
  *
  * Another process's memory (W7 step 1): every call takes a process handle
  * with the right Windows asks for, and holds that process's address space
@@ -48,6 +50,8 @@
 #define NT_ALLOC_PLACEHOLDER      0x40000000u
 #define NT_ALLOC_FREE_PLACEHOLDER 0x20000000u
 #define NT_ALLOC_MARKS            (NT_ALLOC_PLACEHOLDER | NT_ALLOC_FREE_PLACEHOLDER)
+/* And one for an allocation whose written pages NtGetWriteWatch tells. */
+#define NT_ALLOC_WATCHED          0x04000000u
 #define NT_PLACEHOLDER_FREE       (VIBEOS_NT_PAGE_NOACCESS | NT_ALLOC_MARKS)
 
 /* A Windows protection as the region's, or -1 for one Windows refuses: exactly
@@ -456,6 +460,7 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
     int reserved;
     /* Private memory has nobody to copy from; a commit may be in a view. */
     const int copies = nt_copies(protect);
+    const uint32_t watched = (type & VIBEOS_NT_MEM_WRITE_WATCH) ? NT_ALLOC_WATCHED : 0u;
 
     if (!(type & (VIBEOS_NT_MEM_COMMIT | VIBEOS_NT_MEM_RESERVE | VIBEOS_NT_MEM_RESET |
                   VIBEOS_NT_MEM_RESET_UNDO))) {
@@ -474,8 +479,11 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
           !(type & VIBEOS_NT_MEM_RESERVE) || protect != VIBEOS_NT_PAGE_NOACCESS))) {
         return VIBEOS_STATUS_INVALID_PARAMETER;
     }
-    if (type & (VIBEOS_NT_MEM_WRITE_WATCH | VIBEOS_NT_MEM_LARGE_PAGES)) {
+    if (type & VIBEOS_NT_MEM_LARGE_PAGES) {
         return VIBEOS_STATUS_NOT_SUPPORTED;
+    }
+    if ((type & VIBEOS_NT_MEM_WRITE_WATCH) && !(type & VIBEOS_NT_MEM_RESERVE)) {
+        return VIBEOS_STATUS_INVALID_PARAMETER;   /* an allocation is watched from its start */
     }
     if (zero_bits > 21u && zero_bits < 32u) {
         return VIBEOS_STATUS_INVALID_PARAMETER_3;
@@ -531,13 +539,13 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
                                            commit ? prot : VIBEOS_PROT_NONE,
                                            commit ? protect : 0u,
                                            commit ? VIBEOS_VMA_DEMAND : VIBEOS_VMA_RESERVED,
-                                           start, protect | NT_ALLOC_PLACEHOLDER) != 0) {
+                                           start, protect | NT_ALLOC_PLACEHOLDER | watched) != 0) {
             st = VIBEOS_STATUS_NO_MEMORY;
         }
     } else if (want == 0u || (type & VIBEOS_NT_MEM_RESERVE)) {
         const int commit = (type & VIBEOS_NT_MEM_COMMIT) != 0u;
         const uint32_t marks =
-            (type & VIBEOS_NT_MEM_RESERVE_PLACEHOLDER) ? NT_ALLOC_MARKS : 0u;
+            watched | ((type & VIBEOS_NT_MEM_RESERVE_PLACEHOLDER) ? NT_ALLOC_MARKS : 0u);
 
         if (want != 0u) {
             start = want & ~(VIBEOS_NT_ALLOCATION_GRANULARITY - 1u);
@@ -1196,7 +1204,7 @@ static long nt_query_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t va
 
         mbi.allocation_base = r->alloc_base ? r->alloc_base : r->base;
         mbi.allocation_protect =
-            r->alloc_prot ? (r->alloc_prot & ~(NT_ALLOC_MARKS | VIBEOS_NT_ALLOC_IMAGE | VIBEOS_NT_ALLOC_MEMORY_VIEW)) : nt_protect_of(r);
+            r->alloc_prot ? (r->alloc_prot & ~(NT_ALLOC_MARKS | NT_ALLOC_WATCHED | VIBEOS_NT_ALLOC_IMAGE | VIBEOS_NT_ALLOC_MEMORY_VIEW)) : nt_protect_of(r);
         mbi.state = r->state == VIBEOS_VMA_RESERVED ? VIBEOS_NT_MEM_RESERVE : VIBEOS_NT_MEM_COMMIT;
         mbi.protect = protect;
         mbi.type = (r->alloc_prot & VIBEOS_NT_ALLOC_IMAGE) ? VIBEOS_NT_MEM_IMAGE :
@@ -1424,7 +1432,141 @@ static long nt_set_information_virtual_memory(uint64_t process, uint32_t cls, ui
     return NT_STATUS(st);
 }
 
+/* The written pages of [*va, end), as many as fit in `hit`, and where to go on
+ * from; -1 when the range is not all of one watched allocation. Under the mm
+ * lock. */
+#define NT_WATCH_BATCH 32u
+static int nt_watch_find(nt_mm_t *m, uint64_t *va, uint64_t end, uint64_t *hit, uint32_t most) {
+    const vibeos_vma_t *r = vibeos_vma_find(&m->ps->mm->vmas, *va);
+    int reserved;
+    uint32_t n = 0;
+
+    if (!r || !(r->alloc_prot & NT_ALLOC_WATCHED) || !nt_in_alloc(m->ps, *va, end, r->alloc_base, &reserved)) {
+        return -1;
+    }
+    for (; *va < end && n < most; *va += 0x1000u) {
+        if (vibeos_vmspace_written(&m->v, *va)) {
+            hit[n++] = *va;
+        }
+    }
+    return (int)n;
+}
+
+/* The same with the lock taken for it, the pages found forgotten as well with
+ * `forget`. */
+static uint32_t nt_watch_gather(nt_mm_t *m, uint64_t *va, uint64_t end, uint64_t *hit, uint32_t most, int forget,
+                                uint32_t *found) {
+    int n;
+
+    if (nt_mm_lock(m->ps) != 0) {
+        return VIBEOS_STATUS_ALERTED;
+    }
+    n = nt_watch_find(m, va, end, hit, most);
+    if (n > 0 && forget) {
+        vibeos_vmspace_forget_written(&m->v, hit, (uint32_t)n);
+    }
+    ks_mm_unlock(m->ps);
+    *found = n > 0 ? (uint32_t)n : 0u;
+    return n < 0 ? VIBEOS_STATUS_INVALID_PARAMETER : VIBEOS_STATUS_SUCCESS;
+}
+
+/* Pages told are forgotten, if they are that allocation's still: a sibling may
+ * have freed it since. */
+static uint32_t nt_watch_told(nt_mm_t *m, uint64_t va, uint64_t end, const uint64_t *hit, uint32_t n) {
+    if (nt_mm_lock(m->ps) != 0) {
+        return VIBEOS_STATUS_ALERTED;
+    }
+    if (nt_watch_find(m, &va, end, 0, 0) == 0) {
+        vibeos_vmspace_forget_written(&m->v, hit, n);
+    }
+    ks_mm_unlock(m->ps);
+    return VIBEOS_STATUS_SUCCESS;
+}
+
+/* The written pages of a range told, at most `most` of them, and forgotten with
+ * `reset`; or, with no `list`, only that. A page is forgotten after it is told
+ * and only if it was: a store in between is to a page the caller is about to
+ * look at, and one to any other page is told the next time. */
+static uint32_t nt_watch(nt_mm_t *m, uint64_t base, uint64_t size, uint64_t list, uint64_t most, int reset,
+                         uint64_t *told) {
+    uint64_t hit[NT_WATCH_BATCH], va = base & ~0xFFFull, end;
+    uint32_t st, n;
+
+    *told = 0;
+    if (size == 0u || size > ~0ull - 0xFFFull - base) {
+        return VIBEOS_STATUS_INVALID_PARAMETER;
+    }
+    end = NT_PAGE_ROUND(base + size);
+    while (va < end && *told < most) {
+        const uint64_t left = most - *told;
+        uint64_t next = va;
+
+        st = nt_watch_gather(m, &next, end, hit, left < NT_WATCH_BATCH ? (uint32_t)left : NT_WATCH_BATCH, !list, &n);
+        if (st == VIBEOS_STATUS_SUCCESS && n != 0u && list) {
+            if (nt_copy_out(list + 8u * *told, hit, 8u * n) != 0) {
+                return VIBEOS_STATUS_ACCESS_VIOLATION;
+            }
+            if (reset) {
+                st = nt_watch_told(m, va, end, hit, n);
+            }
+        }
+        if (st != VIBEOS_STATUS_SUCCESS) {
+            return st;
+        }
+        *told += n;
+        va = next;
+    }
+    return VIBEOS_STATUS_SUCCESS;
+}
+
+/* NtGetWriteWatch(ProcessHandle, Flags, BaseAddress, RegionSize,
+ * UserAddressArray, EntriesInUserAddressArray, Granularity). */
+static long nt_get_write_watch(uint64_t process, uint32_t flags, uint64_t base, uint64_t size, uint64_t list,
+                               uint64_t count_u, uint64_t page_u) {
+    const uint32_t page = 0x1000u;
+    nt_mm_t m = NT_MM_NONE;
+    uint64_t most = 0, told = 0;
+    uint32_t st;
+
+    if (nt_get64(count_u, &most) != 0 || nt_copy_out(page_u, &page, sizeof(page)) != 0) {
+        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+    }
+    if (most == 0u || (flags & ~1u /* WRITE_WATCH_FLAG_RESET */)) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);
+    }
+    if (list == 0u) {
+        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+    }
+    st = nt_mm_get(process, NT_PROCESS_VM_OPERATION, &m);
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        st = nt_watch(&m, base, size, list, most, (flags & 1u) != 0u, &told);
+    }
+    nt_mm_put(&m);
+    if (st == VIBEOS_STATUS_SUCCESS && nt_put64(count_u, told) != 0) {
+        st = VIBEOS_STATUS_ACCESS_VIOLATION;
+    }
+    return NT_STATUS(st);
+}
+
+/* NtResetWriteWatch(ProcessHandle, BaseAddress, RegionSize). */
+static long nt_reset_write_watch(uint64_t process, uint64_t base, uint64_t size) {
+    nt_mm_t m = NT_MM_NONE;
+    uint64_t told;
+    uint32_t st = nt_mm_get(process, NT_PROCESS_VM_OPERATION, &m);
+
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        st = nt_watch(&m, base, size, 0, ~0ull, 1, &told);
+    }
+    nt_mm_put(&m);
+    return NT_STATUS(st);
+}
+
 #define NT_MEMORY_SERVICES(X) \
+    X(VIBEOS_NT_NR_NtGetWriteWatch, NtGetWriteWatch, MINCORE, \
+      PTRS(OUT_OPT(4, 8), OUT(5, 8), OUT(6, 4)), \
+      nt_get_write_watch(ARG(0), NT_ARG32(1), ARG(2), ARG(3), ARG(4), ARG(5), ARG(6))) \
+    X(VIBEOS_NT_NR_NtResetWriteWatch, NtResetWriteWatch, MINCORE, NOPTR, \
+      nt_reset_write_watch(ARG(0), ARG(1), ARG(2))) \
     X(VIBEOS_NT_NR_NtSetInformationVirtualMemory, NtSetInformationVirtualMemory, MINCORE, \
       PTRS(IN_OPT(3, 16), IN_OPT(4, 4)), \
       nt_set_information_virtual_memory(ARG(0), NT_ARG32(1), ARG(2), ARG(3), ARG(4), NT_ARG32(5))) \

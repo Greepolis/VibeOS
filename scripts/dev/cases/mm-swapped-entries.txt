@@ -75,3 +75,9 @@
     (void)vibeos_rmap_add(frame, as->root_phys, va);
 +++ new
     (void)vibeos_rmap_add(frame, as->root_phys, va);
+
+### a page forgotten as written is still said to be (WO-002)
+--- old
+__atomic_fetch_and(pte, ~PTE_DIRTY, __ATOMIC_ACQ_REL)
++++ new
+__atomic_fetch_and(pte, ~0ull, __ATOMIC_ACQ_REL)

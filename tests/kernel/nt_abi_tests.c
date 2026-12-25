@@ -73,6 +73,84 @@ static uint64_t stack_args_(const uint64_t *rest, uint32_t n) {
     (stack_args_((rest), (n)) +                                                          \
      0u * sizeof(char[(n) <= sizeof(rest) / sizeof((rest)[0]) ? 1 : -1]))
 
+static long valloc(uint64_t *base, uint64_t *size, uint64_t zero, uint32_t type, uint32_t prot);
+static long vfree(uint64_t *base, uint64_t *size, uint32_t type);
+static long vprotect(uint64_t base, uint64_t size, uint32_t protect, uint32_t *old);
+
+/* NtGetWriteWatch of `size` at `base`: its status, the pages in `list` and
+ * their number in `n`, which says how many are asked for. */
+static long watch(uint32_t flags, uint64_t base, uint64_t size, uint64_t *list, uint64_t *n) {
+    const uint64_t at = kf_ualloc(41u * 8u + 16u), cu = at + 41u * 8u, pu = cu + 8u;
+    uint64_t rest[3];
+    long st;
+
+    memset(kf_uptr(at), 0, 41u * 8u + 16u);
+    *(uint64_t *)kf_uptr(cu) = *n;
+    rest[0] = at;
+    rest[1] = cu;
+    rest[2] = pu;
+    kf_next_sp(stack_args(rest, 3));
+    st = nt(VIBEOS_NT_NR_NtGetWriteWatch, VIBEOS_NT_CURRENT_PROCESS, flags, base, size, 0);
+    memcpy(list, kf_uptr(at), 41u * 8u);
+    *n = *(uint64_t *)kf_uptr(cu);
+    return *(uint32_t *)kf_uptr(pu) == 0x1000u ? st : -1;
+}
+
+static void store(uint64_t va) {
+    const uint8_t b = 7;
+
+    expect(kf_poke(va, &b, 1) == 0, "a store into the watched memory");
+}
+
+/* The pages written since they were last asked about (WO-002). */
+static void t_write_watch(void) {
+    const uint32_t type = VIBEOS_NT_MEM_RESERVE | VIBEOS_NT_MEM_COMMIT | VIBEOS_NT_MEM_WRITE_WATCH;
+    uint64_t b = 0, z = 0x40000u, list[41], n = 41, plain = 0, pz = 0x1000u, i;
+    uint32_t old = 0;
+
+    expect(valloc(&b, &z, 0, type, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_SUCCESS) &&
+               watch(0, b, z, list, &n) == ST(VIBEOS_STATUS_SUCCESS) && n == 0u, "nothing is written yet");
+    store(b + 0x1001u);
+    store(b + 0x4008u);
+    n = 41;
+    expect(watch(0, b, z, list, &n) == ST(VIBEOS_STATUS_SUCCESS) && n == 2u && list[0] == b + 0x1000u &&
+               list[1] == b + 0x4000u, "the two pages stored into, in order");
+    n = 41;
+    expect(watch(0, b + 0x3000u, 0x1001u, list, &n) == ST(VIBEOS_STATUS_SUCCESS) && n == 1u && list[0] == b + 0x4000u,
+           "of the pages asked about, a byte of one is the page");
+    n = 1;
+    expect(watch(1, b, z, list, &n) == ST(VIBEOS_STATUS_SUCCESS) && n == 1u && list[0] == b + 0x1000u &&
+               (n = 41, watch(0, b, z, list, &n)) == ST(VIBEOS_STATUS_SUCCESS) && n == 1u && list[0] == b + 0x4000u,
+           "told and forgotten: only the one there was room for");
+    expect(vprotect(b, z, VIBEOS_NT_PAGE_READONLY, &old) == ST(VIBEOS_STATUS_SUCCESS) &&
+               vprotect(b, z, VIBEOS_NT_PAGE_READWRITE, &old) == ST(VIBEOS_STATUS_SUCCESS) &&
+               (n = 41, watch(0, b, z, list, &n)) == ST(VIBEOS_STATUS_SUCCESS) && n == 1u,
+           "a protection changed is no store, and hides none");
+    expect(nt(VIBEOS_NT_NR_NtResetWriteWatch, VIBEOS_NT_CURRENT_PROCESS, b, z, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               (n = 41, watch(0, b, z, list, &n)) == ST(VIBEOS_STATUS_SUCCESS) && n == 0u, "all forgotten");
+    for (i = 0; i < 40u; i++) {
+        store(b + i * 0x1000u);
+    }
+    n = 41;
+    expect(watch(1, b, z, list, &n) == ST(VIBEOS_STATUS_SUCCESS) && n == 40u && list[0] == b &&
+               list[39] == b + 0x27000u && (n = 41, watch(0, b, z, list, &n)) == ST(VIBEOS_STATUS_SUCCESS) && n == 0u,
+           "more than are gathered at a time");
+    n = 0;
+    expect(watch(0, b, z, list, &n) == ST(VIBEOS_STATUS_INVALID_PARAMETER) &&
+               (n = 9, watch(2, b, z, list, &n)) == ST(VIBEOS_STATUS_INVALID_PARAMETER) &&
+               (n = 9, watch(0, b, 0, list, &n)) == ST(VIBEOS_STATUS_INVALID_PARAMETER) &&
+               (n = 9, watch(0, b, z + 1u, list, &n)) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
+           "none asked for, a flag there is not, no page, one past the end");
+    expect(valloc(&plain, &pz, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_SUCCESS) &&
+               (n = 9, watch(0, plain, pz, list, &n)) == ST(VIBEOS_STATUS_INVALID_PARAMETER) &&
+               nt(VIBEOS_NT_NR_NtResetWriteWatch, VIBEOS_NT_CURRENT_PROCESS, plain, pz, 0, 0) ==
+                   ST(VIBEOS_STATUS_INVALID_PARAMETER), "memory nobody asked to watch");
+    pz = 0;
+    (void)vfree(&plain, &pz, VIBEOS_NT_MEM_RELEASE);
+    z = 0;
+    (void)vfree(&b, &z, VIBEOS_NT_MEM_RELEASE);
+}
+
 static void t_registry(void) {
     static const vibeos_row_t past[] = {
         { VIBEOS_NT_SERVICES, "past", VIBEOS_OP_WRITE, (vibeos_handler_t)0 },
@@ -1787,23 +1865,38 @@ static uint64_t lstr(const char *s) {
 
 /* No process makes more than a quarter of the object table (M-110). */
 static void t_object_share(void) {
-    uint64_t h = 0;
+    uint64_t h = 0, made[256];
     uint32_t i;
     long r = ST(VIBEOS_STATUS_SUCCESS);
     int me = fresh(45), other;
 
-    for (i = 0; i < 64u && r == ST(VIBEOS_STATUS_SUCCESS); i++) {
-        r = create_event(&h, VIBEOS_EVENT_ALL_ACCESS, 0, VIBEOS_NT_NOTIFICATION_EVENT, 0);
+    for (i = 0; i < 256u && r == ST(VIBEOS_STATUS_SUCCESS); i++) {
+        r = create_event(&made[i], VIBEOS_EVENT_ALL_ACCESS, 0, VIBEOS_NT_NOTIFICATION_EVENT, 0);
     }
-    expect(r == ST(VIBEOS_STATUS_SUCCESS), "a process makes 64 events");
+    expect(r == ST(VIBEOS_STATUS_SUCCESS), "a process makes 256 events");
     expect(create_event(&h, VIBEOS_EVENT_ALL_ACCESS, 0, VIBEOS_NT_NOTIFICATION_EVENT, 0) ==
                ST(VIBEOS_STATUS_QUOTA_EXCEEDED),
-           "a 65th is past its share: STATUS_QUOTA_EXCEEDED");
+           "a 257th is past its share: STATUS_QUOTA_EXCEEDED");
     other = kf_spawn(46, 46);
     kf_set_current(other);
     expect(create_event(&h, VIBEOS_EVENT_ALL_ACCESS, 0, VIBEOS_NT_NOTIFICATION_EVENT, 0) ==
                ST(VIBEOS_STATUS_SUCCESS), "and another process is not refused for it");
     kf_set_current(me);
+    /* The slots it gives back are found again: the last ones, and one between. */
+    for (i = 199u; i < 256u; i++) {
+        (void)nt(VIBEOS_NT_NR_NtClose, made[i], 0, 0, 0, 0);
+    }
+    (void)nt(VIBEOS_NT_NR_NtClose, made[10], 0, 0, 0, 0);
+    for (i = 199u, r = ST(VIBEOS_STATUS_SUCCESS); i < 257u && r == ST(VIBEOS_STATUS_SUCCESS); i++) {
+        r = create_event(&h, VIBEOS_EVENT_ALL_ACCESS, 0, VIBEOS_NT_NOTIFICATION_EVENT, 0);
+    }
+    expect(r == ST(VIBEOS_STATUS_SUCCESS) && wait1(h, 0) == ST(VIBEOS_STATUS_TIMEOUT),
+           "and what it closes it can make again");
+    made[0] = VIBEOS_NT_CURRENT_PROCESS;
+    made[1] = VIBEOS_NT_CURRENT_THREAD;
+    expect(waitn(made, 1, 0, 0) == ST(VIBEOS_STATUS_INVALID_HANDLE) &&
+               waitn(made + 1, 1, 1, 0) == ST(VIBEOS_STATUS_INVALID_HANDLE),
+           "a wait on several does not know the names a program has for itself");
 }
 
 /* Nor do a user's processes together have more than half of the objects or of
@@ -1820,19 +1913,21 @@ static void t_user_share(void) {
     for (k = 0; k < 10u; k++) {
         ks_ps(p[k])->cred.uid = k < 9u ? 1000u : 1001u;
         kf_set_current(p[k]);
-        for (i = 0; i < 16u; i++) {
+        for (i = 0; i < 64u; i++) {
             events += create_event(&h, VIBEOS_EVENT_ALL_ACCESS, 0, VIBEOS_NT_NOTIFICATION_EVENT, 0) ==
                       ST(VIBEOS_STATUS_SUCCESS);
+        }
+        for (i = 0; i < 16u; i++) {
             kf_next_sp(stack_args_((const uint64_t[1]){ 0 }, 1));
             apcs += nt(VIBEOS_NT_NR_NtQueueApcThread, VIBEOS_NT_CURRENT_THREAD, routine, i, 0, 0) ==
                     ST(VIBEOS_STATUS_SUCCESS);
         }
         if (k == 8u) {
-            expect(events == 128u, "nine processes of one user make 128 events");
+            expect(events == 512u, "nine processes of one user make 512 events");
             expect(apcs == 128u, "and queue 128 APCs");
         }
     }
-    expect(events == 144u && apcs == 144u, "and another user's process is refused neither");
+    expect(events == 576u && apcs == 144u, "and another user's process is refused neither");
     kf_set_current(me);
 }
 
@@ -3112,7 +3207,7 @@ static long sec_unmap(uint64_t base);
 static long vprotect(uint64_t base, uint64_t size, uint32_t protect, uint32_t *old);
 
 static void t_sections(void) {
-    uint64_t fh, sh;
+    uint64_t fh, sh, eh;
 
     fresh(42);
     kf_fs_add("/win", 0, 0, 1);
@@ -3134,8 +3229,15 @@ static void t_sections(void) {
     expect(create_section(&sh, 0x08000000u /* SEC_COMMIT */, fh) == ST(VIBEOS_STATUS_SUCCESS) &&
                nt(VIBEOS_NT_NR_NtClose, sh, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
            "a data section of a file, read-only (W3; t_data_sections has the rest)");
-    expect(create_section(&sh, 0x01000000u, fh) == ST(VIBEOS_STATUS_INVALID_IMAGE_FORMAT),
+    expect(create_section(&sh, 0x01000000u, fh) == ST(VIBEOS_STATUS_INVALID_IMAGE_NOT_MZ),
            "an image section of a file that is no image is refused at creation");
+    kf_fs_add("/win/empty.txt", "", 0, 0);
+    kf_fs_add("/win/nearly.exe", "MZ, and nothing else", 20, 0);
+    expect(open_file(&eh, 0x00120089u, "\\??\\C:\\win\\empty.txt") == ST(VIBEOS_STATUS_SUCCESS) &&
+               create_section(&sh, 0x01000000u, eh) == ST(VIBEOS_STATUS_INVALID_FILE_FOR_SECTION) &&
+               open_file(&eh, 0x00120089u, "\\??\\C:\\win\\nearly.exe") == ST(VIBEOS_STATUS_SUCCESS) &&
+               create_section(&sh, 0x01000000u, eh) == ST(VIBEOS_STATUS_INVALID_IMAGE_FORMAT),
+           "nor one of an empty file, nor of one that only begins as an image");
     expect(create_section(&sh, 0x01000000u, 8) == ST(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH),
            "the console is not a file to map");
 #ifdef VIBEOS_PE_FIXTURE_DIR
@@ -4334,9 +4436,10 @@ static void t_virtual_memory(void) {
                       VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_INVALID_PARAMETER) &&
                valloc(&x, &xs, 25, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READWRITE) ==
                ST(VIBEOS_STATUS_INVALID_PARAMETER_3) &&
-               valloc(&x, &xs, 0, VIBEOS_NT_MEM_RESERVE | VIBEOS_NT_MEM_WRITE_WATCH,
-                      VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_NOT_SUPPORTED),
-           "no type, a reset in an allocation, ZeroBits past 21, a write watch");
+               valloc(&x, &xs, 0, VIBEOS_NT_MEM_COMMIT | VIBEOS_NT_MEM_WRITE_WATCH,
+                      VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
+           "no type, a reset in an allocation, ZeroBits past 21, a watch of what is not reserved with it");
+    t_write_watch();
     {
         uint64_t rb = 0, rz = 0x4000u;
 
@@ -5522,6 +5625,8 @@ static void t_data_sections(void) {
     expect(sec_create(&s3, 0, 0, VIBEOS_NT_PAGE_READWRITE, 0x08000000u, 0) ==
                ST(VIBEOS_STATUS_INVALID_PARAMETER_4) &&
                sec_create(&s3, 0, 0x1000u, VIBEOS_NT_PAGE_NOACCESS, 0x08000000u, 0) ==
+               ST(VIBEOS_STATUS_INVALID_PAGE_PROTECTION) &&
+               sec_create(&s3, 0, 0, VIBEOS_NT_PAGE_NOACCESS, 0x01000000u, 0) ==
                ST(VIBEOS_STATUS_INVALID_PAGE_PROTECTION) &&
                sec_create(&s3, 0, 0, VIBEOS_NT_PAGE_READONLY, 0x01000000u, 0) ==
                ST(VIBEOS_STATUS_INVALID_FILE_FOR_SECTION),

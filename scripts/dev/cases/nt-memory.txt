@@ -178,9 +178,9 @@
 
 ### a placeholder is reserved as an ordinary reservation
 --- old
-            (type & VIBEOS_NT_MEM_RESERVE_PLACEHOLDER) ? NT_ALLOC_MARKS : 0u;
+watched | ((type & VIBEOS_NT_MEM_RESERVE_PLACEHOLDER) ? NT_ALLOC_MARKS : 0u);
 +++ new
-            0u;
+watched;
 
 ### a placeholder is committed by asking
 --- old
@@ -205,9 +205,9 @@
 
 ### a replaced placeholder forgets it was one
 --- old
-                                           start, protect | NT_ALLOC_PLACEHOLDER) != 0) {
+                                           start, protect | NT_ALLOC_PLACEHOLDER | watched) != 0) {
 +++ new
-                                           start, protect) != 0) {
+                                           start, protect | watched) != 0) {
 
 ### an allocation that was never a placeholder is released into one
 --- old
@@ -424,3 +424,36 @@ nt_page_as(ps, &v, page, was) == 0) {
     } while (va < end && nt_page_protect(v, r, va) == p);
 +++ new
     } while (va < end);
+
+### a page told is not forgotten (WO-002)
+--- old
+            if (reset) {
+                st = nt_watch_told(
++++ new
+            if (0) {
+                st = nt_watch_told(
+
+### memory nobody asked to watch is told about (WO-002)
+--- old
+    if (!r || !(r->alloc_prot & NT_ALLOC_WATCHED) || !nt_in_alloc(
++++ new
+    if (!r || !nt_in_alloc(
+
+### a watch goes past its allocation (WO-002)
+--- old
+NT_ALLOC_WATCHED) || !nt_in_alloc(m->ps, *va, end, r->alloc_base, &reserved)) {
++++ new
+NT_ALLOC_WATCHED) || (reserved = 0) != 0) {
+
+### pages there was no room for are lost (WO-002)
+--- old
+    for (; *va < end && n < most; *va += 0x1000u) {
++++ new
+    for (; *va < end; *va += 0x1000u) {
+        if (n >= most) { continue; }
+
+### a reset forgets nothing (WO-002)
+--- old
+    if (n > 0 && forget) {
++++ new
+    if (0) {

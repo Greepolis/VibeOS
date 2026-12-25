@@ -770,6 +770,26 @@ int vibeos_vmspace_written(vibeos_vmspace_t *as, uint64_t va) {
     return pte && (__atomic_load_n(pte, __ATOMIC_ACQUIRE) & PTE_DIRTY) != 0u;
 }
 
+void vibeos_vmspace_forget_written(vibeos_vmspace_t *as, const uint64_t *va, uint32_t n) {
+    uint32_t i;
+    int any = 0;
+
+    for (i = 0; i < n; i++) {
+        uint64_t *pte = g_ready && as && as->root ? walk(as, va[i], 0) : 0;
+
+        if (pte && (__atomic_fetch_and(pte, ~PTE_DIRTY, __ATOMIC_ACQ_REL) & PTE_DIRTY)) {
+            any = 1;
+            if (g_be.invlpg) {
+                g_be.invlpg(va[i]);
+            }
+        }
+    }
+    /* A core that remembers the page as written does not write that down again. */
+    if (any && g_be.shootdown) {
+        g_be.shootdown(as->root_phys);
+    }
+}
+
 void vibeos_vmspace_set_unmap_race_hook(void (*fn)(uint64_t *pte)) {
     g_unmap_race_hook = fn;
 }

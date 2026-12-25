@@ -1,0 +1,13 @@
+# Forgetting that a page was written, on the machine: the host's fake has no
+# translation to go stale. Checked by hello.exe in the boot (k32_watch_again).
+#
+# Target source: kernel/mm/vmspace.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/mm/vmspace.c scripts/dev/cases/mm-watch-boot.txt build-gcc-Release
+
+### neither this core nor another is told that a page is no longer written
+--- old
+            any = 1;
+            if (g_be.invlpg) {
++++ new
+            any = 0;
+            if (0) {
