@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-47 open in 2 registers.
+45 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 34
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 33
 
 | ID | What | Status |
 |---|---|---|
@@ -34,7 +34,6 @@ is [next-steps.md](next-steps.md).
 | M-264 | Anonymous mmap allocates frames eagerly, RLIMIT_AS defaults to infinity, no per-process RSS cap or OOM victim: one process takes every frame down to the low ... | open |
 | M-268 | execve caps argv and envp at 16 entries and 512 bytes each and the path at 127 chars; g_exec_lock serialises every exec in the system across the image read ... | open, in part (2026-12-23): argv and envp hold 1024 entries and 64 KiB each, ... |
 | M-272 | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open |
-| M-292 | Every unimplemented NT service prints a serial line under the console lock, unrated; NT waits poll every tick under the global objects lock; periodic timers ... | open (2026-12-16: the log is limited to the first 32 lines; the timer catch-up ... |
 | M-305 | vibeos-install auto overwrites the first free whole disk without confirmation; a failure after the GPT leaves a half-installed disk, dd not verified; ... | open, in part: normalise_modes gives /etc/shadow 0600 itself ... |
 | M-306 | Kernel built -fno-stack-protector, -no-pie at a fixed 0x4000000, no -fcf-protection/-fstack-clash-protection, no -Werror on the core: every gadget's address is ... | open |
 | M-310 | mremap growth maps every new page eagerly (alloc+zero) instead of a DEMAND VMA, and moves page by page even where nothing is mapped, under the mm lock; ... | open, in part: the per-page cost is gone with H-049's walker for the parts that ... |
@@ -47,7 +46,7 @@ is [next-steps.md](next-steps.md).
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
 | M-331 | (internal, 2026-12-20) Ubuntu's static BusyBox resolves names by loading glibc's `libnss_dns`, which a production root does not have, so its `wget` and `ping` ... | open |
 
-## [Windows personality: open items](implementation_progress/windows_open_items.md) - 13
+## [Windows personality: open items](implementation_progress/windows_open_items.md) - 12
 
 | ID | What | Status |
 |---|---|---|
@@ -63,4 +62,3 @@ is [next-steps.md](next-steps.md).
 | WO-104 | GDI regions, mapping modes, graphics modes and paths are missing (gdi32:gdiobj, clipping, dc, mapping stop at CreateRectRgn, SetMapMode, SetGraphicsMode) | open |
 | WO-105 | Pattern and DIB brushes, ExtCreatePen, DIBs and DIB sections, palettes, fonts and ICM are missing, and nothing is drawn (gdi32:brush, pen, bitmap, path, ... | open |
 | WO-114 | S7: The console's input records are keys only: no mouse, focus, menu or window-size events; a cursor position GetConsoleScreenBufferInfo does not know; ... | open |
-| WO-115 | S7: FinalCommander's Windows build takes some forty seconds for its first listing of `C:\` on the gate's machine, where the Linux build takes a few: not yet ... | open |
