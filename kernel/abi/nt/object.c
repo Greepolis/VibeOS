@@ -140,18 +140,20 @@ static uint32_t caller_euid(void) {
 }
 
 /* What the first `len` characters of `n` name in directory `parent`: its slot,
- * or -1. Under the lock. */
+ * or -1. Of two that differ in case alone, a caller to whom that is nothing has
+ * the later one, as on Windows. Under the lock. */
 static int find_named(const nt_name_t *n, uint32_t len, uint32_t parent) {
     int own = name_is_private(n);
     uint32_t i, euid = caller_euid();
+    int found = -1;
 
     for (i = 0; i < g_ob_end; i++) {
         if (g_ob[i].used && g_ob[i].file && (!own || g_ob[i].owner_uid == euid) &&
-            name_eq(&g_ob[i], n, len, parent)) {
-            return (int)i;
+            (found < 0 || (int32_t)(g_ob[i].serial - g_ob[found].serial) > 0) && name_eq(&g_ob[i], n, len, parent)) {
+            found = (int)i;
         }
     }
-    return -1;
+    return found;
 }
 
 /* The names Windows has made by the time a program runs: directories, and the

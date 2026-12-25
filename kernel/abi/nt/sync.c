@@ -82,6 +82,10 @@ long nt_create_common_obj(const vibeos_file_ops_t *ops, uint64_t handle_u, uint3
         return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);   /* there is nothing it names */
     }
     st = nt_read_object_attributes(oa, &name, &attributes, &root);
+    if (!open_only && name.len == 0u &&
+        (st == VIBEOS_STATUS_INVALID_HANDLE || st == VIBEOS_STATUS_OBJECT_TYPE_MISMATCH)) {
+        st = VIBEOS_STATUS_SUCCESS;   /* what has no name is in no directory, whatever was given for one */
+    }
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }

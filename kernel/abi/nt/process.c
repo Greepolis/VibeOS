@@ -900,7 +900,7 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
     uint64_t buf, base = 0, hdr[NT_SPAWN_HDR], env = 0, h = 0;
     uint32_t chars, flags = 0, args[NT_SPAWN_ARGS], envs = 0, nargs, i, st, pid_at = 0, seq;
     long cmd, r, pid;
-    int normalised, slot = -1, job;
+    int normalised, slot = -1, child, job;
     const vibeos_image_t *self = ks_image(ks_current());
 
     if (spawn_child(frame, ph, &r)) {
@@ -1100,14 +1100,24 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
     if (slot < 0) {
         return NT_STATUS(VIBEOS_STATUS_PROCESS_IS_TERMINATING);
     }
+    child = slot;
     r = nt_create_common(&g_nt_process_ops, ph, paccess ? paccess : NT_PROCESS_ALL_ACCESS, 0, 0,
                          process_init, &slot);
+    /* A child nobody has a handle to is one nobody asked for: the caller is
+     * told there is none, and it ran on all the same (M-293). */
     if (r != NT_STATUS(VIBEOS_STATUS_SUCCESS)) {
+        nt_process_end(child, seq, (uint32_t)r);
         return r;
     }
     if (th) {
         st = nt_thread_handle_for(slot, taccess ? taccess : NT_PROCESS_ALL_ACCESS, th);
         if (st != VIBEOS_STATUS_SUCCESS) {
+            nt_process_end(child, seq, st);
+            if (nt_copy_in(&h, ph, 8u) == 0) {
+                (void)nt_close_handle(h);
+            }
+            h = 0;
+            (void)nt_copy_out(ph, &h, 8u);
             return NT_STATUS(st);
         }
     }

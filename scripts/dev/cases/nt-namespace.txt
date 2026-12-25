@@ -72,3 +72,9 @@
     if ((out->chars[0] == '\\') != (root == 0u)) {
 +++ new
     if (out->chars[0] != '\\' && root == 0u) {
+
+### of two that differ in case, the first in the table
+--- old
+            (found < 0 || (int32_t)(g_ob[i].serial - g_ob[found].serial) > 0) && name_eq(
++++ new
+            found < 0 && name_eq(
