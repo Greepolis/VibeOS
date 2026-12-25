@@ -33,6 +33,7 @@
 #define NT_THREAD_QUERY_INFORMATION 0x0040u
 #define NT_THREAD_QUERY_LIMITED     0x0800u
 #define NT_THREAD_SET_INFORMATION   0x0020u
+#define NT_THREAD_SET_LIMITED       0x0400u
 #define NT_THREAD_SUSPEND_RESUME    0x0002u
 #define NT_THREAD_GET_CONTEXT       0x0008u
 #define NT_THREAD_SET_CONTEXT       0x0010u
@@ -728,6 +729,7 @@ static long nt_get_next_thread(uint64_t process, uint64_t prev, uint64_t want, u
 #define NT_TI_LAST_THREAD   12u
 #define NT_TI_HIDE          17u
 #define NT_TI_IS_TERMINATED 20u
+#define NT_TI_NAME          38u   /* a UNICODE_STRING, the characters after it */
 #define NT_TI_GROUP         30u   /* GROUP_AFFINITY: a mask, a group, six bytes */
 
 static void put32_(uint8_t *b, uint32_t at, uint32_t v) {
@@ -777,6 +779,109 @@ static uint32_t thread_set_affinity(const thread_view_t *v, uint64_t mask) {
     return st;
 }
 
+/* What a thread was called (ThreadNameInformation), for whoever debugs it: by
+ * the slot, and the slot's number at the time, so that the next tenant has no
+ * name of the last one's. Longer ones are cut, as Linux cuts its own. Under
+ * the scheduler's lock, as the slot is. */
+#define NT_NAME_BYTES 256u
+typedef struct {
+    uint32_t seq;
+    uint32_t len;
+    uint8_t text[NT_NAME_BYTES];
+} thread_name_t;
+/* quota: none - one a task, which is what is counted */
+static thread_name_t g_thread_names[64];
+
+static uint32_t thread_name_set(const thread_view_t *v, const uint8_t *text, uint32_t len) {
+    uint32_t st = VIBEOS_STATUS_THREAD_IS_TERMINATING, i;
+
+    ks_lock(ks_sched_lock(), __func__);
+    if (thread_live(v) && (uint32_t)v->slot < sizeof(g_thread_names) / sizeof(g_thread_names[0])) {
+        thread_name_t *n = &g_thread_names[v->slot];
+
+        for (i = 0; i < len; i++) {
+            n->text[i] = text[i];
+        }
+        n->len = len;
+        n->seq = v->seq;
+        st = VIBEOS_STATUS_SUCCESS;
+    }
+    ks_unlock(ks_sched_lock());
+    return st;
+}
+
+static uint32_t thread_name_get(const thread_view_t *v, uint8_t *text) {
+    uint32_t len = 0, i;
+
+    ks_lock(ks_sched_lock(), __func__);
+    if (thread_live(v) && (uint32_t)v->slot < sizeof(g_thread_names) / sizeof(g_thread_names[0]) &&
+        g_thread_names[v->slot].seq == v->seq) {
+        len = g_thread_names[v->slot].len;
+        for (i = 0; i < len; i++) {
+            text[i] = g_thread_names[v->slot].text[i];
+        }
+    }
+    ks_unlock(ks_sched_lock());
+    return len;
+}
+
+/* The two classes either right will do for: the limited one, or the full. */
+static uint32_t thread_view_limited(uint64_t h, uint32_t limited, uint32_t full, thread_view_t *v) {
+    const uint32_t st = thread_view(h, limited, v);
+
+    return st == VIBEOS_STATUS_ACCESS_DENIED ? thread_view(h, full, v) : st;
+}
+
+/* ThreadNameInformation, whose length is the answer's: a UNICODE_STRING that
+ * points at the characters behind it. */
+static long thread_name_query(uint64_t h, uint64_t out, uint32_t len, uint64_t ret_u) {
+    uint8_t b[16 + NT_NAME_BYTES] = { 0 };
+    thread_view_t v;
+    uint32_t n, need, st = thread_view_limited(h, NT_THREAD_QUERY_LIMITED, NT_THREAD_QUERY_INFORMATION, &v);
+
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return NT_STATUS(st);
+    }
+    n = thread_name_get(&v, b + 16);
+    thread_unview(&v);
+    need = 16u + n;
+    b[0] = b[2] = (uint8_t)n;
+    b[1] = b[3] = (uint8_t)(n >> 8);
+    put64_(b, 8, out + 16u);
+    if (ret_u != 0u && nt_copy_out(ret_u, &need, 4u) != 0) {
+        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+    }
+    if (out == 0u || len < need) {
+        return NT_STATUS(VIBEOS_STATUS_BUFFER_TOO_SMALL);
+    }
+    return NT_STATUS(nt_copy_out(out, b, need) != 0 ? VIBEOS_STATUS_ACCESS_VIOLATION : VIBEOS_STATUS_SUCCESS);
+}
+
+static long thread_name_change(uint64_t h, uint64_t in, uint32_t len) {
+    uint8_t text[NT_NAME_BYTES] = { 0 };
+    uint64_t s[2] = { 0, 0 };   /* UNICODE_STRING: Length in the first word, Buffer the second */
+    thread_view_t v;
+    uint32_t n, st;
+
+    if (len != sizeof(s)) {
+        return NT_STATUS(VIBEOS_STATUS_INFO_LENGTH_MISMATCH);
+    }
+    if (nt_copy_in(s, in, sizeof(s)) != 0) {
+        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+    }
+    n = (uint32_t)(s[0] & 0xFFFEu);
+    n = n > sizeof(text) ? (uint32_t)sizeof(text) : n;
+    if (n != 0u && nt_copy_in(text, s[1], n) != 0) {
+        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+    }
+    st = thread_view_limited(h, NT_THREAD_SET_LIMITED, NT_THREAD_SET_INFORMATION, &v);
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        st = thread_name_set(&v, text, n);
+        thread_unview(&v);
+    }
+    return NT_STATUS(st);
+}
+
 /* NtQueryInformationThread(ThreadHandle, Class, Information, Length,
  * ReturnLength): basic (exit status, TEB, client id, affinity, priorities),
  * times, the start address, whether it is the last thread, whether it is
@@ -788,6 +893,9 @@ static long nt_query_information_thread(uint64_t h, uint64_t cls, uint64_t out, 
     uint32_t need = 0, i, st;
     int inc;
 
+    if ((uint32_t)cls == NT_TI_NAME) {
+        return thread_name_query(h, out, (uint32_t)len, ret_u);
+    }
     switch ((uint32_t)cls) {
         case NT_TI_BASIC: need = 48u; break;
         case NT_TI_TIMES: need = 32u; break;
@@ -807,10 +915,7 @@ static long nt_query_information_thread(uint64_t h, uint64_t cls, uint64_t out, 
      * (kernel32:thread's test_thread_info opens with the limited one). */
     if (cls == NT_TI_BASIC || cls == NT_TI_TIMES || cls == NT_TI_LAST_THREAD ||
         cls == NT_TI_IS_TERMINATED) {
-        st = thread_view(h, NT_THREAD_QUERY_LIMITED, &v);
-        if (st == VIBEOS_STATUS_ACCESS_DENIED) {
-            st = thread_view(h, NT_THREAD_QUERY_INFORMATION, &v);
-        }
+        st = thread_view_limited(h, NT_THREAD_QUERY_LIMITED, NT_THREAD_QUERY_INFORMATION, &v);
     } else {
         st = thread_view(h, NT_THREAD_QUERY_INFORMATION, &v);
     }
@@ -889,6 +994,9 @@ static long nt_set_information_thread(uint64_t h, uint64_t cls, uint64_t in, uin
     thread_view_t v;
     uint32_t st;
 
+    if ((uint32_t)cls == NT_TI_NAME) {
+        return thread_name_change(h, in, (uint32_t)len);
+    }
     switch ((uint32_t)cls) {
         case NT_TI_HIDE:
             if (len != 0u) {

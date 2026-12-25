@@ -124,6 +124,8 @@ OpenMutexA
 OpenMutexW
 OpenProcess
 OpenThread
+GetThreadDescription
+SetThreadDescription
 OpenWaitableTimerA
 OpenWaitableTimerW
 PrefetchVirtualMemory

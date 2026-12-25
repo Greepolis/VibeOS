@@ -40,9 +40,11 @@
 
 ### THREAD_QUERY_LIMITED_INFORMATION is not enough for the basic classes
 --- old
-        st = thread_view(h, NT_THREAD_QUERY_LIMITED, &v);
+        st = thread_view_limited(h, NT_THREAD_QUERY_LIMITED, NT_THREAD_QUERY_INFORMATION, &v);
+    } else {
 +++ new
         st = thread_view(h, NT_THREAD_QUERY_INFORMATION, &v);
+    } else {
 
 ### a routine the other process has not mapped is refused
 --- old

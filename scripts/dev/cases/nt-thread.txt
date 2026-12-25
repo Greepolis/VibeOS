@@ -194,3 +194,15 @@
     commit = commit < NT_THREAD_STACK_COMMIT ? NT_THREAD_STACK_COMMIT : commit;
 +++ new
     commit = 0xFF000u;
+
+### a thread's name is the slot's, whoever has it (WO-020)
+--- old
+        g_thread_names[v->slot].seq == v->seq) {
++++ new
+        1) {
+
+### a name longer than its room is written whole
+--- old
+    n = n > sizeof(text) ? (uint32_t)sizeof(text) : n;
++++ new
+    n = n > 2u ? n - 2u : n;

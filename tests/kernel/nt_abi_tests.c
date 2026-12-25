@@ -2412,6 +2412,54 @@ static long qthread(uint64_t h, uint32_t cls, uint64_t buf, uint32_t len) {
     return nt(VIBEOS_NT_NR_NtQueryInformationThread, h, cls, buf, len, 0);
 }
 
+/* ThreadNameInformation: what a thread is called (WO-020). */
+static void t_thread_name(void) {
+    uint64_t s = kf_ualloc(16), text = kf_ualloc(600), buf = kf_ualloc(300), ret = kf_ualloc(4), out = kf_ualloc(8);
+    const uint64_t me = VIBEOS_NT_CURRENT_THREAD;
+    uint64_t rest[1] = { ret }, cid, q, sl;
+    uint16_t *w = (uint16_t *)kf_uptr(text), *u = (uint16_t *)kf_uptr(s);
+    uint8_t *b = (uint8_t *)kf_uptr(buf);
+    uint32_t i;
+
+    fresh(58);
+    for (i = 0; i < 300u; i++) {
+        w[i] = (uint16_t)('a' + i % 26u);
+    }
+    kf_next_sp(stack_args(rest, 1));
+    expect(nt(VIBEOS_NT_NR_NtQueryInformationThread, me, 38u, 0, 0, 0) == ST(VIBEOS_STATUS_BUFFER_TOO_SMALL) &&
+               *(uint32_t *)kf_uptr(ret) == 16u,
+           "a thread nobody named has an empty name, and says what it takes to hold it");
+    u[0] = u[1] = 8u;
+    ((uint64_t *)kf_uptr(s))[1] = text;
+    expect(nt(VIBEOS_NT_NR_NtSetInformationThread, me, 38u, s, 15u, 0) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH) &&
+               nt(VIBEOS_NT_NR_NtSetInformationThread, me, 38u, s, 16u, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "a name is a UNICODE_STRING");
+    expect(qthread(me, 38u, buf, 23u) == ST(VIBEOS_STATUS_BUFFER_TOO_SMALL) &&
+               qthread(me, 38u, buf, 24u) == ST(VIBEOS_STATUS_SUCCESS) && b[0] == 8u && b[2] == 8u &&
+               ((uint64_t *)(void *)b)[1] == buf + 16u && b[16] == 'a' && b[22] == 'd',
+           "and comes back with its characters behind it");
+    /* Through handles that may do no more than this. */
+    cid = kf_ualloc(16);
+    ((uint64_t *)kf_uptr(cid))[0] = 0u;
+    ((uint64_t *)kf_uptr(cid))[1] = ks_id(ks_current())->pid;
+    (void)nt(VIBEOS_NT_NR_NtOpenThread, out, 0x0800u, oattr(0, 0), cid, 0);
+    q = *(uint64_t *)kf_uptr(out);
+    (void)nt(VIBEOS_NT_NR_NtOpenThread, out, 0x0400u, oattr(0, 0), cid, 0);
+    sl = *(uint64_t *)kf_uptr(out);
+    u[0] = u[1] = 600u;
+    expect(nt(VIBEOS_NT_NR_NtSetInformationThread, q, 38u, s, 16u, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               nt(VIBEOS_NT_NR_NtSetInformationThread, sl, 38u, s, 16u, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               qthread(sl, 38u, buf, 300u) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               qthread(q, 38u, buf, 300u) == ST(VIBEOS_STATUS_SUCCESS) && b[0] == 0u && b[1] == 1u,
+           "the limited rights are enough, each for its own; a long name is cut");
+    ((uint64_t *)kf_uptr(s))[1] = 0;
+    expect(nt(VIBEOS_NT_NR_NtSetInformationThread, me, 38u, s, 16u, 0) == ST(VIBEOS_STATUS_ACCESS_VIOLATION),
+           "characters that are nowhere");
+    fresh(58);
+    expect(qthread(me, 38u, buf, 300u) == ST(VIBEOS_STATUS_SUCCESS) && b[0] == 0u && b[1] == 0u,
+           "the next thread of the slot has no name of the last one's");
+}
+
 /* The slot of the thread `h` names, through its basic information. */
 static int thread_slot(uint64_t h) {
     uint64_t buf = kf_ualloc(48);
@@ -5573,6 +5621,7 @@ int test_nt_abi(void) {
     t_create_thread();
     t_thread_nproc();
     t_remote_thread();
+    t_thread_name();
     t_thread_info();
     t_timers();
     t_apcs();

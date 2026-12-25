@@ -2302,6 +2302,44 @@ uint64_t OpenThread(uint32_t access, BOOL32 inherit, uint32_t tid) {
     return failed(st) ? (uint64_t)fail(st) : h;
 }
 
+void *LocalAlloc(uint32_t flags, size_t size);
+
+/* A thread's name, for a debugger. HRESULTs, a status' being the status with
+ * FACILITY_NT_BIT; the string is the caller's to LocalFree. */
+int32_t SetThreadDescription(uint64_t thread, const uint16_t *name) {
+    struct { uint16_t len, max; uint32_t pad; const uint16_t *buf; } s = { 0, 0, 0, name };
+    size_t n = 0;
+
+    while (name && name[n]) {
+        n++;
+    }
+    if (n * 2u > 0xFFFFu) {
+        return (int32_t)(VIBEOS_STATUS_INVALID_PARAMETER | 0x10000000u);
+    }
+    s.len = s.max = (uint16_t)(n * 2u);
+    return (int32_t)((uint32_t)NtSetInformationThread(thread, 38u /* ThreadNameInformation */, &s, sizeof(s)) |
+                     0x10000000u);
+}
+
+int32_t GetThreadDescription(uint64_t thread, uint16_t **name) {
+    struct { uint16_t len, max; uint32_t pad; uint16_t *buf; uint16_t text[256]; } s;
+    uint32_t got = 0, st, i;
+
+    *name = 0;
+    st = (uint32_t)NtQueryInformationThread(thread, 38u, &s, sizeof(s), &got);
+    if (st == 0u) {
+        *name = (uint16_t *)LocalAlloc(0, s.len + 2u);
+        st = *name ? 0u : VIBEOS_STATUS_NO_MEMORY;
+    }
+    if (*name) {
+        for (i = 0; i < s.len / 2u; i++) {
+            (*name)[i] = s.text[i];
+        }
+        (*name)[i] = 0;
+    }
+    return (int32_t)(st | 0x10000000u);
+}
+
 /* QueueUserAPC(Routine, Thread, Data): the routine is called with Data in rcx,
  * which is the first of the three arguments NtQueueApcThread passes. Nonzero
  * on success, as Windows answers. */
