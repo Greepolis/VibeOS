@@ -284,7 +284,7 @@ static uint32_t resolve(nt_name_t *n, int links) {
                 const char *to = g_system_names[sys - 1u].target;
                 uint16_t wide[NT_NAME_MAX];
 
-                for (i = 0; to[i] && i < NT_NAME_MAX; i++) {
+                for (i = 0; i < NT_NAME_MAX && to[i]; i++) {
                     wide[i] = (uint8_t)to[i];
                 }
                 st = follow(n, end, wide, i);
