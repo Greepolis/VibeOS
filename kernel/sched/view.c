@@ -132,6 +132,8 @@ void vibeos_task_print_stats(void) {
     view_hex(s->kept_for_mount_lock);
     vibeos_x86_64_serial_puts(" exit_migrated=0x");
     view_hex(s->exit_migrated);
+    vibeos_x86_64_serial_puts(" exit_drained_late=0x");
+    view_hex(s->exit_drained_late);
     vibeos_x86_64_serial_puts(" pid_dead_thread_skipped=0x");
     view_hex(s->pid_dead_thread_skipped);
     vibeos_x86_64_serial_puts(" exit_leader_before_threads=0x");
@@ -210,6 +212,8 @@ void vibeos_task_print_stats(void) {
     view_hex(s->procstate_double_put);
     vibeos_x86_64_serial_puts(" files_double_leave=0x");
     view_hex(s->files_double_leave);
+    vibeos_x86_64_serial_puts(" exit_park_lost=0x");
+    view_hex(s->exit_park_lost);
     vibeos_x86_64_serial_puts("\n");
     vibeos_x86_64_serial_unlock();
 }

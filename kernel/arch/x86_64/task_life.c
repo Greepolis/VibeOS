@@ -1878,6 +1878,17 @@ void hw_task_exit(uint64_t code) {
     if (dying >= 0 && cpu->current_task != dying) {
         hw_panic("exit: this core is not running the task that is exiting");
     }
+    /* And what the previous task on this core left behind, again (M-337). The
+     * drain at the top is not enough: this exit may have slept since - closing
+     * a file, waiting for a lock - and been resumed by another exit, which
+     * enters the next task directly and not through the scheduler, so nothing
+     * drained what it had parked. Parking this task's on top of it lost a
+     * kernel stack, and with it the pin that frees a process's tables: a
+     * FinalCommander's whole address space, two boots in three. */
+    if (cpu->dead_kstack_base != 0 || cpu->dead_as_pin != 0) {
+        vibeos_task_stats()->exit_drained_late++;
+        hw_drain_dead_kstack();
+    }
     hw_spin_lock_named(&g_sched_lock, __func__);
     next = hw_pick_next(cpu);
     if (next < 0) {
@@ -2023,6 +2034,9 @@ void hw_task_exit(uint64_t code) {
         /* Park the stack before the slot is published in any form. Taken from
          * the task under the same lock that publishes the state, so a reaper
          * that sees the zombie can never also see a stack to free. */
+        if (cpu->dead_kstack_base != 0 || cpu->dead_as_pin != 0) {
+            vibeos_task_stats()->exit_park_lost++;
+        }
         cpu->dead_kstack_base = g_tasks[dying].kstack_base;
         cpu->dead_kstack_pages = g_tasks[dying].kstack_pages;
         cpu->dead_as_pin = exit_pin + 1;

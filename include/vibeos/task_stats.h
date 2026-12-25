@@ -53,6 +53,11 @@ typedef struct vibeos_task_stats {
      * it says whether the window is ever used - twelve boots said no. */
     uint64_t exit_migrated;
 
+    /* An exit that slept and was resumed by another exit, and found that one's
+     * stack and tables still parked on the core (M-337). Says how often the
+     * window is used; needs load, so not asserted. */
+    uint64_t exit_drained_late;
+
     /* A pid looked up while a thread of it - not its leader - had exited and
      * not yet been released, and that slot passed over: a dead thread is not
      * the process. kill(pid, 0) used to answer 0 for a process whose leader
@@ -85,6 +90,7 @@ typedef struct vibeos_task_stats {
     uint64_t procstate_double_put; /* a process reference given back unheld  */
     uint64_t files_double_leave; /* a thread leaving a descriptor table it was
                                   * never counted in                         */
+    uint64_t exit_park_lost;     /* a parked stack or tables written over    */
 } vibeos_task_stats_t;
 
 vibeos_task_stats_t *vibeos_task_stats(void);

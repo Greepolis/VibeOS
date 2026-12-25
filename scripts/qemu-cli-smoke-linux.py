@@ -3382,7 +3382,8 @@ def main():
                            r"cr3_without_owner=0x([0-9a-f]{16}) "
                            r"exit_switch_irq_on=0x([0-9a-f]{16}) "
                            r"procstate_double_put=0x([0-9a-f]{16}) "
-                           r"files_double_leave=0x([0-9a-f]{16})", text)
+                           r"files_double_leave=0x([0-9a-f]{16}) "
+                           r"exit_park_lost=0x([0-9a-f]{16})", text)
             if mt is None:
                 problems.append("tasks_counters_missing")
 
@@ -3406,7 +3407,10 @@ def main():
                                     # table without having been counted in it:
                                     # the table closes under its other threads
                                     # and then is never closed at all (M-072).
-                                    ("files_double_leave", 7)):
+                                    ("files_double_leave", 7),
+                                    # an exit parking its kernel stack over
+                                    # one still waiting to be freed (M-337)
+                                    ("exit_park_lost", 8)):
                     value = int(mt.group(group), 16)
                     if value != 0:
                         problems.append(f"task_{name}={value}")

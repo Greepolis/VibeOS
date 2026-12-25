@@ -1,0 +1,15 @@
+# What an exiting task leaves on its core, written over by the next (M-337):
+# read by the gate as task_exit_park_lost, and as userland_frames_lost with
+# swap_slots_leaked when the stack's task was the last of its process.
+# FinalCommander's threads ending together are what does it, in about half the
+# boots: a green run of the case is to be repeated before it is believed.
+#
+# Target source: kernel/arch/x86_64/task_life.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/task_life.c scripts/dev/cases/exit-park-boot.txt build-gcc-Release
+
+### an exit resumed by another exit does not free what that one parked
+--- old
+        vibeos_task_stats()->exit_drained_late++;
+        hw_drain_dead_kstack();
++++ new
+        vibeos_task_stats()->exit_drained_late++;
