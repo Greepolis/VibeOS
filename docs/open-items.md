@@ -6,7 +6,7 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-73 open in 2 registers.
+72 open in 2 registers.
 
 ## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 40
 
@@ -53,7 +53,7 @@ is [next-steps.md](next-steps.md).
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
 | M-331 | (internal, 2026-12-20) Ubuntu's static BusyBox resolves names by loading glibc's `libnss_dns`, which a production root does not have, so its `wget` and `ping` ... | open |
 
-## [Windows personality: open items](implementation_progress/windows_open_items.md) - 33
+## [Windows personality: open items](implementation_progress/windows_open_items.md) - 32
 
 | ID | What | Status |
 |---|---|---|
@@ -71,7 +71,7 @@ is [next-steps.md](next-steps.md).
 | WO-017 | A suspended child has not exec'd its image yet (fork then exec), so memory written or a thread made in it before resume belongs to the forked copy and goes ... | open |
 | WO-018 | NtRead/WriteVirtualMemory do not reach a view's untouched page or a page in swap: a partial copy | open |
 | WO-019 | `kernel32:virtual` reaches test_VirtualAllocEx with its address space already spent (ERROR_NOT_ENOUGH_MEMORY) after test_VirtualProtect | open |
-| WO-020 | `kernel32:thread` prints no failure but its process dies of an access violation after the TLS tests: no summary. 2026-12-25: it hung at SuspendThread, which ... | open |
+| WO-020 | `kernel32:thread` prints no failure but its process dies of an access violation after the TLS tests: no summary. 2026-12-25: it hung at SuspendThread, which ... | open, in part |
 | WO-063 | `kernel32:process` starts `winver.exe`, which is not on the volume, and ends without a summary | open |
 | WO-071 | `kernel32:format_msg` runs to its end: 1,551 tests, 319 failures - message tables, width wrapping and the rest FormatMessage does not do | open |
 | WO-077 | `kernel32:virtual` prints 40 failures and ends without a summary | open (with WO-001, WO-019) |
@@ -89,4 +89,3 @@ is [next-steps.md](next-steps.md).
 | WO-113 | S7: A file associated with an I/O completion port: overlapped I/O does not complete into a port, so CreateIoCompletionPort with a file handle is refused with ... | open: needs overlapped I/O in the NT file layer, and is what Rust's socket and ... |
 | WO-114 | S7: The console's input records are keys only: no mouse, focus, menu or window-size events; a cursor position GetConsoleScreenBufferInfo does not know; ... | open |
 | WO-115 | S7: FinalCommander's Windows build takes some forty seconds for its first listing of `C:\` on the gate's machine, where the Linux build takes a few: not yet ... | open |
-| WO-118 | Watching a directory: ReadDirectoryChangesW is refused with ERROR_INVALID_FUNCTION (2026-12-24). It was missing, which ended FinalCommander once a directory ... | open |
