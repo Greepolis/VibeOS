@@ -96,7 +96,11 @@ def parse_cases(text):
             new.append(line)
     if label is not None:
         cases.append((label, '\n'.join(old), '\n'.join(new)))
-    return cases
+    # The blank line that separates one case from the next is not part of the
+    # replacement. Put into the source it was harmless nearly everywhere, and in
+    # the middle of a macro of several lines it ended the macro: the case never
+    # compiled, whatever it broke.
+    return [(name, was, now.rstrip('\n')) for name, was, now in cases]
 
 
 def build_and_test(build_dir, verify=None):

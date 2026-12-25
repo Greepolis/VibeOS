@@ -10,7 +10,7 @@
 # where verify-host.sh builds everything. It prints what failed, not only that
 # something did - and says so when the binary died without printing a FAIL line,
 # because a crash that scores red with no reason has proved nothing.
-set -u
+set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 
 BUILD="${1:-build-gcc-Release}"
@@ -19,7 +19,10 @@ if ! cmake --build "$BUILD" --target vibeos_ntrtl_tests -j8 > /tmp/verify-ntrtl-
     echo "BUILD_FAILED (see /tmp/verify-ntrtl-build.log)"
     exit 1
 fi
-out="$("./$BUILD/vibeos_ntrtl_tests" 2>&1)"
+# A test that a removed guard sends round for ever prints as it goes: kept whole,
+# one filled the machine's memory (7.5 GB) before its time was up.
+MAX_OUT=4000000
+out="$(timeout -k 5 120 "./$BUILD/vibeos_ntrtl_tests" 2>&1 | head -c "$MAX_OUT")"
 rc=$?
 if [ "$rc" -ne 0 ]; then
     fails="$(echo "$out" | grep -E 'FAIL' | head -2)"

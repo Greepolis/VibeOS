@@ -16,7 +16,7 @@
 # A failed build says BUILD_FAILED, which sabotage.py reads as "this case proved
 # nothing" rather than as red. The first failing line is printed so that a case
 # that goes red says by which check.
-set -u
+set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 
 BUILD="${1:-build-msvcrt}"
@@ -25,7 +25,10 @@ if ! cmake --build "$BUILD" --target vibeos_msvcrt_tests -j8 > /tmp/verify-msvcr
     echo "BUILD_FAILED (see /tmp/verify-msvcrt-build.log)"
     exit 1
 fi
-if ! out="$(timeout 120 "./$BUILD/vibeos_msvcrt_tests" 2>&1)"; then
+# A test that a removed guard sends round for ever prints as it goes: kept whole,
+# one filled the machine's memory (7.5 GB) before its time was up.
+MAX_OUT=4000000
+if ! out="$(timeout 120 "./$BUILD/vibeos_msvcrt_tests" 2>&1 | head -c "$MAX_OUT")"; then
     echo "$out" | grep -E '^FAIL' | head -2
     echo "$out" | grep -qE '^FAIL' || echo "$out" | tail -2
     exit 1
