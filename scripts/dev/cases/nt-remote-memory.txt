@@ -47,6 +47,6 @@
 
 ### a PRESENT region is not reached, as a main stack was not (WO-099)
 --- old
-        return 0;   /* mapped already; ks_vm_copy takes a copy-on-write page */
+        return ks_vm_bring_in(&m->v, 0, va);   /* mapped already; ks_vm_copy takes a copy-on-write page */
 +++ new
         return -1;

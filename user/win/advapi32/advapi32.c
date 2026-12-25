@@ -1646,6 +1646,27 @@ BOOL32 InitializeSecurityDescriptor(void *sd, uint32_t revision) {
     return 1;
 }
 
+/* An ACL with no entries in `len` bytes: its revision, a zero, its size, no
+ * entries, a zero. What the list says is kept and asked by nobody (WO-097). */
+BOOL32 InitializeAcl(void *acl, uint32_t len, uint32_t revision);
+BOOL32 InitializeAcl(void *acl, uint32_t len, uint32_t revision) {
+    uint16_t *w = (uint16_t *)acl;
+
+    if (len < 8u) {
+        set_last_error(122u);   /* ERROR_INSUFFICIENT_BUFFER */
+        return 0;
+    }
+    if (len > 0xFFFFu || revision < 2u || revision > 4u) {
+        set_last_error(87u);    /* ERROR_INVALID_PARAMETER */
+        return 0;
+    }
+    w[0] = (uint16_t)revision;
+    w[1] = (uint16_t)(len & ~3u);
+    w[2] = 0;
+    w[3] = 0;
+    return 1;
+}
+
 BOOL32 SetSecurityDescriptorDacl(void *sd, BOOL32 present, void *dacl, BOOL32 defaulted) {
     uint8_t *p = (uint8_t *)sd;
     uint16_t control = *(uint16_t *)(void *)(p + 2);

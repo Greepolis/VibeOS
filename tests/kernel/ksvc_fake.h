@@ -51,6 +51,7 @@ struct ks_regs {
 /* The fake's vector registers: what ks_fpu_save writes out and ks_fpu_restore
  * reads back. */
 extern unsigned char g_kf_fpu[512];
+struct ks_regs *kf_task_regs(int slot);   /* a suspended task's user registers */
 /* Why a pending signal was raised, as the fake keeps it. */
 const vibeos_siginfo_t *kf_siginfo(int slot, uint32_t sig);
 
@@ -147,6 +148,7 @@ uint64_t kf_exit_code(void);
 void kf_cpu(uint32_t ticks, int user);
 /* The frame the last call returned with: where it resumes (rt_sigreturn). */
 const struct ks_regs *kf_last_frame(void);
+struct ks_regs *kf_last_frame_mut(void);   /* to hand to a fault, as the machine would */
 const char *kf_panic_reason(void);
 uint32_t kf_illegal_transitions(void);
 

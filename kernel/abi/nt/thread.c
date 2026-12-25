@@ -955,6 +955,31 @@ static long nt_get_current_processor_number(void) {
  * first suspension stops the thread, by the machinery SIGSTOP uses - on its
  * way out of the kernel, at its next tick or system call - but that thread
  * alone: a SIGSTOP is its process's, and stopped whoever asked with it. */
+static uint32_t thread_suspend(const thread_view_t *v, uint32_t *prev_out) {
+    uint32_t st = VIBEOS_STATUS_SUCCESS, prev = 0;
+
+    ks_lock(ks_sched_lock(), __func__);
+    if (!thread_live(v)) {
+        st = VIBEOS_STATUS_THREAD_IS_TERMINATING;
+    } else if ((prev = ks_id(v->slot)->nt_suspend) >= NT_MAXIMUM_SUSPEND_COUNT) {
+        st = VIBEOS_STATUS_SUSPEND_COUNT_EXCEEDED;
+    } else {
+        ks_id(v->slot)->nt_suspend = prev + 1u;
+        /* Stopped in the same critical section that found it alive: sent
+         * after the unlock, the slot could be another thread's by then
+         * (v8 review, M-135). */
+        if (prev == 0u && vibeos_task_state((uint32_t)v->slot) != VIBEOS_TASK_SETUP) {
+            vibeos_siginfo_t why = { 0 };
+
+            why.from = VIBEOS_SIG_FROM_SUSPEND;
+            (void)ks_signal_send(v->slot, VIBEOS_SIGSTOP, &why);
+        }
+    }
+    ks_unlock(ks_sched_lock());
+    *prev_out = prev;
+    return st;
+}
+
 static long nt_suspend_thread(uint64_t h, uint64_t prev_u) {
     thread_view_t v;
     uint32_t st = thread_view(h, NT_THREAD_SUSPEND_RESUME, &v), prev = 0;
@@ -962,24 +987,7 @@ static long nt_suspend_thread(uint64_t h, uint64_t prev_u) {
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
-    ks_lock(ks_sched_lock(), __func__);
-    if (!thread_live(&v)) {
-        st = VIBEOS_STATUS_THREAD_IS_TERMINATING;
-    } else if ((prev = ks_id(v.slot)->nt_suspend) >= NT_MAXIMUM_SUSPEND_COUNT) {
-        st = VIBEOS_STATUS_SUSPEND_COUNT_EXCEEDED;
-    } else {
-        ks_id(v.slot)->nt_suspend = prev + 1u;
-        /* Stopped in the same critical section that found it alive: sent
-         * after the unlock, the slot could be another thread's by then
-         * (v8 review, M-135). */
-        if (prev == 0u && vibeos_task_state((uint32_t)v.slot) != VIBEOS_TASK_SETUP) {
-            vibeos_siginfo_t why = { 0 };
-
-            why.from = VIBEOS_SIG_FROM_SUSPEND;
-            (void)ks_signal_send(v.slot, VIBEOS_SIGSTOP, &why);
-        }
-    }
-    ks_unlock(ks_sched_lock());
+    st = thread_suspend(&v, &prev);
     thread_unview(&v);
     if (st == VIBEOS_STATUS_SUCCESS && prev_u != 0u && nt_copy_out(prev_u, &prev, 4u) != 0) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
@@ -1061,10 +1069,8 @@ static long nt_alert_resume_thread(uint64_t h, uint64_t prev_u) {
 
 /* ---- a thread's registers ----------------------------------------------------------------
  *
- * CONTEXT for the calling thread, from the registers it entered the call with.
- * Another thread's saved registers are on its kernel stack where the switch
- * left them, and reaching them is a ks_ service of its own: NOT_IMPLEMENTED
- * until then, said rather than invented. */
+ * CONTEXT for the calling thread, from the registers it entered the call with,
+ * and for another from where it was stopped (ks_suspended_regs, WO-007). */
 
 #define NT_CONTEXT_CONTROL  0x00100001u
 #define NT_CONTEXT_INTEGER  0x00100002u
@@ -1168,17 +1174,89 @@ int nt_context_fpu_in(uint64_t ctx_u, uint32_t flags) {
     return 0;
 }
 
+/* Another thread's CONTEXT, read into `ctx_u` or taken from it. One that runs is
+ * suspended for as long as it takes, as Windows interrupts it with an APC of its
+ * own: what is read is one moment's, and what is written is what it goes on from. */
+static uint32_t thread_context_other(const thread_view_t *v, uint64_t ctx_u, int set) {
+    uint8_t ctx[0x100], fpu[512];
+    vibeos_uregs_t r;
+    uint32_t flags, prev, st, i;
+    int got;
+
+    if (!nt_user_ok(ctx_u, NT_CONTEXT_FLTSAVE + sizeof(fpu), !set) || nt_copy_in(ctx, ctx_u, sizeof(ctx)) != 0) {
+        return VIBEOS_STATUS_ACCESS_VIOLATION;
+    }
+    flags = (uint32_t)ctx[0x30] | (uint32_t)ctx[0x31] << 8 | (uint32_t)ctx[0x32] << 16 | (uint32_t)ctx[0x33] << 24;
+    st = thread_suspend(v, &prev);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return st;
+    }
+    while ((got = ks_suspended_regs(v->slot, v->seq, 0, &r, fpu)) == 0) {
+        if (nt_interrupted(ks_current())) {
+            got = -1;   /* this thread is ending: nobody reads the status */
+            break;
+        }
+        ks_wait_tick();
+    }
+    st = got < 0 ? VIBEOS_STATUS_THREAD_IS_TERMINATING : VIBEOS_STATUS_SUCCESS;
+    if (st == VIBEOS_STATUS_SUCCESS && set) {
+        nt_context_to_regs(ctx, &r, flags);
+        if ((flags & NT_CONTEXT_FLOATING_POINT) == NT_CONTEXT_FLOATING_POINT &&
+            nt_copy_in(fpu, ctx_u + NT_CONTEXT_FLTSAVE, sizeof(fpu)) != 0) {
+            st = VIBEOS_STATUS_ACCESS_VIOLATION;
+        } else if (ks_suspended_regs(v->slot, v->seq, 1, &r, fpu) != 1) {
+            st = VIBEOS_STATUS_INVALID_PARAMETER;
+        }
+    }
+    (void)thread_resume(v, &prev);
+    if (st != VIBEOS_STATUS_SUCCESS || set) {
+        return st;
+    }
+    for (i = 0x48u; i < 0x78u; i++) {
+        ctx[i] = 0;   /* no debug registers */
+    }
+    nt_context_from_regs(&r, ctx, flags);
+    if ((flags & NT_CONTEXT_FLOATING_POINT) == NT_CONTEXT_FLOATING_POINT) {
+        for (i = 0; i < 4u; i++) {
+            ctx[NT_CONTEXT_MXCSR + i] = fpu[24u + i];
+        }
+        if (nt_copy_out(ctx_u + NT_CONTEXT_FLTSAVE, fpu, sizeof(fpu)) != 0) {
+            return VIBEOS_STATUS_ACCESS_VIOLATION;
+        }
+    }
+    return nt_copy_out(ctx_u, ctx, sizeof(ctx)) == 0 ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_ACCESS_VIOLATION;
+}
+
+/* The status of the call when `h` is another thread's, or 1 when it is the
+ * caller's - by the pseudo-handle or a real one. */
+static long thread_context_by_handle(uint64_t h, uint64_t ctx_u, int set) {
+    thread_view_t v;
+    uint32_t st = thread_view(h, set ? NT_THREAD_SET_CONTEXT : NT_THREAD_GET_CONTEXT, &v);
+
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return NT_STATUS(st);
+    }
+    if (v.slot == ks_current() && thread_live(&v)) {
+        thread_unview(&v);
+        return 1;
+    }
+    st = thread_context_other(&v, ctx_u, set);
+    thread_unview(&v);
+    return NT_STATUS(st);
+}
+
 /* NtGetContextThread(ThreadHandle, Context). */
 static long nt_get_context_thread(ks_regs_t *frame, uint64_t h, uint64_t ctx_u) {
+    const long other = thread_context_by_handle(h, ctx_u, 0);
     uint8_t ctx[0x100];
     vibeos_uregs_t r;
     uint32_t flags = 0, i;
 
+    if (other != 1) {
+        return other;
+    }
     if (nt_copy_in(&flags, ctx_u + 0x30u, 4u) != 0) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
-    }
-    if (h != VIBEOS_NT_CURRENT_THREAD) {
-        return NT_STATUS(VIBEOS_STATUS_NOT_IMPLEMENTED);   /* another thread's: see above */
     }
     if (nt_copy_in(ctx, ctx_u, sizeof(ctx)) != 0) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
@@ -1198,12 +1276,13 @@ static long nt_get_context_thread(ks_regs_t *frame, uint64_t h, uint64_t ctx_u) 
 /* NtSetContextThread(ThreadHandle, Context): the calling thread resumes from
  * the context - as NtContinue does - for the parts its flags name. */
 static long nt_set_context_thread(ks_regs_t *frame, uint64_t h, uint64_t ctx_u) {
+    const long other = thread_context_by_handle(h, ctx_u, 1);
     uint8_t ctx[0x100];
     vibeos_uregs_t r;
     uint32_t flags;
 
-    if (h != VIBEOS_NT_CURRENT_THREAD) {
-        return NT_STATUS(VIBEOS_STATUS_NOT_IMPLEMENTED);
+    if (other != 1) {
+        return other;
     }
     if (nt_copy_in(ctx, ctx_u, sizeof(ctx)) != 0) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);

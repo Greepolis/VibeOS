@@ -19,8 +19,9 @@
  * and writes its answers after releasing it: a store into the program's memory
  * can fault into a path that takes that lock (ks_mm_lock).
  *
- * Gaps, named: PAGE_GUARD and PAGE_NOCACHE are recorded and reported, not
- * enforced - a guard page is accessible and raises no STATUS_GUARD_PAGE_VIOLATION.
+ * A guard page is one nobody may touch until somebody does (nt_guard_touched);
+ * a system call given a buffer in one fails, and leaves the guard as it is.
+ * Gaps, named: PAGE_NOCACHE is recorded and reported, not enforced.
  * MEM_TOP_DOWN places as any other request does. ZeroBits is honoured by
  * refusing what the arena cannot place under it, which is everything: the arena
  * is above four gigabytes. MEM_WRITE_WATCH and MEM_LARGE_PAGES are
@@ -52,7 +53,8 @@
  * one of the eight base values, at most one of the caching modifiers, and no
  * guard on a page nobody may touch. `copy_ok` says whether the copy-on-write
  * pair is allowed - not for private memory being allocated, where Windows
- * answers STATUS_INVALID_PAGE_PROTECTION. */
+ * answers STATUS_INVALID_PAGE_PROTECTION. PAGE_GUARD's region allows nothing:
+ * the first touch is what takes the guard away (WO-003). */
 int nt_prot_to_region(uint32_t page, int copy_ok, vibeos_prot_t *out) {
     const uint32_t base = page & 0xFFu;
     const vibeos_prot_t r = (vibeos_prot_t)(VIBEOS_PROT_READ | VIBEOS_PROT_USER);
@@ -84,7 +86,68 @@ int nt_prot_to_region(uint32_t page, int copy_ok, vibeos_prot_t *out) {
         *out = (vibeos_prot_t)(r | VIBEOS_PROT_WRITE | VIBEOS_PROT_EXEC);
         break;
     }
+    if (page & VIBEOS_NT_PAGE_GUARD) {
+        *out = VIBEOS_PROT_NONE;
+    }
     return 0;
+}
+
+static int nt_get64(uint64_t uptr, uint64_t *v);
+static int nt_put64(uint64_t uptr, uint64_t v);
+
+/* The page at `page` of the caller's process as `protect`, under its mm lock. */
+static int nt_page_as(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_t page, uint32_t protect) {
+    vibeos_prot_t prot = VIBEOS_PROT_NONE;
+
+    if (nt_prot_to_region(protect, 1, &prot) != 0 ||
+        vibeos_vma_change(&ps->mm->vmas, page, 0x1000u, VIBEOS_VMA_CHANGE_PROT | VIBEOS_VMA_CHANGE_STATE,
+                          prot, protect, VIBEOS_VMA_DEMAND) != 0) {
+        return -1;
+    }
+    vibeos_umem_protect_vm(v, page, page + 0x1000u, prot);
+    return 0;
+}
+
+/* The program touched `addr` and faulted: was it a guard page? The guard is
+ * gone with the first touch. On the thread's own stack - between the TEB's
+ * bounds - that is the stack growing, and nobody hears of it: the next page
+ * down becomes the guard and the limit moves, until the page above the
+ * reservation's last, which is the overflow. NT_GUARD_*. */
+int nt_guard_touched(uint64_t addr) {
+    const int me = ks_current();
+    const uint64_t page = addr & ~0xFFFull, teb = ks_gs_get(me);
+    vibeos_procstate_t *ps = ks_ps(me);
+    vibeos_vmspace_t v = ks_vm(me);
+    uint64_t top = 0, bottom = 0, ab;
+    const vibeos_vma_t *r;
+    int what = NT_GUARD_NONE;
+
+    /* Read before the lock: a load from the program can fault. */
+    if (nt_get64(teb + VIBEOS_TEB_STACK_BASE, &top) != 0 ||
+        nt_get64(teb + VIBEOS_TEB_DEALLOCATION_STACK, &bottom) != 0) {
+        top = 0;
+    }
+    ks_mm_lock(ps);
+    r = vibeos_vma_find(&ps->mm->vmas, page);
+    if (r && r->state != VIBEOS_VMA_RESERVED && (r->user_prot & VIBEOS_NT_PAGE_GUARD)) {
+        const uint32_t was = r->user_prot;
+
+        ab = r->alloc_base;
+        if (r->state == VIBEOS_VMA_DEMAND && nt_page_as(ps, &v, page, was & ~VIBEOS_NT_PAGE_GUARD) == 0) {
+            what = NT_GUARD_RAISE;
+            if (bottom != 0u && page >= bottom && page < top) {
+                r = page - bottom > 0x1000u ? vibeos_vma_find(&ps->mm->vmas, page - 0x1000u) : 0;
+                what = r && r->alloc_base == ab && r->backing == VIBEOS_BACKING_ANON &&
+                               nt_page_as(ps, &v, page - 0x1000u, was) == 0
+                           ? NT_GUARD_GREW : NT_GUARD_OVERFLOW;
+            }
+        }
+    }
+    ks_mm_unlock(ps);
+    if (what == NT_GUARD_GREW || what == NT_GUARD_OVERFLOW) {
+        (void)nt_put64(teb + VIBEOS_TEB_STACK_LIMIT, page);
+    }
+    return what;
 }
 
 /* A region's protection as Windows reports it: as it was spelled, if it was;
@@ -788,7 +851,7 @@ static long nt_free_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t bas
 static long nt_protect_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t base_u, uint64_t size_u,
                                       uint64_t protect, uint64_t old_u) {
     vibeos_procstate_t *ps;
-    vibeos_prot_t prot;
+    vibeos_prot_t prot, full;
     const vibeos_vma_t *r;
     uint64_t want = 0, size = 0, start, end;
     uint32_t st = VIBEOS_STATUS_SUCCESS, old = 0;
@@ -801,7 +864,9 @@ static long nt_protect_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t 
     if (size == 0u || size > ~0ull - 0xFFFull - want) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);
     }
-    if (nt_prot_to_region((uint32_t)protect, 1, &prot) != 0) {
+    /* `full` is what it allows once a guard is touched, and is judged now. */
+    if (nt_prot_to_region((uint32_t)protect, 1, &prot) != 0 ||
+        nt_prot_to_region((uint32_t)protect & ~VIBEOS_NT_PAGE_GUARD, 1, &full) != 0) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_PAGE_PROTECTION);
     }
     start = want & ~0xFFFull;
@@ -822,7 +887,7 @@ static long nt_protect_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t 
         old = nt_protect_of(r);
         /* What may never be writable - a view of a section opened for reading -
          * is not made so by asking. */
-        for (va = start; (prot & VIBEOS_PROT_WRITE) && va < end; va = c->base + c->len) {
+        for (va = start; (full & VIBEOS_PROT_WRITE) && va < end; va = c->base + c->len) {
             c = vibeos_vma_find(&ps->mm->vmas, va);
             /* nt_in_alloc walked this range under the same lock and found a
              * region at every step - a guarantee held by another function,
@@ -931,8 +996,8 @@ static long nt_query_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t va
 /* Can the page at `va` of the held process be read - or written - by a copy
  * from outside it? Committed, accessible as asked, and made if the region
  * promises it and nobody has touched it yet, as the fault would. Under the mm
- * lock. A view's untouched page, or one in swap, is not reached: the fault
- * that would bring it is the owner's, and the copy reports a partial one.
+ * lock. An image's untouched page is filled and one in swap brought back, as
+ * the owner's own fault would do it (WO-018).
  *
  * A PRESENT region is committed too: its pages were mapped by whoever inserted
  * it - exec's first stack pages, an image's sections. Refusing it refused a
@@ -946,13 +1011,13 @@ static int nt_vm_reach(nt_mm_t *m, uint64_t va, int write) {
         return -1;
     }
     if (r->state == VIBEOS_VMA_PRESENT) {
-        return 0;   /* mapped already; ks_vm_copy takes a copy-on-write page */
+        return ks_vm_bring_in(&m->v, 0, va);   /* mapped already; ks_vm_copy takes a copy-on-write page */
     }
     e = vibeos_vmspace_entry(&m->v, va & ~0xFFFull);
     if ((!e || *e == 0u) && r->backing == VIBEOS_BACKING_ANON) {
         return ks_vm_map_anon(&m->v, va & ~0xFFFull, r->prot);
     }
-    return 0;
+    return ks_vm_bring_in(&m->v, r, va);
 }
 
 /* NtReadVirtualMemory and NtWriteVirtualMemory(ProcessHandle, BaseAddress,

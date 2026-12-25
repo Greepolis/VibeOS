@@ -9,3 +9,22 @@
                 o->u.tm.due += missed * o->u.tm.period;
 +++ new
                 o->u.tm.due += o->u.tm.period;
+
+### a timer's completion routine is never found (WO-008)
+--- old
+            o->u.tm.apc_fired = 1;
++++ new
+            o->u.tm.apc_fired = 0;
+
+### a cancelled timer still calls its routine (WO-008)
+--- old
+    o->u.tm.armed = 0;
+    o->u.tm.apc_fired = 0;
++++ new
+    o->u.tm.armed = 0;
+
+### any thread runs a timer's routine (WO-008)
+--- old
+    if (o->u.tm.apc == 0u || o->u.tm.apc_slot != w->slot || o->u.tm.apc_seq != w->seq) {
++++ new
+    if (o->u.tm.apc == 0u) {

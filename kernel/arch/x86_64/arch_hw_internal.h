@@ -966,7 +966,10 @@ extern volatile uint32_t g_tlb_flush_live;
 extern uint64_t g_cow_copy_changed;
 extern uint64_t g_cow_resolved;
 int hw_handle_cow_fault(uint64_t fault_va, uint64_t error_code, uint64_t rip);
-int hw_demand_file_fill(hw_task_t *t, const vibeos_vma_t *region, uint64_t page_va);
+int hw_demand_file_fill(const vibeos_abi_t *abi, vibeos_hw_aspace_t *as, const vibeos_vma_t *region,
+                        uint64_t page_va);
+/* The page at `va` back from swap: 0, or -1 with the entry as it was. */
+int hw_swap_bring_in(vibeos_vmspace_t *sv, uint64_t va);
 #define PTE_PS      0x080ull            /* 2 MiB page at PD level */
 #define hw_free_page(p) hw_free_page_why((p), __func__)
 #define VIBEOS_HW_LOCK_SPIN_LIMIT 400000000ull

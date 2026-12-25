@@ -140,6 +140,12 @@ typedef struct nt_ob {
             uint32_t state;
             uint64_t due;         /* in ticks                                  */
             uint64_t period;      /* in ticks; 0 for a one-shot timer          */
+            uint64_t apc;         /* its completion routine, 0 for none        */
+            uint64_t apc_ctx;
+            uint64_t apc_at;      /* the due time that called for it, in ticks */
+            int apc_slot;         /* the thread that set it, and which tenancy */
+            uint32_t apc_seq;
+            uint32_t apc_fired;   /* due, and not run yet                      */
         } tm;
         struct {
             nt_keyed_t slot[NT_KEYED_SLOTS];
@@ -287,6 +293,13 @@ uint32_t nt_close_handle(uint64_t h);
  * whether the copy-on-write pair is allowed - by views and protection changes,
  * not by private memory being allocated. */
 int nt_prot_to_region(uint32_t page, int copy_ok, vibeos_prot_t *out);
+/* A fault at `addr`: no guard page, one whose touch the program is told of,
+ * the caller's stack grown - the access is tried again - or at its end. */
+#define NT_GUARD_NONE     0
+#define NT_GUARD_RAISE    1
+#define NT_GUARD_GREW     2
+#define NT_GUARD_OVERFLOW 3
+int nt_guard_touched(uint64_t addr);
 
 /* ---- creating objects and waiting on them (sync.c) ---------------------------------- */
 
@@ -312,6 +325,9 @@ long nt_wait(uint32_t n, const uint64_t *handles, int all, int alertable, uint64
  * the delivery a service's result asks for - USER_APC with an APC queued
  * sends the frame into ntdll for it. */
 int nt_apc_pending(int slot);
+/* A completion routine of a timer the thread set, due and not run: 1, and with
+ * `out` taken - the routine and its three arguments. Under the object lock. */
+int nt_timer_apc(int slot, uint32_t seq, uint64_t out[4]);
 uint32_t nt_alertable_end(int me);
 uint64_t nt_wait_deadline(int64_t t);   /* sync.c: an NT timeout as a tick */
 int nt_signal_ends_wait(int me);        /* sync.c: a signal that must end a wait */

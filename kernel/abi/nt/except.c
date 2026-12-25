@@ -31,6 +31,8 @@
 #define NT_EXC_MISALIGNMENT          0x80000002u
 #define NT_EXC_FLT_INVALID           0xC0000090u
 #define NT_EXC_STACK_OVERFLOW        0xC00000FDu
+#define NT_EXC_GUARD_PAGE            0x80000001u
+#define NT_FLAG_TRAP                 0x100u        /* TF */
 
 static void put32(uint8_t *b, uint32_t at, uint32_t v) {
     uint32_t i;
@@ -73,6 +75,7 @@ static int exception_enter(ks_regs_t *frame, const uint8_t *record, const uint8_
         return -1;
     }
     ks_regs_get(frame, &r);
+    r.rflags &= ~(uint64_t)NT_FLAG_TRAP;   /* the dispatcher is not stepped through */
     r.rip = img->entry;
     r.rsp = sp;
     r.rcx = NT_EXCEPTION_ENTRY_MARK;
@@ -83,7 +86,7 @@ static int exception_enter(ks_regs_t *frame, const uint8_t *record, const uint8_
 
 /* What a vector is, to Windows, and the parameters an access violation adds:
  * 0 read, 1 write, 8 an instruction fetch, then the address. */
-static void exception_record_of(const vibeos_siginfo_t *why, uint64_t rip, uint8_t *rec) {
+static void exception_record_of(const vibeos_siginfo_t *why, uint64_t rip, int guard, uint8_t *rec) {
     uint32_t code, i, nparams = 0;
 
     for (i = 0; i < NT_RECORD_SIZE; i++) {
@@ -99,9 +102,12 @@ static void exception_record_of(const vibeos_siginfo_t *why, uint64_t rip, uint8
         case 13u: code = NT_EXC_ACCESS_VIOLATION; break;   /* a general protection fault */
         default:  code = NT_EXC_ACCESS_VIOLATION; break;
     }
+    if (guard != NT_GUARD_NONE) {
+        code = guard == NT_GUARD_OVERFLOW ? NT_EXC_STACK_OVERFLOW : NT_EXC_GUARD_PAGE;
+    }
     put32(rec, 0x00u, code);
     put64(rec, 0x10u, rip);   /* ExceptionAddress */
-    if (code == NT_EXC_ACCESS_VIOLATION) {
+    if (code == NT_EXC_ACCESS_VIOLATION || code == NT_EXC_GUARD_PAGE) {
         uint64_t kind = 0, addr = why->trapno == 14u ? why->addr : ~0ull;
 
         if (why->trapno == 14u) {
@@ -118,9 +124,16 @@ int vibeos_nt_fault(struct ks_regs *frame, const struct vibeos_siginfo *why) {
     uint8_t rec[NT_RECORD_SIZE], ctx[NT_CONTEXT_SIZE];
     vibeos_uregs_t r;
     uint32_t i;
+    int guard = why->trapno == 14u ? nt_guard_touched(why->addr) : NT_GUARD_NONE;
 
+    if (guard == NT_GUARD_GREW) {
+        return 1;   /* the same instruction again, on a stack a page longer */
+    }
     ks_regs_get(frame, &r);
-    exception_record_of(why, r.rip, rec);
+    exception_record_of(why, r.rip, guard, rec);
+    if (why->trapno == 1u) {
+        r.rflags &= ~(uint64_t)NT_FLAG_TRAP;   /* one step: the handler asks for the next (WO-010) */
+    }
     for (i = 0; i < NT_CONTEXT_SIZE; i++) {
         ctx[i] = 0;
     }

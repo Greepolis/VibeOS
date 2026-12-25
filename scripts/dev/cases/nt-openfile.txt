@@ -217,23 +217,27 @@
 
 ### an NT lock is advisory (W4 step 7)
 --- old
-    if (len == 0u || !f->mnt || vibeos_flk_count() == 0u || at + len - 1u < at) {
+        } else if (nt_lock_refuses(f, write, key, off, len)) {
 +++ new
-    if (1) {
-
+        } else if (0) {
 
 ### an NT shared lock refuses readers (W4 step 7)
 --- old
-                           write ? VIBEOS_FLK_EXCL : VIBEOS_FLK_SHARED, at, at + len - 1u, &held) == 1;
+VIBEOS_FLK_OWNER_NT(f), key, write, at, at + len - 1u);
 +++ new
-                           VIBEOS_FLK_EXCL, at, at + len - 1u, &held) == 1;
+VIBEOS_FLK_OWNER_NT(f), key, 1, at, at + len - 1u);
 
+### a transfer's Key is not asked (WO-006)
+--- old
+VIBEOS_FLK_OWNER_NT(f), key, write, at, at + len - 1u);
++++ new
+VIBEOS_FLK_OWNER_NT(f), 0u * key, write, at, at + len - 1u);
 
 ### NtLockFile takes every lock shared (W4 step 7)
 --- old
-                           exclusive ? VIBEOS_FLK_EXCL : VIBEOS_FLK_SHARED, start, end, 0);
+nt_tgid(), key, exclusive != 0u,
 +++ new
-                           VIBEOS_FLK_SHARED, start, end, 0);
+nt_tgid(), key, 0,
 
 ### NtLockFile does not wait when it may (WO-006)
 --- old
@@ -250,16 +254,15 @@
 
 ### NtUnlockFile gives back what another handle locked (W4 step 7)
 --- old
-        held.owner != VIBEOS_FLK_OWNER_NT(f) || held.start != start || held.end != end) {
+    if (!f->mnt || vibeos_flk_nt_unlock(f->mnt, f->node, VIBEOS_FLK_OWNER_NT(f), key, start, len) != 0) {
 +++ new
-        held.start != start || held.end != end) {
-
+    if (!f->mnt) {
 
 ### NtUnlockFile gives back part of a lock (W4 step 7)
 --- old
-        held.owner != VIBEOS_FLK_OWNER_NT(f) || held.start != start || held.end != end) {
+VIBEOS_FLK_OWNER_NT(f), key, start, len) != 0) {
 +++ new
-        held.owner != VIBEOS_FLK_OWNER_NT(f)) {
+VIBEOS_FLK_OWNER_NT(f), key, start, len + 2u) != 0) {
 
 ### a file service ignores what its handle was granted (v7 review)
 --- old
@@ -336,9 +339,9 @@
 
 ### every NT process's locks are counted as one process's (v7 review)
 --- old
-    r = vibeos_flk_set(VIBEOS_FLK_RECORD, f->mnt, f->node, VIBEOS_FLK_OWNER_NT(f), nt_tgid(),
+VIBEOS_FLK_OWNER_NT(f), nt_tgid(), key,
 +++ new
-    r = vibeos_flk_set(VIBEOS_FLK_RECORD, f->mnt, f->node, VIBEOS_FLK_OWNER_NT(f), 0u * nt_tgid(),
+VIBEOS_FLK_OWNER_NT(f), 0u * nt_tgid(), key,
 
 ### FILE_CREATE follows a dangling link (v7 review)
 --- old

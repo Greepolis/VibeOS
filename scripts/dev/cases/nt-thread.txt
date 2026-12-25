@@ -66,9 +66,9 @@
 
 ### the suspend count is not counted (W5 step 3)
 --- old
-        ks_id(v.slot)->nt_suspend = prev + 1u;
+        ks_id(v->slot)->nt_suspend = prev + 1u;
 +++ new
-        ks_id(v.slot)->nt_suspend = 1u;
+        ks_id(v->slot)->nt_suspend = 1u;
 
 ### the first resume starts a thread suspended twice (W5 step 3)
 --- old
@@ -168,3 +168,23 @@
     if (mask == 0u || (mask & ~all) != 0u) {
 +++ new
     if (mask == 0u) {
+
+### another thread's context is not written (WO-007)
+--- old
+        nt_context_to_regs(ctx, &r, flags);
+        if ((flags
++++ new
+        if ((flags
+
+### a thread is left suspended by a look at its context (WO-007)
+--- old
+    (void)thread_resume(v, &prev);
+    if (st != VIBEOS_STATUS_SUCCESS || set) {
++++ new
+    if (st != VIBEOS_STATUS_SUCCESS || set) {
+
+### a context call names the caller whatever handle it is given (WO-007)
+--- old
+    if (v.slot == ks_current() && thread_live(&v)) {
++++ new
+    if (thread_live(&v)) {

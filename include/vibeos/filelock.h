@@ -79,6 +79,22 @@ int vibeos_flk_set(uint32_t space, const void *fs, uint64_t node, uint64_t owner
 int vibeos_flk_test(uint32_t space, const void *fs, uint64_t node, uint64_t owner,
                     uint32_t type, uint64_t start, uint64_t end, vibeos_flk_info_t *out);
 
+/* A Windows handle's locks (WO-006). They stand as they were taken, each under
+ * its Key: an exclusive one is refused by anything on its range, the handle's
+ * own included, a shared one by another owner's exclusive. A lock of no bytes
+ * takes its place among the others and stops no transfer. 0, -EAGAIN with one
+ * in the way, or -ENOLCK. The unlock names a lock exactly - range and Key -
+ * and gives back one, an exclusive one first; -EINVAL if there is none. */
+int vibeos_flk_nt_lock(const void *fs, uint64_t node, uint64_t owner, uint32_t pid, uint32_t key,
+                       int exclusive, uint64_t start, uint64_t len);
+int vibeos_flk_nt_unlock(const void *fs, uint64_t node, uint64_t owner, uint32_t key,
+                         uint64_t start, uint64_t len);
+/* Does a lock refuse this transfer through a Windows handle? They are
+ * mandatory: an exclusive one lets through only its own handle under its own
+ * Key, a shared one lets nobody write - whoever holds it. */
+int vibeos_flk_nt_refuses(const void *fs, uint64_t node, uint64_t owner, uint32_t key, int write,
+                          uint64_t start, uint64_t end);
+
 /* Everything an owner holds: on one file, or everywhere. Both also end any
  * wait the owner had recorded. */
 void vibeos_flk_drop_file(uint64_t owner, const void *fs, uint64_t node);

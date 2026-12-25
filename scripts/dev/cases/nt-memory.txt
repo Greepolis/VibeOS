@@ -306,6 +306,32 @@
 
 ### the parameter count is read as 64 bits
 --- old
-                                    NT_ARG32(6))) \
+                                    NT_ARG32(6)))
 +++ new
-                                    ARG(6))) \
+                                    ARG(6)))
+
+### a guard page can be touched (WO-003)
+--- old
+    if (page & VIBEOS_NT_PAGE_GUARD) {
+        *out = VIBEOS_PROT_NONE;
++++ new
+    if (0) {
+        *out = VIBEOS_PROT_NONE;
+
+### the guard stays after the touch (WO-003)
+--- old
+nt_page_as(ps, &v, page, was & ~VIBEOS_NT_PAGE_GUARD) == 0) {
++++ new
+nt_page_as(ps, &v, page, was) == 0) {
+
+### a stack that grows has no guard below it (WO-003)
+--- old
+                               nt_page_as(ps, &v, page - 0x1000u, was) == 0
++++ new
+                               nt_page_as(ps, &v, page - 0x1000u, was & ~VIBEOS_NT_PAGE_GUARD) == 0
+
+### a stack grows past its reservation's last page (WO-003)
+--- old
+                r = page - bottom > 0x1000u ? vibeos_vma_find(&ps->mm->vmas, page - 0x1000u) : 0;
++++ new
+                r = vibeos_vma_find(&ps->mm->vmas, page - 0x1000u);

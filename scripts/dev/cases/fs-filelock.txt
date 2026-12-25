@@ -19,7 +19,7 @@
 
 ### an owner's own lock is in its way
 --- old
-        if (!on_file(e, space, fs, node) || e->owner == owner) {
+        if (!on_file(e, space, fs, node) || e->owner == owner || e->empty) {
             continue;
         }
         if (e->end < start || e->start > end) {
@@ -131,9 +131,32 @@
 +++ new
         if ((type == VIBEOS_FLK_EXCL || e->type == VIBEOS_FLK_EXCL) && !first) {
 
-### a Windows handle's touching locks are joined (v7 review)
+### a Windows handle's exclusive lock ignores the handle's own (WO-006)
 --- old
-            if ((owner >> 62) == 3u) {
-                break;
-            }
+        if (exclusive || (e->type == VIBEOS_FLK_EXCL && e->owner != owner)) {
 +++ new
+        if (e->owner != owner && (exclusive || e->type == VIBEOS_FLK_EXCL)) {
+
+### a Windows unlock ignores the Key (WO-006)
+--- old
+e->owner == owner && e->key == key &&
++++ new
+e->owner == owner &&
+
+### a Windows unlock gives back the shared lock before the exclusive one (WO-006)
+--- old
+            (!found || e->type == VIBEOS_FLK_EXCL)) {
++++ new
+            (!found || e->type != VIBEOS_FLK_EXCL)) {
+
+### a Windows lock of no bytes stops a transfer (WO-006)
+--- old
+        if (!on_file(e, VIBEOS_FLK_RECORD, fs, node) || e->empty || e->end < start || e->start > end) {
++++ new
+        if (!on_file(e, VIBEOS_FLK_RECORD, fs, node) || e->end < start || e->start > end) {
+
+### the holder of a shared Windows lock writes through it (WO-006)
+--- old
+e->key != key : write != 0;
++++ new
+e->key != key : write != 0 && e->owner != owner;

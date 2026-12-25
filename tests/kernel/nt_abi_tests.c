@@ -917,6 +917,8 @@ static void t_create_file(void) {
 
 /* NtReadFile or NtWriteFile of `len` bytes at `buf`, at *offset when `offset`
  * is not null, with `event` for completion. The status, and the count. */
+static uint32_t g_rw_key;   /* the transfer's Key, 0 for none given */
+
 static long rw_file(int write, uint64_t h, uint64_t event, uint64_t buf, uint32_t len,
                     const uint64_t *offset, uint64_t *count) {
     uint64_t iosb = kf_ualloc(16), off = 0;
@@ -932,6 +934,10 @@ static long rw_file(int write, uint64_t h, uint64_t event, uint64_t buf, uint32_
     rest[2] = len;
     rest[3] = off;
     rest[4] = 0;
+    if (g_rw_key != 0u) {
+        rest[4] = kf_ualloc(4);
+        *(uint32_t *)kf_uptr(rest[4]) = g_rw_key;
+    }
     kf_next_sp(stack_args(rest, 5));
     r = nt(write ? VIBEOS_NT_NR_NtWriteFile : VIBEOS_NT_NR_NtReadFile, h, event, 0, 0, 0);
     *count = ((uint64_t *)kf_uptr(iosb))[1];
@@ -1609,6 +1615,7 @@ static void t_names(void) {
 /* NtLockFile (lock) or NtUnlockFile on [off, off + len) through `h`. */
 static uint64_t g_lock_now = 1;   /* FailImmediately */
 static uint64_t g_unlock_h;
+static uint32_t g_lock_key;
 
 static long lock_file(int lock, uint64_t h, uint64_t off, uint64_t len, int exclusive) {
     uint64_t iosb = kf_ualloc(16), o = kf_ualloc(8), l = kf_ualloc(8);
@@ -1616,12 +1623,12 @@ static long lock_file(int lock, uint64_t h, uint64_t off, uint64_t len, int excl
     *(uint64_t *)kf_uptr(o) = off;
     *(uint64_t *)kf_uptr(l) = len;
     if (lock) {
-        uint64_t rest[6] = { iosb, o, l, 0, g_lock_now, (uint64_t)exclusive };
+        uint64_t rest[6] = { iosb, o, l, g_lock_key, g_lock_now, (uint64_t)exclusive };
 
         kf_next_sp(stack_args(rest, 6));
         return nt(VIBEOS_NT_NR_NtLockFile, h, 0, 0, 0, 0);
     } else {
-        uint64_t rest[1] = { 0 };
+        uint64_t rest[1] = { g_lock_key };
 
         kf_next_sp(stack_args(rest, 1));
         return nt(VIBEOS_NT_NR_NtUnlockFile, h, iosb, o, l, 0);
@@ -1728,6 +1735,38 @@ static void t_share_and_locks(void) {
                (off = 0, rw_file(0, b, 0, buf, 4, &off, &n)) == ST(VIBEOS_STATUS_SUCCESS) &&
                (off = 0, rw_file(1, b, 0, buf, 4, &off, &n)) == ST(VIBEOS_STATUS_FILE_LOCK_CONFLICT),
            "a shared lock lets others read and not write");
+    expect((off = 0, rw_file(1, a, 0, buf, 4, &off, &n)) == ST(VIBEOS_STATUS_FILE_LOCK_CONFLICT),
+           "nor its own holder write (WO-006)");
+    /* WO-006: locks stand as they were taken, each under its Key. */
+    expect(lock_file(1, a, 200, 8, 1) == ST(VIBEOS_STATUS_SUCCESS) &&
+               lock_file(1, a, 204, 2, 1) == ST(VIBEOS_STATUS_LOCK_NOT_GRANTED) &&
+               lock_file(1, b, 204, 2, 0) == ST(VIBEOS_STATUS_LOCK_NOT_GRANTED) &&
+               lock_file(1, a, 200, 8, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "an exclusive lock is refused over the handle's own, a shared one is not");
+    expect(lock_file(0, a, 200, 8, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               lock_file(1, b, 200, 8, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               lock_file(0, b, 200, 8, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               lock_file(0, a, 200, 8, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               lock_file(0, a, 200, 8, 0) == ST(VIBEOS_STATUS_RANGE_NOT_LOCKED),
+           "with both on one range the exclusive one is given back first");
+    g_lock_key = 7;
+    expect(lock_file(1, a, 300, 4, 1) == ST(VIBEOS_STATUS_SUCCESS) &&
+               (off = 300, rw_file(1, a, 0, buf, 4, &off, &n)) == ST(VIBEOS_STATUS_FILE_LOCK_CONFLICT) &&
+               (g_rw_key = 7, rw_file(1, a, 0, buf, 4, &off, &n)) == ST(VIBEOS_STATUS_SUCCESS),
+           "under a Key only a transfer that gives it gets through");
+    g_rw_key = 0;
+    g_lock_key = 0;
+    expect(lock_file(0, a, 300, 4, 0) == ST(VIBEOS_STATUS_RANGE_NOT_LOCKED) &&
+               (g_lock_key = 7, lock_file(0, a, 300, 4, 0)) == ST(VIBEOS_STATUS_SUCCESS),
+           "and only an unlock that gives it takes it back");
+    g_lock_key = 0;
+    expect(lock_file(1, a, 400, 0, 1) == ST(VIBEOS_STATUS_SUCCESS) &&
+               lock_file(1, a, 398, 4, 1) == ST(VIBEOS_STATUS_LOCK_NOT_GRANTED) &&
+               lock_file(1, a, 390, 10, 1) == ST(VIBEOS_STATUS_SUCCESS) &&
+               (off = 400, rw_file(1, b, 0, buf, 4, &off, &n)) == ST(VIBEOS_STATUS_SUCCESS) &&
+               lock_file(0, a, 400, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               lock_file(0, a, 390, 10, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "a lock of no bytes keeps its place from other locks, and stops no transfer");
     expect(nt(VIBEOS_NT_NR_NtClose, a, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
                (off = 0, rw_file(1, b, 0, buf, 4, &off, &n)) == ST(VIBEOS_STATUS_SUCCESS),
            "and goes with its handle");
@@ -2463,6 +2502,28 @@ static void t_thread_info(void) {
         (void)ks_signal_send(me, VIBEOS_SIGCONT, 0);
         ks_id(me)->sig_pending = 0;
         expect(ks_id(child)->signal_stopped == 1u, "SIGCONT does not end a suspension");
+        {
+            /* WO-007: a stopped thread's registers, read and changed. */
+            uint64_t ctx = (kf_ualloc(0x4E0) + 15u) & ~15ull;
+            uint8_t *c = (uint8_t *)kf_uptr(ctx);
+
+            kf_task_regs(child)->ip = 0x4321u;
+            kf_task_regs(child)->other[9] = 0xBBu;   /* rbx */
+            *(uint32_t *)(c + 0x30) = 0x0010000Bu;
+            expect(nt(VIBEOS_NT_NR_NtGetContextThread, h, ctx, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       *(uint64_t *)(c + 0xF8) == 0x4321u && *(uint64_t *)(c + 0x90) == 0xBBu &&
+                       ks_id(child)->nt_suspend == 1u && ks_id(child)->signal_stopped == 1u,
+                   "NtGetContextThread reads a suspended thread's registers, and leaves it suspended");
+            *(uint64_t *)(c + 0xF8) = 0x5678u;
+            *(uint64_t *)(c + 0x90) = 0xCCu;
+            *(uint32_t *)(c + 0x30) = 0x00100001u;   /* CONTEXT_CONTROL */
+            expect(nt(VIBEOS_NT_NR_NtSetContextThread, h, ctx, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       kf_task_regs(child)->ip == 0x5678u && kf_task_regs(child)->other[9] == 0xBBu,
+                   "NtSetContextThread changes the parts its flags name, and only those");
+            *(uint64_t *)(c + 0xF8) = ~0ull;
+            expect(nt(VIBEOS_NT_NR_NtSetContextThread, h, ctx, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER) &&
+                       kf_task_regs(child)->ip == 0x5678u, "not to an address no program has");
+        }
         expect(nt(VIBEOS_NT_NR_NtResumeThread, h, prev, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
                    ks_id(child)->signal_stopped == 0u &&
                    vibeos_task_state((uint32_t)child) == VIBEOS_TASK_READY,
@@ -2694,6 +2755,46 @@ static void t_apcs(void) {
            "NtContinue goes back to the context, rax and stack and all");
     expect(nt(VIBEOS_NT_NR_NtTestAlert, 0, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
            "NtTestAlert with nothing queued");
+    {
+        /* WO-008: a timer's completion routine is an APC of whoever set it. */
+        uint64_t out = kf_ualloc(8), due = kf_ualloc(8), h, rest[3] = { 0, 0, 0 };
+        int other = kf_spawn(61, 61);
+
+        expect(nt(VIBEOS_NT_NR_NtCreateTimer, out, 0x001F0003u, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+               "a timer for a completion routine");
+        h = *(uint64_t *)kf_uptr(out);
+        *(int64_t *)kf_uptr(due) = -1;
+        kf_next_sp(stack_args(rest, 3));
+        expect(nt(VIBEOS_NT_NR_NtSetTimer, h, due, routine, 0x77, 0) == ST(VIBEOS_STATUS_SUCCESS),
+               "NtSetTimer takes one");
+        kf_cpu(5u, 0);
+        kf_next_sp(top);
+        expect(nt(VIBEOS_NT_NR_NtDelayExecution, 0, interval, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+               "due, it does not run in a wait that is not alertable");
+        kf_set_current(other);
+        kf_next_sp(top);
+        expect(nt(VIBEOS_NT_NR_NtDelayExecution, 1, interval, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+               "nor in another thread's");
+        kf_set_current(me);
+        kf_next_sp(top);
+        r = nt(VIBEOS_NT_NR_NtDelayExecution, 1, interval, 0, 0, 0);
+        rec = kf_last_frame()->other[0];
+        expect(r == ST(VIBEOS_STATUS_USER_APC) && kf_peek(rec, &v, 8) == 0 && v == routine &&
+                   kf_peek(rec + 8, &v, 8) == 0 && v == 0x77u && kf_peek(rec + 24, &v, 8) == 0 &&
+                   v > 0x01000000u && v < 0x02000000u,
+               "it runs in the setter's alertable wait, with its context and the time it was due");
+        kf_next_sp(top);
+        expect(nt(VIBEOS_NT_NR_NtDelayExecution, 1, interval, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+               "and once");
+        kf_next_sp(stack_args(rest, 3));
+        (void)nt(VIBEOS_NT_NR_NtSetTimer, h, due, routine, 0x77, 0);
+        kf_cpu(5u, 0);
+        expect(wait1(h, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   nt(VIBEOS_NT_NR_NtCancelTimer, h, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   (kf_next_sp(top), nt(VIBEOS_NT_NR_NtDelayExecution, 1, interval, 0, 0, 0)) ==
+                       ST(VIBEOS_STATUS_SUCCESS),
+               "a cancel takes back the call that had not been made");
+    }
     ks_id(me)->nt_alerted = 1;
     kf_next_sp(top);
     expect(nt(VIBEOS_NT_NR_NtDelayExecution, 1, interval, 0, 0, 0) == ST(VIBEOS_STATUS_ALERTED) &&
@@ -3979,6 +4080,25 @@ static void t_virtual_memory(void) {
               VIBEOS_NT_MEM_RELEASE, 0) == ST(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH),
            "a handle that is not a process's (the console's) is refused for its type");
 
+    {
+        /* WO-019: address space released is room again once the cursor has been
+         * to the top. Four times three tenths of the arena, one at a time. */
+        const uint64_t big = (ks_user_top() - a) / 10u * 3u & ~0xFFFFull;
+        uint64_t p, ps_;
+        uint32_t k, got = 0;
+
+        for (k = 0; k < 8u; k++) {
+            p = 0;
+            ps_ = big;
+            if (valloc(&p, &ps_, 0, VIBEOS_NT_MEM_RESERVE, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_SUCCESS)) {
+                got++;
+                ps_ = 0;
+                (void)vfree(&p, &ps_, VIBEOS_NT_MEM_RELEASE);
+            }
+        }
+        expect(got == 8u, "a reservation released is room for the next, however often");
+    }
+
     /* Protection: of committed pages, the old one the first page's. */
     expect(vprotect(b + 0x2800u, 0x100u, VIBEOS_NT_PAGE_READWRITE, &old) ==
                ST(VIBEOS_STATUS_SUCCESS) && old == VIBEOS_NT_PAGE_READONLY &&
@@ -3990,6 +4110,74 @@ static void t_virtual_memory(void) {
                m.protect == (VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_GUARD) &&
                m.region_size == 0x1000u,
            "PAGE_GUARD is recorded and reported as it was given");
+    {
+        /* WO-003: a guard page faults once, and is an ordinary page after. The
+         * fault is the machine's to raise; here the personality is handed it. */
+        uint64_t stack = kf_ualloc(16384), teb = kf_ualloc(8192), sp, rec, v = 0, was_gs = ks_gs_get(ks_current());
+        vibeos_siginfo_t why;
+        int me = ks_current();
+
+        ks_image(me)->entry = kf_ualloc(16);
+        (void)ks_gs_set(me, teb);
+        sp = (stack + 16384u) & ~0xFull;
+        memset(&why, 0, sizeof(why));
+        why.trapno = 14u;
+        why.fault_err = 6u;   /* a store, from the program */
+        why.addr = b + 0x3010u;
+        expect(kf_poke(b + 0x3010u, &byte, 1) != 0, "a guard page is not there to be touched");
+        kf_next_sp(sp);
+        (void)nt(VIBEOS_NT_NR_NtTestAlert, 0, 0, 0, 0, 0);
+        expect(vibeos_nt_fault(kf_last_frame_mut(), &why) == 1, "the touch is the program's to hear of");
+        rec = kf_last_frame()->other[0];
+        expect(kf_peek(rec, &v, 4) == 0 && (uint32_t)v == 0x80000001u && kf_peek(rec + 0x20u, &v, 8) == 0 &&
+                   v == 1u && kf_peek(rec + 0x28u, &v, 8) == 0 && v == b + 0x3010u,
+               "STATUS_GUARD_PAGE_VIOLATION, a write, and where");
+        expect(vquery(b + 0x3000u, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   m.protect == VIBEOS_NT_PAGE_READWRITE,
+               "and the guard is gone");
+        /* The same page as the top of the thread's own stack: it grows, and
+         * nobody hears of it - until the page above the last. */
+        x = b + 0x4000u;
+        xs = 0x4000u;
+        *(uint64_t *)kf_uptr(teb + VIBEOS_TEB_STACK_BASE) = b + 0x8000u;
+        *(uint64_t *)kf_uptr(teb + VIBEOS_TEB_DEALLOCATION_STACK) = b + 0x4000u;
+        expect(valloc(&x, &xs, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   vprotect(b + 0x6000u, 0x1000u, VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_GUARD, &old) ==
+                       ST(VIBEOS_STATUS_SUCCESS),
+               "a stack with a guard page in it");
+        why.addr = b + 0x6ff8u;
+        kf_next_sp(sp);
+        (void)nt(VIBEOS_NT_NR_NtTestAlert, 0, 0, 0, 0, 0);
+        expect(vibeos_nt_fault(kf_last_frame_mut(), &why) == 1 && kf_last_frame()->sp == sp &&
+                   *(uint64_t *)kf_uptr(teb + VIBEOS_TEB_STACK_LIMIT) == b + 0x6000u &&
+                   vquery(b + 0x5000u, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   m.protect == (VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_GUARD) && m.region_size == 0x1000u,
+               "the stack grows by a page: the limit moves, the guard with it, and no exception");
+        why.addr = b + 0x5ff8u;
+        expect(vibeos_nt_fault(kf_last_frame_mut(), &why) == 1, "at its end");
+        rec = kf_last_frame()->other[0];
+        expect(kf_peek(rec, &v, 4) == 0 && (uint32_t)v == 0xC00000FDu, "it is a stack overflow");
+        (void)ks_gs_set(me, was_gs);
+        x = b + 0x4000u;
+        xs = 0x4000u;
+        (void)vfree(&x, &xs, VIBEOS_NT_MEM_DECOMMIT);
+        (void)vprotect(b + 0x3000u, 0x1000u, VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_GUARD, &old);
+        /* WO-010: a step's context has no trap flag left, and one put there is kept. */
+        why.trapno = 1u;
+        why.addr = 0;
+        kf_next_sp(sp);
+        (void)nt(VIBEOS_NT_NR_NtTestAlert, 0, 0, 0, 0, 0);
+        kf_last_frame_mut()->flags |= 0x100u;
+        expect(vibeos_nt_fault(kf_last_frame_mut(), &why) == 1 && (kf_last_frame()->flags & 0x100u) == 0u &&
+                   kf_peek(kf_last_frame()->arg2 + 0x44u, &v, 4) == 0 && ((uint32_t)v & 0x100u) == 0u,
+               "a single step is delivered with the trap flag taken off");
+        v = (uint32_t)v | 0x100u;
+        rec = kf_last_frame()->arg2;
+        (void)kf_poke(rec + 0x44u, &v, 4);
+        kf_next_sp(kf_last_frame()->sp);
+        (void)nt(VIBEOS_NT_NR_NtContinue, rec, 0, 0, 0, 0);
+        expect((kf_last_frame()->flags & 0x100u) != 0u, "and a handler that puts it back steps again");
+    }
     expect(vprotect(b + 0x1000u, 0x2000u, VIBEOS_NT_PAGE_READWRITE, &old) ==
                ST(VIBEOS_STATUS_NOT_COMMITTED) && old == 0xEEEEu,
            "a range with a reserved page in it is not protected, and nothing is written");

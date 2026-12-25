@@ -64,6 +64,7 @@ RegSetValueExW
 RegSetValueW
 RegUnLoadKeyA
 SetSecurityDescriptorDacl
+InitializeAcl
 GetFileSecurityW
 GetSecurityDescriptorOwner
 LookupAccountSidW

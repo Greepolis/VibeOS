@@ -471,7 +471,7 @@ int ks_demand_fill(int slot, uint64_t va) {
         if (e && *e != 0u) {
             return 0;
         }
-        if (!hw_demand_file_fill(t, r, va & ~0xFFFull)) {
+        if (!hw_demand_file_fill(t->proc.abi, &t->proc.as, r, va & ~0xFFFull)) {
             return -1;
         }
     }
@@ -691,6 +691,34 @@ int ks_vm_copy(vibeos_vmspace_t *v, uint64_t va, void *buf, uint32_t len, int wr
         __builtin_memcpy(buf, page + (va & 0xFFFull), len);
     }
     return 0;
+}
+
+/* The owner's fault, taken for it: its page tables are held and its mm lock is
+ * the caller's, which is what the fault path has too. A page-in lost to the
+ * owner's own is a page that is there. */
+int ks_vm_bring_in(vibeos_vmspace_t *v, const vibeos_vma_t *r, uint64_t va) {
+    const uint64_t page = va & ~0xFFFull;
+    vibeos_hw_aspace_t as;
+    uint32_t tries;
+
+    as.pml4 = v->root;
+    for (tries = 0; tries < 1000u; tries++) {   /* "fault again", bounded: ks_demand_fill */
+        const uint64_t *e = vibeos_vmspace_entry(v, page);
+
+        if (vibeos_vmspace_swap_slot(v, page) >= 0) {
+            if (hw_swap_bring_in(v, page) != 0 && vibeos_vmspace_swap_slot(v, page) >= 0) {
+                return -1;
+            }
+            continue;
+        }
+        if ((e && *e != 0u) || !r || r->backing != VIBEOS_BACKING_FILE || r->state != VIBEOS_VMA_DEMAND) {
+            return 0;
+        }
+        if (!hw_demand_file_fill(g_tasks[ks_current()].proc.abi, &as, r, page)) {
+            return -1;
+        }
+    }
+    return -1;
 }
 
 /* ks_map_anon, into a held address space rather than a slot's. */
@@ -963,11 +991,64 @@ int ks_regs_set(ks_regs_t *regs, const vibeos_uregs_t *in) {
     f->rip = in->rip;
     /* Only user state, and the selectors are the user ones whatever the frame
      * said: nothing read out of user memory may decide privilege. The flags
-     * keep the arithmetic ones, DF and OF; IF is always on, IOPL zero, no trap. */
+     * keep the arithmetic ones, DF, OF and TF - which a program sets for itself
+     * with popf, and which a debugger or a handler that steps sets here (WO-010);
+     * every way into the kernel clears it. IF is always on, IOPL zero. */
     f->cs = VIBEOS_HW_USER_CODE_SEL;
     f->ss = VIBEOS_HW_USER_DATA_SEL;
-    f->rflags = (in->rflags & 0x0000000000000CD5ull) | 0x202ull;
+    f->rflags = (in->rflags & 0x0000000000000DD5ull) | 0x202ull;
     return 0;
+}
+
+/* Where a task's user registers are while it is on no core: in its context, if
+ * it was switched away from in ring 3, or - when that was inside the kernel -
+ * in the frame that took it there. Every way in from ring 3 builds the
+ * same frame at the very top of the task's own kernel stack (isr.S), and it is
+ * what the way out returns through. */
+static vibeos_x86_64_isr_frame_t *hw_user_frame(hw_task_t *t) {
+    if ((t->ctx.cs & 3u) != 0u) {
+        return &t->ctx;
+    }
+    return t->kstack_top == 0u ? 0
+        : (vibeos_x86_64_isr_frame_t *)(uintptr_t)(t->kstack_top - sizeof(vibeos_x86_64_isr_frame_t));
+}
+
+int ks_suspended_regs(int slot, uint32_t seq, int set, vibeos_uregs_t *r, uint8_t *fpu) {
+    hw_task_t *t = &g_tasks[slot];
+    vibeos_x86_64_isr_frame_t *f;
+    int out = -1;
+    uint32_t k;
+
+    ks_irq_off();
+    hw_spin_lock_named(&g_sched_lock, __func__);
+    if (t->alloc_seq == seq && hw_slot_state(slot) != HW_TASK_FREE &&
+        hw_slot_state(slot) != HW_TASK_ZOMBIE && t->proc.as.pml4 != 0) {
+        out = 0;
+        /* Stopped, or never started, or on its way: one preempted in ring 3
+         * runs on until its next entry finds the stop, while one inside the
+         * kernel meets it before it returns. Off its core, or what is saved is
+         * the time before. */
+        if (t->id.nt_suspend != 0u && !__atomic_load_n(&t->on_cpu, __ATOMIC_ACQUIRE) &&
+            (t->id.signal_stopped || hw_slot_state(slot) == (int)VIBEOS_TASK_SETUP || (t->ctx.cs & 3u) == 0u) &&
+            (f = hw_user_frame(t)) != 0 && (f->cs & 3u) != 0u) {
+            out = 1;
+            if (!set) {
+                ks_regs_get((const ks_regs_t *)(const void *)f, r);
+            } else if (ks_regs_set((ks_regs_t *)(void *)f, r) != 0) {
+                out = -2;
+            }
+            for (k = 0; k < 512u && out == 1; k++) {
+                if (set) {
+                    t->fpu[k] = k == 26u || k == 27u ? 0u : fpu[k];   /* MXCSR's reserved half: ks_fpu_restore */
+                } else {
+                    fpu[k] = t->fpu[k];
+                }
+            }
+        }
+    }
+    hw_spin_unlock(&g_sched_lock);
+    ks_irq_on();
+    return out;
 }
 
 /* The kernel is built without SSE (CMakeLists.txt), so while it runs on a

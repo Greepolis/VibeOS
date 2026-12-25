@@ -273,6 +273,11 @@ void ks_aspace_unpin(int pin);
 /* Within one page of a held address space: copy to (write) or from it. 0, or
  * -1 when the page is not there for the user, or not writable. */
 int ks_vm_copy(vibeos_vmspace_t *v, uint64_t va, void *buf, uint32_t len, int write);
+/* The page at `va` of a held address space, back from swap, or made from the
+ * file of `r` when that is a demand region of one (r may be null: swap only).
+ * 0 when there is nothing left to bring, -1 when it could not be. Under that
+ * process's mm lock. */
+int ks_vm_bring_in(vibeos_vmspace_t *v, const vibeos_vma_t *r, uint64_t va);
 /* ks_map_anon into a held address space. */
 int ks_vm_map_anon(vibeos_vmspace_t *v, uint64_t va, vibeos_prot_t prot);
 void ks_drop_aspace(int slot);
@@ -344,6 +349,12 @@ typedef struct {
 
 void ks_regs_get(const ks_regs_t *frame, vibeos_uregs_t *out);
 int ks_regs_set(ks_regs_t *frame, const vibeos_uregs_t *in);
+/* The user registers and the 512-byte FXSAVE area of the task of tenancy `seq`
+ * in `slot`, which somebody has suspended (nt_suspend): read into `r` and
+ * `fpu`, or replaced by them with `set`, under what ks_regs_set lets a program
+ * choose. 1; 0 while it still runs its own code and has to be asked again; -1
+ * when the tenancy has ended, -2 for a resume address that is not a user's. */
+int ks_suspended_regs(int slot, uint32_t seq, int set, vibeos_uregs_t *r, uint8_t *fpu);
 /* The calling task's vector and floating-point state, 512 bytes in the FXSAVE
  * format, to and from user memory at `uaddr` (16-byte aligned). Both 0, or -1:
  * the memory was not there, or the state read back would fault the CPU. A

@@ -73,7 +73,6 @@ extern const char __kernel_image_end[];
 static void hw_tlb_shootdown(uint64_t cr3);
 static int hw_frame_still_mapped(uint64_t phys, uint32_t *out_pid, uint32_t *out_mappers, uint64_t *out_va);
 static void hw_tlbq_put(uint64_t root, uint64_t phys);
-static int hw_swap_bring_in(vibeos_vmspace_t *sv, uint64_t va);
 static int hw_cache_read(void *ctx, uint32_t file_id, uint64_t offset,
                          uint64_t phys);
 static void hw_cache_audit(uint64_t *out_checked, uint64_t *out_bad);
@@ -1367,7 +1366,7 @@ static void hw_swap_in_failed(uint64_t va, int64_t slot, const char *why) {
     vibeos_x86_64_serial_unlock();
 }
 
-static int hw_swap_bring_in(vibeos_vmspace_t *sv, uint64_t va) {
+int hw_swap_bring_in(vibeos_vmspace_t *sv, uint64_t va) {
     int64_t slot = vibeos_vmspace_swap_slot(sv, va);
     void *page;
 
@@ -2772,7 +2771,8 @@ static int hw_stack_may_reach(uint64_t va) {
  * read-only, as exec used to map it - only later (S7 step 2). A moved image's
  * page (HW_IMAGE_RVA_TAG) is private: its personality fills it from the file
  * and relocates it (2026-12-05). */
-int hw_demand_file_fill(hw_task_t *t, const vibeos_vma_t *region, uint64_t page_va) {
+int hw_demand_file_fill(const vibeos_abi_t *abi, vibeos_hw_aspace_t *as, const vibeos_vma_t *region,
+                        uint64_t page_va) {
     uint64_t phys = 0, leaf = PTE_PRESENT | PTE_USER;
     uint32_t fid;
     int done = 0;
@@ -2782,7 +2782,7 @@ int hw_demand_file_fill(hw_task_t *t, const vibeos_vma_t *region, uint64_t page_
     }
     if (region->backing_offset & HW_IMAGE_RVA_TAG) {
         uint64_t rva = (region->backing_offset & ~HW_IMAGE_RVA_TAG) + (page_va - region->base);
-        const hw_personality_t *pers = hw_personality_of_abi(t->proc.abi);
+        const hw_personality_t *pers = hw_personality_of_abi(abi);
         uint8_t *page;
         int rc;
 
@@ -2798,7 +2798,7 @@ int hw_demand_file_fill(hw_task_t *t, const vibeos_vma_t *region, uint64_t page_
             if (region->prot & VIBEOS_PROT_WRITE) {
                 leaf |= PTE_WRITE;
             }
-            if (hw_map_page(&t->proc.as, page_va, (uint64_t)(uintptr_t)page, leaf) == 0) {
+            if (hw_map_page(as, page_va, (uint64_t)(uintptr_t)page, leaf) == 0) {
                 vibeos_exec_stats()->pages_image_faulted++;
                 done = 1;
             }
@@ -2824,7 +2824,7 @@ int hw_demand_file_fill(hw_task_t *t, const vibeos_vma_t *region, uint64_t page_
          * held while the generation still matches is the region's file's. */
         if (hw_file_id_untag(region->backing_id) != fid) {
             vibeos_exec_stats()->pages_file_stale++;
-        } else if (hw_map_page(&t->proc.as, page_va, phys, leaf) == 0) {
+        } else if (hw_map_page(as, page_va, phys, leaf) == 0) {
             vibeos_exec_stats()->pages_file_faulted++;
             vibeos_exec_stats()->pages_from_cache++;
             done = 1;
@@ -2890,7 +2890,7 @@ static int hw_stack_grow(hw_task_t *t, uint64_t fault_va) {
         done = 1;   /* mapped while this waited for the lock */
     } else if (region && region->backing == VIBEOS_BACKING_FILE && region->state == VIBEOS_VMA_DEMAND &&
                (region->prot & VIBEOS_PROT_USER) && !stack) {
-        done = hw_demand_file_fill(t, region, page_va);
+        done = hw_demand_file_fill(t->proc.abi, &t->proc.as, region, page_va);
     } else if (region && region->backing == VIBEOS_BACKING_ANON &&
                (region->prot & VIBEOS_PROT_USER) && region->state != VIBEOS_VMA_RESERVED &&
                (region->state == VIBEOS_VMA_DEMAND || (stack && (region->prot & VIBEOS_PROT_WRITE))) &&

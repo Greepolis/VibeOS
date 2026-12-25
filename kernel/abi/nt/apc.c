@@ -58,6 +58,17 @@ static int apc_take(nt_apc_t *out) {
             found = 1;
         }
     }
+    if (!found) {
+        uint64_t t[4];
+
+        if (nt_timer_apc(me, seq, t)) {
+            out->routine = t[0];
+            out->arg[0] = t[1];
+            out->arg[1] = t[2];
+            out->arg[2] = t[3];
+            found = 1;
+        }
+    }
     nt_ob_unlock();
     return found;
 }
@@ -70,6 +81,7 @@ int nt_apc_pending(int slot) {
     for (i = 0; i < NT_APC_MAX && !any; i++) {
         any = g_apc[i].used && g_apc[i].slot == slot && g_apc[i].seq == seq;
     }
+    any = any || nt_timer_apc(slot, seq, 0);
     nt_ob_unlock();
     return any;
 }
@@ -112,6 +124,7 @@ static int apc_enter(ks_regs_t *frame, const nt_apc_t *a, uint64_t ret) {
         nt_context_fpu_out(ctx_at) != 0) {
         return -1;
     }
+    r.rflags &= ~0x100ull;   /* TF: the routine is not stepped through */
     r.rip = img->entry;
     r.rsp = sp;
     r.rcx = NT_APC_ENTRY_MARK;

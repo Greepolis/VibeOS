@@ -84,22 +84,19 @@ uint32_t nt_status_of_errno(long err) {
  * starts and set as it completes; an APC is W5's, with threads that can be
  * alerted, and is refused rather than never called. A read at or past the end
  * is STATUS_END_OF_FILE with nothing moved. The status block is written last. */
-/* Does another handle's lock refuse this transfer (W4 step 7)? Windows' locks
- * are mandatory: a write meets any lock but our own, a read an exclusive one. */
-static int nt_lock_refuses(vibeos_file_t *f, int write, uint64_t at, uint64_t len) {
-    vibeos_flk_info_t held;
-
+/* Does a lock refuse this transfer (W4 step 7)? Windows' locks are mandatory. */
+static int nt_lock_refuses(vibeos_file_t *f, int write, uint32_t key, uint64_t at, uint64_t len) {
     if (len == 0u || !f->mnt || vibeos_flk_count() == 0u || at + len - 1u < at) {
         return 0;
     }
-    return vibeos_flk_test(VIBEOS_FLK_RECORD, f->mnt, f->node, VIBEOS_FLK_OWNER_NT(f),
-                           write ? VIBEOS_FLK_EXCL : VIBEOS_FLK_SHARED, at, at + len - 1u, &held) == 1;
+    return vibeos_flk_nt_refuses(f->mnt, f->node, VIBEOS_FLK_OWNER_NT(f), key, write, at, at + len - 1u);
 }
 
 static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64_t iosb_u,
-                  uint64_t buf, uint64_t len, uint64_t offp) {
+                  uint64_t buf, uint64_t len, uint64_t offp, uint64_t key_u) {
     vibeos_file_t *f;
     vibeos_nt_iosb_t iosb;
+    uint32_t key = 0;
     uint64_t off = NT_OFF_CURRENT;
     long n;
     uint32_t st, need, pipe = VIBEOS_STATUS_SUCCESS;
@@ -108,7 +105,9 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
     if (apc != 0u) {
         return NT_STATUS(VIBEOS_STATUS_NOT_IMPLEMENTED);
     }
-    if (offp != 0u && nt_copy_in(&off, offp, sizeof(off)) != 0) {
+    if ((offp != 0u && nt_copy_in(&off, offp, sizeof(off)) != 0) ||
+        /* The row has no room for a fourth pointer: judged here. */
+        (key_u != 0u && (!nt_user_ok(key_u, sizeof(key), 0) || nt_copy_in(&key, key_u, sizeof(key)) != 0))) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     end = off == NT_OFF_END;
@@ -132,7 +131,7 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
         /* `len` is the row's NT_ARG32: 32 bits already, decided in one place. */
         if (off != NT_OFF_CURRENT && off != NT_OFF_END) {
             n = -VIBEOS_EINVAL;   /* a console or a pipe has no offsets */
-        } else if (nt_lock_refuses(f, write, f->pos, len)) {
+        } else if (nt_lock_refuses(f, write, key, f->pos, len)) {
             n = 0;
             refused = 1;
         } else if (write) {
@@ -149,7 +148,7 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
         }
         if (off >= 0x8000000000000000ull) {
             n = -VIBEOS_EINVAL;
-        } else if (nt_lock_refuses(f, write, off, len)) {
+        } else if (nt_lock_refuses(f, write, key, off, len)) {
             n = 0;
             refused = 1;
         } else {
@@ -2096,9 +2095,7 @@ static long nt_query_directory_file(uint64_t file, uint64_t event, uint64_t apc,
  * Windows' locks belong to the handle's file object and are mandatory: a read
  * or write through another handle that meets one is refused, not merely
  * advised against. They live in the record-lock table under the description
- * as owner - the OFD rule, which is Windows' - and go when it does. The Key
- * argument, which lets one handle hold locks under several names, is not
- * kept: every lock of a handle is the handle's. */
+ * as owner - the OFD rule, which is Windows' - and go when it does. */
 
 static uint32_t nt_tgid(void) {
     int me = ks_current();
@@ -2106,18 +2103,18 @@ static uint32_t nt_tgid(void) {
     return me >= 0 ? ks_id(me)->tgid : 0u;
 }
 
-static uint32_t nt_lock_range(uint64_t off_u, uint64_t len_u, uint64_t *start, uint64_t *end) {
+static uint32_t nt_lock_range(uint64_t off_u, uint64_t len_u, uint64_t *start, uint64_t *count) {
     uint64_t off, len;
 
     if (nt_copy_in(&off, off_u, 8u) != 0 ||
         nt_copy_in(&len, len_u, 8u) != 0) {
         return VIBEOS_STATUS_ACCESS_VIOLATION;
     }
-    if (len == 0u || off + len - 1u < off) {
-        return VIBEOS_STATUS_INVALID_PARAMETER;   /* nothing, or past the end of numbers */
+    if (len != 0u && off + len - 1u < off) {
+        return VIBEOS_STATUS_INVALID_PARAMETER;   /* past the end of numbers */
     }
     *start = off;
-    *end = off + len - 1u;
+    *count = len;
     return VIBEOS_STATUS_SUCCESS;
 }
 
@@ -2127,8 +2124,8 @@ static uint32_t nt_lock_range(uint64_t off_u, uint64_t len_u, uint64_t *start, u
  * the handle, as nothing completes afterwards here (WO-113). One the table has
  * no room for is not granted, and no wait would change that. */
 static long nt_lock_file(uint64_t file, uint64_t event, uint64_t apc, uint64_t iosb_u, uint64_t off_u,
-                         uint64_t len_u, int wait, uint64_t exclusive) {
-    uint64_t start = 0, end = 0;
+                         uint64_t len_u, uint32_t key, int wait, uint64_t exclusive) {
+    uint64_t start = 0, len = 0;
     uint32_t st, granted = 0;
     vibeos_file_t *f;
     int r;
@@ -2136,7 +2133,7 @@ static long nt_lock_file(uint64_t file, uint64_t event, uint64_t apc, uint64_t i
     if (apc != 0u) {
         return NT_STATUS(VIBEOS_STATUS_NOT_IMPLEMENTED);
     }
-    st = nt_lock_range(off_u, len_u, &start, &end);
+    st = nt_lock_range(off_u, len_u, &start, &len);
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
@@ -2159,8 +2156,8 @@ static long nt_lock_file(uint64_t file, uint64_t event, uint64_t apc, uint64_t i
     /* The process's id: the table bounds what one process holds by it, and
      * with 0 for all, every NT process shared one quarter (v7 review). */
     for (;;) {
-        r = vibeos_flk_set(VIBEOS_FLK_RECORD, f->mnt, f->node, VIBEOS_FLK_OWNER_NT(f), nt_tgid(),
-                           exclusive ? VIBEOS_FLK_EXCL : VIBEOS_FLK_SHARED, start, end, 0);
+        r = vibeos_flk_nt_lock(f->mnt, f->node, VIBEOS_FLK_OWNER_NT(f), nt_tgid(), key, exclusive != 0u,
+                               start, len);
         if (r != -VIBEOS_EAGAIN || !wait || nt_interrupted(ks_current())) {
             break;
         }
@@ -2176,14 +2173,13 @@ static long nt_lock_file(uint64_t file, uint64_t event, uint64_t apc, uint64_t i
 }
 
 /* NtUnlockFile(File, IoStatusBlock, ByteOffset, Length, Key): exactly a range
- * this handle locked. */
-static long nt_unlock_file(uint64_t file, uint64_t iosb_u, uint64_t off_u, uint64_t len_u) {
-    uint64_t start = 0, end = 0;
-    vibeos_flk_info_t held;
+ * this handle locked, under the Key it locked it with. */
+static long nt_unlock_file(uint64_t file, uint64_t iosb_u, uint64_t off_u, uint64_t len_u, uint32_t key) {
+    uint64_t start = 0, len = 0;
     uint32_t st, granted = 0;
     vibeos_file_t *f;
 
-    st = nt_lock_range(off_u, len_u, &start, &end);
+    st = nt_lock_range(off_u, len_u, &start, &len);
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
@@ -2195,18 +2191,10 @@ static long nt_unlock_file(uint64_t file, uint64_t iosb_u, uint64_t off_u, uint6
         vibeos_file_put(f);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
     }
-    /* Is it ours? Asked as somebody else: our own lock is then in the way,
-     * and only a lock that starts and ends where this one does is a lock
-     * Windows would give back - which the table keeps as taken, unjoined to
-     * its neighbours (VIBEOS_FLK_OWNER_NT; v7 review). */
-    if (!f->mnt ||
-        vibeos_flk_test(VIBEOS_FLK_RECORD, f->mnt, f->node, 0u, VIBEOS_FLK_EXCL, start, end, &held) != 1 ||
-        held.owner != VIBEOS_FLK_OWNER_NT(f) || held.start != start || held.end != end) {
+    if (!f->mnt || vibeos_flk_nt_unlock(f->mnt, f->node, VIBEOS_FLK_OWNER_NT(f), key, start, len) != 0) {
         vibeos_file_put(f);
         return NT_STATUS(VIBEOS_STATUS_RANGE_NOT_LOCKED);
     }
-    (void)vibeos_flk_set(VIBEOS_FLK_RECORD, f->mnt, f->node, VIBEOS_FLK_OWNER_NT(f), 0u, VIBEOS_FLK_UNLOCK,
-                         start, end, 0);
     vibeos_file_put(f);
     return nt_iosb_done(iosb_u, VIBEOS_STATUS_SUCCESS, 0u);
 }
@@ -2245,16 +2233,16 @@ static long nt_unlock_file(uint64_t file, uint64_t iosb_u, uint64_t off_u, uint6
                               ARG(8) & 0xFFu, ARG(9), ARG(10) & 0xFFu)) \
     X(VIBEOS_NT_NR_NtLockFile, NtLockFile, FCNTL, \
       PTRS(OUT(4, sizeof(vibeos_nt_iosb_t)), IN(5, 8), IN(6, 8)), \
-      nt_lock_file(ARG(0), ARG(1), ARG(2), ARG(4), ARG(5), ARG(6), (ARG(8) & 0xFFu) == 0u, \
+      nt_lock_file(ARG(0), ARG(1), ARG(2), ARG(4), ARG(5), ARG(6), NT_ARG32(7), (ARG(8) & 0xFFu) == 0u, \
                    ARG(9) & 0xFFu)) \
     X(VIBEOS_NT_NR_NtUnlockFile, NtUnlockFile, FCNTL, \
       PTRS(OUT(1, sizeof(vibeos_nt_iosb_t)), IN(2, 8), IN(3, 8)), \
-      nt_unlock_file(ARG(0), ARG(1), ARG(2), ARG(3))) \
+      nt_unlock_file(ARG(0), ARG(1), ARG(2), ARG(3), NT_ARG32(4))) \
     X(VIBEOS_NT_NR_NtReadFile, NtReadFile, READ, \
       PTRS(OUT(4, sizeof(vibeos_nt_iosb_t)), NT_OUT_BUF(5, 6), IN_OPT(7, 8)), \
-      nt_rw(0, ARG(0), ARG(1), ARG(2), ARG(4), ARG(5), NT_ARG32(6), ARG(7))) \
+      nt_rw(0, ARG(0), ARG(1), ARG(2), ARG(4), ARG(5), NT_ARG32(6), ARG(7), ARG(8))) \
     X(VIBEOS_NT_NR_NtWriteFile, NtWriteFile, WRITE, \
       PTRS(OUT(4, sizeof(vibeos_nt_iosb_t)), NT_IN_BUF(5, 6), IN_OPT(7, 8)), \
-      nt_rw(1, ARG(0), ARG(1), ARG(2), ARG(4), ARG(5), NT_ARG32(6), ARG(7)))
+      nt_rw(1, ARG(0), ARG(1), ARG(2), ARG(4), ARG(5), NT_ARG32(6), ARG(7), ARG(8)))
 
 NT_DEFINE_SERVICES(file, NT_FILE_SERVICES)

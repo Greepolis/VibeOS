@@ -45,6 +45,8 @@ typedef struct {
     int has_as;
     uint64_t user_sp;   /* what ks_set_user_sp asked a new task to start on */
     uint64_t start[5];  /* ks_task_start_win64's ip, sp and three arguments */
+    struct ks_regs regs;          /* a suspended task's, as ks_suspended_regs has them */
+    unsigned char fpu[512];
 } kf_task_t;
 
 #define KF_PROCS 16u
@@ -797,11 +799,17 @@ void kf_fault(uint64_t uaddr, uint64_t len) {
 
 static struct ks_regs g_last_frame;
 const struct ks_regs *kf_last_frame(void) { return &g_last_frame; }
+struct ks_regs *kf_last_frame_mut(void) { return &g_last_frame; }
 
 long kf_call(kf_entry_t entry, uint64_t nr, uint64_t a0, uint64_t a1, uint64_t a2,
              uint64_t a3, uint64_t a4, uint64_t a5, kf_outcome_t *out) {
     uint64_t a[6];
     volatile long r = 0;
+    /* What another task does during a wait may be a call too: the outer one's
+     * way out is put back, or its wait could never be ended. */
+    const int was_in_call = g_in_call;
+    const uint32_t was_idles = g_idles;
+    jmp_buf was_escape;
     int how;
 
     a[0] = a0; a[1] = a1; a[2] = a2; a[3] = a3; a[4] = a4; a[5] = a5;
@@ -811,12 +819,17 @@ long kf_call(kf_entry_t entry, uint64_t nr, uint64_t a0, uint64_t a1, uint64_t a
     g_next_sp_v = 0;
     g_lock_depth = 0;
     g_idles = 0;
+    memcpy(&was_escape, &g_escape, sizeof(was_escape));
     g_in_call = 1;
     how = setjmp(g_escape);
     if (how == 0) {
         r = entry(&g_last_frame, nr, a);
     }
-    g_in_call = 0;
+    g_in_call = was_in_call;
+    if (was_in_call) {
+        memcpy(&g_escape, &was_escape, sizeof(was_escape));
+        g_idles = was_idles;
+    }
     if (out) {
         *out = (kf_outcome_t)how;
     }
@@ -1657,6 +1670,16 @@ int ks_vm_copy(vibeos_vmspace_t *v, uint64_t va, void *buf, uint32_t len, int wr
     }
     return 0;
 }
+/* The fake has no swap and no file pages of its own: a demand region of a file
+ * gives a zeroed page, as ks_demand_fill does. */
+int ks_vm_bring_in(vibeos_vmspace_t *v, const vibeos_vma_t *r, uint64_t va) {
+    const uint64_t *e = vibeos_vmspace_entry(v, va & ~0xFFFull);
+
+    if (r && r->backing == VIBEOS_BACKING_FILE && r->state == VIBEOS_VMA_DEMAND && (!e || *e == 0u)) {
+        return ks_vm_map_anon(v, va & ~0xFFFull, r->prot);
+    }
+    return 0;
+}
 int ks_vm_map_anon(vibeos_vmspace_t *v, uint64_t va, vibeos_prot_t prot) {
     uint64_t phys = vibeos_frame_alloc(VIBEOS_FRAME_ALLOCATED);
 
@@ -1877,7 +1900,7 @@ int ks_regs_set(ks_regs_t *frame, const vibeos_uregs_t *in) {
     frame->arg0 = in->rdi;
     frame->arg1 = in->rsi;
     frame->arg2 = in->rdx;
-    frame->flags = (in->rflags & 0xCD5u) | 0x202u;
+    frame->flags = (in->rflags & 0xDD5u) | 0x202u;
     frame->other[0] = in->r8;  frame->other[1] = in->r9;
     frame->other[2] = in->r10; frame->other[3] = in->r11;
     frame->other[4] = in->r12; frame->other[5] = in->r13;
@@ -1887,6 +1910,27 @@ int ks_regs_set(ks_regs_t *frame, const vibeos_uregs_t *in) {
     return 0;
 }
 unsigned char g_kf_fpu[512];
+struct ks_regs *kf_task_regs(int slot) { return &g_t[slot].regs; }
+int ks_suspended_regs(int slot, uint32_t seq, int set, vibeos_uregs_t *r, uint8_t *fpu) {
+    if (g_t[slot].seq != seq || vibeos_task_state((uint32_t)slot) == VIBEOS_TASK_FREE ||
+        vibeos_task_state((uint32_t)slot) == VIBEOS_TASK_ZOMBIE) {
+        return -1;
+    }
+    if (g_t[slot].id.nt_suspend == 0u ||
+        (!g_t[slot].id.signal_stopped && vibeos_task_state((uint32_t)slot) != VIBEOS_TASK_SETUP)) {
+        return 0;
+    }
+    if (!set) {
+        ks_regs_get(&g_t[slot].regs, r);
+        memcpy(fpu, g_t[slot].fpu, 512);
+        return 1;
+    }
+    if (ks_regs_set(&g_t[slot].regs, r) != 0) {
+        return -2;
+    }
+    memcpy(g_t[slot].fpu, fpu, 512);
+    return 1;
+}
 uint64_t ks_fpu_size(void) { return 512u; }
 int ks_fpu_save(uint64_t uaddr) {
     return vibeos_uaccess_copy((void *)(uintptr_t)uaddr, g_kf_fpu, sizeof(g_kf_fpu)) == 0 ? 0 : -1;

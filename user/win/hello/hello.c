@@ -192,6 +192,8 @@ static const char *sec_check(void) {
 /* A second thread (W5 step 1): it runs, on its own TEB, in this process's
  * memory - it stores what it was given where the first thread reads it - and
  * its handle is signalled when it returns. */
+static const uint8_t g_untouched[0x3000] = { [0 ... 0x2FFF] = 0x5Au };   /* WO-018: read by nobody but the kernel */
+
 static volatile uint64_t g_thread_saw;
 static volatile uint64_t g_thread_teb;
 
@@ -208,13 +210,58 @@ static uint32_t suspend_routine(void *param) {
     return 0;
 }
 
+/* WO-007: one that spins for ever, and where its maker sends it instead. */
+static volatile uint32_t g_spins, g_landed;
+
+static uint32_t spin_routine(void *param) {
+    (void)param;
+    while (g_landed == 0u) {
+        g_spins++;
+    }
+    return 0;
+}
+
+static void landed_routine(void) {
+    g_landed = 1;
+    (void)NtTerminateThread((uint64_t)-2, 0);
+}
+
+static const char *thread_context_check(void) {
+    static uint8_t ctx[0x4D0] __attribute__((aligned(16)));
+    const uint64_t spin = (uint64_t)(uintptr_t)spin_routine;
+    int64_t wait20 = -200000;
+    uint64_t th = 0;
+    uint32_t look;
+
+    if (NtCreateThreadEx(&th, 0x001FFFFFu, 0, VIBEOS_NT_CURRENT_PROCESS, (void *)spin_routine, 0, 0, 0, 0, 0, 0) !=
+        VIBEOS_STATUS_SUCCESS) {
+        return "NT_HELLO_FAIL thread_context_create\n";
+    }
+    for (look = 0; g_spins == 0u && look < 500u; look++) {
+        (void)NtDelayExecution(0, &wait20);
+    }
+    *(uint32_t *)(ctx + 0x30) = 0x0010000Bu;   /* CONTEXT_FULL */
+    if (NtGetContextThread(th, ctx) != VIBEOS_STATUS_SUCCESS || *(uint64_t *)(ctx + 0xF8) - spin >= 64u) {
+        return "NT_HELLO_FAIL thread_context_get\n";
+    }
+    *(uint64_t *)(ctx + 0xF8) = (uint64_t)(uintptr_t)landed_routine;
+    *(uint64_t *)(ctx + 0x98) = (*(uint64_t *)(ctx + 0x98) & ~15ull) - 8u;   /* Rsp, as a call leaves it */
+    if (NtSetContextThread(th, ctx) != VIBEOS_STATUS_SUCCESS ||
+        NtWaitForSingleObject(th, 0, 0) != VIBEOS_STATUS_SUCCESS || g_landed != 1u) {
+        return "NT_HELLO_FAIL thread_context_set\n";
+    }
+    (void)NtClose(th);
+    return 0;
+}
+
 static volatile uint64_t g_apc_args;
 
 /* W5 step 5: a vectored handler. An access violation at address 0 is taken by
  * stepping over the seven-byte load that made it; a software exception with
  * our own code is continued where it was raised. */
 static volatile uint64_t g_fault_addr = 1;
-static volatile uint32_t g_raised;
+static volatile uint32_t g_raised, g_guards, g_steps;
+static volatile uint64_t g_guard_at;
 
 static int32_t vectored(void *pointers) {
     uint8_t *rec = (uint8_t *)(uintptr_t)((uint64_t *)pointers)[0];
@@ -228,6 +275,17 @@ static int32_t vectored(void *pointers) {
     }
     if (code == 0xE0000042u) {
         g_raised++;
+        return -1;
+    }
+    if (code == 0x80000001u) {                      /* STATUS_GUARD_PAGE_VIOLATION */
+        g_guard_at = *(uint64_t *)(rec + 0x28);
+        g_guards++;
+        return -1;
+    }
+    if (code == 0x80000004u) {                      /* STATUS_SINGLE_STEP */
+        if (++g_steps < 3u) {
+            *(uint32_t *)(ctx + 0x44) |= 0x100u;    /* EFlags.TF: one more */
+        }
         return -1;
     }
     return 0;                                       /* EXCEPTION_CONTINUE_SEARCH */
@@ -250,6 +308,28 @@ static const char *exception_check(void) {
     seen = g_raised;
     if (seen != 1u) {
         return "NT_HELLO_FAIL exc_raise\n";
+    }
+    {
+        /* WO-003: a guard page faults once and is ordinary memory after. */
+        uint64_t base = 0, size = 0x1000;
+        volatile uint32_t *p;
+
+        if (NtAllocateVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, &base, 0, &size,
+                                    VIBEOS_NT_MEM_RESERVE | VIBEOS_NT_MEM_COMMIT,
+                                    VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_GUARD) != VIBEOS_STATUS_SUCCESS) {
+            return "NT_HELLO_FAIL guard_alloc\n";
+        }
+        p = (volatile uint32_t *)(uintptr_t)(base + 0x20u);
+        *p = 7u;
+        *p += 1u;
+        if (g_guards != 1u || g_guard_at != base + 0x20u || *p != 8u) {
+            return "NT_HELLO_FAIL guard_page\n";
+        }
+    }
+    /* WO-010: the step after popf sets TF, and two more the handler asks for. */
+    __asm__ __volatile__("pushfq; orq $0x100, (%%rsp); popfq; nop; nop; nop; nop; nop; nop" : : : "cc", "memory");
+    if (g_steps != 3u) {
+        return "NT_HELLO_FAIL single_step\n";
     }
     if (RtlRemoveVectoredExceptionHandler(h) == 0u) {
         return "NT_HELLO_FAIL exc_remove\n";
@@ -437,6 +517,13 @@ static const char *thread_check(void) {
             return "NT_HELLO_FAIL thread_suspend_resume\n";
         }
         (void)NtClose(th);
+        {
+            const char *why = thread_context_check();
+
+            if (why) {
+                return why;
+            }
+        }
         /* And one made suspended and never resumed, left behind on purpose:
          * the process's end has to take it (v8 review, M-134). It used to keep
          * the process alive for good, and the boot - which leaves userland only
@@ -1452,6 +1539,13 @@ static const char *process_check(void) {
             if (NtReadVirtualMemory(ph, base + 0x1F80u, back, 0x100u, &moved) != VIBEOS_STATUS_PARTIAL_COPY ||
                 moved != 0x80u) {
                 return "NT_HELLO_FAIL remote_memory_partial\n";
+            }
+            /* WO-018: an image's page nobody has touched is filled for the
+             * reader. The middle one of three this program only names. */
+            if (NtReadVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, (uint64_t)(uintptr_t)&g_untouched[0x1800], back, 0x40u,
+                                    &moved) != VIBEOS_STATUS_SUCCESS || moved != 0x40u || back[0] != 0x5Au ||
+                back[0x3F] != 0x5Au) {
+                return "NT_HELLO_FAIL remote_memory_image\n";
             }
         }
         if (NtResumeThread(th, &prev) != VIBEOS_STATUS_SUCCESS || prev != 1u ||

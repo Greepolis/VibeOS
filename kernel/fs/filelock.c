@@ -9,7 +9,9 @@ typedef struct {
     uint8_t used;
     uint8_t space;
     uint8_t type;
+    uint8_t empty;   /* a Windows lock of no bytes: it takes a place, not a byte */
     uint32_t pid;
+    uint32_t key;    /* a Windows lock's Key, 0 for the others */
     const void *fs;
     uint64_t node;
     uint64_t owner;
@@ -79,7 +81,7 @@ static const flk_t *conflict(uint32_t space, const void *fs, uint64_t node, uint
      * asks, and was told about byte 10. */
     for (i = 0; i < VIBEOS_FLK_MAX; i++) {
         const flk_t *e = &g_flk[i];
-        if (!on_file(e, space, fs, node) || e->owner == owner) {
+        if (!on_file(e, space, fs, node) || e->owner == owner || e->empty) {
             continue;
         }
         if (e->end < start || e->start > end) {
@@ -203,6 +205,8 @@ int vibeos_flk_set(uint32_t space, const void *fs, uint64_t node, uint64_t owner
         n = take_free();
         n->space = (uint8_t)space;
         n->type = (uint8_t)type;
+        n->empty = 0;
+        n->key = 0;
         n->pid = pid;
         n->fs = fs;
         n->node = node;
@@ -210,12 +214,8 @@ int vibeos_flk_set(uint32_t space, const void *fs, uint64_t node, uint64_t owner
         n->start = start;
         n->end = end;
         /* Join it to the owner's neighbours of the same type: a file locked a
-         * record at a time must not fill the table with touching pieces. Not
-         * a Windows handle's: those are given back as they were taken. */
+         * record at a time must not fill the table with touching pieces. */
         do {
-            if ((owner >> 62) == 3u) {
-                break;
-            }
             merged = 0;
             for (i = 0; i < VIBEOS_FLK_MAX; i++) {
                 flk_t *e = &g_flk[i];
@@ -237,6 +237,94 @@ int vibeos_flk_set(uint32_t space, const void *fs, uint64_t node, uint64_t owner
     }
     unlock();
     return 0;
+}
+
+/* ---- a Windows handle's locks (WO-006) -------------------------------------
+ *
+ * They are kept as they were taken: two on one range are two, each with its
+ * Key, and each is given back by naming it exactly. So an exclusive one meets
+ * the handle's own locks as it meets anybody's, where the record locks above
+ * replace what their owner held. */
+
+int vibeos_flk_nt_lock(const void *fs, uint64_t node, uint64_t owner, uint32_t pid, uint32_t key,
+                       int exclusive, uint64_t start, uint64_t len) {
+    const uint64_t end = len == 0u ? start : start + len - 1u;
+    uint32_t i, mine = 0;
+    flk_t *n;
+
+    if (end < start || owner == 0u) {
+        return -VIBEOS_EINVAL;
+    }
+    lock();
+    for (i = 0; i < VIBEOS_FLK_MAX; i++) {
+        const flk_t *e = &g_flk[i];
+
+        mine += e->used && e->pid == pid;
+        if (!on_file(e, VIBEOS_FLK_RECORD, fs, node) || e->end < start || e->start > end) {
+            continue;
+        }
+        if (exclusive || (e->type == VIBEOS_FLK_EXCL && e->owner != owner)) {
+            unlock();
+            return -VIBEOS_EAGAIN;
+        }
+    }
+    if (mine + 2u > VIBEOS_FLK_PER_PROCESS || !(n = take_free())) {
+        unlock();
+        return -VIBEOS_ENOLCK;
+    }
+    n->space = VIBEOS_FLK_RECORD;
+    n->type = exclusive ? VIBEOS_FLK_EXCL : VIBEOS_FLK_SHARED;
+    n->empty = len == 0u;
+    n->pid = pid;
+    n->key = key;
+    n->fs = fs;
+    n->node = node;
+    n->owner = owner;
+    n->start = start;
+    n->end = end;
+    unlock();
+    return 0;
+}
+
+int vibeos_flk_nt_unlock(const void *fs, uint64_t node, uint64_t owner, uint32_t key,
+                         uint64_t start, uint64_t len) {
+    const uint64_t end = len == 0u ? start : start + len - 1u;
+    flk_t *found = 0;
+    uint32_t i;
+
+    lock();
+    for (i = 0; i < VIBEOS_FLK_MAX; i++) {
+        flk_t *e = &g_flk[i];
+
+        if (on_file(e, VIBEOS_FLK_RECORD, fs, node) && e->owner == owner && e->key == key &&
+            e->start == start && e->end == end && e->empty == (len == 0u) &&
+            (!found || e->type == VIBEOS_FLK_EXCL)) {
+            found = e;   /* the exclusive one first, when the handle holds both */
+        }
+    }
+    if (found) {
+        give_back(found);
+    }
+    unlock();
+    return found ? 0 : -VIBEOS_EINVAL;
+}
+
+int vibeos_flk_nt_refuses(const void *fs, uint64_t node, uint64_t owner, uint32_t key, int write,
+                          uint64_t start, uint64_t end) {
+    uint32_t i;
+    int refused = 0;
+
+    lock();
+    for (i = 0; i < VIBEOS_FLK_MAX && !refused; i++) {
+        const flk_t *e = &g_flk[i];
+
+        if (!on_file(e, VIBEOS_FLK_RECORD, fs, node) || e->empty || e->end < start || e->start > end) {
+            continue;
+        }
+        refused = e->type == VIBEOS_FLK_EXCL ? e->owner != owner || e->key != key : write != 0;
+    }
+    unlock();
+    return refused;
 }
 
 int vibeos_flk_test(uint32_t space, const void *fs, uint64_t node, uint64_t owner,

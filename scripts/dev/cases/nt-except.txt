@@ -37,3 +37,21 @@
     if (get32(rec, 0x18u) > 15u) {
 +++ new
     if (0) {
+
+### a guard page is an access violation (WO-003)
+--- old
+    if (guard != NT_GUARD_NONE) {
++++ new
+    if (guard == NT_GUARD_OVERFLOW) {
+
+### a grown stack is an exception all the same (WO-003)
+--- old
+    if (guard == NT_GUARD_GREW) {
++++ new
+    if (0) {
+
+### a step's context keeps the trap flag (WO-010)
+--- old
+    if (why->trapno == 1u) {
++++ new
+    if (0) {

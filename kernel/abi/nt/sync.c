@@ -984,6 +984,10 @@ static void timer_update(nt_ob_t *o) {
 
     if (o->u.tm.armed && now >= o->u.tm.due) {
         o->u.tm.state = 1;
+        if (o->u.tm.apc != 0u) {
+            o->u.tm.apc_fired = 1;
+            o->u.tm.apc_at = o->u.tm.due;
+        }
         if (o->u.tm.period != 0u) {
             /* The next due time after now in one step, not one period at a
              * time under the object lock: a 1 ms timer nobody looked at for
@@ -1016,6 +1020,51 @@ static uint32_t timer_acquire(nt_ob_t *o, uint32_t tid) {
     return 0;
 }
 
+/* A timer's completion routine is an APC of the thread that set it (WO-008).
+ * It is not queued when the timer fires - nothing runs then - but found here,
+ * when that thread next asks for its APCs, which only an alertable wait does:
+ * so it takes no room in the queue, several missed periods are one call, as
+ * Windows makes them, and a timer cancelled, set again or closed takes back
+ * the call it had not made. */
+typedef struct {
+    int slot;
+    uint32_t seq;
+    nt_ob_t *found;
+} timer_apc_t;
+
+extern const vibeos_file_ops_t g_nt_timer_ops;
+
+static void timer_apc_of(nt_ob_t *o, void *ctx) {
+    timer_apc_t *w = (timer_apc_t *)ctx;
+
+    if (o->u.tm.apc == 0u || o->u.tm.apc_slot != w->slot || o->u.tm.apc_seq != w->seq) {
+        return;
+    }
+    timer_update(o);
+    if (o->u.tm.apc_fired && (!w->found || o->u.tm.apc_at < w->found->u.tm.apc_at)) {
+        w->found = o;
+    }
+}
+
+int nt_timer_apc(int slot, uint32_t seq, uint64_t out[4]) {
+    timer_apc_t w = { slot, seq, 0 };
+    uint64_t when;
+
+    nt_ob_each(&g_nt_timer_ops, timer_apc_of, &w);
+    if (!w.found) {
+        return 0;
+    }
+    if (out) {
+        when = nt_ticks_to_filetime(w.found->u.tm.apc_at);
+        out[0] = w.found->u.tm.apc;
+        out[1] = w.found->u.tm.apc_ctx;
+        out[2] = (uint32_t)when;
+        out[3] = when >> 32;
+        w.found->u.tm.apc_fired = 0;
+    }
+    return 1;
+}
+
 static const nt_type_t g_timer_type = {
     "Timer",
     NT_TIMER_ALL_ACCESS,
@@ -1038,6 +1087,8 @@ static void timer_init(nt_ob_t *o, const void *ctx) {
     o->u.tm.state = 0;
     o->u.tm.due = 0;
     o->u.tm.period = 0;
+    o->u.tm.apc = 0;
+    o->u.tm.apc_fired = 0;
 }
 
 /* NtCreateTimer(TimerHandle, DesiredAccess, ObjectAttributes, TimerType). */
@@ -1055,18 +1106,15 @@ static long nt_open_timer(uint64_t out, uint64_t want, uint64_t oa) {
 /* NtSetTimer(TimerHandle, DueTime, TimerApcRoutine, TimerContext, ResumeTimer,
  * Period, PreviousState): due at the NT time given - relative when negative -
  * and every `Period` milliseconds after. The previous state is whether it was
- * signalled. A completion routine is an APC, queued when the timer fires: W5
- * step 4's. */
-static long nt_set_timer(uint64_t h, uint64_t due_u, uint64_t apc, uint64_t period, uint64_t prev_u) {
+ * signalled. A completion routine is the calling thread's (nt_timer_apc). */
+static long nt_set_timer(uint64_t h, uint64_t due_u, uint64_t apc, uint64_t apc_ctx, uint64_t period,
+                         uint64_t prev_u) {
     vibeos_file_t *f = 0;
     nt_ob_t *o;
     int64_t t = 0;
     int forever;
     uint32_t st, prev;
 
-    if (apc != 0u) {
-        return NT_STATUS(VIBEOS_STATUS_NOT_IMPLEMENTED);
-    }
     if ((int32_t)(uint32_t)period < 0) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER_6);
     }
@@ -1087,6 +1135,11 @@ static long nt_set_timer(uint64_t h, uint64_t due_u, uint64_t apc, uint64_t peri
     if (period != 0u && o->u.tm.period == 0u) {
         o->u.tm.period = 1;
     }
+    o->u.tm.apc = apc;
+    o->u.tm.apc_ctx = apc_ctx;
+    o->u.tm.apc_slot = ks_current();
+    o->u.tm.apc_seq = ks_seq(o->u.tm.apc_slot);
+    o->u.tm.apc_fired = 0;
     o->u.tm.armed = 1;
     nt_ob_unlock();
     vibeos_file_put(f);
@@ -1110,6 +1163,7 @@ static long nt_cancel_timer(uint64_t h, uint64_t cur_u) {
     timer_update(o);
     cur = o->u.tm.state;
     o->u.tm.armed = 0;
+    o->u.tm.apc_fired = 0;
     nt_ob_unlock();
     vibeos_file_put(f);
     if (cur_u != 0u && nt_copy_out(cur_u, &cur, 1u) != 0) {
@@ -1433,7 +1487,7 @@ static long nt_release_keyed(uint64_t h, uint64_t key, uint64_t alertable, uint6
     X(VIBEOS_NT_NR_NtOpenTimer, NtOpenTimer, EVENTFD, PTRS(OUT(0, 8)), \
       nt_open_timer(ARG(0), NT_ARG32(1), ARG(2))) \
     X(VIBEOS_NT_NR_NtSetTimer, NtSetTimer, EVENTFD, PTRS(IN(1, 8)), \
-      nt_set_timer(ARG(0), ARG(1), ARG(2), NT_ARG32(5), ARG(6))) \
+      nt_set_timer(ARG(0), ARG(1), ARG(2), ARG(3), NT_ARG32(5), ARG(6))) \
     X(VIBEOS_NT_NR_NtCancelTimer, NtCancelTimer, EVENTFD, PTRS(OUT_OPT(1, 1)), \
       nt_cancel_timer(ARG(0), ARG(1))) \
     X(VIBEOS_NT_NR_NtQueryTimer, NtQueryTimer, EVENTFD, PTRS(NT_OUT_BUF(2, 3), OUT_OPT(4, 4)), \
