@@ -93,7 +93,7 @@ or a subsystem of its own.
 | WO-051 | user32 (GetDesktopWindow) | atom | moved into W8 (WO-081) |
 | WO-052 | Change notifications (FindFirstChangeNotificationA) | change | closed (2026-12-25), with WO-118 |
 | WO-053 | Serial ports (GetDefaultCommConfigA) | comm | no serial device for NT |
-| WO-054 | Mailslots (GetMailslotInfo) | mailslot | with named pipes (WO-013) |
+| WO-054 | Mailslots (GetMailslotInfo) | mailslot | closed 2026-12-25: kernel/abi/nt/mailslot.c and kernel32's four calls (`nt-mailslot.txt`, `nt-mailslot-boot.txt`). A write with no room is refused, not waited for; nothing crosses to another machine |
 | WO-055 | Profiles (GetPrivateProfileIntA) | profile | closed 2026-12-25, with WO-121: kernel32/profile_api.c (`k32-profile-boot.txt`) |
 | WO-056 | Resource updating (BeginUpdateResourceA) | resource | writes PE images |
 | WO-057 | Activation contexts | actctx (skips itself) | SxS manifests |
@@ -148,3 +148,4 @@ or a subsystem of its own.
 | WO-121 | `kernel32:process` stops at GetStartupInfoA and WritePrivateProfileStringA, which are missing (2026-12-25) | closed 2026-12-25: both, and the rest of the profile calls (`k32-profile-boot.txt`). The test goes on to GetHandleInformation |
 | WO-122 | A child's command line is put together again from its arguments, so its quoting is not what its creator wrote, and the creator's STARTUPINFO reaches it only as the three standard handles (`kernel32:process` 899-972, 2026-12-25) | closed 2026-12-25: the line as written, the directory, the environment and STARTUPINFO are carried to the child (`nt-start-carried.txt`, `nt-spawn-split.txt`, `k32-child-boot.txt`), and none of those checks fails |
 | WO-123 | `kernel32:virtual` does not end: its write-watch test reads overlapped from a named pipe that has nothing in it (2026-12-25) | closed 2026-12-25: an end opened for overlapped I/O keeps what cannot be done yet, in the order asked, and tells by its event, its handle, an APC or a port (`nt-pipe.txt`, `k32-pipe-boot.txt`) |
+| WO-124 | Job objects were missing, and `kernel32:process` stopped at them; a creator that had ended was said to be init, and OpenThread refused another process's thread (`kernel32:process`, 2026-12-25) | closed 2026-12-25: kernel/abi/nt/job.c - seven services, the job's port, jobs under jobs, a child in its creator's job from its first instruction (`nt-job.txt`, `nt-job-process.txt`, `nt-job-boot.txt`); a process keeps its creator's id (`nt-parent.txt`) and a thread is opened by its id if its process may be (`nt-creator.txt`). Not there: the limits on time, memory, priority and affinity (refused), the accounting's times (zero), a job in NtCreateUserProcess's attribute list, and a Linux program a member starts, which is in no job |
