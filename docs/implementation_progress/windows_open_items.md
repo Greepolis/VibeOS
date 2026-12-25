@@ -113,7 +113,7 @@ or a subsystem of its own.
 | WO-086 | Every process's current user is `\Registry\User\.DEFAULT`: there are no tokens to name another (W8 step 3; with SEC) | open |
 | WO-087 | RtlQueryRegistryValues hands a REG_EXPAND_SZ over unexpanded (W8 step 3) | closed (2026-12-24): RtlExpandEnvironmentStrings_U |
 | WO-088 | A registry change made in the last second before nothing else calls the registry waits for the next call: no flush at shutdown or when idle (W8 step 3) | **closed 2026-12-24**: any NT service writes it once its time has come, and a process's end at once (`nt-key.txt`). One killed by a signal inside that second leaves it for the next NT program |
-| WO-089 | NtNotifyChangeKey and NtNotifyChangeMultipleKeys are MISSING (ntdll:reg's test_notify) | open |
+| WO-089 | NtNotifyChangeKey and NtNotifyChangeMultipleKeys are MISSING (ntdll:reg's test_notify) | **closed 2026-12-25**: test_notify has no failure (`nt-key.txt`). An APC and a second key are refused, the status block is not written after the call, and a watch outlives the thread that asked |
 | WO-090 | NtQueryObject does not answer for a key handle (ntdll:reg's test_NtDeleteKey) | closed (2026-12-24): the basic, name, type and handle-flag classes, for every kind of handle |
 | WO-091 | WoW64 registry redirection (KEY_WOW64_32KEY views) is not done: ntdll:reg's test_redirection fails, as WoW64 is not planned | out of plan |
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
