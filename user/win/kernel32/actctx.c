@@ -28,6 +28,7 @@ uint32_t GetFileAttributesA(const char *name);
 const void *FindResourceW(uint64_t module, const uint16_t *name, const uint16_t *type);
 const void *FindResourceA(uint64_t module, const char *name, const char *type);
 void vibeos_k32_contexts_gone(void);
+void vibeos_k32_contexts_drop(void **at);
 
 typedef struct {
     uint32_t magic;
@@ -145,10 +146,10 @@ static frame_t *push(context_t *c) {
     return f;
 }
 
-static void pop(void) {
-    frame_t *f = *top();
+static void pop(frame_t **at) {
+    frame_t *f = *at;
 
-    *top() = f->under;
+    *at = f->under;
     ReleaseActCtx((uint64_t)(uintptr_t)f->ctx);
     (void)RtlFreeHeap(heap(), 0, f);
 }
@@ -184,9 +185,9 @@ BOOL32 DeactivateActCtx(uint32_t flags, uint64_t cookie) {
         return refuse(87u);
     }
     while (*top() != f) {
-        pop();
+        pop(top());
     }
-    pop();
+    pop(top());
     return 1;
 }
 
@@ -203,8 +204,13 @@ BOOL32 GetCurrentActCtx(uint64_t *h) {
 
 /* The calling thread ends, with whatever it left active. */
 void vibeos_k32_contexts_gone(void) {
-    while (*top()) {
-        pop();
+    vibeos_k32_contexts_drop((void **)top());
+}
+
+/* A fiber's, which is not running. */
+void vibeos_k32_contexts_drop(void **at) {
+    while (*at) {
+        pop((frame_t **)at);
     }
 }
 

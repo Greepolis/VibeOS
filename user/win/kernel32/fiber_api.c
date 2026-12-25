@@ -12,6 +12,7 @@ typedef int32_t BOOL32;
 
 void SetLastError(uint32_t e);
 __attribute__((noreturn)) void ExitThread(uint32_t code);
+void vibeos_k32_contexts_drop(void **top);   /* actctx.c */
 
 #define ERROR_ALREADY_FIBER  1280u
 #define ERROR_ALREADY_THREAD 1281u
@@ -28,9 +29,10 @@ typedef struct {
     void *fls;             /* 40 */
     void (*start)(void *);
     uint32_t made;         /* by CreateFiber: the stack is the fiber's to free */
+    void *contexts;        /* 64: its active activation contexts */
 } fiber_t;
 
-_Static_assert(__builtin_offsetof(fiber_t, fls) == 40u, "the switch's offsets");
+_Static_assert(__builtin_offsetof(fiber_t, fls) == 40u && __builtin_offsetof(fiber_t, contexts) == 64u, "the switch's offsets");
 _Static_assert(VIBEOS_TEB_DEALLOCATION_STACK == 0x1478u && VIBEOS_TEB_FLS_SLOTS == 0x17C8u, "the switch's offsets");
 
 /* Eight registers, ten vector registers and the two control words; then the
@@ -55,11 +57,13 @@ __asm__(
     "movq %rsp,8(%rax)\n\t"
     "movq %gs:0x10,%rdx\n\t" "movq %rdx,24(%rax)\n\t"
     "movq %gs:0x17c8,%rdx\n\t" "movq %rdx,40(%rax)\n\t"
+    "movq %gs:0x2c8,%rdx\n\t" "movq %rdx,64(%rax)\n\t"
     "movq %rcx,%gs:0x20\n\t"
     "movq 16(%rcx),%rdx\n\t" "movq %rdx,%gs:0x8\n\t"
     "movq 24(%rcx),%rdx\n\t" "movq %rdx,%gs:0x10\n\t"
     "movq 32(%rcx),%rdx\n\t" "movq %rdx,%gs:0x1478\n\t"
     "movq 40(%rcx),%rdx\n\t" "movq %rdx,%gs:0x17c8\n\t"
+    "movq 64(%rcx),%rdx\n\t" "movq %rdx,%gs:0x2c8\n\t"
     "movq 8(%rcx),%rsp\n\t"
     "movaps (%rsp),%xmm6\n\t" "movaps 0x10(%rsp),%xmm7\n\t"
     "movaps 0x20(%rsp),%xmm8\n\t" "movaps 0x30(%rsp),%xmm9\n\t"
@@ -202,6 +206,7 @@ void DeleteFiber(void *fiber) {
         ExitThread(1);
     }
     RtlProcessFlsData(f->fls, 3u);
+    vibeos_k32_contexts_drop(&f->contexts);
     if (f->made) {
         RtlFreeUserStack((void *)(uintptr_t)f->allocation);
     }
