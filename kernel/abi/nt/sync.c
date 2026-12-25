@@ -327,6 +327,7 @@ static void mutant_abandon(nt_ob_t *o, void *ctx) {
 void nt_wait_tick(void) {
     ks_wait_tick();
     nt_change_deliver();
+    nt_pipe_deliver();
 }
 
 void vibeos_nt_thread_exit(int slot) {
@@ -340,6 +341,7 @@ void vibeos_nt_thread_exit(int slot) {
     nt_ob_each(&g_nt_mutant_ops, mutant_abandon, &tid);
     nt_ob_unlock();
     nt_change_thread_gone(tid);
+    nt_pipe_thread_gone(tid);
     nt_thread_memory_release(slot);   /* last: nothing of the thread's own is read after it */
 }
 
@@ -689,11 +691,12 @@ static long nt_wait_after(uint32_t n, const uint64_t *handles, int all, int aler
 
         /* A description that is not an NT object - a terminal, a pipe - is
          * signalled while a read would not wait, which is what a console's
-         * input handle is on Windows (S7 step 3). Asked before the object lock:
-         * its own lock is not one to take under it. */
+         * input handle is on Windows (S7 step 3); a pipe's end that does not wait,
+         * while nothing asked of it is still to come. Asked before the object
+         * lock: its own lock is not one to take under it. */
         for (i = 0; i < n; i++) {
             fready[i] = !o[i] && !__atomic_load_n(&f[i]->nt_busy, __ATOMIC_ACQUIRE) &&
-                        (!f[i]->ops->ready || (f[i]->ops->ready(f[i]) & VIBEOS_READY_IN));
+                        (!f[i]->ops->ready || nt_pipe_async(f[i]) || (f[i]->ops->ready(f[i]) & VIBEOS_READY_IN));
         }
         nt_ob_lock();
         if (all) {

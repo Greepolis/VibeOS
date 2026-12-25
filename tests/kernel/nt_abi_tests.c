@@ -5671,12 +5671,13 @@ static void t_data_sections(void) {
 /* ---- named pipes (WO-013) ------------------------------------------------------------ */
 
 static uint64_t g_pipe_info;   /* the status block's Information after the last call */
+static uint32_t g_pipe_sync = 0x20u;   /* FILE_SYNCHRONOUS_IO_NONALERT, or 0: the ends made do not wait */
 
 /* NtCreateNamedPipeFile: both ways, `max` instances, of messages or not. */
 static long pipe_make(uint64_t *h, const char *name, uint32_t disposition, uint32_t type, uint32_t max,
                       uint32_t share) {
     uint64_t out = kf_ualloc(8), io = kf_ualloc(16);
-    uint64_t rest[10] = { share, disposition, 0, type, type, 0, max, 4096, 4096, 0 };
+    uint64_t rest[10] = { share, disposition, g_pipe_sync, type, type, 0, max, 4096, 4096, 0 };
     long st = (kf_next_sp(stack_args(rest, 10)), nt(VIBEOS_NT_NR_NtCreateNamedPipeFile, out, 0xC0100000u, oattr(name, 0), io, 0));
 
     *h = *(uint64_t *)kf_uptr(out);
@@ -5686,7 +5687,7 @@ static long pipe_make(uint64_t *h, const char *name, uint32_t disposition, uint3
 static long pipe_join(uint64_t *h, const char *name, uint32_t want) {
     uint64_t info;
 
-    return create_file(h, &info, want, name, 1, 0x40);
+    return create_file(h, &info, want, name, 1, 0x40u | g_pipe_sync);
 }
 
 static long pipe_io(int write, uint64_t h, void *data, uint32_t len) {
@@ -5844,11 +5845,222 @@ static void t_pipes(void) {
     }
 }
 
-/* ---- a directory watched (WO-118) ------------------------------------------------------------ */
+static int dir_signalled(uint64_t h) {
+    uint64_t t = kf_ualloc(8);
+
+    *(int64_t *)kf_uptr(t) = 0;
+    return nt(VIBEOS_NT_NR_NtWaitForSingleObject, h, 0, t, 0, 0) == ST(VIBEOS_STATUS_SUCCESS);
+}
+
+/* ---- a pipe that is not waited for (WO-123) -------------------------------------------------- */
 
 typedef struct {
     uint64_t h, iosb, buf;
 } watch_t;
+
+typedef struct {
+    uint64_t io, buf;
+} ask_t;
+
+static ask_t ask_new(uint32_t len) {
+    ask_t a;
+
+    a.io = kf_ualloc(16);
+    a.buf = kf_ualloc(len);
+    return a;
+}
+
+static uint64_t g_ask_ctx;   /* the APC context of the next calls */
+
+/* NtReadFile, NtWriteFile or, with no length, a listen, with an event. */
+static long ask(uint32_t nr, uint64_t h, uint64_t ev, const ask_t *a, uint32_t len) {
+    uint64_t rest[6] = { a->io, a->buf, len, 0, 0, 0 };
+    int listen = nr == VIBEOS_NT_NR_NtFsControlFile;
+
+    if (listen) {
+        rest[1] = VIBEOS_FSCTL_PIPE_LISTEN;
+        rest[2] = 0;
+    }
+    ((uint64_t *)kf_uptr(a->io))[0] = 0x1234u;
+    kf_next_sp(stack_args(rest, listen ? 6 : 5));
+    return nt(nr, h, ev, 0, g_ask_ctx, 0);
+}
+
+static uint32_t ask_status(const ask_t *a) {
+    (void)nt(VIBEOS_NT_NR_NtYieldExecution, 0, 0, 0, 0, 0);
+    return (uint32_t)((uint64_t *)kf_uptr(a->io))[0];
+}
+
+static uint32_t ask_moved(const ask_t *a) { return (uint32_t)((uint64_t *)kf_uptr(a->io))[1]; }
+
+/* The next completion of `port`: its context, or 0 for none. */
+static uint64_t port_next(uint64_t port, uint64_t *key, uint32_t *status, uint32_t *moved) {
+    uint64_t k = kf_ualloc(8), c = kf_ualloc(8), io = kf_ualloc(16), t = kf_ualloc(8);
+    uint64_t rest[1] = { t };
+
+    *(int64_t *)kf_uptr(t) = 0;
+    kf_next_sp(stack_args(rest, 1));
+    if (nt(VIBEOS_NT_NR_NtRemoveIoCompletion, port, k, c, io, 0) != ST(VIBEOS_STATUS_SUCCESS)) {
+        return 0;
+    }
+    *key = *(uint64_t *)kf_uptr(k);
+    *status = (uint32_t)*(uint64_t *)kf_uptr(io);
+    *moved = (uint32_t)((uint64_t *)kf_uptr(io))[1];
+    return *(uint64_t *)kf_uptr(c);
+}
+
+static long file_tells(uint64_t h, uint32_t cls, uint64_t v0, uint64_t v1, uint32_t len) {
+    uint64_t io = kf_ualloc(16), b = kf_ualloc(16), rest[1] = { cls };
+
+    ((uint64_t *)kf_uptr(b))[0] = v0;
+    ((uint64_t *)kf_uptr(b))[1] = v1;
+    kf_next_sp(stack_args(rest, 1));
+    return nt(VIBEOS_NT_NR_NtSetInformationFile, h, io, b, len, 0);
+}
+
+/* What is asked of a file joined to a port is told there (WO-113). */
+static void t_file_port(void) {
+    const long pending = ST(VIBEOS_STATUS_PENDING), good = ST(VIBEOS_STATUS_SUCCESS), bad = ST(VIBEOS_STATUS_INVALID_PARAMETER);
+    const uint32_t rd = VIBEOS_NT_NR_NtReadFile, wr = VIBEOS_NT_NR_NtWriteFile;
+    uint64_t s, c, port, out, key = 0, info, f, sync;
+    uint32_t st = 0, moved = 0;
+    watch_t w;
+    ask_t a, a2;
+
+    fresh(76);
+    a = ask_new(64);
+    a2 = ask_new(64);
+    out = kf_ualloc(8);
+    g_pipe_sync = 0;
+    expect(pipe_make(&s, "\\??\\pipe\\p", 2, 0, 1, 3) == good &&
+               nt(VIBEOS_NT_NR_NtCreateIoCompletion, out, 0x001F0003u, 0, 0, 0) == good, "a pipe and a port");
+    g_pipe_sync = 0x20u;
+    port = *(uint64_t *)kf_uptr(out);
+    expect(pipe_join(&c, "\\??\\pipe\\p", 0xC0100000u) == good && file_tells(c, 30u, port, 7, 16) == bad &&
+               file_tells(s, 30u, s, 7, 16) != good && file_tells(s, 30u, port, 7, 8) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH) &&
+               file_tells(s, 30u, port, 7, 16) == good && file_tells(s, 30u, port, 8, 16) == bad,
+           "a file is joined to one port, once, and only one that does not wait");
+    expect(ask(rd, s, 0, &a, 8) == pending && pipe_io(1, c, "x", 1) == good && ask_status(&a) == 0u &&
+               port_next(port, &key, &st, &moved) == 0u, "a call with no context is told to nobody");
+    g_ask_ctx = 0xC7C7u;
+    expect(ask(rd, s, 0, &a, 8) == pending && port_next(port, &key, &st, &moved) == 0u &&
+               pipe_io(1, c, "four", 4) == good && port_next(port, &key, &st, &moved) == 0xC7C7u && key == 7u &&
+               st == 0u && moved == 4u && ask_status(&a) == 0u && port_next(port, &key, &st, &moved) == 0u,
+           "one with a context, once, when it is over: its key and what it moved");
+    expect(ask(wr, s, 0, &a, 5) == good && port_next(port, &key, &st, &moved) == 0xC7C7u && moved == 5u,
+           "and one that is over at once as well");
+    expect(file_tells(s, 41u, 1, 0, 4) == good && ask(wr, s, 0, &a, 5) == good &&
+               port_next(port, &key, &st, &moved) == 0u && ask(rd, s, 0, &a, 8) == pending &&
+               ask(rd, s, 0, &a2, 8) == pending, "unless it asked not to be told of those");
+    expect(nt(VIBEOS_NT_NR_NtClose, s, 0, 0, 0, 0) == good && port_next(port, &key, &st, &moved) == 0xC7C7u &&
+               st == VIBEOS_STATUS_PIPE_BROKEN && port_next(port, &key, &st, &moved) == 0xC7C7u,
+           "closed, what was pending is told, failed");
+
+    w.iosb = kf_ualloc(16);
+    w.buf = kf_ualloc(4096);
+    expect(lsys(83, lstr("/tmp/port"), 0755, 0) == 0 &&
+               create_file(&w.h, &info, 0x80100000u, "\\??\\C:\\tmp\\port", 1, 0x1) == good &&
+               file_tells(w.h, 30u, port, 9, 16) == good, "a directory, joined");
+    {
+        uint64_t rest[5] = { w.iosb, w.buf, 4096, 0x3u, 0 };
+
+        kf_next_sp(stack_args(rest, 5));
+        expect(nt(VIBEOS_NT_NR_NtNotifyChangeDirectoryFile, w.h, 0, 0, 0xD1Du, 0) == pending &&
+                   lsys(83, lstr("/tmp/port/a"), 0755, 0) == 0 && port_next(port, &key, &st, &moved) == 0xD1Du &&
+                   key == 9u && st == 0u && moved == 14u, "whose changes are told there too");
+    }
+    expect(create_file(&f, &info, 0xC0100000u, "\\??\\C:\\tmp\\port\\f", 2, 0x40) == good &&
+               create_file(&sync, &info, 0x80100000u, "\\??\\C:\\tmp\\port\\f", 1, 0x60) != -1 &&
+               file_tells(f, 30u, port, 3, 16) == good && ask(wr, f, 0, &a, 6) == good &&
+               port_next(port, &key, &st, &moved) == 0xC7C7u && key == 3u && moved == 6u, "and a file's writes");
+    g_ask_ctx = 0;
+    (void)nt(VIBEOS_NT_NR_NtClose, port, 0, 0, 0, 0);
+    expect(nt(VIBEOS_NT_NR_NtClose, f, 0, 0, 0, 0) == good && nt(VIBEOS_NT_NR_NtClose, w.h, 0, 0, 0, 0) == good &&
+               nt(VIBEOS_NT_NR_NtClose, c, 0, 0, 0, 0) == good, "and the port goes with the last of them");
+}
+
+static void t_pipes_not_waited_for(void) {
+    const long pending = ST(VIBEOS_STATUS_PENDING), good = ST(VIBEOS_STATUS_SUCCESS);
+    const uint32_t rd = VIBEOS_NT_NR_NtReadFile, wr = VIBEOS_NT_NR_NtWriteFile, big = 100000u;
+    uint64_t s, c, ev, iosb;
+    uint32_t peek[8], got = 0, i;
+    static char b[4096];
+    ask_t a, a2, w;
+    int me = fresh(75);
+
+    a = ask_new(64);
+    a2 = ask_new(64);
+    w = ask_new(big);
+    iosb = kf_ualloc(16);
+    g_pipe_sync = 0;
+    expect(pipe_make(&s, "\\??\\pipe\\a", 2, 0, 1, 3) == good && create_event(&ev, 0x001F0003u, 0, 1, 0) == good &&
+               ask(VIBEOS_NT_NR_NtFsControlFile, s, ev, &a, 0) == pending && ask_status(&a) == 0x1234u &&
+               !event_state(ev), "a listen on an end that does not wait is pending");
+    g_pipe_sync = 0x20u;
+    expect(pipe_join(&c, "\\??\\pipe\\a", 0xC0100000u) == good && ask_status(&a) == 0u && event_state(ev) == 1,
+           "and over when a client comes");
+
+    expect(ask(rd, s, ev, &a, 8) == pending && !event_state(ev) && ask(rd, s, 0, &a2, 8) == pending &&
+               !dir_signalled(s) && pipe_control(s, VIBEOS_FSCTL_PIPE_PEEK, 0, 0, peek, 16) == good && peek[1] == 0u,
+           "two reads of nothing, in whose way a peek is not");
+    expect(pipe_io(1, c, "one", 3) == good && ask_status(&a) == 0u && ask_moved(&a) == 3u &&
+               !memcmp(kf_uptr(a.buf), "one", 3) && event_state(ev) == 1 && ask_status(&a2) == 0x1234u &&
+               !dir_signalled(s), "the first is given what comes, and says so by its event");
+    expect(pipe_io(1, c, "two", 3) == good && ask_status(&a2) == 0u && ask_moved(&a2) == 3u &&
+               !memcmp(kf_uptr(a2.buf), "two", 3) && dir_signalled(s), "the second what comes next, by the handle");
+    expect(pipe_io(1, c, "now", 3) == good && ask(rd, s, ev, &a, 8) == good && ask_status(&a) == 0u &&
+               ask_moved(&a) == 3u && event_state(ev) == 1, "a read of what is there is over at once");
+
+    expect(ask(rd, s, ev, &a, 8) == pending && ask(rd, s, 0, &a2, 8) == pending &&
+               nt(VIBEOS_NT_NR_NtCancelIoFileEx, s, a2.io, iosb, 0, 0) == good &&
+               ask_status(&a2) == VIBEOS_STATUS_CANCELLED && ask_status(&a) == 0x1234u &&
+               nt(VIBEOS_NT_NR_NtCancelIoFile, s, iosb, 0, 0, 0) == good &&
+               ask_status(&a) == VIBEOS_STATUS_CANCELLED && event_state(ev) == 1, "one is cancelled, and then all");
+    expect(nt(VIBEOS_NT_NR_NtCancelIoFileEx, s, 0, iosb, 0, 0) == ST(VIBEOS_STATUS_NOT_FOUND), "of which none is left");
+
+    /* More than the pipe holds: a write that goes in as it is read. */
+    for (i = 0; i < big; i++) {
+        ((uint8_t *)kf_uptr(w.buf))[i] = (uint8_t)(i % 251u);
+    }
+    expect(ask(wr, s, ev, &w, big) == pending && ask_status(&w) == 0x1234u, "a write with no room is pending");
+    for (i = 0; got < big && i < 1000u && pipe_io(0, c, b, sizeof(b)) == good; i++) {
+        uint32_t k;
+
+        for (k = 0; k < g_pipe_info && (uint8_t)b[k] == (uint8_t)((got + k) % 251u); k++) {
+        }
+        if (k != g_pipe_info) {
+            break;
+        }
+        got += k;
+    }
+    expect(got == big && ask_status(&w) == 0u && ask_moved(&w) == big && event_state(ev) == 1,
+           "and over when the last of it is in, every byte in its place");
+
+    for (i = 0; i < 20u && ask(rd, s, 0, &a2, 8) == pending; i++) {
+    }
+    expect(i == 16u, "a process has its share of what may be pending");
+    expect(nt(VIBEOS_NT_NR_NtCancelIoFile, s, iosb, 0, 0, 0) == good && ask_status(&a2) == VIBEOS_STATUS_CANCELLED &&
+               ask(rd, s, ev, &a, 8) == pending && nt(VIBEOS_NT_NR_NtClose, c, 0, 0, 0, 0) == good &&
+               ask_status(&a) == VIBEOS_STATUS_PIPE_BROKEN && ask_moved(&a) == 0u, "a client gone ends a read");
+    expect(ask(rd, s, ev, &a, 8) == ST(VIBEOS_STATUS_PIPE_BROKEN) && ask_status(&a) == 0x1234u && !event_state(ev),
+           "and the next is refused, with nothing written");
+    expect(pipe_control(s, VIBEOS_FSCTL_PIPE_DISCONNECT, 0, 0, 0, 0) == good &&
+               ask(VIBEOS_NT_NR_NtFsControlFile, s, ev, &a, 0) == pending &&
+               nt(VIBEOS_NT_NR_NtClose, s, 0, 0, 0, 0) == good && ask_status(&a) == VIBEOS_STATUS_CANCELLED,
+           "closed, a listen is cancelled");
+
+    /* A thread's go with it, and the pages of a write it had begun. */
+    g_pipe_sync = 0;
+    expect(pipe_make(&s, "\\??\\pipe\\b", 2, 1, 1, 3) == good && pipe_join(&c, "\\??\\pipe\\b", 0xC0100000u) == good &&
+               ask(wr, s, ev, &w, big) == pending && ask(rd, s, 0, &a, 8) == pending, "a message longer than the pipe");
+    g_pipe_sync = 0x20u;
+    vibeos_nt_thread_exit(me);
+    expect(ask_status(&a) == 0x1234u && ask_status(&w) == 0x1234u && nt(VIBEOS_NT_NR_NtClose, s, 0, 0, 0, 0) == good &&
+               nt(VIBEOS_NT_NR_NtClose, c, 0, 0, 0, 0) == good && vibeos_pipe_in_use() == 0u,
+           "a thread that ends leaves none behind");
+}
+
+/* ---- a directory watched (WO-118) ------------------------------------------------------------ */
 
 static long watch_dir(const watch_t *w, uint64_t event, uint32_t len, uint32_t filter, int subtree) {
     uint64_t rest[5] = { w->iosb, len ? w->buf : 0u, len, filter, (uint64_t)subtree };
@@ -5870,13 +6082,6 @@ static int record_is(const watch_t *w, uint32_t *at, uint32_t action, const char
 
     *at = d[0] ? *at + d[0] : 0u;
     return d[1] == action && d[2] == 2u * strlen(name) && wide_is(r + 12, d[2], name);
-}
-
-static int dir_signalled(uint64_t h) {
-    uint64_t t = kf_ualloc(8);
-
-    *(int64_t *)kf_uptr(t) = 0;
-    return nt(VIBEOS_NT_NR_NtWaitForSingleObject, h, 0, t, 0, 0) == ST(VIBEOS_STATUS_SUCCESS);
 }
 
 static void make_later(void) {
@@ -6016,6 +6221,8 @@ int test_nt_abi(void) {
     t_system();
     t_absolute_wait();
     t_pipes();
+    t_pipes_not_waited_for();
+    t_file_port();
     t_blocks();
     t_events();
     t_spawn_utf8();

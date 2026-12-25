@@ -275,6 +275,9 @@ typedef struct {
 #define VIBEOS_FSCTL_PIPE_PEEK       0x0011400Cu
 #define VIBEOS_FSCTL_PIPE_WAIT       0x00110018u
 #define VIBEOS_NT_FILE_PIPE       23u
+#define VIBEOS_NT_FILE_COMPLETION 30u   /* FileCompletionInformation: a port and a key */
+#define VIBEOS_NT_FILE_NOTIFY     41u   /* FileIoCompletionNotificationInformation     */
+#define VIBEOS_NT_SKIP_PORT_ON_SUCCESS 1u
 #define VIBEOS_NT_FILE_PIPE_LOCAL 24u
 #define VIBEOS_NT_PIPE_WAIT_NAME 14u
 #define VIBEOS_NT_PIPE_PEEK_DATA 16u

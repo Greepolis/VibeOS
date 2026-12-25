@@ -159,13 +159,24 @@ uint64_t CreateNamedPipeA(const char *path, uint32_t open, uint32_t mode, uint32
 }
 
 /* A control of `code`, its status block the caller's OVERLAPPED when there is
- * one; every one is over when it returns. */
+ * one. Over when it returns, unless the answer is PENDING: a listen's, on an end
+ * that does not wait, with an OVERLAPPED to be told by. */
 static vibeos_ntstatus_t control(uint64_t h, void *overlapped, uint32_t code, const void *in, uint32_t in_len,
                                  void *out, uint32_t out_len) {
     vibeos_nt_iosb_t own, *iosb = overlapped ? (vibeos_nt_iosb_t *)overlapped : &own;
     uint64_t event = overlapped ? ((const uint64_t *)overlapped)[3] & ~1ull : 0u;
 
-    return NtFsControlFile(h, event, 0, 0, iosb, code, in, in_len, out, out_len);
+    vibeos_ntstatus_t st;
+
+    iosb->status = VIBEOS_STATUS_PENDING;
+    st = NtFsControlFile(h, event, 0, overlapped && !(((const uint64_t *)overlapped)[3] & 1u) ? overlapped : 0, iosb, code, in, in_len, out, out_len);
+    if (st == VIBEOS_STATUS_PENDING && !overlapped) {
+        while ((*(const volatile uint64_t *)&own.status & 0xFFFFFFFFu) == VIBEOS_STATUS_PENDING) {
+            (void)NtWaitForSingleObject(h, 0, 0);
+        }
+        st = (vibeos_ntstatus_t)own.status;
+    }
+    return st;
 }
 
 BOOL32 ConnectNamedPipe(uint64_t h, void *overlapped) {

@@ -13,8 +13,12 @@
  * a write more than one step on the ring, so an instance admits one reader and
  * one writer for each direction at a time, and the others wait their turn.
  *
- * Every call is synchronous, as everywhere in this personality: a listen
- * returns with a client there, whatever the handle was opened for (WO-113).
+ * An end opened for overlapped I/O does not wait in a listen, a read or a
+ * write (WO-123): what cannot be done at once is written down, and the asking
+ * process does it later, as it does a watched directory's answer (change.c) -
+ * any thread of it, on its way out of a service or at a look of a wait, since
+ * the buffer is in its memory. A read or a write to anything else is still over
+ * when its call returns (WO-113).
  *
  * CreatePipe is this too: kernel32 makes a pipe by a name nobody else has and
  * opens its other end, as Windows' does. */
@@ -27,6 +31,8 @@
 #define NT_PIPE_PER_USER 48u
 #define NT_PIPE_STEP 1024u   /* copied at once, through the kernel's stack */
 #define NT_PIPE_DEFAULT_WAIT 500000ll   /* 50 ms, as Windows' */
+#define NT_PIPE_ASKS 64u     /* calls not over yet */
+#define NT_PIPE_ASKS_EACH (NT_PIPE_ASKS / 4u)
 
 enum { SERVER = 0, CLIENT = 1 };
 
@@ -59,6 +65,8 @@ typedef struct {
 static nt_pipe_t g_pipe[NT_PIPE_MAX];   /* under the object lock */
 
 extern const vibeos_file_ops_t g_nt_pipe_ops;
+static void asks_reset(void);
+static void asks_end(const vibeos_file_t *f);
 
 void nt_pipe_reset(void) {
     uint32_t i;
@@ -66,6 +74,7 @@ void nt_pipe_reset(void) {
     for (i = 0; i < NT_PIPE_MAX; i++) {
         g_pipe[i].state = 0;
     }
+    asks_reset();
 }
 
 int nt_pipe_is(const vibeos_file_t *f) { return f->ops == &g_nt_pipe_ops; }
@@ -162,6 +171,7 @@ typedef struct {
     uint32_t message;
     uint32_t stop;        /* a message-mode read */
     uint32_t nowait;
+    uint32_t async;       /* PENDING is the answer to nothing there */
     int64_t left;
     uint32_t taken;       /* messages begun, or written */
 } turn_t;
@@ -176,45 +186,55 @@ static uint32_t pipe_pause(void) {
     return VIBEOS_STATUS_SUCCESS;
 }
 
-static uint32_t turn_take(vibeos_file_t *f, int write, turn_t *t) {
+/* Under the lock: the turn, if it is free. PENDING: it is somebody's. */
+static uint32_t turn_claim(const vibeos_file_t *f, int write, turn_t *t) {
+    uint32_t *busy;
+    nt_pipe_t *p;
+    int side;
+
+    p = pipe_of(f, &side);
+    if (!p) {
+        return f->pipe >= 0 ? VIBEOS_STATUS_PIPE_DISCONNECTED : VIBEOS_STATUS_INVALID_DEVICE_REQUEST;
+    }
+    if (p->state == VIBEOS_NT_PIPE_LISTENING) {
+        return VIBEOS_STATUS_PIPE_LISTENING;
+    }
+    if (p->state == VIBEOS_NT_PIPE_DISCONNECTED) {
+        return VIBEOS_STATUS_PIPE_DISCONNECTED;
+    }
+    if (p->ring[write ? !side : side] < 0) {
+        return VIBEOS_STATUS_INVALID_PIPE_STATE;   /* nothing goes that way */
+    }
+    t->r = write ? !side : side;
+    busy = write ? &p->writing[t->r] : &p->reading[t->r];
+    if (*busy) {
+        return VIBEOS_STATUS_PENDING;
+    }
+    *busy = 1u;
+    t->p = p;
+    t->gen = p->gen;
+    t->write = write;
+    t->slot = p->ring[t->r];
+    t->message = p->message;
+    t->stop = p->message && p->mode[side];
+    t->nowait = p->nowait[side];
+    t->async = 0;
+    t->left = p->left[t->r];
+    t->taken = 0;
+    vibeos_pipe_add_end(t->slot, write);
+    return VIBEOS_STATUS_SUCCESS;
+}
+
+static uint32_t turn_take(const vibeos_file_t *f, int write, turn_t *t) {
     for (;;) {
-        uint32_t st = VIBEOS_STATUS_SUCCESS, *busy;
-        nt_pipe_t *p;
-        int side;
+        uint32_t st;
 
         nt_ob_lock();
-        p = pipe_of(f, &side);
-        if (!p) {
-            st = f->pipe >= 0 ? VIBEOS_STATUS_PIPE_DISCONNECTED : VIBEOS_STATUS_INVALID_DEVICE_REQUEST;
-        } else if (p->state == VIBEOS_NT_PIPE_LISTENING) {
-            st = VIBEOS_STATUS_PIPE_LISTENING;
-        } else if (p->state == VIBEOS_NT_PIPE_DISCONNECTED) {
-            st = VIBEOS_STATUS_PIPE_DISCONNECTED;
-        } else if (p->ring[write ? !side : side] < 0) {
-            st = VIBEOS_STATUS_INVALID_PIPE_STATE;   /* nothing goes that way */
-        }
-        if (st != VIBEOS_STATUS_SUCCESS) {
-            nt_ob_unlock();
+        st = turn_claim(f, write, t);
+        nt_ob_unlock();
+        if (st != VIBEOS_STATUS_PENDING) {
             return st;
         }
-        t->r = write ? !side : side;
-        busy = write ? &p->writing[t->r] : &p->reading[t->r];
-        if (!*busy) {
-            *busy = 1u;
-            t->p = p;
-            t->gen = p->gen;
-            t->write = write;
-            t->slot = p->ring[t->r];
-            t->message = p->message;
-            t->stop = p->message && p->mode[side];
-            t->nowait = p->nowait[side];
-            t->left = p->left[t->r];
-            t->taken = 0;
-            vibeos_pipe_add_end(t->slot, write);
-            nt_ob_unlock();
-            return VIBEOS_STATUS_SUCCESS;
-        }
-        nt_ob_unlock();
         if ((st = pipe_pause()) != VIBEOS_STATUS_SUCCESS) {
             return st;
         }
@@ -249,13 +269,13 @@ static void turn_give(const turn_t *t) {
 }
 
 /* What a ring with nothing in it, or no room, means for this turn: SUCCESS to
- * look again. */
+ * look again, PENDING for a turn that does not wait. */
 static uint32_t turn_wait(const turn_t *t, vibeos_pipe_status_t ps) {
     if (ps == VIBEOS_PIPE_EOF || ps == VIBEOS_PIPE_NO_READER || !turn_stands(t)) {
         return !turn_stands(t) ? VIBEOS_STATUS_PIPE_DISCONNECTED
              : t->write ? VIBEOS_STATUS_PIPE_CLOSING : VIBEOS_STATUS_PIPE_BROKEN;
     }
-    return pipe_pause();
+    return t->async ? VIBEOS_STATUS_PENDING : pipe_pause();
 }
 
 static uint32_t turn_read(turn_t *t, uint64_t buf, uint32_t len, uint32_t *moved) {
@@ -315,7 +335,7 @@ static uint32_t turn_read(turn_t *t, uint64_t buf, uint32_t len, uint32_t *moved
             return VIBEOS_STATUS_PIPE_EMPTY;
         }
         if ((st = turn_wait(t, ps)) != VIBEOS_STATUS_SUCCESS) {
-            return *moved != 0u ? VIBEOS_STATUS_SUCCESS : st;
+            return *moved != 0u && st != VIBEOS_STATUS_PENDING ? VIBEOS_STATUS_SUCCESS : st;
         }
     }
 }
@@ -323,7 +343,7 @@ static uint32_t turn_read(turn_t *t, uint64_t buf, uint32_t len, uint32_t *moved
 static uint32_t turn_write(turn_t *t, uint64_t buf, uint32_t len, uint32_t *moved) {
     uint8_t b[NT_PIPE_STEP];
     uint32_t have = 0, at = 0, st;
-    int begun = !t->message;
+    int begun = !t->message || t->taken != 0u;   /* or gone on with, by one that does not wait */
 
     /* A message that does not fit is not begun by a caller that will not wait. */
     if (t->message && t->nowait &&
@@ -370,6 +390,14 @@ static uint32_t turn_write(turn_t *t, uint64_t buf, uint32_t len, uint32_t *move
 
 static void pipe_disconnect(nt_pipe_t *p, uint32_t gen);
 
+/* A turn over. A message cut short would make the next one's bytes its own. */
+static void turn_end(const turn_t *t, uint32_t moved, uint32_t len) {
+    if (t->write && t->message && t->taken != 0u && moved < len) {
+        pipe_disconnect(t->p, t->gen);
+    }
+    turn_give(t);
+}
+
 uint32_t nt_pipe_rw(vibeos_file_t *f, int write, uint64_t buf, uint32_t len, uint32_t *moved) {
     turn_t t;
     uint32_t st;
@@ -380,11 +408,7 @@ uint32_t nt_pipe_rw(vibeos_file_t *f, int write, uint64_t buf, uint32_t len, uin
         return st;
     }
     st = write ? turn_write(&t, buf, len, moved) : turn_read(&t, buf, len, moved);
-    /* A message cut short would make the next one's bytes its own. */
-    if (write && t.message && t.taken != 0u && *moved < len) {
-        pipe_disconnect(t.p, t.gen);
-    }
-    turn_give(&t);
+    turn_end(&t, *moved, len);
     return st;
 }
 
@@ -457,6 +481,7 @@ static void pipe_release(vibeos_file_t *f) {
     nt_pipe_t *p;
 
     nt_ob_lock();
+    asks_end(f);
     p = pipe_of(f, &side);
     if (p) {
         ends_take(p, side, slot);
@@ -596,6 +621,7 @@ static long nt_create_named_pipe(const vibeos_call_t *c) {
     if (!f) {
         return NT_STATUS(VIBEOS_STATUS_INSUFFICIENT_RESOURCES);
     }
+    f->nt_async = ((uint32_t)c->a[6] & NT_FILE_SYNCHRONOUS) == 0u;
     st = pipe_claim(f, &want, disposition, &info);
     if (st != VIBEOS_STATUS_SUCCESS) {
         vibeos_file_put(f);
@@ -608,7 +634,7 @@ static long nt_create_named_pipe(const vibeos_call_t *c) {
  * with nothing there, a handle to the pipes' directory, which WaitNamedPipe
  * asks its question through. `access` is what the handle will grant. */
 long nt_pipe_open(const nt_name_t *name, uint32_t at, uint32_t access, uint32_t attributes,
-                  uint32_t disposition, uint64_t out, uint64_t iosb_u) {
+                  uint32_t disposition, uint32_t options, uint64_t out, uint64_t iosb_u) {
     vibeos_cred_t who;
     vibeos_file_t *f;
 
@@ -620,6 +646,7 @@ long nt_pipe_open(const nt_name_t *name, uint32_t at, uint32_t access, uint32_t 
     if (!f) {
         return NT_STATUS(VIBEOS_STATUS_INSUFFICIENT_RESOURCES);
     }
+    f->nt_async = (options & NT_FILE_SYNCHRONOUS) == 0u;
     while (at < name->len) {
         uint32_t i, st = VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND, share = 0, tgid = 0, charge = 0, gen = 0;
         int ring[2] = { -1, -1 }, r, done;
@@ -741,27 +768,34 @@ static uint32_t pipe_let_go(vibeos_file_t *f) {
 }
 
 /* FSCTL_PIPE_LISTEN: until a client is there. One that came before the call is
- * PIPE_CONNECTED, and one that came and went PIPE_CLOSING. */
-static uint32_t pipe_listen(vibeos_file_t *f) {
+ * PIPE_CONNECTED, and one that came and went PIPE_CLOSING. One look, under the
+ * lock; PENDING: nobody yet. */
+static uint32_t listen_look(const vibeos_file_t *f, int waited) {
+    nt_pipe_t *p;
+    int side;
+
+    p = pipe_of(f, &side);
+    if (!p || side != SERVER) {
+        return VIBEOS_STATUS_ILLEGAL_FUNCTION;
+    }
+    if (p->state == VIBEOS_NT_PIPE_DISCONNECTED && !waited) {
+        p->state = VIBEOS_NT_PIPE_LISTENING;
+    }
+    return p->state == VIBEOS_NT_PIPE_LISTENING
+               ? (p->nowait[SERVER] ? VIBEOS_STATUS_PIPE_LISTENING : VIBEOS_STATUS_PENDING)
+         : p->state == VIBEOS_NT_PIPE_DISCONNECTED ? VIBEOS_STATUS_PIPE_DISCONNECTED
+         : waited ? VIBEOS_STATUS_SUCCESS
+         : p->state == VIBEOS_NT_PIPE_CONNECTED ? VIBEOS_STATUS_PIPE_CONNECTED : VIBEOS_STATUS_PIPE_CLOSING;
+}
+
+static uint32_t pipe_listen(const vibeos_file_t *f) {
     int waited = 0;
 
     for (;;) {
-        uint32_t st = VIBEOS_STATUS_ILLEGAL_FUNCTION;
-        nt_pipe_t *p;
-        int side;
+        uint32_t st;
 
         nt_ob_lock();
-        p = pipe_of(f, &side);
-        if (p && side == SERVER) {
-            if (p->state == VIBEOS_NT_PIPE_DISCONNECTED && !waited) {
-                p->state = VIBEOS_NT_PIPE_LISTENING;
-            }
-            st = p->state == VIBEOS_NT_PIPE_LISTENING
-                     ? (p->nowait[SERVER] ? VIBEOS_STATUS_PIPE_LISTENING : VIBEOS_STATUS_PENDING)
-               : p->state == VIBEOS_NT_PIPE_DISCONNECTED ? VIBEOS_STATUS_PIPE_DISCONNECTED
-               : waited ? VIBEOS_STATUS_SUCCESS
-               : p->state == VIBEOS_NT_PIPE_CONNECTED ? VIBEOS_STATUS_PIPE_CONNECTED : VIBEOS_STATUS_PIPE_CLOSING;
-        }
+        st = listen_look(f, waited);
         nt_ob_unlock();
         if (st != VIBEOS_STATUS_PENDING) {
             return st;
@@ -769,6 +803,288 @@ static uint32_t pipe_listen(vibeos_file_t *f) {
         waited = 1;
         if ((st = pipe_pause()) != VIBEOS_STATUS_SUCCESS) {
             return st;
+        }
+    }
+}
+
+/* ---- asked, and not waited for (WO-123) --------------------------------------------- */
+
+typedef struct {
+    uint32_t used;            /* the order it came in, 0 free                           */
+    uint32_t serving;         /* a thread is at it, and everything but `over` and `f` is its */
+    uint32_t over;            /* what it ends with whatever the pipe says; 0            */
+    uint32_t looked, held;    /* `t` is a write's that has begun                        */
+    int kind;
+    vibeos_file_t *f;         /* no reference: the end's release clears it              */
+    uint32_t owner, tid;
+    nt_pipe_ask_t a;
+    vibeos_file_t *event;     /* a reference, or 0: the handle itself is signalled      */
+    vibeos_file_t *port;      /* a reference, or 0: the one the end was joined to       */
+    uint64_t key;
+    int slot;
+    uint32_t seq;
+    uint32_t moved;
+    turn_t t;
+} pipe_ask_t;
+
+/* quota: NT_PIPE_ASKS_EACH a process, enforced in nt_pipe_ask; one goes when it
+ * is answered, and with its thread (nt_pipe_thread_gone). */
+static pipe_ask_t g_ask[NT_PIPE_ASKS];   /* under the object lock */
+static uint32_t g_ask_order, g_asks;
+
+static void asks_reset(void) {
+    uint32_t i;
+
+    for (i = 0; i < NT_PIPE_ASKS; i++) {
+        g_ask[i].used = 0;
+    }
+    g_asks = 0;
+}
+
+/* Under the lock: `f` is let go by its last handle. */
+static void asks_end(const vibeos_file_t *f) {
+    uint32_t i;
+
+    for (i = 0; i < NT_PIPE_ASKS; i++) {
+        if (g_ask[i].used && g_ask[i].f == f) {
+            g_ask[i].over = g_ask[i].kind == NT_PIPE_ASK_LISTEN ? VIBEOS_STATUS_CANCELLED : VIBEOS_STATUS_PIPE_BROKEN;
+            g_ask[i].f = 0;
+        }
+    }
+}
+
+/* Under the lock: nothing like it was asked of that end before it. */
+static int ask_first(const pipe_ask_t *r) {
+    uint32_t i;
+
+    for (i = 0; i < NT_PIPE_ASKS; i++) {
+        if (g_ask[i].used && g_ask[i].used < r->used && g_ask[i].f == r->f && g_ask[i].kind == r->kind) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void ask_free(pipe_ask_t *r) {
+    r->used = 0;
+    __atomic_sub_fetch(&g_asks, 1u, __ATOMIC_RELEASE);
+}
+
+/* As much of it as can be done now, by the thread serving it. */
+static uint32_t ask_try(pipe_ask_t *r) {
+    uint32_t st;
+
+    nt_ob_lock();
+    st = r->over != 0u ? r->over
+       : r->kind == NT_PIPE_ASK_LISTEN ? listen_look(r->f, r->looked != 0u)
+       : r->held ? VIBEOS_STATUS_SUCCESS : turn_claim(r->f, r->kind == NT_PIPE_ASK_WRITE, &r->t);
+    nt_ob_unlock();
+    r->looked = 1u;
+    if (r->kind == NT_PIPE_ASK_LISTEN) {
+        return st;
+    }
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        r->held = 1u;
+        r->t.async = 1u;
+        st = r->kind == NT_PIPE_ASK_WRITE ? turn_write(&r->t, r->a.buf, r->a.len, &r->moved)
+                                          : turn_read(&r->t, r->a.buf, r->a.len, &r->moved);
+    }
+    /* A write that has begun keeps the others out until it is whole. Anything
+     * else gives the turn back: a peek is not to wait for a read's data. */
+    if (r->held && !(st == VIBEOS_STATUS_PENDING && r->t.write && (r->moved != 0u || r->t.taken != 0u))) {
+        turn_end(&r->t, r->moved, r->a.len);
+        r->held = 0;
+    }
+    return st;
+}
+
+/* It is over: the status block first, then whatever says that it is there. */
+static void ask_done(pipe_ask_t *r, uint32_t st) {
+    vibeos_nt_iosb_t iosb;
+    pipe_ask_t was;
+
+    iosb.status = st;
+    iosb.information = st >= 0xC0000000u ? 0u : r->moved;
+    (void)nt_copy_out(r->a.iosb, &iosb, sizeof(iosb));
+    nt_ob_lock();
+    was = *r;
+    if (!was.event && was.f) {
+        __atomic_store_n(&was.f->nt_busy, 0u, __ATOMIC_RELEASE);
+    }
+    ask_free(r);
+    nt_ob_unlock();
+    if (was.event) {
+        nt_event_set(was.event);
+        vibeos_file_put(was.event);
+    }
+    if (was.port) {
+        nt_port_post(was.port, was.key, was.a.ctx, st, iosb.information);
+        vibeos_file_put(was.port);
+    }
+    if (was.a.apc != 0u) {
+        (void)nt_apc_put(was.slot, was.seq, was.owner, was.a.apc, was.a.ctx, was.a.iosb, 0);
+    }
+}
+
+/* What this process asked for and can be done by now. */
+void nt_pipe_deliver(void) {
+    const int me = ks_current();
+    uint32_t last = 0;
+
+    if (__atomic_load_n(&g_asks, __ATOMIC_ACQUIRE) == 0u || me < 0) {
+        return;
+    }
+    for (;;) {
+        pipe_ask_t *r = 0;
+        uint32_t i, st;
+
+        nt_ob_lock();
+        for (i = 0; i < NT_PIPE_ASKS; i++) {
+            pipe_ask_t *q = &g_ask[i];
+
+            if (q->used > last && !q->serving && q->owner == ks_id(me)->tgid && (!r || q->used < r->used) &&
+                (q->over != 0u || ask_first(q))) {
+                r = q;
+            }
+        }
+        if (r) {
+            r->serving = 1u;
+            last = r->used;
+        }
+        nt_ob_unlock();
+        if (!r) {
+            return;
+        }
+        st = ask_try(r);
+        if (st == VIBEOS_STATUS_PENDING) {
+            nt_ob_lock();
+            r->serving = 0;
+            nt_ob_unlock();
+        } else {
+            ask_done(r, st);
+            last = 0;   /* one that waited for this one may be earlier */
+        }
+    }
+}
+
+int nt_pipe_async(const vibeos_file_t *f) { return nt_pipe_is(f) && f->nt_async; }
+
+/* PENDING, and the rest is nt_pipe_deliver's; or what it came to at once, the
+ * status block and the event left to the caller. */
+uint32_t nt_pipe_ask(vibeos_file_t *f, int kind, const nt_pipe_ask_t *a, uint32_t *moved) {
+    const int me = ks_current();
+    pipe_ask_t *r = 0;
+    vibeos_file_t *ev = 0, *port;
+    uint64_t key = 0;
+    uint32_t i, mine = 0, st = VIBEOS_STATUS_SUCCESS;
+    int first = 0;
+
+    *moved = 0;
+    if (me < 0) {
+        return VIBEOS_STATUS_INVALID_PARAMETER;
+    }
+    if (a->event != 0u) {
+        st = nt_handle_ref(a->event, &g_nt_event_ops, VIBEOS_EVENT_MODIFY_STATE, &ev, 0);
+        if (st != VIBEOS_STATUS_SUCCESS) {
+            return st;
+        }
+    }
+    port = a->ctx != 0u && a->apc == 0u ? nt_port_of(f, &key) : 0;
+    nt_ob_lock();
+    for (i = 0; i < NT_PIPE_ASKS; i++) {
+        mine += g_ask[i].used != 0u && g_ask[i].owner == ks_id(me)->tgid;
+        r = !r && !g_ask[i].used ? &g_ask[i] : r;
+    }
+    if (r && mine < NT_PIPE_ASKS_EACH) {
+        g_ask_order = g_ask_order + 1u == 0u ? 1u : g_ask_order + 1u;
+        r->used = g_ask_order;
+        r->serving = 1u;
+        r->over = r->looked = r->held = r->moved = 0;
+        r->kind = kind;
+        r->f = f;
+        r->owner = ks_id(me)->tgid;
+        r->tid = ks_id(me)->pid;
+        r->a = *a;
+        r->event = ev;
+        r->port = port;
+        r->key = key;
+        r->slot = me;
+        r->seq = ks_seq(me);
+        __atomic_add_fetch(&g_asks, 1u, __ATOMIC_RELEASE);
+        __atomic_store_n(&f->nt_busy, 1u, __ATOMIC_RELEASE);
+        first = ask_first(r);
+    } else {
+        r = 0;
+    }
+    nt_ob_unlock();
+    st = !r ? VIBEOS_STATUS_INSUFFICIENT_RESOURCES : first ? ask_try(r) : VIBEOS_STATUS_PENDING;
+    if (r) {
+        nt_ob_lock();
+        if (st == VIBEOS_STATUS_PENDING) {
+            r->serving = 0;
+            ev = port = 0;   /* its own now */
+        } else {
+            *moved = r->moved;
+            if (!ev || st >= 0xC0000000u) {
+                __atomic_store_n(&f->nt_busy, 0u, __ATOMIC_RELEASE);
+            }
+            ask_free(r);
+        }
+        nt_ob_unlock();
+    }
+    if (ev) {
+        vibeos_file_put(ev);
+    }
+    if (port) {
+        vibeos_file_put(port);   /* the caller tells it, of one that is over */
+    }
+    return st;
+}
+
+uint32_t nt_pipe_cancel(const vibeos_file_t *f, uint64_t iosb, int any_thread) {
+    const vibeos_task_t *id = ks_id(ks_current());
+    uint32_t i, n = 0;
+
+    nt_ob_lock();
+    for (i = 0; i < NT_PIPE_ASKS; i++) {
+        pipe_ask_t *r = &g_ask[i];
+
+        if (r->used && r->f == f && r->over == 0u && r->owner == id->tgid && (any_thread || r->tid == id->pid) &&
+            (iosb == 0u || r->a.iosb == iosb)) {
+            r->over = VIBEOS_STATUS_CANCELLED;
+            n++;
+        }
+    }
+    nt_ob_unlock();
+    return n;
+}
+
+/* What a thread asked for ends with it; the process may be ending too, so
+ * nothing is written - but by a thread that is at it already. */
+void nt_pipe_thread_gone(uint32_t tid) {
+    uint32_t i;
+
+    for (i = 0; i < NT_PIPE_ASKS && __atomic_load_n(&g_asks, __ATOMIC_ACQUIRE) != 0u; i++) {
+        pipe_ask_t was = { 0 };
+
+        nt_ob_lock();
+        if (g_ask[i].used && g_ask[i].tid == tid) {
+            if (g_ask[i].serving) {
+                g_ask[i].over = VIBEOS_STATUS_CANCELLED;
+            } else {
+                was = g_ask[i];
+                ask_free(&g_ask[i]);
+            }
+        }
+        nt_ob_unlock();
+        if (was.held) {
+            turn_end(&was.t, was.moved, was.a.len);
+        }
+        if (was.event) {
+            vibeos_file_put(was.event);
+        }
+        if (was.port) {
+            vibeos_file_put(was.port);
         }
     }
 }
@@ -952,7 +1268,7 @@ uint32_t nt_pipe_set(vibeos_file_t *f, uint32_t mode, uint32_t nowait) {
  * FsControlCode, InputBuffer, InputBufferLength, OutputBuffer,
  * OutputBufferLength): the pipes' own. A code of a disk's file system is
  * refused, as by one that does not have it. */
-static long nt_fs_control_file(uint64_t file, uint64_t event, uint64_t apc, uint64_t iosb_u, uint32_t code,
+static long nt_fs_control_file(uint64_t file, uint64_t event, uint64_t apc, uint64_t ctx, uint64_t iosb_u, uint32_t code,
                                uint64_t in, uint32_t in_len, uint64_t out, uint32_t out_len) {
     vibeos_nt_iosb_t iosb;
     vibeos_file_t *f;
@@ -961,8 +1277,8 @@ static long nt_fs_control_file(uint64_t file, uint64_t event, uint64_t apc, uint
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
-    if (apc != 0u) {
-        st = VIBEOS_STATUS_NOT_IMPLEMENTED;
+    if (apc != 0u && (!nt_user_ok(apc, 1u, 0) || f->nt_port)) {
+        st = VIBEOS_STATUS_INVALID_PARAMETER;
     } else if (event != 0u) {
         st = nt_io_event(event, 0);
     }
@@ -974,22 +1290,36 @@ static long nt_fs_control_file(uint64_t file, uint64_t event, uint64_t apc, uint
         st = VIBEOS_STATUS_INVALID_DEVICE_REQUEST;
     } else {
         switch (code) {
-            case VIBEOS_FSCTL_PIPE_LISTEN: st = pipe_listen(f); break;
+            case VIBEOS_FSCTL_PIPE_LISTEN:
+                if (nt_pipe_async(f)) {
+                    const nt_pipe_ask_t a = { 0, 0, event, apc, ctx, iosb_u };
+
+                    st = nt_pipe_ask(f, NT_PIPE_ASK_LISTEN, &a, &moved);
+                } else {
+                    st = pipe_listen(f);
+                }
+                break;
             case VIBEOS_FSCTL_PIPE_DISCONNECT: st = pipe_let_go(f); break;
             case VIBEOS_FSCTL_PIPE_WAIT: st = pipe_wait(in, in_len); break;
             case VIBEOS_FSCTL_PIPE_PEEK: st = pipe_peek(f, out, out_len, &moved); break;
             default: st = VIBEOS_STATUS_INVALID_DEVICE_REQUEST; break;
         }
     }
-    vibeos_file_put(f);
     iosb.status = st;
     iosb.information = moved;
+    if (st == VIBEOS_STATUS_PENDING) {
+        vibeos_file_put(f);
+        return NT_STATUS(st);   /* the rest when it is over */
+    }
     if (nt_copy_out(iosb_u, &iosb, sizeof(iosb)) != 0) {
+        vibeos_file_put(f);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     if (event != 0u) {
         (void)nt_io_event(event, 1);
     }
+    nt_io_told(f, st, moved, apc, ctx, iosb_u);
+    vibeos_file_put(f);
     return NT_STATUS(st);
 }
 
@@ -997,7 +1327,7 @@ static long nt_fs_control_file(uint64_t file, uint64_t event, uint64_t apc, uint
     X(VIBEOS_NT_NR_NtCreateNamedPipeFile, NtCreateNamedPipeFile, PIPE2, PTRS(OUT(0, 8), OUT(3, 16)), \
       nt_create_named_pipe(c)) \
     X(VIBEOS_NT_NR_NtFsControlFile, NtFsControlFile, IOCTL, PTRS(OUT(4, 16)), \
-      nt_fs_control_file(ARG(0), ARG(1), ARG(2), ARG(4), (uint32_t)ARG(5), ARG(6), (uint32_t)ARG(7), ARG(8), \
+      nt_fs_control_file(ARG(0), ARG(1), ARG(2), ARG(3), ARG(4), (uint32_t)ARG(5), ARG(6), (uint32_t)ARG(7), ARG(8), \
                          (uint32_t)ARG(9)))
 
 NT_DEFINE_SERVICES(pipe, NT_PIPE_SERVICES)

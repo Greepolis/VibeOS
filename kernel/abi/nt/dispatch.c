@@ -186,6 +186,7 @@ long nt_syscall(struct ks_regs *frame, uint64_t nr, const uint64_t a[6]) {
     }
     nt_reg_settle(0);
     r = row->handler(&call);
+    nt_pipe_deliver();
     nt_change_deliver();   /* before the program looks: it may be what the call just did */
     return r;
 }

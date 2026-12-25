@@ -477,6 +477,51 @@ static uint64_t overlapped_event(void *overlapped) {
     return overlapped ? ((const uint64_t *)overlapped)[3] & ~1ull : 0u;
 }
 
+/* What the port the file is joined to is told of the call: nothing, with the
+ * event's low bit set. */
+static void *overlapped_told(void *overlapped) {
+    return overlapped && !(((const uint64_t *)overlapped)[3] & 1u) ? overlapped : 0;
+}
+
+/* What a call with no OVERLAPPED came to: on a handle that does not wait, the
+ * waiting is done here. */
+static NTSTATUS_T settled(uint64_t h, const void *overlapped, const vibeos_nt_iosb_t *iosb, NTSTATUS_T st) {
+    if (st != VIBEOS_STATUS_PENDING || overlapped) {
+        return st;
+    }
+    while ((*(const volatile uint64_t *)&iosb->status & 0xFFFFFFFFu) == VIBEOS_STATUS_PENDING) {
+        (void)NtWaitForSingleObject(h, 0, 0);
+    }
+    return (NTSTATUS_T)iosb->status;
+}
+
+/* The APC of the two below: the program's routine, as Win32 calls one. */
+typedef void (*io_done_t)(uint32_t error, uint32_t moved, void *overlapped);
+static void io_done(void *routine, vibeos_nt_iosb_t *iosb, uint32_t zero) {
+    (void)zero;
+    ((io_done_t)routine)(RtlNtStatusToDosError((NTSTATUS_T)iosb->status), (uint32_t)iosb->information, iosb);
+}
+
+BOOL32 WriteFileEx(uint64_t h, const void *buf, uint32_t len, void *overlapped, void *routine) {
+    vibeos_nt_iosb_t *iosb = (vibeos_nt_iosb_t *)overlapped;
+    NTSTATUS_T st;
+
+    iosb->status = VIBEOS_STATUS_PENDING;
+    iosb->information = 0;
+    st = NtWriteFile(h, 0, (void *)io_done, routine, iosb, buf, len, overlapped_offset(h, overlapped), 0);
+    return failed(st) ? fail(st) : 1;
+}
+
+BOOL32 ReadFileEx(uint64_t h, void *buf, uint32_t len, void *overlapped, void *routine) {
+    vibeos_nt_iosb_t *iosb = (vibeos_nt_iosb_t *)overlapped;
+    NTSTATUS_T st;
+
+    iosb->status = VIBEOS_STATUS_PENDING;
+    iosb->information = 0;
+    st = NtReadFile(h, 0, (void *)io_done, routine, iosb, buf, len, overlapped_offset(h, overlapped), 0);
+    return failed(st) ? fail(st) : 1;
+}
+
 BOOL32 WriteFile(uint64_t h, const void *buf, uint32_t len, uint32_t *written, void *overlapped) {
     vibeos_nt_iosb_t own = { 0 }, *iosb = overlapped ? (vibeos_nt_iosb_t *)overlapped : &own;
     NTSTATUS_T st;
@@ -484,8 +529,10 @@ BOOL32 WriteFile(uint64_t h, const void *buf, uint32_t len, uint32_t *written, v
     if (written) {
         *written = 0;
     }
-    st = NtWriteFile(h, overlapped_event(overlapped), 0, 0, iosb, buf, len, overlapped_offset(h, overlapped), 0);
-    if (failed(st)) {
+    iosb->status = VIBEOS_STATUS_PENDING;
+    st = settled(h, overlapped, iosb, NtWriteFile(h, overlapped_event(overlapped), 0, overlapped_told(overlapped), iosb, buf, len,
+                                                  overlapped_offset(h, overlapped), 0));
+    if (failed(st) || st == VIBEOS_STATUS_PENDING) {
         return fail(st);
     }
     if (written) {
@@ -1608,12 +1655,14 @@ BOOL32 ReadFile(uint64_t h, void *buf, uint32_t len, uint32_t *read, void *overl
     if (read) {
         *read = 0;
     }
-    st = NtReadFile(h, overlapped_event(overlapped), 0, 0, iosb, buf, len, overlapped_offset(h, overlapped), 0);
+    iosb->status = VIBEOS_STATUS_PENDING;
+    st = settled(h, overlapped, iosb, NtReadFile(h, overlapped_event(overlapped), 0, overlapped_told(overlapped), iosb, buf, len,
+                                                 overlapped_offset(h, overlapped), 0));
     if (st == 0xC0000011u && !overlapped) {
         return 1;   /* END_OF_FILE: a read at the end succeeds and reads nothing; at an offset it is an error */
     }
-    if (failed(st)) {
-        return fail(st);
+    if (failed(st) || st == VIBEOS_STATUS_PENDING) {
+        return fail(st);   /* ERROR_IO_PENDING for one that is not over */
     }
     if (read) {
         *read = (uint32_t)iosb->information;
@@ -4324,21 +4373,41 @@ static const int64_t *ms_timeout(uint32_t ms, int64_t *t) {
     return t;
 }
 
+/* A port, a file joined to one, or both. */
 uint64_t CreateIoCompletionPort(uint64_t file, uint64_t existing, uint64_t key, uint32_t threads) {
-    uint64_t port = 0;
+    uint64_t join[2] = { existing, key };
+    vibeos_nt_iosb_t iosb;
     NTSTATUS_T st;
 
-    (void)key;
-    if (file != INVALID_HANDLE) {
-        set_error(50u /* ERROR_NOT_SUPPORTED */);
-        return 0;
-    }
-    if (existing != 0u) {
+    if (file == INVALID_HANDLE && existing != 0u) {
         set_error(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    st = NtCreateIoCompletion(&port, 0x001F0003u /* IO_COMPLETION_ALL_ACCESS */, 0, threads);
-    return failed(st) ? (uint64_t)fail(st) : port;
+    if (existing == 0u) {
+        st = NtCreateIoCompletion(&join[0], 0x001F0003u /* IO_COMPLETION_ALL_ACCESS */, 0, threads);
+        if (failed(st)) {
+            return (uint64_t)fail(st);
+        }
+    }
+    if (file != INVALID_HANDLE) {
+        st = NtSetInformationFile(file, &iosb, join, sizeof(join), VIBEOS_NT_FILE_COMPLETION);
+        if (failed(st)) {
+            if (existing == 0u) {
+                (void)NtClose(join[0]);
+            }
+            return (uint64_t)fail(st);
+        }
+    }
+    return join[0];
+}
+
+BOOL32 SetFileCompletionNotificationModes(uint64_t h, uint8_t flags) {
+    vibeos_nt_iosb_t iosb;
+    uint32_t v = flags;
+    NTSTATUS_T st = (flags & ~3u) ? VIBEOS_STATUS_INVALID_PARAMETER
+                                  : NtSetInformationFile(h, &iosb, &v, sizeof(v), VIBEOS_NT_FILE_NOTIFY);
+
+    return failed(st) ? fail(st) : 1;
 }
 
 BOOL32 PostQueuedCompletionStatus(uint64_t port, uint32_t bytes, uint64_t key, void *overlapped) {

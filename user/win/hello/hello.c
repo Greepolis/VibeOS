@@ -923,6 +923,10 @@ __declspec(dllimport) int32_t GetOverlappedResult(uint64_t, void *, uint32_t *, 
 __declspec(dllimport) uint64_t CreateNamedPipeA(const char *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
                                                 const void *);
 __declspec(dllimport) int32_t ConnectNamedPipe(uint64_t, void *);
+__declspec(dllimport) int32_t ReadFileEx(uint64_t, void *, uint32_t, void *, void *);
+__declspec(dllimport) uint32_t SleepEx(uint32_t, int32_t);
+__declspec(dllimport) uint64_t CreateIoCompletionPort(uint64_t, uint64_t, uint64_t, uint32_t);
+__declspec(dllimport) int32_t GetQueuedCompletionStatus(uint64_t, uint32_t *, uint64_t *, void **, uint32_t);
 __declspec(dllimport) int32_t CallNamedPipeA(const char *, const void *, uint32_t, void *, uint32_t, uint32_t *, uint32_t);
 __declspec(dllimport) int32_t PeekNamedPipe(uint64_t, void *, uint32_t, uint32_t *, uint32_t *, uint32_t *);
 __declspec(dllimport) int32_t LockFile(uint64_t, uint32_t, uint32_t, uint32_t, uint32_t);
@@ -1161,6 +1165,7 @@ static const char *library_check(void) {
 }
 
 static uint64_t g_pipe_server;
+static const char *pipe_overlapped_check(void);
 
 /* Answers one question, on the server's side of a pipe of messages. */
 static uint32_t __attribute__((ms_abi)) pipe_answers(void *arg) {
@@ -1298,6 +1303,51 @@ static const char *pipe_check(void) {
         return "NT_HELLO_FAIL k32_named_pipe\n";
     }
     (void)NtClose(th);
+    return pipe_overlapped_check();
+}
+
+static uint32_t g_io_moved;
+
+static void __attribute__((ms_abi)) io_routine(uint32_t error, uint32_t moved, void *overlapped) {
+    (void)overlapped;
+    g_io_moved = error == 0u ? moved : ~0u;
+}
+
+/* A pipe that is not waited for (WO-123): a listen and a read that are told
+ * later, by an event and by a routine; and one whose caller waits after all. */
+static const char *pipe_overlapped_check(void) {
+    static const char name[] = "\\\\.\\pipe\\later";
+    uint64_t s, c, port, key = 0, ov[4] = { 0 }, ov2[4] = { 0 };
+    void *told = 0;
+    char b[8] = { 0 };
+    uint32_t n = 0;
+
+    ov[3] = CreateEventA(0, 1, 0, 0);
+    s = CreateNamedPipeA(name, 0x40000003u, 0u, 1u, 0, 0, 0, 0);
+    if (s == ~0ull || ConnectNamedPipe(s, ov) || GetLastError() != 997u || GetOverlappedResult(s, ov, &n, 0) ||
+        GetLastError() != 996u) {
+        return "NT_HELLO_FAIL k32_pipe_listens_later\n";
+    }
+    c = CreateFileA(name, 0xC0000000u, 0, 0, 3u, 0x40000000u, 0);
+    if (c == ~0ull || !GetOverlappedResult(s, ov, &n, 1) || ReadFile(s, b, sizeof(b), 0, ov) || GetLastError() != 997u ||
+        !WriteFile(c, "told", 4u, &n, 0) || !GetOverlappedResult(s, ov, &n, 1) || n != 4u || b[3] != 'd') {
+        return "NT_HELLO_FAIL k32_pipe_reads_later\n";
+    }
+    ov[3] = 0;
+    if (!ReadFileEx(s, b, sizeof(b), ov, (void *)io_routine) || !WriteFile(c, "again", 5u, &n, 0) || g_io_moved != 0u ||
+        SleepEx(1000u, 1) != 0xC0u || g_io_moved != 5u || b[4] != 'n') {
+        return "NT_HELLO_FAIL k32_pipe_calls_back\n";
+    }
+    port = CreateIoCompletionPort(c, 0, 77u, 0);
+    if (port == 0u || ReadFile(c, b, sizeof(b), 0, ov) || GetLastError() != 997u || !WriteFile(s, "port", 4u, &n, ov2) ||
+        !GetQueuedCompletionStatus(port, &n, &key, &told, 1000u) || n != 4u || key != 77u || told != (void *)ov ||
+        b[0] != 'p' || !CloseHandle(port)) {
+        return "NT_HELLO_FAIL k32_pipe_port\n";
+    }
+    if (!WriteFile(c, "here", 4u, &n, ov2) || !ReadFile(s, b, sizeof(b), &n, 0) || n != 4u || b[3] != 'e' ||
+        !CloseHandle(c) || !CloseHandle(s)) {
+        return "NT_HELLO_FAIL k32_pipe_waits_after_all\n";
+    }
     return 0;
 }
 

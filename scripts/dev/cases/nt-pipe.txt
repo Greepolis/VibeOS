@@ -55,9 +55,9 @@ const vibeos_file_ops_t g_nt_pipe_ops = {
 
 ### a read in message mode goes on into the next one
 --- old
-            t->stop = p->message && p->mode[side];
+    t->stop = p->message && p->mode[side];
 +++ new
-            t->stop = 0;
+    t->stop = 0;
 
 ### the rest of a message read in part is lost
 --- old
@@ -90,3 +90,56 @@ const vibeos_file_ops_t g_nt_pipe_ops = {
     } else if (!free_one || mine >= NT_PIPE_PER_PROCESS || (want->uid != 0u && users >= NT_PIPE_PER_USER)) {
 +++ new
     } else if (!free_one || (want->uid != 0u && users >= NT_PIPE_PER_USER)) {
+
+### a read that is not waited for takes another's turn (WO-123)
+--- old
+                (q->over != 0u || ask_first(q))) {
++++ new
+                1) {
+
+### a pending call is not told to have been cancelled
+--- old
+            r->over = VIBEOS_STATUS_CANCELLED;
+            n++;
++++ new
+            n++;
+
+### a handle is signalled with a read still to come
+--- old
+        __atomic_store_n(&f->nt_busy, 1u, __ATOMIC_RELEASE);
++++ new
+        __atomic_store_n(&f->nt_busy, 0u, __ATOMIC_RELEASE);
+
+### a pending read stands in a peek's way
+--- old
+    if (r->held && !(st == VIBEOS_STATUS_PENDING && r->t.write && (r->moved != 0u || r->t.taken != 0u))) {
++++ new
+    if (r->held && st != VIBEOS_STATUS_PENDING) {
+
+### a write gone on with starts again
+--- old
+                                          : turn_read(&r->t, r->a.buf, r->a.len, &r->moved);
++++ new
+                                          : turn_read(&r->t, r->a.buf, r->a.len, &r->moved);
+        r->moved = st == VIBEOS_STATUS_PENDING ? 0u : r->moved;
+
+### a thread that ends leaves the write it had begun
+--- old
+        if (was.held) {
+            turn_end(&was.t, was.moved, was.a.len);
++++ new
+        if (0) {
+            turn_end(&was.t, was.moved, was.a.len);
+
+### a process may have everything pending
+--- old
+    if (r && mine < NT_PIPE_ASKS_EACH) {
++++ new
+    if (r && mine < NT_PIPE_ASKS) {
+
+### a listen goes on after its handle is closed
+--- old
+    asks_end(f);
+    p = pipe_of(f, &side);
++++ new
+    p = pipe_of(f, &side);

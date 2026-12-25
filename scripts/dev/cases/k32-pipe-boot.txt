@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A pipe opened for overlapped I/O (WO-123), as kernel32 gives it. Checked by
+# hello.exe in the boot.
+#
+# Target source: user/win/kernel32/pipe_api.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py user/win/kernel32/pipe_api.c scripts/dev/cases/k32-pipe-boot.txt build-gcc-Release
+
+### a pipe asked for as one that does not wait waits
+--- old
+                               (open & 0x40000000u) ? 0u : 0x20u, (mode & 4u) != 0u, (mode & 2u) != 0u, mode & 1u,
++++ new
+                               0x20u, (mode & 4u) != 0u, (mode & 2u) != 0u, mode & 1u,

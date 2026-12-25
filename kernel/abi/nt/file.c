@@ -80,9 +80,9 @@ uint32_t nt_status_of_errno(long err) {
  * At ByteOffset when one is given, at the handle's position otherwise or when
  * it says so, at the end for a write that asks; the position moves past what
  * was moved either way, as on a synchronous handle - and every handle here is
- * synchronous: the call returns complete. The event is reset as the call
- * starts and set as it completes; an APC is W5's, with threads that can be
- * alerted, and is refused rather than never called. A read at or past the end
+ * synchronous but a pipe's end opened otherwise (pipe.c): the call returns
+ * complete. The event is reset as the call starts and set as it completes, and
+ * an APC queued to the calling thread then, unless the call failed. A read at or past the end
  * is STATUS_END_OF_FILE with nothing moved. The status block is written last. */
 /* Does a lock refuse this transfer (W4 step 7)? Windows' locks are mandatory. */
 static int nt_lock_refuses(vibeos_file_t *f, int write, uint32_t key, uint64_t at, uint64_t len) {
@@ -92,7 +92,23 @@ static int nt_lock_refuses(vibeos_file_t *f, int write, uint32_t key, uint64_t a
     return vibeos_flk_nt_refuses(f->mnt, f->node, VIBEOS_FLK_OWNER_NT(f), key, write, at, at + len - 1u);
 }
 
-static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64_t iosb_u,
+void nt_io_told(const vibeos_file_t *f, uint32_t st, uint64_t info, uint64_t apc, uint64_t ctx, uint64_t iosb) {
+    const int me = ks_current();
+    vibeos_file_t *port;
+    uint64_t key;
+
+    if (st >= 0xC0000000u || me < 0) {
+        return;   /* a call that failed is told by what it returned */
+    }
+    if (apc != 0u) {
+        (void)nt_apc_put(me, ks_seq(me), ks_id(me)->tgid, apc, ctx, iosb, 0);
+    } else if (ctx != 0u && !(f->nt_notify & VIBEOS_NT_SKIP_PORT_ON_SUCCESS) && (port = nt_port_of(f, &key)) != 0) {
+        nt_port_post(port, key, ctx, st, info);
+        vibeos_file_put(port);
+    }
+}
+
+static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64_t ctx, uint64_t iosb_u,
                   uint64_t buf, uint64_t len, uint64_t offp, uint64_t key_u) {
     vibeos_file_t *f;
     vibeos_nt_iosb_t iosb;
@@ -102,8 +118,8 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
     uint32_t st, need, pipe = VIBEOS_STATUS_SUCCESS;
     int refused = 0, end;
 
-    if (apc != 0u) {
-        return NT_STATUS(VIBEOS_STATUS_NOT_IMPLEMENTED);
+    if (apc != 0u && !nt_user_ok(apc, 1u, 0)) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);
     }
     if ((offp != 0u && nt_copy_in(&off, offp, sizeof(off)) != 0) ||
         /* The row has no room for a fourth pointer: judged here. */
@@ -118,6 +134,11 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
     if (!f) {
         return NT_STATUS(nt_file_refusal(file, need));
     }
+    /* A joined file's calls are told to its port, and to nobody else. */
+    if (apc != 0u && f->nt_port) {
+        vibeos_file_put(f);
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);
+    }
     if (event != 0u && (st = nt_io_event(event, 0)) != VIBEOS_STATUS_SUCCESS) {
         vibeos_file_put(f);
         return NT_STATUS(st);
@@ -125,7 +146,18 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
     if (nt_pipe_is(f)) {
         uint32_t moved;   /* it has no offsets, and says more than an errno can */
 
-        pipe = nt_pipe_rw(f, write, buf, (uint32_t)len, &moved);
+        if (nt_pipe_async(f)) {
+            const nt_pipe_ask_t a = { buf, (uint32_t)len, event, apc, ctx, iosb_u };
+
+            pipe = nt_pipe_ask(f, write ? NT_PIPE_ASK_WRITE : NT_PIPE_ASK_READ, &a, &moved);
+        } else {
+            pipe = nt_pipe_rw(f, write, buf, (uint32_t)len, &moved);
+        }
+        /* The rest when it is over; and one refused has no status block. */
+        if (pipe == VIBEOS_STATUS_PENDING || pipe >= 0xC0000000u) {
+            vibeos_file_put(f);
+            return NT_STATUS(pipe);
+        }
         n = (long)moved;
     } else if (off == NT_OFF_CURRENT || !(write ? f->ops->pwrite : f->ops->pread)) {
         /* `len` is the row's NT_ARG32: 32 bits already, decided in one place. */
@@ -168,15 +200,17 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
        : refused ? VIBEOS_STATUS_FILE_LOCK_CONFLICT
        : n < 0 ? nt_status_of_errno(n)
        : (!write && n == 0 && len != 0u) ? VIBEOS_STATUS_END_OF_FILE : VIBEOS_STATUS_SUCCESS;
-    vibeos_file_put(f);
     iosb.status = st;
     iosb.information = n < 0 ? 0u : (uint64_t)n;
     if (nt_copy_out(iosb_u, &iosb, sizeof(iosb)) != 0) {
+        vibeos_file_put(f);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     if (event != 0u) {
         (void)nt_io_event(event, 1);
     }
+    nt_io_told(f, st, iosb.information, apc, ctx, iosb_u);
+    vibeos_file_put(f);
     return NT_STATUS(st);
 }
 
@@ -603,7 +637,7 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
     }
     access = nt_map_access_with(&g_file_type, want);
     if (st == VIBEOS_STATUS_SUCCESS && nt_pipe_name(&name) != 0u) {
-        return nt_pipe_open(&name, nt_pipe_name(&name), access, attributes, disposition, out, iosb_u);
+        return nt_pipe_open(&name, nt_pipe_name(&name), access, attributes, disposition, options, out, iosb_u);
     }
     if (st == VIBEOS_STATUS_SUCCESS) {
         st = nt_vfs_path(&name, path, sizeof(path));
@@ -758,6 +792,7 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
         vibeos_file_put(f);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
     }
+    f->nt_async = (options & NT_FILE_SYNCHRONOUS) == 0u;
     if (options & NT_FILE_DELETE_ON_CLOSE) {
         f->unlink_on_release = 1;   /* the name goes with the last handle; DELETE was judged above */
     }
@@ -1309,6 +1344,7 @@ static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t o
         case NT_FI_ALL: need = 100u; break;
         case VIBEOS_NT_FILE_PIPE: need = 8u; break;
         case VIBEOS_NT_FILE_PIPE_LOCAL: need = 40u; break;
+        case VIBEOS_NT_FILE_NOTIFY: need = 4u; break;
         case VIBEOS_NT_FILE_VIBEOS_CONSOLE: need = (uint32_t)sizeof(vibeos_nt_console_info_t); break;
         default: return NT_STATUS(VIBEOS_STATUS_INVALID_INFO_CLASS);
     }
@@ -1355,6 +1391,9 @@ static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t o
             break;
         case NT_FI_ATTRIBUTE_TAG:
             put32(b, 0, nt_attrs_of(&s));
+            break;
+        case VIBEOS_NT_FILE_NOTIFY:
+            put32(b, 0, __atomic_load_n(&f->nt_notify, __ATOMIC_ACQUIRE));
             break;
         case VIBEOS_NT_FILE_VIBEOS_CONSOLE:
             st = nt_console_query(f, b);
@@ -1427,6 +1466,8 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
         case NT_FI_RENAME: case NT_FI_LINK: need = 20u; break;
         case VIBEOS_NT_FILE_VIBEOS_CONSOLE: need = 4u; break;
         case VIBEOS_NT_FILE_PIPE: need = 8u; break;
+        case VIBEOS_NT_FILE_COMPLETION: need = 16u; break;
+        case VIBEOS_NT_FILE_NOTIFY: need = 4u; break;
         default: return NT_STATUS(VIBEOS_STATUS_INVALID_INFO_CLASS);
     }
     if (len < need) {
@@ -1448,6 +1489,16 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
             break;
         case VIBEOS_NT_FILE_PIPE:
             st = nt_pipe_set(f, (uint32_t)get64(b, 0), (uint32_t)(get64(b, 0) >> 32));
+            break;
+        case VIBEOS_NT_FILE_COMPLETION:
+            st = nt_port_join(f, get64(b, 0), get64(b, 8));
+            break;
+        case VIBEOS_NT_FILE_NOTIFY:
+            if (f->nt_async) {   /* a mode once taken is not given up */
+                (void)__atomic_fetch_or(&f->nt_notify, (uint8_t)(b[0] & 7u), __ATOMIC_ACQ_REL);
+            } else {
+                st = VIBEOS_STATUS_INVALID_PARAMETER;
+            }
             break;
         case NT_FI_POSITION:
             if (get64(b, 0) >= 0x8000000000000000ull) {
@@ -1689,15 +1740,14 @@ static long nt_flush_buffers_file(uint64_t file, uint64_t iosb_u) {
     return nt_iosb_done(iosb_u, r == 0 ? VIBEOS_STATUS_SUCCESS : nt_status_of_errno(r), 0);
 }
 
-/* The cancels. A read or a write is never pending here - it completes before
- * its call returns - so what there may be is a watched directory's. */
+/* The cancels. What there may be is a watched directory's, or a pipe's. */
 static long nt_cancel_io_file(uint64_t file, uint64_t iosb_u) {
     vibeos_file_t *f = nt_file_get(file, 0u, 0);
 
     if (!f) {
         return NT_STATUS(nt_file_refusal(file, 0u));
     }
-    (void)nt_change_cancel(f, 0, 0);
+    (void)(nt_pipe_is(f) ? nt_pipe_cancel(f, 0, 0) : nt_change_cancel(f, 0, 0));
     vibeos_file_put(f);
     return nt_iosb_done(iosb_u, VIBEOS_STATUS_SUCCESS, 0);
 }
@@ -1709,7 +1759,7 @@ static long nt_cancel_io_file_ex(uint64_t file, uint64_t which, uint64_t iosb_u)
     if (!f) {
         return NT_STATUS(nt_file_refusal(file, 0u));
     }
-    n = nt_change_cancel(f, which, 1);
+    n = nt_pipe_is(f) ? nt_pipe_cancel(f, which, 1) : nt_change_cancel(f, which, 1);
     vibeos_file_put(f);
     return nt_iosb_done(iosb_u, n != 0u ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_NOT_FOUND, 0);
 }
@@ -2240,9 +2290,9 @@ static long nt_unlock_file(uint64_t file, uint64_t iosb_u, uint64_t off_u, uint6
       nt_unlock_file(ARG(0), ARG(1), ARG(2), ARG(3), NT_ARG32(4))) \
     X(VIBEOS_NT_NR_NtReadFile, NtReadFile, READ, \
       PTRS(OUT(4, sizeof(vibeos_nt_iosb_t)), NT_OUT_BUF(5, 6), IN_OPT(7, 8)), \
-      nt_rw(0, ARG(0), ARG(1), ARG(2), ARG(4), ARG(5), NT_ARG32(6), ARG(7), ARG(8))) \
+      nt_rw(0, ARG(0), ARG(1), ARG(2), ARG(3), ARG(4), ARG(5), NT_ARG32(6), ARG(7), ARG(8))) \
     X(VIBEOS_NT_NR_NtWriteFile, NtWriteFile, WRITE, \
       PTRS(OUT(4, sizeof(vibeos_nt_iosb_t)), NT_IN_BUF(5, 6), IN_OPT(7, 8)), \
-      nt_rw(1, ARG(0), ARG(1), ARG(2), ARG(4), ARG(5), NT_ARG32(6), ARG(7), ARG(8)))
+      nt_rw(1, ARG(0), ARG(1), ARG(2), ARG(3), ARG(4), ARG(5), NT_ARG32(6), ARG(7), ARG(8)))
 
 NT_DEFINE_SERVICES(file, NT_FILE_SERVICES)

@@ -379,16 +379,39 @@ void nt_wait_tick(void);                /* sync.c: a wait's look, a tick apart *
 uint32_t nt_apc_put(int slot, uint32_t seq, uint32_t tgid, uint64_t routine, uint64_t a1, uint64_t a2, uint64_t a3);
 /* A path as UTF-16 at b + at, as much as fits below `cap`: its units (file.c). */
 uint32_t nt_utf16_put(const char *s, uint8_t *b, uint32_t at, uint32_t cap);
+#define NT_FILE_SYNCHRONOUS 0x30u       /* FILE_SYNCHRONOUS_IO_ALERT, _NONALERT, of an open's options */
 /* Named pipes (pipe.c): the pipe's name inside an NT one, 0 for no pipe's;
  * opening one; and what the file services do with an end of one. */
 void nt_pipe_reset(void);
 uint32_t nt_pipe_name(const nt_name_t *n);
 long nt_pipe_open(const nt_name_t *name, uint32_t at, uint32_t access, uint32_t attributes,
-                  uint32_t disposition, uint64_t out, uint64_t iosb_u);
+                  uint32_t disposition, uint32_t options, uint64_t out, uint64_t iosb_u);
 int nt_pipe_is(const vibeos_file_t *f);
 uint32_t nt_pipe_rw(vibeos_file_t *f, int write, uint64_t buf, uint32_t len, uint32_t *moved);
 uint32_t nt_pipe_query(const vibeos_file_t *f, uint32_t cls, uint8_t *b);
 uint32_t nt_pipe_set(vibeos_file_t *f, uint32_t mode, uint32_t nowait);
+/* And of an end opened for overlapped I/O: what is asked and not waited for, as
+ * a watched directory's above. */
+enum { NT_PIPE_ASK_READ, NT_PIPE_ASK_WRITE, NT_PIPE_ASK_LISTEN };
+typedef struct {
+    uint64_t buf;
+    uint32_t len;
+    uint64_t event, apc, ctx, iosb;
+} nt_pipe_ask_t;
+int nt_pipe_async(const vibeos_file_t *f);
+uint32_t nt_pipe_ask(vibeos_file_t *f, int kind, const nt_pipe_ask_t *a, uint32_t *moved);
+uint32_t nt_pipe_cancel(const vibeos_file_t *f, uint64_t iosb, int any_thread);
+void nt_pipe_deliver(void);
+void nt_pipe_thread_gone(uint32_t tid);
+/* The APC of a call on `f` over when it returns with `st`, for its thread, or
+ * its completion for the port `f` is joined to (file.c). */
+void nt_io_told(const vibeos_file_t *f, uint32_t st, uint64_t info, uint64_t apc, uint64_t ctx, uint64_t iosb);
+/* A file's port (iocp.c): joined to it for good, with the last reference to the
+ * file given back; and a completion for it, of a call that gave a context. */
+uint32_t nt_port_join(vibeos_file_t *f, uint64_t port, uint64_t key);
+void nt_port_leave(vibeos_file_t *f);
+vibeos_file_t *nt_port_of(const vibeos_file_t *f, uint64_t *key);
+void nt_port_post(vibeos_file_t *port, uint64_t key, uint64_t ctx, uint32_t status, uint64_t info);
 long nt_apc_after(ks_regs_t *frame, long result);
 /* The thread a handle names, granted `need`: its slot and tenancy (thread.c). */
 uint32_t nt_thread_target(uint64_t h, uint32_t need, int *slot, uint32_t *seq);

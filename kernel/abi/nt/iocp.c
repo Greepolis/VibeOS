@@ -5,10 +5,9 @@
  * which is all Windows' FILE_IO_COMPLETION_INFORMATION carries - that threads
  * post to and remove from. Rust's asynchronous runtimes on Windows are built
  * on one: the driver thread parks in NtRemoveIoCompletionEx and every waker
- * is an NtSetIoCompletion. That is the whole of what this file does; a file
- * associated with a port, whose overlapped I/O would complete into it, is not
- * yet (WO-113), and kernel32 refuses the association rather than accepting
- * one that never delivers.
+ * is an NtSetIoCompletion. A file joined to a port has its calls complete into
+ * it too, those that give a context (WO-113): at once, as most calls are over
+ * when they return, or when a pipe's or a watched directory's is.
  *
  * The queue lives in a table of its own, not in the object, so that the 256
  * object slots do not each carry a queue nobody uses. A remove looks once a
@@ -181,6 +180,21 @@ static long nt_open_io_completion(uint64_t out, uint64_t want, uint64_t oa) {
     return nt_create_common(&g_nt_iocp_ops, out, (uint32_t)want, oa, 1, 0, 0);
 }
 
+/* Under the lock: queued, or 0 for one with no room. */
+static int iocp_put(nt_iocp_t *q, uint64_t key, uint64_t ctx, uint32_t status, uint64_t info) {
+    nt_iocp_entry_t *e = &q->e[(q->head + q->count) % NT_IOCP_DEPTH];
+
+    if (q->count >= NT_IOCP_DEPTH) {
+        return 0;
+    }
+    e->key = key;
+    e->ctx = ctx;
+    e->status = status;
+    e->info = info;
+    q->count++;
+    return 1;
+}
+
 /* NtSetIoCompletion(IoCompletionHandle, KeyContext, ApcContext, IoStatus,
  * IoStatusInformation): PostQueuedCompletionStatus. A full queue is
  * INSUFFICIENT_RESOURCES and changes nothing. */
@@ -197,20 +211,71 @@ static long nt_set_io_completion(uint64_t h, uint64_t key, uint64_t ctx, uint64_
     q = port_of(nt_ob_of(f));
     if (!q) {
         st = VIBEOS_STATUS_INVALID_HANDLE;
-    } else if (q->count >= NT_IOCP_DEPTH) {
+    } else if (!iocp_put(q, key, ctx, (uint32_t)status, info)) {
         st = VIBEOS_STATUS_INSUFFICIENT_RESOURCES;
-    } else {
-        nt_iocp_entry_t *e = &q->e[(q->head + q->count) % NT_IOCP_DEPTH];
-
-        e->key = key;
-        e->ctx = ctx;
-        e->status = (uint32_t)status;
-        e->info = info;
-        q->count++;
     }
     nt_ob_unlock();
     vibeos_file_put(f);
     return NT_STATUS(st);
+}
+
+/* A completion for the port at the end of a call. The queue has a bound where
+ * Windows' has none, and there is nobody left to refuse: one past it is lost. */
+void nt_port_post(vibeos_file_t *port, uint64_t key, uint64_t ctx, uint32_t status, uint64_t info) {
+    nt_iocp_t *q;
+
+    nt_ob_lock();
+    q = port_of(nt_ob_of(port));
+    (void)(q && iocp_put(q, key, ctx, status, info));
+    nt_ob_unlock();
+    ks_wake_waiters();
+}
+
+/* FileCompletionInformation. Once, and only a file whose calls need not wait. */
+uint32_t nt_port_join(vibeos_file_t *f, uint64_t port, uint64_t key) {
+    vibeos_file_t *p;
+    uint32_t st;
+
+    if (!f->nt_async) {
+        return VIBEOS_STATUS_INVALID_PARAMETER;
+    }
+    st = nt_handle_ref(port, &g_nt_iocp_ops, VIBEOS_IO_COMPLETION_MODIFY_STATE, &p, 0);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return st;
+    }
+    nt_ob_lock();
+    if (f->nt_port) {
+        st = VIBEOS_STATUS_INVALID_PARAMETER;
+    } else {
+        f->nt_port_key = key;
+        __atomic_store_n(&f->nt_port, p, __ATOMIC_RELEASE);   /* and stays: read without the lock */
+        p = 0;
+    }
+    nt_ob_unlock();
+    if (p) {
+        vibeos_file_put(p);
+    }
+    return st;
+}
+
+void nt_port_leave(vibeos_file_t *f) {
+    vibeos_file_t *p = f->nt_port;
+
+    if (p) {
+        f->nt_port = 0;
+        vibeos_file_put(p);
+    }
+}
+
+/* The port `f` is joined to, with a reference, or null. */
+vibeos_file_t *nt_port_of(const vibeos_file_t *f, uint64_t *key) {
+    vibeos_file_t *p = __atomic_load_n(&f->nt_port, __ATOMIC_ACQUIRE);
+
+    if (p) {
+        *key = f->nt_port_key;
+        vibeos_file_get(p);
+    }
+    return p;
 }
 
 /* The wait both removes share: up to `max` completions into `out`, the count
@@ -236,6 +301,8 @@ static uint32_t iocp_take(uint64_t h, nt_iocp_entry_t *out, uint32_t max, uint32
         }
         deadline = nt_wait_deadline(t);
     }
+    nt_pipe_deliver();   /* what is over by now, for one that asks and does not wait */
+    nt_change_deliver();
     for (;;) {
         nt_iocp_t *q;
 

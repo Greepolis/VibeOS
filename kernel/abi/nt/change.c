@@ -60,6 +60,8 @@ typedef struct {
     uint32_t used;            /* the order it came in, 0 free */
     vibeos_file_t *f;         /* 0: cancelled */
     vibeos_file_t *event;     /* a reference, or 0: the handle itself is signalled */
+    vibeos_file_t *port;      /* a reference, or 0: the one the handle was joined to */
+    uint64_t key;
     uint32_t owner, tid;
     int slot;
     uint32_t seq;
@@ -354,6 +356,10 @@ void nt_change_deliver(void) {
             }
             ks_unlock(&g_ch_lock);
         }
+        if (r.port) {
+            nt_port_post(r.port, r.key, r.ctx, iosb.status, iosb.information);
+            vibeos_file_put(r.port);
+        }
         if (r.apc != 0u) {
             (void)nt_apc_put(r.slot, r.seq, r.owner, r.apc, r.ctx, r.iosb, 0);
         }
@@ -367,6 +373,7 @@ static void ch_release(vibeos_file_t *f) {
     ch_dir_t *d;
     uint32_t i, left = 0;
 
+    nt_port_leave(f);
     if (!f->isdir || f->nt_watch == 0u) {
         return;
     }
@@ -396,14 +403,18 @@ void nt_change_thread_gone(uint32_t tid) {
     uint32_t i;
 
     for (i = 0; i < CH_REQUESTS; i++) {
-        vibeos_file_t *event = 0;
+        vibeos_file_t *event = 0, *port = 0;
 
         ks_lock(&g_ch_lock, __func__);
         if (g_req[i].used && g_req[i].tid == tid) {
             event = g_req[i].event;
+            port = g_req[i].port;
             g_req[i].used = 0;
         }
         ks_unlock(&g_ch_lock);
+        if (port) {
+            vibeos_file_put(port);
+        }
         if (event) {
             vibeos_file_put(event);
         }
@@ -479,7 +490,8 @@ static long nt_notify_change(uint64_t h, uint64_t event, uint64_t apc, uint64_t 
                              uint64_t buf, uint32_t len, uint32_t filter, int subtree) {
     const int me = ks_current();
     const uint32_t owner = ks_id(me)->tgid;
-    vibeos_file_t *f, *ev = 0;
+    vibeos_file_t *f, *ev = 0, *port = 0;
+    uint64_t key = 0;
     uint32_t st, i, mine = 0, at = CH_REQUESTS;
 
     if (filter == 0u || (filter & ~CH_FILTERS) != 0u || (apc != 0u && !nt_user_ok(apc, 1u, 0))) {
@@ -498,6 +510,7 @@ static long nt_notify_change(uint64_t h, uint64_t event, uint64_t apc, uint64_t 
         }
     }
     if (st == VIBEOS_STATUS_SUCCESS) {
+        port = ctx != 0u && apc == 0u ? nt_port_of(f, &key) : 0;
         ks_lock(&g_ch_lock, __func__);
         for (i = 0; i < CH_REQUESTS; i++) {
             mine += g_req[i].used != 0u && g_req[i].owner == owner;
@@ -512,6 +525,8 @@ static long nt_notify_change(uint64_t h, uint64_t event, uint64_t apc, uint64_t 
             r->used = g_order;
             r->f = f;
             r->event = ev;
+            r->port = port;
+            r->key = key;
             r->owner = owner;
             r->tid = ks_id(me)->pid;
             r->slot = me;
@@ -524,7 +539,7 @@ static long nt_notify_change(uint64_t h, uint64_t event, uint64_t apc, uint64_t 
             /* Not signalled from here on, and by an answer only when no event
              * was given (ntdll:change waits on both). */
             __atomic_store_n(&f->nt_busy, 1u, __ATOMIC_RELEASE);
-            ev = 0;
+            ev = port = 0;
             st = VIBEOS_STATUS_PENDING;
             __atomic_store_n(&g_ready, 1u, __ATOMIC_RELEASE);   /* what was kept since the last */
         }
@@ -532,6 +547,9 @@ static long nt_notify_change(uint64_t h, uint64_t event, uint64_t apc, uint64_t 
     }
     if (ev) {
         vibeos_file_put(ev);
+    }
+    if (port) {
+        vibeos_file_put(port);
     }
     vibeos_file_put(f);
     return NT_STATUS(st);

@@ -64,6 +64,7 @@
 --- old
     iosb.information = n < 0 ? 0u : (uint64_t)n;
     if (nt_copy_out(iosb_u, &iosb, sizeof(iosb)) != 0) {
+        vibeos_file_put(f);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     if (event != 0u) {
@@ -71,6 +72,7 @@
 +++ new
     iosb.information = n < 0 ? 0u : (uint64_t)n;
     if (nt_copy_out(iosb_u, &iosb, sizeof(iosb)) != 0) {
+        vibeos_file_put(f);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     if (event != 0u) {

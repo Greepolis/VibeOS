@@ -274,6 +274,10 @@ struct vibeos_file {
      * others do (W4 step 7), each VIBEOS_SHARE_*; meaningful when nt_shared
      * is set, which vibeos_file_share_claim decides. */
     uint8_t nt_shared, nt_access, nt_share;
+    uint8_t nt_async;             /* opened for overlapped I/O */
+    uint8_t nt_notify;            /* FILE_SKIP_*: which completions are not told */
+    vibeos_file_t *nt_port;       /* the completion port it was joined to, a reference; iocp.c */
+    uint64_t nt_port_key;
 };
 
 #define VIBEOS_SHARE_READ   1u

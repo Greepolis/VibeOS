@@ -7,9 +7,9 @@
 
 ### NtWriteFile reads its ULONG length as 64 bits
 --- old
-      nt_rw(1, ARG(0), ARG(1), ARG(2), ARG(4), ARG(5), NT_ARG32(6), ARG(7), ARG(8)))
+      nt_rw(1, ARG(0), ARG(1), ARG(2), ARG(3), ARG(4), ARG(5), NT_ARG32(6), ARG(7), ARG(8)))
 +++ new
-      nt_rw(1, ARG(0), ARG(1), ARG(2), ARG(4), ARG(5), ARG(6), ARG(7), ARG(8)))
+      nt_rw(1, ARG(0), ARG(1), ARG(2), ARG(3), ARG(4), ARG(5), ARG(6), ARG(7), ARG(8)))
 
 ### an offset on a file without offsets is ignored instead of refused
 --- old

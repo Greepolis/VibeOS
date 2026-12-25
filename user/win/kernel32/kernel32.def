@@ -138,6 +138,7 @@ PulseEvent
 QueueUserAPC
 RaiseException
 ReadFile
+ReadFileEx
 ReadProcessMemory
 ReleaseMutex
 ReleaseSemaphore
@@ -204,6 +205,7 @@ GetCurrentActCtx
 SetEvent
 SetFileAttributesA
 SetFileAttributesW
+SetFileCompletionNotificationModes
 SetFilePointer
 SetFilePointerEx
 SetFileTime
@@ -238,6 +240,7 @@ WaitForMultipleObjectsEx
 WaitForSingleObject
 WaitForSingleObjectEx
 WriteFile
+WriteFileEx
 WriteProcessMemory
 _hread
 _hwrite

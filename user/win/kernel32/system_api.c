@@ -1044,7 +1044,9 @@ BOOL32 ReadDirectoryChangesW(uint64_t dir, void *buf, uint32_t len, BOOL32 subtr
     NTSTATUS_T st;
 
     iosb->status = VIBEOS_STATUS_PENDING;
-    st = NtNotifyChangeDirectoryFile(dir, event, routine ? (void *)change_done : 0, routine, iosb, buf, len, filter,
+    st = NtNotifyChangeDirectoryFile(dir, event, routine ? (void *)change_done : 0,
+                                     routine ? routine
+                                     : overlapped && !(((const uint64_t *)overlapped)[3] & 1u) ? overlapped : 0, iosb, buf, len, filter,
                                      subtree != 0);
     if (st == VIBEOS_STATUS_PENDING && !overlapped) {
         do {
