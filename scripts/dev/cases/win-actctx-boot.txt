@@ -1,0 +1,10 @@
+# kernel32's activation contexts (WO-020). Checked by hello.exe in the boot.
+#
+# Target source: user/win/kernel32/actctx.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py user/win/kernel32/actctx.c scripts/dev/cases/win-actctx-boot.txt build-gcc-Release
+
+### a thread begins without its maker's context
+--- old
+    if (!f || !f->ctx || (b = (begin_t *)RtlAllocateHeap(heap(), 0, sizeof(*b))) == 0) {
++++ new
+    if (!f || f->ctx || (b = (begin_t *)RtlAllocateHeap(heap(), 0, sizeof(*b))) == 0) {

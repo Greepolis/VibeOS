@@ -73,6 +73,7 @@ uint32_t GetCurrentThreadId(void) {
 /* The calling fiber's storage is given to its callbacks first, as a thread's
  * end gives it. */
 __attribute__((noreturn)) void ExitProcess(uint32_t code) {
+    LdrShutdownProcess();   /* what the callbacks may ask (RtlDllShutdownInProgress) */
     RtlProcessFlsData((void *)(uintptr_t)vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_FLS_SLOTS), 1u);
     (void)NtTerminateProcess(VIBEOS_NT_CURRENT_PROCESS, code);
     for (;;) {
@@ -1132,10 +1133,8 @@ void *SetUnhandledExceptionFilter(void *filter) {
 
 int vibeos_kernel32_main(uint64_t instance, uint32_t reason, void *reserved) {
     (void)instance;
+    (void)reason;
     (void)reserved;
-    if (reason == 3u) {   /* DLL_THREAD_DETACH */
-        vibeos_k32_contexts_gone();
-    }
     return 1;
 }
 
@@ -2169,6 +2168,7 @@ BOOL32 GetExitCodeThread(uint64_t h, uint32_t *code) {
 }
 
 __attribute__((noreturn)) void ExitThread(uint32_t code) {
+    vibeos_k32_contexts_gone();
     RtlExitUserThread(code);
 }
 

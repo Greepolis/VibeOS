@@ -17,11 +17,17 @@ typedef int32_t BOOL32;
 #define INVALID_H ((uint64_t)-1)
 #define CONTEXT_MAGIC 0x78746341u   /* "Actx" */
 #define TEB_CONTEXTS  0x2C8u        /* ActivationContextStackPointer */
+#define FROM_RESOURCE 0x08u         /* ACTCTX_FLAG_RESOURCE_NAME_VALID */
+#define FROM_MODULE   0x80u         /* ACTCTX_FLAG_HMODULE_VALID */
+#define RT_MANIFEST   24u
 #define FORCE_EARLY   1u            /* DEACTIVATE_ACTCTX_FLAG_FORCE_EARLY_DEACTIVATION */
 
 void SetLastError(uint32_t e);
 uint32_t GetFileAttributesW(const uint16_t *name);
 uint32_t GetFileAttributesA(const char *name);
+const void *FindResourceW(uint64_t module, const uint16_t *name, const uint16_t *type);
+const void *FindResourceA(uint64_t module, const char *name, const char *type);
+void vibeos_k32_contexts_gone(void);
 
 typedef struct {
     uint32_t magic;
@@ -95,28 +101,36 @@ static uint64_t create(uint32_t attributes) {
     return (uint64_t)(uintptr_t)c;
 }
 
-/* ACTCTX: its size, flags, and the manifest's path at 8. Flags past the eight
- * there are, or no source, are refused. */
-static const void *source(const void *ctx) {
+/* ACTCTX: its size, flags, the manifest's path at 8; or, for one that is a
+ * resource, its name at 32 and its module at 48. Flags past the eight there
+ * are, and neither, are refused. */
+static uint64_t made_of(const void *ctx, int is_wide) {
     const uint32_t *w = (const uint32_t *)ctx;
-    const void *path = w && w[0] >= 32u && (w[1] & ~0xFFu) == 0u ? *(const void *const *)(const void *)&w[2] : 0;
+    const uint64_t *q = (const uint64_t *)ctx;
 
-    if (!path) {
-        SetLastError(87u);   /* ERROR_INVALID_PARAMETER */
+    if (w && w[0] >= 32u && (w[1] & ~0xFFu) == 0u) {
+        if ((w[1] & (FROM_RESOURCE | FROM_MODULE)) == (FROM_RESOURCE | FROM_MODULE) && w[0] >= 56u) {
+            const void *name = (const void *)(uintptr_t)q[4];
+            const void *type = (const void *)(uintptr_t)RT_MANIFEST;
+
+            return create((is_wide ? FindResourceW(q[6], (const uint16_t *)name, (const uint16_t *)type)
+                                   : FindResourceA(q[6], (const char *)name, (const char *)type)) ? 0u : 0xFFFFFFFFu);
+        }
+        if (q[1] != 0u) {
+            return create(is_wide ? GetFileAttributesW((const uint16_t *)(uintptr_t)q[1])
+                                  : GetFileAttributesA((const char *)(uintptr_t)q[1]));
+        }
     }
-    return path;
+    SetLastError(87u);   /* ERROR_INVALID_PARAMETER */
+    return INVALID_H;
 }
 
 uint64_t CreateActCtxW(const void *ctx) {
-    const uint16_t *path = (const uint16_t *)source(ctx);
-
-    return path ? create(GetFileAttributesW(path)) : INVALID_H;
+    return made_of(ctx, 1);
 }
 
 uint64_t CreateActCtxA(const void *ctx) {
-    const char *path = (const char *)source(ctx);
-
-    return path ? create(GetFileAttributesA(path)) : INVALID_H;
+    return made_of(ctx, 0);
 }
 
 static frame_t *push(context_t *c) {
@@ -201,7 +215,12 @@ static uint32_t begin(void *p) {
     if (!push(b.ctx)) {
         ReleaseActCtx((uint64_t)(uintptr_t)b.ctx);
     }
-    return b.start(b.param);
+    {
+        const uint32_t code = b.start(b.param);
+
+        vibeos_k32_contexts_gone();
+        return code;
+    }
 }
 
 /* What a new thread is started at instead, and with, when its maker has a

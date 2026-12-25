@@ -853,8 +853,17 @@ static void tls_detach(void) {
     *(volatile uint64_t *)(uintptr_t)(vibeos_nt_teb() + VIBEOS_TEB_TLS_POINTER) = 0u;
 }
 
-/* RtlExitUserThread: the end a thread chooses, by returning or by ExitThread.
- * Its fiber's storage goes first, while its thread-local block is there. */
+/* Set once the process has begun to end, for a callback that asks. */
+static uint8_t g_ending;
+
+RTL_API void LdrShutdownProcess(void) {
+    g_ending = 1;
+}
+
+RTL_API uint8_t RtlDllShutdownInProgress(void) {
+    return g_ending;
+}
+
 /* The thread's error mode, in ntdll's three bits: 0x10, 0x20 and 0x40. */
 #define TEB_HARD_ERROR_MODE 0x16B0u
 
@@ -873,6 +882,8 @@ RTL_API NTSTATUS_T RtlSetThreadErrorMode(uint32_t mode, uint32_t *old) {
     return VIBEOS_STATUS_SUCCESS;
 }
 
+/* RtlExitUserThread: the end a thread chooses, by returning or by ExitThread.
+ * Its fiber's storage goes first, while its thread-local block is there. */
 RTL_API __attribute__((noreturn)) void RtlExitUserThread(NTSTATUS_T status) {
     volatile uint64_t *fls = (volatile uint64_t *)(uintptr_t)(vibeos_nt_teb() + VIBEOS_TEB_FLS_SLOTS);
 
