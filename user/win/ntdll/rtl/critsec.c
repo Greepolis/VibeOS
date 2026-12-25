@@ -42,7 +42,7 @@ vibeos_ntstatus_t RtlInitializeCriticalSection(vibeos_rtl_critical_section_t *cs
 }
 
 vibeos_ntstatus_t RtlDeleteCriticalSection(vibeos_rtl_critical_section_t *cs) {
-    if (cs->DebugInfo) {
+    if (cs->DebugInfo && cs->DebugInfo != (void *)(uintptr_t)-1) {   /* -1: made without one */
         vibeos_rtl_free(cs->DebugInfo);
     }
     /* Windows leaves the structure unusable rather than zeroed; zeroed is

@@ -1047,6 +1047,7 @@ static const char *dll_tls_check(void) {
 #define TURN_THREADS 3u
 #define TURN_ROUNDS  150u
 __declspec(dllimport) void InitializeCriticalSection(void *);
+__declspec(dllimport) void DeleteCriticalSection(void *);
 __declspec(dllimport) void EnterCriticalSection(void *);
 __declspec(dllimport) void LeaveCriticalSection(void *);
 __declspec(dllimport) int32_t SleepConditionVariableCS(void *, void *, uint32_t);
@@ -1074,9 +1075,18 @@ static uint32_t turn_routine(void *param) {
 }
 
 static const char *turn_check(void) {
-    uint64_t th[TURN_THREADS];
+    uint64_t th[TURN_THREADS], srw = 1u;
     uint32_t i, code = 9u, bad = 0;
 
+    ReleaseSRWLockExclusive(&srw);
+    InitializeCriticalSection(g_turn_cs);
+    if (srw != 0u || g_turn_cs[0] != ~0ull) {
+        return "NT_HELLO_FAIL condition_words\n";
+    }
+    DeleteCriticalSection(g_turn_cs);
+    if (g_turn_cs[0] != 0u) {
+        return "NT_HELLO_FAIL condition_deleted\n";
+    }
     InitializeCriticalSection(g_turn_cs);
     for (i = 0; i < TURN_THREADS; i++) {
         th[i] = CreateThread(0, 0, (void *)turn_routine, (void *)(uintptr_t)i, 0, 0);
@@ -1300,7 +1310,7 @@ static void watched_makes(void) {
 }
 
 /* A directory watched, and what another thread makes in it told by name. */
-static const char *watch_check(void) {
+static const char *write_watch_check(void) {
     int64_t limit = -300000000;
     uint64_t dir, th, ov[4] = { 0, 0, 0, 0 };
     uint32_t buf[64], n = 0;
@@ -1461,6 +1471,77 @@ static const char *timers_check(void) {
     return 0;
 }
 
+__declspec(dllimport) uint32_t GetPrivateProfileStringA(const char *, const char *, const char *, char *, uint32_t,
+                                                        const char *);
+__declspec(dllimport) uint32_t GetPrivateProfileIntA(const char *, const char *, int32_t, const char *);
+__declspec(dllimport) int32_t WritePrivateProfileStringA(const char *, const char *, const char *, const char *);
+
+/* A profile file: keys added, changed and taken away, and the rest of the text
+ * left as it was, a comment and the order of the lines too. */
+static const char *profile_check(void) {
+    static const char ini[] = "C:\\tmp\\hello.ini", text[] = "; kept\r\n[One]\r\na = 1\r\n\r\n[Two]\r\nb=\"x y\"\r\n",
+                      want[] = "; kept\r\n[One]\r\na=-7\r\nc=new\r\n\r\n[Two]\r\n[Three]\r\nd=4\r\n";
+    char buf[128];
+    uint32_t n = 0, i;
+    uint64_t h = CreateFileA(ini, 0x40000000u, 0, 0, 2u, 0x80u, 0);
+
+    if (h == ~0ull || !WriteFile(h, text, sizeof(text) - 1u, &n, 0) || !CloseHandle(h) ||
+        GetPrivateProfileStringA("two", "B", "", buf, sizeof(buf), ini) != 3u || buf[0] != 'x' || buf[2] != 'y' ||
+        GetPrivateProfileIntA("One", "a", 9, ini) != 1u || GetPrivateProfileIntA("One", "b", 9, ini) != 9u) {
+        return "NT_HELLO_FAIL k32_profile_read\n";
+    }
+    if (!WritePrivateProfileStringA("One", "a", "-7", ini) || !WritePrivateProfileStringA("one", "c", "new", ini) ||
+        !WritePrivateProfileStringA("Two", "b", 0, ini) || !WritePrivateProfileStringA("Three", "d", "4", ini) ||
+        GetPrivateProfileIntA("One", "a", 9, ini) != (uint32_t)-7) {
+        return "NT_HELLO_FAIL k32_profile_write\n";
+    }
+    h = CreateFileA(ini, 0x80000000u, 0, 0, 3u, 0x80u, 0);
+    if (h == ~0ull || !ReadFile(h, buf, sizeof(buf), &n, 0) || !CloseHandle(h) || n != sizeof(want) - 1u) {
+        return "NT_HELLO_FAIL k32_profile_size\n";
+    }
+    for (i = 0; i < n; i++) {
+        if (buf[i] != want[i]) {
+            return "NT_HELLO_FAIL k32_profile_text\n";
+        }
+    }
+    return 0;
+}
+
+__declspec(dllimport) void *VirtualAlloc(void *, uint64_t, uint32_t, uint32_t);
+__declspec(dllimport) int32_t VirtualFree(void *, uint64_t, uint32_t);
+__declspec(dllimport) uint32_t GetWriteWatch(uint32_t, void *, uint64_t, void **, uint64_t *, uint32_t *);
+__declspec(dllimport) uint32_t ResetWriteWatch(void *, uint64_t);
+
+/* Memory whose written pages are told (WO-002). What forgetting one takes is
+ * seen here alone: a core remembers a page as written, and does not write it
+ * down a second time unless it was made to forget too. */
+static const char *watch_check(void) {
+    volatile uint8_t *m = VirtualAlloc(0, 0x10000u, 0x00203000u /* watch, reserve, commit */, 4u);
+    void *at[16];
+    uint64_t n = 16;
+    uint32_t page = 0, i;
+
+    if (!m) {
+        return "NT_HELLO_FAIL k32_watch_alloc\n";
+    }
+    for (i = 0; i < 200u; i++) {
+        m[0x3000] = (uint8_t)i;
+        n = 16;
+        if (GetWriteWatch(1u, (void *)(uintptr_t)m, 0x10000u, at, &n, &page) != 0u || n != 1u ||
+            at[0] != (void *)(uintptr_t)(m + 0x3000) || page != 0x1000u) {
+            return "NT_HELLO_FAIL k32_watch_again\n";
+        }
+    }
+    m[0] = 1;
+    n = 16;
+    if (ResetWriteWatch((void *)(uintptr_t)m, 0x10000u) != 0u ||
+        GetWriteWatch(0u, (void *)(uintptr_t)m, 0x10000u, at, &n, &page) != 0u || n != 0u ||
+        GetWriteWatch(0u, (void *)(uintptr_t)m, 0x11000u, at, &n, &page) != ~0u || GetLastError() != 87u) {
+        return "NT_HELLO_FAIL k32_watch_reset\n";
+    }
+    return VirtualFree((void *)(uintptr_t)m, 0, 0x8000u) ? 0 : "NT_HELLO_FAIL k32_watch_free\n";
+}
+
 static uint64_t g_context;
 
 static uint32_t context_of_maker(void *seen) {
@@ -1562,6 +1643,8 @@ static const char *sync_check(void) {
         bad = bad ? bad : context_check();
         bad = bad ? bad : pool_check();
         bad = bad ? bad : timers_check();
+        bad = bad ? bad : profile_check();
+        bad = bad ? bad : write_watch_check();
         bad = bad ? bad : fiber_check();
         bad = bad ? bad : turn_check();
         return bad ? bad : library_check();

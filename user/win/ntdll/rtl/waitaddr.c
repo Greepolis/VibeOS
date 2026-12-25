@@ -228,7 +228,14 @@ RTL_API void RtlAcquireSRWLockExclusive(uint32_t *lock) {
 }
 
 RTL_API void RtlReleaseSRWLockExclusive(uint32_t *lock) {
-    uint32_t left = __atomic_sub_fetch(lock, SRW_OWNER + SRW_HELD, __ATOMIC_ACQ_REL);
+    uint32_t one = SRW_HELD, left;
+
+    /* One alone is a held lock on Windows and never one here; there are programs
+     * that write it and release it, and look for zero (kernel32:sync). */
+    if (srw_swap(lock, &one, 0u)) {
+        return;
+    }
+    left = __atomic_sub_fetch(lock, SRW_OWNER + SRW_HELD, __ATOMIC_ACQ_REL);
 
     if (left & SRW_WRITER) {
         RtlWakeAddressSingle(owners_at(lock));

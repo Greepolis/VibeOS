@@ -624,6 +624,9 @@ static void t_wait_on_address(void) {
     RtlReleaseSRWLockShared(g_word);
     CHECK(g_word[0] == 0 && RtlTryAcquireSRWLockExclusive(g_word), "free again, the word is zero");
     RtlReleaseSRWLockExclusive(g_word);
+    g_word[0] = 1u;
+    RtlReleaseSRWLockExclusive(g_word);
+    CHECK(g_word[0] == 0, "a one a program wrote itself is a lock held, and released it is zero");
 
     g_once = 0;
     CHECK(RtlRunOnceExecuteOnce(&g_once, once_fn, 0, &ctx) != 0 && g_once == 0, "a failure leaves it not begun");

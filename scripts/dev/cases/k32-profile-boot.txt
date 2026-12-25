@@ -1,0 +1,10 @@
+# kernel32's profile files (WO-121). Checked by hello.exe in the boot.
+#
+# Target source: user/win/kernel32/profile_api.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py user/win/kernel32/profile_api.c scripts/dev/cases/k32-profile-boot.txt build-gcc-Release
+
+### a key added goes after the blank lines that end its section (k32_profile_text)
+--- old
+        cut.at = cut.end = section_end(&f, body);
++++ new
+        cut.at = cut.end = body.end;

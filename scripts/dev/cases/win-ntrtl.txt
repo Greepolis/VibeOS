@@ -805,3 +805,9 @@ int32_t RtlCompareUnicodeString(
 +++ new
                 (void)st;
                 ok = 1;
+
+### a one a program wrote in a lock is taken from as any other (WO-077)
+--- old
+    if (srw_swap(lock, &one, 0u)) {
++++ new
+    if (0) {

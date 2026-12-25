@@ -219,6 +219,11 @@ void GetStartupInfoW(void *info) {
     *(uint64_t *)(p + 96) = GetStdHandle((uint32_t)-12);
 }
 
+/* No title or desktop is passed on, so there is no string to convert. */
+void GetStartupInfoA(void *info) {
+    GetStartupInfoW(info);
+}
+
 BOOL32 SetStdHandle(uint32_t which, uint64_t h) {
     uint32_t at = which == (uint32_t)-10 ? VIBEOS_RUPP_STD_INPUT
                 : which == (uint32_t)-11 ? VIBEOS_RUPP_STD_OUTPUT

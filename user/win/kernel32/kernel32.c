@@ -1241,6 +1241,19 @@ uint64_t VirtualQueryEx(uint64_t process, const void *addr, void *info, uint64_t
     return got;
 }
 
+/* These two answer 0 for success, and all ones with the last error set. */
+uint32_t GetWriteWatch(uint32_t flags, void *base, uint64_t size, void **list, uint64_t *count, uint32_t *page) {
+    const NTSTATUS_T st = NtGetWriteWatch(VIBEOS_NT_CURRENT_PROCESS, flags, base, size, list, count, page);
+
+    return failed(st) ? (uint32_t)fail(st) - 1u : 0u;
+}
+
+uint32_t ResetWriteWatch(void *base, uint64_t size) {
+    const NTSTATUS_T st = NtResetWriteWatch(VIBEOS_NT_CURRENT_PROCESS, base, size);
+
+    return failed(st) ? (uint32_t)fail(st) - 1u : 0u;
+}
+
 /* Advice: the pages come when they are touched. */
 BOOL32 PrefetchVirtualMemory(uint64_t process, uint64_t count, const void *entries, uint32_t flags) {
     NTSTATUS_T st = NtSetInformationVirtualMemory(process, 0u, count, entries, &flags, sizeof(flags));
@@ -2146,13 +2159,14 @@ uint32_t GetFileType(uint64_t h) {
 
 /* A critical section is ntdll's (rtl/critsec.c) - one, so that a condition
  * variable leaves and enters the same one these do (M-339). Made here without
- * the debug record, which would need memory these cannot say they lack. */
+ * the debug record, which would need memory these cannot say they lack; -1 in its
+ * place says so, as Windows' own have had it since Windows 8. */
 void InitializeCriticalSection(void *cs) {
     uint8_t *p = (uint8_t *)cs;
     uint32_t i;
 
     for (i = 0; i < 40u; i++) {
-        p[i] = 0;
+        p[i] = i < 8u ? 0xFFu : 0u;
     }
     *(volatile int32_t *)(p + 8) = -1;
 }
@@ -2181,7 +2195,7 @@ void LeaveCriticalSection(void *cs) {
 }
 
 void DeleteCriticalSection(void *cs) {
-    (void)cs;
+    (void)RtlDeleteCriticalSection((vibeos_rtl_critical_section_t *)cs);
 }
 
 /* A DLL that has nothing to do when a thread starts or ends says so. */
