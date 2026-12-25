@@ -35,6 +35,12 @@
 # ---- placing inside bounds (W3 step 10), proved by t_placeholders in
 # nt_abi_tests.c: NtAllocateVirtualMemoryEx's address requirements.
 
+### the cursor never goes back to the bottom (WO-019)
+--- old
+            if (!again) {
++++ new
+            if (1) {
+
 ### a floor is not honoured
 --- old
     uint64_t base = lo > cur ? lo : cur;
@@ -43,9 +49,9 @@
 
 ### a ceiling is not honoured
 --- old
-        if (base + bytes < base || base + bytes - 1u > hi || !ks_user_fixed_ok(base, bytes)) {
+        if (base < from || base + bytes < base || base + bytes - 1u > hi || !ks_user_fixed_ok(base, bytes)) {
 +++ new
-        if (base + bytes < base || !ks_user_fixed_ok(base, bytes)) {
+        if (base < from || base + bytes < base || !ks_user_fixed_ok(base, bytes)) {
 
 ### a floor above the cursor moves the cursor past everything below it
 --- old

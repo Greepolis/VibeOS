@@ -63,8 +63,10 @@ int vibeos_umem_as_room(const vibeos_procstate_t *ps, uint64_t more) {
 /* Address space for `bytes` that nothing occupies, at a multiple of `align`,
  * or 0. Under the mm lock.
  *
- * The arena is a cursor that only moves up, which was the whole of it while
- * every mapping came from here. Since docs/abi/ L3 a program can put a mapping
+ * The arena is a cursor that moves up, and goes back to the bottom once when it
+ * has reached the top: what was released below it is room again (WO-019) - a
+ * program that reserved half the arena twice, and released it in between, was
+ * told there was no memory for the rest of its life. Since docs/abi/ L3 a program can put a mapping
  * at an address it names, and that address can be ahead of the cursor - so the
  * cursor steps over whatever is already there rather than assuming nothing is.
  * A range whose mapping later fails stays a hole: address space, not memory. */
@@ -80,16 +82,21 @@ uint64_t vibeos_umem_place_in(vibeos_procstate_t *ps, uint64_t bytes, uint64_t a
     const uint64_t mask = align - 1u;
     const uint64_t cur = __atomic_load_n(&ps->mm->mmap_cur, __ATOMIC_ACQUIRE);
     uint64_t base = lo > cur ? lo : cur;
+    int again = cur > ks_mmap_base() && lo < cur;   /* there is a below to go back to */
     vibeos_vma_t *v;
 
     for (;;) {
-        /* Rounding up past the top is the same "no room" as a sum that wraps. */
-        if (base + mask < base) {
-            return 0u;
-        }
+        const uint64_t from = base;
+
         base = (base + mask) & ~mask;
-        if (base + bytes < base || base + bytes - 1u > hi || !ks_user_fixed_ok(base, bytes)) {
-            return 0u;
+        /* Rounding up past the top is the same "no room" as a sum that wraps. */
+        if (base < from || base + bytes < base || base + bytes - 1u > hi || !ks_user_fixed_ok(base, bytes)) {
+            if (!again) {
+                return 0u;
+            }
+            again = 0;
+            base = lo > ks_mmap_base() ? lo : ks_mmap_base();
+            continue;
         }
         v = vibeos_umem_region_in(ps, base, bytes);
         if (!v) {
