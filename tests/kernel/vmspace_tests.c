@@ -458,7 +458,7 @@ int test_vmspace(void) {
         const vibeos_prot_t r = (vibeos_prot_t)(VIBEOS_PROT_READ | VIBEOS_PROT_USER);
         const vibeos_prot_t w = (vibeos_prot_t)(r | VIBEOS_PROT_WRITE);
         vibeos_vmspace_t a, b, c;
-        uint64_t f2, *e;
+        uint64_t *e;
 
         f1 = vibeos_frame_alloc(VIBEOS_FRAME_ALLOCATED);
         f2 = vibeos_frame_alloc(VIBEOS_FRAME_ALLOCATED);
@@ -473,13 +473,13 @@ int test_vmspace(void) {
             goto fail;
         }
         e = vibeos_vmspace_entry(&b, va);
-        if (vibeos_vmspace_protect(&b, va, w) != 0 || vibeos_vmspace_fault(&b, va, 1) != 1 || !(*e & 2ull) ||
+        if (!e || vibeos_vmspace_protect(&b, va, w) != 0 || vibeos_vmspace_fault(&b, va, 1) != 1 || !(*e & 2ull) ||
             (*e & 0x000FFFFFFFFFF000ull) == f1) {
             printf("FAIL:made writable again, it was not copied\n");
             goto fail;
         }
         e = vibeos_vmspace_entry(&b, ro);
-        if (vibeos_vmspace_protect(&b, ro, w) != 0 || (*e & 2ull) || vibeos_vmspace_fault(&b, ro, 1) != 1 ||
+        if (!e || !vibeos_vmspace_entry(&a, ro) || vibeos_vmspace_protect(&b, ro, w) != 0 || (*e & 2ull) || vibeos_vmspace_fault(&b, ro, 1) != 1 ||
             !(*e & 2ull) || (*e & 0x000FFFFFFFFFF000ull) == f2 ||
             (*vibeos_vmspace_entry(&a, ro) & 0x000FFFFFFFFFF000ull) != f2) {
             printf("FAIL:a page read-only at the fork is written in both processes\n");

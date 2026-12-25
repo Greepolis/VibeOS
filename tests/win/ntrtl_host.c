@@ -60,7 +60,7 @@ void vibeos_rtl_dbg_write(const char *buf, size_t len) {
  * segments are not adjacent and an address between them is nobody's; `below`,
  * so that the next segment comes from under every other one, as nothing
  * promises it will not; and a budget, so that the machine can run out. */
-#define HOST_POOL (64u << 20)
+#define HOST_POOL (128u << 20)
 static uint8_t g_host_pool[HOST_POOL] __attribute__((aligned(16)));
 static size_t g_host_pool_hi = HOST_POOL / 2u, g_host_pool_lo = HOST_POOL / 2u;
 size_t g_host_pages_gap;
