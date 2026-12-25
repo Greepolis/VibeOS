@@ -4,7 +4,7 @@
 ### NtClose removes a live handle and reports success
 --- old
     if (!f) {
-        return VIBEOS_STATUS_INVALID_HANDLE;
+        return kept ? VIBEOS_STATUS_HANDLE_NOT_CLOSABLE : VIBEOS_STATUS_INVALID_HANDLE;
     }
     vibeos_file_closed(f);   /* the same rules as a Linux close (#261) */
 +++ new

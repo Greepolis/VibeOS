@@ -35,6 +35,7 @@
 #define VIBEOS_FD_PER_PAGE 256u
 #define VIBEOS_FD_PAGES (VIBEOS_FD_MAX / VIBEOS_FD_PER_PAGE)
 #define VIBEOS_FD_CLOEXEC 1u    /* Linux's FD_CLOEXEC */
+#define VIBEOS_FD_PROTECTED 2u  /* an NT handle that is not to be closed (HANDLE_FLAG_PROTECT_FROM_CLOSE) */
 
 /* Why an install failed. */
 #define VIBEOS_FDT_FULL  (-1)   /* no free descriptor below the limit: EMFILE */

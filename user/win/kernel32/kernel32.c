@@ -395,6 +395,40 @@ BOOL32 CloseHandle(uint64_t h) {
     return failed(st) ? fail(st) : 1;
 }
 
+/* HANDLE_FLAG_INHERIT 1 and HANDLE_FLAG_PROTECT_FROM_CLOSE 2, which ntdll has as
+ * two bytes beside each other (ObjectHandleFlagInformation). */
+static BOOL32 handle_flags(uint64_t h, uint8_t two[2]) {
+    NTSTATUS_T st = NtQueryObject(h, 4u, two, 2u, 0);
+    return failed(st) ? fail(st) : 1;
+}
+
+BOOL32 GetHandleInformation(uint64_t h, uint32_t *flags) {
+    uint8_t two[2];
+
+    if (!handle_flags(h, two)) {
+        return 0;
+    }
+    *flags = (two[0] ? 1u : 0u) | (two[1] ? 2u : 0u);
+    return 1;
+}
+
+BOOL32 SetHandleInformation(uint64_t h, uint32_t mask, uint32_t flags) {
+    uint8_t two[2];
+    NTSTATUS_T st;
+
+    if (!handle_flags(h, two)) {
+        return 0;
+    }
+    if (mask & 1u) {
+        two[0] = (uint8_t)(flags & 1u);
+    }
+    if (mask & 2u) {
+        two[1] = (uint8_t)((flags >> 1) & 1u);
+    }
+    st = NtSetInformationObject(h, 4u, two, 2u);
+    return failed(st) ? fail(st) : 1;
+}
+
 BOOL32 DuplicateHandle(uint64_t src_process, uint64_t src, uint64_t dst_process, uint64_t *dst,
                        uint32_t access, BOOL32 inherit, uint32_t options) {
     NTSTATUS_T st = NtDuplicateObject(src_process, src, dst_process, dst, access,
@@ -574,7 +608,8 @@ uint64_t CreateFileW(const uint16_t *name, uint32_t access, uint32_t share, cons
         options &= ~0x40u;    /* FILE_FLAG_BACKUP_SEMANTICS: a directory as well */
     }
     if (flags & 0x04000000u) {
-        options |= 0x1000u;   /* FILE_FLAG_DELETE_ON_CLOSE */
+        options |= 0x1000u;   /* FILE_FLAG_DELETE_ON_CLOSE, which takes DELETE to ask for */
+        access |= VIBEOS_DELETE;
     }
     (void)attributes_w(&n, 0, inherits(sa), 0);
     *(uint64_t *)(n.oa + VIBEOS_OA_OBJECT_NAME) = (uint64_t)(uintptr_t)&nt_name;

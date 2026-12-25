@@ -103,6 +103,8 @@ NT_IMPORT NTSTATUS_T NtWaitForAlertByThreadId(const void *address, const int64_t
 /* W2's; declared so a sabotage case can make hello.exe ask a service nobody
  * wrote and watch the gate name it (scripts/dev/cases/nt-hello-boot.txt). */
 NT_IMPORT NTSTATUS_T NtClose(uint64_t handle);
+NT_IMPORT NTSTATUS_T NtQueryObject(uint64_t handle, uint32_t cls, void *info, uint32_t len, uint32_t *ret);
+NT_IMPORT NTSTATUS_T NtSetInformationObject(uint64_t handle, uint32_t cls, const void *info, uint32_t len);
 /* What ntdll's loader brings a DLL in with (W2). */
 NT_IMPORT NTSTATUS_T NtOpenFile(uint64_t *file, uint32_t access, void *attributes,
                                 vibeos_nt_iosb_t *iosb, uint32_t share, uint32_t options);

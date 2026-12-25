@@ -110,3 +110,28 @@
             g_ob_end = (uint32_t)slot + 1u;
 +++ new
             g_ob_end = (uint32_t)slot;
+
+### a slot given back below the end is not looked for (WO-077)
+--- old
+            if (!g_ob[i].used && (slot < 0 || (int)i < slot)) {
++++ new
+            if (0) {
+
+### a protected handle is closed like any other (WO-077)
+--- old
+    kept = (vibeos_fdtable_flags(&ps->files, fd) & VIBEOS_FD_PROTECTED) != 0u;
++++ new
+    kept = 0;
+
+### a duplicate that closes its source closes a protected one (WO-077)
+--- old
+    done = vibeos_fdtable_get(&ps->files, fd) == f &&
+           !(vibeos_fdtable_flags(&ps->files, fd) & VIBEOS_FD_PROTECTED);
++++ new
+    done = vibeos_fdtable_get(&ps->files, fd) == f;
+
+### a duplicate that closes its source is another handle (WO-077)
+--- old
+            if (handle_renew(src, f, access, (uint32_t)attributes)) {
++++ new
+            if (0) {

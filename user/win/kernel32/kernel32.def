@@ -6,6 +6,8 @@ EXPORTS
 AddVectoredExceptionHandler
 CancelWaitableTimer
 CloseHandle
+GetHandleInformation
+SetHandleInformation
 CompareFileTime
 CreateDirectoryA
 CreateDirectoryW

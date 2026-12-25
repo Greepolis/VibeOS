@@ -497,12 +497,13 @@ static uint32_t handle_ref_in(vibeos_procstate_t *ps, uint64_t h, const vibeos_f
     return VIBEOS_STATUS_SUCCESS;
 }
 
-/* NtClose(Handle). The pseudo-handles name the caller and close nothing. */
+/* NtClose(Handle). The pseudo-handles name the caller and close nothing, and a
+ * handle its program protected is closed by its process's end alone. */
 uint32_t nt_close_handle(uint64_t h) {
     vibeos_procstate_t *ps;
     vibeos_file_t *f;
     uint32_t fd;
-    int me = ks_current();
+    int me = ks_current(), kept;
 
     if (h == VIBEOS_NT_CURRENT_PROCESS || h == VIBEOS_NT_CURRENT_THREAD) {
         return VIBEOS_STATUS_SUCCESS;
@@ -511,10 +512,11 @@ uint32_t nt_close_handle(uint64_t h) {
         return VIBEOS_STATUS_INVALID_HANDLE;
     }
     ks_lock(&ps->files_lock, __func__);
-    f = vibeos_fdtable_remove(&ps->files, fd);
+    kept = (vibeos_fdtable_flags(&ps->files, fd) & VIBEOS_FD_PROTECTED) != 0u;
+    f = kept ? 0 : vibeos_fdtable_remove(&ps->files, fd);
     ks_unlock(&ps->files_lock);
     if (!f) {
-        return VIBEOS_STATUS_INVALID_HANDLE;
+        return kept ? VIBEOS_STATUS_HANDLE_NOT_CLOSABLE : VIBEOS_STATUS_INVALID_HANDLE;
     }
     vibeos_file_closed(f);   /* the same rules as a Linux close (#261) */
     vibeos_file_put(f);   /* after the lock: the last reference may do work */
@@ -555,7 +557,7 @@ static uint32_t nt_handle_install_in(vibeos_procstate_t *ps, vibeos_file_t *f, u
 
 /* Undo nt_handle_install_in: handle `h` out of `ps`'s table, if it still
  * holds `f` - the process may have closed it and had the number reused in
- * between, and then the slot is its own. */
+ * between, and then the slot is its own. Nor one it protected from closing. */
 void nt_handle_uninstall_in(vibeos_procstate_t *ps, uint64_t h, const vibeos_file_t *f) {
     vibeos_file_t *g = 0;
     uint32_t fd;
@@ -564,13 +566,37 @@ void nt_handle_uninstall_in(vibeos_procstate_t *ps, uint64_t h, const vibeos_fil
         return;
     }
     ks_lock(&ps->files_lock, __func__);
-    if (vibeos_fdtable_get(&ps->files, fd) == f) {
+    if (vibeos_fdtable_get(&ps->files, fd) == f &&
+        !(vibeos_fdtable_flags(&ps->files, fd) & VIBEOS_FD_PROTECTED)) {
         g = vibeos_fdtable_remove(&ps->files, fd);
     }
     ks_unlock(&ps->files_lock);
     if (g) {
         vibeos_file_put(g);   /* after the lock: the last reference may do work */
     }
+}
+
+/* A handle duplicated into its own process and closed by that is the same
+ * number, with the rights and the inheritance asked for: Windows closes the
+ * source first and gives its place out again, and programs count on it
+ * (kernel32:process). 0 if it is not to be closed, or is `f` no more. */
+static int handle_renew(uint64_t h, const vibeos_file_t *f, uint32_t access, uint32_t attributes) {
+    vibeos_procstate_t *ps = ks_ps(ks_current());
+    uint32_t fd;
+    int done;
+
+    if (!ps || !fd_of_handle(h, &fd)) {
+        return 0;
+    }
+    ks_lock(&ps->files_lock, __func__);
+    done = vibeos_fdtable_get(&ps->files, fd) == f &&
+           !(vibeos_fdtable_flags(&ps->files, fd) & VIBEOS_FD_PROTECTED);
+    if (done) {
+        (void)vibeos_fdtable_set_flags(&ps->files, fd, (attributes & VIBEOS_OBJ_INHERIT) ? 0u : VIBEOS_FD_CLOEXEC);
+        (void)vibeos_fdtable_set_access(&ps->files, fd, access);
+    }
+    ks_unlock(&ps->files_lock);
+    return done;
 }
 
 /* NtDuplicateObject: from this process or another, into this one or another;
@@ -636,6 +662,16 @@ static long nt_duplicate_object(uint64_t src_proc, uint64_t src, uint64_t dst_pr
                     ks_procstate_put(from);
                 }
                 return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
+            }
+        }
+        if (!other && !from && (options & VIBEOS_DUPLICATE_CLOSE_SOURCE)) {
+            if (nt_copy_out(dst_u, &src, sizeof(src)) != 0) {
+                vibeos_file_put(f);
+                return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+            }
+            if (handle_renew(src, f, access, (uint32_t)attributes)) {
+                vibeos_file_put(f);
+                return NT_STATUS(VIBEOS_STATUS_SUCCESS);
             }
         }
         vibeos_file_get(f);   /* the new handle's own */
@@ -798,7 +834,8 @@ static long nt_query_object(uint64_t h, uint64_t cls, uint64_t out, uint64_t len
             break;
         default:
             need = 2u;
-            b[0] = (flags & VIBEOS_FD_CLOEXEC) ? 0u : 1u;   /* Inherit; ProtectFromClose never */
+            b[0] = (flags & VIBEOS_FD_CLOEXEC) ? 0u : 1u;      /* Inherit */
+            b[1] = (flags & VIBEOS_FD_PROTECTED) ? 1u : 0u;    /* ProtectFromClose */
             break;
     }
     vibeos_file_put(f);
@@ -812,7 +849,38 @@ static long nt_query_object(uint64_t h, uint64_t cls, uint64_t out, uint64_t len
     return NT_STATUS(nt_copy_out(out, b, need) != 0 ? VIBEOS_STATUS_ACCESS_VIOLATION : VIBEOS_STATUS_SUCCESS);
 }
 
+/* NtSetInformationObject(Handle, Class, Information, Length): whether a handle is
+ * inherited and whether it may be closed, which is all the calls there are
+ * set. A pseudo-handle is in no table and has neither. */
+static long nt_set_information_object(uint64_t h, uint64_t cls, uint64_t in, uint64_t len) {
+    vibeos_procstate_t *ps = ks_ps(ks_current());
+    uint8_t b[2];
+    uint32_t fd;
+    int done;
+
+    if ((uint32_t)cls != OB_HANDLE_FLAGS) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_INFO_CLASS);
+    }
+    if ((uint32_t)len != sizeof(b)) {
+        return NT_STATUS(VIBEOS_STATUS_INFO_LENGTH_MISMATCH);
+    }
+    if (nt_copy_in(b, in, sizeof(b)) != 0) {
+        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+    }
+    if (!ps || !fd_of_handle(h, &fd)) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_HANDLE);
+    }
+    ks_lock(&ps->files_lock, __func__);
+    done = vibeos_fdtable_get(&ps->files, fd) != 0 &&
+           vibeos_fdtable_set_flags(&ps->files, fd, (b[0] ? 0u : VIBEOS_FD_CLOEXEC) |
+                                                        (b[1] ? VIBEOS_FD_PROTECTED : 0u)) == 0;
+    ks_unlock(&ps->files_lock);
+    return NT_STATUS(done ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_INVALID_HANDLE);
+}
+
 #define NT_OBJECT_SERVICES(X) \
+    X(VIBEOS_NT_NR_NtSetInformationObject, NtSetInformationObject, FCNTL, PTRS(NT_IN_BUF(2, 3)), \
+      nt_set_information_object(ARG(0), NT_ARG32(1), ARG(2), NT_ARG32(3))) \
     X(VIBEOS_NT_NR_NtQueryObject, NtQueryObject, FCNTL, PTRS(NT_OUT_BUF(2, 3), OUT_OPT(4, 4)), \
       nt_query_object(ARG(0), NT_ARG32(1), ARG(2), NT_ARG32(3), ARG(4))) \
     X(VIBEOS_NT_NR_NtClose, NtClose, CLOSE, NOPTR, nt_close(ARG(0))) \

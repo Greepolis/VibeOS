@@ -1309,6 +1309,24 @@ static void watched_makes(void) {
     RtlExitUserThread(0);
 }
 
+__declspec(dllimport) uint32_t GetFileAttributesA(const char *);
+__declspec(dllimport) int32_t GetHandleInformation(uint64_t, uint32_t *);
+__declspec(dllimport) int32_t SetHandleInformation(uint64_t, uint32_t, uint32_t);
+
+/* A handle's own flags, and a file that goes with its last handle. */
+static const char *handle_check(void) {
+    uint64_t h = CreateFileA("C:\\tmp\\goes.txt", 0x40000000u, 1u, 0, 2u, 0x04000000u, 0);
+    uint32_t info = 9u;
+
+    if (h == ~0ull || !GetHandleInformation(h, &info) || info != 0u || !SetHandleInformation(h, 3u, 3u) ||
+        !GetHandleInformation(h, &info) || info != 3u || CloseHandle(h) || GetLastError() != 6u ||
+        !SetHandleInformation(h, 2u, 0) || !GetHandleInformation(h, &info) || info != 1u || !CloseHandle(h) ||
+        GetFileAttributesA("C:\\tmp\\goes.txt") != 0xFFFFFFFFu) {
+        return "NT_HELLO_FAIL k32_handle_flags\n";
+    }
+    return 0;
+}
+
 /* A directory watched, and what another thread makes in it told by name. */
 static const char *write_watch_check(void) {
     int64_t limit = -300000000;
@@ -1645,6 +1663,7 @@ static const char *sync_check(void) {
         bad = bad ? bad : timers_check();
         bad = bad ? bad : profile_check();
         bad = bad ? bad : write_watch_check();
+        bad = bad ? bad : handle_check();
         bad = bad ? bad : fiber_check();
         bad = bad ? bad : turn_check();
         return bad ? bad : library_check();

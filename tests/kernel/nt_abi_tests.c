@@ -823,9 +823,10 @@ static void t_handles_and_names(void) {
     kf_next_sp(stack_args_((const uint64_t[3]){ VIBEOS_EVENT_QUERY_STATE, 0, VIBEOS_DUPLICATE_CLOSE_SOURCE }, 3));
     expect(nt(VIBEOS_NT_NR_NtDuplicateObject, VIBEOS_NT_CURRENT_PROCESS, a,
               VIBEOS_NT_CURRENT_PROCESS, out, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
-           event_state(*(uint64_t *)kf_uptr(out)) == 0 &&
+           event_state(*(uint64_t *)kf_uptr(out)) == 0 && *(uint64_t *)kf_uptr(out) == a &&
+           nt(VIBEOS_NT_NR_NtClose, a, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
            nt(VIBEOS_NT_NR_NtClose, a, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_HANDLE),
-           "and one within them is given, and CLOSE_SOURCE closed the source");
+           "and one within them is given, in the place of the source CLOSE_SOURCE closed");
     expect(nt(VIBEOS_NT_NR_NtClose, VIBEOS_NT_CURRENT_PROCESS, 0, 0, 0, 0) ==
                ST(VIBEOS_STATUS_SUCCESS), "closing the process's pseudo-handle closes nothing");
     expect(nt(VIBEOS_NT_NR_NtClose, 6, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_HANDLE),
@@ -1866,7 +1867,7 @@ static uint64_t lstr(const char *s) {
 /* No process makes more than a quarter of the object table (M-110). */
 static void t_object_share(void) {
     uint64_t h = 0, made[256];
-    uint32_t i;
+    uint32_t i, k;
     long r = ST(VIBEOS_STATUS_SUCCESS);
     int me = fresh(45), other;
 
@@ -1892,6 +1893,18 @@ static void t_object_share(void) {
     }
     expect(r == ST(VIBEOS_STATUS_SUCCESS) && wait1(h, 0) == ST(VIBEOS_STATUS_TIMEOUT),
            "and what it closes it can make again");
+    /* The whole table, and one place in the middle of it. */
+    for (k = 0, r = ST(VIBEOS_STATUS_SUCCESS); k < 3u; k++) {
+        kf_set_current(k == 0u ? other : kf_spawn(46 + (int)k, 46u + k));
+        for (i = k == 0u; i < 256u && r == ST(VIBEOS_STATUS_SUCCESS); i++) {
+            r = create_event(&h, VIBEOS_EVENT_ALL_ACCESS, 0, VIBEOS_NT_NOTIFICATION_EVENT, 0);
+        }
+    }
+    kf_set_current(me);
+    expect(r == ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtClose, made[20], 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               create_event(&h, VIBEOS_EVENT_ALL_ACCESS, 0, VIBEOS_NT_NOTIFICATION_EVENT, 0) ==
+                   ST(VIBEOS_STATUS_SUCCESS), "the one place left in a full table is found");
     made[0] = VIBEOS_NT_CURRENT_PROCESS;
     made[1] = VIBEOS_NT_CURRENT_THREAD;
     expect(waitn(made, 1, 0, 0) == ST(VIBEOS_STATUS_INVALID_HANDLE) &&
@@ -3996,6 +4009,27 @@ static void t_query_object(void) {
     expect(query_object(ev, 4, buf, 2, &got) == ST(VIBEOS_STATUS_SUCCESS) && b[0] == 1u &&
                query_object(plain, 4, buf, 2, &got) == ST(VIBEOS_STATUS_SUCCESS) && b[0] == 0u,
            "ObjectHandleFlagInformation: inherited or not");
+    b[0] = 0u;
+    b[1] = 1u;
+    expect(nt(VIBEOS_NT_NR_NtSetInformationObject, ev, 4, buf, 2, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               query_object(ev, 4, buf, 2, &got) == ST(VIBEOS_STATUS_SUCCESS) && b[0] == 0u && b[1] == 1u &&
+               nt(VIBEOS_NT_NR_NtClose, ev, 0, 0, 0, 0) == ST(VIBEOS_STATUS_HANDLE_NOT_CLOSABLE),
+           "a handle no longer inherited, and one that is not to be closed");
+    kf_next_sp(stack_args_((const uint64_t[3]){ 0, VIBEOS_OBJ_INHERIT,
+                                                VIBEOS_DUPLICATE_SAME_ACCESS | VIBEOS_DUPLICATE_CLOSE_SOURCE }, 3));
+    expect(nt(VIBEOS_NT_NR_NtDuplicateObject, VIBEOS_NT_CURRENT_PROCESS, ev, VIBEOS_NT_CURRENT_PROCESS, buf, 0) ==
+                   ST(VIBEOS_STATUS_SUCCESS) && *(uint64_t *)b != ev && (key = *(uint64_t *)b) != 0u &&
+               query_object(key, 4, buf, 2, &got) == ST(VIBEOS_STATUS_SUCCESS) && b[0] == 1u && b[1] == 0u &&
+               query_object(ev, 4, buf, 2, &got) == ST(VIBEOS_STATUS_SUCCESS) && b[1] == 1u &&
+               nt(VIBEOS_NT_NR_NtClose, key, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "nor by a duplicate that closes its source, which is another handle and not protected");
+    b[0] = 1u;
+    b[1] = 0u;
+    expect(nt(VIBEOS_NT_NR_NtSetInformationObject, ev, 4, buf, 1, 0) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH) &&
+               nt(VIBEOS_NT_NR_NtSetInformationObject, ev, 0, buf, 2, 0) == ST(VIBEOS_STATUS_INVALID_INFO_CLASS) &&
+               nt(VIBEOS_NT_NR_NtSetInformationObject, 0x7F0u, 4, buf, 2, 0) == ST(VIBEOS_STATUS_INVALID_HANDLE) &&
+               nt(VIBEOS_NT_NR_NtSetInformationObject, ev, 4, buf, 2, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "no other size, class or handle; and it may be closed again");
     expect(open_key(&key, 0x000F003Fu, 0, "\\Registry\\Machine\\SOFTWARE") == ST(VIBEOS_STATUS_SUCCESS) &&
                query_object(key, 1, buf, 512, &got) == ST(VIBEOS_STATUS_SUCCESS) && b[0] == 2u * 26u &&
                query_object(key, 2, buf, 512, &got) == ST(VIBEOS_STATUS_SUCCESS) && says_at(buf, 104, "Key"),

@@ -2068,7 +2068,7 @@ static long linux_sys_fcntl(uint64_t fd, uint64_t cmd, uint64_t arg) {
             if (!vibeos_fdtable_get(&ps->files, fd)) {
                 r = -VIBEOS_EBADF;
             } else if (VIBEOS_ARG_INT(cmd) == LINUX_F_GETFD) {
-                r = (long)vibeos_fdtable_flags(&ps->files, fd);
+                r = (long)(vibeos_fdtable_flags(&ps->files, fd) & VIBEOS_FD_CLOEXEC);
             } else {
                 r = vibeos_fdtable_set_flags(&ps->files, fd,
                                              (uint32_t)arg & VIBEOS_FD_CLOEXEC) == 0 ? 0 : -VIBEOS_EBADF;
