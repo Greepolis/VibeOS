@@ -263,6 +263,24 @@ static void pf_loadavg(const vibeos_procfs_t *pf, pf_out_t *o) {
 /* Every mount, as Linux's mounts file lists them: the source, where, the type,
  * the options, two zeros. A filesystem here has no device name to give, so the
  * source is its type, as it is for Linux's own virtual ones. */
+/* A mount point's name as Linux writes it in a line whose fields are apart by
+ * spaces: a space, a tab, a newline and a backslash in octal. A directory's
+ * name could otherwise add a mount of its own to the list. */
+static void pf_mount_name(pf_out_t *o, const char *s) {
+    for (; *s; s++) {
+        const uint32_t c = (uint8_t)*s;
+
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\\') {
+            pf_char(o, '\\');
+            pf_char(o, '0' + (char)(c >> 6));
+            pf_char(o, '0' + (char)((c >> 3) & 7u));
+            pf_char(o, '0' + (char)(c & 7u));
+        } else {
+            pf_char(o, *s);
+        }
+    }
+}
+
 static void pf_mounts(pf_out_t *o) {
     uint32_t i, n = vibeos_fs_mount_count();
 
@@ -279,7 +297,7 @@ static void pf_mounts(pf_out_t *o) {
         }
         pf_str(o, type);
         pf_char(o, ' ');
-        pf_str(o, path);
+        pf_mount_name(o, path);
         pf_char(o, ' ');
         pf_str(o, type);
         /* A volume stopped for faults it met (hierarchy F3 step 3) is read-only

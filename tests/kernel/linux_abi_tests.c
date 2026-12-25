@@ -1263,6 +1263,72 @@ static void t_mount_syscalls(void) {
            SYS2(166, ustr("/tmp"), 0) == -VIBEOS_EPERM, "mount and umount2 are the superuser's");
 }
 
+/* The file or directory `path` names: its inode and its device. */
+static uint64_t named_by(const char *path) {
+    linux_stat_t st;
+
+    return tmp_stat(path, 1, &st) == 0 ? st.st_ino * 65536u + st.st_dev : 0u;
+}
+
+/* And the one open gives for it. */
+static uint64_t opened_by(const char *path) {
+    uint64_t u = kf_ualloc(sizeof(linux_stat_t));
+    const linux_stat_t *st = (const linux_stat_t *)kf_uptr(u);
+    long fd = tmp_open(path, 0, 0), r;
+
+    if (fd < 0) {
+        return 0;
+    }
+    r = SYS2(5, (uint64_t)fd, u);
+    (void)SYS1(3, (uint64_t)fd);
+    return r == 0 ? st->st_ino * 65536u + st->st_dev : 0u;
+}
+
+/* One name, one answer (M-172): whatever way a name is written, open and mount
+ * act on the file stat says it is, and never on one of the same name where
+ * another call would have looked. exec has its own (M-163). */
+static void t_same_name(void) {
+    static const char *const ways[] = { "n", "./n", "../w/n", "/tmp/w/n", "/tmp/l/n", "ln", "m/../n" };
+    static const char *const at[] = { "m", "./m", "../w/m", "/tmp/l/m", "lm" };
+    uint64_t want, buf = kf_ualloc(4096);
+    uint32_t i;
+    long fd, n;
+
+    fresh(100);
+    (void)SYS2(83, ustr("/tmp/w"), 0755);
+    (void)SYS2(83, ustr("/tmp/w/m"), 0755);
+    (void)SYS2(83, ustr("/tmp/m"), 0755);        /* the decoys */
+    tmp_put("/tmp/n", "decoy");
+    tmp_put("/tmp/w/n", "the one");
+    (void)SYS2(88, ustr("w"), ustr("/tmp/l"));
+    (void)SYS2(88, ustr("n"), ustr("/tmp/w/ln"));
+    (void)SYS2(88, ustr("m"), ustr("/tmp/w/lm"));
+    want = named_by("/tmp/w/n");
+    expect(SYS1(80, ustr("/tmp/w")) == 0 && want != 0u && want != named_by("/tmp/n"), "two files of one name");
+    for (i = 0; i < sizeof(ways) / sizeof(ways[0]); i++) {
+        expect(named_by(ways[i]) == want && opened_by(ways[i]) == want && tmp_is(ways[i], "the one"), ways[i]);
+    }
+    for (i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
+        const uint64_t before = named_by(at[i]);
+
+        expect(SYS5(165, ustr("none"), ustr(at[i]), ustr("tmpfs"), 0, 0) == 0 && named_by(at[i]) != before &&
+                   named_by("/tmp/w/m") == named_by(at[i]) && named_by("/tmp/m") != named_by(at[i]), at[i]);
+        expect(SYS2(166, ustr(at[i]), 0) == 0 && named_by(at[i]) == before, "and umount2 by the same name");
+    }
+    /* A directory's name may have in it what a line of text is cut at. */
+    (void)SYS2(83, ustr("/tmp/w/a b\n"), 0755);
+    want = named_by("a b\n");
+    expect(SYS5(165, ustr("none"), ustr("a b\n"), ustr("tmpfs"), 4 /* MS_NODEV */, 0) == 0 && named_by("a b\n") != want,
+           "a directory with a space in its name is mounted on");
+    fd = tmp_open("/proc/mounts", 0, 0);
+    n = SYS3(0, (uint64_t)fd, buf, 4095);
+    ((char *)kf_uptr(buf))[n > 0 ? n : 0] = 0;
+    (void)SYS1(3, (uint64_t)fd);
+    expect(strstr((const char *)kf_uptr(buf), "tmpfs /tmp/w/a\\040b\\012 tmpfs rw,nodev 0 0\n") != 0, "and listed as Linux writes it");
+    expect(SYS2(166, ustr("a b\n"), 0) == 0, "and unmounted");
+    expect(SYS5(165, ustr("none"), ustr("/"), ustr("tmpfs"), 0, 0) == -VIBEOS_EBUSY, "the root is taken");
+}
+
 static void t_rename(void) {
     long dfd;
 
@@ -9548,6 +9614,7 @@ static void (*const g_handler_groups[])(void) = {
     t_mount_options,
     t_umount_busy,
     t_mount_syscalls,
+    t_same_name,
     t_job_stop,
     t_tty_jobs,
     t_term_instances,

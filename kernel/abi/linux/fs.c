@@ -1356,7 +1356,7 @@ static long linux_sys_mount(uint64_t usrc, uint64_t utarget, uint64_t utype, uin
     }
     MNT_PUT(src);
     MNT_PUT(" ");
-    MNT_PUT(w.path);
+    MNT_PUT("/x");   /* not the name: it may have a space in it, which a line has no way to say */
     MNT_PUT(" ");
     MNT_PUT(type);
     MNT_PUT(" ");
@@ -1370,6 +1370,17 @@ static long linux_sys_mount(uint64_t usrc, uint64_t utarget, uint64_t utype, uin
     line[n] = 0;
     if (n + 1u >= sizeof(line) || vibeos_mounttab_parse_line(line, (long)n, &e) != VIBEOS_MOUNTTAB_OK) {
         return -VIBEOS_EINVAL;
+    }
+    /* Where is the directory the walk found, whatever it is called. */
+    for (k = 0; w.path[k] && k + 1u < sizeof(e.at); k++) {
+        e.at[k] = w.path[k];
+    }
+    e.at[k] = 0;
+    if (w.path[k]) {
+        return -VIBEOS_ENAMETOOLONG;   /* longer than the mount table keeps */
+    }
+    if (k <= 1u) {
+        return -VIBEOS_EBUSY;   /* the root, which has its filesystem already */
     }
     return ks_mount(&e);
 }

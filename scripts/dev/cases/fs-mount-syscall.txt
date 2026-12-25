@@ -42,3 +42,35 @@
         return -VIBEOS_EINVAL;
     }
 +++ new
+
+### a mount lands where the name leads from the root, not from the caller (M-172)
+--- old
+    r = linux_walk_at((uint64_t)(uint32_t)LINUX_AT_FDCWD, utarget, 0, &w);
+    if (r != 0) {
+        return r;
+    }
+    if (!w.node.is_dir) {
+        return -VIBEOS_ENOTDIR;
+    }
+    /* what where type options required */
++++ new
+    r = linux_walk_at((uint64_t)(uint32_t)LINUX_AT_FDCWD, utarget, 0, &w);
+    if (r != 0) {
+        return r;
+    }
+    if (!w.node.is_dir) {
+        return -VIBEOS_ENOTDIR;
+    }
+    if (ks_copy_user_string(utarget, w.path + 1, 64) != 0) {
+        return -VIBEOS_EFAULT;
+    }
+
+### the mount point's name goes through a line of text (M-172)
+--- old
+    e.at[k] = 0;
+    if (w.path[k]) {
++++ new
+    e.at[k] = 0;
+    for (k = 0; w.path[k] && w.path[k] != ' '; k++) {
+    }
+    if (w.path[k]) {
