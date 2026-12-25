@@ -237,13 +237,14 @@ int linux_signal_deliver(ks_regs_t *frame) {
             if (ks_signal_default_stops(sig)) {
                 /* The process stops, not this thread alone; a job-control
                  * stop in an orphaned group is thrown away (s1.md step 1). */
-                if (!ks_group_stop(me, sig)) {
+                const int alone = sig == VIBEOS_SIGSTOP && why.from == VIBEOS_SIG_FROM_SUSPEND;
+
+                if ((!alone && !ks_group_stop(me, sig)) || !ks_stop_self(me, alone)) {
                     continue;
                 }
-                t->signal_stopped = 1;
-                (void)ks_set_state(me, VIBEOS_TASK_BLOCKED, __func__);
-                ks_mark_ready(me, "sigstop");
-                ks_con_puts("[SIG] task stopped by SIGSTOP\n");
+                if (!alone) {
+                    ks_con_puts("[SIG] task stopped by SIGSTOP\n");
+                }
                 if (restart) {
                     ks_regs_restart(frame, restart - 1u);   /* waits again once continued */
                 }

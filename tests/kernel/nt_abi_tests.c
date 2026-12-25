@@ -2399,6 +2399,34 @@ static void t_thread_info(void) {
                "nor is another process's thread, by its id alone (W6 opens those)");
     }
     {
+        /* A thread that runs, suspended: it stops and its process does not,
+         * SIGCONT is not for it, and a resume that comes before the stop was
+         * taken leaves nothing pending (WO-020). */
+        struct ks_regs fr;
+        const uint64_t stop = 1ull << VIBEOS_SIGSTOP;
+
+        memset(&fr, 0, sizeof(fr));
+        ks_id(me)->stop_sig = 0;
+        expect(nt(VIBEOS_NT_NR_NtSuspendThread, h, prev, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   nt(VIBEOS_NT_NR_NtResumeThread, h, prev, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   (ks_id(child)->sig_pending & stop) == 0u,
+               "suspended and resumed before it ran: no stop left behind");
+        (void)nt(VIBEOS_NT_NR_NtSuspendThread, h, prev, 0, 0, 0);
+        kf_set_current(child);
+        (void)linux_signal_deliver(&fr);
+        kf_set_current(me);
+        expect(ks_id(child)->signal_stopped == 1u && ks_id(me)->stop_sig == 0u &&
+                   (ks_id(me)->sig_pending & stop) == 0u,
+               "a suspended thread stops alone, not with its process");
+        (void)ks_signal_send(me, VIBEOS_SIGCONT, 0);
+        ks_id(me)->sig_pending = 0;
+        expect(ks_id(child)->signal_stopped == 1u, "SIGCONT does not end a suspension");
+        expect(nt(VIBEOS_NT_NR_NtResumeThread, h, prev, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   ks_id(child)->signal_stopped == 0u &&
+                   vibeos_task_state((uint32_t)child) == VIBEOS_TASK_READY,
+               "a resume does");
+    }
+    {
         /* A suspension sends the stop SIGSTOP is; a thread waiting when it
          * comes keeps waiting, rather than ending its wait STATUS_USER_APC. */
         uint64_t ev = 0;

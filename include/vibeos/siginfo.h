@@ -16,6 +16,7 @@ typedef enum {
     VIBEOS_SIG_FROM_PROCESS,      /* kill()                                        */
     VIBEOS_SIG_FROM_THREAD,       /* tkill(), tgkill()                             */
     VIBEOS_SIG_FROM_QUEUE,        /* sigqueueinfo: code, pid, uid, value as given  */
+    VIBEOS_SIG_FROM_SUSPEND,      /* SIGSTOP for one thread: NtSuspendThread      */
     VIBEOS_SIG_FROM_FAULT,        /* a CPU exception in the program                */
     VIBEOS_SIG_FROM_CHILD,        /* a child ended                                 */
     VIBEOS_SIG_FROM_TIMER         /* a POSIX timer: code = its id, status = overrun, addr = value */

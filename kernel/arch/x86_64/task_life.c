@@ -2205,6 +2205,46 @@ int hw_group_stop(int slot, uint32_t sig) {
     return 1;
 }
 
+/* The caller stops. Decided and done in one critical section: a SIGKILL, a
+ * SIGCONT or a resume that came after the signal was taken off the pending set
+ * found a task not stopped yet, and one that stopped after it did so for good. */
+int hw_stop_self(int slot, int alone) {
+    hw_task_t *t = &g_tasks[slot];
+    int leader, stop;
+
+    hw_spin_lock_named(&g_sched_lock, __func__);
+    leader = hw_leader_of(t->id.tgid);
+    stop = alone ? t->id.nt_suspend != 0u : leader < 0 || g_tasks[leader].id.stop_sig != 0u;
+    if (__atomic_load_n(&t->id.sig_pending, __ATOMIC_ACQUIRE) & (1ull << VIBEOS_SIGKILL)) {
+        stop = 0;
+    }
+    if (stop) {
+        t->id.signal_stopped = 1;
+        (void)hw_task_set_state(slot, HW_TASK_BLOCKED, __func__);
+        HW_TASK_MARK(slot, ready_by, "sigstop");
+    }
+    hw_spin_unlock(&g_sched_lock);
+    return stop;
+}
+
+/* One thread of a process, not the process (WO-020): SIGCONT was sent here, and
+ * continued every other thread somebody had suspended. */
+void hw_thread_unsuspend(int slot) {
+    hw_task_t *t = &g_tasks[slot];
+    int leader = hw_leader_of(t->id.tgid);
+
+    hw_spin_lock_named(&t->sig_lock, __func__);
+    if (t->sig_info[VIBEOS_SIGSTOP].from == VIBEOS_SIG_FROM_SUSPEND) {
+        __sync_fetch_and_and(&t->id.sig_pending, ~(1ull << VIBEOS_SIGSTOP));
+    }
+    hw_spin_unlock(&t->sig_lock);
+    if (t->id.signal_stopped && (leader < 0 || g_tasks[leader].id.stop_sig == 0u)) {
+        t->id.signal_stopped = 0;
+        (void)hw_task_set_state(slot, HW_TASK_READY, __func__);
+        HW_TASK_MARK(slot, ready_by, "unsuspend");
+    }
+}
+
 /* Should a task waiting in the kernel stop waiting?
  *
  * No wait here asked this, and a signal is only delivered on the way back to
@@ -2347,6 +2387,15 @@ int hw_signal_send(int task_index, uint32_t sig, const vibeos_siginfo_t *info) {
             if (!hw_task_live(i) || !g_tasks[i].id.is_user || g_tasks[i].id.tgid != tgid) {
                 continue;
             }
+            /* A suspended thread is not continued with its process: a stop
+             * still pending on it is its suspension's from here on. */
+            if (sig == VIBEOS_SIGCONT && g_tasks[i].id.nt_suspend != 0u) {
+                hw_spin_lock_named(&g_tasks[i].sig_lock, __func__);
+                g_tasks[i].sig_info[VIBEOS_SIGSTOP].from = VIBEOS_SIG_FROM_SUSPEND;
+                hw_spin_unlock(&g_tasks[i].sig_lock);
+                __sync_fetch_and_and(&g_tasks[i].id.sig_pending, ~(drop & ~(1ull << VIBEOS_SIGSTOP)));
+                continue;
+            }
             __sync_fetch_and_and(&g_tasks[i].id.sig_pending, ~drop);
             if (sig == VIBEOS_SIGCONT && g_tasks[i].id.signal_stopped) {
                 g_tasks[i].id.signal_stopped = 0;
@@ -2379,6 +2428,10 @@ int hw_signal_send(int task_index, uint32_t sig, const vibeos_siginfo_t *info) {
     if ((t->id.sig_pending & (1ull << sig)) != 0u) {
         if (sig >= VIBEOS_SIG_RT_FIRST && vibeos_sigq_add(task_index, sig, info) != 0) {
             r = VIBEOS_SIGNAL_NO_ROOM;
+        }
+        /* The process's stop, behind one thread's suspension: the larger. */
+        if (sig == VIBEOS_SIGSTOP && (!info || info->from != VIBEOS_SIG_FROM_SUSPEND)) {
+            t->sig_info[sig].from = info ? info->from : (uint32_t)VIBEOS_SIG_FROM_KERNEL;
         }
     } else {
         /* Any left from pending ones thrown away whole, as exec does. */

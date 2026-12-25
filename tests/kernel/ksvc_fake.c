@@ -1122,7 +1122,7 @@ int ks_signal_send(int slot, uint32_t sig, const vibeos_siginfo_t *info) {
     if (sig == VIBEOS_SIGCONT) {
         int i;
         for (i = 0; i < KF_SLOTS; i++) {
-            if (g_t[i].ps && g_t[i].id.tgid == g_t[slot].id.tgid) {
+            if (g_t[i].ps && g_t[i].id.tgid == g_t[slot].id.tgid && g_t[i].id.nt_suspend == 0u) {
                 g_t[i].id.signal_stopped = 0;
                 g_t[i].id.sig_pending &= ~((1ull << VIBEOS_SIGSTOP) | (1ull << VIBEOS_SIGTSTP) |
                                            (1ull << VIBEOS_SIGTTIN) | (1ull << VIBEOS_SIGTTOU));
@@ -1184,6 +1184,37 @@ int ks_group_stop(int slot, uint32_t sig) {
         }
     }
     return 1;
+}
+
+int ks_stop_self(int slot, int alone) {
+    int i;
+
+    if ((g_t[slot].id.sig_pending & (1ull << VIBEOS_SIGKILL)) || (alone && g_t[slot].id.nt_suspend == 0u)) {
+        return 0;
+    }
+    for (i = 0; i < KF_SLOTS; i++) {
+        if (!alone && g_t[i].ps && g_t[i].id.pid == g_t[slot].id.tgid && g_t[i].id.stop_sig == 0u) {
+            return 0;
+        }
+    }
+    g_t[slot].id.signal_stopped = 1;
+    (void)ks_set_state(slot, VIBEOS_TASK_BLOCKED, __func__);
+    return 1;
+}
+
+void ks_thread_unsuspend(int slot) {
+    int i, stopped = 0;
+
+    if (g_t[slot].info[VIBEOS_SIGSTOP].from == VIBEOS_SIG_FROM_SUSPEND) {
+        g_t[slot].id.sig_pending &= ~(1ull << VIBEOS_SIGSTOP);
+    }
+    for (i = 0; i < KF_SLOTS; i++) {
+        stopped |= g_t[i].ps && g_t[i].id.pid == g_t[slot].id.tgid && g_t[i].id.stop_sig != 0u;
+    }
+    if (g_t[slot].id.signal_stopped && !stopped) {
+        g_t[slot].id.signal_stopped = 0;
+        (void)ks_set_state(slot, VIBEOS_TASK_READY, __func__);
+    }
 }
 
 uint64_t ks_ticks(void) { return g_ticks_v; }

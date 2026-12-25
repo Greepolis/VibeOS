@@ -155,6 +155,13 @@ int ks_signal_default_stops(uint32_t sig);
  * (SIGCHLD with CLD_STOPPED unless SA_NOCLDSTOP, and a wake out of wait) and
  * sends SIGSTOP to every other thread, so that the process stops whole. */
 int ks_group_stop(int slot, uint32_t sig);
+/* The calling task stops: 1, or 0 when there is no longer a reason to - it was
+ * continued, or killed, since the signal was taken. `alone`: for its own
+ * suspension (VIBEOS_SIG_FROM_SUSPEND), not with its process. */
+int ks_stop_self(int slot, int alone);
+/* A thread's suspension is over (its count is zero). The scheduler's lock is
+ * held. It stays stopped if its process is. */
+void ks_thread_unsuspend(int slot);
 
 /* ---- time ------------------------------------------------------------------- */
 

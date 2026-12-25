@@ -875,7 +875,8 @@ static long nt_get_current_processor_number(void) {
 
 /* NtSuspendThread(ThreadHandle, PreviousSuspendCount). The count goes up; the
  * first suspension stops the thread, by the machinery SIGSTOP uses - on its
- * way out of the kernel, at its next tick or system call. */
+ * way out of the kernel, at its next tick or system call - but that thread
+ * alone: a SIGSTOP is its process's, and stopped whoever asked with it. */
 static long nt_suspend_thread(uint64_t h, uint64_t prev_u) {
     thread_view_t v;
     uint32_t st = thread_view(h, NT_THREAD_SUSPEND_RESUME, &v), prev = 0;
@@ -894,7 +895,10 @@ static long nt_suspend_thread(uint64_t h, uint64_t prev_u) {
          * after the unlock, the slot could be another thread's by then
          * (v8 review, M-135). */
         if (prev == 0u && vibeos_task_state((uint32_t)v.slot) != VIBEOS_TASK_SETUP) {
-            (void)ks_signal_send(v.slot, VIBEOS_SIGSTOP, 0);
+            vibeos_siginfo_t why = { 0 };
+
+            why.from = VIBEOS_SIG_FROM_SUSPEND;
+            (void)ks_signal_send(v.slot, VIBEOS_SIGSTOP, &why);
         }
     }
     ks_unlock(ks_sched_lock());
@@ -923,7 +927,7 @@ static uint32_t thread_resume(const thread_view_t *v, uint32_t *prev) {
             (void)ks_set_state(v->slot, VIBEOS_TASK_READY, __func__);
             ks_mark_ready(v->slot, "NtResumeThread");
         } else if (*prev == 1u) {
-            (void)ks_signal_send(v->slot, VIBEOS_SIGCONT, 0);
+            ks_thread_unsuspend(v->slot);
         }
     }
     ks_unlock(ks_sched_lock());

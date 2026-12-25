@@ -201,6 +201,13 @@ static uint32_t thread_routine(void *param) {
     return 42u;
 }
 
+/* Suspends itself, and says so once somebody has resumed it. */
+static uint32_t suspend_routine(void *param) {
+    (void)NtSuspendThread((uint64_t)-2, 0);
+    g_thread_saw = (uint64_t)(uintptr_t)param;
+    return 0;
+}
+
 static volatile uint64_t g_apc_args;
 
 /* W5 step 5: a vectored handler. An access violation at address 0 is taken by
@@ -404,6 +411,30 @@ static const char *thread_check(void) {
         if (NtResumeThread(th, &prev) != VIBEOS_STATUS_SUCCESS || prev != 1u ||
             NtWaitForSingleObject(th, 0, 0) != VIBEOS_STATUS_SUCCESS || g_thread_saw != 0xC0DEu) {
             return "NT_HELLO_FAIL thread_resume\n";
+        }
+        (void)NtClose(th);
+        /* One that suspends itself stops alone (WO-020): its process went with
+         * it, and nobody was left to resume it. */
+        g_thread_saw = 0;
+        if (NtCreateThreadEx(&th, 0x001FFFFFu, 0, VIBEOS_NT_CURRENT_PROCESS, (void *)suspend_routine,
+                             (void *)(uintptr_t)0x5E1Fu, 0, 0, 0, 0, 0) != VIBEOS_STATUS_SUCCESS) {
+            return "NT_HELLO_FAIL thread_suspend_self_create\n";
+        }
+        {
+            uint32_t look;
+
+            for (look = 0, prev = 0; prev == 0u && look < 500u; look++) {
+                (void)NtDelayExecution(0, &wait20);
+                (void)NtSuspendThread(th, &prev);
+                (void)NtResumeThread(th, 0);
+            }
+        }
+        if (prev != 1u || g_thread_saw != 0u) {
+            return "NT_HELLO_FAIL thread_suspend_self\n";
+        }
+        if (NtResumeThread(th, &prev) != VIBEOS_STATUS_SUCCESS || prev != 1u ||
+            NtWaitForSingleObject(th, 0, 0) != VIBEOS_STATUS_SUCCESS || g_thread_saw != 0x5E1Fu) {
+            return "NT_HELLO_FAIL thread_suspend_resume\n";
         }
         (void)NtClose(th);
         /* And one made suspended and never resumed, left behind on purpose:

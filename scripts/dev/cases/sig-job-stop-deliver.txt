@@ -12,7 +12,7 @@
 
 ### the stop is not recorded for the process
 --- old
-                if (!ks_group_stop(me, sig)) {
+                if ((!alone && !ks_group_stop(me, sig)) || !ks_stop_self(me, alone)) {
                     continue;
                 }
 +++ new

@@ -338,6 +338,8 @@ int hw_task_set_state(int slot, vibeos_task_state_t to, const char *why);
 int hw_signal_default_kills(uint32_t sig);
 int hw_signal_default_stops(uint32_t sig);
 int hw_group_stop(int slot, uint32_t sig);
+int hw_stop_self(int slot, int alone);
+void hw_thread_unsuspend(int slot);
 int hw_pgrp_is_orphaned(uint32_t pgid);
 
 /* ---- shared with the Linux ABI layer (kernel/abi/linux) ---------------------

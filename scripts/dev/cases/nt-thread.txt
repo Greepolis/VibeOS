@@ -132,3 +132,15 @@
     o->u.th.pid = t->pid;
 +++ new
     o->u.th.pid = ks_id(t->slot)->tgid;
+
+### a suspension is its process's stop (WO-020)
+--- old
+            why.from = VIBEOS_SIG_FROM_SUSPEND;
++++ new
+            why.from = VIBEOS_SIG_FROM_KERNEL;
+
+### a resume leaves a stop not yet taken behind (WO-020)
+--- old
+            ks_thread_unsuspend(v->slot);
++++ new
+            (void)0;

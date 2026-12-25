@@ -777,13 +777,6 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
     if (slot < 0) {
         return NT_STATUS(VIBEOS_STATUS_PROCESS_IS_TERMINATING);
     }
-    if (tflags & NT_THREAD_CREATE_SUSPENDED) {
-        /* The fork left it stopped before it could run - sent here, after it
-         * was ready, a fast child reached its end first. This is the count
-         * NtResumeThread reads, set before this call returns, so no resume
-         * can come first. */
-        ks_id(slot)->nt_suspend = 1u;
-    }
     r = nt_create_common(&g_nt_process_ops, ph, paccess ? paccess : NT_PROCESS_ALL_ACCESS, 0, 0,
                          process_init, &slot);
     if (r != NT_STATUS(VIBEOS_STATUS_SUCCESS)) {

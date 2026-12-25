@@ -204,6 +204,8 @@ int ks_signal_take(int slot, uint32_t sig, vibeos_siginfo_t *out) { return hw_si
 int ks_signal_default_kills(uint32_t sig) { return hw_signal_default_kills(sig); }
 int ks_signal_default_stops(uint32_t sig) { return hw_signal_default_stops(sig); }
 int ks_group_stop(int slot, uint32_t sig) { return hw_group_stop(slot, sig); }
+int ks_stop_self(int slot, int alone) { return hw_stop_self(slot, alone); }
+void ks_thread_unsuspend(int slot) { hw_thread_unsuspend(slot); }
 
 /* ---- time ------------------------------------------------------------------------- */
 

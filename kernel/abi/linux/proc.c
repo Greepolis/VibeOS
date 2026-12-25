@@ -349,7 +349,12 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
             /* Under the scheduler's lock, as every signal to another task is
              * raised (M-215): the instrument in hw_signal_send named this. */
             ks_lock(ks_sched_lock(), __func__);
-            (void)ks_signal_send(idx, VIBEOS_SIGSTOP, 0);
+            /* As NtSuspendThread, count and all: the thread, not its process. */
+            vibeos_siginfo_t why = { 0 };
+
+            why.from = VIBEOS_SIG_FROM_SUSPEND;
+            child->nt_suspend = 1u;
+            (void)ks_signal_send(idx, VIBEOS_SIGSTOP, &why);
             ks_unlock(ks_sched_lock());
         }
         (void)ks_set_state(idx, VIBEOS_TASK_READY, __func__);
