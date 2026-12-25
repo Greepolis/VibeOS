@@ -1,0 +1,10 @@
+# kernel32's thread pool (WO-020). Checked by hello.exe in the boot.
+#
+# Target source: user/win/kernel32/pool_api.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py user/win/kernel32/pool_api.c scripts/dev/cases/win-pool-boot.txt build-gcc-Release
+
+### a work object is not waited for
+--- old
+    while (w->waiting != 0u || w->running != 0u) {
++++ new
+    while (0) {

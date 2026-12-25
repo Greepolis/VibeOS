@@ -137,6 +137,16 @@ SetEndOfFile
 SetErrorMode
 SetThreadErrorMode
 GetThreadErrorMode
+QueueUserWorkItem
+RegisterWaitForSingleObject
+UnregisterWait
+UnregisterWaitEx
+CreateThreadpool
+CloseThreadpool
+CreateThreadpoolWork
+SubmitThreadpoolWork
+WaitForThreadpoolWorkCallbacks
+CloseThreadpoolWork
 CreateActCtxA
 CreateActCtxW
 AddRefActCtx

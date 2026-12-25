@@ -674,6 +674,16 @@ __declspec(dllimport) int32_t CreatePipe(uint64_t *, uint64_t *, const void *, u
 __declspec(dllimport) int32_t ReadDirectoryChangesW(uint64_t, void *, uint32_t, int32_t, uint32_t, uint32_t *, void *,
                                                     void *);
 __declspec(dllimport) uint64_t CreateActCtxA(const void *);
+__declspec(dllimport) int32_t SetEvent(uint64_t);
+__declspec(dllimport) void Sleep(uint32_t);
+__declspec(dllimport) int32_t QueueUserWorkItem(void *, void *, uint32_t);
+__declspec(dllimport) void *CreateThreadpoolWork(void *, void *, const void *);
+__declspec(dllimport) void SubmitThreadpoolWork(void *);
+__declspec(dllimport) void WaitForThreadpoolWorkCallbacks(void *, int32_t);
+__declspec(dllimport) void CloseThreadpoolWork(void *);
+__declspec(dllimport) int32_t RegisterWaitForSingleObject(uint64_t *, uint64_t, void *, void *, uint32_t, uint32_t);
+__declspec(dllimport) int32_t UnregisterWait(uint64_t);
+__declspec(dllimport) int32_t UnregisterWaitEx(uint64_t, uint64_t);
 __declspec(dllimport) uint64_t CreateThread(const void *, uint64_t, void *, void *, uint32_t, uint32_t *);
 __declspec(dllimport) void ReleaseActCtx(uint64_t);
 __declspec(dllimport) int32_t ActivateActCtx(uint64_t, uint64_t *);
@@ -938,6 +948,74 @@ static const char *watch_check(void) {
     return ok && RemoveDirectoryA("C:\\tmp\\kw") ? 0 : "NT_HELLO_FAIL k32_watch\n";
 }
 
+static volatile uint32_t g_pool_ran, g_wait_ran;
+
+static uint32_t pool_item(void *by) {
+    (void)__sync_add_and_fetch(&g_pool_ran, (uint32_t)(uintptr_t)by);
+    return 0;
+}
+
+static void pool_work(void *instance, void *by, void *work) {
+    (void)instance;
+    (void)work;
+    Sleep(1);
+    (void)__sync_add_and_fetch(&g_pool_ran, (uint32_t)(uintptr_t)by);
+}
+
+static void pool_wait(void *context, uint8_t timed_out) {
+    (void)context;
+    (void)__sync_add_and_fetch(&g_wait_ran, timed_out ? 100u : 1u);
+}
+
+/* The thread pool: items, a work object waited for, and a registered wait. */
+static const char *pool_check(void) {
+    uint64_t ev = CreateEventA(0, 0, 0, 0), wait = 0;
+    uint32_t i;
+    void *w = CreateThreadpoolWork((void *)pool_work, (void *)100, 0);
+
+    for (i = 0; i < 50u; i++) {
+        if (!QueueUserWorkItem((void *)pool_item, (void *)1, 0)) {
+            return "NT_HELLO_FAIL k32_pool_item\n";
+        }
+    }
+    for (i = 0; w && i < 20u; i++) {
+        SubmitThreadpoolWork(w);
+    }
+    WaitForThreadpoolWorkCallbacks(w, 0);
+    if (!w || g_pool_ran < 2000u) {
+        return "NT_HELLO_FAIL k32_pool_wait\n";
+    }
+    CloseThreadpoolWork(w);
+    for (i = 0; i < 500u && g_pool_ran != 2050u; i++) {
+        Sleep(10);
+    }
+    if (g_pool_ran != 2050u) {
+        return "NT_HELLO_FAIL k32_pool_items\n";
+    }
+    if (!RegisterWaitForSingleObject(&wait, ev, (void *)pool_wait, 0, 0xFFFFFFFFu, 0)) {
+        return "NT_HELLO_FAIL k32_pool_register\n";
+    }
+    (void)SetEvent(ev);
+    for (i = 0; i < 500u && g_wait_ran != 1u; i++) {
+        Sleep(10);
+    }
+    if (g_wait_ran != 1u || !UnregisterWaitEx(wait, ~0ull)) {
+        return "NT_HELLO_FAIL k32_pool_signalled\n";
+    }
+    (void)SetEvent(ev);
+    Sleep(30);
+    if (g_wait_ran != 1u || UnregisterWait(0) || GetLastError() != 6u || NtResetEvent(ev, 0) != VIBEOS_STATUS_SUCCESS ||
+        !RegisterWaitForSingleObject(&wait, ev, (void *)pool_wait, 0, 30, 8u /* WT_EXECUTEONLYONCE */)) {
+        return "NT_HELLO_FAIL k32_pool_unregistered\n";
+    }
+    for (i = 0; i < 500u && g_wait_ran < 2u; i++) {
+        Sleep(10);
+    }
+    (void)UnregisterWaitEx(wait, ~0ull);
+    (void)NtClose(ev);
+    return g_wait_ran == 101u ? 0 : "NT_HELLO_FAIL k32_pool_timeout\n";
+}
+
 static uint64_t g_context;
 
 static uint32_t context_of_maker(void *seen) {
@@ -1037,6 +1115,7 @@ static const char *sync_check(void) {
 
         bad = bad ? bad : watch_check();
         bad = bad ? bad : context_check();
+        bad = bad ? bad : pool_check();
         bad = bad ? bad : fiber_check();
         return bad ? bad : library_check();
     }
