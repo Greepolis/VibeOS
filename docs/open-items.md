@@ -6,7 +6,7 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-61 open in 2 registers.
+59 open in 2 registers.
 
 ## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 40
 
@@ -53,18 +53,15 @@ is [next-steps.md](next-steps.md).
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
 | M-331 | (internal, 2026-12-20) Ubuntu's static BusyBox resolves names by loading glibc's `libnss_dns`, which a production root does not have, so its `wget` and `ping` ... | open |
 
-## [Windows personality: open items](implementation_progress/windows_open_items.md) - 21
+## [Windows personality: open items](implementation_progress/windows_open_items.md) - 19
 
 | ID | What | Status |
 |---|---|---|
-| WO-001 | No arena below four gigabytes: ZeroBits and address requirements are refused rather than honoured | open |
 | WO-002 | Write watches (MEM_WRITE_WATCH) are STATUS_NOT_SUPPORTED | open |
 | WO-005 | `ntdll:directory` fails 70 of 2,707 checks | open |
-| WO-009 | A DLL's static TLS; FLS callbacks at a thread's end | open in part: the callbacks run at a thread's, a fiber's and the process's end ... |
 | WO-013 | Named pipes and object directories | open, in part (2026-12-24): named pipes are there, of bytes and of messages, ... |
 | WO-017 | A suspended child has not exec'd its image yet (fork then exec), so memory written or a thread made in it before resume belongs to the forked copy and goes ... | open |
-| WO-063 | `kernel32:process` starts `winver.exe`, which is not on the volume, and ends without a summary | open |
-| WO-077 | `kernel32:virtual` runs to its end since 2026-12-25: 26,623 tests, 1,454 failures. Done: IsBadReadPtr and its family, a section's rights, its attributes, ... | open (with WO-001). Nearly all of the 1,454 are one thing: VirtualProtect to a ... |
+| WO-077 | `kernel32:virtual` runs to its end: 26,671 tests, 1,184 failures (1,454 before copy-on-write protections of a shared read-only view, 2026-12-25). ... | open |
 | WO-085 | Symbolic keys (REG_OPTION_CREATE_LINK) are NOT_SUPPORTED (W8 step 3) | open |
 | WO-086 | Every process's current user is `\Registry\User\.DEFAULT`: there are no tokens to name another (W8 step 3; with SEC) | open |
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
@@ -78,3 +75,4 @@ is [next-steps.md](next-steps.md).
 | WO-113 | S7: A file associated with an I/O completion port: overlapped I/O does not complete into a port, so CreateIoCompletionPort with a file handle is refused with ... | open: needs overlapped I/O in the NT file layer, and is what Rust's socket and ... |
 | WO-114 | S7: The console's input records are keys only: no mouse, focus, menu or window-size events; a cursor position GetConsoleScreenBufferInfo does not know; ... | open |
 | WO-115 | S7: FinalCommander's Windows build takes some forty seconds for its first listing of `C:\` on the gate's machine, where the Linux build takes a few: not yet ... | open |
+| WO-121 | `kernel32:process` stops at GetStartupInfoA and WritePrivateProfileStringA, which are missing (2026-12-25) | open |

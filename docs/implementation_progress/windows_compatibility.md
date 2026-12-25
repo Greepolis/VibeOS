@@ -154,10 +154,7 @@ Every open point of the NT personality is a row of
 ## Next checkpoint
 
 - W7 (from 2026-10-30): steps 1 and 2 (another process's memory, a thread in another process) done 2026-10-31; steps 3 and 4 the same day: every kernel32 test run, and the functions they stopped at written. W7 is closed; what is left is in [windows_open_items.md](windows_open_items.md).
-  Left from W5: another thread's context, timer APC routines, a DLL's static TLS,
-  FLS callbacks at a thread's end, single-stepping, keyed events across
+  Left from W5: another thread's context, single-stepping, keyed events across
   threads (`ntdll:sync`), SignalObjectAndWait, named pipes and object
   directories (`ntdll:om`). Left from W4: `kernel32:file` past LocalAlloc, `ntdll:directory`'s 70
-  failures, NtLockFile's wait and Key. Left from W3: a low arena below four
-  gigabytes for ZeroBits and address requirements, write watches,
-  RtlCreateUserStack.
+  failures, NtLockFile's wait and Key. Left from W3: write watches.

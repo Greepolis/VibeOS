@@ -116,7 +116,7 @@ and VibeOS is compared with the answer, not with a pass:
 | Test | Wine's answer | What it means for the plan |
 |---|---|---|
 | `ntdll:exception` | stops at the 38th case of its fault table, no summary | W5 cannot take this file whole as its measure; its cases before the stop can |
-| `kernel32:virtual` | stops; 679 failures printed, the process that printed them never summarised | 26,623 tests, 1,454 failures, to its end | low arena, copy-on-write of a shared read-only view (WO-001, WO-077) |
+| `kernel32:virtual` | stops; 679 failures printed, the process that printed them never summarised | On VibeOS since W3: no failure, then CreateProcessA (W6) |
 | `kernel32:loader` | 48 failures, all one check of section protections (`got 0x4, expected 0x8`) | W1's loader is compared per check, not per file |
 | `kernel32:process` | 44 failures: console modes, a standard handle of a GUI program, one error code | W6 |
 | `ntdll:wow64` | 4 failures | 32-bit programs: not planned |
@@ -417,7 +417,7 @@ Order, each a commit with host tests and sabotage cases:
    at a time, protected, decommitted and released; sabotaging either half of
    the demand fault turns the boot red. Not enforced: PAGE_GUARD and
    PAGE_NOCACHE (recorded and reported), MEM_TOP_DOWN (placed as anything
-   else), ZeroBits (refused: the arena is above 4 GiB), MEM_WRITE_WATCH and
+   else), MEM_WRITE_WATCH and
    MEM_LARGE_PAGES (STATUS_NOT_SUPPORTED).
 3. **A heap that grows.** RtlCreateHeap and the process heap on
    NtAllocateVirtualMemory instead of ntdll's 512 KiB `.bss` arena; msvcrt's
@@ -508,7 +508,7 @@ Order, each a commit with host tests and sabotage cases:
 
    The work list it leaves: NtAllocateVirtualMemoryEx and the placeholders;
    ZeroBits, which needs somewhere below four gigabytes for an NT process to
-   allocate in - the user layout has none; CreateProcess with W6.
+   allocate in (the low window since 2026-12-25, WO-001); CreateProcess with W6.
 10. **NtAllocateVirtualMemoryEx and placeholders** (2026-10-22), the first
     item of that list, held to Wine's own implementation where its test reads
     the answer.
@@ -529,7 +529,7 @@ Order, each a commit with host tests and sabotage cases:
     honoured by placing between the floor and the ceiling
     (`vibeos_umem_place_in`), at the alignment asked.
     Not done: a requirement the arena cannot meet - anything ending below its
-    start, above four gigabytes - is STATUS_NO_MEMORY, the ZeroBits gap again;
+    start, above four gigabytes - is STATUS_NO_MEMORY (honoured since 2026-12-25, WO-001);
     MEM_WRITE_WATCH is STATUS_NOT_SUPPORTED (NtGetWriteWatch is missing);
     ARM64EC code is refused, as on an x86-64 Windows. VirtualAlloc2 is not
     added: Windows exports it from kernelbase through an API set, which our DLLs
@@ -542,7 +542,7 @@ Order, each a commit with host tests and sabotage cases:
     frees of what that did not allocate); `test_RtlCreateUserStack` is skipped
     (missing); `test_NtMapViewOfSection` cannot create its test file and the
     process stops at kernel32's SetFilePointer, which is W4's. The list left:
-    a low arena for ZeroBits and address requirements, write watches,
+    a low arena for ZeroBits and address requirements (WO-001, done), write watches,
     RtlCreateUserStack, and files.
 
 Steps 1 to 5 are the NT personality's; 6 to 8 are the reviews' findings that
@@ -697,8 +697,8 @@ ntdll:exception ntdll:sync kernel32:sync ntdll:om` (2026-10-28):
 
 | Test | Wine on Linux | VibeOS | Where it ends |
 |---|---|---|---|
-| `ntdll:thread` | 23 tests, 0 failures | 20 tests, 2 failures, to its end | a process made from the path GetModuleFileName gives |
-| `kernel32:thread` | 907 tests, 0 failures | **954 tests, 0 failures** | closed (WO-020) |
+| `ntdll:thread` | 23 tests, 0 failures | no failure printed | `RtlCreateProcessParametersEx` (a child process: W6) |
+| `kernel32:thread` | 907 tests, 0 failures | 3 failures | `CreateProcessA` (W6); NtQueryInformationThread classes 0, 1 and 12 on another process's thread answer ACCESS_DENIED |
 | `ntdll:exception` | rc=5, no summary on Wine either | 2 failures before the end | single-stepping: the trap flag is neither cleared nor delivered |
 | `ntdll:sync` | 250 tests, 0 failures | 5 failures, no summary | keyed events waited on by a second thread time out |
 | `kernel32:sync` | 354,502 tests, 0 failures | 4 failures | `SignalObjectAndWait` |
@@ -905,7 +905,7 @@ other test ends at once, at the first function nobody has written:
 | `kernel32:drive` | 130 tests | stops | `GetLogicalDrives` |
 | `kernel32:environ` | 130 tests | **hangs**, nothing printed | - |
 | `kernel32:fiber` | 32,951 tests | 0 tests, 1 skipped | skips itself: no fiber API |
-| `kernel32:format_msg` | 1,551 tests | **1,551 tests, 2 failures, to its end** | closed (WO-071) |
+| `kernel32:format_msg` | 1,551 tests | stops | `FormatMessageA` |
 | `kernel32:generated` | 0 tests | **as Wine** | - |
 | `kernel32:heap` | 272,701 tests | stops | `GetProcessHeaps` |
 | `kernel32:loader` | 17,345 tests, 48 failures | stops | `GetShortPathNameA` |
@@ -993,14 +993,14 @@ stopped them is not identified - left open, not closed.
 
 | Test | Wine on Linux | VibeOS | Where it ends |
 |---|---|---|---|
-| `ntdll:thread` | 23 tests, 0 failures | 20 tests, 3 failures, to its end | NtCreateUserProcess's create info (WO-016) |
-| `kernel32:thread` | 907 tests, 0 failures | no failure printed, no summary | the process dies after its TLS tests (WO-020) |
-| `kernel32:process` | 2,564 tests, 44 failures | 3 failures, no summary | `winver.exe` is not on the volume (WO-063) |
-| `kernel32:virtual` | rc 5, no summary on Wine either | 40 failures | low arena, the address space spent (WO-001, WO-019, WO-077) |
+| `ntdll:thread` | 23 tests, 0 failures | **20 tests, 0 failures** | - |
+| `kernel32:thread` | 907 tests, 0 failures | **954 tests, 0 failures** | closed (WO-020) |
+| `kernel32:process` | 2,564 tests, 44 failures | 1 failure, stops | GetStartupInfoA, WritePrivateProfileStringA (WO-121) |
+| `kernel32:virtual` | rc 5, no summary on Wine either | 26,671 tests, 1,184 failures, to its end | an image's writable pages (WO-077) |
 | `kernel32:power` | 5 tests, 0 failures | **as Wine** | - |
 | `kernel32:generated` | 0 tests | **as Wine** | - |
 | `kernel32:directory` | 104 tests, 0 failures | **107 tests, 27 failures, to its end** | WO-064 |
-| `kernel32:format_msg` | 1,551 tests, 0 failures | **1,551 tests, 319 failures, to its end** | WO-071 |
+| `kernel32:format_msg` | 1,551 tests, 0 failures | **1,551 tests, 0 failures** | closed (WO-071) |
 | `kernel32:time` | 2,344 tests | stops | DosDateTimeToFileTime (WO-060) |
 | `kernel32:timer` | 4 tests | stops | SetSystemTime (WO-061) |
 | `kernel32:version` | 146 tests | stops | VerSetConditionMask (WO-062) |
