@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The extent kept for a file's next block (M-236), and what makes it not good
+# any more. Host test: test_ext2_extent_kept in tests/kernel/kernel_tests.c.
+# Target source: kernel/fs/ext2.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/ext2.c scripts/dev/cases/fs-ext2-extent-kept.txt
+
+### nothing is kept
+--- old
+            if (blk != 0u) {
+                extent_keep(
++++ new
+            if (0) {
+                extent_keep(
+
+### it is kept past a write
+--- old
+        x.gen != fs->meta_gen || n < x.first
++++ new
+        n < x.first
+
+### it answers for blocks after it
+--- old
+n - x.first >= x.len ||
++++ new
+0 ||
+
+### it is kept past a change of the inode
+--- old
+        __builtin_memcmp(x.root, root, sizeof(x.root)) != 0) {
++++ new
+        0) {
+
+### a child is read as if it were the root
+--- old
+    return ext2_read_part(fs, blk, 12u + i * 12u, e, 12u);
++++ new
+    return ext2_read_part(fs, blk, i * 12u, e, 12u);

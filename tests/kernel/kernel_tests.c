@@ -7455,6 +7455,104 @@ static int test_blockcache_hits(void) {
     return 0;
 }
 
+/* M-230: which slot is reused, and in which order a flush writes, against a
+ * model that keeps the order of use as a plain list. */
+static uint64_t g_bct_order[BCT_SECTORS];
+static uint32_t g_bct_order_n;
+static int bct_write_noting(void *ctx, uint64_t lba, const void *buf) {
+    g_bct_order[g_bct_order_n++ % BCT_SECTORS] = lba;
+    return bct_write(ctx, lba, buf);
+}
+
+static int test_blockcache_order(void) {
+    static uint8_t mem[13][VIBEOS_BLOCK_SIZE];
+    vibeos_block_slot_t slots[13];
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    uint8_t buf[VIBEOS_BLOCK_SIZE];
+    uint64_t used[13];               /* the model: the last used first */
+    uint8_t dirty[BCT_SECTORS] = { 0 };
+    uint32_t n = 0, i, k, step, rnd = 7u;
+
+    memset(slots, 0, sizeof(slots));
+    for (i = 0; i < 13u; i++) {
+        slots[i].data = mem[i];
+    }
+    bct_setup(&bc, &dev, 1);
+    dev.write = bct_write_noting;
+    if (vibeos_blockcache_init(&bc, &dev, slots, 13u) != 0) {
+        return -1;
+    }
+    g_bct_order_n = 0;
+    for (step = 0; step < 4000u; step++) {
+        const uint64_t lba = (rnd = rnd * 1103515245u + 12345u) >> 16 & (BCT_SECTORS - 1u);
+        const uint32_t what = (rnd >> 8) % 16u;
+        const uint64_t misses = bc.misses;
+        int held;
+
+        if (what == 0u) {
+            uint32_t want = 0;
+
+            g_bct_order_n = 0;
+            if (vibeos_blockcache_flush(&bc) != 0) {
+                return -2;
+            }
+            for (i = 0; i < BCT_SECTORS; i++) {
+                if (dirty[i]) {
+                    if (want >= g_bct_order_n || g_bct_order[want] != i) {
+                        printf("FAIL:blockcache a flush did not write sector %u in its turn\n", i);
+                        return -3;
+                    }
+                    want++;
+                    dirty[i] = 0;
+                }
+            }
+            if (want != g_bct_order_n) {
+                printf("FAIL:blockcache a flush wrote %u sectors, %u were dirty\n", g_bct_order_n, want);
+                return -4;
+            }
+            continue;
+        }
+        if (what == 1u && step % 5u == 0u) {
+            if (vibeos_blockcache_flush(&bc) != 0) {
+                return -2;
+            }
+            vibeos_blockcache_invalidate(&bc);
+            memset(dirty, 0, sizeof(dirty));
+            n = 0;
+            continue;
+        }
+        for (k = 0; k < n && used[k] != lba; k++) {
+        }
+        held = k < n;
+        if (!held && n < 13u) {
+            n++;
+        } else if (!held) {
+            k = 12u;
+            dirty[used[k]] = 0;      /* written out as it leaves */
+        }
+        memmove(&used[1], &used[0], k * sizeof(used[0]));
+        used[0] = lba;
+        if (what < 9u) {
+            if (vibeos_blockcache_read(&bc, lba, buf) != 0) {
+                return -5;
+            }
+        } else {
+            memset(buf, (int)step, sizeof(buf));
+            if (vibeos_blockcache_write(&bc, lba, buf) != 0) {
+                return -5;
+            }
+            dirty[lba] = 1;
+        }
+        if ((bc.misses == misses) != held) {
+            printf("FAIL:blockcache step %u: a block %s the thirteen last used was %s\n", step,
+                   held ? "among" : "outside", held ? "gone" : "still there");
+            return -6;
+        }
+    }
+    return 0;
+}
+
 static int test_blockcache_writeback(void) {
     vibeos_blockcache_t bc;
     vibeos_blockdev_t dev;
@@ -8695,6 +8793,69 @@ static int test_ext2_extent_overlap(void) {
     ino[64] = 2;                                               /* [2,3): in order */
     if (ext2_map_block(&fs, 11u, ino, 5u, &out) != 0 || out != 0u) {
         printf("FAIL:ext2 extents in order were refused\n");
+        return -1;
+    }
+    return 0;
+}
+
+/* M-236: a tree with a level under its root - which had no fixture here - and
+ * the extent the last block was in, kept for the next one and no longer than
+ * the metadata it was read from. */
+static int test_ext2_extent_kept(void) {
+    vibeos_ext2_t fs;
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    uint8_t ino[256], *leaf;
+    uint64_t out = 0, hits;
+
+    if (e2_mount(&fs, &bc, &dev) != 0) {
+        return -1;
+    }
+    fs.incompat |= 0x0040u;
+    memset(ino, 0, sizeof(ino));
+    ino[0] = 0xA4; ino[1] = 0x81;
+    ino[0x20 + 2] = 0x08;
+    ino[40] = 0x0A; ino[41] = 0xF3;
+    ino[42] = 1; ino[44] = 4; ino[46] = 1;                     /* one child, depth 1 */
+    ino[56] = 60;                                              /* the leaf's block */
+    leaf = e2_block(60);
+    memset(leaf, 0, E2_BLOCK);
+    leaf[0] = 0x0A; leaf[1] = 0xF3; leaf[2] = 2; leaf[4] = 84;
+    leaf[12] = 0; leaf[16] = 3; leaf[20] = 5;                  /* [0,3) at 5 */
+    leaf[24] = 3; leaf[28] = 1; leaf[32] = 20;                 /* [3,4) at 20 */
+    vibeos_blockcache_invalidate(&bc);
+    if (ext2_map_block(&fs, 11u, ino, 0u, &out) != 0 || out != 5u) {
+        printf("FAIL:ext2 a block one level down the tree mapped to %llu\n", (unsigned long long)out);
+        return -1;
+    }
+    hits = vibeos_ext2_cache_hits();
+    leaf[20] = 9;                                              /* not looked at again */
+    vibeos_blockcache_invalidate(&bc);
+    if (ext2_map_block(&fs, 11u, ino, 2u, &out) != 0 || out != 7u || vibeos_ext2_cache_hits() != hits + 1u) {
+        printf("FAIL:ext2 the next block of an extent walked the tree again\n");
+        return -1;
+    }
+    if (ext2_map_block(&fs, 12u, ino, 2u, &out) != 0 || out != 11u) {
+        printf("FAIL:ext2 a file was read from another's extent\n");
+        return -1;
+    }
+    if (ext2_map_block(&fs, 12u, ino, 3u, &out) != 0 || out != 20u ||
+        ext2_map_block(&fs, 12u, ino, 4u, &out) != 0 || out != 0u) {
+        printf("FAIL:ext2 a block past the kept extent mapped to %llu\n", (unsigned long long)out);
+        return -1;
+    }
+    leaf[32] = 21;
+    vibeos_blockcache_invalidate(&bc);
+    fs.meta_gen++;
+    if (ext2_map_block(&fs, 12u, ino, 3u, &out) != 0 || out != 21u) {
+        printf("FAIL:ext2 an extent was kept past a write of the metadata\n");
+        return -1;
+    }
+    leaf[32] = 22;
+    vibeos_blockcache_invalidate(&bc);
+    ino[44] = 3;                                               /* the inode's own bytes */
+    if (ext2_map_block(&fs, 12u, ino, 3u, &out) != 0 || out != 22u) {
+        printf("FAIL:ext2 an extent was kept past a change of the inode\n");
         return -1;
     }
     return 0;
@@ -12650,6 +12811,7 @@ int main(void) {
     RUN_TEST(test_pmm);
     RUN_TEST(test_pmm_reserve);
     RUN_TEST(test_blockcache_hits);
+    RUN_TEST(test_blockcache_order);
     RUN_TEST(test_blockcache_writeback);
     RUN_TEST(test_blockcache_eviction);
     RUN_TEST(test_blockcache_failures);
@@ -12671,6 +12833,7 @@ int main(void) {
     RUN_TEST(test_ext2_partition_bound);
     RUN_TEST(test_ext2_dir_nblocks_64);
     RUN_TEST(test_ext2_extent_overlap);
+    RUN_TEST(test_ext2_extent_kept);
     RUN_TEST(test_ext2_block_pointer_outside_volume);
     RUN_TEST(test_iso_lookup_and_read);
     RUN_TEST(test_iso_dir_length_wrap);

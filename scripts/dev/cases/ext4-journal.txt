@@ -63,3 +63,23 @@
 # superblock's two sectors as one run, and no checkpoint of this script is
 # large enough for an eviction to come between them, so this environment
 # cannot tell. The ordering stays as the defence for a transaction that is.
+
+### a hole in the log is not seen
+--- old
+        if (i == fs->j.nx) {
+            return 0;
+        }
++++ new
+        if (i == fs->j.nx) {
+            return 1;
+        }
+
+### nor one in a block-mapped log
+--- old
+            if (j_phys(fs, at++) == 0u) {
+                return 0;
+            }
++++ new
+            if (j_phys(fs, at++) == 0u) {
+                return 1;
+            }

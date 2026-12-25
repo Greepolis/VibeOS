@@ -17,9 +17,9 @@
 
 ### a block inside an extent is read at the extent's start
 --- old
-            *out = (((uint64_t)rd16(e + 6u) << 32) | rd32(e + 8u)) + (n - first);
+            *out = start + (n - first);
 +++ new
-            *out = (((uint64_t)rd16(e + 6u) << 32) | rd32(e + 8u));
+            *out = start;
 
 ### an inode's checksum is not checked
 --- old

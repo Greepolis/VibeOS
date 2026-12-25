@@ -326,6 +326,8 @@ static int ext2_mount_once(vibeos_ext2_t *fs, vibeos_blockcache_t *cache, uint64
     fs->cached_ptr_sector = 0;
     fs->ino_seq = 0;
     fs->ptr_seq = 0;
+    fs->ext_ino = 0;
+    fs->ext_seq = 0;
     fs->list_dir = 0;   /* no listing cursor (#88) */
     fs->csum = 0;
     fs->writable = 0;
@@ -681,6 +683,33 @@ static int extent_block_csum_ok(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *
     return ext2_read_part(fs, blk, at, tail, 4u) == 0 && crc == rd32(tail);
 }
 
+/* From the extent the last block was in; 0 when it is not in that one. */
+static int extent_kept(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *root, uint32_t n, uint64_t *out) {
+    __typeof__(fs->cached_ext) x;
+
+    if (!ext2_cache_get(&fs->ext_seq, &fs->ext_ino, ino, (const uint8_t *)&fs->cached_ext, (uint8_t *)&x,
+                        sizeof(x)) ||
+        x.gen != fs->meta_gen || n < x.first || n - x.first >= x.len ||
+        __builtin_memcmp(x.root, root, sizeof(x.root)) != 0) {
+        return 0;
+    }
+    *out = x.start + (n - x.first);
+    return 1;
+}
+
+static void extent_keep(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *root, uint32_t first, uint32_t len,
+                        uint64_t start) {
+    __typeof__(fs->cached_ext) x;
+
+    __builtin_memset(&x, 0, sizeof(x));
+    x.start = start;
+    x.gen = fs->meta_gen;
+    x.first = first;
+    x.len = len;
+    __builtin_memcpy(x.root, root, sizeof(x.root));
+    ext2_cache_put(&fs->ext_seq, &fs->ext_ino, ino, (uint8_t *)&fs->cached_ext, (const uint8_t *)&x, sizeof(x));
+}
+
 static int ext2_map_extent(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *inode, uint32_t n,
                            uint64_t *out) {
     uint8_t hdr[12], e[12];
@@ -690,6 +719,9 @@ static int ext2_map_extent(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *inode
 
     if (extent_header_ok(root, 60u, &entries, &depth) != 0) {
         return -1;
+    }
+    if (depth > 0u && extent_kept(fs, ino, root, n, out)) {
+        return 0;
     }
     for (level = 0; depth > 0u; level++) {
         uint64_t child;
@@ -767,7 +799,12 @@ static int ext2_map_extent(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *inode
             continue;
         }
         if (n >= first && n - first < len) {
-            *out = (((uint64_t)rd16(e + 6u) << 32) | rd32(e + 8u)) + (n - first);
+            const uint64_t start = ((uint64_t)rd16(e + 6u) << 32) | rd32(e + 8u);
+
+            *out = start + (n - first);
+            if (blk != 0u) {
+                extent_keep(fs, ino, root, first, len, start);
+            }
             return 0;
         }
     }

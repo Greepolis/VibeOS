@@ -66,7 +66,8 @@ typedef struct {
 typedef struct {
     uint64_t lba;
     uint8_t *data;      /* VIBEOS_BLOCK_SIZE bytes, supplied by the caller */
-    uint32_t stamp;     /* last use, for eviction */
+    uint32_t newer, older;   /* by last use, slot index plus one; 0 ends it */
+    uint32_t flush_next;     /* a flush's list of what it writes, the same */
     uint8_t valid;
     uint8_t dirty;
     uint32_t next;      /* the next slot in its LBA's bucket, plus one; 0 ends it (#79) */
@@ -76,7 +77,8 @@ typedef struct {
     const vibeos_blockdev_t *dev;
     vibeos_block_slot_t *slots;
     uint32_t slot_count;
-    uint32_t clock;     /* monotonic use counter feeding `stamp` */
+    uint32_t newest, oldest; /* the ends of the slots in order of use: a slot to reuse is the
+                              * oldest, not the smallest of all their use counts (M-230) */
     /* Counters, so a caller can show that the cache is doing something rather
      * than assume it. A cache that never hits and a cache that is not wired in
      * look identical from outside. */

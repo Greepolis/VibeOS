@@ -9,6 +9,6 @@
 
 ### the reader drops an extent's high 16 bits
 --- old
-            *out = (((uint64_t)rd16(e + 6u) << 32) | rd32(e + 8u)) + (n - first);
+            const uint64_t start = ((uint64_t)rd16(e + 6u) << 32) | rd32(e + 8u);
 +++ new
-            *out = ((uint64_t)rd32(e + 8u)) + (n - first);
+            const uint64_t start = rd32(e + 8u);

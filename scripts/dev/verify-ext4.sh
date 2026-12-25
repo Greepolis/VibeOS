@@ -807,6 +807,32 @@ debugfs -w -R "feature verity" "$T/rofeat/fs.img" > /dev/null 2>&1
     || fail "$(cat "$T/rofeat.err" "$T/rofeat.out" | head -1)" unkept_feature_written
 grep -q "said: ext4: read-only, the writer does not keep ro_compat feature verity" "$T/rofeat.out" || fail "$(cat "$T/rofeat.out")" unkept_feature_not_named
 
+# A journal with a hole in it, near its end: nowhere to put a block of the log,
+# so the volume is not written through it (M-238). ext4's, by extents, then
+# ext3's, through its block map: upgraded or it is not written at all, and with
+# the journal mkfs made - one that tune2fs adds after the upgrade has extents.
+for kind in ext4 ext3; do
+    H="$T/hole-$kind"
+    mkdir -p "$H"
+    if [ "$kind" = ext3 ]; then
+        truncate -s 64M "$H/fs.img"
+        mkfs.ext3 -q -F -b 1024 -I 256 -N 64 "$H/fs.img" > /dev/null 2>&1 || fail "$kind" hole_mkfs
+        tune2fs -O extent,metadata_csum,huge_file,dir_nlink,extra_isize "$H/fs.img" > /dev/null 2>&1
+        e2fsck -fy "$H/fs.img" > /dev/null 2>&1
+        debugfs -R "stat <8>" "$H/fs.img" 2> /dev/null | grep -q '^BLOCKS:' || fail "$kind" hole_journal_not_block_mapped
+    else
+        truncate -s 32M "$H/fs.img"
+        mkfs.ext4 -q -F -b 4096 -J size=8 "$H/fs.img" > /dev/null 2>&1 || fail "$kind" hole_mkfs
+    fi
+    e2fsck -fn "$H/fs.img" > /dev/null 2>&1 || fail "$kind" hole_fixture_unclean
+    (cd "$H" && "$EX" readonly-mount) > "$H/out" 2>&1
+    grep -q '^writable=1$' "$H/out" || fail "$kind $(head -1 "$H/out")" healthy_journal_not_written
+    debugfs -w -R "punch <8> 2000 2001" "$H/fs.img" > "$H/punch" 2>&1
+    [ "$(debugfs -R "bmap <8> 2000" "$H/fs.img" 2> /dev/null)" = 0 ] || fail "$kind $(tail -1 "$H/punch")" hole_not_punched
+    (cd "$H" && "$EX" readonly-mount) > "$H/out" 2>&1
+    grep -q '^writable=0$' "$H/out" || fail "$kind $(head -1 "$H/out")" journal_hole_written
+done
+
 # A volume is not written by being looked at, nor by a read-only mount unless
 # its journal has to be replayed (M-233); mounted for writing it is.
 mkdir -p "$T/look"

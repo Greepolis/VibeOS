@@ -44,6 +44,46 @@ static void block_copy(uint8_t *dst, const uint8_t *src) {
     }
 }
 
+/* `s` out of the order of use, and back in at its new end or its old one. */
+static void lru_place(vibeos_blockcache_t *bc, vibeos_block_slot_t *s, int newest) {
+    const uint32_t me = (uint32_t)(s - bc->slots) + 1u;
+
+    if (s->newer != 0u) {
+        bc->slots[s->newer - 1u].older = s->older;
+    } else {
+        bc->newest = s->older;
+    }
+    if (s->older != 0u) {
+        bc->slots[s->older - 1u].newer = s->newer;
+    } else {
+        bc->oldest = s->newer;
+    }
+    s->newer = newest ? 0u : bc->oldest;
+    s->older = newest ? bc->newest : 0u;
+    if (s->newer != 0u) {
+        bc->slots[s->newer - 1u].older = me;
+    } else {
+        bc->newest = me;
+    }
+    if (s->older != 0u) {
+        bc->slots[s->older - 1u].newer = me;
+    } else {
+        bc->oldest = me;
+    }
+}
+
+/* Every slot in the order of use, the first the oldest. */
+static void lru_reset(vibeos_blockcache_t *bc) {
+    uint32_t i;
+
+    for (i = 0; i < bc->slot_count; i++) {
+        bc->slots[i].older = i;
+        bc->slots[i].newer = i + 1u < bc->slot_count ? i + 2u : 0u;
+    }
+    bc->oldest = 1u;
+    bc->newest = bc->slot_count;
+}
+
 int vibeos_blockcache_init(vibeos_blockcache_t *bc, const vibeos_blockdev_t *dev,
                            vibeos_block_slot_t *slots, uint32_t slot_count) {
     uint32_t i;
@@ -56,7 +96,7 @@ int vibeos_blockcache_init(vibeos_blockcache_t *bc, const vibeos_blockdev_t *dev
             return -1;   /* a slot with nowhere to put a block is not a slot */
         }
         slots[i].lba = 0;
-        slots[i].stamp = 0;
+        slots[i].flush_next = 0;
         slots[i].valid = 0;
         slots[i].dirty = 0;
         slots[i].next = 0;
@@ -67,7 +107,7 @@ int vibeos_blockcache_init(vibeos_blockcache_t *bc, const vibeos_blockdev_t *dev
     bc->dev = dev;
     bc->slots = slots;
     bc->slot_count = slot_count;
-    bc->clock = 0;
+    lru_reset(bc);
     bc->hits = 0;
     bc->misses = 0;
     bc->evictions = 0;
@@ -140,20 +180,14 @@ static int writeback(vibeos_blockcache_t *bc, vibeos_block_slot_t *s) {
     return 0;
 }
 
-/* Pick a slot to reuse: a free one if there is any, otherwise the one used
- * longest ago. An unwritten dirty block is written out first - dropping it
+/* Pick a slot to reuse: the one used longest ago, which is a free one while
+ * there is any. An unwritten dirty block is written out first - dropping it
  * would silently discard a write the caller believes succeeded. */
 static vibeos_block_slot_t *evict(vibeos_blockcache_t *bc) {
-    vibeos_block_slot_t *oldest = &bc->slots[0];
-    uint32_t i;
+    vibeos_block_slot_t *oldest = &bc->slots[bc->oldest - 1u];
 
-    for (i = 0; i < bc->slot_count; i++) {
-        if (!bc->slots[i].valid) {
-            return &bc->slots[i];
-        }
-        if (bc->slots[i].stamp < oldest->stamp) {
-            oldest = &bc->slots[i];
-        }
+    if (!oldest->valid) {
+        return oldest;
     }
     if (writeback(bc, oldest) != 0) {
         /* Counted, because returning null here looks from above like an
@@ -175,7 +209,7 @@ static vibeos_block_slot_t *fetch(vibeos_blockcache_t *bc, uint64_t lba, int for
 
     if (s) {
         bc->hits++;
-        s->stamp = ++bc->clock;
+        lru_place(bc, s, 1);
         return s;
     }
     bc->misses++;
@@ -200,7 +234,7 @@ static vibeos_block_slot_t *fetch(vibeos_blockcache_t *bc, uint64_t lba, int for
     s->lba = lba;
     s->valid = 1;
     s->dirty = 0;
-    s->stamp = ++bc->clock;
+    lru_place(bc, s, 1);
     bucket_add(bc, s);
     return s;
 }
@@ -249,7 +283,7 @@ int vibeos_blockcache_read_many(vibeos_blockcache_t *bc, uint64_t lba, void *buf
 
         if (s) {
             bc->hits++;
-            s->stamp = ++bc->clock;
+            lru_place(bc, s, 1);
             block_copy(out + (uint64_t)i * VIBEOS_BLOCK_SIZE, s->data);
             i++;
             continue;
@@ -290,7 +324,7 @@ int vibeos_blockcache_read_many(vibeos_blockcache_t *bc, uint64_t lba, void *buf
             s->lba = lba + i + k;
             s->valid = 1;
             s->dirty = 0;
-            s->stamp = ++bc->clock;
+            lru_place(bc, s, 1);
             bucket_add(bc, s);
         }
         i += run;
@@ -323,8 +357,59 @@ int vibeos_blockcache_write(vibeos_blockcache_t *bc, uint64_t lba, const void *b
     return 0;
 }
 
+/* Two lists in ascending order of sector, as one. */
+static uint32_t dirty_merge(vibeos_blockcache_t *bc, uint32_t a, uint32_t b) {
+    uint32_t head = 0, tail = 0;
+
+    while (a != 0u || b != 0u) {
+        uint32_t *low;
+
+        if (a == 0u || b == 0u) {
+            a = a != 0u ? a : b;   /* the rest of the one left, as it is */
+            if (tail == 0u) {
+                return a;
+            }
+            bc->slots[tail - 1u].flush_next = a;
+            break;
+        }
+        low = bc->slots[a - 1u].lba < bc->slots[b - 1u].lba ? &a : &b;
+
+        if (tail == 0u) {
+            head = *low;
+        } else {
+            bc->slots[tail - 1u].flush_next = *low;
+        }
+        tail = *low;
+        *low = bc->slots[tail - 1u].flush_next;
+    }
+    return head;
+}
+
+/* The dirty slots in ascending order of sector: a merge sort whose lists are
+ * the slots' own, bin k holding 2^k of them. */
+static uint32_t dirty_in_order(vibeos_blockcache_t *bc) {
+    uint32_t bin[32] = { 0 }, i, k, list = 0;
+
+    for (i = 0; i < bc->slot_count; i++) {
+        uint32_t one = i + 1u;
+
+        if (!bc->slots[i].valid || !bc->slots[i].dirty) {
+            continue;
+        }
+        bc->slots[i].flush_next = 0;
+        for (k = 0; k < 31u && bin[k] != 0u; k++) {
+            one = dirty_merge(bc, bin[k], one);
+            bin[k] = 0;
+        }
+        bin[k] = one;
+    }
+    for (k = 0; k < 32u; k++) {
+        list = dirty_merge(bc, bin[k], list);
+    }
+    return list;
+}
+
 int vibeos_blockcache_flush(vibeos_blockcache_t *bc) {
-    uint32_t i;
     int rc = 0;
 
     if (!bc || !bc->dev) {
@@ -338,30 +423,17 @@ int vibeos_blockcache_flush(vibeos_blockcache_t *bc) {
      * reaches the device as one run, which a disk with 4 KiB physical sectors
      * writes whole. In slot order its halves went out wherever their slots
      * happened to be, and ext4's power-cut sweep (verify-ext4-powercut.sh)
-     * stopped the machine between them: a superblock nobody could read.
-     * Quadratic in the slots, once per flush. */
+     * stopped the machine between them: a superblock nobody could read. */
     bc_lock();
     {
-        uint64_t after = 0;
-        int first = 1;
+        uint32_t left = dirty_in_order(bc);
 
-        for (;;) {
-            vibeos_block_slot_t *next = 0;
+        /* Each once, so that a block whose write failed stays dirty and the
+         * loop still ends. */
+        while (left != 0u) {
+            vibeos_block_slot_t *next = &bc->slots[left - 1u];
 
-            /* The next dirty sector above the last one attempted, so that a
-             * block whose write failed stays dirty and the loop still ends. */
-            for (i = 0; i < bc->slot_count; i++) {
-                vibeos_block_slot_t *s = &bc->slots[i];
-
-                if (s->valid && s->dirty && (first || s->lba > after) && (next == 0 || s->lba < next->lba)) {
-                    next = s;
-                }
-            }
-            if (next == 0) {
-                break;
-            }
-            first = 0;
-            after = next->lba;
+            left = next->flush_next;
             if (bc->dev->write_many != 0) {
                 /* The sectors that follow it, while they are dirty too and the
                  * run fits a physical sector: one command (E4-017). */
@@ -369,21 +441,9 @@ int vibeos_blockcache_flush(vibeos_blockcache_t *bc) {
                 uint32_t n = 1, k;
 
                 run[0] = next;
-                while (n < RUN_MAX) {
-                    vibeos_block_slot_t *f = 0;
-
-                    for (i = 0; i < bc->slot_count; i++) {
-                        vibeos_block_slot_t *s = &bc->slots[i];
-
-                        if (s->valid && s->dirty && s->lba == next->lba + n) {
-                            f = s;
-                            break;
-                        }
-                    }
-                    if (f == 0) {
-                        break;
-                    }
-                    run[n++] = f;
+                while (n < RUN_MAX && left != 0u && bc->slots[left - 1u].lba == next->lba + n) {
+                    run[n++] = &bc->slots[left - 1u];
+                    left = bc->slots[left - 1u].flush_next;
                 }
                 for (k = 0; k < n; k++) {
                     block_copy(g_run + k * VIBEOS_BLOCK_SIZE, run[k]->data);
@@ -396,7 +456,6 @@ int vibeos_blockcache_flush(vibeos_blockcache_t *bc) {
                         bc->writebacks++;
                     }
                 }
-                after = next->lba + n - 1u;
                 bc->runs++;
             } else if (writeback(bc, next) != 0) {
                 rc = -1;
@@ -425,6 +484,7 @@ void vibeos_blockcache_invalidate(vibeos_blockcache_t *bc) {
         bc->slots[i].dirty = 0;
         bc->slots[i].next = 0;
     }
+    lru_reset(bc);
     for (i = 0; i < VIBEOS_BLOCKCACHE_BUCKETS; i++) {
         bc->bucket[i] = 0;
     }

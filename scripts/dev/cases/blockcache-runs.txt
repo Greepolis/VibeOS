@@ -7,15 +7,15 @@
 
 ### a run stops at its first sector
 --- old
-                while (n < RUN_MAX) {
+                while (n < RUN_MAX && left != 0u && bc->slots[left - 1u].lba == next->lba + n) {
 +++ new
                 while (n < 1u) {
 
 ### the next sector of a run is any dirty one
 --- old
-                        if (s->valid && s->dirty && s->lba == next->lba + n) {
+                while (n < RUN_MAX && left != 0u && bc->slots[left - 1u].lba == next->lba + n) {
 +++ new
-                        if (s->valid && s->dirty && s->lba != next->lba) {
+                while (n < RUN_MAX && left != 0u) {
 
 ### a run's sectors stay dirty after the command
 --- old

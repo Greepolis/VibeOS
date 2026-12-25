@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The order of use a slot is reused by, and the order a flush writes in
+# (M-230). Host test: test_blockcache_order in tests/kernel/kernel_tests.c.
+# Target source: kernel/fs/blockcache.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/blockcache.c scripts/dev/cases/fs-blockcache-order.txt
+
+### a hit does not make a block newer
+--- old
+        bc->hits++;
+        lru_place(bc, s, 1);
+        return s;
++++ new
+        bc->hits++;
+        return s;
+
+### the newest is reused
+--- old
+    vibeos_block_slot_t *oldest = &bc->slots[bc->oldest - 1u];
++++ new
+    vibeos_block_slot_t *oldest = &bc->slots[bc->newest - 1u];
+
+### a flush writes in the order of the slots
+--- old
+        low = bc->slots[a - 1u].lba < bc->slots[b - 1u].lba ? &a : &b;
++++ new
+        low = a != 0u ? &a : &b;

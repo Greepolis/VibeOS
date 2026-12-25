@@ -381,10 +381,35 @@ static int load_extents(vibeos_ext2_t *fs, const uint8_t *hdr, int depth_ok) {
     return 0;
 }
 
-static int j_geometry(vibeos_ext2_t *fs) {
+/* Is every block of the log somewhere? By extents, not by blocks: a log may
+ * have four million, and an extent answers for up to 32768 at once. ext3's map
+ * has nothing longer than a block to ask (M-238). */
+static int j_mapped(const vibeos_ext2_t *fs) {
+    uint32_t at = 0, i;
+
+    while (at < fs->j.maxlen) {
+        if (fs->j.bmap) {
+            if (j_phys(fs, at++) == 0u) {
+                return 0;
+            }
+            continue;
+        }
+        for (i = 0; i < fs->j.nx && (at < fs->j.x[i].lblk || at - fs->j.x[i].lblk >= fs->j.x[i].len); i++) {
+        }
+        if (i == fs->j.nx) {
+            return 0;
+        }
+        at = fs->j.x[i].lblk + fs->j.x[i].len;
+    }
+    return 1;
+}
+
+/* `mapped`: the length of a log whose map this mount has been through and
+ * nobody has changed since; 0 for none. */
+static int j_geometry(vibeos_ext2_t *fs, uint32_t mapped) {
     uint8_t inode[EXT2_MAX_INODE_SIZE];
     uint8_t *b = fs->wbuf;
-    uint32_t ino, bt, inc, i;
+    uint32_t ino, bt, inc;
 
     memset(&fs->j, 0, sizeof(fs->j));
     if ((le32(fs->sb + 0x5Cu) & COMPAT_HAS_JOURNAL) == 0u) {
@@ -427,10 +452,8 @@ static int j_geometry(vibeos_ext2_t *fs) {
             return -1;
         }
     }
-    for (i = 0; i < fs->j.maxlen; i++) {   /* every block of the log must be somewhere */
-        if (j_phys(fs, i) == 0u) {
-            return -1;
-        }
+    if (fs->j.maxlen != mapped && !j_mapped(fs)) {
+        return -1;
     }
     if ((inc & JF_INCOMPAT_CSUM_V3) != 0u) {
         uint32_t want = be32(b + 0xFCu);
@@ -485,7 +508,7 @@ static int j_geometry(vibeos_ext2_t *fs) {
 int ext4_j_load(vibeos_ext2_t *fs) {
     uint32_t add = 0;
 
-    if (j_geometry(fs) != 0) {
+    if (j_geometry(fs, 0u) != 0) {
         memset(&fs->j, 0, sizeof(fs->j));
         return -1;
     }
@@ -502,7 +525,8 @@ int ext4_j_load(vibeos_ext2_t *fs) {
     if ((fs->incompat & INCOMPAT_64BIT) != 0u && !fs->j.is64) {
         add |= JF_INCOMPAT_64BIT;
     }
-    if (add != 0u && (jsb_store(fs, 0u, fs->j.seq, add) != 0 || flush(fs) != 0 || j_geometry(fs) != 0)) {
+    if (add != 0u && (jsb_store(fs, 0u, fs->j.seq, add) != 0 || flush(fs) != 0 ||
+                      j_geometry(fs, fs->j.maxlen) != 0)) {
         memset(&fs->j, 0, sizeof(fs->j));
         return -1;
     }
@@ -1173,7 +1197,7 @@ int ext4_j_recover(vibeos_ext2_t *fs) {
     }
     if (vibeos_blockcache_read(fs->cache, fs->part_lba + 2u, fs->sb) != 0 ||
         vibeos_blockcache_read(fs->cache, fs->part_lba + 3u, fs->sb + VIBEOS_BLOCK_SIZE) != 0 ||
-        j_geometry(fs) != 0 || fs->j.maxlen == 0u || j_read_block(fs, 0u, fs->wbuf) != 0) {
+        j_geometry(fs, 0u) != 0 || fs->j.maxlen == 0u || j_read_block(fs, 0u, fs->wbuf) != 0) {
         return -1;
     }
     start = be32(fs->wbuf + 0x1Cu);

@@ -68,6 +68,17 @@ typedef struct {
     uint32_t cached_ptr_sector;
     uint32_t ino_seq;
     uint32_t ptr_seq;
+    /* The extent a file's block was last found in, below the inode: a walk from
+     * the root, a checksum of each node and a search of the leaf for every
+     * block of a sequential read (M-236). Good for the inode's own sixty bytes
+     * and the metadata as of meta_gen. */
+    uint32_t ext_ino;
+    uint32_t ext_seq;
+    struct {
+        uint64_t start;
+        uint32_t gen, first, len, spare;
+        uint8_t root[60];
+    } cached_ext;
     uint8_t cached_inode[256];    /* a whole inode: ext4's are 256 bytes, its checksum in both halves */
 
     /* Where the last listing call found its entry (#88): getdents asks for
