@@ -71,7 +71,7 @@ is [next-steps.md](next-steps.md).
 | WO-017 | A suspended child has not exec'd its image yet (fork then exec), so memory written or a thread made in it before resume belongs to the forked copy and goes ... | open |
 | WO-018 | NtRead/WriteVirtualMemory do not reach a view's untouched page or a page in swap: a partial copy | open |
 | WO-019 | `kernel32:virtual` reaches test_VirtualAllocEx with its address space already spent (ERROR_NOT_ENOUGH_MEMORY) after test_VirtualProtect | open |
-| WO-020 | `kernel32:thread` prints no failure but its process dies of an access violation after the TLS tests: no summary | open |
+| WO-020 | `kernel32:thread` prints no failure but its process dies of an access violation after the TLS tests: no summary. 2026-12-25: it hung at SuspendThread, which ... | open |
 | WO-063 | `kernel32:process` starts `winver.exe`, which is not on the volume, and ends without a summary | open |
 | WO-071 | `kernel32:format_msg` runs to its end: 1,551 tests, 319 failures - message tables, width wrapping and the rest FormatMessage does not do | open |
 | WO-077 | `kernel32:virtual` prints 40 failures and ends without a summary | open (with WO-001, WO-019) |
