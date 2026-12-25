@@ -796,6 +796,52 @@ __declspec(dllimport) int32_t RegGetValueA(uint64_t, const char *, const char *,
                                            uint32_t *);
 __declspec(dllimport) int32_t SetEnvironmentVariableA(const char *, const char *);
 
+__declspec(dllimport) int32_t RegOpenKeyExA(uint64_t, const char *, uint32_t, uint32_t, uint64_t *);
+__declspec(dllimport) int32_t RegSaveKeyA(uint64_t, const char *, const void *);
+__declspec(dllimport) int32_t RegLoadAppKeyA(const char *, uint64_t *, uint32_t, uint32_t, uint32_t);
+__declspec(dllimport) int32_t DeleteFileA(const char *);
+
+/* A symbolic key (WO-085) is followed when opened and goes alone when the tree
+ * it is in is deleted; a key saved to a file is read back as a program's own
+ * hive (WO-096). */
+static const char *advapi32_hives(uint64_t hkcu) {
+    static const uint16_t target[] = u"\\Registry\\User\\.DEFAULT\\Software\\VibeLinked";
+    const uint32_t all = 0x000F003Fu;
+    uint64_t kept = 0, link = 0, key = 0;
+    uint32_t type = 0, len = 4, one = 1u, back = 0;
+
+    if (RegCreateKeyExA(hkcu, "Software\\VibeLinked", 0, 0, 0, all, 0, &kept, 0) != 0 ||
+        RegSetValueExA(kept, "One", 0, 4u /* REG_DWORD */, (const uint8_t *)&one, 4u) != 0 ||
+        RegCreateKeyExA(hkcu, "Software\\VibeHello\\Jump", 0, 0, 2u /* REG_OPTION_CREATE_LINK */, all, 0, &link, 0) != 0 ||
+        RegSetValueExA(link, "SymbolicLinkValue", 0, 6u /* REG_LINK */, (const uint8_t *)target,
+                       (uint32_t)sizeof(target) - 2u) != 0 ||
+        RegOpenKeyExA(hkcu, "Software\\VibeHello\\Jump", 0, all, &key) != 0 ||
+        RegQueryValueExA(key, "One", 0, &type, (uint8_t *)&back, &len) != 0 || back != 1u) {
+        return "NT_HELLO_FAIL advapi32_link\n";
+    }
+    (void)RegCloseKey(key);
+    (void)RegCloseKey(link);
+    len = 4;
+    if (RegDeleteTreeA(hkcu, "Software\\VibeHello") != 0 ||
+        RegQueryValueExA(kept, "One", 0, &type, (uint8_t *)&back, &len) != 0) {
+        return "NT_HELLO_FAIL advapi32_link_tree\n";
+    }
+    (void)DeleteFileA("C:\\tmp\\reg.hiv");
+    len = 4;
+    back = 0;
+    if (RegSaveKeyA(kept, "C:\\tmp\\reg.hiv", 0) != 0 ||
+        RegLoadAppKeyA("C:\\tmp\\reg.hiv", &key, all, 0, 0) != 0 ||
+        RegQueryValueExA(key, "One", 0, &type, (uint8_t *)&back, &len) != 0 || back != 1u) {
+        return "NT_HELLO_FAIL advapi32_hive\n";
+    }
+    (void)RegCloseKey(key);
+    (void)RegCloseKey(kept);
+    if (!DeleteFileA("C:\\tmp\\reg.hiv") || RegDeleteTreeA(hkcu, "Software\\VibeLinked") != 0) {
+        return "NT_HELLO_FAIL advapi32_hive_kept\n";
+    }
+    return 0;
+}
+
 static const char *advapi32_check(void) {
     const uint64_t hkcu = 0xFFFFFFFF80000001ull;   /* HKEY_CURRENT_USER, as a 64-bit HKEY holds it */
     uint64_t key = 0;
@@ -829,7 +875,7 @@ static const char *advapi32_check(void) {
     if (RegDeleteTreeA(hkcu, "Software\\VibeHello") != 0) {
         return "NT_HELLO_FAIL advapi32_delete\n";
     }
-    return 0;
+    return advapi32_hives(hkcu);
 }
 
 /* kernel32's functions the oracle stopped at (WO-060 to WO-074), each asked

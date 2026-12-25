@@ -423,6 +423,93 @@ static int hive_save(uint32_t h) {
     return i ? -1 : 0;
 }
 
+/* ---- a hive in a file of a program's (WO-096) ----------------------------------------------
+ *
+ * One NtLoadKey put under \Registry\Machine or User, or that a program keeps
+ * for itself under \Registry\A. The image is this registry's own, as
+ * NtSaveKey writes it, not Windows' "regf". The file stays open, so nobody
+ * else writes it, and is written in place when the hive changed: a machine
+ * that stops in the middle of that leaves a file that does not check, which
+ * Windows' transaction logs are for and nothing here is. */
+#define REG_MOUNTS 8u
+#define REG_APPS_A_USER 2u   /* that anybody but the superuser may have at once */
+
+/* quota: the superuser's alone, but for REG_APPS_A_USER of each other user's. */
+static struct {
+    vibeos_file_t *file;     /* null: free */
+    vibeos_reg_key_t key;    /* its top, referenced */
+    uint32_t uid;
+    int app;                 /* goes with the last handle to anything in it */
+} g_mount[REG_MOUNTS];
+
+/* `f`, whole and from its start, as a hive's file. */
+static int hive_file_of(const vibeos_file_t *f, hive_file_t *h) {
+    h->m = f->mnt;
+    h->at = 0;
+    h->len = 0;
+    return vibeos_file_node(f, &h->node) == 0 && !h->node.is_dir ? 0 : -1;
+}
+
+/* The hive under `k` into `f`, nothing of what it held left. */
+static uint32_t hive_to_file(vibeos_reg_key_t k, const vibeos_file_t *f) {
+    static hive_file_t h;   /* under g_io */
+
+    if (hive_file_of(f, &h) != 0) {
+        return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;
+    }
+    if (vibeos_fs_truncate(h.m, &h.node, 0) != 0 || vibeos_reg_save(k, stage_sink, &h) != VIBEOS_STATUS_SUCCESS ||
+        hive_out(&h) != 0) {
+        return VIBEOS_STATUS_DISK_FULL;
+    }
+    return VIBEOS_STATUS_SUCCESS;
+}
+
+static uint32_t hive_from_file(vibeos_reg_key_t k, const vibeos_file_t *f, int empty_too) {
+    static hive_file_t h;   /* under g_io */
+
+    if (hive_file_of(f, &h) != 0) {
+        return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;
+    }
+    if (h.node.size == 0u && empty_too) {
+        return VIBEOS_STATUS_SUCCESS;
+    }
+    return vibeos_reg_load_from(k, stage_fetch, &h, h.node.size);
+}
+
+static uint32_t mount_save(uint32_t i) {
+    uint32_t st = VIBEOS_STATUS_SUCCESS;
+
+    if (g_mount[i].file && vibeos_reg_dirty(g_mount[i].key, 0)) {
+        st = hive_to_file(g_mount[i].key, g_mount[i].file);
+        if (st == VIBEOS_STATUS_SUCCESS) {
+            (void)vibeos_reg_dirty(g_mount[i].key, 1);
+        }
+    }
+    return st;
+}
+
+static void mount_free(uint32_t i) {
+    vibeos_file_t *f = g_mount[i].file;
+
+    g_mount[i].file = 0;
+    vibeos_file_put(f);
+}
+
+/* The programs' own hives nobody has a key of any more: written and gone. */
+static void mounts_sweep(void) {
+    uint32_t i;
+
+    for (i = 0; i < REG_MOUNTS; i++) {
+        if (g_mount[i].file && g_mount[i].app && !vibeos_reg_held(g_mount[i].key)) {
+            if (mount_save(i) != VIBEOS_STATUS_SUCCESS) {
+                ks_log(VIBEOS_LOG_WARN, 92u, i, 0, "registry: a program's hive could not be written; its changes are lost");
+            }
+            (void)vibeos_reg_unmount(g_mount[i].key);
+            mount_free(i);
+        }
+    }
+}
+
 static void flush_now(void) {
     uint64_t changes = vibeos_reg_changes();
     uint32_t h;
@@ -433,6 +520,9 @@ static void flush_now(void) {
         if (hive_save(h) != 0) {
             ok = 0;
         }
+    }
+    for (h = 0; h < REG_MOUNTS; h++) {
+        (void)mount_save(h);   /* one that fails stays to be written */
     }
     g_saved_tick = ks_ticks();
     if (ok) {
@@ -589,6 +679,7 @@ static void key_release(vibeos_file_t *f) {
     }
     watch_tell(f);
     vibeos_reg_unref(key_of(f));
+    mounts_sweep();
     /* The same second's limit as every other write-behind. A save on every
      * close of a key that changed something rewrites the whole hive each time
      * a program opens, writes and closes in a loop - a file write per close.
@@ -865,15 +956,39 @@ static uint32_t read_ustring(uint64_t us, uint16_t *out, uint32_t cap, uint32_t 
     return VIBEOS_STATUS_SUCCESS;
 }
 
+/* A path from the top, in g_path, made one under \Registry: the name itself
+ * goes. */
+static uint32_t under_registry(uint32_t *n) {
+    static const char prefix[] = "\\REGISTRY";
+    uint32_t i, start;
+
+    if (*n == 0u || g_path[0] != '\\') {
+        return VIBEOS_STATUS_OBJECT_PATH_SYNTAX_BAD;
+    }
+    for (i = 0; prefix[i]; i++) {
+        if (i >= *n || vibeos_reg_upcase(g_path[i]) != (uint16_t)prefix[i]) {
+            return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;   /* another namespace's object */
+        }
+    }
+    if (*n > i && g_path[i] != '\\') {
+        return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;      /* "\RegistryX" */
+    }
+    start = *n > i ? i + 1u : i;
+    for (i = start; i < *n; i++) {
+        g_path[i - start] = g_path[i];
+    }
+    *n -= start;
+    return VIBEOS_STATUS_SUCCESS;
+}
+
 /* OBJECT_ATTRIBUTES as a key to start from and a path under it: a root key's
  * handle and a relative path, or no root and a path under \Registry. The key
  * is referenced, the path is in g_path. */
 static uint32_t key_from_oa(uint64_t oa, vibeos_reg_key_t *base, uint32_t *n, uint32_t *attributes,
                             uint64_t *root_h) {
-    static const char prefix[] = "\\REGISTRY";
     uint8_t a[32];
     uint64_t root = 0, name = 0;
-    uint32_t st, i, start = 0;
+    uint32_t st, i;
 
     if (oa == 0u || nt_copy_in(a, oa, sizeof(a)) != 0) {
         return VIBEOS_STATUS_ACCESS_VIOLATION;
@@ -898,24 +1013,89 @@ static uint32_t key_from_oa(uint64_t oa, vibeos_reg_key_t *base, uint32_t *n, ui
         }
         return key_ref(root, 0u, base);
     }
-    if (*n == 0u || g_path[0] != '\\') {
-        return VIBEOS_STATUS_OBJECT_PATH_SYNTAX_BAD;
+    st = under_registry(n);
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        *base = vibeos_reg_root();
     }
-    for (i = 0; prefix[i]; i++) {
-        if (i >= *n || vibeos_reg_upcase(g_path[i]) != (uint16_t)prefix[i]) {
-            return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;   /* another namespace's object */
+    return st;
+}
+
+/* Is g_path, from \Registry, \Registry\A or under it? The hives there are
+ * their programs' own: reached by the handle the load gave, never by name. */
+static int app_path(uint32_t n) {
+    return n >= 1u && vibeos_reg_upcase(g_path[0]) == 'A' && (n == 1u || g_path[1] == '\\');
+}
+
+/* Is what g_path names in the hive `h`, a key two levels below \Registry? */
+static int in_hive(uint32_t n, vibeos_reg_key_t h) {
+    vibeos_reg_key_t top = vibeos_reg_root(), k;
+    uint32_t i, parts = 0;
+    int in;
+
+    for (i = 0; i < n && (g_path[i] != '\\' || ++parts < 2u); i++) {
+    }
+    in = vibeos_reg_open(top, g_path, i, &k) == VIBEOS_STATUS_SUCCESS;
+    vibeos_reg_unref(top);
+    if (in) {
+        in = same_key(k, h);
+        vibeos_reg_unref(k);
+    }
+    return in;
+}
+
+#define LINKS_MAX 64u   /* links on the way to one key, a circle of them included */
+
+/* The symbolic keys on the way (WO-085), each replaced by where it leads
+ * before anything is opened: what key_open and user_path ask, they ask of the
+ * key reached. A link in a user's hive leads nowhere else - or a user points
+ * his own Software at the machine's, and the superuser's program that writes
+ * his settings writes the machine's. *base is given back when this fails. */
+static uint32_t follow_links(vibeos_reg_key_t *base, uint32_t *n, uint64_t *root_h, int open_link) {
+    uint32_t hops, i, st;
+
+    for (hops = 0;; hops++) {
+        vibeos_reg_key_t hive;
+        uint32_t units = 0, rest = 0, tail;
+
+        st = vibeos_reg_link_at(*base, g_path, *n, open_link, g_vname, VIBEOS_REG_VALUE_NAME_MAX, &units, &rest,
+                                &hive);
+        if (st != VIBEOS_STATUS_REPARSE) {
+            break;
+        }
+        tail = *n - rest;
+        if (hops == LINKS_MAX || units + tail > PATH_UNITS) {
+            st = VIBEOS_STATUS_NAME_TOO_LONG;
+            break;
+        }
+        for (i = 0; i < tail && units < rest; i++) {
+            g_path[units + i] = g_path[rest + i];
+        }
+        for (i = tail; i > 0u && units > rest; i--) {
+            g_path[units + i - 1u] = g_path[rest + i - 1u];
+        }
+        for (i = 0; i < units; i++) {
+            g_path[i] = g_vname[i];
+        }
+        *n = units + tail;
+        if (under_registry(n) != VIBEOS_STATUS_SUCCESS || app_path(*n)) {
+            st = VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;   /* relative, or no key's path */
+            break;
+        }
+        vibeos_reg_unref(*base);
+        *base = vibeos_reg_root();
+        *root_h = 0u;
+        st = user_path(*base, n);
+        if (st == VIBEOS_STATUS_SUCCESS && !machine_key(hive, 0, 0u) && !in_hive(*n, hive)) {
+            st = VIBEOS_STATUS_ACCESS_DENIED;
+        }
+        if (st != VIBEOS_STATUS_SUCCESS) {
+            break;
         }
     }
-    if (*n > i && g_path[i] != '\\') {
-        return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;      /* "\RegistryX" */
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        vibeos_reg_unref(*base);
     }
-    start = *n > i ? i + 1u : i;
-    for (i = start; i < *n; i++) {
-        g_path[i - start] = g_path[i];
-    }
-    *n -= start;
-    *base = vibeos_reg_root();
-    return VIBEOS_STATUS_SUCCESS;
+    return st;
 }
 
 /* ---- creating, opening, deleting -------------------------------------------------------- */
@@ -925,19 +1105,23 @@ static long key_open(uint64_t out_u, uint32_t want, uint64_t oa, int create, uin
     vibeos_reg_key_t base, k;
     uint32_t st, n = 0, attributes = 0, disp = 0, i;
     uint64_t root_h = 0;
+    const uint64_t none = 0;
+    const int make_link = create && (options & REG_OPTION_CREATE_LINK) != 0u;
 
     if (create && (options & ~(REG_OPTION_VOLATILE | REG_OPTION_CREATE_LINK | REG_OPTION_BACKUP |
                                REG_OPTION_OPEN_LINK)) != 0u) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);
     }
-    if (create && (options & REG_OPTION_CREATE_LINK)) {
-        return NT_STATUS(VIBEOS_STATUS_NOT_SUPPORTED);   /* symbolic keys: not here (WO-085) */
-    }
     io_lock();
     reg_start();
     st = key_from_oa(oa, &base, &n, &attributes, &root_h);
-    if (st == VIBEOS_STATUS_SUCCESS && (st = user_path(base, &n)) != VIBEOS_STATUS_SUCCESS) {
+    if (st == VIBEOS_STATUS_SUCCESS &&
+        (st = vibeos_reg_depth(base) == 0u && app_path(n) ? VIBEOS_STATUS_ACCESS_DENIED : user_path(base, &n)) !=
+            VIBEOS_STATUS_SUCCESS) {
         vibeos_reg_unref(base);
+    }
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        st = follow_links(&base, &n, &root_h, make_link || (attributes & VIBEOS_OBJ_OPENLINK) != 0u);
     }
     /* A key that does not exist yet is made only by somebody allowed to add
      * to its parent (v8 review, M-137): the handle it is named under must
@@ -946,7 +1130,10 @@ static long key_open(uint64_t out_u, uint32_t want, uint64_t oa, int create, uin
      * and key_handle decides what the handle may do with it. */
     if (st == VIBEOS_STATUS_SUCCESS && create) {
         st = vibeos_reg_open(base, g_path, n, &k);
-        if (st == VIBEOS_STATUS_SUCCESS) {
+        if (st == VIBEOS_STATUS_SUCCESS && make_link) {
+            vibeos_reg_unref(k);
+            st = VIBEOS_STATUS_OBJECT_NAME_COLLISION;   /* a link is made, never opened as one */
+        } else if (st == VIBEOS_STATUS_SUCCESS) {
             disp = 2u;   /* REG_OPENED_EXISTING_KEY */
         } else if (st == VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND) {
             vibeos_file_t *rf = 0;
@@ -960,7 +1147,8 @@ static long key_open(uint64_t out_u, uint32_t want, uint64_t oa, int create, uin
                 st = VIBEOS_STATUS_ACCESS_DENIED;
             } else if ((st = user_charge(base, VIBEOS_REG_KEY_COST)) == VIBEOS_STATUS_SUCCESS) {
                 st = vibeos_reg_create(base, g_path, n,
-                                       (options & REG_OPTION_VOLATILE) ? VIBEOS_REG_VOLATILE : 0u, &k, &disp);
+                                       ((options & REG_OPTION_VOLATILE) ? VIBEOS_REG_VOLATILE : 0u) |
+                                           (make_link ? VIBEOS_REG_SYMBOLIC : 0u), &k, &disp);
                 if (st == VIBEOS_STATUS_SUCCESS) {
                     watch_named(k);
                 }
@@ -980,6 +1168,8 @@ static long key_open(uint64_t out_u, uint32_t want, uint64_t oa, int create, uin
     if (st == VIBEOS_STATUS_SUCCESS && create && disp_u != 0u &&
         nt_copy_out(disp_u, &disp, sizeof(disp)) != 0) {
         st = VIBEOS_STATUS_ACCESS_VIOLATION;
+    } else if (st != VIBEOS_STATUS_SUCCESS) {
+        (void)nt_copy_out(out_u, &none, sizeof(none));   /* a refused key's handle reads 0 */
     }
     if (create) {
         flush_behind();
@@ -1001,8 +1191,8 @@ static long nt_open_key(uint64_t out, uint64_t want, uint64_t oa) {
 }
 
 /* NtOpenKeyEx(KeyHandle, DesiredAccess, ObjectAttributes, OpenOptions): the
- * options are the backup and link ones, neither of which changes an open
- * here. */
+ * options are the backup and link ones, neither of which changes an open:
+ * what opens a link itself is OBJ_OPENLINK. */
 static long nt_open_key_ex(uint64_t out, uint64_t want, uint64_t oa, uint64_t options) {
     if ((uint32_t)options & ~(REG_OPTION_BACKUP | REG_OPTION_OPEN_LINK)) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);
@@ -1301,6 +1491,180 @@ static long nt_delete_value_key(uint64_t h, uint64_t name_u) {
     return NT_STATUS(st);
 }
 
+/* ---- saving and loading hives (WO-096) -------------------------------------------------- */
+
+#define REG_FORCE_RESTORE 0x08u
+#define REG_APP_HIVE      0x10u
+
+/* NtSaveKey(KeyHandle, FileHandle), and with `load` NtRestoreKey: a key and
+ * all it holds out to a file, or replaced by what a file holds. Windows asks
+ * a privilege of whoever does either, whatever the handles may do; until
+ * there are tokens (WO-086) the superuser has every one. */
+static long nt_key_file(uint64_t h, uint64_t file, int load) {
+    vibeos_reg_key_t k;
+    vibeos_file_t *f;
+    uint32_t st;
+
+    if (!caller_privileged()) {
+        return NT_STATUS(VIBEOS_STATUS_PRIVILEGE_NOT_HELD);
+    }
+    f = nt_file_get(file, load ? NT_FILE_READ_DATA : NT_FILE_WRITE_DATA, 0);
+    if (!f) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_HANDLE);
+    }
+    io_lock();
+    reg_start();
+    st = key_ref(h, load ? KEY_SET_VALUE | KEY_CREATE_SUB_KEY : 0u, &k);
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        st = load ? hive_from_file(k, f, 0) : hive_to_file(k, f);
+        if (st == VIBEOS_STATUS_SUCCESS && load) {
+            watch_changed(k, WATCH_NAME | WATCH_VALUE);
+        }
+        vibeos_reg_unref(k);
+    }
+    flush_behind();
+    io_unlock();
+    vibeos_file_put(f);
+    return NT_STATUS(st);
+}
+
+static long nt_restore_key(uint64_t h, uint64_t file, uint32_t flags) {
+    if ((flags & ~REG_FORCE_RESTORE) != 0u) {
+        return NT_STATUS(VIBEOS_STATUS_NOT_SUPPORTED);   /* a volatile hive, a refresh */
+    }
+    return nt_key_file(h, file, 1);
+}
+
+/* A slot for one more hive of this caller's, or REG_MOUNTS. */
+static uint32_t mount_slot(uint32_t uid) {
+    uint32_t i, at = REG_MOUNTS, mine = 0;
+
+    for (i = 0; i < REG_MOUNTS; i++) {
+        if (!g_mount[i].file) {
+            at = i;
+        } else if (g_mount[i].uid == uid) {
+            mine++;
+        }
+    }
+    return uid != 0u && mine >= REG_APPS_A_USER ? REG_MOUNTS : at;
+}
+
+/* NtLoadKeyEx(TargetKey, SourceFile, Flags, TrustClassKey, Event,
+ * DesiredAccess, RootHandle, IoStatus), and NtLoadKey its first two. A hive
+ * goes right under Machine or User, which is the superuser's to do, or under
+ * A for the program itself, which anybody may: the file is one the caller
+ * opens for writing, and what it unpacks to counts in the user's share. */
+static long nt_load_key(uint64_t target, uint64_t source, uint32_t flags, uint32_t want, uint64_t out_u) {
+    const int app = (flags & REG_APP_HIVE) != 0u;
+    vibeos_reg_key_t base, k = { 0, 0 };
+    vibeos_file_t *f = 0;
+    vibeos_cred_t me;
+    uint32_t st, n = 0, attributes = 0, i, parts = 1u, slot = REG_MOUNTS, disp = 0;
+    uint64_t root_h = 0;
+
+    if ((flags & ~REG_APP_HIVE) != 0u) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER_3);
+    }
+    if (app != (out_u != 0u)) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER_7);
+    }
+    nt_cred(&me);
+    if (!app && me.euid != 0u) {
+        return NT_STATUS(VIBEOS_STATUS_PRIVILEGE_NOT_HELD);
+    }
+    st = nt_file_open_kept(source, &f);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return NT_STATUS(st);
+    }
+    io_lock();
+    reg_start();
+    st = key_from_oa(target, &base, &n, &attributes, &root_h);
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        for (i = 0; i < n; i++) {
+            parts += g_path[i] == '\\';
+        }
+        if (n == 0u || vibeos_reg_depth(base) + parts != 2u ||
+            app != (vibeos_reg_depth(base) == 0u && app_path(n))) {
+            st = VIBEOS_STATUS_INVALID_PARAMETER_1;
+        } else if (vibeos_reg_open(base, g_path, n, &k) == VIBEOS_STATUS_SUCCESS) {
+            vibeos_reg_unref(k);
+            st = VIBEOS_STATUS_OBJECT_NAME_COLLISION;
+        } else if ((slot = mount_slot(me.euid)) == REG_MOUNTS) {
+            st = VIBEOS_STATUS_INSUFFICIENT_RESOURCES;
+        } else {
+            st = vibeos_reg_create(base, g_path, n, VIBEOS_REG_MOUNT, &k, &disp);
+        }
+        vibeos_reg_unref(base);
+    }
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        io_unlock();
+        vibeos_file_put(f);
+        return NT_STATUS(st);
+    }
+    st = hive_from_file(k, f, app);
+    if (st == VIBEOS_STATUS_SUCCESS && me.euid != 0u) {
+        st = vibeos_reg_charge(k, 0u, REG_USER_SHARE);
+    }
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        (void)vibeos_reg_unmount(k);
+        io_unlock();
+        vibeos_file_put(f);
+        return NT_STATUS(st);
+    }
+    (void)vibeos_reg_dirty(k, 1);
+    g_mount[slot].file = f;
+    g_mount[slot].key = k;
+    g_mount[slot].uid = me.euid;
+    g_mount[slot].app = app;
+    watch_named(k);
+    if (app) {
+        vibeos_reg_ref(k);
+        st = key_handle(k, want, attributes, out_u);
+        mounts_sweep();   /* no handle, no hive */
+    }
+    io_unlock();
+    return NT_STATUS(st);
+}
+
+/* NtUnloadKey(TargetKey): what NtLoadKey put there, written back if it
+ * changed. Not while anybody has a key of it open. */
+static long nt_unload_key(uint64_t target) {
+    vibeos_reg_key_t base, k = { 0, 0 }, up;
+    uint32_t st, n = 0, attributes = 0, i;
+    uint64_t root_h = 0;
+
+    if (!caller_privileged()) {
+        return NT_STATUS(VIBEOS_STATUS_PRIVILEGE_NOT_HELD);
+    }
+    io_lock();
+    reg_start();
+    st = key_from_oa(target, &base, &n, &attributes, &root_h);
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        st = vibeos_reg_open(base, g_path, n, &k);
+        vibeos_reg_unref(base);
+    }
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        vibeos_reg_unref(k);
+        for (i = 0; i < REG_MOUNTS && !(g_mount[i].file && !g_mount[i].app && same_key(g_mount[i].key, k)); i++) {
+        }
+        if (i == REG_MOUNTS) {
+            st = VIBEOS_STATUS_INVALID_PARAMETER;
+        } else if (vibeos_reg_held(k)) {
+            st = VIBEOS_STATUS_CANNOT_DELETE;
+        } else if ((st = mount_save(i)) == VIBEOS_STATUS_SUCCESS) {
+            const int under = vibeos_reg_parent(k, &up) == VIBEOS_STATUS_SUCCESS;
+
+            st = vibeos_reg_unmount(k);
+            mount_free(i);
+            if (under) {
+                watch_changed(up, WATCH_NAME);
+            }
+        }
+    }
+    io_unlock();
+    return NT_STATUS(st);
+}
+
 /* ---- describing keys ---------------------------------------------------------------------- */
 
 /* Key `k`'s record of class `cls` in the staging buffer; its name (`nlen`
@@ -1539,6 +1903,16 @@ static long nt_notify_key(uint64_t h, uint64_t event, uint64_t apc, uint32_t fil
     X(VIBEOS_NT_NR_NtRenameKey, NtRenameKey, RENAME, \
       PTRS(IN(1, 16)), nt_rename_key(ARG(0), ARG(1))) \
     X(VIBEOS_NT_NR_NtFlushKey, NtFlushKey, FSYNC, NOPTR, nt_flush_key(ARG(0))) \
+    X(VIBEOS_NT_NR_NtSaveKey, NtSaveKey, WRITE, NOPTR, nt_key_file(ARG(0), ARG(1), 0)) \
+    X(VIBEOS_NT_NR_NtRestoreKey, NtRestoreKey, READ, NOPTR, nt_restore_key(ARG(0), ARG(1), NT_ARG32(2))) \
+    X(VIBEOS_NT_NR_NtLoadKey, NtLoadKey, OPEN, \
+      PTRS(IN(0, 48), IN(1, 48)), nt_load_key(ARG(0), ARG(1), 0u, 0u, 0u)) \
+    X(VIBEOS_NT_NR_NtLoadKey2, NtLoadKey2, OPEN, \
+      PTRS(IN(0, 48), IN(1, 48)), nt_load_key(ARG(0), ARG(1), NT_ARG32(2), 0u, 0u)) \
+    X(VIBEOS_NT_NR_NtLoadKeyEx, NtLoadKeyEx, OPEN, \
+      PTRS(IN(0, 48), IN(1, 48), OUT_OPT(6, 8)), \
+      nt_load_key(ARG(0), ARG(1), NT_ARG32(2), NT_ARG32(5), ARG(6))) \
+    X(VIBEOS_NT_NR_NtUnloadKey, NtUnloadKey, CLOSE, PTRS(IN(0, 48)), nt_unload_key(ARG(0))) \
     X(VIBEOS_NT_NR_NtSetValueKey, NtSetValueKey, WRITE, \
       PTRS(IN(1, 16)), \
       nt_set_value_key(ARG(0), ARG(1), NT_ARG32(3), ARG(4), NT_ARG32(5))) \
@@ -1582,9 +1956,16 @@ void nt_reg_settle(int now) {
  * next call starts it again from its hives. For the host tests, which have no
  * reboot to ask for. */
 void nt_reg_restart(void) {
+    uint32_t i;
+
     io_lock();
     if (g_started && g_pending) {
         flush_now();
+    }
+    for (i = 0; i < REG_MOUNTS; i++) {
+        if (g_mount[i].file) {
+            mount_free(i);
+        }
     }
     vibeos_reg_fini();   /* the memory too, as a reboot gives it back */
     g_started = 0;

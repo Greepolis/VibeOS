@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Symbolic keys (WO-085). Host test: t_reg_links in tests/kernel/nt_abi_tests.c.
+# Target source: kernel/abi/nt/key.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/key.c scripts/dev/cases/nt-reg-links.txt
+
+### a link in the middle loses what follows it
+--- old
+        *n = units + tail;
++++ new
+        *n = units;
+
+### a circle of links never ends
+--- old
+        if (hops == LINKS_MAX || units + tail > PATH_UNITS) {
++++ new
+        if (units + tail > PATH_UNITS) {
+
+### a user's link leads into the machine's keys
+--- old
+        if (st == VIBEOS_STATUS_SUCCESS && !machine_key(hive, 0, 0u) && !in_hive(*n, hive)) {
++++ new
+        if (0) {
+
+### no link is followed within a user's hive
+--- old
+    return in;
++++ new
+    return 0;
+
+### OBJ_OPENLINK is not looked at
+--- old
+make_link || (attributes & VIBEOS_OBJ_OPENLINK) != 0u);
++++ new
+make_link);
+
+### a link is made over a key
+--- old
+        if (st == VIBEOS_STATUS_SUCCESS && make_link) {
++++ new
+        if (0) {
+
+### a refused open leaves the handle as it was
+--- old
+        (void)nt_copy_out(out_u, &none, sizeof(none));
++++ new
+        ;
+
+### a relative target is taken as it stands
+--- old
+            st = VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;   /* relative, or no key's path */
++++ new
+            st = VIBEOS_STATUS_SUCCESS;

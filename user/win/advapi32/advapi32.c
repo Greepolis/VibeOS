@@ -38,6 +38,10 @@ typedef int32_t LONG32;
 #define MAXIMUM_ALLOWED 0x02000000u
 #define OBJ_CASE_INSENSITIVE 0x40u
 #define OBJ_INHERIT 0x02u
+#define OBJ_OPENLINK 0x100u
+#define REG_LINK 6u
+#define REG_OPTION_CREATE_LINK 2u
+#define REG_OPTION_OPEN_LINK 8u
 
 #define NAME_UNITS 512u   /* a key path a call names: Windows' limit is far longer */
 
@@ -109,8 +113,8 @@ static int predefined(uint64_t h) {
 
 static uint64_t g_pre[7];
 
-static NTSTATUS_T open_path(uint64_t *out, uint32_t access, uint64_t root, const uint16_t *path,
-                            uint32_t n) {
+static NTSTATUS_T open_path_as(uint64_t *out, uint32_t access, uint64_t root, const uint16_t *path,
+                               uint32_t n, uint32_t options) {
     vibeos_ustring_t us;
     uint64_t oa[6];
 
@@ -120,9 +124,14 @@ static NTSTATUS_T open_path(uint64_t *out, uint32_t access, uint64_t root, const
     oa[0] = 48u;
     oa[1] = root;
     oa[2] = (uint64_t)(uintptr_t)&us;
-    oa[3] = OBJ_CASE_INSENSITIVE;
+    oa[3] = OBJ_CASE_INSENSITIVE | ((options & REG_OPTION_OPEN_LINK) ? OBJ_OPENLINK : 0u);
     oa[4] = oa[5] = 0;
     return NtOpenKey(out, access, oa);
+}
+
+static NTSTATUS_T open_path(uint64_t *out, uint32_t access, uint64_t root, const uint16_t *path,
+                            uint32_t n) {
+    return open_path_as(out, access, root, path, n, 0u);
 }
 
 /* The NT handle a caller's key stands for: itself, or the predefined key's,
@@ -182,7 +191,6 @@ LONG32 RegOpenKeyExW(uint64_t h, const uint16_t *sub, uint32_t options, uint32_t
     uint64_t root;
     LONG32 e;
 
-    (void)options;
     if (!out) {
         return ERROR_INVALID_PARAMETER;
     }
@@ -195,8 +203,8 @@ LONG32 RegOpenKeyExW(uint64_t h, const uint16_t *sub, uint32_t options, uint32_t
         *out = h;   /* the predefined key itself, as Windows answers */
         return ERROR_SUCCESS;
     }
-    e = err_of(open_path(out, sam & ~KEY_WOW64_MASK, root, sub ? sub : (const uint16_t *)u"",
-                         sub ? wlen(sub) : 0u));
+    e = err_of(open_path_as(out, sam & ~KEY_WOW64_MASK, root, sub ? sub : (const uint16_t *)u"",
+                            sub ? wlen(sub) : 0u, options));
     if (e != ERROR_SUCCESS) {
         *out = 0;
     }
@@ -288,10 +296,11 @@ LONG32 RegCreateKeyExW(uint64_t h, const uint16_t *sub, uint32_t reserved, const
         oa[0] = 48u;
         oa[1] = cur;
         oa[2] = (uint64_t)(uintptr_t)&us;
-        oa[3] = OBJ_CASE_INSENSITIVE | (sa ? OBJ_INHERIT : 0u);
+        oa[3] = OBJ_CASE_INSENSITIVE | (sa ? OBJ_INHERIT : 0u) |
+                (last && (options & REG_OPTION_OPEN_LINK) ? OBJ_OPENLINK : 0u);
         oa[4] = oa[5] = 0;
-        st = NtCreateKey(&next, last ? (sam & ~KEY_WOW64_MASK) : MAXIMUM_ALLOWED, oa, 0, 0, options & 1u,
-                         &d);
+        st = NtCreateKey(&next, last ? (sam & ~KEY_WOW64_MASK) : MAXIMUM_ALLOWED, oa, 0, 0,
+                         options & (last ? 1u | REG_OPTION_CREATE_LINK : 1u), &d);
         if (cur != root) {
             (void)NtClose(cur);
         }
@@ -398,8 +407,9 @@ static LONG32 delete_tree(uint64_t k) {
         if (st != 0) {
             return err_of(st);
         }
-        st = open_path(&child, 0x000F003Fu, k, (const uint16_t *)(const void *)(info + 16),
-                       *(const uint32_t *)(info + 12) / 2u);
+        /* A link goes, not what it leads to. */
+        st = open_path_as(&child, 0x000F003Fu, k, (const uint16_t *)(const void *)(info + 16),
+                          *(const uint32_t *)(info + 12) / 2u, REG_OPTION_OPEN_LINK);
         if (st != 0) {
             return err_of(st);
         }
@@ -1300,6 +1310,16 @@ LONG32 RegDeleteKeyValueA(uint64_t h, const char *sub, const char *name) {
     return e;
 }
 
+/* Is the key opened as itself a symbolic one? It holds where it leads, and can
+ * hold nothing else. */
+static int is_link(uint64_t k) {
+    static const uint16_t name[] = u"SymbolicLinkValue";
+    uint32_t type = 0, values = 0, subkeys = 0;
+
+    return RegQueryInfoKeyW(k, 0, 0, 0, &subkeys, 0, 0, &values, 0, 0, 0, 0) == ERROR_SUCCESS && values == 1u &&
+           subkeys == 0u && RegQueryValueExW(k, name, 0, &type, 0, 0) == ERROR_SUCCESS && type == REG_LINK;
+}
+
 /* RegCopyTree: every value of `src` (or its subkey) and every subkey under it,
  * into `dst`, recursively. */
 static LONG32 copy_tree(uint64_t src, uint64_t dst) {
@@ -1341,11 +1361,13 @@ static LONG32 copy_tree(uint64_t src, uint64_t dst) {
         if (e != ERROR_SUCCESS) {
             return e;
         }
-        e = RegOpenKeyExW(src, name, 0, 0x00020019u, &s2);
+        /* A link is copied as one: followed, one that leads back up would be
+         * copied for ever. */
+        e = RegOpenKeyExW(src, name, REG_OPTION_OPEN_LINK, 0x00020019u, &s2);
         if (e != ERROR_SUCCESS) {
             return e;
         }
-        e = RegCreateKeyExW(dst, name, 0, 0, 0, 0x000F003Fu, 0, &d2, 0);
+        e = RegCreateKeyExW(dst, name, 0, 0, is_link(s2) ? REG_OPTION_CREATE_LINK : 0u, 0x000F003Fu, 0, &d2, 0);
         if (e == ERROR_SUCCESS) {
             e = copy_tree(s2, d2);
             (void)RegCloseKey(d2);
@@ -1546,37 +1568,185 @@ LONG32 RegNotifyChangeKeyValue(uint64_t h, BOOL32 subtree, uint32_t filter, uint
     return st == VIBEOS_STATUS_PENDING ? ERROR_SUCCESS : err_of(st);
 }
 
-/* What needs the registry's service side that is not written: saving and loading hives by hand, and
- * keys' security (WO-092, WO-096). Refused by name. */
-LONG32 RegSaveKeyA(uint64_t h, const char *file, const void *sa) {
-    (void)h;
-    (void)file;
+/* ---- hives in files of a program's (WO-096) ------------------------------------------------ */
+
+static void attributes_of(uint64_t oa[6], vibeos_ustring_t *us, uint64_t root) {
+    oa[0] = 48u;
+    oa[1] = root;
+    oa[2] = (uint64_t)(uintptr_t)us;
+    oa[3] = OBJ_CASE_INSENSITIVE;
+    oa[4] = oa[5] = 0;
+}
+
+static void string_of(vibeos_ustring_t *us, const uint16_t *s) {
+    us->Length = us->MaximumLength = (uint16_t)(wlen(s) * 2u);
+    us->Buffer = (vibeos_wchar_t *)(uintptr_t)s;
+}
+
+/* The file `name`, opened as `disposition` says. */
+static LONG32 hive_file(const uint16_t *name, uint32_t access, uint32_t disposition, uint64_t *file) {
+    vibeos_nt_iosb_t iosb;
+    vibeos_ustring_t us;
+    uint64_t oa[6];
+    LONG32 e;
+
+    if (!name || !RtlDosPathNameToNtPathName_U((const vibeos_wchar_t *)name, &us, 0, 0)) {
+        return ERROR_INVALID_PARAMETER;
+    }
+    attributes_of(oa, &us, 0u);
+    e = err_of(NtCreateFile(file, access | 0x00100000u /* SYNCHRONIZE */, oa, &iosb, 0, 0x80u, 0u, disposition,
+                            0x60u /* synchronous, not a directory */, 0, 0u));
+    RtlFreeUnicodeString(&us);
+    return e;
+}
+
+LONG32 RegSaveKeyW(uint64_t h, const uint16_t *file, const void *sa) {
+    uint64_t k, f;
+    LONG32 e = real_key(h, &k);
+
     (void)sa;
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    if (e == ERROR_SUCCESS) {
+        e = hive_file(file, 0x40000000u /* GENERIC_WRITE */, 2u /* FILE_CREATE: never over another */, &f);
+    }
+    if (e == ERROR_SUCCESS) {
+        e = err_of(NtSaveKey(k, f));
+        (void)NtClose(f);
+    }
+    return e;
+}
+
+LONG32 RegRestoreKeyW(uint64_t h, const uint16_t *file, uint32_t flags) {
+    uint64_t k, f;
+    LONG32 e = real_key(h, &k);
+
+    if (e == ERROR_SUCCESS) {
+        e = hive_file(file, 0x80000000u /* GENERIC_READ */, 1u /* FILE_OPEN */, &f);
+    }
+    if (e == ERROR_SUCCESS) {
+        e = err_of(NtRestoreKey(k, f, flags));
+        (void)NtClose(f);
+    }
+    return e;
+}
+
+LONG32 RegLoadKeyW(uint64_t h, const uint16_t *sub, const uint16_t *file) {
+    vibeos_ustring_t name, path;
+    uint64_t target[6], source[6], root;
+    LONG32 e = real_key(h, &root);
+
+    if (e != ERROR_SUCCESS) {
+        return e;
+    }
+    if (!sub || !file || !RtlDosPathNameToNtPathName_U((const vibeos_wchar_t *)file, &path, 0, 0)) {
+        return ERROR_INVALID_PARAMETER;
+    }
+    string_of(&name, sub);
+    attributes_of(target, &name, root);
+    attributes_of(source, &path, 0u);
+    e = err_of(NtLoadKey(target, source));
+    RtlFreeUnicodeString(&path);
+    return e;
+}
+
+LONG32 RegUnLoadKeyW(uint64_t h, const uint16_t *sub) {
+    vibeos_ustring_t name;
+    uint64_t target[6], root;
+    LONG32 e = real_key(h, &root);
+
+    if (e != ERROR_SUCCESS) {
+        return e;
+    }
+    if (!sub) {
+        return ERROR_INVALID_PARAMETER;
+    }
+    string_of(&name, sub);
+    attributes_of(target, &name, root);
+    return err_of(NtUnloadKey(target));
+}
+
+/* A hive for this program alone, gone with its last handle. A file that is not
+ * there is made, and an empty one is an empty hive, as Windows has it. */
+LONG32 RegLoadAppKeyW(const uint16_t *file, uint64_t *out, uint32_t sam, uint32_t options, uint32_t reserved) {
+    static const uint16_t a[] = u"\\REGISTRY\\A\\";
+    vibeos_ustring_t name, path;
+    uint64_t target[6], source[6], f;
+    uint16_t key[24];
+    uint32_t i, n, d;
+    NTSTATUS_T st = (NTSTATUS_T)VIBEOS_STATUS_OBJECT_NAME_COLLISION;
+    LONG32 e;
+
+    if (!out || !file || reserved != 0u || (options & ~1u /* REG_PROCESS_APPKEY */) != 0u) {
+        return ERROR_INVALID_PARAMETER;
+    }
+    *out = 0;
+    e = hive_file(file, 0xC0000000u, 3u /* FILE_OPEN_IF */, &f);
+    if (e != ERROR_SUCCESS) {
+        return e;
+    }
+    (void)NtClose(f);
+    if (!RtlDosPathNameToNtPathName_U((const vibeos_wchar_t *)file, &path, 0, 0)) {
+        return ERROR_INVALID_PARAMETER;
+    }
+    for (n = 0; a[n]; n++) {
+        key[n] = a[n];
+    }
+    /* The key's name is nobody's business: the first number nobody has. */
+    for (i = 0; i < 100u && st == (NTSTATUS_T)VIBEOS_STATUS_OBJECT_NAME_COLLISION; i++) {
+        d = n;
+        key[d++] = (uint16_t)('0' + i / 10u);
+        key[d++] = (uint16_t)('0' + i % 10u);
+        key[d] = 0;
+        string_of(&name, key);
+        attributes_of(target, &name, 0u);
+        attributes_of(source, &path, 0u);
+        st = NtLoadKeyEx(target, source, 0x10u /* REG_APP_HIVE */, 0, 0, sam & ~KEY_WOW64_MASK, out, 0);
+    }
+    RtlFreeUnicodeString(&path);
+    return err_of(st);
+}
+
+/* The ANSI forms: the names widened. */
+static const uint16_t *widened(const char *s, uint16_t *w) {
+    uint32_t n = s ? alen(s) : NAME_UNITS;
+
+    if (n >= NAME_UNITS) {
+        return 0;
+    }
+    w[widen_n(s, n, w)] = 0;
+    return w;
+}
+
+LONG32 RegSaveKeyA(uint64_t h, const char *file, const void *sa) {
+    uint16_t w[NAME_UNITS];
+
+    return RegSaveKeyW(h, widened(file, w), sa);
+}
+
+LONG32 RegRestoreKeyA(uint64_t h, const char *file, uint32_t flags) {
+    uint16_t w[NAME_UNITS];
+
+    return RegRestoreKeyW(h, widened(file, w), flags);
 }
 
 LONG32 RegLoadKeyA(uint64_t h, const char *sub, const char *file) {
-    (void)h;
-    (void)sub;
-    (void)file;
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    uint16_t s[NAME_UNITS], f[NAME_UNITS];
+
+    return RegLoadKeyW(h, widened(sub, s), widened(file, f));
 }
 
 LONG32 RegUnLoadKeyA(uint64_t h, const char *sub) {
-    (void)h;
-    (void)sub;
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    uint16_t w[NAME_UNITS];
+
+    return RegUnLoadKeyW(h, widened(sub, w));
 }
 
 LONG32 RegLoadAppKeyA(const char *file, uint64_t *out, uint32_t sam, uint32_t options, uint32_t reserved) {
-    (void)file;
-    (void)out;
-    (void)sam;
-    (void)options;
-    (void)reserved;
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    uint16_t w[NAME_UNITS];
+
+    return RegLoadAppKeyW(widened(file, w), out, sam, options, reserved);
 }
 
+/* Keys have no security of their own (WO-092). Refused by name. */
 LONG32 RegSetKeySecurity(uint64_t h, uint32_t info, const void *sd) {
     (void)h;
     (void)info;

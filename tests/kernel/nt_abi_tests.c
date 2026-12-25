@@ -1123,6 +1123,18 @@ static void t_namespace(void) {
     expect(OPENDIR(&h, oattr_in(h, 0, 0)) == VIBEOS_STATUS_OBJECT_NAME_INVALID && OPENDIR(&h, oattr_in(dir, "", 0)) == 0 &&
                openevent(oattr_in(h, "sub\\e", 0)) == 0, "an empty name in a directory is the directory");
     (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
+    expect(mkevent(&h, oattr_in(0xDEAD0u, "", 0)) == 0 && openevent(oattr_in(h, "", 0)) == VIBEOS_STATUS_OBJECT_TYPE_MISMATCH &&
+               mkevent(&e2, oattr_in(0xDEAD0u, "x", 0)) == VIBEOS_STATUS_INVALID_HANDLE,
+           "what has no name is made in no directory, and opened in one");
+    (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
+    /* Two names that are one to who does not mind case: the later. */
+    expect(mkevent(&h, oattr("\\BaseNamedObjects\\d\\two", 0)) == 0 &&
+               MKDIR(&e2, oattr("\\BaseNamedObjects\\d\\Two", 0)) == 0 &&
+               openevent(oattr("\\BaseNamedObjects\\d\\TWO", VIBEOS_OBJ_CASE_INSENSITIVE)) ==
+                   VIBEOS_STATUS_OBJECT_TYPE_MISMATCH &&
+               openevent(oattr("\\BaseNamedObjects\\d\\two", 0)) == 0, "of two in different cases, the later");
+    (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, e2, 0, 0, 0, 0);
     /* Links. */
     expect(OPENLINK(&link, oattr("\\BaseNamedObjects\\Local", 0)) == 0 &&
                openevent(oattr_in(link, "d\\sub\\e", 0)) == VIBEOS_STATUS_OBJECT_TYPE_MISMATCH &&
@@ -2831,6 +2843,8 @@ static long spawn_with(uint64_t params, uint32_t pflags, uint32_t tflags, uint64
     return nt(VIBEOS_NT_NR_NtCreateUserProcess, ph, 0, 0, 0, 0);
 }
 
+static int killed(int slot);
+
 static void t_spawn_extra(void) {
     static const char image[] = "\\??\\C:\\nowhere.exe";
     const uint32_t n = (uint32_t)sizeof(image) - 1u;
@@ -2881,6 +2895,46 @@ static void t_spawn_extra(void) {
     expect(spawn_with(params, 0, 0, 0, list) == gone &&
                spawn_with(params, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
            "the image's name is the attribute's");
+}
+
+/* A child is started before its handles are made, and the caller may have no
+ * room for them: it is told there is no process, and there is none (M-293). */
+static void t_spawn_quota(void) {
+    static const char image[] = "\\??\\C:\\win\\kid.exe";
+    const uint32_t n = (uint32_t)sizeof(image) - 1u;
+    uint64_t params, name, h = 0;
+    const int me = fresh(59);
+    uint32_t i, pid, kids = 0, left = 0;
+    long r = ST(VIBEOS_STATUS_SUCCESS);
+    uint8_t *p;
+
+    kf_fs_add("/win", 0, 0, 1);
+    kf_fs_add("/win/kid.exe", "MZ", 2, 0);
+    params = kf_ualloc(VIBEOS_RUPP_SIZE);
+    name = kf_ualloc(2u * n);
+    ks_image(me)->entry = kf_ualloc(16);
+    p = (uint8_t *)kf_uptr(params);
+    memset(p, 0, VIBEOS_RUPP_SIZE);
+    p[VIBEOS_RUPP_FLAGS] = VIBEOS_RUPP_FLAG_NORMALIZED;
+    for (i = 0; i < n; i++) {
+        ((uint16_t *)kf_uptr(name))[i] = (uint16_t)(uint8_t)image[i];
+    }
+    p[VIBEOS_RUPP_IMAGE_PATH] = p[VIBEOS_RUPP_IMAGE_PATH + 2u] = (uint8_t)(2u * n);
+    memcpy(&p[VIBEOS_RUPP_IMAGE_PATH + 8u], &name, 8u);
+    for (i = 0; i < 300u && r == ST(VIBEOS_STATUS_SUCCESS); i++) {
+        r = create_event(&h, VIBEOS_EVENT_ALL_ACCESS, 0, VIBEOS_NT_NOTIFICATION_EVENT, 0);
+    }
+    r = spawn_with(params, 0, 0, 0, 0);
+    expect(r == ST(VIBEOS_STATUS_QUOTA_EXCEEDED), "no room for a handle to the child");
+    for (pid = 1; pid < 65536u; pid++) {
+        const int slot = ks_task_by_pid(pid);
+
+        if (slot >= 0 && slot != me && ks_id(slot)->ppid == ks_id(me)->pid) {
+            kids++;
+            left += !killed(slot);
+        }
+    }
+    expect(kids == 1u && left == 0u, "and the child that was started is ended");
 }
 
 /* ThreadNameInformation: what a thread is called (WO-020). */
@@ -4894,6 +4948,211 @@ static void t_reg_keys(void) {
                query_value(k, "Answer", 2, buf, 256, &got) == ST(VIBEOS_STATUS_KEY_DELETED),
            "NtDeleteKey, and its handle answers STATUS_KEY_DELETED");
     (void)nt(VIBEOS_NT_NR_NtClose, k, 0, 0, 0, 0);
+    nt_reg_restart();
+}
+
+static long set_link(uint64_t h, const char *name, uint32_t type, const char *target) {
+    uint16_t w[256];
+    uint32_t n = (uint32_t)strlen(target), i;
+
+    for (i = 0; i < n; i++) {
+        w[i] = (uint16_t)(unsigned char)target[i];
+    }
+    return set_value(h, name, type, w, n * 2u);
+}
+
+static long open_link(uint64_t *h, uint64_t root, const char *path) {
+    uint64_t out = kf_ualloc(8);
+    long r = nt(VIBEOS_NT_NR_NtOpenKey, out, 0x000F003Fu, oattr_in(root, path, VIBEOS_OBJ_OPENLINK), 0, 0);
+
+    *h = *(uint64_t *)kf_uptr(out);
+    return r;
+}
+
+/* Symbolic keys (WO-085). */
+static void t_reg_links(void) {
+    static const char target[] = "\\Registry\\Machine\\Software\\LinkTest\\Target";
+    uint64_t root, link, k, out, buf = kf_ualloc(256);
+    uint32_t disp = 0, got = 0, one = 1u;
+    int me = fresh(66);
+
+    nt_reg_restart();
+    (void)create_key(&root, 0x000F003Fu, 0, "\\Registry\\Machine\\Software\\LinkTest", 0, &disp);
+    expect(create_key(&link, 0x000F003Fu, root, "link", 2u /* REG_OPTION_CREATE_LINK */, &disp) ==
+                   ST(VIBEOS_STATUS_SUCCESS) && disp == 1u,
+           "REG_OPTION_CREATE_LINK makes a symbolic key");
+    expect(open_key(&k, 0x20019u, root, "link") == ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND) && k == 0u,
+           "one pointed nowhere leads nowhere, and the handle reads 0");
+    expect(set_link(link, "SymbolicLinkValue", VIBEOS_REG_SZ, target) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               set_link(link, "Other", VIBEOS_REG_LINK, target) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               set_link(link, "symboliclinkvalue", VIBEOS_REG_LINK, target) == ST(VIBEOS_STATUS_SUCCESS),
+           "it takes SymbolicLinkValue of type REG_LINK and nothing else");
+    expect(open_key(&k, 0x20019u, root, "link") == ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND),
+           "its target does not exist yet");
+    expect(create_key(&k, 0x000F003Fu, root, "link", 0, &disp) == ST(VIBEOS_STATUS_SUCCESS) && disp == 1u &&
+               set_value(k, "Value", VIBEOS_REG_DWORD, &one, 4) == ST(VIBEOS_STATUS_SUCCESS),
+           "creating through the link creates the target");
+    (void)nt(VIBEOS_NT_NR_NtClose, k, 0, 0, 0, 0);
+    expect(open_key(&k, 0x000F003Fu, 0, target) == ST(VIBEOS_STATUS_SUCCESS) &&
+               query_value(k, "Value", 2, buf, 256, &got) == ST(VIBEOS_STATUS_SUCCESS) &&
+               query_value(k, "SymbolicLinkValue", 2, buf, 256, &got) == ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND),
+           "and the target it is");
+    (void)create_key(&k, 0x000F003Fu, k, "Below", 0, &disp);
+    expect(open_key(&k, 0x20019u, root, "link\\Below") == ST(VIBEOS_STATUS_SUCCESS) &&
+               query_key(k, 3, buf, 256, &got) == ST(VIBEOS_STATUS_SUCCESS) &&
+               wide_is((const uint8_t *)kf_uptr(buf) + 4, *(const uint32_t *)kf_uptr(buf),
+                       "\\REGISTRY\\MACHINE\\SOFTWARE\\LinkTest\\Target\\Below"),
+           "a link in the middle of a path is followed, and what follows it kept");
+    expect(open_link(&k, root, "link") == ST(VIBEOS_STATUS_SUCCESS) &&
+               query_value(k, "SymbolicLinkValue", 2, buf, 256, &got) == ST(VIBEOS_STATUS_SUCCESS) &&
+               *(const uint32_t *)((const uint8_t *)kf_uptr(buf) + 4) == VIBEOS_REG_LINK,
+           "OBJ_OPENLINK opens the link itself");
+    expect(open_link(&k, root, "link\\Below") == ST(VIBEOS_STATUS_SUCCESS), "and still goes through one on the way");
+    expect(create_key(&k, 0x000F003Fu, root, "link", 2u, &disp) == ST(VIBEOS_STATUS_OBJECT_NAME_COLLISION) &&
+               k == 0u,
+           "a link is not made over a key");
+    (void)set_link(link, "SymbolicLinkValue", VIBEOS_REG_LINK, "Target");
+    expect(open_key(&k, 0x20019u, root, "link") == ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND),
+           "a target that is no whole path leads nowhere");
+    (void)set_link(link, "SymbolicLinkValue", VIBEOS_REG_LINK, "\\Registry\\Machine\\Software\\LinkTest\\link\\on");
+    expect(open_key(&k, 0x20019u, root, "link") == ST(VIBEOS_STATUS_NAME_TOO_LONG), "a link through itself ends");
+    /* And one straight to itself, whose path never grows. */
+    (void)set_link(link, "SymbolicLinkValue", VIBEOS_REG_LINK, "\\Registry\\Machine\\Software\\LinkTest\\link");
+    expect(open_key(&k, 0x20019u, root, "link") == ST(VIBEOS_STATUS_NAME_TOO_LONG), "a link to itself ends too");
+    out = kf_ualloc(8);
+    *(uint64_t *)kf_uptr(out) = 0xDEADBEEFu;
+    expect(nt(VIBEOS_NT_NR_NtOpenKey, out, 0x20019u, oattr("\\Registry\\Machine\\None", 0), 0, 0) ==
+                   ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND) && *(uint64_t *)kf_uptr(out) == 0u,
+           "an open that is refused writes 0 where the handle goes");
+    (void)set_link(link, "SymbolicLinkValue", VIBEOS_REG_LINK, target);
+
+    /* Saved as what it is. */
+    (void)nt(VIBEOS_NT_NR_NtFlushKey, link, 0, 0, 0, 0);
+    nt_reg_restart();
+    expect(open_key(&k, 0x000F003Fu, 0, "\\Registry\\Machine\\Software\\LinkTest\\link\\Below") ==
+               ST(VIBEOS_STATUS_SUCCESS),
+           "a link is still one after a reboot");
+
+    /* What a link leads to is judged, not where the link is. */
+    ks_ps(me)->cred.uid = ks_ps(me)->cred.euid = 1000u;
+    expect(open_key(&k, 0x000F003Fu, 0, "\\Registry\\Machine\\Software\\LinkTest\\link") ==
+                   ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               create_key(&k, 0x20019u, 0, "\\Registry\\Machine\\Software\\LinkTest\\link\\Mine", 0, &disp) ==
+                   ST(VIBEOS_STATUS_ACCESS_DENIED),
+           "an unprivileged caller writes no machine key through a link");
+    expect(create_key(&link, 0x000F003Fu, 0, "\\Registry\\User\\.Default\\Trap", 2u, &disp) ==
+                   ST(VIBEOS_STATUS_SUCCESS) &&
+               set_link(link, "SymbolicLinkValue", VIBEOS_REG_LINK, target) == ST(VIBEOS_STATUS_SUCCESS),
+           "a user makes links in his own hive");
+    ks_ps(me)->cred.uid = ks_ps(me)->cred.euid = 0u;
+    expect(open_key(&k, 0x000F003Fu, 0, "\\Registry\\User\\S-1-22-1-1000\\Trap") ==
+               ST(VIBEOS_STATUS_ACCESS_DENIED),
+           "and the superuser does not follow one out of it");
+    (void)set_link(link, "SymbolicLinkValue", VIBEOS_REG_LINK, "\\Registry\\User\\S-1-22-1-1000\\Software");
+    expect(open_key(&k, 0x20019u, 0, "\\Registry\\User\\S-1-22-1-1000\\Trap") == ST(VIBEOS_STATUS_SUCCESS),
+           "though within it he does");
+    expect(open_link(&k, 0, "\\Registry\\User\\S-1-22-1-1000\\Trap") == ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtDeleteKey, k, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               open_key(&k, 0x20019u, 0, "\\Registry\\User\\S-1-22-1-1000\\Software") ==
+                   ST(VIBEOS_STATUS_SUCCESS),
+           "deleting a link leaves what it led to");
+    fresh(66);
+    nt_reg_restart();
+}
+
+/* Hives in a program's files (WO-096). */
+static long load_app(uint64_t *h, const char *key, const char *file, uint32_t access) {
+    uint64_t out = kf_ualloc(8);
+    uint64_t rest[4] = { 0, access, out, 0 };
+    long r;
+
+    kf_next_sp(stack_args(rest, 4));
+    r = nt(VIBEOS_NT_NR_NtLoadKeyEx, oattr(key, 0), oattr(file, 0), 0x10u, 0, 0);
+    *h = *(uint64_t *)kf_uptr(out);
+    return r;
+}
+
+static void t_reg_hives(void) {
+    static const char hive[] = "\\??\\C:\\tmp\\saved.hiv";
+    uint64_t k, k2, sub, f, info = 0, buf = kf_ualloc(256);
+    uint32_t disp = 0, got = 0, one = 1u;
+    int me = fresh(66);
+
+    nt_reg_restart();
+    (void)create_key(&k, 0x000F003Fu, 0, "\\Registry\\Machine\\Software\\ToSave", 0, &disp);
+    (void)set_value(k, "One", VIBEOS_REG_DWORD, &one, 4);
+    (void)create_key(&sub, 0x000F003Fu, k, "Sub", 0, &disp);
+    expect(create_file(&f, &info, 0xC0000000u, hive, 2u, 0x60u) == ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtSaveKey, k, f, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "NtSaveKey writes a key to a file");
+    expect(nt(VIBEOS_NT_NR_NtSaveKey, k, k, 0, 0, 0) == ST(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH), "and to nothing else");
+    (void)nt(VIBEOS_NT_NR_NtDeleteKey, sub, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, sub, 0, 0, 0, 0);
+    expect(nt(VIBEOS_NT_NR_NtRestoreKey, k, f, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               open_key(&sub, 0x20019u, k, "Sub") == ST(VIBEOS_STATUS_SUCCESS),
+           "NtRestoreKey gives a key what the file holds");
+    (void)nt(VIBEOS_NT_NR_NtClose, sub, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, f, 0, 0, 0, 0);
+
+    expect(nt(VIBEOS_NT_NR_NtLoadKey, oattr("\\Registry\\Machine\\Software\\Deep", 0), oattr(hive, 0), 0, 0, 0) ==
+               ST(VIBEOS_STATUS_INVALID_PARAMETER_1),
+           "a hive goes right under Machine or User");
+    expect(nt(VIBEOS_NT_NR_NtLoadKey, oattr("\\Registry\\Machine\\Loaded", 0), oattr(hive, 0), 0, 0, 0) ==
+               ST(VIBEOS_STATUS_SUCCESS) &&
+               open_key(&k2, 0x000F003Fu, 0, "\\Registry\\Machine\\Loaded") == ST(VIBEOS_STATUS_SUCCESS) &&
+               query_value(k2, "One", 2, buf, 256, &got) == ST(VIBEOS_STATUS_SUCCESS),
+           "NtLoadKey puts it there");
+    expect(nt(VIBEOS_NT_NR_NtLoadKey, oattr("\\Registry\\Machine\\Loaded", 0), oattr(hive, 0), 0, 0, 0) !=
+                   ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtDeleteKey, k2, 0, 0, 0, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED),
+           "once, and it is not deleted as a key is");
+    (void)set_value(k2, "Two", VIBEOS_REG_DWORD, &one, 4);
+    expect(open_key(&sub, 0x20019u, k2, "Sub") == ST(VIBEOS_STATUS_SUCCESS), "with its subkeys");
+    (void)nt(VIBEOS_NT_NR_NtClose, k2, 0, 0, 0, 0);
+    expect(nt(VIBEOS_NT_NR_NtUnloadKey, oattr("\\Registry\\Machine\\Loaded", 0), 0, 0, 0, 0) ==
+               ST(VIBEOS_STATUS_CANNOT_DELETE),
+           "NtUnloadKey refuses while a key under it is open");
+    (void)nt(VIBEOS_NT_NR_NtClose, sub, 0, 0, 0, 0);
+    expect(nt(VIBEOS_NT_NR_NtUnloadKey, oattr("\\Registry\\Machine\\Software", 0), 0, 0, 0, 0) ==
+               ST(VIBEOS_STATUS_INVALID_PARAMETER),
+           "a key that is no hive's top is not unloaded");
+    expect(nt(VIBEOS_NT_NR_NtUnloadKey, oattr("\\Registry\\Machine\\Loaded", 0), 0, 0, 0, 0) ==
+                   ST(VIBEOS_STATUS_SUCCESS) &&
+               open_key(&k2, 0x20019u, 0, "\\Registry\\Machine\\Loaded") == ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND),
+           "and then takes it away");
+
+    /* A program's own, and what the unload wrote. */
+    expect(load_app(&k2, "\\Registry\\A\\Mine", hive, 0x000F003Fu) == ST(VIBEOS_STATUS_SUCCESS) &&
+               query_value(k2, "Two", 2, buf, 256, &got) == ST(VIBEOS_STATUS_SUCCESS),
+           "a change to a loaded hive is in its file, and REG_APP_HIVE loads it under A");
+    expect(open_key(&sub, 0x20019u, 0, "\\Registry\\A\\Mine") == ST(VIBEOS_STATUS_ACCESS_DENIED),
+           "where nobody opens it by name");
+    (void)set_value(k2, "Three", VIBEOS_REG_DWORD, &one, 4);
+    (void)nt(VIBEOS_NT_NR_NtClose, k2, 0, 0, 0, 0);
+    expect(load_app(&k2, "\\Registry\\A\\Mine", hive, 0x20019u) == ST(VIBEOS_STATUS_SUCCESS) &&
+               query_value(k2, "Three", 2, buf, 256, &got) == ST(VIBEOS_STATUS_SUCCESS),
+           "it goes with its last handle, written");
+    (void)nt(VIBEOS_NT_NR_NtClose, k2, 0, 0, 0, 0);
+
+    /* The machine's own hive holds none of it. */
+    (void)nt(VIBEOS_NT_NR_NtLoadKey, oattr("\\Registry\\Machine\\Loaded", 0), oattr(hive, 0), 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtFlushKey, k, 0, 0, 0, 0);
+    nt_reg_restart();
+    expect(open_key(&k2, 0x20019u, 0, "\\Registry\\Machine\\Loaded") == ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND),
+           "a loaded hive is not saved in the machine's");
+
+    ks_ps(me)->cred.uid = ks_ps(me)->cred.euid = 1000u;
+    expect(nt(VIBEOS_NT_NR_NtLoadKey, oattr("\\Registry\\Machine\\Loaded", 0), oattr(hive, 0), 0, 0, 0) ==
+                   ST(VIBEOS_STATUS_PRIVILEGE_NOT_HELD) &&
+               nt(VIBEOS_NT_NR_NtUnloadKey, oattr("\\Registry\\Machine\\Loaded", 0), 0, 0, 0, 0) ==
+                   ST(VIBEOS_STATUS_PRIVILEGE_NOT_HELD) &&
+               open_key(&k, 0x20019u, 0, "\\Registry\\Machine\\Software") == ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtSaveKey, k, k, 0, 0, 0) == ST(VIBEOS_STATUS_PRIVILEGE_NOT_HELD),
+           "loading, unloading and saving are the superuser's");
+    ks_ps(me)->cred.fsuid = 1000u;
+    expect(load_app(&k2, "\\Registry\\A\\Mine", hive, 0x20019u) == ST(VIBEOS_STATUS_ACCESS_DENIED),
+           "and a program's own hive is a file it may write");
+    fresh(66);
     nt_reg_restart();
 }
 
@@ -6960,6 +7219,7 @@ int test_nt_abi(void) {
     t_thread_nproc();
     t_remote_thread();
     t_spawn_extra();
+    t_spawn_quota();
     t_thread_name();
     t_thread_info();
     t_timers();
@@ -6977,6 +7237,8 @@ int test_nt_abi(void) {
     t_prefetch();
     t_remote_memory();
     t_reg_keys();
+    t_reg_links();
+    t_reg_hives();
     t_reg_settle();
     t_reg_watch();
     t_reg_full_table();

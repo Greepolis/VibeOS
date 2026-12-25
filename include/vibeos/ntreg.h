@@ -34,6 +34,7 @@
 #define VIBEOS_REG_EXPAND_SZ 2u
 #define VIBEOS_REG_BINARY    3u
 #define VIBEOS_REG_DWORD     4u
+#define VIBEOS_REG_LINK      6u
 #define VIBEOS_REG_MULTI_SZ  7u
 #define VIBEOS_REG_QWORD     11u
 
@@ -69,6 +70,12 @@ typedef struct {
 #define VIBEOS_REG_OPENED  2u
 /* A key that is not saved: it and everything under it go at a reboot. */
 #define VIBEOS_REG_VOLATILE 0x1u
+/* A symbolic key (WO-085): it holds one value, SymbolicLinkValue of type
+ * VIBEOS_REG_LINK, the whole path of the key it stands for. */
+#define VIBEOS_REG_SYMBOLIC 0x2u
+/* The top of a hive of its own (WO-096): not saved with the key it is under,
+ * and gone only by vibeos_reg_unmount. */
+#define VIBEOS_REG_MOUNT    0x4u
 
 void vibeos_reg_init(const vibeos_reg_env_t *env);
 /* Everything given back to the environment; init may follow again. Every
@@ -87,7 +94,25 @@ uint32_t vibeos_reg_open(vibeos_reg_key_t from, const uint16_t *path, uint32_t n
  * volatile children (STATUS_CHILD_MUST_BE_VOLATILE). */
 uint32_t vibeos_reg_create(vibeos_reg_key_t from, const uint16_t *path, uint32_t n,
                            uint32_t options, vibeos_reg_key_t *out, uint32_t *disposition);
+/* The first symbolic key `path` goes through, before it is opened or made: the
+ * core never follows one itself, because where it leads has to be judged as if
+ * the caller had named it. VIBEOS_STATUS_REPARSE with the target in `target`
+ * (*units of `cap`), what is left of the path at *rest and the hive the link
+ * is in - its ancestor two levels below \Registry, not referenced - in
+ * *hive; SUCCESS when there is none. With `open_link` the last component is
+ * not followed. A link nobody has pointed anywhere is
+ * STATUS_OBJECT_NAME_NOT_FOUND. */
+uint32_t vibeos_reg_link_at(vibeos_reg_key_t from, const uint16_t *path, uint32_t n, int open_link,
+                            uint16_t *target, uint32_t cap, uint32_t *units, uint32_t *rest,
+                            vibeos_reg_key_t *hive);
 void vibeos_reg_ref(vibeos_reg_key_t k);
+/* A hive's top: has anything under it changed since this was last asked with
+ * `clear`; is anything under it referenced, past the one reference its owner
+ * holds; and take it away, that reference with it. The last answers
+ * STATUS_CANNOT_DELETE while somebody holds a key. */
+int vibeos_reg_dirty(vibeos_reg_key_t k, int clear);
+int vibeos_reg_held(vibeos_reg_key_t k);
+uint32_t vibeos_reg_unmount(vibeos_reg_key_t k);
 void vibeos_reg_unref(vibeos_reg_key_t k);
 /* A key with subkeys is not deleted (STATUS_CANNOT_DELETE); \Registry and its
  * two children never are. */

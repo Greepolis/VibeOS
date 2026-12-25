@@ -38,7 +38,9 @@ RegFlushKey
 RegGetValueA
 RegGetValueW
 RegLoadAppKeyA
+RegLoadAppKeyW
 RegLoadKeyA
+RegLoadKeyW
 RegLoadMUIStringA
 RegLoadMUIStringW
 RegNotifyChangeKeyValue
@@ -54,7 +56,10 @@ RegQueryValueExA
 RegQueryValueExW
 RegQueryValueW
 RegRenameKey
+RegRestoreKeyA
+RegRestoreKeyW
 RegSaveKeyA
+RegSaveKeyW
 RegSetKeySecurity
 RegSetKeyValueA
 RegSetKeyValueW
@@ -63,6 +68,7 @@ RegSetValueExA
 RegSetValueExW
 RegSetValueW
 RegUnLoadKeyA
+RegUnLoadKeyW
 SetSecurityDescriptorDacl
 InitializeAcl
 GetFileSecurityW

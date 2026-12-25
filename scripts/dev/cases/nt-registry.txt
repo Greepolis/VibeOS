@@ -97,9 +97,9 @@
 
 ### a hive's depth is bounded within the hive, not along the whole path (M-138)
 --- old
-            if (d == 0u || d > depth + 1u || base + d > VIBEOS_REG_DEPTH_MAX || (nl & 1u) || nl == 0u ||
+            if (link > 1u || d == 0u || d > depth + 1u || base + d > VIBEOS_REG_DEPTH_MAX || (nl & 1u) || nl == 0u ||
 +++ new
-            if (d == 0u || d > depth + 1u || d > VIBEOS_REG_DEPTH_MAX || (nl & 1u) || nl == 0u ||
+            if (link > 1u || d == 0u || d > depth + 1u || d > VIBEOS_REG_DEPTH_MAX || (nl & 1u) || nl == 0u ||
 
 ### a renamed key keeps its old name's hash (M-138)
 --- old

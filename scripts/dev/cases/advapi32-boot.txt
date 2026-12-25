@@ -8,8 +8,8 @@
 
 ### RegCreateKeyEx makes only the last key of a path
 --- old
-        st = NtCreateKey(&next, last ? (sam & ~KEY_WOW64_MASK) : MAXIMUM_ALLOWED, oa, 0, 0, options & 1u,
-                         &d);
+        st = NtCreateKey(&next, last ? (sam & ~KEY_WOW64_MASK) : MAXIMUM_ALLOWED, oa, 0, 0,
+                         options & (last ? 1u | REG_OPTION_CREATE_LINK : 1u), &d);
 +++ new
         st = last ? NtCreateKey(&next, sam & ~KEY_WOW64_MASK, oa, 0, 0, options & 1u, &d)
                   : NtOpenKey(&next, MAXIMUM_ALLOWED, oa);

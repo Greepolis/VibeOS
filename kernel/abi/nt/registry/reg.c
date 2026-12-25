@@ -25,6 +25,10 @@
 #define REG_FLAG_VOLATILE 0x2u
 #define REG_FLAG_DELETED  0x4u
 #define REG_FLAG_PERM     0x8u    /* \Registry, Machine, User: never deleted */
+#define REG_FLAG_LINK     0x10u   /* a symbolic key (WO-085) */
+#define REG_FLAG_MOUNT    0x20u   /* the top of a hive of its own (WO-096) */
+#define REG_FLAG_DIRTY    0x40u   /* and something under it changed */
+#define REG_FLAG_ELSEWHERE (REG_FLAG_VOLATILE | REG_FLAG_MOUNT)   /* not in the hive it is found in */
 #define NONE 0xFFFFFFFFu
 
 /* ---- blobs --------------------------------------------------------------------------- */
@@ -364,6 +368,12 @@ static void touch(uint32_t k) {
     g_keys[k].last_write = g_env.now ? g_env.now() : 0u;
     if (!(g_keys[k].flags & REG_FLAG_VOLATILE)) {
         g_changes++;
+        while (k != NONE && !(g_keys[k].flags & REG_FLAG_MOUNT)) {
+            k = g_keys[k].parent;
+        }
+        if (k != NONE) {
+            g_keys[k].flags |= REG_FLAG_DIRTY;
+        }
     }
 }
 
@@ -551,8 +561,9 @@ static uint32_t g_root = NONE;
 void vibeos_reg_init(const vibeos_reg_env_t *env) {
     static const uint16_t machine[] = { 'M', 'A', 'C', 'H', 'I', 'N', 'E' };
     static const uint16_t user[] = { 'U', 'S', 'E', 'R' };
+    static const uint16_t apps[] = { 'A' };   /* the hives programs load for themselves */
     static const uint16_t registry[] = { 'R', 'E', 'G', 'I', 'S', 'T', 'R', 'Y' };
-    uint32_t i, m, u;
+    uint32_t i, m, u, a;
 
     g_env = *env;
     g_bytes = 0;
@@ -571,7 +582,9 @@ void vibeos_reg_init(const vibeos_reg_env_t *env) {
     g_root = key_new(registry, 8u, REG_FLAG_PERM);
     m = key_new(machine, 7u, REG_FLAG_PERM);
     u = key_new(user, 4u, REG_FLAG_PERM);
+    a = key_new(apps, 1u, REG_FLAG_PERM);
     link_child(g_root, m);
+    link_child(g_root, a);
     link_child(g_root, u);
     g_changes = 0;
 }
@@ -695,12 +708,18 @@ static uint32_t walk(uint32_t s, const uint16_t *path, uint32_t n, int create, u
                 return VIBEOS_STATUS_CHILD_MUST_BE_VOLATILE;
             }
             if (s == g_root) {
-                return VIBEOS_STATUS_ACCESS_DENIED;   /* \Registry has its two keys and no more */
+                return VIBEOS_STATUS_ACCESS_DENIED;   /* \Registry has its own keys and no more */
             }
             if (depth_of(s) + 1u > VIBEOS_REG_DEPTH_MAX) {
                 return VIBEOS_STATUS_INVALID_PARAMETER;
             }
             flags = (options & VIBEOS_REG_VOLATILE) ? REG_FLAG_VOLATILE : 0u;
+            if (options & VIBEOS_REG_SYMBOLIC) {
+                flags |= REG_FLAG_LINK;
+            }
+            if (options & VIBEOS_REG_MOUNT) {
+                flags |= REG_FLAG_MOUNT;
+            }
             c = key_new(path + at, end - at, flags);
             if (c == NONE) {
                 return quota_ok(PAGE) ? VIBEOS_STATUS_INSUFFICIENT_RESOURCES
@@ -752,13 +771,134 @@ uint32_t vibeos_reg_create(vibeos_reg_key_t from, const uint16_t *path, uint32_t
     return open_or_create(from, path, n, 1, options, out, disposition);
 }
 
+static const char g_link_value[] = "SymbolicLinkValue";
+
+static int is_link_value(const uint16_t *name, uint32_t n) {
+    uint32_t i;
+
+    for (i = 0; i < n && g_link_value[i]; i++) {
+        if (vibeos_reg_upcase(name[i]) != vibeos_reg_upcase((uint16_t)(unsigned char)g_link_value[i])) {
+            return 0;
+        }
+    }
+    return i == n && g_link_value[i] == 0;
+}
+
+uint32_t vibeos_reg_link_at(vibeos_reg_key_t from, const uint16_t *path, uint32_t n, int open_link,
+                            uint16_t *target, uint32_t cap, uint32_t *units, uint32_t *rest,
+                            vibeos_reg_key_t *hive) {
+    uint32_t s, st, at = 0;
+
+    lock();
+    st = live(from, &s);
+    while (st == VIBEOS_STATUS_SUCCESS && at < n) {
+        uint32_t end = at;
+        const reg_value_t *v;
+
+        while (end < n && path[end] != '\\') {
+            end++;
+        }
+        /* A name that is wrong or not there is for the open or the create to
+         * answer. */
+        if (!valid_component(end - at) || (s = find_child(s, path + at, end - at)) == NONE) {
+            break;
+        }
+        at = end + 1u;
+        if (!(g_keys[s].flags & REG_FLAG_LINK) || (open_link && end == n)) {
+            continue;
+        }
+        for (v = g_keys[s].vhead; v && v->type != VIBEOS_REG_LINK; v = v->next) {
+        }
+        if (!v || v->data_len < 2u) {
+            st = VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;
+        } else if (v->data_len / 2u > cap) {
+            st = VIBEOS_STATUS_NAME_TOO_LONG;
+        } else {
+            *units = v->data_len / 2u;
+            blob_get(v->data, v->data_len, 0u, target, *units * 2u);
+            *rest = end;
+            while (depth_of(s) > 2u) {
+                s = g_keys[s].parent;
+            }
+            hive->idx = s;
+            hive->gen = g_keys[s].gen;
+            st = VIBEOS_STATUS_REPARSE;
+        }
+    }
+    unlock();
+    return st;
+}
+
+int vibeos_reg_dirty(vibeos_reg_key_t k, int clear) {
+    uint32_t s;
+    int dirty;
+
+    lock();
+    dirty = live(k, &s) == VIBEOS_STATUS_SUCCESS && (g_keys[s].flags & REG_FLAG_DIRTY) != 0u;
+    if (dirty && clear) {
+        g_keys[s].flags &= ~REG_FLAG_DIRTY;
+    }
+    unlock();
+    return dirty;
+}
+
+/* References under `top`, its own one included. */
+static uint64_t refs_under(uint32_t top) {
+    uint64_t n = g_keys[top].refs;
+    uint32_t s = g_keys[top].child;
+
+    while (s != NONE && s != top) {
+        n += g_keys[s].refs;
+        if (g_keys[s].child != NONE) {
+            s = g_keys[s].child;
+            continue;
+        }
+        while (s != top && g_keys[s].sibling == NONE) {
+            s = g_keys[s].parent;
+        }
+        if (s != top) {
+            s = g_keys[s].sibling;
+        }
+    }
+    return n;
+}
+
+int vibeos_reg_held(vibeos_reg_key_t k) {
+    uint32_t s;
+    int held;
+
+    lock();
+    held = live(k, &s) == VIBEOS_STATUS_SUCCESS && refs_under(s) > 1u;
+    unlock();
+    return held;
+}
+
+uint32_t vibeos_reg_unmount(vibeos_reg_key_t k) {
+    uint32_t s, st;
+
+    lock();
+    st = live(k, &s);
+    if (st == VIBEOS_STATUS_SUCCESS && !(g_keys[s].flags & REG_FLAG_MOUNT)) {
+        st = VIBEOS_STATUS_INVALID_PARAMETER;
+    }
+    if (st == VIBEOS_STATUS_SUCCESS && refs_under(s) > 1u) {
+        st = VIBEOS_STATUS_CANNOT_DELETE;
+    }
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        g_keys[s].refs = 0;
+        kill_subtree(s);
+    }
+    unlock();
+    return st;
+}
+
 uint32_t vibeos_reg_delete(vibeos_reg_key_t k) {
     uint32_t s, st;
 
     lock();
     st = live(k, &s);
     if (st == VIBEOS_STATUS_SUCCESS) {
-        if (g_keys[s].flags & REG_FLAG_PERM) {
+        if (g_keys[s].flags & (REG_FLAG_PERM | REG_FLAG_MOUNT)) {
             st = VIBEOS_STATUS_ACCESS_DENIED;
         } else if (g_keys[s].subkeys != 0u) {
             st = VIBEOS_STATUS_CANNOT_DELETE;
@@ -777,7 +917,7 @@ uint32_t vibeos_reg_rename(vibeos_reg_key_t k, const uint16_t *name, uint32_t n)
 
     lock();
     st = live(k, &s);
-    if (st == VIBEOS_STATUS_SUCCESS && (g_keys[s].flags & REG_FLAG_PERM)) {
+    if (st == VIBEOS_STATUS_SUCCESS && (g_keys[s].flags & (REG_FLAG_PERM | REG_FLAG_MOUNT))) {
         st = VIBEOS_STATUS_ACCESS_DENIED;
     }
     if (st == VIBEOS_STATUS_SUCCESS) {
@@ -1048,6 +1188,10 @@ uint32_t vibeos_reg_set(vibeos_reg_key_t k, const uint16_t *name, uint32_t n, ui
     }
     lock();
     st = live(k, &s);
+    if (st == VIBEOS_STATUS_SUCCESS && (g_keys[s].flags & REG_FLAG_LINK) &&
+        (type != VIBEOS_REG_LINK || !is_link_value(name, n))) {
+        st = VIBEOS_STATUS_ACCESS_DENIED;   /* a link holds where it leads and nothing else */
+    }
     if (st == VIBEOS_STATUS_SUCCESS) {
         st = set_locked(s, name, n, type, data, len);
     }
@@ -1232,7 +1376,8 @@ uint32_t vibeos_reg_charge(vibeos_reg_key_t k, uint32_t cost, uint32_t share) {
  *
  * The image: a 32-byte header - "VREG", the version, the record count, the
  * payload's length and its FNV-1a 64 - then the records. A key is
- *   'K' 0 depth:u16 name_len:u16 0:u16 last_write:u64 name
+ *   'K' link:u8 depth:u16 name_len:u16 0:u16 last_write:u64 name
+ * where `link` is 1 for a symbolic key, 0 for any other,
  * at depth 1 for the saved key's children, its parent the nearest key before
  * it at depth - 1; its values follow it, each
  *   'V' 0 name_len:u16 type:u32 data_len:u32 name data
@@ -1316,12 +1461,12 @@ static void out_tree(hive_out_t *o, uint32_t top) {
 
     out_values(o, top);
     while (s != NONE && s != top) {
-        if (!(g_keys[s].flags & REG_FLAG_VOLATILE)) {
+        if (!(g_keys[s].flags & REG_FLAG_ELSEWHERE)) {
             uint8_t h[16];
             uint32_t i;
 
             h[0] = 'K';
-            h[1] = 0;
+            h[1] = (g_keys[s].flags & REG_FLAG_LINK) ? 1u : 0u;
             h[2] = (uint8_t)depth;
             h[3] = (uint8_t)(depth >> 8);
             h[4] = (uint8_t)g_keys[s].name_len;
@@ -1457,7 +1602,7 @@ static uint32_t hive_walk(vibeos_reg_fetch_t fetch, void *ctx, uint64_t len, uin
             }
             at += 12u + nl + dl;
         } else if (tag == 'K') {
-            uint32_t d, nl, i;
+            uint32_t d, nl, i, link;
             uint16_t name[VIBEOS_REG_KEY_NAME_MAX];
 
             if (len - at < 16u || !(p = fetch(ctx, HIVE_HEADER + at, 16u))) {
@@ -1465,10 +1610,11 @@ static uint32_t hive_walk(vibeos_reg_fetch_t fetch, void *ctx, uint64_t len, uin
             }
             d = (uint32_t)rd(p + 2u, 2u);
             nl = (uint32_t)rd(p + 4u, 2u);
+            link = p[1];
             /* Deep as the whole path, not as the hive: the hive hangs two levels
              * down, and a key past the limit left NtQueryKey's path half written
              * (v8 review, M-138). */
-            if (d == 0u || d > depth + 1u || base + d > VIBEOS_REG_DEPTH_MAX || (nl & 1u) || nl == 0u ||
+            if (link > 1u || d == 0u || d > depth + 1u || base + d > VIBEOS_REG_DEPTH_MAX || (nl & 1u) || nl == 0u ||
                 nl / 2u > VIBEOS_REG_KEY_NAME_MAX || len - at - 16u < nl ||
                 ++keys > VIBEOS_REG_KEYS_MAX || !(p = fetch(ctx, HIVE_HEADER + at, 16u + nl))) {
                 return VIBEOS_STATUS_REGISTRY_CORRUPT;
@@ -1489,7 +1635,7 @@ static uint32_t hive_walk(vibeos_reg_fetch_t fetch, void *ctx, uint64_t len, uin
                 if (find_child(parent, name, nl / 2u) != NONE) {
                     return VIBEOS_STATUS_REGISTRY_CORRUPT;   /* a name twice */
                 }
-                c = key_new(name, nl / 2u, 0u);
+                c = key_new(name, nl / 2u, link ? REG_FLAG_LINK : 0u);
                 if (c == NONE) {
                     return VIBEOS_STATUS_INSUFFICIENT_RESOURCES;
                 }
@@ -1522,7 +1668,7 @@ static void drop_saved(uint32_t s) {
     while (c != NONE) {
         uint32_t next = g_keys[c].sibling;
 
-        if (!(g_keys[c].flags & REG_FLAG_VOLATILE)) {
+        if (!(g_keys[c].flags & REG_FLAG_ELSEWHERE)) {
             kill_subtree(c);
         }
         c = next;

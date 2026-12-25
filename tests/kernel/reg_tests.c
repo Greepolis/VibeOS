@@ -524,6 +524,24 @@ static void t_deep_load(void) {
     vibeos_reg_unref(m);
 }
 
+/* A hive of its own goes whole, and not while somebody holds a key of it. */
+static void t_mount(void) {
+    vibeos_reg_key_t root, m, top, sub;
+    uint32_t disp;
+
+    start(0);
+    root = vibeos_reg_root();
+    (void)open_(root, "Machine", &m);
+    expect(create_(m, "Hive", VIBEOS_REG_MOUNT, &top, &disp) == 0 && create_(top, "Sub", 0, &sub, &disp) == 0,
+           "a hive of its own, and a key in it");
+    expect(vibeos_reg_unmount(sub) == VIBEOS_STATUS_INVALID_PARAMETER, "of which only the top is unmounted");
+    expect(vibeos_reg_unmount(top) == VIBEOS_STATUS_CANNOT_DELETE, "and not while a key of it is held");
+    vibeos_reg_unref(sub);
+    expect(vibeos_reg_unmount(top) == 0 && open_(m, "Hive", &top) == VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND,
+           "then it goes, with what is in it");
+    vibeos_reg_unref(m);
+}
+
 int test_reg(void) {
     g_fail = 0;
     t_keys();
@@ -532,6 +550,7 @@ int test_reg(void) {
     t_pool_returns();
     t_hive();
     t_deep_load();
+    t_mount();
     expect(!g_locked, "the lock is free after every call");
     vibeos_reg_fini();
     expect(g_pages == 0, "and fini gives back every page the registry was given");

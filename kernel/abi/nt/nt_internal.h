@@ -63,6 +63,12 @@ int nt_context_fpu_in(uint64_t ctx_u, uint32_t flags);
  * Linux code may share the table without disagreeing about it. The reference
  * returned is the caller's to put. */
 vibeos_file_t *nt_file_get(uint64_t handle, uint32_t need, uint32_t *granted);
+/* The file OBJECT_ATTRIBUTES name, opened to read and write for the kernel to
+ * keep, judged and claimed as the caller's own open of it would be; no handle.
+ * The reference is the caller's (file.c, for key.c's hives). */
+uint32_t nt_file_open_kept(uint64_t oa, vibeos_file_t **f);
+#define NT_FILE_READ_DATA  0x0001u
+#define NT_FILE_WRITE_DATA 0x0002u
 uint64_t nt_handle_of_fd(uint32_t fd);
 
 /* An errno a file operation answered, as the NTSTATUS Windows gives for it. */

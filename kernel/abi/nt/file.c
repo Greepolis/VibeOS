@@ -515,7 +515,6 @@ static uint32_t nt_status_of_walk(long err) {
 
 /* What a file handle may be asked to do (W2's part of the file rights). */
 #define NT_FILE_READ_DATA      0x0001u
-#define NT_FILE_WRITE_DATA     0x0002u
 #define NT_FILE_APPEND_DATA    0x0004u
 #define NT_FILE_WRITE_EA       0x0010u
 #define NT_FILE_EXECUTE        0x0020u
@@ -611,7 +610,7 @@ static int nt_parent_of(const vibeos_path_t *w, vibeos_fs_node_t *dir) {
  * truncated anything. */
 static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa, uint64_t iosb_u,
                              uint32_t share, uint32_t disposition, uint32_t options,
-                             uint32_t file_attributes) {
+                             uint32_t file_attributes, vibeos_file_t **keep) {
     nt_name_t name;
     uint32_t attributes = 0, st, access, flags, info, may;
     char path[VIBEOS_FILE_PATH], root[VIBEOS_PATH_MAX];
@@ -642,6 +641,9 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
         st = VIBEOS_STATUS_OBJECT_NAME_INVALID;
     }
     access = nt_map_access_with(&g_file_type, want);
+    if (st == VIBEOS_STATUS_SUCCESS && keep && (nt_pipe_name(&name) != 0u || nt_slot_name(&name) != 0u)) {
+        return NT_STATUS(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH);
+    }
     if (st == VIBEOS_STATUS_SUCCESS && nt_pipe_name(&name) != 0u) {
         return nt_pipe_open(&name, nt_pipe_name(&name), access, attributes, disposition, options, out, iosb_u);
     }
@@ -833,6 +835,10 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
             return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
         }
     }
+    if (keep) {
+        *keep = f;
+        return NT_STATUS(VIBEOS_STATUS_SUCCESS);
+    }
     st = nt_handle_install(f, access, attributes, &h);
     if (st != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
@@ -856,13 +862,27 @@ static long nt_file_open_or_create(uint64_t out, uint32_t want, uint64_t oa, uin
 
     for (tries = 0; tries < NT_WALK_TRIES; tries++) {
         long r = nt_file_open_or_create_once(out, want, oa, iosb_u, share, disposition, options,
-                                             file_attributes);
+                                             file_attributes, 0);
 
         if (r != -VIBEOS_ESTALE) {
             return r;
         }
     }
     return NT_STATUS(VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND);
+}
+
+uint32_t nt_file_open_kept(uint64_t oa, vibeos_file_t **f) {
+    uint32_t tries;
+
+    for (tries = 0; tries < NT_WALK_TRIES; tries++) {
+        long r = nt_file_open_or_create_once(0, NT_FILE_READ_DATA | NT_FILE_WRITE_DATA, oa, 0, VIBEOS_SHARE_READ,
+                                             NT_FILE_OPEN, NT_FILE_NON_DIRECTORY_FILE, 0u, f);
+
+        if (r != -VIBEOS_ESTALE) {
+            return (uint32_t)r;
+        }
+    }
+    return VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND;
 }
 
 /* NtOpenFile(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock,

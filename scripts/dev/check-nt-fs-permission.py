@@ -38,6 +38,9 @@ ALLOWED = {
     # itself on files no program names, as a walk without credentials is.
     "hive_save": "the registry's own hive files, not a program's request",
     "hive_write": "the registry's own hive files, written for hive_save",
+    # A program's hive (WO-096): the file is the one it opened, by a handle
+    # with FILE_WRITE_DATA or by nt_file_open_kept, which asks for write.
+    "hive_to_file": "writes a file whose open was judged for writing",
 }
 
 

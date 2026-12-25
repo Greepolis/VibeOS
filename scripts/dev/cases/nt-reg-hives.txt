@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Hives in a program's files (WO-096). Host test: t_reg_hives in tests/kernel/nt_abi_tests.c.
+# Target source: kernel/abi/nt/key.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/key.c scripts/dev/cases/nt-reg-hives.txt
+
+### anybody saves and restores
+--- old
+    if (!caller_privileged()) {
+        return NT_STATUS(VIBEOS_STATUS_PRIVILEGE_NOT_HELD);
+    }
+    f = nt_file_get(
++++ new
+    f = nt_file_get(
+
+### anybody loads a hive for the machine
+--- old
+    if (!app && me.euid != 0u) {
++++ new
+    if (0) {
+
+### a hive goes anywhere
+--- old
+vibeos_reg_depth(base) + parts != 2u ||
++++ new
+0 ||
+
+### an own hive is opened by name
+--- old
+(st = vibeos_reg_depth(base) == 0u && app_path(n) ? VIBEOS_STATUS_ACCESS_DENIED : user_path(base, &n))
++++ new
+(st = user_path(base, &n))
+
+### a changed hive is not written when it goes
+--- old
+        st = hive_to_file(g_mount[i].key, g_mount[i].file);
++++ new
+        st = VIBEOS_STATUS_SUCCESS;
+
+### an own hive stays after its last handle
+--- old
+    vibeos_reg_unref(key_of(f));
+    mounts_sweep();
++++ new
+    vibeos_reg_unref(key_of(f));
