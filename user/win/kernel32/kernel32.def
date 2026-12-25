@@ -126,6 +126,7 @@ OpenProcess
 OpenThread
 OpenWaitableTimerA
 OpenWaitableTimerW
+PrefetchVirtualMemory
 PulseEvent
 QueueUserAPC
 RaiseException

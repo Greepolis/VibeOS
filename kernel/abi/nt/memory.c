@@ -1314,7 +1314,48 @@ static long nt_rw_virtual_memory(uint64_t process, uint64_t base, uint64_t buf, 
     return r;
 }
 
+/* NtSetInformationVirtualMemory(ProcessHandle, VmInformationClass,
+ * NumberOfEntries, VirtualAddresses, VmInformation, VmInformationLength).
+ * VmPrefetchInformation alone, and that is advice: what is asked about is
+ * judged as Windows judges it, and the pages come when they are touched. */
+static long nt_set_information_virtual_memory(uint64_t process, uint32_t cls, uint64_t count,
+                                              uint64_t entries, uint64_t info, uint32_t len) {
+    uint64_t range[2];   /* MEMORY_RANGE_ENTRY: VirtualAddress, NumberOfBytes */
+    uint64_t i;
+    nt_mm_t m = NT_MM_NONE;
+    uint32_t st, flags;
+
+    if (cls != 0u) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER_2);
+    }
+    if (info == 0u) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER_5);
+    }
+    if (len != sizeof(flags)) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER_6);
+    }
+    if (count == 0u) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER_3);
+    }
+    if (nt_copy_in(&flags, info, sizeof(flags)) != 0) {
+        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+    }
+    st = nt_mm_get(process, NT_PROCESS_QUERY_INFO, &m);
+    nt_mm_put(&m);
+    for (i = 0; st == VIBEOS_STATUS_SUCCESS && i < count; i++) {
+        if (nt_copy_in(range, entries + i * sizeof(range), sizeof(range)) != 0) {
+            st = VIBEOS_STATUS_ACCESS_VIOLATION;
+        } else if (range[1] == 0u) {
+            st = VIBEOS_STATUS_INVALID_PARAMETER_4;
+        }
+    }
+    return NT_STATUS(st);
+}
+
 #define NT_MEMORY_SERVICES(X) \
+    X(VIBEOS_NT_NR_NtSetInformationVirtualMemory, NtSetInformationVirtualMemory, MINCORE, \
+      PTRS(IN_OPT(3, 16), IN_OPT(4, 4)), \
+      nt_set_information_virtual_memory(ARG(0), NT_ARG32(1), ARG(2), ARG(3), ARG(4), NT_ARG32(5))) \
     X(VIBEOS_NT_NR_NtAllocateVirtualMemory, NtAllocateVirtualMemory, MAP, \
       PTRS(OUT(1, 8), OUT(3, 8)), \
       nt_allocate_virtual_memory(ARG(0), ARG(1), ARG(2), ARG(3), NT_ARG32(4), NT_ARG32(5))) \

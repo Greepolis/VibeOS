@@ -1241,6 +1241,13 @@ uint64_t VirtualQueryEx(uint64_t process, const void *addr, void *info, uint64_t
     return got;
 }
 
+/* Advice: the pages come when they are touched. */
+BOOL32 PrefetchVirtualMemory(uint64_t process, uint64_t count, const void *entries, uint32_t flags) {
+    NTSTATUS_T st = NtSetInformationVirtualMemory(process, 0u, count, entries, &flags, sizeof(flags));
+
+    return st != 0 ? fail(st) : 1;
+}
+
 uint64_t VirtualQuery(const void *addr, void *info, uint64_t len) {
     return VirtualQueryEx(VIBEOS_NT_CURRENT_PROCESS, addr, info, len);
 }

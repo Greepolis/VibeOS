@@ -3259,6 +3259,36 @@ static long vm_rw(uint32_t nr, uint64_t h, uint64_t va, uint64_t buf, uint64_t s
     return r;
 }
 
+static long vm_advise(uint32_t cls, uint64_t count, uint64_t entries, uint64_t info, uint64_t len) {
+    uint64_t rest[2] = { info, len };
+
+    kf_next_sp(stack_args(rest, 2));
+    return nt(VIBEOS_NT_NR_NtSetInformationVirtualMemory, VIBEOS_NT_CURRENT_PROCESS, cls, count, entries, 0);
+}
+
+/* NtSetInformationVirtualMemory: advice, and which argument is wrong. */
+static void t_prefetch(void) {
+    uint64_t e, f;
+
+    fresh(59);
+    e = kf_ualloc(32);
+    f = kf_ualloc(4);
+    ((uint64_t *)kf_uptr(e))[0] = 0u;
+    ((uint64_t *)kf_uptr(e))[1] = 0x1000u;
+    ((uint64_t *)kf_uptr(e))[2] = e;
+    ((uint64_t *)kf_uptr(e))[3] = 0u;
+    *(uint32_t *)kf_uptr(f) = 0u;
+    expect(vm_advise(9u, 1, e, f, 4) == ST(VIBEOS_STATUS_INVALID_PARAMETER_2) &&
+               vm_advise(0, 1, e, 0, 4) == ST(VIBEOS_STATUS_INVALID_PARAMETER_5) &&
+               vm_advise(0, 1, e, f, 8) == ST(VIBEOS_STATUS_INVALID_PARAMETER_6) &&
+               vm_advise(0, 0, e, f, 4) == ST(VIBEOS_STATUS_INVALID_PARAMETER_3) &&
+               vm_advise(0, 1, 0, f, 4) == ST(VIBEOS_STATUS_ACCESS_VIOLATION),
+           "NtSetInformationVirtualMemory names the argument that is wrong");
+    expect(vm_advise(0, 1, e, f, 4) == ST(VIBEOS_STATUS_SUCCESS) &&
+               vm_advise(0, 2, e, f, 4) == ST(VIBEOS_STATUS_INVALID_PARAMETER_4),
+           "a range nobody mapped is fine to advise on, an empty one is not");
+}
+
 /* Another process's memory (docs/abi/windows.md W7 step 1): allocated,
  * written, read, protected and asked about through a process handle, each
  * with the right Windows asks for, and the other process sees what was
@@ -5020,6 +5050,7 @@ static void t_data_sections(void) {
                sb.attributes == 0x08000000u && sb.size == 0x5000u,
            "NtQuerySection: SEC_COMMIT, the size asked for");
     expect(sec_query(s1, 1, 64, &sb) == ST(VIBEOS_STATUS_SECTION_NOT_IMAGE) &&
+               sec_query(s1, 1, 63, &sb) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH) &&
                sec_query(s1, 0, sizeof(sb) - 1u, &sb) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH),
            "an image's information of a data section, a short buffer");
 
@@ -5051,7 +5082,17 @@ static void t_data_sections(void) {
      * whole; private memory is no view. */
     {
         uint32_t old = 0;
-        uint64_t pa = 0, pz = 0x1000u;
+        uint64_t pa = 0, pz = 0x1000u, mem = 0, mz = 0x1000u;
+
+        expect(valloc(&mem, &mz, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   nt(VIBEOS_NT_NR_NtAreMappedFilesTheSame, b1, b1 + 0x1010u, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   nt(VIBEOS_NT_NR_NtAreMappedFilesTheSame, b1, b2, 0, 0, 0) == ST(VIBEOS_STATUS_NOT_SAME_DEVICE) &&
+                   nt(VIBEOS_NT_NR_NtAreMappedFilesTheSame, b1, mem, 0, 0, 0) ==
+                       ST(VIBEOS_STATUS_CONFLICTING_ADDRESSES) &&
+                   nt(VIBEOS_NT_NR_NtAreMappedFilesTheSame, b1, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_ADDRESS),
+               "one view is itself, two of one section are not the same, memory is no file's");
+        mz = 0;
+        (void)vfree(&mem, &mz, VIBEOS_NT_MEM_RELEASE);
 
         expect(vprotect(b2, 0x1000u, VIBEOS_NT_PAGE_READONLY, &old) == ST(VIBEOS_STATUS_SUCCESS) &&
                    old == VIBEOS_NT_PAGE_READWRITE,
@@ -5090,6 +5131,7 @@ static void t_data_sections(void) {
     kf_fs_add("/win", 0, 0, 1);
     kf_fs_add("/win/text.txt", "twelve bytes", 12, 0);
     kf_fs_add("/win/empty.txt", "", 0, 0);
+    kf_fs_add("/win/grow.txt", "abc", 3, 0);
     expect(open_file(&fh, 0x00120089u, "\\??\\C:\\win\\text.txt") == ST(VIBEOS_STATUS_SUCCESS),
            "a text file opened to read");
     expect(sec_create(&s3, 0, 0, VIBEOS_NT_PAGE_READWRITE, 0x08000000u, fh) ==
@@ -5109,6 +5151,22 @@ static void t_data_sections(void) {
                        ST(VIBEOS_STATUS_SUCCESS) &&
                    sec_query(sx, 0, sizeof(sb), &sb) == ST(VIBEOS_STATUS_SUCCESS) && sb.attributes == 0x44000000u,
                "how its pages are cached is kept and reported (WO-077)");
+    }
+    {
+        uint64_t fw = 0, sx = 0, vb = 0, vz = 0;
+
+        expect(open_file(&fw, VIBEOS_GENERIC_READ | VIBEOS_GENERIC_WRITE, "\\??\\C:\\win\\grow.txt") ==
+                       ST(VIBEOS_STATUS_SUCCESS) &&
+                   sec_create(&sx, 0, 0x2000u, VIBEOS_NT_PAGE_WRITECOPY, 0x08000000u, fw) ==
+                       ST(VIBEOS_STATUS_SECTION_TOO_BIG) &&
+                   sec_create(&sx, 0, 0x2000u, VIBEOS_NT_PAGE_READWRITE, 0x08000000u, fw) ==
+                       ST(VIBEOS_STATUS_SUCCESS) &&
+                   sec_create(&sx, 0, 0x2000u, VIBEOS_NT_PAGE_READONLY, 0x08000000u, fw) ==
+                       ST(VIBEOS_STATUS_SUCCESS) &&
+                   sec_map(sx, &vb, ~0ull, &vz, VIBEOS_NT_PAGE_READONLY) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   kf_peek(vb, &y, 1) == 0 && y == 'a' && kf_peek(vb + 0x1FFFu, &y, 1) == 0 && y == 0u &&
+                   sec_unmap(vb) == ST(VIBEOS_STATUS_SUCCESS),
+               "a writable section makes its file as long as it is, and only that one (WO-077)");
     }
     bx = 0;
     zx = 0;
@@ -5527,6 +5585,7 @@ int test_nt_abi(void) {
     t_object_share();
     t_user_share();
     t_virtual_memory();
+    t_prefetch();
     t_remote_memory();
     t_reg_keys();
     t_reg_settle();

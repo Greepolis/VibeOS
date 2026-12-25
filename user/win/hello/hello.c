@@ -1389,6 +1389,8 @@ __declspec(dllimport) int32_t ReadProcessMemory(uint64_t, const void *, void *, 
 __declspec(dllimport) int32_t IsBadReadPtr(const void *p, uintptr_t size);
 __declspec(dllimport) int32_t IsBadWritePtr(void *p, uintptr_t size);
 
+__declspec(dllimport) uint32_t NtAreMappedFilesTheSame(const void *, const void *);
+
 static const char *kernel32_check(void) {
     int64_t ft = 0;
     uint16_t d = 0, t = 0;
@@ -1401,6 +1403,12 @@ static const char *kernel32_check(void) {
     if (!DosDateTimeToFileTime(0x5D98u, 0x93C5u, &ft) || !FileTimeToDosDateTime(&ft, &d, &t) || d != 0x5D98u ||
         t != 0x93C5u || ft != 134426106100000000ll || DosDateTimeToFileTime(0, 0, &ft)) {
         return "NT_HELLO_FAIL k32_dos_time\n";
+    }
+    s1 = GetModuleHandleA("kernel32.dll");
+    s2 = GetModuleHandleA("ntdll.dll");
+    if (!s1 || !s2 || NtAreMappedFilesTheSame((void *)(uintptr_t)s1, (void *)(uintptr_t)(s1 + 0x1000u)) != 0u ||
+        NtAreMappedFilesTheSame((void *)(uintptr_t)s1, (void *)(uintptr_t)s2) != 0xC00000D4u) {
+        return "NT_HELLO_FAIL k32_same_file\n";
     }
     /* WO-077: asked under a handler, so a bad one is an answer and not a fault. */
     {

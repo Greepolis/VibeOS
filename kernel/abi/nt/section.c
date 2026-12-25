@@ -28,6 +28,7 @@
 #define NT_SEC_NOCACHE               0x10000000u
 #define NT_SEC_WRITECOMBINE          0x40000000u
 #define NT_SECTION_QUERY             0x0001u
+#define NT_SECTION_IMAGE_INFO_SIZE   64u   /* SECTION_IMAGE_INFORMATION */
 #define NT_SECTION_MAP_WRITE         0x0002u
 #define NT_SECTION_MAP_READ          0x0004u
 #define NT_SECTION_MAP_EXECUTE       0x0008u
@@ -185,7 +186,7 @@ static long create_data_section(uint64_t out, uint32_t want, uint64_t oa, uint64
             return NT_STATUS(nt_status_of_errno(err));
         }
         if (!ctx.file->ops->truncate ||
-            ctx.file->ops->truncate(ctx.file, (size + 0xFFFull) & ~0xFFFull) != 0) {
+            ctx.file->ops->truncate(ctx.file, size = (size + 0xFFFull) & ~0xFFFull) != 0) {
             vibeos_file_put(ctx.file);
             return NT_STATUS(VIBEOS_STATUS_NO_MEMORY);
         }
@@ -219,9 +220,16 @@ static long create_data_section(uint64_t out, uint32_t want, uint64_t oa, uint64
                 return NT_STATUS(VIBEOS_STATUS_MAPPED_FILE_SIZE_ZERO);
             }
         } else if (size > st.size) {
-            /* Growing the file is a write, and no handle can write yet (W4). */
-            vibeos_file_put(ctx.file);
-            return NT_STATUS(VIBEOS_STATUS_SECTION_TOO_BIG);
+            /* The file is made as long as the section: a write, which only a
+             * writable section asks for and its handle was judged for above. */
+            if (!(protect & (VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_EXECUTE_READWRITE))) {
+                vibeos_file_put(ctx.file);
+                return NT_STATUS(VIBEOS_STATUS_SECTION_TOO_BIG);
+            }
+            if (!ctx.file->ops->truncate || ctx.file->ops->truncate(ctx.file, size) != 0) {
+                vibeos_file_put(ctx.file);
+                return NT_STATUS(VIBEOS_STATUS_DISK_FULL);
+            }
         }
         ctx.shared = 0u;
         /* A file is there already, neither to reserve nor to commit. */
@@ -556,6 +564,50 @@ static long nt_unmap_view_of_section(uint64_t process, uint64_t base) {
     return NT_STATUS(st);
 }
 
+/* The file an image's pages come from, as its regions name it; 0 for one the
+ * page cache does not hold, which is then nobody's equal. Under the mm lock. */
+static uint32_t image_file_of(const vibeos_procstate_t *ps, uint64_t alloc_base) {
+    const vibeos_vma_t *r;
+
+    for (r = ps->mm->vmas.head; r; r = r->next) {
+        if (r->alloc_base == alloc_base && r->backing == VIBEOS_BACKING_FILE && r->backing_id != 0u) {
+            return r->backing_id;
+        }
+    }
+    return 0u;
+}
+
+/* NtAreMappedFilesTheSame(Address1, Address2): whether two addresses are in
+ * one view, or in two images of one file. Two views of data are never the
+ * same, whatever is under them. */
+static long nt_are_mapped_files_the_same(uint64_t a, uint64_t b) {
+    const int me = ks_current();
+    vibeos_procstate_t *ps = me >= 0 && ks_id(me)->is_user ? ks_ps(me) : 0;
+    const vibeos_vma_t *ra, *rb;
+    uint32_t st = VIBEOS_STATUS_NOT_SAME_DEVICE, id;
+
+    if (!ps) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_HANDLE);
+    }
+    ks_mm_lock(ps);
+    ra = vibeos_vma_find(&ps->mm->vmas, a);
+    rb = vibeos_vma_find(&ps->mm->vmas, b);
+    if (!ra || !rb) {
+        st = VIBEOS_STATUS_INVALID_ADDRESS;
+    } else if (!nt_is_view(ra) || !nt_is_view(rb)) {
+        st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;   /* memory, and no file's */
+    } else if (ra->alloc_base == rb->alloc_base) {
+        st = VIBEOS_STATUS_SUCCESS;
+    } else if ((ra->alloc_prot & rb->alloc_prot & VIBEOS_NT_ALLOC_IMAGE) != 0u) {
+        id = image_file_of(ps, ra->alloc_base);
+        if (id != 0u && id == image_file_of(ps, rb->alloc_base)) {
+            st = VIBEOS_STATUS_SUCCESS;
+        }
+    }
+    ks_mm_unlock(ps);
+    return NT_STATUS(st);
+}
+
 /* NtQuerySection(SectionHandle, Class, Buffer, Length, ResultLength):
  * SectionBasicInformation - the attributes and the size. An image's
  * SectionImageInformation is the loader's question, and not asked yet. */
@@ -587,11 +639,13 @@ static long nt_query_section(uint64_t sec_h, uint64_t cls, uint64_t buf, uint64_
     }
     nt_ob_unlock();
     vibeos_file_put(f);
+    /* The length before what the section is, as Windows looks. */
+    if (st != VIBEOS_STATUS_INVALID_HANDLE &&
+        len < ((uint32_t)cls == 1u ? NT_SECTION_IMAGE_INFO_SIZE : sizeof(sbi)) && (uint32_t)cls <= 1u) {
+        return NT_STATUS(VIBEOS_STATUS_INFO_LENGTH_MISMATCH);
+    }
     if (st != 0u) {
         return NT_STATUS(st);
-    }
-    if (len < sizeof(sbi)) {
-        return NT_STATUS(VIBEOS_STATUS_INFO_LENGTH_MISMATCH);
     }
     if (nt_copy_out(buf, &sbi, sizeof(sbi)) != 0 ||
         (ret_len != 0u &&
@@ -602,6 +656,8 @@ static long nt_query_section(uint64_t sec_h, uint64_t cls, uint64_t buf, uint64_
 }
 
 #define NT_SECTION_SERVICES(X) \
+    X(VIBEOS_NT_NR_NtAreMappedFilesTheSame, NtAreMappedFilesTheSame, MINCORE, NOPTR, \
+      nt_are_mapped_files_the_same(ARG(0), ARG(1))) \
     X(VIBEOS_NT_NR_NtCreateSection, NtCreateSection, MAP, PTRS(OUT(0, 8)), \
       nt_create_section(ARG(0), NT_ARG32(1), ARG(2), ARG(3), NT_ARG32(4), NT_ARG32(5), ARG(6))) \
     X(VIBEOS_NT_NR_NtOpenSection, NtOpenSection, MAP, PTRS(OUT(0, 8)), \

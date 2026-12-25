@@ -123,6 +123,8 @@ NT_IMPORT NTSTATUS_T NtProtectVirtualMemory(uint64_t process, uint64_t *base, ui
                                             uint32_t protect, uint32_t *old);
 NT_IMPORT NTSTATUS_T NtQueryVirtualMemory(uint64_t process, uint64_t address, uint32_t cls,
                                           void *buf, uint64_t len, uint64_t *ret_len);
+NT_IMPORT NTSTATUS_T NtSetInformationVirtualMemory(uint64_t process, uint32_t cls, uint64_t count,
+                                                   const void *entries, const void *info, uint32_t len);
 /* The registry (docs/abi/windows.md W8 step 3). */
 NT_IMPORT NTSTATUS_T NtCreateKey(uint64_t *key, uint32_t access, void *attributes, uint32_t title_index,
                                  const void *class_name, uint32_t options, uint32_t *disposition);

@@ -195,3 +195,21 @@
         ctx.attributes = NT_SEC_FILE | (attributes & (NT_SEC_NOCACHE | NT_SEC_WRITECOMBINE));
 +++ new
         ctx.attributes = NT_SEC_FILE;
+
+### a read-only section grows its file (WO-077)
+--- old
+            if (!(protect & (VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_EXECUTE_READWRITE))) {
++++ new
+            if (0) {
+
+### two views of one section are the same file
+--- old
+    } else if (ra->alloc_base == rb->alloc_base) {
++++ new
+    } else if (ra->backing == rb->backing) {
+
+### memory is asked whether it is the same file
+--- old
+    } else if (!nt_is_view(ra) || !nt_is_view(rb)) {
++++ new
+    } else if (0) {
