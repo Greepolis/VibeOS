@@ -93,9 +93,9 @@
 
 ### a key is made through a handle that may not add to its parent (M-137)
 --- old
-            if (root_h != 0u && i == n &&
+            if (root_h != 0u && i == n && !caller_privileged() &&
 +++ new
-            if (0 && root_h != 0u && i == n &&
+            if (0 && root_h != 0u && i == n && !caller_privileged() &&
 
 ### anybody makes a machine key (M-137)
 --- old
@@ -157,3 +157,34 @@
     if (at == WATCHES || mine >= WATCHES / 4u) {
 +++ new
     if (at == WATCHES) {
+
+### an open that asks for nothing gets a handle
+--- old
+    const uint32_t st = oa != 0u ? open_for_nothing(out, (uint32_t)want) : VIBEOS_STATUS_SUCCESS;
++++ new
+    const uint32_t st = VIBEOS_STATUS_SUCCESS;
+
+### two backslashes in a path stay two
+--- old
+        if (g_path[i] != '\\' || g_path[at - 1u] != '\\') {
++++ new
+        if (1) {
+
+### the 32-bit view's Classes is a key of its own
+--- old
+        if (vibeos_reg_create(k, name, n, VIBEOS_REG_SYMBOLIC, &link, &disp) == VIBEOS_STATUS_SUCCESS) {
++++ new
+        if (vibeos_reg_create(k, name, n, 0u, &link, &disp) == VIBEOS_STATUS_SUCCESS) {
+
+### a fresh Classes\Interface is empty
+--- old
+        "MACHINE\\SOFTWARE\\Classes\\Interface\\{00000000-0000-0000-C000-000000000046}",
++++ new
+
+### attributes of another size are taken
+--- old
+        VIBEOS_OA_SIZE) {
+        return VIBEOS_STATUS_INVALID_PARAMETER;
++++ new
+        VIBEOS_OA_SIZE && 0) {
+        return VIBEOS_STATUS_INVALID_PARAMETER;

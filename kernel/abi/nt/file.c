@@ -11,6 +11,7 @@
 #include "vibeos/cred.h"
 #include "vibeos/filelock.h"
 #include "vibeos/tty.h"
+#include "vibeos/nt_upcase.h"
 
 /* The file a handle names, if the handle was granted `need` - every bit of it.
  * The only way a file service reaches a file: the mask a handle was opened or
@@ -523,7 +524,7 @@ static uint32_t nt_status_of_walk(long err) {
 #define NT_FILE_OPENED         1u
 
 static const nt_type_t g_file_type = {
-    "File", NT_FILE_ALL_ACCESS, 0x00120089u, 0x00120116u, 0x001200A0u, 0, 0,
+    "File", NT_FILE_ALL_ACCESS, 0x00120089u, 0x00120116u, 0x001200A0u, 0, 0, 0,
 };
 
 #define NT_ATTR_READONLY  0x01u
@@ -1931,12 +1932,11 @@ static long nt_query_volume_information_file(uint64_t file, uint64_t iosb_u, uin
 
 /* ---- directories (W4 step 5) ---------------------------------------------------------- */
 
-static char nt_fold(char c) {
-    return (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
-}
-
-/* A mask with '*' (any run) and '?' (any one), without case, as Windows
- * matches names: "*" and "*.*" match everything, a dot included or not.
+/* A mask, both in UTF-16, without case, as Windows matches names. '*' is any
+ * run and '?' any one; the three others are DOS's, which kernel32 writes for
+ * what a program meant by its: '<' a run that ends at the last dot, '>' any
+ * one or none before a dot or at the end, '"' a dot or the end. "*.*" is no
+ * exception here: it wants a dot, and kernel32 asks for "*".
  *
  * Without recursion: a star remembers where it was and how far into the name
  * it has reached, and a mismatch goes back there one character further. That
@@ -1944,27 +1944,33 @@ static char nt_fold(char c) {
  * split at every star - exponential in the stars, and a 63-character mask of
  * them against a 255-character name held a core inside the kernel (v7
  * review). */
-static int nt_mask_match(const char *m, const char *n) {
-    const char *star = 0, *resume = 0;
+static int nt_mask_match(const uint16_t *m, const uint16_t *n) {
+    const uint16_t *star = 0, *resume = 0, *dot = 0, *p;
 
-    if (m[0] == 0 || (m[0] == '*' && m[1] == '.' && m[2] == '*' && m[3] == 0)) {
-        return 1;
+    for (p = n; *p; p++) {
+        if (*p == '.') {
+            dot = p;
+        }
     }
+    dot = dot ? dot + 1 : p;   /* as far as a '<' reaches */
     while (*n) {
-        if (*m == '*') {
+        if (*m == '*' || *m == '<') {
             star = m++;
             resume = n;
-        } else if (*m != 0 && (*m == '?' || nt_fold(*m) == nt_fold(*n))) {
+        } else if (*m == '>' && *n == '.') {
+            m++;
+        } else if (*m != 0 && (*m == '?' || *m == '>' || (*m == '"' && *n == '.') ||
+                               vibeos_nt_upcase(*m) == vibeos_nt_upcase(*n))) {
             m++;
             n++;
-        } else if (star) {
+        } else if (star && (*star == '*' || resume < dot)) {
             m = star + 1;
             n = ++resume;
         } else {
             return 0;
         }
     }
-    while (*m == '*') {
+    while (*m == '*' || *m == '<' || *m == '>' || *m == '"') {
         m++;
     }
     return *m == 0;
@@ -1985,32 +1991,54 @@ static uint32_t nt_dir_name_at(uint32_t cls) {
     }
 }
 
+/* The least a buffer may be: an entry with one character, aligned. Three
+ * classes are asked of a directory and answered by none: their size is judged
+ * first all the same. 0: not a class here. */
+static uint32_t nt_dir_least(uint32_t cls) {
+    const uint32_t at = nt_dir_name_at(cls);
+
+    switch (cls) {
+        case 29: return 72u;   /* ObjectId */
+        case 32: return 56u;   /* Quota */
+        case 33: return 16u;   /* ReparsePoint */
+        default: return at != 0u ? (at + 2u + 7u) & ~7u : 0u;
+    }
+}
+
 /* NtQueryDirectoryFile(File, Event, ApcRoutine, ApcContext, IoStatusBlock,
  * FileInformation, Length, FileInformationClass, ReturnSingleEntry, FileName,
- * RestartScan): the entries after the handle's position that match its mask,
- * as many as fit, each 8-aligned and chained by NextEntryOffset. The mask is
- * taken from FileName on the first call or a restart and kept. Nothing at all
- * on a first call is NO_SUCH_FILE; nothing more after that NO_MORE_FILES. */
+ * RestartScan): the entries after the handle's place that match its mask, as
+ * many as fit, each 8-aligned and chained by NextEntryOffset. The mask is
+ * taken from FileName on the first call or a restart, and kept: a restart
+ * without one keeps it too. Nothing at all on a handle's first call is
+ * NO_SUCH_FILE, which leaves the status block alone; nothing after that
+ * NO_MORE_FILES.
+ *
+ * The mask and the name it is held against are in a page of the description's:
+ * the mask was cut at 63 characters, and a search for a longer name found
+ * nothing. */
 #define NT_DIR_PAGE 4096u   /* what does not fit comes with the next call */
+#define NT_MASK_UNITS 255u
+#define NT_DIR_NAME   1024u /* where in the page the name goes, in bytes */
 static long nt_query_directory_into(uint8_t *b, uint64_t file, uint64_t event, uint64_t apc, uint64_t iosb_u,
                                     uint64_t out, uint64_t len, uint64_t cls, uint64_t single,
                                     uint64_t mask_u, uint64_t restart) {
     uint32_t name_at = nt_dir_name_at((uint32_t)cls), used = 0, last = 0, st, cap, entries = 0, k0;
     vibeos_file_t *f;
-    int first, short_of = 0;
+    int first, asked0, short_of = 0;
     uint64_t pos0;
     char root[VIBEOS_PATH_MAX];
     vibeos_cred_t who;
-    char mask0[sizeof(((vibeos_file_t *)0)->nt_mask)];
+    void *mask0;
 
     if (apc != 0u) {
         return NT_STATUS(VIBEOS_STATUS_NOT_IMPLEMENTED);   /* W5's */
     }
+    if (nt_dir_least((uint32_t)cls) != 0u && len < nt_dir_least((uint32_t)cls)) {
+        return NT_STATUS(VIBEOS_STATUS_INFO_LENGTH_MISMATCH);
+    }
     if (name_at == 0u) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_INFO_CLASS);
-    }
-    if (len < name_at) {
-        return NT_STATUS(VIBEOS_STATUS_INFO_LENGTH_MISMATCH);
     }
     f = nt_file_get(file, 0x1u, 0);
     if (!f) {
@@ -2026,19 +2054,18 @@ static long nt_query_directory_into(uint8_t *b, uint64_t file, uint64_t event, u
     }
     vibeos_file_pos_take(f);
     /* Where the stream stood, for a result the caller never received. */
-    pos0 = f->pos;
-    for (k0 = 0; k0 < sizeof(mask0); k0++) {
-        mask0[k0] = f->nt_mask[k0];
-    }
-    first = restart || f->pos == 0u;
+    pos0 = f->nt_scan;
+    asked0 = f->nt_scanned;
+    mask0 = f->gen_text;
+    first = restart || !asked0;
     if (first && mask_u != 0u) {
         /* UNICODE_STRING: Length (bytes) at 0, Buffer at 8. Read whole into
          * a buffer of its own before anything is changed: a mask whose
          * string or buffer could not be read was taken as no mask - every
          * name - and the cursor had already been reset (issue #162). */
         uint8_t us[16];
-        uint16_t chars[63];
-        uint32_t n = 0, k;
+        uint16_t *chars = 0;
+        uint32_t n = 0;
 
         /* Written above only when there is an event: without one the test
          * below read whatever the stack held (M-286). */
@@ -2047,26 +2074,30 @@ static long nt_query_directory_into(uint8_t *b, uint64_t file, uint64_t event, u
             st = VIBEOS_STATUS_ACCESS_VIOLATION;
         } else {
             n = ((uint32_t)us[0] | (uint32_t)us[1] << 8) / 2u;
-            n = n < 63u ? n : 63u;
-            if (n != 0u && nt_copy_in(chars, get64(us, 8), 2u * n) != 0) {
+            if (n > NT_MASK_UNITS) {
+                st = VIBEOS_STATUS_OBJECT_NAME_INVALID;   /* longer than a name can be */
+            } else if (n != 0u && !(chars = (uint16_t *)ks_page_alloc())) {
+                st = VIBEOS_STATUS_INSUFFICIENT_RESOURCES;
+            } else if (n != 0u && nt_copy_in(chars, get64(us, 8), 2u * n) != 0) {
                 st = VIBEOS_STATUS_ACCESS_VIOLATION;
             }
         }
-        if (st == VIBEOS_STATUS_ACCESS_VIOLATION) {
+        if (st != VIBEOS_STATUS_SUCCESS) {
+            if (chars) {
+                ks_page_free(chars, "directory mask");
+            }
             vibeos_file_pos_give(f);
             vibeos_file_put(f);
             return NT_STATUS(st);
         }
-        for (k = 0; k < n; k++) {
-            f->nt_mask[k] = chars[k] < 0x80u ? (char)chars[k] : '?';
+        if (chars) {
+            chars[n] = 0;
         }
-        f->nt_mask[n] = 0;
+        f->gen_text = chars;
     }
+    f->nt_scanned = 1;
     if (restart) {
-        f->pos = 0;
-    }
-    if (first && mask_u == 0u) {
-        f->nt_mask[0] = 0;
+        f->nt_scan = 0;
     }
     cap = len < NT_DIR_PAGE ? (uint32_t)len : NT_DIR_PAGE;
     nt_cred(&who);
@@ -2080,13 +2111,21 @@ static long nt_query_directory_into(uint8_t *b, uint64_t file, uint64_t event, u
         vibeos_dirent_t de;
         vibeos_file_stat_t s;
         uint32_t nl = 0, rec, at;
-        int got = f->ops->readdir(f, f->pos, &de);
+        int got = f->ops->readdir(f, f->nt_scan, &de);
 
         if (got == VIBEOS_READDIR_END) {
             break;
         }
-        if (got == VIBEOS_READDIR_SKIP || !nt_mask_match(f->nt_mask, de.name)) {
-            f->pos = de.next;
+        if (got != VIBEOS_READDIR_SKIP && f->gen_text) {
+            uint8_t *name = (uint8_t *)f->gen_text + NT_DIR_NAME;
+            uint32_t units = nt_utf16_put(de.name, name, 0u, NT_DIR_PAGE - NT_DIR_NAME - 2u);
+
+            name[2u * units] = name[2u * units + 1u] = 0;
+            got = nt_mask_match((const uint16_t *)f->gen_text, (const uint16_t *)(const void *)name)
+                      ? got : VIBEOS_READDIR_SKIP;
+        }
+        if (got == VIBEOS_READDIR_SKIP) {
+            f->nt_scan = de.next;
             continue;
         }
         nl = nt_utf16_put(de.name, b, 0u, 0u);   /* its length in UTF-16 units */
@@ -2129,10 +2168,10 @@ static long nt_query_directory_into(uint8_t *b, uint64_t file, uint64_t event, u
             }
         }
         if ((uint32_t)cls == 12u) {
-            put32(b, at + 4u, (uint32_t)f->pos);
+            put32(b, at + 4u, (uint32_t)f->nt_scan);
             put32(b, at + 8u, 2u * nl);
         } else {
-            put32(b, at + 4u, (uint32_t)f->pos);
+            put32(b, at + 4u, (uint32_t)f->nt_scan);
             nt_basic(b, at + 8u, &s);   /* the four times; its attributes word lands on EndOfFile and is overwritten */
             put64(b, at + 40u, (s.mode & 0170000u) == 0040000u ? 0u : s.size);
             put64(b, at + 48u, (s.mode & 0170000u) == 0040000u ? 0u : (s.size + 4095u) & ~4095ull);
@@ -2155,29 +2194,42 @@ static long nt_query_directory_into(uint8_t *b, uint64_t file, uint64_t event, u
         last = at;
         used = at + rec;
         entries++;
-        f->pos = de.next;
+        f->nt_scan = de.next;
         if (single) {
             break;
         }
     }
     st = short_of ? VIBEOS_STATUS_BUFFER_OVERFLOW
        : entries != 0u ? VIBEOS_STATUS_SUCCESS
-       : first ? VIBEOS_STATUS_NO_SUCH_FILE : VIBEOS_STATUS_NO_MORE_FILES;
+       : !asked0 ? VIBEOS_STATUS_NO_SUCH_FILE : VIBEOS_STATUS_NO_MORE_FILES;
     /* Copied out while the position is still ours: a buffer that faults
      * puts the stream back where it was, or the entries it held would be
      * skipped by the retry (issue #161) - and the lock is what keeps that
      * from undoing a concurrent query's progress. */
     if (used != 0u && nt_copy_out(out, b, used) != 0) {
-        f->pos = pos0;
-        for (k0 = 0; k0 < sizeof(mask0); k0++) {
-            f->nt_mask[k0] = mask0[k0];
-        }
+        void *taken = f->gen_text;
+
+        f->nt_scan = pos0;
+        f->nt_scanned = (uint8_t)asked0;
+        f->gen_text = mask0;
         vibeos_file_pos_give(f);
+        if (taken && taken != mask0) {
+            ks_page_free(taken, "directory mask");
+        }
         vibeos_file_put(f);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
+    if (mask0 == f->gen_text) {
+        mask0 = 0;   /* kept */
+    }
     vibeos_file_pos_give(f);
     vibeos_file_put(f);
+    if (mask0) {
+        ks_page_free(mask0, "directory mask");
+    }
+    if (st == VIBEOS_STATUS_NO_SUCH_FILE) {
+        return NT_STATUS(st);
+    }
     if (event != 0u) {
         (void)nt_io_event(event, 1);
     }

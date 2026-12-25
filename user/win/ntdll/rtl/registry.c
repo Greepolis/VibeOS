@@ -120,10 +120,7 @@ vibeos_ntstatus_t RtlCheckRegistryKey(uint32_t relative, const vibeos_wchar_t *p
     int close;
     NTSTATUS_T st;
 
-    if ((relative & RTL_REGISTRY_HANDLE) == 0u && !path) {
-        return VIBEOS_STATUS_OBJECT_PATH_SYNTAX_BAD;
-    }
-    st = rtl_key(relative, path, KEY_READ, &h, &close);
+    st = rtl_key(relative, path, KEY_READ   /* no path is the root's own */, &h, &close);
     if (st == 0 && close) {
         (void)NtClose(h);
     }

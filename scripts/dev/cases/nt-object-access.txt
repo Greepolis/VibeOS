@@ -8,7 +8,7 @@
 
 ### a duplicate may ask for more than its source had
 --- old
-            } else if (access & ~granted) {
+            } else if (unknown || (access & ~granted) != 0u) {
 +++ new
             } else if (0 && (access & ~granted)) {
 

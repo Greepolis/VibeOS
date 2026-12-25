@@ -666,6 +666,45 @@ static void t_dup_other_fault(void) {
            "with somewhere to put the number, the handle goes into the other process");
 }
 
+/* A pseudo-handle duplicated is a handle to what it names. */
+static void t_dup_self(void) {
+    int me = fresh(64);
+    uint64_t out = kf_ualloc(8), buf = kf_ualloc(64), h;
+    const uint64_t *b = (const uint64_t *)kf_uptr(buf);
+    uint32_t before = fds_open(me);
+
+    kf_next_sp(stack_args_((const uint64_t[3]){ 0, 0, VIBEOS_DUPLICATE_SAME_ACCESS | VIBEOS_DUPLICATE_CLOSE_SOURCE }, 3));
+    expect(nt(VIBEOS_NT_NR_NtDuplicateObject, VIBEOS_NT_CURRENT_PROCESS, VIBEOS_NT_CURRENT_THREAD,
+              VIBEOS_NT_CURRENT_PROCESS, out, 0) == ST(VIBEOS_STATUS_SUCCESS) && fds_open(me) == before + 1u,
+           "NtCurrentThread() duplicated is a handle of its own");
+    h = *(uint64_t *)kf_uptr(out);
+    kf_next_sp(stack_args_((const uint64_t[1]){ 0 }, 1));
+    expect(nt(VIBEOS_NT_NR_NtQueryInformationThread, h, 0, buf, 48, 0) == ST(VIBEOS_STATUS_SUCCESS) && b[2] == 64u &&
+               b[3] == 64u && nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0) == 0,
+           "to this thread");
+    kf_next_sp(stack_args_((const uint64_t[3]){ 0x1000u, 0, 0 }, 3));
+    expect(nt(VIBEOS_NT_NR_NtDuplicateObject, VIBEOS_NT_CURRENT_PROCESS, VIBEOS_NT_CURRENT_PROCESS,
+              VIBEOS_NT_CURRENT_PROCESS, out, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "NtCurrentProcess() too, with the rights asked for");
+    h = *(uint64_t *)kf_uptr(out);
+    kf_next_sp(stack_args_((const uint64_t[1]){ 0 }, 1));
+    expect(nt(VIBEOS_NT_NR_NtQueryInformationProcess, h, 0, buf, 48, 0) == ST(VIBEOS_STATUS_SUCCESS) && b[4] == 64u &&
+               nt(VIBEOS_NT_NR_NtTerminateProcess, h, 1, 0, 0, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0) == 0,
+           "to this process, and no others");
+    *(uint64_t *)kf_uptr(out) = 7u;
+    kf_next_sp(stack_args_((const uint64_t[3]){ 0xFFFFFFFFu, 0, 0 }, 3));
+    expect(nt(VIBEOS_NT_NR_NtDuplicateObject, VIBEOS_NT_CURRENT_PROCESS, VIBEOS_NT_CURRENT_PROCESS,
+              VIBEOS_NT_CURRENT_PROCESS, out, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               *(uint64_t *)kf_uptr(out) == 0u && fds_open(me) == before,
+           "rights there are none of: refused, and the handle reads 0");
+    *(uint64_t *)kf_uptr(out) = 7u;
+    kf_next_sp(stack_args_((const uint64_t[2]){ 2u, out }, 2));
+    expect(nt(VIBEOS_NT_NR_NtGetNextThread, VIBEOS_NT_CURRENT_PROCESS, 0, 0x0800u, 0, 0) ==
+                   ST(VIBEOS_STATUS_INVALID_PARAMETER) && *(uint64_t *)kf_uptr(out) == 0u,
+           "NtGetNextThread knows no such flag");
+}
+
 /* A process that ended is there while somebody holds a handle to it. */
 static void t_open_ended(void) {
     uint64_t cid = kf_ualloc(16), out = kf_ualloc(8), first;
@@ -1727,7 +1766,7 @@ static long query_dir(uint64_t h, uint64_t buf, uint32_t len, uint32_t cls, int 
     long r;
 
     if (mask) {
-        uint64_t chars = kf_ualloc(128);
+        uint64_t chars = kf_ualloc(640);
         uint32_t i;
 
         us = kf_ualloc(16);
@@ -1837,8 +1876,35 @@ static void t_query_directory(void) {
                *(uint64_t *)(b + 40) == 7u && *(uint32_t *)(b + 60) == 10u && b[64] == 'a' &&
                (*(uint32_t *)(b + 56) & 0x10u) == 0u,
            "FileDirectoryInformation: its size, its name at 64, a file");
-    expect(query_dir(h, buf, 512, 12, 0, "zz*", 1, &n) == ST(VIBEOS_STATUS_NO_SUCH_FILE),
-           "a mask nothing matches, at the start: no such file");
+    expect(query_dir(h, buf, 512, 12, 0, "zz*", 1, &n) == ST(VIBEOS_STATUS_NO_MORE_FILES) &&
+               query_dir(h, buf, 512, 12, 0, 0, 1, &n) == ST(VIBEOS_STATUS_NO_MORE_FILES),
+           "a mask nothing matches, and a restart without one keeps it");
+    expect(create_file(&f, &info, VIBEOS_GENERIC_READ, "\\??\\C:\\tmp\\ls", 1, 0x1) == ST(VIBEOS_STATUS_SUCCESS) &&
+               query_dir(f, buf, 512, 12, 0, "zz*", 1, &n) == ST(VIBEOS_STATUS_NO_SUCH_FILE) &&
+               query_dir(f, buf, 512, 12, 0, 0, 0, &n) == ST(VIBEOS_STATUS_NO_MORE_FILES) &&
+               nt(VIBEOS_NT_NR_NtClose, f, 0, 0, 0, 0) == 0,
+           "on a handle's first call that is no such file");
+    {
+        /* DOS's wildcards, and "*.*" without kernel32's reading of it. */
+        static const struct { const char *mask; int found; } w[] = {
+            { "*.*", 1 }, { "a<", 0 }, { "a<txt", 1 }, { "a<t", 0 }, { "a>>.txt", 1 }, { "a??.txt", 0 },
+            { "a\"txt>>", 1 }, { "a.txt\"", 1 }, { "a\"\"txt", 0 }, { "<\"", 0 }, { "a.t>", 0 },
+        };
+        uint32_t i;
+
+        for (i = 0; i < sizeof(w) / sizeof(w[0]); i++) {
+            const long r = query_dir(h, buf, 512, 12, 0, w[i].mask, 1, &n);
+
+            names[0] = 0;
+            if (r == ST(VIBEOS_STATUS_SUCCESS)) {
+                dir_names(b, names);
+            }
+            if ((strstr(names, "a.txt,") != 0) != (w[i].found != 0)) {
+                printf("FAIL:nt_abi the mask %s, over a.txt\n", w[i].mask);
+                g_fail = 1;
+            }
+        }
+    }
     {
         /* #161: a result the caller never received is not consumed. */
         uint64_t bad = kf_ualloc(512);
@@ -1899,7 +1965,11 @@ static void t_query_directory(void) {
     expect(query_dir(h, buf, 512, 99, 0, 0, 1, &n) == ST(VIBEOS_STATUS_INVALID_INFO_CLASS) &&
                query_dir(h, buf, 20, 1, 0, 0, 1, &n) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH),
            "an unknown class, a buffer short of the header");
-    expect(query_dir(h, buf, 70, 1, 0, "a.txt", 1, &n) == ST(VIBEOS_STATUS_BUFFER_OVERFLOW) &&
+    expect(query_dir(h, buf, 71, 1, 0, "a.txt", 1, &n) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH) &&
+               query_dir(h, buf, 71, 29, 0, "a.txt", 1, &n) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH) &&
+               query_dir(h, buf, 72, 29, 0, "a.txt", 1, &n) == ST(VIBEOS_STATUS_INVALID_INFO_CLASS),
+           "a buffer holds an entry of one character at least, whatever is asked");
+    expect(query_dir(h, buf, 72, 1, 0, "a.txt", 1, &n) == ST(VIBEOS_STATUS_BUFFER_OVERFLOW) &&
                query_dir(h, buf, 512, 1, 0, 0, 0, &n) == ST(VIBEOS_STATUS_SUCCESS) && b[64] == 'a',
            "an entry that does not fit: the overflow, and the next call has it whole");
     /* v7 review: the gaps that align entries are zero, not the kernel's stack. */
@@ -1928,9 +1998,12 @@ static void t_query_directory(void) {
         expect(create_file(&f2, &info, VIBEOS_GENERIC_READ | VIBEOS_GENERIC_WRITE, name, 2, 0x40) ==
                        ST(VIBEOS_STATUS_SUCCESS) &&
                    nt(VIBEOS_NT_NR_NtClose, f2, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
-                   query_dir(h, buf, 512, 12, 0, mask, 1, &n) == ST(VIBEOS_STATUS_NO_SUCH_FILE) &&
+                   query_dir(h, buf, 512, 12, 0, mask, 1, &n) == ST(VIBEOS_STATUS_NO_MORE_FILES) &&
                    query_dir(h, buf, 512, 12, 1, "*a*a*a*a*", 1, &n) == ST(VIBEOS_STATUS_SUCCESS),
                "thirty-one stars against a hundred letters end at once, and still match what they should");
+        expect(query_dir(h, buf, 512, 12, 1, name + 14, 1, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   *(uint32_t *)(b + 8) == 200u,
+               "a mask of a hundred letters is not cut");
     }
 }
 
@@ -1963,8 +2036,12 @@ static void t_names(void) {
            "half a surrogate pair is not a name");
     g_oattr_wide = 0;
     expect(create_file(&h, &info, VIBEOS_GENERIC_READ, "\\??\\C:\\tmp", 1, 0x1) == ST(VIBEOS_STATUS_SUCCESS) &&
-               query_dir(h, buf, 512, 12, 1, "*.txt", 1, &n) == ST(VIBEOS_STATUS_SUCCESS),
-           "the directory lists");
+               query_dir(h, buf, 512, 12, 1, "*.txt", 1, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
+               file_info(0, h, buf + 256, 8, 14, &n) == ST(VIBEOS_STATUS_SUCCESS) && *(uint64_t *)(b + 256) == 0u,
+           "the directory lists, and its file position stays where a program put it");
+    expect(query_dir(h, buf, 512, 12, 1, "\xC9*", 1, &n) == ST(VIBEOS_STATUS_SUCCESS) &&
+               ((const uint16_t *)(b + 12))[0] == 0x00E9u,
+           "a mask beyond ASCII matches in either case");
     {
         int seen = 0;
 
@@ -4314,9 +4391,13 @@ static void t_reg_rights(void) {
     expect(open_key(&ro, 0x00020019u /* KEY_READ */, 0, "\\Registry\\Machine\\SOFTWARE") ==
                ST(VIBEOS_STATUS_SUCCESS),
            "a key opened to read");
-    expect(create_key(&k, 0x000F003Fu, ro, "MadeThroughRead", 0, &disp) == ST(VIBEOS_STATUS_ACCESS_DENIED),
-           "makes no subkey through a handle without KEY_CREATE_SUB_KEY");
+    expect(create_key(&k, 0x20019u, ro, "MadeThroughRead", 0, &disp) == ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtClose, k, 0, 0, 0, 0) == 0,
+           "the superuser makes a subkey through any handle");
     ks_ps(me)->cred.uid = ks_ps(me)->cred.euid = 1000u;
+    expect(open_key(&ro, 0x00020019u, 0, "\\Registry\\User\\.Default\\Software") == ST(VIBEOS_STATUS_SUCCESS) &&
+               create_key(&k, 0x20019u, ro, "MadeThroughRead", 0, &disp) == ST(VIBEOS_STATUS_ACCESS_DENIED),
+           "a user makes none through a handle without KEY_CREATE_SUB_KEY");
     expect(open_key(&k, 0x000F003Fu, 0, "\\Registry\\Machine\\SOFTWARE") == ST(VIBEOS_STATUS_ACCESS_DENIED),
            "an unprivileged caller cannot open a machine key to change it");
     expect(open_key(&max, VIBEOS_MAXIMUM_ALLOWED, 0, "\\Registry\\Machine\\SOFTWARE") ==
@@ -4849,8 +4930,33 @@ static void t_reg_keys(void) {
                open_key(&k2, 0x20019u, 0, "Machine") == ST(VIBEOS_STATUS_OBJECT_PATH_SYNTAX_BAD) &&
                open_key(&k2, 0x20019u, 0, "\\BaseNamedObjects\\x") == ST(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH),
            "a rooted path under a root, a relative one without, another namespace: refused");
-    expect(open_key(&k2, 0x20019u, 0, "\\Reg\\Machine") == ST(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH),
+    expect(open_key(&k2, 0x20019u, 0, "\\Reg\\Machine") == ST(VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND) &&
+               open_key(&k2, 0x20019u, 0, "\\RegistryX") == ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND) &&
+               open_key(&k2, 0x20019u, 0, "\\") == ST(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH) &&
+               open_key(&k2, 0x20019u, 0, "\\\\\\") == ST(VIBEOS_STATUS_OBJECT_NAME_INVALID) &&
+               open_key(&k2, 0x20019u, 0, "") == ST(VIBEOS_STATUS_OBJECT_PATH_SYNTAX_BAD),
            "and a path that only begins like \\Registry is not the registry");
+    expect(open_key(&k2, 0x20019u, 0, "\\Registry\\\\Machine\\\\Software\\\\") == ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtClose, k2, 0, 0, 0, 0) == 0,
+           "two backslashes in a path are one");
+    expect(open_key(&k2, 0x100u, 0, "\\Registry\\Machine") == ST(VIBEOS_STATUS_ACCESS_DENIED) && k2 == 0u,
+           "an open that asks for nothing is refused");
+    k2 = oattr("\\Registry\\Machine", 0);
+    *(uint32_t *)kf_uptr(k2) = 96u;
+    expect(nt(VIBEOS_NT_NR_NtOpenKey, kf_ualloc(8), 0x20019u, k2, 0, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
+           "attributes of another size are refused");
+    expect(create_key(&k2, 0x20019u, 0, "\\Registry\\Machine\\Software\\Wow6432Node\\Classes\\Seen", 0, &disp) ==
+                   ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtClose, k2, 0, 0, 0, 0) == 0 &&
+               open_key(&k2, 0x20019u, 0, "\\Registry\\Machine\\Software\\Classes\\Wow6432Node\\Seen") ==
+                   ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtClose, k2, 0, 0, 0, 0) == 0,
+           "the 32-bit view has one Classes under two names");
+    expect(open_key(&k2, 0xF003Fu, 0, "\\Registry\\Machine\\Software\\Classes\\Interface") ==
+                   ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtDeleteKey, k2, 0, 0, 0, 0) == ST(VIBEOS_STATUS_CANNOT_DELETE) &&
+               nt(VIBEOS_NT_NR_NtClose, k2, 0, 0, 0, 0) == 0,
+           "Classes\\Interface is not empty, and so not deleted");
     expect(set_value(k, "Answer", VIBEOS_REG_DWORD, &forty_two, 4) == ST(VIBEOS_STATUS_SUCCESS),
            "NtSetValueKey");
     expect(query_value(k, "ANSWER", 2, buf, 256, &got) == ST(VIBEOS_STATUS_SUCCESS) && got == 16u &&
@@ -7193,6 +7299,7 @@ int test_nt_abi(void) {
     t_open_thread_recycled();
     t_dup_other_fault();
     t_dup_from_other();
+    t_dup_self();
     t_open_ended();
     t_jobs();
     t_process_classes();

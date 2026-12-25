@@ -1992,8 +1992,29 @@ static uint32_t find_entry(uint64_t h, const vibeos_ustring_t *mask, int restart
     return 0;
 }
 
+/* A program's mask as the file system reads one: DOS's meanings of it, which
+ * have characters of their own there. "*.*" is every name, '?' none at the end
+ * of a name's part, and a last dot after a star a name without one. */
+static uint32_t dos_mask(const uint16_t *in, uint32_t n, uint16_t *out) {
+    uint32_t i;
+
+    if (n == 3u && in[0] == '*' && in[1] == '.' && in[2] == '*') {
+        out[0] = '*';
+        return 1u;
+    }
+    for (i = 0; i < n; i++) {
+        const uint16_t next = i + 1u < n ? in[i + 1u] : 0;
+
+        out[i] = in[i] == '?' ? '>'
+               : in[i] == '.' && (next == '?' || next == '*') ? '"'
+               : in[i] == '*' && next == '.' && i + 2u == n ? '<'
+               : in[i] == '.' && next == 0 && i > 0u && in[i - 1u] == '*' ? '"' : in[i];
+    }
+    return n;
+}
+
 uint64_t FindFirstFileW(const uint16_t *pattern, void *data) {
-    uint16_t dir[NAME_CHARS];
+    uint16_t dir[NAME_CHARS], find[NAME_CHARS];
     vibeos_ustring_t mask;
     uint32_t i, cut = 0, len;
     uint64_t h = 0;
@@ -2018,9 +2039,9 @@ uint64_t FindFirstFileW(const uint16_t *pattern, void *data) {
         dir[0] = '.';
         dir[1] = 0;
     }
-    mask.Length = (uint16_t)(2u * (len - cut));
+    mask.Length = (uint16_t)(2u * dos_mask(pattern + cut, len - cut, find));
     mask.MaximumLength = mask.Length;
-    mask.Buffer = (vibeos_wchar_t *)(uintptr_t)(pattern + cut);
+    mask.Buffer = (vibeos_wchar_t *)find;
     st = file_open(dir, 1u /* FILE_LIST_DIRECTORY */, 7u, 1u, 1u /* DIRECTORY_FILE */, &h);
     if (!failed(st)) {
         st = find_entry(h, &mask, 1, (uint8_t *)data);

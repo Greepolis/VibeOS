@@ -44,6 +44,7 @@ static const nt_type_t g_event_type = {
     VIBEOS_READ_CONTROL | VIBEOS_SYNCHRONIZE,
     event_signaled,
     event_acquire,
+    0,
 };
 
 const vibeos_file_ops_t g_nt_event_ops = {
@@ -311,6 +312,7 @@ static const nt_type_t g_mutant_type = {
     VIBEOS_READ_CONTROL | VIBEOS_SYNCHRONIZE,
     mutant_signaled,
     mutant_acquire,
+    0,
 };
 
 const vibeos_file_ops_t g_nt_mutant_ops = {
@@ -461,6 +463,7 @@ static const nt_type_t g_semaphore_type = {
     VIBEOS_READ_CONTROL | VIBEOS_SYNCHRONIZE,
     semaphore_signaled,
     semaphore_acquire,
+    0,
 };
 
 const vibeos_file_ops_t g_nt_semaphore_ops = {
@@ -561,7 +564,6 @@ static long nt_query_semaphore(uint64_t h, uint64_t cls, uint64_t buf, uint64_t 
 /* ---- the waits ---------------------------------------------------------------------- */
 
 #define VIBEOS_STATUS_INVALID_PARAMETER_3   0xC00000F1u
-#define VIBEOS_STATUS_INVALID_PARAMETER_MIX 0xC0000030u
 
 /* A timeout as a tick to give up at: none (0 returned in *forever), a relative
  * one (negative, in 100 ns) from now, or an absolute system time. */
@@ -1103,6 +1105,7 @@ static const nt_type_t g_timer_type = {
     VIBEOS_READ_CONTROL | VIBEOS_SYNCHRONIZE,
     timer_signaled,
     timer_acquire,
+    0,
 };
 
 const vibeos_file_ops_t g_nt_timer_ops = {
@@ -1297,6 +1300,7 @@ static const nt_type_t g_keyed_type = {
     VIBEOS_READ_CONTROL,
     keyed_signaled,
     keyed_acquire,
+    .valid_more = VIBEOS_SYNCHRONIZE,
 };
 
 const vibeos_file_ops_t g_nt_keyed_ops = {

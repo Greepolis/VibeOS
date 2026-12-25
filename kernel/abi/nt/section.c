@@ -66,6 +66,7 @@ static const nt_type_t g_section_type = {
     VIBEOS_READ_CONTROL | NT_SECTION_MAP_EXECUTE,
     0,
     0,
+    .valid_more = VIBEOS_SYNCHRONIZE,
 };
 
 const vibeos_file_ops_t g_nt_section_ops = {

@@ -990,9 +990,9 @@ static int handle_renew(uint64_t h, const vibeos_file_t *f, uint32_t access, uin
 /* NtDuplicateObject: from this process or another, into this one or another;
  * either other one is named by a handle with PROCESS_DUP_HANDLE (W6, and the
  * source since WO-014). */
-static long nt_duplicate_object(uint64_t src_proc, uint64_t src, uint64_t dst_proc,
-                                uint64_t dst_u, uint64_t want, uint64_t attributes,
-                                uint64_t options) {
+static long duplicate_object(uint64_t src_proc, uint64_t src, uint64_t dst_proc,
+                             uint64_t dst_u, uint64_t want, uint64_t attributes,
+                             uint64_t options) {
     vibeos_file_t *f;
     vibeos_procstate_t *other = 0, *from = 0;
     uint32_t granted = 0, st;
@@ -1021,7 +1021,15 @@ static long nt_duplicate_object(uint64_t src_proc, uint64_t src, uint64_t dst_pr
             other = 0;
         }
     }
-    st = from ? handle_ref_in(from, src, 0, 0, &f, &granted) : nt_handle_ref(src, 0, 0, &f, &granted);
+    if (!from && (src == VIBEOS_NT_CURRENT_PROCESS || src == VIBEOS_NT_CURRENT_THREAD)) {
+        /* A pseudo-handle, for a real one: how a thread gives another a handle
+         * to itself. It holds every right, and there is nothing to close. */
+        st = src == VIBEOS_NT_CURRENT_PROCESS ? nt_process_self(&f) : nt_thread_self(&f);
+        granted = st == VIBEOS_STATUS_SUCCESS ? f->ops->nt_type->all_access : 0u;
+        options &= ~(uint64_t)VIBEOS_DUPLICATE_CLOSE_SOURCE;
+    } else {
+        st = from ? handle_ref_in(from, src, 0, 0, &f, &granted) : nt_handle_ref(src, 0, 0, &f, &granted);
+    }
     if (st != VIBEOS_STATUS_SUCCESS) {
         if (other) {
             ks_procstate_put(other);
@@ -1039,9 +1047,13 @@ static long nt_duplicate_object(uint64_t src_proc, uint64_t src, uint64_t dst_pr
          * limited to SYNCHRONIZE duplicated it with EVENT_ALL_ACCESS. With no
          * descriptor to judge a wider request by, it is refused. */
         if (!(options & VIBEOS_DUPLICATE_SAME_ACCESS)) {
-            if ((uint32_t)want & VIBEOS_MAXIMUM_ALLOWED) {
+            /* A bit that is no right of the type: refused, not dropped. */
+            const int unknown = f->ops->nt_type && want != 0u &&
+                                nt_rights_known(f->ops, (uint32_t)want) != VIBEOS_STATUS_SUCCESS;
+
+            if (((uint32_t)want & VIBEOS_MAXIMUM_ALLOWED) && !unknown) {
                 access &= granted;
-            } else if (access & ~granted) {
+            } else if (unknown || (access & ~granted) != 0u) {
                 vibeos_file_put(f);
                 if (other) {
                     ks_procstate_put(other);
@@ -1096,6 +1108,19 @@ static long nt_duplicate_object(uint64_t src_proc, uint64_t src, uint64_t dst_pr
         ks_procstate_put(from);
     }
     return NT_STATUS(st);
+}
+
+/* A duplicate that was refused leaves 0 for its handle. */
+static long nt_duplicate_object(uint64_t src_proc, uint64_t src, uint64_t dst_proc,
+                                uint64_t dst_u, uint64_t want, uint64_t attributes,
+                                uint64_t options) {
+    const uint64_t none = 0;
+    const long r = duplicate_object(src_proc, src, dst_proc, dst_u, want, attributes, options);
+
+    if (r != NT_STATUS(VIBEOS_STATUS_SUCCESS) && dst_u != 0u) {
+        (void)nt_copy_out(dst_u, &none, sizeof(none));
+    }
+    return r;
 }
 
 static void ob_put32(uint8_t *b, uint32_t at, uint32_t v) {
@@ -1215,7 +1240,7 @@ static long nt_query_object(uint64_t h, uint64_t cls, uint64_t out, uint64_t len
             ob_put32(b, 72u, t->generic_write);
             ob_put32(b, 76u, t->generic_execute);
             ob_put32(b, 80u, t->all_access);
-            ob_put32(b, 84u, t->all_access);
+            ob_put32(b, 84u, t->all_access | t->valid_more);
             for (i = 0; i < n; i++) {
                 b[OB_TYPE_SIZE + 2u * i] = (uint8_t)t->name[i];
             }

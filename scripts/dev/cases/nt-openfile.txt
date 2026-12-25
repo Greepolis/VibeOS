@@ -120,20 +120,58 @@
 
 ### a directory mask matches with case (W4 step 5)
 --- old
-        } else if (*m != 0 && (*m == '?' || nt_fold(*m) == nt_fold(*n))) {
+                               vibeos_nt_upcase(*m) == vibeos_nt_upcase(*n))) {
 +++ new
-        } else if (*m != 0 && (*m == '?' || *m == *n)) {
+                               *m == *n)) {
+
+### a mask matches ASCII's case only (WO-005)
+--- old
+                               vibeos_nt_upcase(*m) == vibeos_nt_upcase(*n))) {
++++ new
+                               (*m < 0x80u && *n < 0x80u ? vibeos_nt_upcase(*m) == vibeos_nt_upcase(*n) : *m == *n))) {
+
+### DOS's star runs past the last dot (WO-005)
+--- old
+        } else if (star && (*star == '*' || resume < dot)) {
++++ new
+        } else if (star) {
+
+### DOS's one is any one (WO-005)
+--- old
+        } else if (*m == '>' && *n == '.') {
++++ new
+        } else if (0) {
+
+### a restart without a mask drops it (WO-005)
+--- old
+    f->nt_scanned = 1;
++++ new
+    f->nt_scanned = 1;
+    if (restart && mask_u == 0u) {
+        f->gen_text = 0;
+    }
+
+### a listing moves the file position (WO-005)
+--- old
+        entries++;
+        f->nt_scan = de.next;
++++ new
+        entries++;
+        f->pos = f->nt_scan = de.next;
 
 ### a directory listing forgets the mask after the first call (W4 step 5)
 --- old
-    if (first && mask_u == 0u) {
+    if (first && mask_u != 0u) {
 +++ new
     if (mask_u == 0u) {
+        f->gen_text = 0;
+    }
+    if (first && mask_u != 0u) {
 
 ### a restarted listing keeps its place (W4 step 5)
 --- old
     if (restart) {
-        f->pos = 0;
+        f->nt_scan = 0;
     }
 +++ new
 
@@ -146,7 +184,7 @@
 
 ### an empty first listing says no more files (W4 step 5)
 --- old
-       : first ? VIBEOS_STATUS_NO_SUCH_FILE : VIBEOS_STATUS_NO_MORE_FILES;
+       : !asked0 ? VIBEOS_STATUS_NO_SUCH_FILE : VIBEOS_STATUS_NO_MORE_FILES;
 +++ new
        : VIBEOS_STATUS_NO_MORE_FILES;
 
@@ -157,7 +195,7 @@
 +++ new
             rec = cap - at;
             short_of = 1;
-            f->pos++;
+            f->nt_scan = de.next;
 
 ### an NT name is not looked for without case (W4 step 6)
 --- old
@@ -320,7 +358,7 @@ VIBEOS_FLK_OWNER_NT(f), key, start, len + 2u) != 0) {
 
 ### a star in a directory mask never goes back (v7 review)
 --- old
-        } else if (star) {
+        } else if (star && (*star == '*' || resume < dot)) {
             m = star + 1;
             n = ++resume;
         } else {

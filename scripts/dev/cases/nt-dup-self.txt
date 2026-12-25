@@ -1,0 +1,30 @@
+# Target source: kernel/abi/nt/object.c
+# A pseudo-handle is duplicated into a real one: how a thread hands out a
+# handle to itself. It was INVALID_HANDLE until 2026-12-25 (WO-005's look at
+# ntdll:om).
+#
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/object.c scripts/dev/cases/nt-dup-self.txt build-gcc-Release
+
+### a pseudo-handle is not duplicated
+--- old
+    if (!from && (src == VIBEOS_NT_CURRENT_PROCESS || src == VIBEOS_NT_CURRENT_THREAD)) {
++++ new
+    if (0) {
+
+### the current thread is taken for the process
+--- old
+        st = src == VIBEOS_NT_CURRENT_PROCESS ? nt_process_self(&f) : nt_thread_self(&f);
++++ new
+        st = nt_process_self(&f);
+
+### a duplicate asked for every bit is given what there is
+--- old
+                                nt_rights_known(f->ops, (uint32_t)want) != VIBEOS_STATUS_SUCCESS;
++++ new
+                                0;
+
+### a refused duplicate leaves its handle as it was
+--- old
+    if (r != NT_STATUS(VIBEOS_STATUS_SUCCESS) && dst_u != 0u) {
++++ new
+    if (0) {

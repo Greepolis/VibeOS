@@ -55,7 +55,8 @@
 #define VALUE_PARTIAL64  3u
 
 static const nt_type_t g_key_type = {
-    "Key", KEY_ALL_ACCESS, KEY_READ, KEY_WRITE, KEY_READ, 0, 0,
+    "Key", KEY_ALL_ACCESS, KEY_READ, KEY_WRITE, KEY_READ | 0x0020u /* KEY_CREATE_LINK */, 0, 0,
+    .valid_more = VIBEOS_SYNCHRONIZE,
 };
 
 static void key_release(vibeos_file_t *f);
@@ -218,23 +219,46 @@ static void reg_defaults(void) {
          * programs here (WoW64 is not planned) and nothing is redirected, but
          * a 64-bit program may name these keys and finds them. */
         "MACHINE\\SOFTWARE\\Wow6432Node", "MACHINE\\SOFTWARE\\Classes\\Wow6432Node",
-        /* And the 32-bit view's Classes, which Windows x64 always has: without
-         * it ntdll:reg's test_redirection reads a key count out of a buffer a
-         * failed query left as it was, and enumerated for minutes. */
-        "MACHINE\\SOFTWARE\\Wow6432Node\\Classes",
+        "MACHINE\\SOFTWARE\\Classes\\CLSID", "MACHINE\\SOFTWARE\\Classes\\Interface",
+        "MACHINE\\SOFTWARE\\Classes\\Wow6432Node\\CLSID",
+        "MACHINE\\SOFTWARE\\Classes\\Wow6432Node\\Interface",
+        /* Every Windows has this one: Interface is never empty, so nobody
+         * deletes it by its name. */
+        "MACHINE\\SOFTWARE\\Classes\\Interface\\{00000000-0000-0000-C000-000000000046}",
+        "MACHINE\\SOFTWARE\\Classes\\Wow6432Node\\Interface\\{00000000-0000-0000-C000-000000000046}",
         "MACHINE\\SOFTWARE\\Microsoft\\Windows NT",
         "MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
         "MACHINE\\SYSTEM", "MACHINE\\SYSTEM\\CurrentControlSet",
         "MACHINE\\SYSTEM\\CurrentControlSet\\Control", "USER\\.DEFAULT",
         "USER\\.DEFAULT\\Software", "USER\\.DEFAULT\\Environment",
     };
-    vibeos_reg_key_t k;
-    uint32_t i;
+    vibeos_reg_key_t k, link;
+    uint16_t name[24], to[64];
+    uint32_t i, n, disp = 0;
 
     for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
         if (reg_open_ascii(keys[i], 1, &k) == VIBEOS_STATUS_SUCCESS) {
+            for (n = 0; keys[i][n] != '\0' && keys[i][n] != '{'; n++) {
+            }
+            if (keys[i][n] != '\0') {
+                set_sz(k, "", "IUnknown");
+            }
             vibeos_reg_unref(k);
         }
+    }
+    /* The 32-bit view's Classes is the other one by a second name, as on
+     * Windows x64. A hive written before links has a plain key: it stays. */
+    if (reg_open_ascii("MACHINE\\SOFTWARE\\Wow6432Node", 0, &k) == VIBEOS_STATUS_SUCCESS) {
+        n = ascii_units("Classes", name);
+        if (vibeos_reg_create(k, name, n, VIBEOS_REG_SYMBOLIC, &link, &disp) == VIBEOS_STATUS_SUCCESS) {
+            if (disp == 1u) {
+                n = ascii_units("SymbolicLinkValue", name);
+                i = ascii_units("\\Registry\\Machine\\SOFTWARE\\Classes\\Wow6432Node", to);
+                (void)vibeos_reg_set(link, name, n, VIBEOS_REG_LINK, to, i * 2u);
+            }
+            vibeos_reg_unref(link);
+        }
+        vibeos_reg_unref(k);
     }
     if (reg_open_ascii("MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", 0, &k) ==
         VIBEOS_STATUS_SUCCESS) {
@@ -956,23 +980,45 @@ static uint32_t read_ustring(uint64_t us, uint16_t *out, uint32_t cap, uint32_t 
     return VIBEOS_STATUS_SUCCESS;
 }
 
+/* Is `top` (upper case) the first name of g_path, which begins with a
+ * backslash? */
+static int path_top(uint32_t n, const char *top) {
+    uint32_t i;
+
+    for (i = 0; top[i]; i++) {
+        if (i + 1u >= n || vibeos_reg_upcase(g_path[i + 1u]) != (uint16_t)(unsigned char)top[i]) {
+            return 0;
+        }
+    }
+    return i + 1u == n || g_path[i + 1u] == '\\';
+}
+
 /* A path from the top, in g_path, made one under \Registry: the name itself
  * goes. */
 static uint32_t under_registry(uint32_t *n) {
-    static const char prefix[] = "\\REGISTRY";
+    static const char *const others[] = { "??", "DOSDEVICES", "DEVICE", "BASENAMEDOBJECTS", "SESSIONS" };
     uint32_t i, start;
 
     if (*n == 0u || g_path[0] != '\\') {
         return VIBEOS_STATUS_OBJECT_PATH_SYNTAX_BAD;
     }
-    for (i = 0; prefix[i]; i++) {
-        if (i >= *n || vibeos_reg_upcase(g_path[i]) != (uint16_t)prefix[i]) {
-            return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;   /* another namespace's object */
+    if (*n == 1u) {
+        return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;   /* "\", a directory */
+    }
+    if (g_path[1] == '\\') {
+        return VIBEOS_STATUS_OBJECT_NAME_INVALID;
+    }
+    if (!path_top(*n, "REGISTRY")) {
+        for (i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+            if (path_top(*n, others[i])) {
+                return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;   /* another namespace's object */
+            }
         }
+        for (i = 1u; i < *n && g_path[i] != '\\'; i++) {
+        }
+        return i < *n ? VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND : VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;
     }
-    if (*n > i && g_path[i] != '\\') {
-        return VIBEOS_STATUS_OBJECT_TYPE_MISMATCH;      /* "\RegistryX" */
-    }
+    i = sizeof("\\REGISTRY") - 1u;
     start = *n > i ? i + 1u : i;
     for (i = start; i < *n; i++) {
         g_path[i - start] = g_path[i];
@@ -988,10 +1034,14 @@ static uint32_t key_from_oa(uint64_t oa, vibeos_reg_key_t *base, uint32_t *n, ui
                             uint64_t *root_h) {
     uint8_t a[32];
     uint64_t root = 0, name = 0;
-    uint32_t st, i;
+    uint32_t st, i, at;
 
     if (oa == 0u || nt_copy_in(a, oa, sizeof(a)) != 0) {
         return VIBEOS_STATUS_ACCESS_VIOLATION;
+    }
+    if (((uint32_t)a[0] | ((uint32_t)a[1] << 8) | ((uint32_t)a[2] << 16) | ((uint32_t)a[3] << 24)) !=
+        VIBEOS_OA_SIZE) {
+        return VIBEOS_STATUS_INVALID_PARAMETER;
     }
     for (i = 0; i < 8u; i++) {
         root |= (uint64_t)a[8u + i] << (8u * i);
@@ -1003,8 +1053,16 @@ static uint32_t key_from_oa(uint64_t oa, vibeos_reg_key_t *base, uint32_t *n, ui
     if (st != VIBEOS_STATUS_SUCCESS) {
         return st;
     }
-    while (*n > 0u && g_path[*n - 1u] == '\\') {
-        (*n)--;   /* "Software\" names Software, as Windows reads it */
+    /* "Software\" names Software and "a\\b" a\b, as Windows reads them; two at
+     * the very start stay, and are refused. */
+    for (i = at = *n < 2u ? *n : 2u; i < *n; i++) {
+        if (g_path[i] != '\\' || g_path[at - 1u] != '\\') {
+            g_path[at++] = g_path[i];
+        }
+    }
+    *n = at;
+    while (*n > 1u && g_path[*n - 1u] == '\\' && (*n > 2u || g_path[0] != '\\')) {
+        (*n)--;
     }
     *root_h = root;
     if (root != 0u) {
@@ -1140,7 +1198,9 @@ static long key_open(uint64_t out_u, uint32_t want, uint64_t oa, int create, uin
 
             for (i = 0; i < n && g_path[i] != '\\'; i++) {
             }
-            if (root_h != 0u && i == n &&
+            /* Not of the superuser, whom the same key opened by its name
+             * refuses nothing (ntdll:reg's test_NtRenameKey). */
+            if (root_h != 0u && i == n && !caller_privileged() &&
                 nt_handle_ref(root_h, &g_nt_key_ops, KEY_CREATE_SUB_KEY, &rf, 0) != VIBEOS_STATUS_SUCCESS) {
                 st = VIBEOS_STATUS_ACCESS_DENIED;
             } else if (machine_key(base, g_path, n) && !caller_privileged()) {
@@ -1186,7 +1246,22 @@ static long nt_create_key(uint64_t out, uint64_t want, uint64_t oa, uint64_t opt
     return key_open(out, (uint32_t)want, oa, 1, (uint32_t)options, disp);
 }
 
+/* An open that asks for nothing is refused, by whatever view it asks it. */
+static uint32_t open_for_nothing(uint64_t out, uint32_t want) {
+    const uint64_t none = 0;
+
+    if ((want & ~0x300u /* KEY_WOW64_64KEY, _32KEY */) != 0u) {
+        return VIBEOS_STATUS_SUCCESS;
+    }
+    return nt_copy_out(out, &none, sizeof(none)) == 0 ? VIBEOS_STATUS_ACCESS_DENIED : VIBEOS_STATUS_ACCESS_VIOLATION;
+}
+
 static long nt_open_key(uint64_t out, uint64_t want, uint64_t oa) {
+    const uint32_t st = oa != 0u ? open_for_nothing(out, (uint32_t)want) : VIBEOS_STATUS_SUCCESS;
+
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return NT_STATUS(st);
+    }
     return key_open(out, (uint32_t)want, oa, 0, 0u, 0u);
 }
 

@@ -97,6 +97,8 @@ typedef struct {
     uint32_t released;
 } nt_keyed_t;
 
+#define VIBEOS_STATUS_INVALID_PARAMETER_MIX 0xC0000030u
+
 /* An NT object type: a description type's operations carry one. */
 typedef struct vibeos_nt_type {
     const char *name;            /* "Event", as NtQueryObject names it        */
@@ -108,7 +110,13 @@ typedef struct vibeos_nt_type {
      * what acquiring it costs. Null for a type nobody waits on. */
     int (*signaled)(struct nt_ob *o, uint32_t tid);
     uint32_t (*acquire)(struct nt_ob *o, uint32_t tid);   /* a WAIT_0 or ABANDONED_WAIT_0 offset */
+    uint32_t valid_more;         /* rights a handle may hold that "all" leaves out */
 } nt_type_t;
+
+/* An object for the calling process or thread, as its pseudo-handle names it:
+ * the caller's reference, in no table yet. */
+uint32_t nt_process_self(vibeos_file_t **out);
+uint32_t nt_thread_self(vibeos_file_t **out);
 
 /* One object's state. The description is the object; this is what it holds. */
 typedef struct nt_ob {

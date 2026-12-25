@@ -31,6 +31,6 @@
 
 ### a directory result that faulted on its way out is still consumed (#161)
 --- old
-        f->pos = pos0;
+        f->nt_scan = pos0;
 +++ new
         (void)pos0;

@@ -114,6 +114,7 @@ static const nt_type_t g_process_type = {
     0x00121000u,   /* GENERIC_EXECUTE: SYNCHRONIZE, QUERY_LIMITED_INFORMATION */
     process_signaled,
     process_acquire,
+    0,
 };
 
 /* The last handle: an ended child is reaped, since no Windows parent waits
@@ -458,6 +459,27 @@ uint32_t nt_process_judged(vibeos_procstate_t *ps) {
     return VIBEOS_STATUS_SUCCESS;
 }
 
+uint32_t nt_process_self(vibeos_file_t **out) {
+    process_seen_t seen;
+    int existed, me = ks_current();
+
+    seen.slot = me;
+    seen.seq = ks_seq(me);
+    seen.pid = ks_id(me)->tgid;
+    /* The process is its first thread's slot, wherever that is; this thread's
+     * when the first has ended. */
+    ks_irq_off();
+    ks_lock(ks_sched_lock(), __func__);
+    me = ks_task_by_pid(seen.pid);
+    if (me >= 0) {
+        seen.slot = me;
+        seen.seq = ks_seq(me);
+    }
+    ks_unlock(ks_sched_lock());
+    ks_irq_on();
+    return nt_ob_create(&g_nt_process_ops, 0, 0, out, &existed, process_init_seen, &seen);
+}
+
 /* NtOpenProcess(ProcessHandle, DesiredAccess, ObjectAttributes, ClientId): a
  * handle to the process the client id's first word names. */
 static long nt_open_process(uint64_t out, uint32_t want, uint64_t cid) {
@@ -468,7 +490,7 @@ static long nt_open_process(uint64_t out, uint32_t want, uint64_t cid) {
     int slot;
 
     if (cid == 0u || nt_copy_in(&pid, cid, 8u) != 0) {
-        return NT_STATUS(cid ? VIBEOS_STATUS_ACCESS_VIOLATION : VIBEOS_STATUS_INVALID_PARAMETER);
+        return NT_STATUS(cid ? VIBEOS_STATUS_ACCESS_VIOLATION : VIBEOS_STATUS_INVALID_PARAMETER_MIX);
     }
     ks_irq_off();
     ks_lock(ks_sched_lock(), __func__);

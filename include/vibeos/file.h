@@ -229,7 +229,8 @@ struct vibeos_file {
      * has a name only because every file here has one. */
     int unlink_on_release;
     /* A /proc file's text as this description first read it, up to a page
-     * (M-145); under pos_busy, given back by the release. */
+     * (M-145), or a directory's NT mask; under pos_busy, given back by the
+     * release. */
     void *gen_text;
     uint32_t gen_len;
     char path[VIBEOS_FILE_PATH];
@@ -266,16 +267,17 @@ struct vibeos_file {
     uint64_t nt_key;
     uint32_t nt_watch;            /* what its first watch asked for (key.c); 0: none */
     uint32_t nt_busy;             /* a watch of a directory waits: not signalled (change.c) */
-    /* The mask NtQueryDirectoryFile was given with the first call on this
-     * handle, or after a restart (W4 step 5): kept by the description, as
-     * Windows keeps it by the handle. Empty matches everything. */
-    char nt_mask[64];
+    /* NtQueryDirectoryFile's place in the listing, which is not the file
+     * position a program may set, and whether it has been asked yet. Its mask
+     * is in gen_text; none matches everything. */
+    uint64_t nt_scan;
     /* What an NT open of this description does to the file's data and lets
      * others do (W4 step 7), each VIBEOS_SHARE_*; meaningful when nt_shared
      * is set, which vibeos_file_share_claim decides. */
     uint8_t nt_shared, nt_access, nt_share;
     uint8_t nt_async;             /* opened for overlapped I/O */
     uint8_t nt_notify;            /* FILE_SKIP_*: which completions are not told */
+    uint8_t nt_scanned;
     vibeos_file_t *nt_port;       /* the completion port it was joined to, a reference; iocp.c */
     uint64_t nt_port_key;
 };

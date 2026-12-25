@@ -350,6 +350,7 @@ static const nt_type_t g_job_type = {
     VIBEOS_READ_CONTROL | VIBEOS_SYNCHRONIZE,
     job_signaled,
     job_acquire,
+    0,
 };
 
 static void job_release(vibeos_file_t *f) {

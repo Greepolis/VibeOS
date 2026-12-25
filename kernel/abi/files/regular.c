@@ -514,13 +514,17 @@ static void release_name(vibeos_file_t *f) {
     }
 }
 
+static void text_free(vibeos_file_t *f) {
+    if (f->gen_text) {
+        ks_page_free(f->gen_text, "description text");
+        f->gen_text = 0;
+    }
+}
+
 static void regular_release(vibeos_file_t *f) {
     file_notify(f, (f->flags & VIBEOS_O_ACCMODE) != VIBEOS_O_RDONLY ? VIBEOS_FSN_CLOSE_WRITE
                                                                     : VIBEOS_FSN_CLOSE_NOWRITE);
-    if (f->gen_text) {
-        ks_page_free(f->gen_text, "/proc text");
-        f->gen_text = 0;
-    }
+    text_free(f);
     release_name(f);
 }
 
@@ -666,6 +670,7 @@ static int dir_sync(vibeos_file_t *f) {
 }
 
 static void dir_release(vibeos_file_t *f) {
+    text_free(f);
     file_notify(f, VIBEOS_FSN_CLOSE_NOWRITE);
     release_name(f);
 }

@@ -21,6 +21,7 @@ static const nt_type_t g_directory_type = {
     VIBEOS_READ_CONTROL | 0x3u,
     0,
     0,
+    0,
 };
 
 static const nt_type_t g_symlink_type = {
@@ -29,6 +30,7 @@ static const nt_type_t g_symlink_type = {
     VIBEOS_READ_CONTROL | SYMBOLIC_LINK_QUERY,
     VIBEOS_READ_CONTROL,
     VIBEOS_READ_CONTROL | SYMBOLIC_LINK_QUERY,
+    0,
     0,
     0,
 };

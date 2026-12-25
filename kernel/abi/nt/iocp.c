@@ -101,6 +101,7 @@ static const nt_type_t g_iocp_type = {
     VIBEOS_READ_CONTROL | VIBEOS_SYNCHRONIZE,
     iocp_signaled,
     iocp_acquire,
+    0,
 };
 
 static void iocp_release(vibeos_file_t *f) {

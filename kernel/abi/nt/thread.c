@@ -78,6 +78,7 @@ static const nt_type_t g_thread_type = {
     0x00120000u,   /* GENERIC_EXECUTE: READ_CONTROL, SYNCHRONIZE                   */
     thread_signaled,
     thread_acquire,
+    0,
 };
 
 const vibeos_file_ops_t g_nt_thread_ops = {
@@ -124,6 +125,14 @@ static void thread_init_slot(nt_ob_t *o, const void *ctx) {
     o->u.th.seq = ks_seq(slot);
     o->u.th.tid = ks_id(slot)->pid;
     o->u.th.pid = ks_id(slot)->tgid;
+}
+
+uint32_t nt_thread_self(vibeos_file_t **out) {
+    thread_of_slot_t c;
+    int existed;
+
+    c.slot = ks_current();
+    return nt_ob_create(&g_nt_thread_ops, 0, 0, out, &existed, thread_init_slot, &c);
 }
 
 uint32_t nt_thread_handle_for(int slot, uint32_t want, uint64_t out) {
@@ -694,7 +703,7 @@ static long nt_open_thread(uint64_t out, uint64_t want, uint64_t oa, uint64_t cl
 /* NtGetNextThread(ProcessHandle, ThreadHandle, DesiredAccess, HandleAttributes,
  * Flags, NewThreadHandle): this process's threads, in the order of their
  * slots, after the one `prev` names (0: from the first). */
-static long nt_get_next_thread(uint64_t process, uint64_t prev, uint64_t want, uint64_t out) {
+static long next_thread(uint64_t process, uint64_t prev, uint64_t want, uint64_t out) {
     thread_view_t v;
     uint32_t i, tgid, start = 0;
 
@@ -726,6 +735,18 @@ static long nt_get_next_thread(uint64_t process, uint64_t prev, uint64_t want, u
     }
     ks_unlock(ks_sched_lock());
     return NT_STATUS(VIBEOS_STATUS_NO_MORE_ENTRIES);
+}
+
+/* Without a next one the handle reads 0. No flag is known: 1, the last first,
+ * is newer than what is said to be Windows here. */
+static long nt_get_next_thread(uint64_t process, uint64_t prev, uint64_t want, uint32_t flags, uint64_t out) {
+    const uint64_t none = 0;
+    const long r = flags != 0u ? NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER) : next_thread(process, prev, want, out);
+
+    if (r != NT_STATUS(VIBEOS_STATUS_SUCCESS)) {
+        (void)nt_copy_out(out, &none, sizeof(none));
+    }
+    return r;
 }
 
 /* ---- what a thread says of itself ------------------------------------------------------ */
@@ -1541,7 +1562,7 @@ static long nt_terminate_thread(uint64_t h, uint64_t status) {
     X(VIBEOS_NT_NR_NtOpenThread, NtOpenThread, GETPID, PTRS(OUT(0, 8), IN(3, 16)), \
       nt_open_thread(ARG(0), NT_ARG32(1), ARG(2), ARG(3))) \
     X(VIBEOS_NT_NR_NtGetNextThread, NtGetNextThread, GETPID, PTRS(OUT(5, 8)), \
-      nt_get_next_thread(ARG(0), ARG(1), NT_ARG32(2), ARG(5))) \
+      nt_get_next_thread(ARG(0), ARG(1), NT_ARG32(2), NT_ARG32(4), ARG(5))) \
     X(VIBEOS_NT_NR_NtQueryInformationThread, NtQueryInformationThread, GETPID, \
       PTRS(NT_OUT_BUF(2, 3), OUT_OPT(4, 4)), \
       nt_query_information_thread(ARG(0), NT_ARG32(1), ARG(2), NT_ARG32(3), ARG(4))) \
