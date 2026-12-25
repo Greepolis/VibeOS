@@ -499,12 +499,95 @@ static vibeos_reg_key_t key_of(const vibeos_file_t *f) {
     return k;
 }
 
+/* ---- watches ------------------------------------------------------------------------------
+ *
+ * NtNotifyChangeKey (WO-089): told once of the next change to a key, or with
+ * `subtree` to one anywhere under it. A watch belongs to the description a
+ * handle names: what the first one asked for holds for every later one on it,
+ * all of them are told together, and closing it tells them too - Windows'
+ * rules, from ntdll:reg's test_notify. It outlives the thread that asked, as if
+ * REG_NOTIFY_THREAD_AGNOSTIC were always given. All under the services' lock. */
+
+#define KEY_NOTIFY         0x0010u
+#define WATCH_NAME         0x1u          /* a subkey made, deleted or renamed */
+#define WATCH_VALUE        0x4u          /* REG_NOTIFY_CHANGE_LAST_SET */
+#define WATCH_FILTERS      0x1000000Fu   /* with attributes, security, THREAD_AGNOSTIC */
+#define WATCH_SUBTREE      0x40000000u
+#define WATCH_ASKED        0x80000000u
+#define WATCHES            64u
+
+/* quota: 64 on the machine, a quarter of them one process's (nt_notify_key) */
+static struct {
+    const vibeos_file_t *f;   /* the key's description; not a reference: its release clears this */
+    vibeos_file_t *event;     /* set when told; a reference. 0: a caller waits for `told` */
+    uint32_t owner;           /* the process */
+    uint8_t told;
+} g_watch[WATCHES];
+
+/* The description's watches told: their events set and given back, or the
+ * caller that waits woken at its next look. */
+static void watch_tell(const vibeos_file_t *f) {
+    uint32_t i;
+
+    for (i = 0; i < WATCHES; i++) {
+        if (g_watch[i].f != f || g_watch[i].told) {
+            continue;
+        }
+        if (g_watch[i].event) {
+            nt_event_set(g_watch[i].event);
+            vibeos_file_put(g_watch[i].event);
+            g_watch[i].event = 0;
+            g_watch[i].f = 0;
+        } else {
+            g_watch[i].told = 1;
+        }
+    }
+}
+
+static int same_key(vibeos_reg_key_t a, vibeos_reg_key_t b) {
+    return a.idx == b.idx && a.gen == b.gen;
+}
+
+/* `k` changed: whoever watches it for `what`, or a key above it with its
+ * subtree. `what` 0: it is gone, which every watch on it is told. */
+static void watch_changed(vibeos_reg_key_t k, uint32_t what) {
+    vibeos_reg_key_t at;
+    uint32_t i, up;
+
+    for (i = 0; i < WATCHES; i++) {
+        const vibeos_file_t *f = g_watch[i].f;
+
+        if (!f || g_watch[i].told || (what != 0u && (f->nt_watch & what) == 0u)) {
+            continue;
+        }
+        at = k;
+        for (up = 0; !same_key(at, key_of(f)); up++) {
+            if (what == 0u || !(f->nt_watch & WATCH_SUBTREE) || vibeos_reg_parent(at, &at) != VIBEOS_STATUS_SUCCESS) {
+                break;
+            }
+        }
+        if (same_key(at, key_of(f))) {
+            watch_tell(f);
+        }
+    }
+}
+
+/* The same for a change to the names under `k`'s parent. */
+static void watch_named(vibeos_reg_key_t k) {
+    vibeos_reg_key_t p;
+
+    if (vibeos_reg_parent(k, &p) == VIBEOS_STATUS_SUCCESS) {
+        watch_changed(p, WATCH_NAME);
+    }
+}
+
 static void key_release(vibeos_file_t *f) {
     const int held = io_held();
 
     if (!held) {
         io_lock();
     }
+    watch_tell(f);
     vibeos_reg_unref(key_of(f));
     /* The same second's limit as every other write-behind. A save on every
      * close of a key that changed something rewrites the whole hive each time
@@ -722,6 +805,7 @@ static uint32_t key_handle(vibeos_reg_key_t k, uint32_t want, uint32_t attribute
         return VIBEOS_STATUS_INSUFFICIENT_RESOURCES;
     }
     f->nt_key = (uint64_t)k.idx | ((uint64_t)k.gen << 32);
+    f->nt_watch = 0;
     st = nt_handle_install(f, access, attributes, &h);
     if (st != VIBEOS_STATUS_SUCCESS) {
         return st;   /* the install released the description, and with it the key */
@@ -877,6 +961,9 @@ static long key_open(uint64_t out_u, uint32_t want, uint64_t oa, int create, uin
             } else if ((st = user_charge(base, VIBEOS_REG_KEY_COST)) == VIBEOS_STATUS_SUCCESS) {
                 st = vibeos_reg_create(base, g_path, n,
                                        (options & REG_OPTION_VOLATILE) ? VIBEOS_REG_VOLATILE : 0u, &k, &disp);
+                if (st == VIBEOS_STATUS_SUCCESS) {
+                    watch_named(k);
+                }
             }
             if (rf) {
                 vibeos_file_put(rf);
@@ -924,14 +1011,20 @@ static long nt_open_key_ex(uint64_t out, uint64_t want, uint64_t oa, uint64_t op
 }
 
 static long nt_delete_key(uint64_t h) {
-    vibeos_reg_key_t k;
+    vibeos_reg_key_t k, p;
     uint32_t st;
 
     io_lock();
     reg_start();
     st = key_ref(h, VIBEOS_DELETE, &k);
     if (st == VIBEOS_STATUS_SUCCESS) {
+        const int under = vibeos_reg_parent(k, &p) == VIBEOS_STATUS_SUCCESS;
+
         st = vibeos_reg_delete(k);
+        if (st == VIBEOS_STATUS_SUCCESS && under) {
+            watch_changed(p, WATCH_NAME);
+            watch_changed(k, 0u);
+        }
         vibeos_reg_unref(k);
     }
     flush_behind();
@@ -958,6 +1051,9 @@ static long nt_rename_key(uint64_t h, uint64_t name_u) {
             /* A user's top key is its name: another would be another user's. */
             st = vibeos_reg_depth(k) <= 2u && !caller_privileged() ? VIBEOS_STATUS_ACCESS_DENIED
                                                                    : vibeos_reg_rename(k, g_path, n);
+            if (st == VIBEOS_STATUS_SUCCESS) {
+                watch_named(k);
+            }
             vibeos_reg_unref(k);
         }
     }
@@ -1104,6 +1200,9 @@ static long nt_set_value_key(uint64_t h, uint64_t name_u, uint64_t type, uint64_
         }
         if (st == VIBEOS_STATUS_SUCCESS) {
             st = vibeos_reg_set(k, g_vname, n, (uint32_t)type, g_stage, (uint32_t)size);
+            if (st == VIBEOS_STATUS_SUCCESS) {
+                watch_changed(k, WATCH_VALUE);
+            }
         }
         vibeos_reg_unref(k);
     }
@@ -1191,6 +1290,9 @@ static long nt_delete_value_key(uint64_t h, uint64_t name_u) {
         st = read_ustring(name_u, g_vname, VIBEOS_REG_VALUE_NAME_MAX, &n);
         if (st == VIBEOS_STATUS_SUCCESS) {
             st = vibeos_reg_unset(k, g_vname, n);
+            if (st == VIBEOS_STATUS_SUCCESS) {
+                watch_changed(k, WATCH_VALUE);
+            }
         }
         vibeos_reg_unref(k);
     }
@@ -1340,7 +1442,90 @@ static long nt_query_key(uint64_t h, uint64_t cls, uint64_t info_u, uint64_t len
     return NT_STATUS(st);
 }
 
+/* NtNotifyChangeKey(KeyHandle, Event, ApcRoutine, ApcContext, IoStatusBlock,
+ * CompletionFilter, WatchTree, Buffer, BufferSize, Asynchronous). Nothing says
+ * what changed, on Windows either. The status block is not written after the
+ * call: the change may be another process's. */
+static long nt_notify_key(uint64_t h, uint64_t event, uint64_t apc, uint32_t filter, int subtree, int async) {
+    vibeos_file_t *f = 0, *ev = 0;
+    uint32_t st, i, mine = 0, at = WATCHES;
+    const int me = ks_current();
+    const uint32_t owner = me >= 0 ? ks_id(me)->tgid : 0u;
+
+    if (apc != 0u) {
+        return NT_STATUS(VIBEOS_STATUS_NOT_IMPLEMENTED);
+    }
+    if ((filter & ~WATCH_FILTERS) != 0u) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);
+    }
+    if (event != 0u && (st = nt_io_event(event, 0)) != VIBEOS_STATUS_SUCCESS) {
+        return NT_STATUS(st);
+    }
+    st = nt_handle_ref(h, &g_nt_key_ops, KEY_NOTIFY, &f, 0);
+    if (st == VIBEOS_STATUS_SUCCESS && async && event != 0u) {
+        st = nt_handle_ref(event, &g_nt_event_ops, VIBEOS_EVENT_MODIFY_STATE, &ev, 0);
+    }
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        if (f) {
+            vibeos_file_put(f);
+        }
+        return NT_STATUS(st);
+    }
+    io_lock();
+    for (i = 0; i < WATCHES; i++) {
+        mine += g_watch[i].f != 0 && g_watch[i].owner == owner;
+        at = at == WATCHES && !g_watch[i].f ? i : at;
+    }
+    if (at == WATCHES || mine >= WATCHES / 4u) {
+        st = VIBEOS_STATUS_INSUFFICIENT_RESOURCES;
+    } else {
+        if (f->nt_watch == 0u) {
+            f->nt_watch = WATCH_ASKED | (subtree ? WATCH_SUBTREE : 0u) | filter;
+        }
+        /* Asynchronous and with no event, there is nobody to tell. */
+        if (ev || !async) {
+            g_watch[at].f = f;
+            g_watch[at].event = ev;
+            g_watch[at].owner = owner;
+            g_watch[at].told = 0;
+            ev = 0;
+        }
+        st = VIBEOS_STATUS_PENDING;
+    }
+    io_unlock();
+    if (ev) {
+        vibeos_file_put(ev);
+    }
+    /* Not asynchronous: waited for here, holding the key's description. */
+    while (st == VIBEOS_STATUS_PENDING && !async) {
+        const int stop = nt_interrupted(me);
+
+        io_lock();
+        if (g_watch[at].told || stop) {
+            st = g_watch[at].told ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_ALERTED;
+            g_watch[at].f = 0;
+        }
+        io_unlock();
+        if (st == VIBEOS_STATUS_PENDING) {
+            ks_wait_tick();
+        }
+    }
+    vibeos_file_put(f);
+    if (st == VIBEOS_STATUS_SUCCESS && event != 0u) {
+        (void)nt_io_event(event, 1);
+    }
+    return NT_STATUS(st);
+}
+
 #define NT_KEY_SERVICES(X) \
+    X(VIBEOS_NT_NR_NtNotifyChangeKey, NtNotifyChangeKey, READ, \
+      PTRS(OUT(4, 16)), \
+      nt_notify_key(ARG(0), ARG(1), ARG(2), NT_ARG32(5), (ARG(6) & 0xFFu) != 0u, (ARG(9) & 0xFFu) != 0u)) \
+    X(VIBEOS_NT_NR_NtNotifyChangeMultipleKeys, NtNotifyChangeMultipleKeys, READ, \
+      PTRS(OUT(6, 16)), \
+      NT_ARG32(1) != 0u ? NT_STATUS(VIBEOS_STATUS_NOT_SUPPORTED) \
+                        : nt_notify_key(ARG(0), ARG(3), ARG(4), NT_ARG32(7), (ARG(8) & 0xFFu) != 0u, \
+                                        (ARG(11) & 0xFFu) != 0u)) \
     X(VIBEOS_NT_NR_NtCreateKey, NtCreateKey, OPEN, \
       PTRS(OUT(0, 8), IN(2, 48), OUT_OPT(6, 4)), \
       nt_create_key(ARG(0), NT_ARG32(1), ARG(2), NT_ARG32(5), ARG(6))) \

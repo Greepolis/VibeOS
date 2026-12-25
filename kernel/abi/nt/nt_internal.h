@@ -329,5 +329,7 @@ long nt_apc_after(ks_regs_t *frame, long result);
 /* The thread a handle names, granted `need`: its slot and tenancy (thread.c). */
 uint32_t nt_thread_target(uint64_t h, uint32_t need, int *slot, uint32_t *seq);
 extern const vibeos_file_ops_t g_nt_event_ops;
+/* An event set by the kernel, by a reference held since its handle was judged. */
+void nt_event_set(vibeos_file_t *f);
 
 #endif

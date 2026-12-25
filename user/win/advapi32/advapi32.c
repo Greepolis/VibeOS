@@ -1530,18 +1530,24 @@ LONG32 RegLoadMUIStringA(uint64_t h, const char *value, char *buf, uint32_t size
     return ERROR_CALL_NOT_IMPLEMENTED;   /* Windows has never implemented the ANSI form either */
 }
 
-/* What needs the registry's service side that is not written: change
- * notification (NtNotifyChangeKey), saving and loading hives by hand, and
- * keys' security (WO-089, WO-092, WO-096). Refused by name. */
+/* The next change to a key's subkeys or values, by an event or by returning. */
 LONG32 RegNotifyChangeKeyValue(uint64_t h, BOOL32 subtree, uint32_t filter, uint64_t event, BOOL32 async) {
-    (void)h;
-    (void)subtree;
-    (void)filter;
-    (void)event;
-    (void)async;
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    uint64_t iosb[2], k;
+    LONG32 e = real_key(h, &k);
+    NTSTATUS_T st;
+
+    if (e != ERROR_SUCCESS) {
+        return e;
+    }
+    if (async && event == 0u) {
+        return ERROR_INVALID_PARAMETER;
+    }
+    st = NtNotifyChangeKey(k, event, 0, 0, iosb, filter, subtree != 0, 0, 0, async != 0);
+    return st == VIBEOS_STATUS_PENDING ? ERROR_SUCCESS : err_of(st);
 }
 
+/* What needs the registry's service side that is not written: saving and loading hives by hand, and
+ * keys' security (WO-092, WO-096). Refused by name. */
 LONG32 RegSaveKeyA(uint64_t h, const char *file, const void *sa) {
     (void)h;
     (void)file;

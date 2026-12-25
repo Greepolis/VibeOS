@@ -264,6 +264,7 @@ struct vibeos_file {
      * half and the tenancy it was opened on in the high, as the registry's
      * core hands a key out (vibeos/ntreg.h). */
     uint64_t nt_key;
+    uint32_t nt_watch;            /* what its first watch asked for (key.c); 0: none */
     /* The mask NtQueryDirectoryFile was given with the first call on this
      * handle, or after a restart (W4 step 5): kept by the description, as
      * Windows keeps it by the handle. Empty matches everything. */

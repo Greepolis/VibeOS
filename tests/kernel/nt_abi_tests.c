@@ -3577,6 +3577,93 @@ static void t_reg_settle(void) {
     expect(how == KF_EXITED && hive_has("E\0x\0i\0t\0s\0"), "or when the process ends");
 }
 
+static long watch_key(uint64_t k, uint64_t event, uint32_t filter, int subtree, int async) {
+    uint64_t rest[6] = { kf_ualloc(16), filter, (uint64_t)subtree, 0, 0, (uint64_t)async };
+
+    kf_next_sp(stack_args(rest, 6));
+    return nt(VIBEOS_NT_NR_NtNotifyChangeKey, k, event, 0, 0, 0);
+}
+
+static uint64_t g_watched;
+
+static void set_meanwhile(void) {
+    uint32_t v = 5u;
+
+    kf_on_wait(0);
+    (void)set_value(g_watched, "Now", VIBEOS_REG_DWORD, &v, 4);
+}
+
+/* NtNotifyChangeKey (WO-089); the first half is what ntdll:reg's test_notify
+ * asks of Windows. */
+static void t_reg_watch(void) {
+    const long pending = ST(VIBEOS_STATUS_PENDING);
+    uint64_t a, b, sub, deep, ro, e[3], rest[8];
+    uint32_t i, disp, v = 1u;
+    long r;
+
+    fresh(64);
+    nt_reg_restart();
+    (void)create_key(&a, 0x000F003Fu, 0, "\\Registry\\Machine\\SOFTWARE\\Watch", 0, &disp);
+    (void)open_key(&b, 0x000F003Fu, 0, "\\Registry\\Machine\\SOFTWARE\\Watch");
+    for (i = 0; i < 3u; i++) {
+        expect(create_event(&e[i], 0x001F0003u, 0, 0, 1) == ST(VIBEOS_STATUS_SUCCESS) && event_state(e[i]) == 1, "an event, set");
+    }
+    expect(watch_key(a, e[0], 1u, 0, 1) == pending && watch_key(a, e[1], 0u, 0, 1) == pending &&
+               watch_key(b, e[2], 0u, 0, 1) == pending && watch_key(b, e[2], 1u, 0, 1) == pending,
+           "a watch is PENDING");
+    expect(!event_state(e[0]) && !event_state(e[1]) && !event_state(e[2]), "and resets its event");
+    (void)create_key(&sub, 0x000F003Fu, a, "Sub", 0, &disp);
+    expect(event_state(e[0]) && event_state(e[1]) && !event_state(e[2]),
+           "a subkey made: told, with what the handle's first watch asked for, which on the other was nothing");
+    expect(watch_key(a, e[0], 0u, 0, 1) == pending && set_value(a, "V", VIBEOS_REG_DWORD, &v, 4) == ST(VIBEOS_STATUS_SUCCESS) &&
+               !event_state(e[0]),
+           "a value is not a name");
+    (void)create_key(&deep, 0x000F003Fu, sub, "Deep", 0, &disp);
+    expect(!event_state(e[0]), "nor is a key further down this one's");
+    (void)nt(VIBEOS_NT_NR_NtDeleteKey, deep, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, deep, 0, 0, 0, 0);
+    expect(!event_state(e[0]) && nt(VIBEOS_NT_NR_NtDeleteKey, sub, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               event_state(e[0]),
+           "one deleted is");
+    (void)nt(VIBEOS_NT_NR_NtClose, sub, 0, 0, 0, 0);
+    (void)watch_key(a, e[0], 0u, 0, 1);
+    (void)nt(VIBEOS_NT_NR_NtClose, a, 0, 0, 0, 0);
+    expect(event_state(e[0]) && !event_state(e[2]), "a handle closed tells its own");
+
+    (void)open_key(&a, 0x000F003Fu, 0, "\\Registry\\Machine\\SOFTWARE\\Watch");
+    (void)create_key(&sub, 0x000F003Fu, a, "Sub", 0, &disp);
+    (void)watch_key(a, e[0], 5u, 1, 1);
+    (void)set_value(sub, "V", VIBEOS_REG_DWORD, &v, 4);
+    expect(event_state(e[0]), "with the subtree, a value set below");
+    (void)watch_key(sub, e[1], 1u, 0, 1);
+    (void)nt(VIBEOS_NT_NR_NtDeleteKey, sub, 0, 0, 0, 0);
+    expect(event_state(e[1]), "a watched key deleted is told whatever it asked for");
+    (void)nt(VIBEOS_NT_NR_NtClose, sub, 0, 0, 0, 0);
+    g_watched = a;
+    kf_on_wait(set_meanwhile);
+    expect(watch_key(a, 0, 5u, 1, 0) == ST(VIBEOS_STATUS_SUCCESS), "not asynchronous: the call returns with the change");
+    (void)open_key(&ro, 0x0001u, 0, "\\Registry\\Machine\\SOFTWARE\\Watch");
+    expect(watch_key(ro, e[0], 1u, 0, 1) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               watch_key(a, e[0], 0x20u, 0, 1) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
+           "KEY_NOTIFY is asked for, and a filter there is not refused");
+    for (i = 0, r = pending; i < 64u && r == pending; i++) {
+        r = watch_key(a, e[0], 5u, 1, 1);
+    }
+    expect(r == ST(VIBEOS_STATUS_INSUFFICIENT_RESOURCES) && i == 15u, "a process has a quarter of the table, with the two of the other handle");
+    (void)nt(VIBEOS_NT_NR_NtClose, a, 0, 0, 0, 0);
+    (void)open_key(&a, 0x000F003Fu, 0, "\\Registry\\Machine\\SOFTWARE\\Watch");
+    for (i = 0; i < 8u; i++) {
+        rest[i] = 0;
+    }
+    rest[2] = kf_ualloc(16);
+    rest[3] = 1u;
+    rest[7] = 1u;
+    kf_next_sp(stack_args(rest, 8));
+    expect(nt(VIBEOS_NT_NR_NtNotifyChangeMultipleKeys, a, 0, 0, e[1], 0) == pending, "NtNotifyChangeMultipleKeys of one key");
+    (void)create_key(&sub, 0x000F003Fu, a, "Sub", 0, &disp);
+    expect(event_state(e[1]), "is the same");
+}
+
 static void t_reg_keys(void) {
     uint64_t sw, k, k2, ro, buf = kf_ualloc(256);
     const uint8_t *b = (const uint8_t *)kf_uptr(buf);
@@ -4846,6 +4933,7 @@ int test_nt_abi(void) {
     t_remote_memory();
     t_reg_keys();
     t_reg_settle();
+    t_reg_watch();
     t_reg_full_table();
     t_open_process_cred();
     t_terminate_zombie_leader();

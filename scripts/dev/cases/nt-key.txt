@@ -121,3 +121,39 @@
             flush_now();
 +++ new
         if (now) {
+
+### a watch's filter is its own, not the handle's first (WO-089)
+--- old
+        if (f->nt_watch == 0u) {
++++ new
+        if (1) {
+
+### a change below is told without the subtree asked for
+--- old
+            if (what == 0u || !(f->nt_watch & WATCH_SUBTREE) || vibeos_reg_parent(
++++ new
+            if (what == 0u || vibeos_reg_parent(
+
+### a key closed forgets its watches
+--- old
+    watch_tell(f);
+    vibeos_reg_unref(key_of(f));
++++ new
+    vibeos_reg_unref(key_of(f));
+
+### a key deleted does not tell who watches it
+--- old
+            watch_changed(k, 0u);
++++ new
+
+### a watch asks no right
+--- old
+    st = nt_handle_ref(h, &g_nt_key_ops, KEY_NOTIFY, &f, 0);
++++ new
+    st = nt_handle_ref(h, &g_nt_key_ops, 0u, &f, 0);
+
+### one process may take every watch there is
+--- old
+    if (at == WATCHES || mine >= WATCHES / 4u) {
++++ new
+    if (at == WATCHES) {

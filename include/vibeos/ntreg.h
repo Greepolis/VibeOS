@@ -92,6 +92,8 @@ void vibeos_reg_unref(vibeos_reg_key_t k);
 /* A key with subkeys is not deleted (STATUS_CANNOT_DELETE); \Registry and its
  * two children never are. */
 uint32_t vibeos_reg_delete(vibeos_reg_key_t k);
+/* The key `k` is under; not referenced: for comparing (key.c's watches). */
+uint32_t vibeos_reg_parent(vibeos_reg_key_t k, vibeos_reg_key_t *out);
 uint32_t vibeos_reg_rename(vibeos_reg_key_t k, const uint16_t *name, uint32_t n);
 uint32_t vibeos_reg_info(vibeos_reg_key_t k, vibeos_reg_info_t *out);
 /* The key's own name into `buf` (`cap` bytes); *len is its size, written

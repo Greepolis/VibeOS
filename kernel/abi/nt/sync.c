@@ -213,6 +213,12 @@ static long event_change(uint64_t h, uint64_t prev_u, int how) {
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
 }
 
+void nt_event_set(vibeos_file_t *f) {
+    nt_ob_lock();
+    nt_ob_of(f)->u.ev.state = 1;
+    nt_ob_unlock();
+}
+
 static long nt_set_event(uint64_t h, uint64_t prev) { return event_change(h, prev, EV_SET); }
 
 /* For the file services (W4): the event an I/O was given is reset when it

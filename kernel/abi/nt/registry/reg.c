@@ -914,6 +914,22 @@ uint32_t vibeos_reg_name(vibeos_reg_key_t k, uint16_t *buf, uint32_t cap, uint32
     return st;
 }
 
+uint32_t vibeos_reg_parent(vibeos_reg_key_t k, vibeos_reg_key_t *out) {
+    uint32_t s, st;
+
+    lock();
+    st = live(k, &s);
+    if (st == VIBEOS_STATUS_SUCCESS && g_keys[s].parent == NONE) {
+        st = VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;   /* the root */
+    }
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        out->idx = g_keys[s].parent;
+        out->gen = g_keys[out->idx].gen;
+    }
+    unlock();
+    return st;
+}
+
 uint32_t vibeos_reg_path(vibeos_reg_key_t k, uint16_t *buf, uint32_t cap, uint32_t *len) {
     uint32_t s, st, x, total = 0, at, depth;
 
