@@ -207,6 +207,7 @@ set(VIBEOS_NT_ABI_SOURCES
     kernel/abi/nt/start.c
     kernel/abi/nt/object.c
     kernel/abi/nt/directory.c
+    kernel/abi/nt/job.c
     kernel/abi/nt/sync.c
     kernel/abi/nt/iocp.c
     kernel/abi/nt/pipe.c

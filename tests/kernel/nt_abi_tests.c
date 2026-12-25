@@ -4319,6 +4319,155 @@ static void t_reg_rights(void) {
 /* NtTerminateProcess of a process whose leader has ended while a thread runs
  * (v8 review, M-136): the kill went to the leader's slot, a zombie took it,
  * and the process went on reported terminated. It reaches the live thread. */
+static uint64_t port_next(uint64_t port, uint64_t *key, uint32_t *status, uint32_t *moved);
+
+static long job_make(uint64_t *h, const char *name) {
+    uint64_t out = kf_ualloc(8);
+    long r = nt(VIBEOS_NT_NR_NtCreateJobObject, out, 0x001F003Fu, name ? oattr(name, 0) : 0u, 0, 0);
+
+    *h = *(uint64_t *)kf_uptr(out);
+    return r;
+}
+
+static long job_ask(uint64_t h, uint32_t cls, uint64_t buf, uint32_t len) {
+    uint64_t rest[1] = { 0 };
+
+    kf_next_sp(stack_args(rest, 1));
+    return nt(VIBEOS_NT_NR_NtQueryInformationJobObject, h, cls, buf, len, 0);
+}
+
+/* The extended limits, or the basic ones. */
+static long job_limit(uint64_t h, uint32_t cls, uint32_t flags, uint32_t most) {
+    uint64_t buf = kf_ualloc(144);
+
+    memset(kf_uptr(buf), 0x5A, 144);
+    ((uint32_t *)kf_uptr(buf))[4] = flags;
+    ((uint32_t *)kf_uptr(buf))[10] = most;
+    return nt(VIBEOS_NT_NR_NtSetInformationJobObject, h, cls, buf, cls == 9u ? 144u : 64u, 0);
+}
+
+#define ASSIGN(j, p) nt(VIBEOS_NT_NR_NtAssignProcessToJobObject, (j), (p), 0, 0, 0)
+#define IN_JOB(p, j) (nt(VIBEOS_NT_NR_NtIsProcessInJob, (p), (j), 0, 0, 0) == ST(VIBEOS_STATUS_PROCESS_IN_JOB))
+#define NOT_IN_JOB(p, j) (nt(VIBEOS_NT_NR_NtIsProcessInJob, (p), (j), 0, 0, 0) == ST(VIBEOS_STATUS_PROCESS_NOT_IN_JOB))
+
+/* What the port was told next is `msg` of `pid`. */
+static int job_said(uint64_t port, uint32_t msg, uint32_t pid) {
+    uint64_t key = 0, who;
+    uint32_t status = 0, what = 0;
+
+    who = port_next(port, &key, &status, &what);
+    return who == pid && what == msg && key == 0x4A0Bu;
+}
+
+static int killed(int slot) { return (ks_id(slot)->sig_pending & (1ull << VIBEOS_SIGKILL)) != 0u; }
+
+/* Jobs: who is in one, who is told of it, and what ends with it. */
+static void t_jobs(void) {
+    uint64_t job, job2, job3, other, port, p[4], self = VIBEOS_NT_CURRENT_PROCESS;
+    uint64_t buf = kf_ualloc(144), out = kf_ualloc(8), kp = kf_ualloc(16);
+    uint32_t *w = (uint32_t *)kf_uptr(buf);
+    uint64_t *q = (uint64_t *)kf_uptr(buf);
+    int me = fresh(90), s[4], i, thread;
+
+    for (i = 0; i < 4; i++) {
+        s[i] = kf_spawn(91u + (uint32_t)i, 91);
+        expect(open_pid(91u + (uint32_t)i, &p[i]) == ST(VIBEOS_STATUS_SUCCESS), "a process for a job");
+    }
+    expect(job_make(&job, "\\BaseNamedObjects\\work") == ST(VIBEOS_STATUS_SUCCESS) &&
+               job_make(&job2, 0) == ST(VIBEOS_STATUS_SUCCESS) && job_make(&job3, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "three jobs");
+    expect(NOT_IN_JOB(p[1], job) && NOT_IN_JOB(p[1], 0), "a process starts in none");
+    expect(ASSIGN(job, p[1]) == ST(VIBEOS_STATUS_SUCCESS) && IN_JOB(p[1], job) && NOT_IN_JOB(p[1], job2) &&
+               IN_JOB(p[1], 0) && NOT_IN_JOB(p[0], job),
+           "put in one, it is in that one and in some job");
+    /* The port. */
+    expect(nt(VIBEOS_NT_NR_NtCreateIoCompletion, out, 0x001F0003u, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS), "a port");
+    port = *(uint64_t *)kf_uptr(out);
+    ((uint64_t *)kf_uptr(kp))[0] = 0x4A0Bu;
+    ((uint64_t *)kf_uptr(kp))[1] = port;
+    expect(nt(VIBEOS_NT_NR_NtSetInformationJobObject, job, 7u, kp, 16, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtSetInformationJobObject, job, 7u, kp, 16, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
+           "a job has one port");
+    expect(ASSIGN(job, p[0]) == ST(VIBEOS_STATUS_SUCCESS) && job_said(port, 6u, 92u) && job_said(port, 6u, 91u),
+           "which is told of who was there, and of who comes");
+    /* The list, in the order they came, and what does not fit in it. */
+    expect(job_ask(job, 3u, buf, 24u) == ST(VIBEOS_STATUS_SUCCESS) && w[0] == 2u && w[1] == 2u && q[1] == 92u &&
+               q[2] == 91u, "its processes, in the order they came");
+    expect(job_ask(job, 3u, buf, 4u) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH) &&
+               job_ask(job, 3u, buf, 16u) == ST(VIBEOS_STATUS_BUFFER_OVERFLOW) && w[0] == 2u && w[1] == 1u,
+           "as many as fit, and that there are more");
+    expect(wait1(job, 0) == ST(VIBEOS_STATUS_TIMEOUT), "a job is not signalled for having processes");
+    /* An end, as anybody's. */
+    expect(ks_set_state(s[1], VIBEOS_TASK_ZOMBIE, "test") == 0 && job_said(port, 7u, 92u), "one ends, and the port hears");
+    expect(job_ask(job, 1u, buf, 48u) == ST(VIBEOS_STATUS_SUCCESS) && w[9] == 2u && w[10] == 1u && IN_JOB(p[1], job),
+           "counted still, no more active, and known to have been in it");
+    expect(ASSIGN(job2, p[1]) == ST(VIBEOS_STATUS_PROCESS_IS_TERMINATING), "one that has ended joins nothing");
+    /* One under another. */
+    expect(ASSIGN(job2, p[0]) == ST(VIBEOS_STATUS_SUCCESS) && IN_JOB(p[0], job2) && IN_JOB(p[0], job),
+           "a job with nobody goes under the one its first process is in");
+    expect(ASSIGN(job2, p[2]) == ST(VIBEOS_STATUS_SUCCESS) && IN_JOB(p[2], job) && job_said(port, 6u, 93u),
+           "and who joins it joins both");
+    expect(ASSIGN(job3, p[3]) == ST(VIBEOS_STATUS_SUCCESS) && ASSIGN(job, p[3]) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               ASSIGN(job3, p[0]) == ST(VIBEOS_STATUS_ACCESS_DENIED) && NOT_IN_JOB(p[3], job),
+           "a job that has a place does not get another");
+    /* Limits. */
+    expect(job_limit(job, 9u, 0x100u, 0) == ST(VIBEOS_STATUS_NOT_SUPPORTED) &&
+               job_limit(job, 2u, 0x2000u, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER) &&
+               job_limit(job, 9u, 0x8000u, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
+           "a limit nobody enforces is refused, and one of the other class");
+    expect(job_limit(job3, 9u, 0x2008u, 1u) == ST(VIBEOS_STATUS_SUCCESS) &&
+               job_ask(job3, 2u, buf, 64u) == ST(VIBEOS_STATUS_SUCCESS) && w[4] == 8u && w[10] == 1u &&
+               job_ask(job3, 9u, buf, 144u) == ST(VIBEOS_STATUS_SUCCESS) && w[4] == 0x2008u &&
+               job_ask(job3, 9u, buf, 143u) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH),
+           "the limits are as they were set");
+    expect(ASSIGN(job3, self) == ST(VIBEOS_STATUS_QUOTA_EXCEEDED) && killed(me), "one too many is ended");
+    ks_id(me)->sig_pending = 0;
+    /* Rights. */
+    expect(nt(VIBEOS_NT_NR_NtOpenJobObject, out, 4u, oattr("\\BaseNamedObjects\\work", 0), 0, 0) ==
+               ST(VIBEOS_STATUS_SUCCESS), "by its name, to look");
+    other = *(uint64_t *)kf_uptr(out);
+    expect(ASSIGN(other, p[3]) == ST(VIBEOS_STATUS_ACCESS_DENIED) && IN_JOB(p[0], other) &&
+               nt(VIBEOS_NT_NR_NtTerminateJobObject, other, 1, 0, 0, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               nt(VIBEOS_NT_NR_NtSetInformationJobObject, other, 7u, kp, 16, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED),
+           "and only that");
+    /* Ended together. */
+    expect(nt(VIBEOS_NT_NR_NtTerminateJobObject, job, 123, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) && killed(s[0]) &&
+               killed(s[2]) && !killed(s[3]) && !killed(me), "all of it ends, and what is under it");
+    expect(wait1(job, 0) == 0 && wait1(job2, 0) == ST(VIBEOS_STATUS_TIMEOUT), "and it is signalled for that");
+    kf_next_sp(stack_args_((const uint64_t[1]){ 0 }, 1));
+    expect(nt(VIBEOS_NT_NR_NtQueryInformationProcess, p[0], 0, buf, 48, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               w[0] == 123u, "with the code it was given");
+    expect(job_said(port, 7u, 91u) && job_said(port, 7u, 93u) && job_said(port, 4u, 0u), "the port hears the last go");
+    /* The last handle. */
+    (void)nt(VIBEOS_NT_NR_NtClose, job3, 0, 0, 0, 0);
+    expect(killed(s[3]), "a job that says so takes its processes with it");
+    /* Without, it is there while they are; a thread of this process's is in
+     * what the process is in. */
+    expect(job_make(&job3, 0) == ST(VIBEOS_STATUS_SUCCESS) && ASSIGN(job3, self) == ST(VIBEOS_STATUS_SUCCESS),
+           "oneself");
+    (void)nt(VIBEOS_NT_NR_NtClose, job3, 0, 0, 0, 0);
+    thread = kf_spawn(98, 98);
+    ks_id(thread)->tgid = 90;
+    ks_procstate_put(ks_ps(thread));
+    ks_set_ps(thread, ks_ps(me));
+    __atomic_add_fetch(&ks_ps(me)->refs, 1u, __ATOMIC_RELAXED);
+    kf_set_current(thread);
+    expect(IN_JOB(self, 0) && job_ask(0, 3u, buf, 24u) == ST(VIBEOS_STATUS_SUCCESS) && w[0] == 1u && q[1] == 90u &&
+               !killed(me), "closed, it is there while a process is in it");
+    kf_set_current(me);
+    /* And how many there may be: a process's share, given back. */
+    (void)nt(VIBEOS_NT_NR_NtClose, job, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, job2, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, other, 0, 0, 0, 0);
+    for (i = 0; i < 40 && job_make(&job, 0) == ST(VIBEOS_STATUS_SUCCESS); i++) {
+        (void)nt(VIBEOS_NT_NR_NtClose, job, 0, 0, 0, 0);
+    }
+    expect(i == 40, "one closed is given back");
+    for (i = 0; i < 40 && job_make(&job, 0) == ST(VIBEOS_STATUS_SUCCESS); i++) {
+    }
+    expect(i == 15, "a process has its share of them, and no more");
+}
+
 static void t_terminate_zombie_leader(void) {
     uint64_t h = 0;
     int me = fresh(80), leader = kf_spawn(81, 81), thread = kf_spawn(82, 81);
@@ -6653,6 +6802,7 @@ int test_nt_abi(void) {
     t_dup_other_fault();
     t_dup_from_other();
     t_open_ended();
+    t_jobs();
     t_process_classes();
     t_mutants();
     t_namespace();

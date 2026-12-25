@@ -28,6 +28,7 @@
 #define NT_SPAWN_HDR 10u         /* magic, ppid, path, argv, envp, flags, three handles, whose it is */
 #define NT_SPAWN_VEC (8u * NT_SPAWN_HDR)
 #define NT_SPAWN_INHERIT 1u
+#define NT_PROCESS_CREATE_FLAGS_BREAKAWAY 0x0001u
 #define NT_PROCESS_CREATE_FLAGS_INHERIT_HANDLES 0x0004u
 #define NT_THREAD_CREATE_SUSPENDED 0x0001u
 
@@ -60,25 +61,35 @@ static int process_threads_live(int slot) {
     return 0;
 }
 
-static int process_ended(nt_ob_t *o) {
-    vibeos_task_state_t s;
+int nt_process_gone(int slot, uint32_t seq, uint32_t *code) {
+    const vibeos_task_state_t s = vibeos_task_state((uint32_t)slot);
 
-    if (o->u.pr.ended) {
+    if (ks_seq(slot) != seq || s == VIBEOS_TASK_FREE) {
+        *code = 0;   /* gone before anyone looked: reaped elsewhere */
         return 1;
     }
-    s = vibeos_task_state((uint32_t)o->u.pr.slot);
-    if (ks_seq(o->u.pr.slot) != o->u.pr.seq || s == VIBEOS_TASK_FREE) {
-        o->u.pr.exit_code = 0;   /* gone before anyone looked: reaped elsewhere */
-        o->u.pr.ended = 1;
-    } else if (s == VIBEOS_TASK_ZOMBIE && !process_threads_live(o->u.pr.slot)) {
-        const vibeos_task_t *t = ks_id(o->u.pr.slot);
-        uint32_t code = t->exit_signal ? 1u : (uint32_t)t->exit_code;
+    if (s == VIBEOS_TASK_ZOMBIE && !process_threads_live(slot)) {
+        const vibeos_task_t *t = ks_id(slot);
+
+        *code = t->exit_signal ? 1u : (uint32_t)t->exit_code;
 
         /* The tenancy asked again after everything was read from the slot:
          * a reap and a fork in between made the scan and the code the next
          * tenant's (#272). Then it is gone, as above, with nothing to say. */
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        o->u.pr.exit_code = ks_seq(o->u.pr.slot) == o->u.pr.seq ? code : 0u;
+        if (ks_seq(slot) != seq) {
+            *code = 0;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static int process_ended(nt_ob_t *o) {
+    uint32_t code;
+
+    if (!o->u.pr.ended && nt_process_gone(o->u.pr.slot, o->u.pr.seq, &code)) {
+        o->u.pr.exit_code = code;
         o->u.pr.ended = 1;
     }
     return (int)o->u.pr.ended;
@@ -207,6 +218,30 @@ static void process_unview(process_view_t *v) {
     }
 }
 
+uint32_t nt_process_where(uint64_t h, uint32_t need, int *slot, uint32_t *seq, uint32_t *ended) {
+    process_view_t v;
+    uint32_t st = process_view(h, need, &v);
+
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return st;
+    }
+    *slot = v.slot;
+    *seq = v.seq;
+    *ended = v.ended;
+    if (v.self) {
+        /* By the first thread, not the one that asks. */
+        ks_irq_off();
+        ks_lock(ks_sched_lock(), __func__);
+        *slot = ks_task_by_pid(ks_id(v.slot)->tgid);
+        *slot = *slot < 0 ? v.slot : *slot;
+        *seq = ks_seq(*slot);
+        ks_unlock(ks_sched_lock());
+        ks_irq_on();
+    }
+    process_unview(&v);
+    return st;
+}
+
 uint32_t nt_process_ps_get(uint64_t h, uint32_t need, vibeos_procstate_t **out) {
     int slot;
     uint32_t seq;
@@ -304,6 +339,30 @@ static void kill_process(int slot, uint32_t seq) {
     ks_irq_on();
 }
 
+typedef struct {
+    int slot;
+    uint32_t seq, status;
+} ending_t;
+
+static void ending_told(nt_ob_t *o, void *ctx) {
+    const ending_t *e = (const ending_t *)ctx;
+
+    if (o->u.pr.slot == e->slot && o->u.pr.seq == e->seq && !o->u.pr.ended) {
+        o->u.pr.exit_code = e->status;
+        o->u.pr.ended = 1;
+    }
+}
+
+void nt_process_end(int slot, uint32_t seq, uint32_t status) {
+    ending_t e = { slot, seq, status };
+
+    nt_ob_lock();
+    nt_ob_each(&g_nt_process_ops, ending_told, &e);
+    nt_ob_unlock();
+    nt_job_ended(slot, seq, status);
+    kill_process(slot, seq);
+}
+
 /* NtTerminateProcess(ProcessHandle, ExitStatus). Oneself: the whole process
  * ends with the status. Another: killed, and its handles report the status
  * asked for, since the kill leaves none of its own. Windows also lets 0 mean
@@ -322,13 +381,7 @@ static long nt_terminate_process(uint64_t process, uint64_t status) {
         return NT_STATUS(st);
     }
     if (!v.ended) {
-        nt_ob_lock();
-        if (!nt_ob_of(v.f)->u.pr.ended) {
-            nt_ob_of(v.f)->u.pr.exit_code = (uint32_t)status;
-            nt_ob_of(v.f)->u.pr.ended = 1;
-        }
-        nt_ob_unlock();
-        kill_process(v.slot, v.seq);
+        nt_process_end(v.slot, v.seq, (uint32_t)status);
     }
     process_unview(&v);
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
@@ -834,9 +887,9 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
     nt_name_t name;
     char path[VIBEOS_PATH_MAX];
     uint64_t buf, base = 0, hdr[NT_SPAWN_HDR], env = 0, h = 0;
-    uint32_t chars, flags = 0, args[NT_SPAWN_ARGS], envs = 0, nargs, i, st, pid_at = 0;
+    uint32_t chars, flags = 0, args[NT_SPAWN_ARGS], envs = 0, nargs, i, st, pid_at = 0, seq;
     long cmd, r, pid;
-    int normalised, slot = -1;
+    int normalised, slot = -1, job;
     const vibeos_image_t *self = ks_image(ks_current());
 
     if (spawn_child(frame, ph, &r)) {
@@ -1005,18 +1058,33 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
     ks_unlock_preemptible(&g_spawn_lock);
     /* The child starts in ntdll, on a stack below the parent's own - its copy
      * of it, which nothing else in the child will use again. */
+    st = nt_job_child_admit((pflags & NT_PROCESS_CREATE_FLAGS_BREAKAWAY) != 0u, &job);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        nt_free_alloc(base, NT_SPAWN_BYTES);
+        return NT_STATUS(st);
+    }
+    /* One for a job is held until it is in it: it could have run, and started
+     * others, before. */
     pid = vibeos_linux_fork_win64(frame, self->entry, ((ks_regs_sp(frame) - 4096u) & ~0xFull) - 8u,
-                                  NT_SPAWN_ENTRY_MARK, base, 0, (tflags & NT_THREAD_CREATE_SUSPENDED) != 0u);
-    nt_free_alloc(base, NT_SPAWN_BYTES);
+                                  NT_SPAWN_ENTRY_MARK, base, 0,
+                                  job >= 0 || (tflags & NT_THREAD_CREATE_SUSPENDED) != 0u);
     if (pid < 0) {
+        nt_job_child_join(job, -1, 0);
+        nt_free_alloc(base, NT_SPAWN_BYTES);
         (void)nt_copy_out(ph, &h, 8u);
         return NT_STATUS(nt_status_of_errno(pid));
     }
     ks_irq_off();
     ks_lock(ks_sched_lock(), __func__);
     slot = ks_task_by_pid((uint32_t)pid);
+    seq = slot >= 0 ? ks_seq(slot) : 0u;
     ks_unlock(ks_sched_lock());
     ks_irq_on();
+    nt_job_child_join(job, slot, seq);
+    if (job >= 0 && slot >= 0 && (tflags & NT_THREAD_CREATE_SUSPENDED) == 0u) {
+        nt_thread_let_go(slot, seq);
+    }
+    nt_free_alloc(base, NT_SPAWN_BYTES);
     (void)nt_copy_out(ph, &h, 8u);
     if (slot < 0) {
         return NT_STATUS(VIBEOS_STATUS_PROCESS_IS_TERMINATING);

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# What a process in a job starts (hello.exe's job_check, in the boot): in the
+# job from the first, unless the job lets it leave.
+#
+# Expected reasons, in order: nt_program_did_not_run=k32_job_inherited, and
+# =k32_job_kept.
+# Target source: kernel/abi/nt/process.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/abi/nt/process.c scripts/dev/cases/nt-job-boot.txt build-gcc-Release
+
+### a child is in no job (nt_program_did_not_run=k32_job_inherited)
+--- old
+    st = nt_job_child_admit((pflags & NT_PROCESS_CREATE_FLAGS_BREAKAWAY) != 0u, &job);
++++ new
+    st = VIBEOS_STATUS_SUCCESS;
+    job = -1;
+
+### one that asks to leave is not asked whether it may (nt_program_did_not_run=k32_job_kept)
+--- old
+    st = nt_job_child_admit((pflags & NT_PROCESS_CREATE_FLAGS_BREAKAWAY) != 0u, &job);
++++ new
+    st = nt_job_child_admit(0, &job);

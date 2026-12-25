@@ -346,6 +346,28 @@ uint64_t CreateSemaphoreW(const void *sa, int32_t initial, int32_t maximum,
     return created(NtCreateSemaphore(&h, VIBEOS_SEMAPHORE_ALL_ACCESS, oa, initial, maximum), &h);
 }
 
+/* A job's name is an object's, and the rest of it is job_api.c's. */
+uint64_t CreateJobObjectW(const void *sa, const uint16_t *name) {
+    named_t n;
+    uint64_t h = 0;
+    void *oa = attributes_w(&n, name, inherits(sa), 1);
+
+    return oa ? created(NtCreateJobObject(&h, 0x001F003Fu /* JOB_OBJECT_ALL_ACCESS */, oa), &h) : 0;
+}
+
+uint64_t OpenJobObjectW(uint32_t access, BOOL32 inherit, const uint16_t *name) {
+    named_t n;
+    uint64_t h = 0;
+    void *oa;
+
+    if (!name) {
+        set_error(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    oa = attributes_w(&n, name, inherit, 0);
+    return oa ? opened(NtOpenJobObject(&h, access, oa), &h) : 0;
+}
+
 uint64_t CreateSemaphoreA(const void *sa, int32_t initial, int32_t maximum, const char *name) {
     uint16_t w[NAME_CHARS];
 
@@ -3281,7 +3303,8 @@ BOOL32 CreateProcessW(const uint16_t *app, uint16_t *cmd, void *pattr, void *tat
     }
     if (!failed(st)) {
         st = NtCreateUserProcess(&ph, &th, 0x001FFFFFu, 0x001FFFFFu, 0, 0,
-                                 inherit ? 0x4u : 0u /* PROCESS_CREATE_FLAGS_INHERIT_HANDLES */,
+                                 (inherit ? 0x4u : 0u) /* PROCESS_CREATE_FLAGS_INHERIT_HANDLES */ |
+                                     ((flags & 0x01000000u) ? 0x1u : 0u) /* and _BREAKAWAY */,
                                  (flags & 4u) ? 1u : 0u /* CREATE_SUSPENDED */, params, 0, 0);
         RtlDestroyProcessParameters(params);
     }

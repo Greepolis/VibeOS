@@ -181,6 +181,9 @@ typedef struct nt_ob {
             uint32_t attributes;  /* SEC_*, as NtQuerySection reports them    */
         } sec;
         struct {
+            int job;              /* its entry in job.c's table               */
+        } jb;
+        struct {
             uint32_t system;      /* one of the system's, there without this  */
             uint32_t len;         /* a symbolic link's target, in characters  */
             uint16_t target[NT_NAME_MAX];
@@ -441,6 +444,23 @@ uint32_t nt_port_join(vibeos_file_t *f, uint64_t port, uint64_t key);
 void nt_port_leave(vibeos_file_t *f);
 vibeos_file_t *nt_port_of(const vibeos_file_t *f, uint64_t *key);
 void nt_port_post(vibeos_file_t *port, uint64_t key, uint64_t ctx, uint32_t status, uint64_t info);
+void nt_port_put(vibeos_file_t *port, uint64_t key, uint64_t ctx, uint32_t status, uint64_t info);   /* the object lock held */
+extern const vibeos_file_ops_t g_nt_iocp_ops;
+/* Jobs (job.c): who has ended, told; a process ended by a service; and a child
+ * about to be made, and made (`slot` negative: not), in its creator's job. */
+void nt_job_reset(void);
+void nt_job_look(void);
+void nt_job_ended(int slot, uint32_t seq, uint32_t code);
+uint32_t nt_job_child_admit(int leave, int *job);
+void nt_job_child_join(int job, int slot, uint32_t seq);
+/* The process whose first thread had `slot` at tenancy `seq` (process.c): is it
+ * over, and the code it left; which it is, for a handle granted `need`, over or
+ * not; and ended, with its handles and its jobs saying so. */
+int nt_process_gone(int slot, uint32_t seq, uint32_t *code);
+uint32_t nt_process_where(uint64_t h, uint32_t need, int *slot, uint32_t *seq, uint32_t *ended);
+void nt_process_end(int slot, uint32_t seq, uint32_t status);
+/* A thread made suspended, let go as NtResumeThread lets it (thread.c). */
+void nt_thread_let_go(int slot, uint32_t seq);
 long nt_apc_after(ks_regs_t *frame, long result);
 /* The thread a handle names, granted `need`: its slot and tenancy (thread.c). */
 uint32_t nt_thread_target(uint64_t h, uint32_t need, int *slot, uint32_t *seq);

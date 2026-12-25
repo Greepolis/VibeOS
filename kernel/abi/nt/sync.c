@@ -343,6 +343,7 @@ void nt_wait_tick(void) {
     ks_wait_tick();
     nt_change_deliver();
     nt_pipe_deliver();
+    nt_job_look();
 }
 
 void vibeos_nt_thread_exit(int slot) {

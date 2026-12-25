@@ -1145,6 +1145,13 @@ static uint32_t thread_resume(const thread_view_t *v, uint32_t *prev) {
     return VIBEOS_STATUS_SUCCESS;
 }
 
+void nt_thread_let_go(int slot, uint32_t seq) {
+    thread_view_t v = { .slot = slot, .seq = seq };
+    uint32_t prev;
+
+    (void)thread_resume(&v, &prev);
+}
+
 /* NtResumeThread(ThreadHandle, PreviousSuspendCount). */
 static long nt_resume_thread(uint64_t h, uint64_t prev_u) {
     thread_view_t v;

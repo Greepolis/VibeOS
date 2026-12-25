@@ -21,9 +21,9 @@
 
 ### a leader that has ended is the process ending, threads or not (M-136)
 --- old
-    } else if (s == VIBEOS_TASK_ZOMBIE && !process_threads_live(o->u.pr.slot)) {
+    if (s == VIBEOS_TASK_ZOMBIE && !process_threads_live(slot)) {
 +++ new
-    } else if (s == VIBEOS_TASK_ZOMBIE) {
+    if (s == VIBEOS_TASK_ZOMBIE) {
 
 ### a zombie leader takes the kill meant for its process (M-136)
 --- old

@@ -221,12 +221,15 @@ static long nt_set_io_completion(uint64_t h, uint64_t key, uint64_t ctx, uint64_
 
 /* A completion for the port at the end of a call. The queue has a bound where
  * Windows' has none, and there is nobody left to refuse: one past it is lost. */
-void nt_port_post(vibeos_file_t *port, uint64_t key, uint64_t ctx, uint32_t status, uint64_t info) {
-    nt_iocp_t *q;
+void nt_port_put(vibeos_file_t *port, uint64_t key, uint64_t ctx, uint32_t status, uint64_t info) {
+    nt_iocp_t *q = port_of(nt_ob_of(port));
 
-    nt_ob_lock();
-    q = port_of(nt_ob_of(port));
     (void)(q && iocp_put(q, key, ctx, status, info));
+}
+
+void nt_port_post(vibeos_file_t *port, uint64_t key, uint64_t ctx, uint32_t status, uint64_t info) {
+    nt_ob_lock();
+    nt_port_put(port, key, ctx, status, info);
     nt_ob_unlock();
     ks_wake_waiters();
 }

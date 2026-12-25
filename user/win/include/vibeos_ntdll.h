@@ -182,6 +182,13 @@ NT_IMPORT NTSTATUS_T NtReleaseMutant(uint64_t mutant, int32_t *previous);
 NT_IMPORT NTSTATUS_T NtCreateSemaphore(uint64_t *semaphore, uint32_t access, void *attributes,
                                        int32_t initial, int32_t maximum);
 NT_IMPORT NTSTATUS_T NtOpenSemaphore(uint64_t *semaphore, uint32_t access, void *attributes);
+NT_IMPORT NTSTATUS_T NtCreateJobObject(uint64_t *job, uint32_t access, void *attributes);
+NT_IMPORT NTSTATUS_T NtOpenJobObject(uint64_t *job, uint32_t access, void *attributes);
+NT_IMPORT NTSTATUS_T NtAssignProcessToJobObject(uint64_t job, uint64_t process);
+NT_IMPORT NTSTATUS_T NtIsProcessInJob(uint64_t process, uint64_t job);
+NT_IMPORT NTSTATUS_T NtTerminateJobObject(uint64_t job, uint32_t status);
+NT_IMPORT NTSTATUS_T NtQueryInformationJobObject(uint64_t job, uint32_t cls, void *buf, uint32_t len, uint32_t *ret);
+NT_IMPORT NTSTATUS_T NtSetInformationJobObject(uint64_t job, uint32_t cls, const void *buf, uint32_t len);
 NT_IMPORT NTSTATUS_T NtReleaseSemaphore(uint64_t semaphore, int32_t count, int32_t *previous);
 NT_IMPORT NTSTATUS_T NtSignalAndWaitForSingleObject(uint64_t signal, uint64_t wait, uint8_t alertable,
                                                     const int64_t *timeout);

@@ -1174,6 +1174,92 @@ static uint32_t told_child(void) {
     return 100u;
 }
 
+/* Jobs. A child puts itself in one, and what it starts is in it at once -
+ * unless the job lets it leave. */
+__declspec(dllimport) uint64_t CreateJobObjectA(const void *, const char *);
+__declspec(dllimport) int32_t AssignProcessToJobObject(uint64_t, uint64_t);
+__declspec(dllimport) int32_t IsProcessInJob(uint64_t, uint64_t, int32_t *);
+__declspec(dllimport) int32_t SetInformationJobObject(uint64_t, uint32_t, const void *, uint32_t);
+__declspec(dllimport) int32_t QueryInformationJobObject(uint64_t, uint32_t, void *, uint32_t, uint32_t *);
+
+typedef struct {
+    uint64_t process, thread;
+    uint32_t pid, tid;
+} started_t;
+
+/* This program again, in the part `last` names: is it in `job`, and its code. */
+static uint32_t job_child(const char *last, uint32_t flags, uint64_t job, int32_t *in) {
+    uint32_t startup[26] = { sizeof(startup) }, code = 0xBADu, i = 0, k;
+    static const char program[] = "C:\\win\\hello.exe";
+    char line[40];
+    started_t pi;
+
+    for (; program[i]; i++) {
+        line[i] = program[i];
+    }
+    for (k = 0; k <= 6u; k++) {
+        line[i + k] = last[k];
+    }
+    if (!CreateProcessA(0, line, 0, 0, 0, flags, 0, 0, startup, &pi)) {
+        return 0x80000000u | GetLastError();
+    }
+    if ((job != 0u && !IsProcessInJob(pi.process, job, in)) || WaitForSingleObject(pi.process, 60000u) != 0u ||
+        !GetExitCodeProcess(pi.process, &code)) {
+        code = 0xBADu;
+    }
+    (void)CloseHandle(pi.thread);
+    (void)CloseHandle(pi.process);
+    return code;
+}
+
+#define JOB_BREAKAWAY 0x01000000u
+
+static uint32_t jobs_child(void) {
+    const uint64_t job = CreateJobObjectA(0, 0);
+    uint32_t limits[36] = { 0 }, counts[12] = { 0 };
+    int32_t in = 0;
+
+    if (!AssignProcessToJobObject(job, VIBEOS_NT_CURRENT_PROCESS) || job_child(" child", 0, job, &in) != 42u || !in) {
+        return 101u;
+    }
+    if (job_child(" child", JOB_BREAKAWAY, job, &in) != (0x80000000u | 5u)) {
+        return 102u;
+    }
+    limits[4] = 0x800u;
+    if (!SetInformationJobObject(job, 9u, limits, sizeof(limits)) ||
+        job_child(" child", JOB_BREAKAWAY, job, &in) != 42u || in || job_child(" child", 0, job, &in) != 42u || !in) {
+        return 103u;
+    }
+    if (!QueryInformationJobObject(job, 1u, counts, sizeof(counts), 0) || counts[9] != 3u || counts[10] != 1u) {
+        return 104u;
+    }
+    return 100u;
+}
+
+static const char *job_check(void) {
+    uint32_t startup[26] = { sizeof(startup) }, limits[36] = { 0 };
+    char line[] = "C:\\win\\hello.exe sleep";
+    const uint64_t job = CreateJobObjectA(0, 0);
+    started_t pi;
+
+    switch (job_child(" jobs!", 0, 0, 0)) {
+        case 100u: break;
+        case 101u: return "NT_HELLO_FAIL k32_job_inherited\n";
+        case 102u: return "NT_HELLO_FAIL k32_job_kept\n";
+        case 103u: return "NT_HELLO_FAIL k32_job_left\n";
+        case 104u: return "NT_HELLO_FAIL k32_job_counts\n";
+        default: return "NT_HELLO_FAIL k32_job_child\n";
+    }
+    limits[4] = 0x2000u;   /* ended with the last handle to the job */
+    if (!CreateProcessA(0, line, 0, 0, 0, 0, 0, 0, startup, &pi) || !AssignProcessToJobObject(job, pi.process) ||
+        !SetInformationJobObject(job, 9u, limits, sizeof(limits)) || WaitForSingleObject(pi.process, 0) != 258u ||
+        !CloseHandle(job) || WaitForSingleObject(pi.process, 10000u) != 0u || !CloseHandle(pi.process) ||
+        !CloseHandle(pi.thread)) {
+        return "NT_HELLO_FAIL k32_job_closed\n";
+    }
+    return 0;
+}
+
 static const char *program_check(void) {
     uint32_t startup[26] = { sizeof(startup) }, code = 9u;
     struct {
@@ -1256,6 +1342,7 @@ static const char *library_check(void) {
     }
     (void)DeleteFileA(here);   /* mapped, and stays so: whether it goes is not asked here */
     why = program_check();
+    why = why ? why : job_check();
     return why ? why : dll_tls_check();
 }
 
@@ -2302,6 +2389,9 @@ int nt_hello_start(void) {
     }
     if (is_child_as(peb, " told!")) {
         (void)NtTerminateProcess(VIBEOS_NT_CURRENT_PROCESS, told_child());
+    }
+    if (is_child_as(peb, " jobs!")) {
+        (void)NtTerminateProcess(VIBEOS_NT_CURRENT_PROCESS, jobs_child());
     }
     if (is_child_as(peb, " sleep")) {
         int64_t long_wait = -200000000;   /* twenty seconds */

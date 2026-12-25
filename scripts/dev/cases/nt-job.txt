@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Job objects: who is in one, who is told, what ends with it. Host test: t_jobs
+# in tests/kernel/nt_abi_tests.c.
+# Target source: kernel/abi/nt/job.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/job.c scripts/dev/cases/nt-job.txt
+
+### a process is only in the job it was put in, not in the one above
+--- old
+    while (j >= 0 && j != in) {
+        j = g_job[j].parent;
+    }
++++ new
+    if (j != in) {
+        j = -1;
+    }
+
+### nobody looks who has ended
+--- old
+        if (g_member[i].job >= 0 && !g_member[i].ended && nt_process_gone((int)i, g_member[i].seq, &code)) {
++++ new
+        if (0 && nt_process_gone((int)i, g_member[i].seq, &code)) {
+
+### the job above is not told of an end
+--- old
+    for (j = m->job; j >= 0; j = g_job[j].parent) {
+        job_tell(&g_job[j], abnormal(code)
++++ new
+    for (j = m->job; j >= 0; j = -1) {
+        job_tell(&g_job[j], abnormal(code)
+
+### a job that has processes is put under another
+--- old
+        if (nest && (g_job[j].parent >= 0 || g_job[j].total != 0u)) {
++++ new
+        if (nest && g_job[j].parent >= 0) {
+
+### the limit on how many is not kept
+--- old
+        if ((g_job[j].limits & LIMIT_ACTIVE_PROCESS) && g_job[j].active >= g_job[j].active_max) {
++++ new
+        if (0) {
+
+### one too many is refused and runs on
+--- old
+    if (refused) {
+        nt_process_end(slot, seq, st);
++++ new
+    if (0) {
+        nt_process_end(slot, seq, st);
+
+### the last handle takes nobody with it
+--- old
+        kill = (j->limits & LIMIT_KILL_ON_CLOSE) != 0u;
++++ new
+        kill = 0;
+
+### a job goes with its last handle, whoever is in it
+--- old
+        if (!j->used || j->open || j->active != 0u || j->children != 0u) {
++++ new
+        if (!j->used || j->open) {
+
+### a job is never given back
+--- old
+        if (!j->used || j->open || j->active != 0u || j->children != 0u) {
++++ new
+        if (1) {
+
+### a process has as many as it likes
+--- old
+    if (at < 0 || mine >= NT_JOB_PER_PROCESS ||
++++ new
+    if (at < 0 ||
+
+### a limit that is not kept is taken
+--- old
+    } else if ((l.flags & ~LIMITS_DONE) != 0u) {
++++ new
+    } else if (0) {
+
+### a job signals when it runs dry, ended or not
+--- old
+            if (g_job[j].terminating) {
++++ new
+            if (1) {
+
+### a job ended is not signalled
+--- old
+                g_job[j].signaled = 1;   /* by its being ended
++++ new
+                g_job[j].signaled = 0;   /* by its being ended
+
+### a second port takes the first's place
+--- old
+    if (g_job[j].port) {
+        st = VIBEOS_STATUS_INVALID_PARAMETER;
++++ new
+    if (0) {
+        st = VIBEOS_STATUS_INVALID_PARAMETER;
+
+### the list is by slot
+--- old
+                (!next || m->order < next->order)) {
++++ new
+                !next) {
+
+### joining is not judged by the job's handle
+--- old
+nt_handle_ref(job, &g_nt_job_ops, JOB_ASSIGN_PROCESS, &f, 0);
++++ new
+nt_handle_ref(job, &g_nt_job_ops, 0, &f, 0);

@@ -26,6 +26,8 @@ extern const vibeos_row_t nt_change_rows[];
 extern const uint32_t nt_change_row_count;
 extern const vibeos_row_t nt_pipe_rows[];
 extern const uint32_t nt_pipe_row_count;
+extern const vibeos_row_t nt_job_rows[];
+extern const uint32_t nt_job_row_count;
 extern const vibeos_row_t nt_directory_rows[];
 extern const uint32_t nt_directory_row_count;
 extern const vibeos_row_t nt_iocp_rows[];
@@ -55,6 +57,7 @@ static const struct {
     { nt_sync_rows, &nt_sync_row_count },
     { nt_iocp_rows, &nt_iocp_row_count },
     { nt_pipe_rows, &nt_pipe_row_count },
+    { nt_job_rows, &nt_job_row_count },
     { nt_directory_rows, &nt_directory_row_count },
     { nt_change_rows, &nt_change_row_count },
     { nt_section_rows, &nt_section_row_count },
@@ -112,6 +115,7 @@ void vibeos_nt_abi_init(void) {
     nt_ob_reset();
     nt_iocp_reset();
     nt_pipe_reset();
+    nt_job_reset();
     nt_change_reset();
     for (i = 0; i < (uint32_t)(sizeof(g_tables) / sizeof(g_tables[0])); i++) {
         if (vibeos_abi_nt_register(g_tables[i].rows, *g_tables[i].count) != 0) {
@@ -188,6 +192,7 @@ long nt_syscall(struct ks_regs *frame, uint64_t nr, const uint64_t a[6]) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     nt_reg_settle(0);
+    nt_job_look();   /* who ended since the last call, before this one asks */
     r = row->handler(&call);
     nt_pipe_deliver();
     nt_change_deliver();   /* before the program looks: it may be what the call just did */

@@ -66,6 +66,8 @@
 #define VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND  0xC000003Au
 #define VIBEOS_STATUS_OBJECT_PATH_SYNTAX_BAD 0xC000003Bu
 /* The file services' (W4). */
+#define VIBEOS_STATUS_PROCESS_NOT_IN_JOB     0x00000123u
+#define VIBEOS_STATUS_PROCESS_IN_JOB         0x00000124u
 #define VIBEOS_STATUS_BUFFER_OVERFLOW        0x80000005u   /* a warning: the start was written */
 #define VIBEOS_STATUS_NOT_SAME_DEVICE        0xC00000D4u
 #define VIBEOS_STATUS_END_OF_FILE            0xC0000011u
@@ -323,6 +325,31 @@ typedef struct {
 #define VIBEOS_PS_ATTR_HANDLE_LIST   11u
 #define VIBEOS_PS_ATTR_JOB_LIST      19u
 #define VIBEOS_PS_CREATE_SUCCESS     6u
+
+/* A job's information classes, and what they carry: the limits, of which the
+ * basic ones are the start, the accounting, and the list of its processes,
+ * whose head is two counts. */
+#define VIBEOS_JOB_BASIC_ACCOUNTING  1u
+#define VIBEOS_JOB_BASIC_LIMITS      2u
+#define VIBEOS_JOB_PROCESS_IDS       3u
+#define VIBEOS_JOB_PORT              7u
+#define VIBEOS_JOB_EXTENDED_LIMITS   9u
+#define VIBEOS_JOB_PIDS_LIST         8u
+#define VIBEOS_JOB_BASIC_LIMITS_SIZE 64u
+typedef struct {
+    uint64_t process_time, job_time;
+    uint32_t flags, pad0;
+    uint64_t working_min, working_max;
+    uint32_t active_max, pad1;
+    uint64_t affinity;
+    uint32_t priority, scheduling;
+    uint64_t io[6];
+    uint64_t process_memory, job_memory, process_peak, job_peak;
+} vibeos_nt_job_limits_t;
+typedef struct {
+    uint64_t user, kernel, period_user, period_kernel;
+    uint32_t faults, total, active, terminated;
+} vibeos_nt_job_accounting_t;
 
 /* PROCESS_BASIC_INFORMATION, ProcessBasicInformation (class 0). */
 typedef struct {
