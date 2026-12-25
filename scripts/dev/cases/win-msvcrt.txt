@@ -154,3 +154,9 @@
         return x != x ? x : (x - x) / (x - x);
 +++ new
         return __builtin_nan("");
+
+### two quotation marks inside a quoted part close it and open it
+--- old
+                if (inq && i + 1u < n && cmd[i + 1u] == '"') {
++++ new
+                if (inq && i + 1u < n && cmd[i + 1u] == 0) {

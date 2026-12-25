@@ -1032,6 +1032,9 @@ static void test_cmdline(void) {
     ARGS("p|a\\", "p \"a\\\\\"");                   /* 2n backslashes then the closing quote: n, and it closes */
     ARGS("p|\"", "p \\\"");
     ARGS("p|a\"b", "p a\\\"b");
+    ARGS("p|\"", "p \"\"\"\"");                   /* two inside a quoted part: one, and it goes on */
+    ARGS("p|a\"b c", "p \"a\"\"b c\"");
+    ARGS("p||x", "p \"\" x");
 
     /* Non-ASCII: UTF-16 in, UTF-8 out. */
     {

@@ -154,6 +154,40 @@ BOOL32 FreeEnvironmentStringsW(uint16_t *block) {
     return RtlFreeHeap(heap(), 0, block) ? 1 : 0;
 }
 
+/* The same in the ANSI code page. */
+char *GetEnvironmentStringsA(void) {
+    uint16_t *w = GetEnvironmentStringsW();
+    int32_t n = 0, bytes;
+    char *a = 0;
+
+    if (!w) {
+        return 0;
+    }
+    while (w[n]) {
+        n += (int32_t)wl(w + n) + 1;
+    }
+    n++;   /* the empty string that ends it */
+    bytes = WideCharToMultiByte(0, 0, w, n, 0, 0, 0, 0);
+    if (bytes > 0) {
+        a = RtlAllocateHeap(heap(), 0, (uint64_t)bytes + 1u);
+    }
+    if (a) {
+        (void)WideCharToMultiByte(0, 0, w, n, a, bytes, 0, 0);
+        a[bytes] = 0;
+    }
+    (void)FreeEnvironmentStringsW(w);
+    return a;
+}
+
+/* Under its old name, without a letter, it is the ANSI one. */
+char *GetEnvironmentStrings(void) {
+    return GetEnvironmentStringsA();
+}
+
+BOOL32 FreeEnvironmentStringsA(char *block) {
+    return RtlFreeHeap(heap(), 0, block) ? 1 : 0;
+}
+
 /* The count includes the terminator, and is what is needed when it did not fit.
  * %NAME% with no such variable stays as written. */
 uint32_t ExpandEnvironmentStringsW(const uint16_t *src, uint16_t *dst, uint32_t size) {

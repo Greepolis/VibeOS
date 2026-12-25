@@ -2124,7 +2124,13 @@ int vc_parse_cmdline(const uint16_t *cmd, size_t n, char *out, size_t cap, size_
                 continue;
             }
             if (c == '"') {
-                inq = !inq;
+                /* Two together inside a quoted part are one quotation mark. */
+                if (inq && i + 1u < n && cmd[i + 1u] == '"') {
+                    arg_byte(&a, '"');
+                    i++;
+                } else {
+                    inq = !inq;
+                }
                 i++;
                 continue;
             }

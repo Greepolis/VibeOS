@@ -312,6 +312,7 @@ ExpandEnvironmentStringsW
 FileTimeToLocalFileTime
 FillConsoleOutputAttribute
 FillConsoleOutputCharacterW
+FreeEnvironmentStringsA
 FreeEnvironmentStringsW
 GetConsoleCP
 GetConsoleMode
@@ -319,6 +320,8 @@ GetConsoleOutputCP
 GetConsoleScreenBufferInfo
 GetDateFormatW
 GetDiskFreeSpaceExW
+GetEnvironmentStrings
+GetEnvironmentStringsA
 GetEnvironmentStringsW
 GetLocalTime
 GetLocaleInfoW

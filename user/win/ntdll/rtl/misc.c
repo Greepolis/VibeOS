@@ -103,6 +103,7 @@ static const uint32_t g_dos_errors[][2] = {
     { 0xC0000004u, 24u },     /* INFO_LENGTH_MISMATCH: ERROR_BAD_LENGTH */
     { 0xC0000005u, 998u },    /* ACCESS_VIOLATION: ERROR_NOACCESS */
     { 0xC0000008u, 6u },      /* INVALID_HANDLE */
+    { 0xC000000Bu, 87u },     /* INVALID_CID: ERROR_INVALID_PARAMETER */
     { 0xC000000Du, 87u },     /* INVALID_PARAMETER */
     { 0xC000000Fu, 2u },      /* NO_SUCH_FILE: ERROR_FILE_NOT_FOUND */
     { 0xC0000011u, 38u },     /* END_OF_FILE: ERROR_HANDLE_EOF */

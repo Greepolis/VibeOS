@@ -1115,6 +1115,8 @@ __declspec(dllimport) int32_t GetExitCodeProcess(uint64_t, uint32_t *);
 __declspec(dllimport) const char *GetCommandLineA(void);
 __declspec(dllimport) void GetStartupInfoA(void *);
 __declspec(dllimport) uint32_t GetEnvironmentVariableA(const char *, char *, uint32_t);
+__declspec(dllimport) char *GetEnvironmentStringsA(void);
+__declspec(dllimport) int FreeEnvironmentStringsA(char *);
 __declspec(dllimport) uint32_t GetCurrentDirectoryA(uint32_t, char *);
 __declspec(dllimport) uint32_t GetWindowsDirectoryA(char *, uint32_t);
 
@@ -1153,6 +1155,17 @@ static uint32_t told_child(void) {
         GetEnvironmentVariableA("VibeVar", text, sizeof(text)) != 0u ||
         !SetEnvironmentVariableA("VibeMore", "1") || GetEnvironmentVariableA("VibeTold", text, 260u) != 5u) {
         return 103u;
+    }
+    {
+        char *all = GetEnvironmentStringsA(), *e = all;
+
+        while (e && *e && !same_text(e, "VibeTold=x = y")) {
+            while (*e++) {
+            }
+        }
+        if (!e || !*e || !FreeEnvironmentStringsA(all)) {
+            return 105u;
+        }
     }
     if (GetCurrentDirectoryA(sizeof(text), text) == 0u || GetWindowsDirectoryA(win, sizeof(win)) == 0u ||
         !same_text(text, win)) {
@@ -1202,6 +1215,7 @@ static const char *program_check(void) {
             case 102u: return "NT_HELLO_FAIL k32_child_startup\n";
             case 103u: return "NT_HELLO_FAIL k32_child_environment\n";
             case 104u: return "NT_HELLO_FAIL k32_child_curdir\n";
+            case 105u: return "NT_HELLO_FAIL k32_child_environment_a\n";
             default: return "NT_HELLO_FAIL k32_child_code\n";
         }
     }
