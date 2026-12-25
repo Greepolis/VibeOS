@@ -883,7 +883,7 @@ static double atan_pos(double x) {
  * near +-1 never happens. */
 double vc_acos(double x) {
     if (x != x || x > 1.0 || x < -1.0) {
-        return __builtin_nan("");
+        return x != x ? x : (x - x) / (x - x);   /* a NaN, and the invalid flag that goes with it */
     }
     if (x == 1.0) {
         return 0.0;
@@ -947,44 +947,29 @@ static uint32_t rd_mxcsr(void) {
     return v;
 }
 static void wr_mxcsr(uint32_t v) { __asm__ __volatile__("ldmxcsr %0" : : "m"(v)); }
-static uint16_t rd_x87cw(void) {
-    uint16_t v;
-    __asm__ __volatile__("fnstcw %0" : "=m"(v));
-    return v;
-}
-static void wr_x87cw(uint16_t v) { __asm__ __volatile__("fldcw %0" : : "m"(v)); }
-static uint16_t rd_x87sw(void) {
-    uint16_t v;
-    __asm__ __volatile__("fnstsw %0" : "=m"(v));
-    return v;
-}
 
-/* msvcrt's word from the two hardware ones. On x64 the SSE unit does the
- * arithmetic, so its masks, rounding and flush bits are the answer; the x87's
- * only contribution is the precision control, which SSE has no use for. */
+/* msvcrt's word from the hardware's. On x64 the SSE unit does the arithmetic
+ * and its word is all Windows' msvcrt looks at: the x87's is left alone, and
+ * there is no precision to control - it reads 0, which is _PC_64
+ * (kernel32:thread, WO-020). */
 static uint32_t control_read(void) {
-    uint32_t mx = rd_mxcsr(), cw = rd_x87cw(), r;
-    uint32_t pc = (cw >> 8) & 3u;
+    uint32_t mx = rd_mxcsr(), r;
     uint32_t ftz = (mx >> 15) & 1u, daz = (mx >> 6) & 1u;
 
     r = ms_from_hw6((mx >> 7) & 0x3Fu);
     r |= ((mx >> 13) & 3u) << 8;
-    r |= (pc == 0u) ? 0x20000u : (pc == 2u ? 0x10000u : 0u);
     r |= ((ftz && daz) ? 1u : (daz ? 2u : (ftz ? 3u : 0u))) << 24;
     return r;
 }
 
 static void control_write(uint32_t ms) {
-    uint32_t mx = rd_mxcsr(), cw = rd_x87cw();
+    uint32_t mx = rd_mxcsr();
     uint32_t em = hw6_from_ms(ms), rc = (ms >> 8) & 3u, dn = (ms >> 24) & 3u;
-    uint32_t pc = (ms & 0x30000u) == 0x20000u ? 0u : ((ms & 0x30000u) == 0x10000u ? 2u : 3u);
 
     mx &= ~((0x3Fu << 7) | (3u << 13) | (1u << 15) | (1u << 6));
     mx |= (em << 7) | (rc << 13);
     mx |= ((dn == 1u || dn == 3u) ? 1u << 15 : 0u) | ((dn == 1u || dn == 2u) ? 1u << 6 : 0u);
-    cw = (cw & ~(0x3Fu | (3u << 8) | (3u << 10))) | em | (pc << 8) | (rc << 10);
     wr_mxcsr(mx);
-    wr_x87cw((uint16_t)cw);
 }
 
 uint32_t vc_control87(uint32_t value, uint32_t mask) {
@@ -998,12 +983,11 @@ uint32_t vc_control87(uint32_t value, uint32_t mask) {
     return cur;
 }
 
-uint32_t vc_statusfp(void) { return ms_from_hw6((rd_mxcsr() | rd_x87sw()) & 0x3Fu); }
+uint32_t vc_statusfp(void) { return ms_from_hw6(rd_mxcsr() & 0x3Fu); }
 
 uint32_t vc_clearfp(void) {
     uint32_t r = vc_statusfp();
     wr_mxcsr(rd_mxcsr() & ~0x3Fu);
-    __asm__ __volatile__("fnclex");
     return r;
 }
 #else

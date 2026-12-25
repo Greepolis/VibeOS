@@ -148,3 +148,9 @@
 #    because a run that ends in "core dumped" cannot say which check it was on.
 #    The 16-byte check itself (the alignment loop) is therefore only reached by
 #    a heap that survives being misaligned.
+
+### acos of 2 is a NaN nobody is told of (WO-020)
+--- old
+        return x != x ? x : (x - x) / (x - x);
++++ new
+        return __builtin_nan("");

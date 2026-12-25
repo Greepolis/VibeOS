@@ -886,6 +886,13 @@ static void test_time(void) {
 }
 
 #if defined(__x86_64__) && defined(__GLIBC__)
+static uint32_t sse_round(void) {
+    uint32_t mx;
+
+    __asm__ __volatile__("stmxcsr %0" : "=m"(mx));
+    return (mx >> 13) & 3u;
+}
+
 static void test_fp_control(void) {
     uint32_t orig = vc_control87(0, 0), v, mx;
     volatile double one = 1.0, three = 3.0, zero = 0.0, big = 1e308, r;
@@ -895,25 +902,27 @@ static void test_fp_control(void) {
     CHECK((orig & VC_MCW_RC) == 0, "default rounding: %08x", orig);
 
     v = vc_control87(0x100, VC_MCW_RC);                 /* _RC_DOWN */
-    CHECK((v & VC_MCW_RC) == 0x100 && fegetround() == FE_DOWNWARD, "round down: %08x %d", v, fegetround());
+    CHECK((v & VC_MCW_RC) == 0x100 && sse_round() == 1u, "round down: %08x %u", v, sse_round());
     v = vc_control87(0x200, VC_MCW_RC);
-    CHECK((v & VC_MCW_RC) == 0x200 && fegetround() == FE_UPWARD, "round up: %08x", v);
+    CHECK((v & VC_MCW_RC) == 0x200 && sse_round() == 2u, "round up: %08x", v);
     v = vc_control87(0x300, VC_MCW_RC);
-    CHECK((v & VC_MCW_RC) == 0x300 && fegetround() == FE_TOWARDZERO, "chop: %08x", v);
+    CHECK((v & VC_MCW_RC) == 0x300 && sse_round() == 3u, "chop: %08x", v);
     v = vc_control87(0, VC_MCW_RC);
-    CHECK((v & VC_MCW_RC) == 0 && fegetround() == FE_TONEAREST, "nearest: %08x", v);
+    CHECK((v & VC_MCW_RC) == 0 && sse_round() == 0u, "nearest: %08x", v);
 
-    v = vc_control87(0x20000, VC_MCW_PC);               /* _PC_24 */
-    CHECK((v & VC_MCW_PC) == 0x20000, "precision 24: %08x", v);
-    v = vc_control87(0x10000, VC_MCW_PC);
-    CHECK((v & VC_MCW_PC) == 0x10000, "precision 53: %08x", v);
     {
-        uint16_t cw;
-        __asm__ __volatile__("fnstcw %0" : "=m"(cw));
-        CHECK(((cw >> 8) & 3) == 2, "x87 precision field: %04x", cw);
+        uint16_t before, after;
+
+        __asm__ __volatile__("fnstcw %0" : "=m"(before));
+        v = vc_control87(0x20300, VC_MCW_PC | VC_MCW_RC);    /* _PC_24, and a rounding beside it */
+        __asm__ __volatile__("fnstcw %0" : "=m"(after));
+        CHECK((v & VC_MCW_PC) == 0 && (v & VC_MCW_RC) == 0x300, "x64 has no precision to control: %08x", v);
+        CHECK(before == after, "and the x87's word is not msvcrt's to write: %04x %04x", before, after);
+        vc_control87(0, VC_MCW_RC);
     }
-    v = vc_control87(0, VC_MCW_PC);                     /* _PC_64 */
-    CHECK((v & VC_MCW_PC) == 0, "precision 64: %08x", v);
+    vc_clearfp();
+    r = vc_acos(2.0);
+    CHECK(vc_statusfp() == 0x10, "acos outside its range raises invalid and nothing else: %08x", vc_statusfp());
 
     /* Unmask invalid, read the hardware; then mask it again. */
     v = vc_control87(0, 0x10);                          /* _EM_INVALID: 0 unmasks */
