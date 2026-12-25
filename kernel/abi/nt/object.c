@@ -220,10 +220,10 @@ static uint32_t find_system(nt_name_t *n, uint32_t len) {
 #define NT_LINK_HOPS 32u
 
 /* The link whose name ends at `end` in `n` becomes where it points. */
-static uint32_t follow(nt_name_t *n, uint32_t end, const uint16_t *wide, const char *ascii, uint32_t len) {
+static uint32_t follow(nt_name_t *n, uint32_t end, const uint16_t *to, uint32_t len) {
     uint32_t i, rest = n->len - end;
 
-    if (len != 0u && rest != 0u && (wide ? wide[len - 1u] : (uint8_t)ascii[len - 1u]) == '\\') {
+    if (len != 0u && rest != 0u && to[len - 1u] == '\\') {
         len--;   /* "\" and "\x" are "\x" */
     }
     if (len + rest > NT_NAME_MAX) {
@@ -239,7 +239,7 @@ static uint32_t follow(nt_name_t *n, uint32_t end, const uint16_t *wide, const c
         }
     }
     for (i = 0; i < len; i++) {
-        n->chars[i] = wide ? wide[i] : (uint8_t)ascii[i];
+        n->chars[i] = to[i];
     }
     n->len = len + rest;
     return n->len != 0u && n->chars[0] == '\\' ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_OBJECT_PATH_SYNTAX_BAD;
@@ -280,9 +280,17 @@ static uint32_t resolve(nt_name_t *n, int links) {
             if (++hops > NT_LINK_HOPS) {
                 return VIBEOS_STATUS_OBJECT_NAME_INVALID;   /* links in a ring */
             }
-            st = sys != 0u ? follow(n, end, 0, g_system_names[sys - 1u].target,
-                                    ascii_len(g_system_names[sys - 1u].target))
-                           : follow(n, end, g_ob[named].u.dir.target, 0, g_ob[named].u.dir.len);
+            if (sys != 0u) {
+                const char *to = g_system_names[sys - 1u].target;
+                uint16_t wide[NT_NAME_MAX];
+
+                for (i = 0; to[i] && i < NT_NAME_MAX; i++) {
+                    wide[i] = (uint8_t)to[i];
+                }
+                st = follow(n, end, wide, i);
+            } else {
+                st = follow(n, end, g_ob[named].u.dir.target, g_ob[named].u.dir.len);
+            }
             if (st != VIBEOS_STATUS_SUCCESS) {
                 return st;
             }
