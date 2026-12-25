@@ -20,6 +20,7 @@
 #define PTE_PRESENT (1ull << 0)
 #define PTE_WRITE   (1ull << 1)
 #define PTE_USER    (1ull << 2)
+#define PTE_DIRTY   (1ull << 6)   /* set by the CPU on a store */
 #define PTE_PS      (1ull << 7)
 #define PTE_NX      (1ull << 63)
 
@@ -761,6 +762,12 @@ int vibeos_vmspace_copy_pending(vibeos_vmspace_t *as, uint64_t va) {
     const uint64_t entry = pte ? __atomic_load_n(pte, __ATOMIC_ACQUIRE) : 0u;
 
     return entry == 0u || (entry & PTE_COW_BIT) != 0u;
+}
+
+int vibeos_vmspace_written(vibeos_vmspace_t *as, uint64_t va) {
+    const uint64_t *pte = g_ready && as && as->root ? walk(as, va, 0) : 0;
+
+    return pte && (__atomic_load_n(pte, __ATOMIC_ACQUIRE) & PTE_DIRTY) != 0u;
 }
 
 void vibeos_vmspace_set_unmap_race_hook(void (*fn)(uint64_t *pte)) {
@@ -1745,7 +1752,7 @@ int vibeos_vmspace_swap_out(vibeos_vmspace_t *as, uint64_t va, uint32_t slot) {
      * `entry` is the entry before the swap-out marked it, so its write bit is
      * the page's own. */
     desired = ((uint64_t)slot << 12) | PTE_SWAPPED |
-              (entry & (PTE_NX | PTE_USER | PTE_WRITE | PTE_COW_BIT | VIBEOS_PTE_NOSTORE));
+              (entry & (PTE_NX | PTE_USER | PTE_WRITE | PTE_COW_BIT | PTE_DIRTY | VIBEOS_PTE_NOSTORE));
     {
         uint64_t expect = marked;
         if (!__atomic_compare_exchange_n(pte, &expect, desired, 0,
@@ -1824,7 +1831,7 @@ int vibeos_vmspace_swap_in(vibeos_vmspace_t *as, uint64_t va, uint64_t frame) {
      * most, false of a read-only mapping and of a PROT_NONE guard, which came
      * back as ordinary memory (M-063). */
     desired = (frame & PTE_ADDR_MASK) | PTE_PRESENT | VIBEOS_PTE_OWNED |
-              (entry & (PTE_NX | PTE_USER | PTE_WRITE | PTE_COW_BIT | VIBEOS_PTE_NOSTORE));
+              (entry & (PTE_NX | PTE_USER | PTE_WRITE | PTE_COW_BIT | PTE_DIRTY | VIBEOS_PTE_NOSTORE));
     /* The mapping takes over the reference the caller allocated the frame
      * with; it does not take another. It used to - a vibeos_frame_get here on
      * top of the allocation's reference, which the fault handler never gave

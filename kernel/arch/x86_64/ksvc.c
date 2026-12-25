@@ -725,6 +725,7 @@ int ks_vm_copy(vibeos_vmspace_t *v, uint64_t va, void *buf, uint32_t len, int wr
     }
     page = (uint8_t *)(uintptr_t)(*e & 0x000FFFFFFFFFF000ull);
     if (write) {
+        __atomic_fetch_or(e, 1ull << 6, __ATOMIC_ACQ_REL);   /* the CPU's mark of a store (vibeos_vmspace_written) */
         __builtin_memcpy(page + (va & 0xFFFull), buf, len);
     } else {
         __builtin_memcpy(buf, page + (va & 0xFFFull), len);

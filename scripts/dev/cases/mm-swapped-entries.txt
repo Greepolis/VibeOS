@@ -27,14 +27,14 @@
 ### swap-out keeps only NX, as it used to
 --- old
     desired = ((uint64_t)slot << 12) | PTE_SWAPPED |
-              (entry & (PTE_NX | PTE_USER | PTE_WRITE | PTE_COW_BIT | VIBEOS_PTE_NOSTORE));
+              (entry & (PTE_NX | PTE_USER | PTE_WRITE | PTE_COW_BIT | PTE_DIRTY | VIBEOS_PTE_NOSTORE));
 +++ new
     desired = ((uint64_t)slot << 12) | PTE_SWAPPED | (entry & PTE_NX);
 
 ### swap-in makes every page user-writable, as it used to
 --- old
     desired = (frame & PTE_ADDR_MASK) | PTE_PRESENT | VIBEOS_PTE_OWNED |
-              (entry & (PTE_NX | PTE_USER | PTE_WRITE | PTE_COW_BIT | VIBEOS_PTE_NOSTORE));
+              (entry & (PTE_NX | PTE_USER | PTE_WRITE | PTE_COW_BIT | PTE_DIRTY | VIBEOS_PTE_NOSTORE));
 +++ new
     desired = (frame & PTE_ADDR_MASK) | PTE_PRESENT | PTE_WRITE | PTE_USER |
               VIBEOS_PTE_OWNED | (entry & PTE_NX);

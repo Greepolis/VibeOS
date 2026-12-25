@@ -108,7 +108,7 @@
 ### a protection change leaves the pages as they were
 --- old
         if (st == VIBEOS_STATUS_SUCCESS) {
-            nt_protect_pages(&m->v, start, end, (uint32_t)protect, prot, mark, shared);
+            nt_protect_pages(&m->v, start, end, (uint32_t)protect, prot, shared, shared);
         }
 +++ new
 
@@ -415,7 +415,7 @@ nt_page_as(ps, &v, page, was) == 0) {
 
 ### a copy-on-write page that was written still says so (WO-077)
 --- old
-    if (!nt_copies(p) || vibeos_vmspace_copy_pending(v, va)) {
+    if (!nt_copies(p) || (image ? !vibeos_vmspace_written(v, va) : vibeos_vmspace_copy_pending(v, va))) {
 +++ new
     if (1) {
 

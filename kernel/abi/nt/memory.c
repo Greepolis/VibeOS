@@ -245,12 +245,27 @@ static uint32_t nt_protect_of(const vibeos_vma_t *r) {
     return (r->prot & VIBEOS_PROT_WRITE) ? VIBEOS_NT_PAGE_READWRITE : VIBEOS_NT_PAGE_READONLY;
 }
 
+/* A writable page of an image is one a store copies: the file is not written. */
+static uint32_t nt_image_protect(uint32_t p) {
+    switch (p & 0xFFu) {
+    case VIBEOS_NT_PAGE_READWRITE:
+        return (p & ~0xFFu) | VIBEOS_NT_PAGE_WRITECOPY;
+    case VIBEOS_NT_PAGE_EXECUTE_READWRITE:
+        return (p & ~0xFFu) | VIBEOS_NT_PAGE_EXECUTE_WRITECOPY;
+    default:
+        return p;
+    }
+}
+
 /* The protection of the page at `va`, in `r`: a copy-on-write page that has been
  * stored into is the process's own, and reported as what it is (WO-077). */
 static uint32_t nt_page_protect(vibeos_vmspace_t *v, const vibeos_vma_t *r, uint64_t va) {
-    const uint32_t p = nt_protect_of(r);
+    const int image = (r->alloc_prot & VIBEOS_NT_ALLOC_IMAGE) != 0u;
+    const uint32_t p = image ? nt_image_protect(nt_protect_of(r)) : nt_protect_of(r);
 
-    if (!nt_copies(p) || vibeos_vmspace_copy_pending(v, va)) {
+    /* An image's page is the process's from the start here, whatever it is
+     * called, so what tells is whether anything was stored in it. */
+    if (!nt_copies(p) || (image ? !vibeos_vmspace_written(v, va) : vibeos_vmspace_copy_pending(v, va))) {
         return p;
     }
     return (p & ~0xFFu) | ((p & 0xFFu) == VIBEOS_NT_PAGE_WRITECOPY ? VIBEOS_NT_PAGE_READWRITE
@@ -262,7 +277,7 @@ static uint64_t nt_protect_run(vibeos_vmspace_t *v, const vibeos_vma_t *r, uint6
     const uint64_t end = r->base + r->len;
     const uint32_t p = nt_page_protect(v, r, va);
 
-    if (r->state == VIBEOS_VMA_RESERVED || !nt_copies(nt_protect_of(r))) {
+    if (r->state == VIBEOS_VMA_RESERVED || !nt_copies(nt_image_protect(nt_protect_of(r)))) {
         return end;
     }
     do {
@@ -1089,7 +1104,6 @@ static long nt_protect_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t 
     } else {
         const vibeos_vma_t *c;
         const int shared = r->backing == VIBEOS_BACKING_SHARED;
-        const int mark = shared || (r->alloc_prot & VIBEOS_NT_ALLOC_IMAGE) != 0u;
         uint64_t va;
 
         old = nt_page_protect(&m->v, r, start);
@@ -1116,7 +1130,7 @@ static long nt_protect_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t 
             st = VIBEOS_STATUS_NO_MEMORY;
         }
         if (st == VIBEOS_STATUS_SUCCESS) {
-            nt_protect_pages(&m->v, start, end, (uint32_t)protect, prot, mark, shared);
+            nt_protect_pages(&m->v, start, end, (uint32_t)protect, prot, shared, shared);
         }
     }
     ks_mm_unlock(ps);

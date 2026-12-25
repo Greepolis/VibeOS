@@ -214,6 +214,9 @@ static uint8_t *kf_mm_ptr_as(uint64_t va, int write, int ring3) {
             return 0;
         }
     }
+    if (write) {
+        *e |= 1ull << 6;   /* as the CPU marks a store */
+    }
     page = (uint8_t *)kf_phys(*e & KF_PTE_ADDR);
     return page ? page + (va & 0xFFFull) : 0;
 }
@@ -1685,6 +1688,7 @@ int ks_vm_copy(vibeos_vmspace_t *v, uint64_t va, void *buf, uint32_t len, int wr
     }
     page = (uint8_t *)kf_phys(*e & KF_PTE_ADDR);
     if (write) {
+        *e |= 1ull << 6;
         memcpy(page + (va & 0xFFFull), buf, len);
     } else {
         memcpy(buf, page + (va & 0xFFFull), len);

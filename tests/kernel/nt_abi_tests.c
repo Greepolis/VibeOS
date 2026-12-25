@@ -3109,6 +3109,8 @@ static void t_windows_dir(void) {
 static long vfree(uint64_t *base, uint64_t *size, uint32_t type);
 static long sec_unmap(uint64_t base);
 
+static long vprotect(uint64_t base, uint64_t size, uint32_t protect, uint32_t *old);
+
 static void t_sections(void) {
     uint64_t fh, sh;
 
@@ -3178,6 +3180,17 @@ static void t_sections(void) {
         expect(map_view(sh, VIBEOS_NT_CURRENT_PROCESS, &base, &size) == ST(0x40000003u) &&
                    base >= 0x8003000000ull && size >= 0x6000u && (base & 0xFFFFu) == 0u,
                "mapped where it can be, said moved, at a 64 KiB boundary");
+        {
+            uint32_t old = 0;
+
+            /* A writable page of an image is copied by a store, and says so
+             * until there was one (hello.exe's image_check stores). */
+            expect(vprotect(base, 0x1000u, VIBEOS_NT_PAGE_READWRITE, &old) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       old == VIBEOS_NT_PAGE_READONLY &&
+                       vprotect(base, 0x1000u, VIBEOS_NT_PAGE_READWRITE, &old) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       old == VIBEOS_NT_PAGE_WRITECOPY,
+                   "an image's page made writable is copy-on-write");
+        }
         {
             const uint32_t regions = ks_ps(ks_current())->mm->vmas.count;
             uint64_t second = 0, x = base + 0x2000u, xs = 0;

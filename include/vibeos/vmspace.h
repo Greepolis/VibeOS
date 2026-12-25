@@ -308,6 +308,9 @@ int vibeos_vmspace_protect(vibeos_vmspace_t *as, uint64_t va, vibeos_prot_t prot
 int vibeos_vmspace_set_copied(vibeos_vmspace_t *as, uint64_t va, int on, int shared);
 /* Is the page at `va` still to be copied by a store? 1 too when none is there. */
 int vibeos_vmspace_copy_pending(vibeos_vmspace_t *as, uint64_t va);
+/* Has anything been stored through the entry at `va`? The CPU's own mark. A
+ * copy a store made counts from that store. 0 when nothing is there. */
+int vibeos_vmspace_written(vibeos_vmspace_t *as, uint64_t va);
 
 /* Unmap one page, releasing the reference if this address space owned it.
  * Returns 1 if an owned entry was released, 0 if there was nothing mapped or
