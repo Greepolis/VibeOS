@@ -22,7 +22,29 @@ typedef struct waiter {
     void *thread;
     struct waiter *next;
     int queued;
+    int used;      /* somebody's: from before it is queued until it has looked at `queued` */
 } waiter_t;
+
+/* Not on the waiters' stacks, where one ended from outside (TerminateThread)
+ * would leave the list pointing into a stack that is gone. With all of them
+ * taken a wait returns at once, for no reason, and its caller asks again. */
+#define WAITERS 256u
+static waiter_t g_waiter[WAITERS];
+
+static waiter_t *waiter_new(void) {
+    uint32_t i;
+
+    for (i = 0; i < WAITERS; i++) {
+        if (__atomic_exchange_n(&g_waiter[i].used, 1, __ATOMIC_ACQUIRE) == 0) {
+            return &g_waiter[i];
+        }
+    }
+    return 0;
+}
+
+static void waiter_done(waiter_t *w) {
+    __atomic_store_n(&w->used, 0, __ATOMIC_RELEASE);
+}
 
 #define BUCKETS 64u
 
@@ -68,38 +90,45 @@ RTL_API vibeos_ntstatus_t RtlWaitOnAddress(const volatile void *address, const v
                                            const int64_t *timeout) {
     const void *addr = (const void *)(uintptr_t)address;
     uint32_t b = bucket_of(addr);
-    waiter_t me, *w, *before = 0;
+    waiter_t *me, *w, *before = 0;
     int how, woken;
 
     if (size != 1u && size != 2u && size != 4u && size != 8u) {
         return (vibeos_ntstatus_t)VIBEOS_STATUS_INVALID_PARAMETER;
     }
-    me.addr = addr;
-    me.thread = vibeos_rtl_current_thread();
-    me.next = 0;
-    me.queued = 1;
+    me = waiter_new();
+    if (!me) {
+        vibeos_rtl_yield();
+        return 0;
+    }
+    me->addr = addr;
+    me->thread = vibeos_rtl_current_thread();
+    me->next = 0;
+    me->queued = 1;
     enter(b);
     if (memcmp(addr, compare, size) != 0) {
         leave(b);
+        waiter_done(me);
         return 0;
     }
     if (g_bucket[b].tail) {
-        g_bucket[b].tail->next = &me;
+        g_bucket[b].tail->next = me;
     } else {
-        g_bucket[b].head = &me;
+        g_bucket[b].head = me;
     }
-    g_bucket[b].tail = &me;
+    g_bucket[b].tail = me;
     leave(b);
     how = vibeos_rtl_alert_wait(timeout);
     enter(b);
-    woken = !me.queued;
+    woken = !me->queued;
     if (!woken) {
-        for (w = g_bucket[b].head; w && w != &me; w = w->next) {
+        for (w = g_bucket[b].head; w && w != me; w = w->next) {
             before = w;
         }
-        take(b, &me, before);
+        take(b, me, before);
     }
     leave(b);
+    waiter_done(me);
     /* Taken off as the time ran out: the alert is on its way, and left alone it
      * would end this thread's next wait. */
     for (; woken && how != 1; how = vibeos_rtl_alert_wait(0)) {
@@ -161,6 +190,11 @@ RTL_API void RtlInitializeSRWLock(uint32_t *lock) {
     ((volatile uint32_t *)lock)[1] = 0;
 }
 
+/* The half that counts the owners, which a writer waits on. */
+static const void *owners_at(const uint32_t *lock) {
+    return (const uint8_t *)lock + 2;
+}
+
 static int srw_swap(uint32_t *lock, uint32_t *seen, uint32_t to) {
     return __atomic_compare_exchange_n(lock, seen, to, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 }
@@ -188,7 +222,7 @@ RTL_API void RtlAcquireSRWLockExclusive(uint32_t *lock) {
             }
             continue;
         }
-        (void)RtlWaitOnAddress((const uint16_t *)(const void *)lock + 1, &owners, sizeof(owners), 0);
+        (void)RtlWaitOnAddress(owners_at(lock), &owners, sizeof(owners), 0);
         seen = __atomic_load_n(lock, __ATOMIC_ACQUIRE);
     }
 }
@@ -197,7 +231,7 @@ RTL_API void RtlReleaseSRWLockExclusive(uint32_t *lock) {
     uint32_t left = __atomic_sub_fetch(lock, SRW_OWNER + SRW_HELD, __ATOMIC_ACQ_REL);
 
     if (left & SRW_WRITER) {
-        RtlWakeAddressSingle((const uint16_t *)(const void *)lock + 1);
+        RtlWakeAddressSingle(owners_at(lock));
     } else {
         RtlWakeAddressAll(lock);
     }
@@ -231,7 +265,7 @@ RTL_API void RtlAcquireSRWLockShared(uint32_t *lock) {
 
 RTL_API void RtlReleaseSRWLockShared(uint32_t *lock) {
     if (__atomic_sub_fetch(lock, SRW_OWNER, __ATOMIC_ACQ_REL) / SRW_OWNER == 0u) {
-        RtlWakeAddressSingle((const uint16_t *)(const void *)lock + 1);
+        RtlWakeAddressSingle(owners_at(lock));
     }
 }
 

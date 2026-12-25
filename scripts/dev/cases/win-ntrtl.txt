@@ -484,22 +484,28 @@ int32_t RtlCompareUnicodeString(
 +++ new
         if (w->addr != 0) {
 
+### a wait keeps its record
+--- old
+    __atomic_store_n(&w->used, 0, __ATOMIC_RELEASE);
++++ new
+    (void)w;
+
 ### a waiter whose time ran out stays on the list
 --- old
-        take(b, &me, before);
+        take(b, me, before);
 +++ new
         (void)before;
 
 ### the last to wait is woken first
 --- old
-        g_bucket[b].tail->next = &me;
+        g_bucket[b].tail->next = me;
     } else {
-        g_bucket[b].head = &me;
+        g_bucket[b].head = me;
     }
 +++ new
-        me.next = g_bucket[b].head;
+        me->next = g_bucket[b].head;
     }
-    g_bucket[b].head = &me;
+    g_bucket[b].head = me;
 
 ### a reader does not mind a writer
 --- old

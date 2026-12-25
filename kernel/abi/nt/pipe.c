@@ -89,7 +89,7 @@ uint32_t nt_pipe_name(const nt_name_t *n) {
     uint32_t i, k;
 
     for (k = 0; k < 2u; k++) {
-        for (i = 0; at[k][i] && i < n->len && up(n->chars[i]) == (uint8_t)at[k][i]; i++) {
+        for (i = 0; i < n->len && at[k][i] && up(n->chars[i]) == (uint8_t)at[k][i]; i++) {
         }
         if (!at[k][i] && (i == n->len || n->chars[i] == '\\')) {
             return i == n->len ? i : i + 1u;

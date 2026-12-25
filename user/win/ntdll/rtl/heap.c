@@ -543,18 +543,18 @@ RTL_API vibeos_boolean_t RtlValidateHeap(void *heap, uint32_t flags, const void 
  * blocks; STATUS_NO_MORE_ENTRIES after the last. */
 RTL_API vibeos_ntstatus_t RtlWalkHeap(void *heap, vibeos_heap_entry_t *e) {
     heap_t *h = heap_of(heap);
-    uint32_t i = 0, region = 0;
+    uint32_t i, next, region = 0;
     vibeos_ntstatus_t st = (vibeos_ntstatus_t)VIBEOS_STATUS_NO_MORE_ENTRIES;
 
     if (!h || !e) {
         return (vibeos_ntstatus_t)VIBEOS_STATUS_INVALID_PARAMETER;
     }
     heap_lock(h);
-    for (; i < h->nseg; i++, region++) {
+    for (i = 0; i < h->nseg; i = next, region++) {
         uint8_t *base = h->seg[i].base, *end = base + h->seg[i].size, *at;
 
-        while (i + 1 < h->nseg && h->seg[i + 1].base == end) {
-            end += h->seg[++i].size;
+        for (next = i + 1u; next < h->nseg && h->seg[next].base == end; next++) {
+            end += h->seg[next].size;
         }
         if (e->data == 0) {
             e->data = base;      /* the next region, or the first */

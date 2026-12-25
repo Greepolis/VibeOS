@@ -1036,6 +1036,20 @@ static void *fls_get(uint32_t i) {
     return RtlFlsGetValue(i, &v) == 0 ? v : (void *)(uintptr_t)0xBAD;
 }
 
+/* More waits than there are records, each made and ended: none is kept. */
+static void t_wait_records(void) {
+    static uint32_t word = 1u;
+    const uint32_t other = 2u, same = 1u;
+    const int64_t now = 0;
+    uint32_t i, late = 0;
+
+    for (i = 0; i < 600u; i++) {
+        (void)RtlWaitOnAddress(&word, &other, sizeof(word), &now);
+        late += RtlWaitOnAddress(&word, &same, sizeof(word), &now) == (vibeos_ntstatus_t)VIBEOS_STATUS_TIMEOUT;
+    }
+    CHECK(late == 600u, "a wait gives its record back (%u)", late);
+}
+
 static void t_fls(void) {
     uint32_t i, a = 0, b = 0, more = 0, last = 0;
     void *one, *two;
@@ -1045,7 +1059,7 @@ static void t_fls(void) {
     CHECK(RtlFlsAlloc(0, &b) == 0 && b == 2, "then the next");
     CHECK(RtlFlsGetValue(a, &one) == (vibeos_ntstatus_t)VIBEOS_STATUS_INVALID_PARAMETER, "a fiber that set nothing has no values");
     CHECK(RtlFlsSetValue(a, (void *)(uintptr_t)5) == 0 && fls_get(a) == (void *)(uintptr_t)5 && fls_get(b) == 0, "a value is its index's");
-    CHECK(RtlFlsSetValue(0, &a) != 0 && RtlFlsSetValue(128, &a) != 0 && RtlFlsSetValue(127, 0) == 0, "indices 1 to 127");
+    CHECK(RtlFlsSetValue(0, (void *)(uintptr_t)5) != 0 && RtlFlsSetValue(128, (void *)(uintptr_t)5) != 0 && RtlFlsSetValue(127, 0) == 0, "indices 1 to 127");
     one = g_host_fls;
     g_host_fls = 0;                                /* another fiber */
     CHECK(RtlFlsSetValue(a, (void *)(uintptr_t)7) == 0 && fls_get(a) == (void *)(uintptr_t)7, "and its fiber's");
@@ -1141,6 +1155,7 @@ static void t_utf7(void) {
 }
 
 void ntrtl_run_system(void) {
+    t_wait_records();
     t_fls();
     t_user_stack();
     t_utf7();
