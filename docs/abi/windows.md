@@ -995,8 +995,8 @@ stopped them is not identified - left open, not closed.
 |---|---|---|---|
 | `ntdll:thread` | 23 tests, 0 failures | **20 tests, 0 failures** | - |
 | `kernel32:thread` | 907 tests, 0 failures | **954 tests, 0 failures** | closed (WO-020) |
-| `kernel32:process` | 2,564 tests, 44 failures | stops | GetEnvironmentStringsA; a process's creator once it has ended |
-| `kernel32:virtual` | rc 5, no summary on Wine either | 26,873 tests, 557 failures, to its end | files opened to execute by their owner (nearly all), SEC_RESERVE (WO-077) |
+| `kernel32:process` | 2,564 tests, 44 failures | stops | WaitForDebugEvent; a process's creator once it has ended |
+| `kernel32:virtual` | rc 5, no summary on Wine either | 29,367 tests, 16 failures, to its end | SEC_RESERVE sections (WO-077) |
 | `kernel32:power` | 5 tests, 0 failures | **as Wine** | - |
 | `kernel32:generated` | 0 tests | **as Wine** | - |
 | `kernel32:directory` | 104 tests, 0 failures | **107 tests, 27 failures, to its end** | WO-064 |

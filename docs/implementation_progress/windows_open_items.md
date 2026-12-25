@@ -25,7 +25,7 @@ deliberately, with the reason - not forgotten).
 | WO-010 | W5 | Single-stepping: the trap flag is neither cleared nor delivered | `ntdll:exception` (2 failures) | closed 2026-12-25: TF set by popf or in a CONTEXT steps one instruction and raises STATUS_SINGLE_STEP; a handler and an APC start without it (`nt-except.txt`, hello.exe) |
 | WO-011 | W5 | Keyed events waited on by a second thread time out | `ntdll:sync` (5 failures) | **closed 2026-12-24**: a keyed event's handle keeps SYNCHRONIZE and its second waiter is woken; `ntdll:sync` ends with 250 tests and no failure (the case that hung it was an absolute deadline read against the wrong clock, `nt-sync.txt`) |
 | WO-012 | W5 | SignalObjectAndWait: written in kernel32 as a signal then a wait, not atomic - NtSignalAndWaitForSingleObject is still MISSING | `kernel32:sync` 2808-2828 (4 failures) | closed (2026-12-24): NtSignalAndWaitForSingleObject signals once its caller is counted among the waiters, and kernel32 calls it |
-| WO-013 | W5 | Named pipes and object directories | `ntdll:om` (20+ failures), `kernel32:pipe` | open, in part (2026-12-24): named pipes are there, of bytes and of messages, synchronous (`nt-pipe.txt`; CreatePipe and the CreateNamedPipe family stand on them). A listen, a read and a write that are not waited for came with WO-123 (2026-12-25). Left: object directories and symbolic links (`ntdll:om` stops counting there) |
+| WO-013 | W5 | Named pipes and object directories | `ntdll:om` (20+ failures), `kernel32:pipe` | closed 2026-12-25: named pipes (`nt-pipe.txt`), then directories, symbolic links and names walked through them (`nt-namespace.txt`, `nt-directory.txt`). `ntdll:om` passes its directory, link and namespace tests and goes on to job objects, mailslots and window stations, which are other rows |
 | WO-014 | W6 | Taking a handle *out of* another process (NtDuplicateObject with another source) | - | closed 2026-12-24 (needs PROCESS_DUP_HANDLE on the source; DUPLICATE_CLOSE_SOURCE closes it there) |
 | WO-015 | W6 | NtQueryInformationProcess classes past ProcessBasicInformation | - | closed 2026-12-24 (times, debug port, priority class, handle count, session, WoW64 and the two image names; the rest answer STATUS_INVALID_INFO_CLASS) |
 | WO-016 | W6 | NtCreateUserProcess ignores create_info and the attribute list; HIDE_FROM_DEBUGGER is not refused as Windows refuses it | `ntdll:thread` (3 failures) | closed 2026-12-25 (1705eb66): the image name and the client id of the attribute list, the create information, and a refusal for what is not done - a parent, a token, a debug port, a job, a list of handles while handles are inherited (`nt-spawn-attr.txt`) |
@@ -80,7 +80,7 @@ Each row is where a test stops *now*, past the function step 4 wrote.
 | WO-074 | OpenSemaphoreA | sync | closed (2026-12-24) |
 | WO-075 | `kernel32:environ` ends without a summary (rc 5) after its first test passes | environ | **closed 2026-12-24**: 124 tests, no failure |
 | WO-076 | AreFileApisANSI | module | closed (2026-12-24): the function is exported since S6 |
-| WO-077 | `kernel32:virtual` runs to its end: 26,671 tests, 554 failures (1,184 before an image's pages were reported as Windows does, 2026-12-25), until write watches took it on to WO-123. `ntdll:virtual` has about ten, and stops at an image section of version.dll. Done: NtMapViewOfSectionEx, views of memory and files in another process, views in the low window. Left: a read-only file's mapping through a handle duplicated with no rights (nearly all of the 554); SEC_RESERVE sections; an image mapped at a base asked for or into another process; NtAreMappedFilesTheSame | virtual | open |
+| WO-077 | `kernel32:virtual` runs to its end: 29,367 tests, 16 failures (557 before a file's owner could open it to execute, 2026-12-25). `ntdll:virtual` has about ten, and stops at an image section of version.dll. Done: NtMapViewOfSectionEx, views of memory and files in another process, views in the low window. Left: SEC_RESERVE sections; an executable section of a file not opened to execute; IsBadReadPtr below the stack; an image mapped at a base asked for or into another process; NtAreMappedFilesTheSame | virtual | open |
 
 ## Out of plan for W7
 
@@ -94,7 +94,7 @@ or a subsystem of its own.
 | WO-052 | Change notifications (FindFirstChangeNotificationA) | change | closed (2026-12-25), with WO-118 |
 | WO-053 | Serial ports (GetDefaultCommConfigA) | comm | no serial device for NT |
 | WO-054 | Mailslots (GetMailslotInfo) | mailslot | with named pipes (WO-013) |
-| WO-055 | Profiles (GetPrivateProfileIntA) | profile | an INI layer of its own |
+| WO-055 | Profiles (GetPrivateProfileIntA) | profile | closed 2026-12-25, with WO-121: kernel32/profile_api.c (`k32-profile-boot.txt`) |
 | WO-056 | Resource updating (BeginUpdateResourceA) | resource | writes PE images |
 | WO-057 | Activation contexts | actctx (skips itself) | SxS manifests |
 | WO-058 | Fibers | fiber (skips itself) | closed 2026-12-24 (kernel32/fiber_api.c): `kernel32:fiber` has no failure up to CreateActCtxW, where it stops |
