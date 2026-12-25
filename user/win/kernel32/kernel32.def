@@ -440,6 +440,10 @@ ConvertThreadToFiber
 ConvertThreadToFiberEx
 ConvertFiberToThread
 GetProcessTimes
+GetProcessAffinityMask
+GetThreadGroupAffinity
+SetThreadGroupAffinity
+SetThreadIdealProcessor
 GetProcessHandleCount
 GetPriorityClass
 CheckRemoteDebuggerPresent

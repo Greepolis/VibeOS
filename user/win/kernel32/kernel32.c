@@ -2199,7 +2199,7 @@ BOOL32 SetThreadPriority(uint64_t h, int32_t prio) {
 int32_t GetThreadPriority(uint64_t h) {
     uint8_t b[48];
 
-    return thread_basic(h, b) ? 0 : 0x7FFFFFFF;   /* THREAD_PRIORITY_NORMAL, or the error value */
+    return thread_basic(h, b) ? *(int32_t *)(b + 44) : 0x7FFFFFFF;   /* THREAD_PRIORITY_ERROR_RETURN */
 }
 
 uint64_t SetThreadAffinityMask(uint64_t h, uint64_t mask) {
@@ -2211,6 +2211,56 @@ uint64_t SetThreadAffinityMask(uint64_t h, uint64_t mask) {
     }
     st = NtSetInformationThread(h, 4u /* ThreadAffinityMask */, &mask, 8u);
     return failed(st) ? (uint64_t)fail(st) : *(uint64_t *)(b + 32);
+}
+
+BOOL32 GetProcessAffinityMask(uint64_t h, uint64_t *process, uint64_t *system) {
+    uint64_t pbi[6];
+    NTSTATUS_T st = NtQueryInformationProcess(h, 0u, pbi, sizeof(pbi), 0);
+
+    if (failed(st)) {
+        return fail(st);
+    }
+    *process = pbi[2];
+    *system = pbi[2];   /* no process is kept off a core, only its threads are */
+    return 1;
+}
+
+typedef struct {
+    uint64_t mask;
+    uint16_t group, reserved[3];
+} group_affinity_t;
+
+BOOL32 GetThreadGroupAffinity(uint64_t h, group_affinity_t *out) {
+    NTSTATUS_T st;
+
+    if (!out) {
+        set_error(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    st = NtQueryInformationThread(h, 30u /* ThreadGroupInformation */, out, sizeof(*out), 0);
+    return failed(st) ? fail(st) : 1;
+}
+
+BOOL32 SetThreadGroupAffinity(uint64_t h, const group_affinity_t *want, group_affinity_t *was) {
+    NTSTATUS_T st;
+
+    if (was && !GetThreadGroupAffinity(h, was)) {
+        return 0;
+    }
+    st = NtSetInformationThread(h, 30u, want, sizeof(*want));
+    return failed(st) ? fail(st) : 1;
+}
+
+/* A hint, and the scheduler takes none: any core is reported as the previous
+ * one. 64, MAXIMUM_PROCESSORS, asks without setting. */
+uint32_t SetThreadIdealProcessor(uint64_t h, uint32_t cpu) {
+    uint8_t b[48];
+
+    if (cpu > 64u) {
+        set_error(ERROR_INVALID_PARAMETER);
+        return 0xFFFFFFFFu;
+    }
+    return thread_basic(h, b) ? 0u : 0xFFFFFFFFu;
 }
 
 BOOL32 GetThreadTimes(uint64_t h, int64_t *created, int64_t *exited, int64_t *kernel, int64_t *user) {
@@ -4152,15 +4202,35 @@ BOOL32 IsValidCodePage(uint32_t cp) {
            cp == 437u;
 }
 
-/* The stack a thread keeps for its overflow handler. A thread's stack is all
- * of what it was given, so there is nothing to reserve: the size asked for is
- * accepted and the previous one, none, is reported. */
+/* The stack a thread keeps for its overflow handler: kept in the TEB in whole
+ * pages, two at least, and only ever raised. Nothing is set aside - a thread's
+ * stack is all of what it was given - so what is promised is the figure. */
+#define TEB_GUARANTEED 0x1748u
 BOOL32 SetThreadStackGuarantee(uint32_t *size) {
     if (!size) {
         set_error(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    *size = 0u;
+    {
+        const uint64_t teb = vibeos_nt_teb();
+        volatile uint32_t *kept = (volatile uint32_t *)(uintptr_t)(teb + TEB_GUARANTEED);
+        const uint32_t was = *kept;
+        uint64_t want = ((uint64_t)*size + 4095u) & ~4095ull;
+
+        *size = was;
+        if (want == 0u) {
+            return 1;
+        }
+        want = want < 8192u ? 8192u : want;
+        if (want >= vibeos_nt_rd64(teb + VIBEOS_TEB_STACK_BASE) -
+                        vibeos_nt_rd64(teb + VIBEOS_TEB_DEALLOCATION_STACK)) {
+            set_error(ERROR_INVALID_PARAMETER);
+            return 0;
+        }
+        if (want > was) {
+            *kept = (uint32_t)want;
+        }
+    }
     return 1;
 }
 

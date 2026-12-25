@@ -148,6 +148,7 @@ typedef struct vibeos_task {
      * alert, which an alertable wait takes (step 4). */
     uint32_t nt_suspend;
     uint8_t nt_alerted;
+    int8_t nt_priority;   /* the increment SetThreadPriority gave; reported, not scheduled by */
 
     /* Built whole and kept in SETUP by its creator until it says go - a
      * thread created suspended. SETUP alone also means "a creator is still

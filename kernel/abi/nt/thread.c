@@ -621,9 +621,17 @@ static long thread_open_slot(const thread_seen_t *t, uint64_t out, uint32_t want
  * for none. */
 static int thread_by_tid(uint32_t tid, thread_seen_t *t) {
     int me = ks_current(), slot;
+    uint32_t i;
 
     ks_lock(ks_sched_lock(), __func__);
     slot = ks_task_by_tid(tid);
+    /* One made suspended is whole and is a thread, though not started: held
+     * in SETUP, which by_tid takes for a slot being filled in. */
+    for (i = 0; slot < 0 && i < ks_slots(); i++) {
+        if (vibeos_task_state(i) == VIBEOS_TASK_SETUP && ks_id((int)i)->held && ks_id((int)i)->pid == tid) {
+            slot = (int)i;
+        }
+    }
     if (slot >= 0) {
         vibeos_task_state_t s = vibeos_task_state((uint32_t)slot);
 
@@ -706,6 +714,7 @@ static long nt_get_next_thread(uint64_t process, uint64_t prev, uint64_t want, u
 #define NT_TI_LAST_THREAD   12u
 #define NT_TI_HIDE          17u
 #define NT_TI_IS_TERMINATED 20u
+#define NT_TI_GROUP         30u   /* GROUP_AFFINITY: a mask, a group, six bytes */
 
 static void put32_(uint8_t *b, uint32_t at, uint32_t v) {
     uint32_t i;
@@ -720,6 +729,40 @@ static void put64_(uint8_t *b, uint32_t at, uint64_t v) {
     put32_(b, at + 4u, (uint32_t)(v >> 32));
 }
 
+/* The cores a thread may run on: the scheduler's own answer. */
+static uint64_t thread_affinity(const thread_view_t *v) {
+    uint64_t mask;
+
+    ks_lock(ks_sched_lock(), __func__);
+    mask = thread_live(v) ? ks_task_affinity(v->slot) : 0u;
+    ks_unlock(ks_sched_lock());
+    return mask ? mask & ks_cpus_online_mask() : ks_cpus_online_mask();
+}
+
+/* Keep it on `mask`: a core the machine has not is refused, where Linux's call
+ * ignores it. A caller that moved itself is on one of them when this returns,
+ * within the second Linux's own is given. */
+static uint32_t thread_set_affinity(const thread_view_t *v, uint64_t mask) {
+    const uint64_t all = ks_cpus_online_mask();
+    uint32_t st = VIBEOS_STATUS_SUCCESS, ticks;
+
+    if (mask == 0u || (mask & ~all) != 0u) {
+        return VIBEOS_STATUS_INVALID_PARAMETER;
+    }
+    ks_lock(ks_sched_lock(), __func__);
+    if (!thread_live(v)) {
+        st = VIBEOS_STATUS_THREAD_IS_TERMINATING;
+    } else if (ks_task_set_affinity(v->slot, mask == all ? 0u : (uint32_t)mask) != 0) {
+        st = VIBEOS_STATUS_INVALID_PARAMETER;
+    }
+    ks_unlock(ks_sched_lock());
+    for (ticks = 0; st == VIBEOS_STATUS_SUCCESS && v->slot == ks_current() && ticks < 100u &&
+                    !(mask & (1ull << ks_cpu_id())); ticks++) {
+        ks_wait_tick();
+    }
+    return st;
+}
+
 /* NtQueryInformationThread(ThreadHandle, Class, Information, Length,
  * ReturnLength): basic (exit status, TEB, client id, affinity, priorities),
  * times, the start address, whether it is the last thread, whether it is
@@ -729,12 +772,14 @@ static long nt_query_information_thread(uint64_t h, uint64_t cls, uint64_t out, 
     uint8_t b[48];
     thread_view_t v;
     uint32_t need = 0, i, st;
+    int inc;
 
     switch ((uint32_t)cls) {
         case NT_TI_BASIC: need = 48u; break;
         case NT_TI_TIMES: need = 32u; break;
         case NT_TI_AFFINITY: need = 8u; break;
         case NT_TI_START_ADDRESS: need = 8u; break;
+        case NT_TI_GROUP: need = 16u; break;
         case NT_TI_LAST_THREAD: need = 4u; break;
         case NT_TI_HIDE: need = 1u; break;
         case NT_TI_IS_TERMINATED: need = 4u; break;
@@ -767,9 +812,13 @@ static long nt_query_information_thread(uint64_t h, uint64_t cls, uint64_t out, 
             put64_(b, 8, v.teb);
             put64_(b, 16, v.pid);
             put64_(b, 24, v.tid);
-            put64_(b, 32, 0xFu);   /* the four cores */
-            put32_(b, 40, 8u);     /* THREAD_PRIORITY_NORMAL in a normal class */
-            put32_(b, 44, 8u);
+            ks_lock(ks_sched_lock(), __func__);
+            inc = thread_live(&v) ? ks_id(v.slot)->nt_priority : 0;
+            ks_unlock(ks_sched_lock());
+            put64_(b, 32, thread_affinity(&v));
+            /* Of a normal class: 8 and the increment, or its two ends. */
+            put32_(b, 40, inc == 15 ? 15u : inc == -15 ? 1u : (uint32_t)(8 + inc));
+            put32_(b, 44, (uint32_t)inc);
             break;
         case NT_TI_TIMES: {
             /* Creation from the boot's start in 100 ns, CPU time from the
@@ -789,7 +838,8 @@ static long nt_query_information_thread(uint64_t h, uint64_t cls, uint64_t out, 
             break;
         }
         case NT_TI_AFFINITY:
-            put64_(b, 0, 0xFu);
+        case NT_TI_GROUP:   /* group 0, the only one */
+            put64_(b, 0, thread_affinity(&v));
             break;
         case NT_TI_START_ADDRESS:
             put64_(b, 0, v.start);
@@ -842,6 +892,11 @@ static long nt_set_information_thread(uint64_t h, uint64_t cls, uint64_t in, uin
                 return NT_STATUS(VIBEOS_STATUS_INFO_LENGTH_MISMATCH);
             }
             break;
+        case NT_TI_GROUP:
+            if (len != 16u) {
+                return NT_STATUS(VIBEOS_STATUS_INFO_LENGTH_MISMATCH);
+            }
+            break;
         default:
             return NT_STATUS(VIBEOS_STATUS_INVALID_INFO_CLASS);
     }
@@ -854,8 +909,31 @@ static long nt_set_information_thread(uint64_t h, uint64_t cls, uint64_t in, uin
 
         if (nt_copy_in(&mask, in, 8u) != 0) {
             st = VIBEOS_STATUS_ACCESS_VIOLATION;
-        } else if ((mask & 0xFu) == 0u) {
-            st = VIBEOS_STATUS_INVALID_PARAMETER;   /* no core the machine has */
+        } else {
+            /* The low half all ones is every core, whatever the rest says. */
+            st = thread_set_affinity(&v, (uint32_t)mask == 0xFFFFFFFFu ? ks_cpus_online_mask() : mask);
+        }
+    } else if ((uint32_t)cls == NT_TI_GROUP) {
+        uint64_t g[2] = { 0, 0 };
+
+        if (nt_copy_in(g, in, sizeof(g)) != 0) {
+            st = VIBEOS_STATUS_ACCESS_VIOLATION;
+        } else {
+            st = (g[1] & 0xFFFFu) != 0u ? VIBEOS_STATUS_INVALID_PARAMETER : thread_set_affinity(&v, g[0]);
+        }
+    } else if ((uint32_t)cls == NT_TI_BASE_PRIORITY) {
+        int32_t inc = 0;
+
+        if (nt_copy_in(&inc, in, 4u) != 0) {
+            st = VIBEOS_STATUS_ACCESS_VIOLATION;
+        } else if ((inc < -2 || inc > 2) && inc != 15 && inc != -15) {
+            st = VIBEOS_STATUS_INVALID_PARAMETER;
+        } else {
+            ks_lock(ks_sched_lock(), __func__);
+            if (thread_live(&v)) {
+                ks_id(v.slot)->nt_priority = (int8_t)inc;
+            }
+            ks_unlock(ks_sched_lock());
         }
     } else if ((uint32_t)cls == NT_TI_HIDE && v.f) {
         nt_ob_lock();

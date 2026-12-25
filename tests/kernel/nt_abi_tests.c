@@ -2358,6 +2358,11 @@ static void t_thread_info(void) {
     child = thread_slot(h);
     expect(child >= 0 && vibeos_task_state((uint32_t)child) == VIBEOS_TASK_SETUP,
            "a suspended thread is made and not started");
+    ((uint64_t *)kf_uptr(cid))[0] = 0;
+    ((uint64_t *)kf_uptr(cid))[1] = ks_id(child)->pid;
+    expect(nt(VIBEOS_NT_NR_NtOpenThread, out, 0x001FFFFFu, 0, cid, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               thread_slot(*(uint64_t *)kf_uptr(out)) == child,
+           "and is found by its id all the same");
     expect(qthread(h, 0, buf, 48) == ST(VIBEOS_STATUS_SUCCESS) &&
                *(const uint32_t *)b == 0x103u && *(const uint64_t *)(b + 8) == ks_gs_get(child) &&
                *(const uint64_t *)(b + 16) == ks_id(me)->tgid,
@@ -2397,6 +2402,34 @@ static void t_thread_info(void) {
         ((uint64_t *)kf_uptr(cid))[1] = ks_id(other)->pid;
         expect(nt(VIBEOS_NT_NR_NtOpenThread, out, 0x001FFFFFu, 0, cid, 0) == ST(VIBEOS_STATUS_INVALID_CID),
                "nor is another process's thread, by its id alone (W6 opens those)");
+    }
+    {
+        /* What a thread is told to be, it says it is. */
+        uint64_t in = kf_ualloc(16);
+        int32_t *prio = (int32_t *)kf_uptr(in);
+        uint64_t *mask = (uint64_t *)kf_uptr(in);
+        const uint64_t set = VIBEOS_NT_NR_NtSetInformationThread;
+
+        *prio = -2;
+        expect(nt(set, h, 3, in, 4, 0) == ST(VIBEOS_STATUS_SUCCESS) && qthread(h, 0, buf, 48) == 0 &&
+                   *(const int32_t *)(b + 44) == -2 && *(const int32_t *)(b + 40) == 6,
+               "a thread's priority is the one it was given");
+        *prio = 3;
+        expect(nt(set, h, 3, in, 4, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER) && qthread(h, 0, buf, 48) == 0 &&
+                   *(const int32_t *)(b + 44) == -2, "one past the ends is refused, and changes nothing");
+        mask[0] = 0x2u;
+        expect(nt(set, h, 4, in, 8, 0) == ST(VIBEOS_STATUS_SUCCESS) && ks_task_affinity(child) == 0x2u &&
+                   qthread(h, 0, buf, 48) == 0 && *(const uint64_t *)(b + 32) == 0x2u,
+               "a thread is kept on the cores it was given");
+        mask[0] = 0x10u;
+        expect(nt(set, h, 4, in, 8, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER) && ks_task_affinity(child) == 0x2u,
+               "a core the machine has not is refused");
+        mask[0] = 0x4u;
+        mask[1] = 1u;
+        expect(nt(set, h, 30, in, 16, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER), "there is one group of them");
+        mask[0] = ~0ull >> 3;
+        expect(nt(set, h, 4, in, 8, 0) == ST(VIBEOS_STATUS_SUCCESS) && qthread(h, 30, buf, 16) == 0 &&
+                   *(const uint64_t *)b == 0xFu, "all ones is every core");
     }
     {
         /* A thread that runs, suspended: it stops and its process does not,

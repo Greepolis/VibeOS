@@ -144,3 +144,27 @@
             ks_thread_unsuspend(v->slot);
 +++ new
             (void)0;
+
+### a thread made suspended is nobody's by its id
+--- old
+        if (vibeos_task_state(i) == VIBEOS_TASK_SETUP && ks_id((int)i)->held && ks_id((int)i)->pid == tid) {
++++ new
+        if (0 && vibeos_task_state(i) == VIBEOS_TASK_SETUP && ks_id((int)i)->held && ks_id((int)i)->pid == tid) {
+
+### any priority is taken
+--- old
+        } else if ((inc < -2 || inc > 2) && inc != 15 && inc != -15) {
++++ new
+        } else if (0) {
+
+### an affinity is agreed to and not given to the scheduler
+--- old
+    } else if (ks_task_set_affinity(v->slot, mask == all ? 0u : (uint32_t)mask) != 0) {
++++ new
+    } else if (0) {
+
+### a core the machine has not is taken
+--- old
+    if (mask == 0u || (mask & ~all) != 0u) {
++++ new
+    if (mask == 0u) {
