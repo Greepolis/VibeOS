@@ -247,6 +247,7 @@ typedef struct {
     uint64_t base;       /* 0: a DLL that refused to start, whose place is not used again */
     uint16_t *path;      /* C:\\dir\\name.dll, or null for system32's */
     int started;         /* its imports bound and its DllMain called, or neither yet */
+    int quiet;           /* it asked, in its DllMain, not to hear of threads */
 } module_t;
 
 static module_t g_mod[MODULES];
@@ -265,6 +266,7 @@ static void add_module(const char *name, uint16_t *path, uint64_t base) {
     g_mod[g_mods].base = base;
     g_mod[g_mods].path = path;
     g_mod[g_mods].started = 0;
+    g_mod[g_mods].quiet = 0;
     g_mods++;
 }
 
@@ -292,6 +294,208 @@ static uint64_t find_module(const char *name) {
         }
     }
     return 0;
+}
+
+/* ---- thread-local storage and what modules hear of threads (W5 step 6) -------------------
+ * An image's TLS directory: a template copied into a block of its own for
+ * every thread, reached through the TEB's ThreadLocalStoragePointer at the
+ * index the loader writes to the image's _tls_index, and callbacks run as each
+ * thread starts and ends. The program's index is 0 and each DLL's the next
+ * one, whether it came with the program or by LoadLibrary later: then every
+ * thread there already is gets its block too, because the DLL's code may run in
+ * any of them (WO-009).
+ *
+ * A thread's array has room for as many modules as the loader's list, so it is
+ * never moved while its thread reads it. The arrays are on a list of the
+ * loader's, not of the threads: one ended from outside leaves its own there,
+ * which costs its memory and nothing else. */
+
+#define TLS_DIR_RAW_START 0u
+#define TLS_DIR_RAW_END 8u
+#define TLS_DIR_INDEX 16u
+#define TLS_DIR_CALLBACKS 24u
+#define TLS_DIR_ZERO_FILL 32u
+
+typedef struct tls_thread {
+    struct tls_thread *next;
+    uint64_t block[MODULES];   /* what the TEB points at */
+} tls_thread_t;
+
+static tls_thread_t *g_tls_threads;
+static uint64_t g_tls_mod[MODULES];   /* by index: the module, 0 once it refused to start */
+static uint32_t g_tls_mods;
+
+/* The DLLs whose DllMain has run, in the order it did. */
+static struct {
+    uint64_t base;
+    int quiet;       /* DisableThreadLibraryCalls */
+} g_init[MODULES];
+static uint32_t g_inits;
+
+/* One thread in the loader at a time, DllMain and all, as Windows' loader lock:
+ * the owner may come back in - a DllMain that loads a DLL does. */
+static vibeos_rtl_critical_section_t g_loader_lock = { 0, -1, 0, 0, 0, 0 };
+
+static void loader_lock(void) { (void)RtlEnterCriticalSection(&g_loader_lock); }
+static void loader_unlock(void) { (void)RtlLeaveCriticalSection(&g_loader_lock); }
+
+static void tls_callbacks(uint64_t base, uint32_t reason) {
+    uint32_t rva = pe_dir(base, 9u, 0);
+    uint64_t at = rva ? vibeos_nt_rd64(base + rva + TLS_DIR_CALLBACKS) : 0u;
+
+    for (; at && vibeos_nt_rd64(at); at += 8u) {
+        void (*cb)(uint64_t, uint32_t, void *) =
+            (void (*)(uint64_t, uint32_t, void *))(uintptr_t)vibeos_nt_rd64(at);
+        cb(base, reason, 0);
+    }
+}
+
+/* `t`'s own copy of the template of the module whose index is `k`. */
+static NTSTATUS_T tls_block(tls_thread_t *t, uint32_t k) {
+    const uint64_t dir = g_tls_mod[k] + pe_dir(g_tls_mod[k], 9u, 0);
+    const uint64_t start = vibeos_nt_rd64(dir + TLS_DIR_RAW_START), end = vibeos_nt_rd64(dir + TLS_DIR_RAW_END);
+    const uint64_t zero = rd32(dir + TLS_DIR_ZERO_FILL);
+    uint8_t *block;
+    uint64_t i;
+
+    if (end < start) {
+        return VIBEOS_STATUS_INVALID_IMAGE_FORMAT;
+    }
+    block = (uint8_t *)vibeos_rtl_alloc((size_t)(end - start + zero + 1u));
+    if (!block) {
+        return VIBEOS_STATUS_NO_MEMORY;
+    }
+    for (i = 0; i < end - start; i++) {
+        block[i] = *(const volatile uint8_t *)(uintptr_t)(start + i);
+    }
+    for (; i < end - start + zero; i++) {
+        block[i] = 0;
+    }
+    t->block[k] = (uint64_t)(uintptr_t)block;
+    return VIBEOS_STATUS_SUCCESS;
+}
+
+/* Give a module that has a TLS directory its index, and every thread its block. */
+static NTSTATUS_T tls_add_module(uint64_t base) {
+    const uint32_t rva = pe_dir(base, 9u, 0), k = g_tls_mods;
+    NTSTATUS_T st;
+    tls_thread_t *t;
+
+    if (!rva) {
+        return VIBEOS_STATUS_SUCCESS;
+    }
+    if (k >= MODULES) {
+        return VIBEOS_STATUS_NO_MEMORY;
+    }
+    g_tls_mod[k] = base;
+    for (t = g_tls_threads; t; t = t->next) {
+        st = tls_block(t, k);
+        if (st != VIBEOS_STATUS_SUCCESS) {
+            g_tls_mod[k] = 0;   /* the blocks made go with their threads */
+            return st;
+        }
+    }
+    g_tls_mods = k + 1u;
+    *(volatile uint32_t *)(uintptr_t)vibeos_nt_rd64(base + rva + TLS_DIR_INDEX) = k;
+    return VIBEOS_STATUS_SUCCESS;
+}
+
+static void tls_forget(uint64_t base) {
+    uint32_t k;
+
+    for (k = 0; k < g_tls_mods; k++) {
+        if (g_tls_mod[k] == base) {
+            g_tls_mod[k] = 0;
+        }
+    }
+}
+
+/* This thread's array, with a block for every module that has a directory. */
+static NTSTATUS_T tls_thread_begin(void) {
+    tls_thread_t *t = (tls_thread_t *)vibeos_rtl_alloc(sizeof(*t));
+    NTSTATUS_T st;
+    uint32_t k;
+
+    if (!t) {
+        return VIBEOS_STATUS_NO_MEMORY;
+    }
+    for (k = 0; k < MODULES; k++) {
+        t->block[k] = 0;
+    }
+    t->next = g_tls_threads;
+    g_tls_threads = t;
+    *(volatile uint64_t *)(uintptr_t)(vibeos_nt_teb() + VIBEOS_TEB_TLS_POINTER) = (uint64_t)(uintptr_t)t->block;
+    for (k = 0; k < g_tls_mods; k++) {
+        if (g_tls_mod[k] && (st = tls_block(t, k)) != VIBEOS_STATUS_SUCCESS) {
+            return st;
+        }
+    }
+    return VIBEOS_STATUS_SUCCESS;
+}
+
+static void tls_thread_end(void) {
+    uint64_t *block = (uint64_t *)(uintptr_t)vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_TLS_POINTER);
+    tls_thread_t **at, *t;
+    uint32_t k;
+
+    *(volatile uint64_t *)(uintptr_t)(vibeos_nt_teb() + VIBEOS_TEB_TLS_POINTER) = 0u;
+    for (at = &g_tls_threads; *at && (*at)->block != block; at = &(*at)->next) {
+    }
+    t = *at;
+    if (!t) {
+        return;   /* ended before it had one, or a program that put its own there */
+    }
+    *at = t->next;
+    for (k = 0; k < MODULES; k++) {
+        vibeos_rtl_free((void *)(uintptr_t)t->block[k]);
+    }
+    vibeos_rtl_free(t);
+}
+
+static int call_dll_main(uint64_t base, uint32_t reason) {
+    int (*dll_main)(uint64_t, uint32_t, void *) =
+        (int (*)(uint64_t, uint32_t, void *))(uintptr_t)(base + pe_entry_rva(base));
+
+    return pe_entry_rva(base) == 0u || dll_main(base, reason, 0);
+}
+
+/* A thread's start (DLL_THREAD_ATTACH, 2), in the order the DLLs were started,
+ * and its end (DLL_THREAD_DETACH, 3) in the other; the program last. */
+static void tell_modules(uint32_t reason) {
+    uint32_t i;
+
+    for (i = 0; i < g_inits; i++) {
+        const uint32_t k = reason == 2u ? i : g_inits - 1u - i;
+
+        if (!g_init[k].quiet) {
+            tls_callbacks(g_init[k].base, reason);
+            (void)call_dll_main(g_init[k].base, reason);
+        }
+    }
+    tls_callbacks(vibeos_nt_rd64(vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_PEB) + VIBEOS_PEB_IMAGE_BASE), reason);
+}
+
+/* LdrDisableThreadCalloutsForDll(Module). A DLL with static TLS goes on
+ * hearing of threads, which is how its C runtime makes what is in it. */
+NTSTATUS_T LdrDisableThreadCalloutsForDll(void *module) {
+    const uint64_t base = (uint64_t)(uintptr_t)module;
+    NTSTATUS_T st = VIBEOS_STATUS_DLL_NOT_FOUND;
+    uint32_t i;
+
+    loader_lock();
+    for (i = 0; i < g_mods; i++) {
+        if (base != 0u && g_mod[i].base == base) {
+            g_mod[i].quiet = pe_dir(base, 9u, 0) == 0u;
+            st = VIBEOS_STATUS_SUCCESS;
+        }
+    }
+    for (i = 0; i < g_inits; i++) {
+        if (g_init[i].base == base) {
+            g_init[i].quiet = pe_dir(base, 9u, 0) == 0u;
+        }
+    }
+    loader_unlock();
+    return st;
 }
 
 static void resolve_imports(uint64_t base);
@@ -337,6 +541,7 @@ static uint64_t not_loaded(const char *name, const char *why, NTSTATUS_T st, int
  * program loaded as a library is that whatever the caller said - its entry
  * point is not a DllMain. */
 static uint64_t start_module(uint64_t base, const char *name, int optional, int bare) {
+    NTSTATUS_T st;
     uint32_t at;
 
     for (at = 0; at < g_mods && g_mod[at].base != base; at++) {
@@ -349,17 +554,21 @@ static uint64_t start_module(uint64_t base, const char *name, int optional, int 
      * instead of starting it again. */
     g_mod[at].started = 1;
     resolve_imports(base);
-    if (pe_entry_rva(base) != 0u) {
+    st = tls_add_module(base);
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        tls_callbacks(base, 1u);
         /* DllMain(instance, DLL_PROCESS_ATTACH, 0): false refuses the load. */
-        int (*dll_main)(uint64_t, uint32_t, void *) =
-            (int (*)(uint64_t, uint32_t, void *))(uintptr_t)(base + pe_entry_rva(base));
-        if (!dll_main(base, 1u, 0)) {
-            g_mod[at].base = 0;
-            g_mod[at].path = 0;
-            (void)NtUnmapViewOfSection(VIBEOS_NT_CURRENT_PROCESS, base);
-            return not_loaded(name, "(DllMain refused to load)", 0xC0000142u /* DLL_INIT_FAILED */, optional);
-        }
+        st = call_dll_main(base, 1u) ? VIBEOS_STATUS_SUCCESS : 0xC0000142u /* DLL_INIT_FAILED */;
     }
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        tls_forget(base);
+        g_mod[at].base = 0;
+        g_mod[at].path = 0;
+        (void)NtUnmapViewOfSection(VIBEOS_NT_CURRENT_PROCESS, base);
+        return not_loaded(name, "(DllMain refused to load)", st, optional);
+    }
+    g_init[g_inits].base = base;
+    g_init[g_inits++].quiet = g_mod[at].quiet;
     return base;
 }
 
@@ -624,15 +833,13 @@ static uint64_t module_by_wide(const uint16_t *s, uint32_t n) {
  * directory, that file; without, system32 and then the program's directory -
  * the search path is not consulted. Nothing is ever unloaded; a second load is
  * the module already there. */
-NTSTATUS_T LdrLoadDll(const uint16_t *path, const uint32_t *flags, const vibeos_ustring_t *name,
-                      void **handle) {
+static NTSTATUS_T load_library(const uint32_t *flags, const vibeos_ustring_t *name, void **handle) {
     char n[64];
     uint64_t base, file = 0;
     uint16_t *own;
     uint32_t len = 0;
     int bare = flags && (*flags & 2u) != 0u;   /* DONT_RESOLVE_DLL_REFERENCES, as the loader spells it */
 
-    (void)path;
     if (!name || !handle) {
         return VIBEOS_STATUS_INVALID_PARAMETER;
     }
@@ -659,6 +866,17 @@ NTSTATUS_T LdrLoadDll(const uint16_t *path, const uint32_t *flags, const vibeos_
     return base ? VIBEOS_STATUS_SUCCESS : g_load_status;
 }
 
+NTSTATUS_T LdrLoadDll(const uint16_t *path, const uint32_t *flags, const vibeos_ustring_t *name,
+                      void **handle) {
+    NTSTATUS_T st;
+
+    (void)path;
+    loader_lock();
+    st = load_library(flags, name, handle);
+    loader_unlock();
+    return st;
+}
+
 /* LdrGetDllHandle(DllPath, DllCharacteristics, DllName, DllHandle). */
 NTSTATUS_T LdrGetDllHandle(const uint16_t *path, const uint32_t *flags,
                            const vibeos_ustring_t *name, void **handle) {
@@ -669,7 +887,9 @@ NTSTATUS_T LdrGetDllHandle(const uint16_t *path, const uint32_t *flags,
     if (!name || !handle) {
         return VIBEOS_STATUS_INVALID_PARAMETER;
     }
+    loader_lock();
     base = module_by_wide(name->Buffer, name->Length / 2u);
+    loader_unlock();
     *handle = (void *)(uintptr_t)base;
     return base ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_DLL_NOT_FOUND;
 }
@@ -752,7 +972,9 @@ NTSTATUS_T LdrGetProcedureAddress(void *module,
             buf[i] = name->Buffer[i];
         }
         buf[i] = 0;
+        loader_lock();   /* a forwarder may bring a DLL in */
         at = pe_export(base, buf);
+        loader_unlock();
     } else {
         uint64_t dir = base + rva;
         uint32_t first = rd32(dir + 16u), count = rd32(dir + 20u);   /* Base, NumberOfFunctions */
@@ -770,88 +992,6 @@ NTSTATUS_T LdrGetProcedureAddress(void *module,
 }
 
 int vibeos_rtl_dispatch_exception(void *record, void *context);   /* except.c */
-
-/* ---- the image's thread-local storage (W5 step 6) ---------------------------------------
- * The program's TLS directory: a template copied into a block of its own for
- * every thread, reached through the TEB's ThreadLocalStoragePointer at the
- * index the loader writes to _tls_index, and callbacks run as each thread
- * starts and ends. The program is the only module with one: a DLL's static TLS
- * would need an index of its own, which Windows gives only since Vista's
- * loader rewrite, and nothing here has needed it. */
-
-#define TLS_DIR_RAW_START 0u
-#define TLS_DIR_RAW_END 8u
-#define TLS_DIR_INDEX 16u
-#define TLS_DIR_CALLBACKS 24u
-#define TLS_DIR_ZERO_FILL 32u
-
-static uint64_t g_tls_exe;   /* the image whose directory it is, 0 if none */
-
-static void tls_callbacks(uint32_t reason) {
-    uint32_t rva = pe_dir(g_tls_exe, 9u, 0);
-    uint64_t at;
-
-    if (!g_tls_exe || !rva) {
-        return;
-    }
-    at = vibeos_nt_rd64(g_tls_exe + rva + TLS_DIR_CALLBACKS);
-    for (; at && vibeos_nt_rd64(at); at += 8u) {
-        void (*cb)(uint64_t, uint32_t, void *) =
-            (void (*)(uint64_t, uint32_t, void *))(uintptr_t)vibeos_nt_rd64(at);
-        cb(g_tls_exe, reason, 0);
-    }
-}
-
-/* This thread's block and the one-entry array that points at it, then the
- * callbacks with `reason` (1 for the process, 2 for a thread). A status. */
-static NTSTATUS_T tls_attach(uint32_t reason) {
-    uint32_t rva = g_tls_exe ? pe_dir(g_tls_exe, 9u, 0) : 0u;
-    uint64_t dir, start, end, zero, *array;
-    uint8_t *block;
-    uint64_t i;
-
-    if (!rva) {
-        return VIBEOS_STATUS_SUCCESS;
-    }
-    dir = g_tls_exe + rva;
-    start = vibeos_nt_rd64(dir + TLS_DIR_RAW_START);
-    end = vibeos_nt_rd64(dir + TLS_DIR_RAW_END);
-    zero = rd32(dir + TLS_DIR_ZERO_FILL);
-    if (end < start) {
-        return VIBEOS_STATUS_INVALID_IMAGE_FORMAT;
-    }
-    array = (uint64_t *)RtlAllocateHeap(vibeos_rtl_process_heap(), 0, 8u);
-    block = (uint8_t *)RtlAllocateHeap(vibeos_rtl_process_heap(), 0, (size_t)(end - start + zero + 1u));
-    if (!array || !block) {
-        return VIBEOS_STATUS_NO_MEMORY;
-    }
-    for (i = 0; i < end - start; i++) {
-        block[i] = *(const volatile uint8_t *)(uintptr_t)(start + i);
-    }
-    for (; i < end - start + zero; i++) {
-        block[i] = 0;
-    }
-    array[0] = (uint64_t)(uintptr_t)block;
-    *(volatile uint32_t *)(uintptr_t)vibeos_nt_rd64(dir + TLS_DIR_INDEX) = 0u;
-    *(volatile uint64_t *)(uintptr_t)(vibeos_nt_teb() + VIBEOS_TEB_TLS_POINTER) = (uint64_t)(uintptr_t)array;
-    tls_callbacks(reason);
-    return VIBEOS_STATUS_SUCCESS;
-}
-
-/* A thread's end, by its routine's return: the callbacks with DLL_THREAD_DETACH,
- * then its block. A thread that calls NtTerminateThread itself skips both, as
- * TerminateThread does on Windows. */
-static void tls_detach(void) {
-    uint64_t *array = (uint64_t *)(uintptr_t)vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_TLS_POINTER);
-
-    if (!array) {
-        return;
-    }
-    tls_callbacks(3u);
-    (void)RtlFreeHeap(vibeos_rtl_process_heap(), 0, (void *)(uintptr_t)array[0]);
-    (void)RtlFreeHeap(vibeos_rtl_process_heap(), 0, array);
-    *(volatile uint64_t *)(uintptr_t)(vibeos_nt_teb() + VIBEOS_TEB_TLS_POINTER) = 0u;
-}
 
 /* Set once the process has begun to end, for a callback that asks. */
 static uint8_t g_ending;
@@ -890,7 +1030,10 @@ RTL_API __attribute__((noreturn)) void RtlExitUserThread(NTSTATUS_T status) {
     RtlProcessFlsData((void *)(uintptr_t)*fls, 1u);
     RtlProcessFlsData((void *)(uintptr_t)*fls, 2u);
     *fls = 0;
-    tls_detach();
+    loader_lock();
+    tell_modules(3u);
+    tls_thread_end();
+    loader_unlock();
     (void)NtTerminateThread(VIBEOS_NT_CURRENT_THREAD, status);
     for (;;) {
         /* NtTerminateThread of ourselves does not return. */
@@ -956,7 +1099,12 @@ __attribute__((noreturn)) void vibeos_nt_process_start(uint64_t peb, uint64_t st
     if (peb == 0u) {
         uint32_t (*routine)(void *) = (uint32_t (*)(void *))(uintptr_t)start;
 
-        st = tls_attach(2u);
+        loader_lock();
+        st = tls_thread_begin();
+        if (st == VIBEOS_STATUS_SUCCESS) {
+            tell_modules(2u);
+        }
+        loader_unlock();
         if (st != VIBEOS_STATUS_SUCCESS) {
             (void)NtTerminateThread(VIBEOS_NT_CURRENT_THREAD, st);
         }
@@ -975,12 +1123,22 @@ __attribute__((noreturn)) void vibeos_nt_process_start(uint64_t peb, uint64_t st
      * exceptions happen, and its unwind tables are found through this list. */
     add_module("<exe>", 0, exe);
     g_mod[0].started = g_mod[1].started = 1;   /* neither is started from here */
-    resolve_imports(exe);
-    g_tls_exe = exe;
-    if (entry_rva == 0u) {
-        st = VIBEOS_STATUS_INVALID_IMAGE_FORMAT;
-    } else if ((st = tls_attach(1u)) != VIBEOS_STATUS_SUCCESS) {
+    /* Held until the program runs: a thread some DllMain makes, or one from
+     * outside, starts once all of them are there. */
+    loader_lock();
+    st = tls_thread_begin();
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        st = tls_add_module(exe);   /* first, for index 0 */
+    }
+    if (st == VIBEOS_STATUS_SUCCESS) {
+        resolve_imports(exe);
+        tls_callbacks(exe, 1u);
+    }
+    loader_unlock();
+    if (st != VIBEOS_STATUS_SUCCESS) {
         /* No block, no program: its first thread-local access would fault. */
+    } else if (entry_rva == 0u) {
+        st = VIBEOS_STATUS_INVALID_IMAGE_FORMAT;
     } else {
         int (*entry)(void) = (int (*)(void))(uintptr_t)(exe + entry_rva);
         st = (NTSTATUS_T)entry();

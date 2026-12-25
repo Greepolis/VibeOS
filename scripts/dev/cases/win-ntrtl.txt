@@ -339,16 +339,30 @@ int32_t RtlCompareUnicodeString(
 
 ### a second thread is granted a section another thread holds
 --- old
-    if (cs->OwningThread == me) {
+    if (__atomic_add_fetch(&cs->LockCount, 1, __ATOMIC_ACQ_REL) != 0) {
+        vibeos_rtl_section_wait(cs);
+    }
 +++ new
-    if (1) {
+    (void)__atomic_add_fetch(&cs->LockCount, 1, __ATOMIC_ACQ_REL);
+
+### the last leave wakes nobody who sleeps
+--- old
+    if (__atomic_sub_fetch(&cs->LockCount, 1, __ATOMIC_ACQ_REL) >= 0) {
++++ new
+    if (__atomic_sub_fetch(&cs->LockCount, 1, __ATOMIC_ACQ_REL) > 0) {
+
+### trying a held section takes it
+--- old
+    if (!__atomic_compare_exchange_n(&cs->LockCount, &nobody, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return 0;
+    }
++++ new
+    (void)__atomic_compare_exchange_n(&cs->LockCount, &nobody, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 
 ### the last leave does not clear the owner
 --- old
-    cs->OwningThread = 0;
-    cs->LockCount--;
+    __atomic_store_n(&cs->OwningThread, (void *)0, __ATOMIC_RELAXED);
 +++ new
-    cs->LockCount--;
 
 ### a new section is born held
 --- old
@@ -685,6 +699,12 @@ int32_t RtlCompareUnicodeString(
 --- old
     reserve = (reserve + reserve_align - 1u) & ~(reserve_align - 1u);
 +++ new
+
+### a stack is put anywhere whatever ZeroBits says (WO-001)
+--- old
+    at = (uint8_t *)vibeos_rtl_pages_under(reserve, zero_bits);
++++ new
+    at = (uint8_t *)vibeos_rtl_pages_under(reserve, 0u);
 
 ### a stack smaller than what it commits
 --- old

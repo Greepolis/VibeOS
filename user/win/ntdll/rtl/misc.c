@@ -165,6 +165,7 @@ static const uint32_t g_dos_errors[][2] = {
     { 0xC00000F2u, 87u },     /* INVALID_PARAMETER_4 */
     { 0xC00000F3u, 87u },     /* INVALID_PARAMETER_5 */
     { 0xC00000F4u, 87u },     /* INVALID_PARAMETER_6 */
+    { 0xC00000F7u, 87u },     /* INVALID_PARAMETER_9 */
     { 0xC0000101u, 145u },    /* DIRECTORY_NOT_EMPTY: ERROR_DIR_NOT_EMPTY */
     { 0xC0000103u, 267u },    /* NOT_A_DIRECTORY: ERROR_DIRECTORY */
     { 0xC0000121u, 5u },      /* CANNOT_DELETE: ERROR_ACCESS_DENIED */

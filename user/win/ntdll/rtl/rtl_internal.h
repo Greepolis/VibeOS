@@ -50,6 +50,8 @@ int vibeos_rtl_heap_check(size_t *total);
 /* `bytes` of fresh read-write memory, 16-byte aligned at least, for the heap -
  * NtAllocateVirtualMemory on Windows' side; null if there is none. */
 void *vibeos_rtl_pages(size_t bytes);
+/* The same where ZeroBits allows it: below 2^(32 - zero_bits); 0 is anywhere. */
+void *vibeos_rtl_pages_under(size_t bytes, uint32_t zero_bits);
 /* And what it gave, whole, given back: a heap destroyed (NtFreeVirtualMemory). */
 void vibeos_rtl_pages_free(void *base, size_t bytes);
 
@@ -78,7 +80,8 @@ void vibeos_rtl_alert(void *thread);
 /* A critical section is held by another thread. With one thread per process this
  * cannot happen, so it ends the process with STATUS_NOT_IMPLEMENTED rather than
  * spinning on a lock nobody can release; it does not return on Windows. */
-void vibeos_rtl_contention(void);
+void vibeos_rtl_section_wait(void *cs);
+void vibeos_rtl_section_wake(void *cs);
 /* Bytes for the debugger's channel: the standard error handle. */
 void vibeos_rtl_dbg_write(const char *buf, size_t len);
 

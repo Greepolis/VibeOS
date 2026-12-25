@@ -29,8 +29,20 @@ void *vibeos_rtl_current_thread(void) {
     return g_host_thread;
 }
 
-void vibeos_rtl_contention(void) {
+/* A sleep on a section lasts as long as what the test puts in its place. */
+void (*g_host_section_sleep)(void *cs);
+int g_host_section_wakes;
+
+void vibeos_rtl_section_wait(void *cs) {
     g_host_contention++;
+    if (g_host_section_sleep) {
+        g_host_section_sleep(cs);
+    }
+}
+
+void vibeos_rtl_section_wake(void *cs) {
+    (void)cs;
+    g_host_section_wakes++;
 }
 
 void vibeos_rtl_dbg_write(const char *buf, size_t len) {
@@ -91,6 +103,13 @@ size_t g_host_pages_freed;
 void vibeos_rtl_pages_free(void *base, size_t bytes) {
     g_host_pages_freed += bytes;
     memset(base, 0xDD, bytes);
+}
+
+uint32_t g_host_zero_bits;   /* what the last pages were asked under */
+
+void *vibeos_rtl_pages_under(size_t bytes, uint32_t zero_bits) {
+    g_host_zero_bits = zero_bits;
+    return vibeos_rtl_pages(bytes);
 }
 
 void *vibeos_rtl_pages(size_t bytes) {

@@ -6,12 +6,18 @@
  * above that, RecursionCount is how many times the owner has entered, and
  * OwningThread is the TEB's ClientId.UniqueThread.
  *
- * There is one thread per process until W5, so a section is never contended and
- * no wait is implemented. A second thread finding it held calls
- * vibeos_rtl_contention(), which ends the process with STATUS_NOT_IMPLEMENTED:
- * spinning would hang the machine on a lock that nobody running can release, and
- * granting it would be a lie about mutual exclusion. W5 replaces that call with
- * a wait on LockSemaphore. */
+ * A thread that finds the section held counts itself into LockCount and sleeps;
+ * the owner that leaves finds the count and wakes one sleeper, whose section it
+ * then is - nobody can slip in between, because LockCount never went back to -1
+ * (platform_win.c: the process's keyed event, under the section's address, where
+ * neither side can be too early for the other).
+ *
+ * Until 2026-12-25 a second thread here ended the process, a line from when a
+ * process had one: kernel32 had been given a waiting section of its own in W5,
+ * and this one was still what SleepConditionVariableCS left and entered - so a
+ * program's first contended condition variable killed it, and a leave that woke
+ * nobody left kernel32's sleepers asleep (M-339). There is one now, and
+ * kernel32's calls are these. */
 
 #include "rtl_internal.h"
 
@@ -49,27 +55,45 @@ vibeos_ntstatus_t RtlDeleteCriticalSection(vibeos_rtl_critical_section_t *cs) {
 vibeos_ntstatus_t RtlEnterCriticalSection(vibeos_rtl_critical_section_t *cs) {
     void *me = vibeos_rtl_current_thread();
 
-    if (cs->LockCount == -1) {
-        cs->LockCount = 0;
-        cs->RecursionCount = 1;
-        cs->OwningThread = me;
-        return VIBEOS_RTL_ST(VIBEOS_STATUS_SUCCESS);
-    }
-    if (cs->OwningThread == me) {
-        cs->LockCount++;
+    /* Only this thread ever stores its own id there, so reading it is no race. */
+    if (__atomic_load_n(&cs->OwningThread, __ATOMIC_RELAXED) == me) {
+        (void)__atomic_add_fetch(&cs->LockCount, 1, __ATOMIC_ACQ_REL);
         cs->RecursionCount++;
         return VIBEOS_RTL_ST(VIBEOS_STATUS_SUCCESS);
     }
-    vibeos_rtl_contention();
-    return VIBEOS_RTL_ST(VIBEOS_STATUS_NOT_IMPLEMENTED);   /* only a host test sees this */
+    if (__atomic_add_fetch(&cs->LockCount, 1, __ATOMIC_ACQ_REL) != 0) {
+        vibeos_rtl_section_wait(cs);
+    }
+    __atomic_store_n(&cs->OwningThread, me, __ATOMIC_RELAXED);
+    cs->RecursionCount = 1;
+    return VIBEOS_RTL_ST(VIBEOS_STATUS_SUCCESS);
+}
+
+vibeos_boolean_t RtlTryEnterCriticalSection(vibeos_rtl_critical_section_t *cs) {
+    void *me = vibeos_rtl_current_thread();
+    int32_t nobody = -1;
+
+    if (__atomic_load_n(&cs->OwningThread, __ATOMIC_RELAXED) == me) {
+        (void)__atomic_add_fetch(&cs->LockCount, 1, __ATOMIC_ACQ_REL);
+        cs->RecursionCount++;
+        return 1;
+    }
+    if (!__atomic_compare_exchange_n(&cs->LockCount, &nobody, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return 0;
+    }
+    __atomic_store_n(&cs->OwningThread, me, __ATOMIC_RELAXED);
+    cs->RecursionCount = 1;
+    return 1;
 }
 
 vibeos_ntstatus_t RtlLeaveCriticalSection(vibeos_rtl_critical_section_t *cs) {
     if (--cs->RecursionCount > 0) {
-        cs->LockCount--;
+        (void)__atomic_sub_fetch(&cs->LockCount, 1, __ATOMIC_ACQ_REL);   /* still ours, one level less */
         return VIBEOS_RTL_ST(VIBEOS_STATUS_SUCCESS);
     }
-    cs->OwningThread = 0;
-    cs->LockCount--;
+    __atomic_store_n(&cs->OwningThread, (void *)0, __ATOMIC_RELAXED);
+    if (__atomic_sub_fetch(&cs->LockCount, 1, __ATOMIC_ACQ_REL) >= 0) {
+        vibeos_rtl_section_wake(cs);   /* somebody wanted it: hand it on */
+    }
     return VIBEOS_RTL_ST(VIBEOS_STATUS_SUCCESS);
 }

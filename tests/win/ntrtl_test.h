@@ -47,6 +47,7 @@ extern int g_host_pages_below;
 extern size_t g_host_pages_budget;
 extern int g_host_pages_calls;
 extern uint8_t *g_host_pages_last;
+extern uint32_t g_host_zero_bits;
 
 /* What the heap has handed out now, to assert that a test gave back everything
  * it took. Bytes in use, not bytes free: the heap may grow during the test, and

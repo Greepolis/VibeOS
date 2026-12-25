@@ -113,6 +113,9 @@ NT_IMPORT NTSTATUS_T NtMapViewOfSection(uint64_t section, uint64_t process, uint
                                         uint64_t zero_bits, uint64_t commit, int64_t *offset,
                                         uint64_t *size, uint32_t inherit, uint32_t allocation,
                                         uint32_t protection);
+NT_IMPORT NTSTATUS_T NtMapViewOfSectionEx(uint64_t section, uint64_t process, uint64_t *base, int64_t *offset,
+                                          uint64_t *size, uint32_t allocation, uint32_t protection,
+                                          void *params, uint32_t count);
 
 /* Virtual memory (W3). */
 NT_IMPORT NTSTATUS_T NtAllocateVirtualMemory(uint64_t process, uint64_t *base, uint64_t zero_bits,
@@ -399,6 +402,7 @@ RTL_API NTSTATUS_T RtlCreateUserThread(uint64_t process, void *descriptor, uint8
 RTL_API __attribute__((noreturn)) void RtlExitUserThread(NTSTATUS_T status);
 RTL_API uint32_t RtlGetThreadErrorMode(void);
 RTL_API void LdrShutdownProcess(void);
+RTL_API NTSTATUS_T LdrDisableThreadCalloutsForDll(void *module);
 RTL_API uint8_t RtlDllShutdownInProgress(void);
 RTL_API NTSTATUS_T RtlSetThreadErrorMode(uint32_t mode, uint32_t *old);
 /* UTF-7, for kernel32 (ntdll/rtl/utf7.c). */
@@ -426,6 +430,7 @@ RTL_API vibeos_ntstatus_t RtlExpandEnvironmentStrings_U(const vibeos_wchar_t *en
 RTL_API vibeos_ntstatus_t RtlInitializeCriticalSection(vibeos_rtl_critical_section_t *cs);
 RTL_API vibeos_ntstatus_t RtlDeleteCriticalSection(vibeos_rtl_critical_section_t *cs);
 RTL_API vibeos_ntstatus_t RtlEnterCriticalSection(vibeos_rtl_critical_section_t *cs);
+RTL_API vibeos_boolean_t RtlTryEnterCriticalSection(vibeos_rtl_critical_section_t *cs);
 RTL_API vibeos_ntstatus_t RtlLeaveCriticalSection(vibeos_rtl_critical_section_t *cs);
 RTL_API vibeos_boolean_t RtlDosPathNameToNtPathName_U(const vibeos_wchar_t *dos_name,
                                                       vibeos_ustring_t *nt_name,

@@ -753,6 +753,23 @@ static void t_environment(void) {
 
 /* ---- critical sections ------------------------------------------------------------------------ */
 
+/* What happens while the second thread sleeps: the owner leaves. */
+extern void (*g_host_section_sleep)(void *cs);
+extern int g_host_section_wakes;
+static int g_slept_count;
+static void *g_slept_owner;
+
+static void owner_leaves(void *section) {
+    vibeos_rtl_critical_section_t *cs = (vibeos_rtl_critical_section_t *)section;
+    void *sleeper = g_host_thread;
+
+    g_slept_count = cs->LockCount;
+    g_slept_owner = cs->OwningThread;
+    g_host_thread = cs->OwningThread;
+    (void)RtlLeaveCriticalSection(cs);
+    g_host_thread = sleeper;
+}
+
 static void t_critsec(void) {
     size_t before = heap_used_bytes();
     vibeos_rtl_critical_section_t cs;
@@ -789,19 +806,23 @@ static void t_critsec(void) {
           "and again");
 
     g_host_thread = other;
+    CHECK(!RtlTryEnterCriticalSection(&cs) && cs.LockCount == 0 && cs.OwningThread == me && g_host_contention == 0,
+          "another thread trying a held section is told no, and changes nothing");
+    g_host_section_wakes = 0;
+    g_host_section_sleep = owner_leaves;
     st = RtlEnterCriticalSection(&cs);
-    CHECK(g_host_contention == 1, "another thread entering a held section reaches the contention hook (%d)",
-          g_host_contention);
-    CHECK(st == (vibeos_ntstatus_t)VIBEOS_STATUS_NOT_IMPLEMENTED, "and, were the hook to return, is told so");
-    CHECK(cs.LockCount == 0 && cs.RecursionCount == 1 && cs.OwningThread == me, "without disturbing the owner's state");
-
+    g_host_section_sleep = 0;
+    CHECK(st == 0 && g_host_contention == 1, "another thread entering a held section sleeps (%d)", g_host_contention);
+    CHECK(g_slept_count == 1 && g_slept_owner == me, "counted in LockCount, the owner's still");
+    CHECK(g_host_section_wakes == 1, "the owner's leave wakes it (%d)", g_host_section_wakes);
+    CHECK(cs.LockCount == 0 && cs.RecursionCount == 1 && cs.OwningThread == other, "and the section is the sleeper's");
+    CHECK(RtlLeaveCriticalSection(&cs) == 0 && cs.LockCount == -1 && cs.RecursionCount == 0 && cs.OwningThread == 0 &&
+              g_host_section_wakes == 1,
+          "the last leave frees it - LockCount -1, no owner - and wakes nobody");
     g_host_thread = me;
-    CHECK(RtlLeaveCriticalSection(&cs) == 0 && cs.LockCount == -1 && cs.RecursionCount == 0 && cs.OwningThread == 0,
-          "the last leave frees it: LockCount -1, no owner");
-    g_host_thread = other;
-    CHECK(RtlEnterCriticalSection(&cs) == 0 && cs.OwningThread == other && g_host_contention == 1,
-          "a free section is entered by anyone without contention");
-    CHECK(RtlLeaveCriticalSection(&cs) == 0 && cs.LockCount == -1, "and left");
+    CHECK(RtlTryEnterCriticalSection(&cs) && cs.LockCount == 0 && cs.OwningThread == me, "trying a free one enters it");
+    CHECK(RtlTryEnterCriticalSection(&cs) && cs.LockCount == 1 && cs.RecursionCount == 2, "and again for its owner");
+    CHECK(RtlLeaveCriticalSection(&cs) == 0 && RtlLeaveCriticalSection(&cs) == 0 && cs.LockCount == -1, "and left");
 
     CHECK(RtlDeleteCriticalSection(&cs) == 0, "delete returns STATUS_SUCCESS");
     CHECK(cs.DebugInfo == 0 && heap_used_bytes() == before, "and releases the debug record");
@@ -1226,6 +1247,7 @@ static void t_user_stack(void) {
               s[2] - s[3] == 0x14000, "aligned as asked");
     CHECK(RtlCreateUserStack(0x120000, 0x1000, 0, 1, 1, s) == 0 && s[2] - s[4] == 0x120000 &&
               RtlCreateUserStack(1, 1, 0, 1, 1, s) == 0 && s[2] - s[4] == 0x100000, "no less than is committed, nor a megabyte");
+    CHECK(RtlCreateUserStack(1, 1, 3, 1, 1, s) == 0 && g_host_zero_bits == 3u, "below what ZeroBits says (WO-001)");
     CHECK(RtlCreateUserStack(1, 1, 0, 0, 1, s) == (vibeos_ntstatus_t)VIBEOS_STATUS_INVALID_PARAMETER &&
               RtlCreateUserStack(1, (size_t)-1, 0, 1, 1, s) == (vibeos_ntstatus_t)VIBEOS_STATUS_NO_MEMORY,
           "no alignment, and more than there is");

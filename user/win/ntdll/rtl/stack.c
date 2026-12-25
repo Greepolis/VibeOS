@@ -12,7 +12,7 @@ typedef struct {
 
 /* RtlCreateUserStack(Commit, Reserve, ZeroBits, CommitAlign, ReserveAlign,
  * InitialTeb): zeroes for the program's own sizes, the reservation never under a
- * megabyte and whole 64 KiB. No arena answers ZeroBits (WO-001). */
+ * megabyte and whole 64 KiB. */
 RTL_API vibeos_ntstatus_t RtlCreateUserStack(size_t commit, size_t reserve, uint32_t zero_bits, size_t commit_align,
                                              size_t reserve_align, void *initial_teb) {
     initial_teb_t *t = (initial_teb_t *)initial_teb;
@@ -20,9 +20,6 @@ RTL_API vibeos_ntstatus_t RtlCreateUserStack(size_t commit, size_t reserve, uint
 
     if (commit_align == 0u || reserve_align == 0u) {
         return (vibeos_ntstatus_t)VIBEOS_STATUS_INVALID_PARAMETER;
-    }
-    if (zero_bits != 0u) {
-        return (vibeos_ntstatus_t)VIBEOS_STATUS_NO_MEMORY;
     }
     if (commit == 0u || reserve == 0u) {
         /* SizeOfStackReserve and SizeOfStackCommit, which our header structure
@@ -45,7 +42,7 @@ RTL_API vibeos_ntstatus_t RtlCreateUserStack(size_t commit, size_t reserve, uint
     reserve = reserve < commit ? commit : reserve;
     reserve = reserve < 0x100000u ? 0x100000u : reserve;
     reserve = (reserve + 0xFFFFu) & ~(size_t)0xFFFFu;
-    at = (uint8_t *)vibeos_rtl_pages(reserve);
+    at = (uint8_t *)vibeos_rtl_pages_under(reserve, zero_bits);
     if (!at) {
         return (vibeos_ntstatus_t)VIBEOS_STATUS_NO_MEMORY;
     }

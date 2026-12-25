@@ -23,11 +23,14 @@ void *vibeos_rtl_current_thread(void) {
     return (void *)(uintptr_t)tid;
 }
 
-void vibeos_rtl_contention(void) {
-    (void)NtTerminateProcess(VIBEOS_NT_CURRENT_PROCESS, VIBEOS_STATUS_NOT_IMPLEMENTED);
-    for (;;) {
-        /* NtTerminateProcess of ourselves does not return. */
-    }
+/* A critical section's sleepers, on the process's keyed event: the release
+ * waits for the sleeper as the sleeper for the release, so none is lost. */
+void vibeos_rtl_section_wait(void *cs) {
+    (void)NtWaitForKeyedEvent(0, cs, 0, 0);
+}
+
+void vibeos_rtl_section_wake(void *cs) {
+    (void)NtReleaseKeyedEvent(0, cs, 0, 0);
 }
 
 void vibeos_rtl_dbg_write(const char *buf, size_t len) {
@@ -61,10 +64,12 @@ void vibeos_rtl_yield(void) {
 
 /* Committed memory, made by the page fault when it is first touched (W3): a
  * segment the heap has not reached costs nothing. */
-void *vibeos_rtl_pages(size_t bytes) {
+void *vibeos_rtl_pages(size_t bytes) { return vibeos_rtl_pages_under(bytes, 0u); }
+
+void *vibeos_rtl_pages_under(size_t bytes, uint32_t zero_bits) {
     uint64_t base = 0, size = bytes;
 
-    if (NtAllocateVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, &base, 0, &size,
+    if (NtAllocateVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, &base, zero_bits, &size,
                                 VIBEOS_NT_MEM_RESERVE | VIBEOS_NT_MEM_COMMIT,
                                 VIBEOS_NT_PAGE_READWRITE) != VIBEOS_STATUS_SUCCESS) {
         return 0;
@@ -97,7 +102,7 @@ void **vibeos_rtl_fls_slot(void) {
 /* RtlCreateUserThread(Process, SecurityDescriptor, CreateSuspended, ZeroBits,
  * StackReserve, StackCommit, Start, Parameter, Thread, ClientId): not a hook,
  * and here because it asks the kernel. The descriptor is not kept, as no
- * thread's is; no arena answers ZeroBits (WO-001). */
+ * thread's is. */
 RTL_API NTSTATUS_T RtlCreateUserThread(uint64_t process, void *descriptor, uint8_t suspended, uint32_t zero_bits,
                                        size_t reserve, size_t commit, void *start, void *param, uint64_t *thread,
                                        uint64_t *client) {
@@ -105,11 +110,8 @@ RTL_API NTSTATUS_T RtlCreateUserThread(uint64_t process, void *descriptor, uint8
     NTSTATUS_T st;
 
     (void)descriptor;
-    if (zero_bits != 0u) {
-        return VIBEOS_STATUS_NO_MEMORY;
-    }
     st = NtCreateThreadEx(&h, 0x001FFFFFu /* THREAD_ALL_ACCESS */, 0, process, start, param,
-                          suspended ? 1u /* CREATE_SUSPENDED */ : 0u, 0, commit, reserve, 0);
+                          suspended ? 1u /* CREATE_SUSPENDED */ : 0u, zero_bits, commit, reserve, 0);
     if (st != VIBEOS_STATUS_SUCCESS) {
         return st;
     }
