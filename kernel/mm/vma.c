@@ -523,6 +523,20 @@ int vibeos_vma_insert_alloc(vibeos_vma_list_t *list, uint64_t base, uint64_t len
     return r;
 }
 
+void vibeos_vma_own(vibeos_vma_list_t *list, uint64_t base, uint64_t len, uint64_t alloc_base,
+                    uint32_t alloc_prot) {
+    vibeos_vma_t *v;
+
+    vma_lock();
+    for (v = list->head; v && v->base < base + len; v = v->next) {
+        if (v->base >= base) {
+            v->alloc_base = alloc_base;
+            v->alloc_prot = alloc_prot;
+        }
+    }
+    vma_unlock();
+}
+
 int vibeos_vma_insert_like(vibeos_vma_list_t *list, uint64_t base, uint64_t len,
                            const vibeos_vma_t *t) {
     int r;

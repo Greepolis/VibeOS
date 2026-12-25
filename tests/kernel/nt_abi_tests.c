@@ -2943,6 +2943,9 @@ static void t_windows_dir(void) {
            "and the directory keeps its own name too");
 }
 
+static long vfree(uint64_t *base, uint64_t *size, uint32_t type);
+static long sec_unmap(uint64_t base);
+
 static void t_sections(void) {
     uint64_t fh, sh;
 
@@ -3000,6 +3003,20 @@ static void t_sections(void) {
         expect(map_view(sh, VIBEOS_NT_CURRENT_PROCESS, &base, &size) == ST(0x40000003u) &&
                    base >= 0x8003000000ull && size >= 0x6000u && (base & 0xFFFFu) == 0u,
                "mapped where it can be, said moved, at a 64 KiB boundary");
+        {
+            const uint32_t regions = ks_ps(ks_current())->mm->vmas.count;
+            uint64_t second = 0, x = base + 0x2000u, xs = 0;
+
+            expect(vfree(&x, &xs, VIBEOS_NT_MEM_RELEASE) == ST(VIBEOS_STATUS_UNABLE_TO_DELETE_SECTION),
+                   "an image's .bss is not private memory to release");
+            expect(map_view(sh, VIBEOS_NT_CURRENT_PROCESS, &second, &size) == ST(0x40000003u) &&
+                       second != base, "the image a second time, elsewhere");
+            expect(sec_unmap(second + 0x2000u) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       ks_ps(ks_current())->mm->vmas.count == regions &&
+                       sec_unmap(second) == ST(VIBEOS_STATUS_NOT_MAPPED_VIEW) &&
+                       vibeos_vma_find(&ks_ps(ks_current())->mm->vmas, base + 0x2000u) != 0,
+                   "an image is unmapped whole, over the hole between its sections, and no other");
+        }
         expect(map_view(sh, 4, &base, &size) == ST(VIBEOS_STATUS_INVALID_HANDLE),
                "into another process: W6's");
         expect(nt(VIBEOS_NT_NR_NtClose, sh, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),

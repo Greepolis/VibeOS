@@ -147,6 +147,15 @@ static const char *vm_check(void) {
         m.state != VIBEOS_NT_MEM_FREE) {
         return "NT_HELLO_FAIL vm_release\n";
     }
+    /* This program's own code: a page of an image, whose allocation starts
+     * where its headers are (WO-019). */
+    if (NtQueryVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, (uint64_t)(uintptr_t)&vm_check,
+                             VIBEOS_NT_MEMORY_BASIC_INFORMATION, &m, sizeof(m), &got) !=
+            VIBEOS_STATUS_SUCCESS ||
+        m.type != VIBEOS_NT_MEM_IMAGE || m.allocation_base == m.base_address ||
+        *(const uint16_t *)(uintptr_t)m.allocation_base != 0x5A4Du) {
+        return "NT_HELLO_FAIL vm_image\n";
+    }
     return 0;
 }
 

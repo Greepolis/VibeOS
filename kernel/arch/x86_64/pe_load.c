@@ -16,6 +16,8 @@
 
 #include "vibeos/pe.h"
 #include "vibeos/abi_nt.h"
+#include "vibeos/nt_layout.h"
+#include "vibeos/umem.h"
 #include "vibeos/exec_stats.h"
 #include "arch_hw_internal.h"
 #include "vibeos/file.h"
@@ -311,6 +313,10 @@ static int hw_pe_map_one(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *
     if (hw_map_elf_image(&p->as, &ps->mm->vmas, &pe->layout, buf, id, len, &reloc) != 0) {
         return hw_exec_refuse(VIBEOS_EXEC_NO_MEMORY, path, "pe_map");
     }
+    /* One allocation, as Windows has it: VirtualQuery names the image from any
+     * page of it, and NtUnmapViewOfSection finds all of it. */
+    vibeos_vma_own(&ps->mm->vmas, pe->image_base, pe->layout.image_span, pe->image_base,
+                   VIBEOS_NT_PAGE_EXECUTE_WRITECOPY | VIBEOS_NT_ALLOC_IMAGE);
     return 0;
 }
 
@@ -559,6 +565,11 @@ int hw_map_pe_image(int slot, const vibeos_file_t *f, uint64_t *base, uint64_t *
     image_base = pe->image_base;
     span = pe->layout.image_span;
     delta = pe->delta;
+    if (rc != 0) {
+        /* The sections mapped before the one that failed: the place was free,
+         * so all of it is this image's. */
+        (void)vibeos_umem_unmap(slot, ps, place, (place + pe->layout.image_span + 0xFFFu) & ~0xFFFull);
+    }
     ks_mm_unlock(ps);
     ks_unlock_preemptible(&g_ntmap_lock);
     if (rc != 0) {

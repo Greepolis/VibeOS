@@ -29,6 +29,8 @@
 #include "vibeos/pipe.h"
 /* Signal numbers and errno values: the kernel numbers signals as Linux does. */
 #include "vibeos/abi_linux.h"
+#include "vibeos/abi_nt.h"
+#include "vibeos/nt_layout.h"
 
 /* ---- state ------------------------------------------------------------------ */
 
@@ -1779,8 +1781,8 @@ long ks_read_file_cached(const char *path, void *buf, uint32_t cap, uint32_t *ou
     return kf_fs_read_at(0, &n, 0, buf, cap);
 }
 /* PE images (W2): parsed from the fake's filesystem like the machine parses
- * them, and "mapped" by remembering where - the fake has no page tables for an
- * image. Where it goes is the machine's rule in miniature: where it asks if that
+ * them, and "mapped" as two regions with a hole between them, a file's and a
+ * .bss: the fake fills no page of an image. Where it goes is the machine's rule in miniature: where it asks if that
  * is above KF_PE_DLL_BASE, otherwise at the next free place there. */
 #define KF_PE_DLL_BASE 0x8002000000ull
 static uint8_t g_kf_pe[1u << 18];
@@ -1818,18 +1820,27 @@ int ks_map_pe_image(int slot, const struct vibeos_file *f, uint64_t *base, uint6
     vibeos_pe_image_t pe;
     long n = kf_pe_read(f, &pe);
 
-    (void)slot;
+    vibeos_vma_list_t *l;
+    int moved = 1;
+
     if (n < 0) {
         return (int)n;
     }
     *size = pe.layout.image_span;
     if (pe.preferred_base >= KF_PE_DLL_BASE && pe.preferred_base < g_kf_pe_next - 0x01000000ull) {
         *base = pe.preferred_base;
-        return 0;
+        moved = 0;
+    } else {
+        *base = g_kf_pe_next;
+        g_kf_pe_next += (pe.layout.image_span + 0xFFFFu) & ~0xFFFFull;
     }
-    *base = g_kf_pe_next;
-    g_kf_pe_next += (pe.layout.image_span + 0xFFFFu) & ~0xFFFFull;
-    return 1;
+    l = &ks_ps(slot)->mm->vmas;
+    (void)vibeos_vma_insert(l, *base, 0x1000u, VIBEOS_PROT_READ | VIBEOS_PROT_USER,
+                            VIBEOS_BACKING_FILE, 1u, 0u);
+    (void)vibeos_vma_insert(l, *base + 0x2000u, 0x1000u, VIBEOS_PROT_READ | VIBEOS_PROT_USER,
+                            VIBEOS_BACKING_ANON, 0u, 0u);
+    vibeos_vma_own(l, *base, *size, *base, VIBEOS_NT_PAGE_EXECUTE_WRITECOPY | VIBEOS_NT_ALLOC_IMAGE);
+    return moved;
 }
 
 int ks_exec_refuse(vibeos_exec_fail_t why, const char *path, const char *detail) {

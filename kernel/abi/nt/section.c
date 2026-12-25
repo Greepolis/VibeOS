@@ -482,9 +482,7 @@ static long nt_map_view_of_section(uint64_t sec_h, uint64_t process, uint64_t ba
     if (nt_copy_out(base_u, &base, sizeof(base)) != 0 ||
         nt_copy_out(size_u, &size, sizeof(size)) != 0) {
         /* As a data view (#230): an image the caller cannot learn the
-         * address of is taken down, not left mapped where NtUnmapView-
-         * OfSection, which refuses a region with no allocation base,
-         * could never reach it (#265). */
+         * address of is taken down (#265). */
         vibeos_procstate_t *ps = ks_ps(me);
 
         ks_mm_lock(ps);
@@ -499,13 +497,13 @@ static long nt_map_view_of_section(uint64_t sec_h, uint64_t process, uint64_t ba
 
 /* NtUnmapViewOfSection(ProcessHandle, BaseAddress): the view this address is
  * in - all of it, every region of its allocation, wherever in it the address
- * falls, as Wine's does - out of the address space.
- * An image's view is the loader's to keep: its pages carry no allocation, and
- * no DLL is unloaded yet. */
+ * falls, as Wine's does - out of the address space. An image's regions leave
+ * holes between them, so they are found by the allocation they name and not
+ * by running on from the first; an image nobody could take down cost its
+ * regions for the life of the process (WO-019). */
 static long nt_unmap_view_of_section(uint64_t process, uint64_t base) {
     vibeos_procstate_t *ps;
     const vibeos_vma_t *r;
-    uint64_t end;
     uint32_t st = VIBEOS_STATUS_SUCCESS;
     int me = ks_current();
 
@@ -518,16 +516,19 @@ static long nt_unmap_view_of_section(uint64_t process, uint64_t base) {
     }
     ks_mm_lock(ps);
     r = vibeos_vma_find(&ps->mm->vmas, base);
-    if (!r || r->alloc_base == 0u || r->backing == VIBEOS_BACKING_ANON) {
+    if (!r || r->alloc_base == 0u || !nt_is_view(r)) {
         st = VIBEOS_STATUS_NOT_MAPPED_VIEW;   /* no view there, or private memory */
     } else {
         const uint64_t ab = r->alloc_base;
 
-        for (end = ab; (r = vibeos_vma_find(&ps->mm->vmas, end)) != 0 && r->alloc_base == ab;) {
-            end = r->base + r->len;
-        }
-        if (vibeos_umem_unmap(me, ps, ab, end) != 0) {
-            st = VIBEOS_STATUS_NO_MEMORY;
+        for (r = ps->mm->vmas.head; r && st == VIBEOS_STATUS_SUCCESS;) {
+            if (r->alloc_base != ab) {
+                r = r->next;
+            } else if (vibeos_umem_unmap(me, ps, r->base, r->base + r->len) != 0) {
+                st = VIBEOS_STATUS_NO_MEMORY;
+            } else {
+                r = ps->mm->vmas.head;   /* the list has moved */
+            }
         }
     }
     ks_mm_unlock(ps);

@@ -36,7 +36,7 @@
 
 ### a commit outside every reservation is taken
 --- old
-        if (!r || r->alloc_base == 0u || r->backing != VIBEOS_BACKING_ANON ||
+        if (!r || r->alloc_base == 0u || nt_is_view(r) ||
             (r->alloc_prot & NT_ALLOC_FREE_PLACEHOLDER) ||
             !nt_in_alloc(ps, start, end, r->alloc_base, &reserved)) {
             st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;
@@ -140,7 +140,7 @@
 
 ### NtFreeVirtualMemory releases a view (W3 step 5)
 --- old
-    } else if (r->backing != VIBEOS_BACKING_ANON) {
+    } else if (nt_is_view(r)) {
         st = VIBEOS_STATUS_UNABLE_TO_DELETE_SECTION;   /* a view: NtUnmapViewOfSection's */
 +++ new
     } else if (0) {

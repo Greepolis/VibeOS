@@ -151,6 +151,11 @@ int vibeos_vma_change_alloc(vibeos_vma_list_t *list, uint64_t base, uint64_t len
                             vibeos_prot_t prot, uint32_t user_prot, vibeos_vma_state_t state,
                             uint64_t alloc_base, uint32_t alloc_prot);
 
+/* Make every region that starts in [base, base+len) part of the allocation
+ * `alloc_base`. The range may have holes: an image's sections leave some. */
+void vibeos_vma_own(vibeos_vma_list_t *list, uint64_t base, uint64_t len, uint64_t alloc_base,
+                    uint32_t alloc_prot);
+
 /* The region containing `va`, or null. */
 vibeos_vma_t *vibeos_vma_find(vibeos_vma_list_t *list, uint64_t va);
 

@@ -220,6 +220,10 @@ const nt_type_t *nt_file_nt_type(void);
 /* The name of the image at `exe`, a path of the kernel's, in UTF-16 at `out`:
  * the device's (\Device\HarddiskVolume1\...) or, `win32`, the drive's (C:\...).
  * Its size in bytes, written only if it fits; 0 for one out of the caller's root. */
+/* A region of a view - a section's or an image's - and not private memory. */
+static inline int nt_is_view(const vibeos_vma_t *r) {
+    return r->backing != VIBEOS_BACKING_ANON || (r->alloc_prot & VIBEOS_NT_ALLOC_IMAGE) != 0u;
+}
 uint32_t nt_image_name(const char *exe, int win32, uint8_t *out, uint32_t cap);
 /* Ticks of CPU time in the 100 ns Windows counts it in. */
 uint64_t nt_ticks_to_100ns(uint64_t ticks);

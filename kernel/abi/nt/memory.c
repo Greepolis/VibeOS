@@ -122,6 +122,9 @@ int nt_guard_touched(uint64_t addr) {
     const vibeos_vma_t *r;
     int what = NT_GUARD_NONE;
 
+    if (!ps) {
+        return NT_GUARD_NONE;   /* a user task has one (code scanning #453) */
+    }
     /* Read before the lock: a load from the program can fault. */
     if (nt_get64(teb + VIBEOS_TEB_STACK_BASE, &top) != 0 ||
         nt_get64(teb + VIBEOS_TEB_DEALLOCATION_STACK, &bottom) != 0) {
@@ -438,7 +441,7 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
         /* Inside one allocation of this personality's: an image's pages, or
          * address space nobody reserved, are not committed by asking - nor is
          * a placeholder, which only replacing fills. */
-        if (!r || r->alloc_base == 0u || r->backing != VIBEOS_BACKING_ANON ||
+        if (!r || r->alloc_base == 0u || nt_is_view(r) ||
             (r->alloc_prot & NT_ALLOC_FREE_PLACEHOLDER) ||
             !nt_in_alloc(ps, start, end, r->alloc_base, &reserved)) {
             st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;
@@ -775,7 +778,7 @@ static long nt_free_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t bas
     r = vibeos_vma_find(&ps->mm->vmas, start);
     if (!r || r->alloc_base == 0u) {
         st = VIBEOS_STATUS_MEMORY_NOT_ALLOCATED;
-    } else if (r->backing != VIBEOS_BACKING_ANON) {
+    } else if (nt_is_view(r)) {
         st = VIBEOS_STATUS_UNABLE_TO_DELETE_SECTION;   /* a view: NtUnmapViewOfSection's */
     } else {
         const uint32_t ap = r->alloc_prot;
@@ -972,10 +975,11 @@ static long nt_query_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t va
 
         mbi.allocation_base = r->alloc_base ? r->alloc_base : r->base;
         mbi.allocation_protect =
-            r->alloc_prot ? (r->alloc_prot & ~NT_ALLOC_MARKS) : nt_protect_of(r);
+            r->alloc_prot ? (r->alloc_prot & ~(NT_ALLOC_MARKS | VIBEOS_NT_ALLOC_IMAGE)) : nt_protect_of(r);
         mbi.state = r->state == VIBEOS_VMA_RESERVED ? VIBEOS_NT_MEM_RESERVE : VIBEOS_NT_MEM_COMMIT;
         mbi.protect = protect;
-        mbi.type = r->backing == VIBEOS_BACKING_ANON ? VIBEOS_NT_MEM_PRIVATE : VIBEOS_NT_MEM_MAPPED;
+        mbi.type = (r->alloc_prot & VIBEOS_NT_ALLOC_IMAGE) ? VIBEOS_NT_MEM_IMAGE :
+                   r->backing == VIBEOS_BACKING_ANON ? VIBEOS_NT_MEM_PRIVATE : VIBEOS_NT_MEM_MAPPED;
         /* Regions differ in what NtQueryVirtualMemory does not say - a
          * machine protection two spellings share - and run on as one. */
         while (r->alloc_base != 0u && (n = vibeos_vma_find(&ps->mm->vmas, end)) != 0 &&
