@@ -57,11 +57,10 @@ is [next-steps.md](next-steps.md).
 
 | ID | What | Status |
 |---|---|---|
-| WO-002 | Write watches (MEM_WRITE_WATCH) are STATUS_NOT_SUPPORTED | open |
 | WO-005 | `ntdll:directory` fails 70 of 2,707 checks | open |
 | WO-013 | Named pipes and object directories | open, in part (2026-12-24): named pipes are there, of bytes and of messages, ... |
 | WO-017 | A suspended child has not exec'd its image yet (fork then exec), so memory written or a thread made in it before resume belongs to the forked copy and goes ... | open |
-| WO-077 | `kernel32:virtual` runs to its end: 26,671 tests, 1,184 failures (1,454 before copy-on-write protections of a shared read-only view, 2026-12-25). ... | open |
+| WO-077 | `kernel32:virtual` runs to its end: 26,671 tests, 554 failures (1,184 before an image's pages were reported as Windows does, 2026-12-25), until write watches ... | open |
 | WO-085 | Symbolic keys (REG_OPTION_CREATE_LINK) are NOT_SUPPORTED (W8 step 3) | open |
 | WO-086 | Every process's current user is `\Registry\User\.DEFAULT`: there are no tokens to name another (W8 step 3; with SEC) | open |
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
@@ -75,4 +74,5 @@ is [next-steps.md](next-steps.md).
 | WO-113 | S7: A file associated with an I/O completion port: overlapped I/O does not complete into a port, so CreateIoCompletionPort with a file handle is refused with ... | open: needs overlapped I/O in the NT file layer, and is what Rust's socket and ... |
 | WO-114 | S7: The console's input records are keys only: no mouse, focus, menu or window-size events; a cursor position GetConsoleScreenBufferInfo does not know; ... | open |
 | WO-115 | S7: FinalCommander's Windows build takes some forty seconds for its first listing of `C:\` on the gate's machine, where the Linux build takes a few: not yet ... | open |
-| WO-121 | `kernel32:process` stops at GetStartupInfoA and WritePrivateProfileStringA, which are missing (2026-12-25) | open |
+| WO-122 | A child's command line is put together again from its arguments, so its quoting is not what its creator wrote, and the creator's STARTUPINFO reaches it only as ... | open |
+| WO-123 | `kernel32:virtual` does not end: its write-watch test reads overlapped from a named pipe that has nothing in it (2026-12-25) | open |

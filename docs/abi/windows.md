@@ -530,7 +530,7 @@ Order, each a commit with host tests and sabotage cases:
     (`vibeos_umem_place_in`), at the alignment asked.
     Not done: a requirement the arena cannot meet - anything ending below its
     start, above four gigabytes - is STATUS_NO_MEMORY (honoured since 2026-12-25, WO-001);
-    MEM_WRITE_WATCH is STATUS_NOT_SUPPORTED (NtGetWriteWatch is missing);
+    MEM_WRITE_WATCH was STATUS_NOT_SUPPORTED until 2026-12-25 (WO-002);
     ARM64EC code is refused, as on an x86-64 Windows. VirtualAlloc2 is not
     added: Windows exports it from kernelbase through an API set, which our DLLs
     do not have.
@@ -995,8 +995,8 @@ stopped them is not identified - left open, not closed.
 |---|---|---|---|
 | `ntdll:thread` | 23 tests, 0 failures | **20 tests, 0 failures** | - |
 | `kernel32:thread` | 907 tests, 0 failures | **954 tests, 0 failures** | closed (WO-020) |
-| `kernel32:process` | 2,564 tests, 44 failures | 1 failure, stops | GetStartupInfoA, WritePrivateProfileStringA (WO-121) |
-| `kernel32:virtual` | rc 5, no summary on Wine either | 26,671 tests, 1,184 failures, to its end | an image's writable pages (WO-077) |
+| `kernel32:process` | 2,564 tests, 44 failures | stops | GetHandleInformation; the child's command line and STARTUPINFO (WO-122) |
+| `kernel32:virtual` | rc 5, no summary on Wine either | 26,671 tests, 554 failures, then its write-watch test does not end | an overlapped read of an empty pipe (WO-123) |
 | `kernel32:power` | 5 tests, 0 failures | **as Wine** | - |
 | `kernel32:generated` | 0 tests | **as Wine** | - |
 | `kernel32:directory` | 104 tests, 0 failures | **107 tests, 27 failures, to its end** | WO-064 |
@@ -1012,7 +1012,7 @@ stopped them is not identified - left open, not closed.
 | `kernel32:loader` | 17,345 tests, 48 failures | 8 failures, stops | CreateHardLinkA (WO-070) |
 | `kernel32:codepage` | 394,761 tests | 10 failures, stops | IsValidCodePage (WO-072) |
 | `kernel32:locale` | 2,306,199 tests | stops | GetLocaleInfoA (WO-073) |
-| `kernel32:sync` | 354,502 tests | 4 failures, stops | OpenSemaphoreA (WO-074) |
+| `kernel32:sync` | 354,502 tests | 3,339,861 tests, 153 failures, to its end | 64 objects a process, 256 since |
 | `kernel32:environ` | 130 tests | no summary | WO-075 |
 | `kernel32:module` | 639 tests | stops | AreFileApisANSI (WO-076) |
 | `kernel32:actctx`, `fiber`, `toolhelp` | - | skip themselves | out of plan (WO-057 to WO-059) |
