@@ -80,7 +80,7 @@ Each row is where a test stops *now*, past the function step 4 wrote.
 | WO-074 | OpenSemaphoreA | sync | closed (2026-12-24) |
 | WO-075 | `kernel32:environ` ends without a summary (rc 5) after its first test passes | environ | **closed 2026-12-24**: 124 tests, no failure |
 | WO-076 | AreFileApisANSI | module | closed (2026-12-24): the function is exported since S6 |
-| WO-077 | `kernel32:virtual` ends without a summary: since 2026-12-25 it stops at IsBadReadPtr, which kernel32 has not. Before that about 45 failures: a view's copied page still said to be copy-on-write, NtQuerySection's rights, the protection of a decommitted range | virtual | open (with WO-001) |
+| WO-077 | `kernel32:virtual` runs to its end since 2026-12-25: 26,623 tests, 1,506 failures. Done: IsBadReadPtr and its family, a section's rights, its attributes, commits in a view, MEM_RESET (`nt-section.txt`, `nt-memory.txt`). Left: SEC_RESERVE sections, a view's written page that still says copy-on-write, the first thread's stack, which has no allocation base, and `ntdll:virtual`'s NtMapViewOfSectionEx | virtual | open (with WO-001) |
 
 ## Out of plan for W7
 

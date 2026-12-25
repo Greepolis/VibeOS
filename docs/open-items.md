@@ -67,7 +67,7 @@ is [next-steps.md](next-steps.md).
 | WO-020 | `kernel32:thread` prints no failure but its process dies of an access violation after the TLS tests: no summary. 2026-12-25: it hung at SuspendThread, which ... | open, in part. The same day it runs to its end: 903 tests, 15 failures |
 | WO-063 | `kernel32:process` starts `winver.exe`, which is not on the volume, and ends without a summary | open |
 | WO-071 | `kernel32:format_msg` runs to its end: 1,551 tests, 319 failures - message tables, width wrapping and the rest FormatMessage does not do | open |
-| WO-077 | `kernel32:virtual` ends without a summary: since 2026-12-25 it stops at IsBadReadPtr, which kernel32 has not. Before that about 45 failures: a view's copied ... | open (with WO-001) |
+| WO-077 | `kernel32:virtual` runs to its end since 2026-12-25: 26,623 tests, 1,506 failures. Done: IsBadReadPtr and its family, a section's rights, its attributes, ... | open (with WO-001) |
 | WO-085 | Symbolic keys (REG_OPTION_CREATE_LINK) are NOT_SUPPORTED (W8 step 3) | open |
 | WO-086 | Every process's current user is `\Registry\User\.DEFAULT`: there are no tokens to name another (W8 step 3; with SEC) | open |
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
