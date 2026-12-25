@@ -375,3 +375,73 @@ BOOL32 CallNamedPipeA(const char *path, const void *in, uint32_t in_len, void *o
 
     return !path || !widen(path, w, 260u) ? refuse(3u) : CallNamedPipeW(w, in, in_len, out, out_len, read, ms);
 }
+
+/* ---- mailslots (WO-054) -------------------------------------------------------------- */
+
+#define FOR_EVER 0xFFFFFFFFu   /* MAILSLOT_WAIT_FOREVER */
+
+static int64_t slot_wait(uint32_t ms) { return ms == FOR_EVER ? -1 : -(int64_t)ms * 10000; }
+
+uint64_t CreateMailslotW(const uint16_t *path, uint32_t max, uint32_t wait_ms, const void *sa) {
+    const int64_t wait = slot_wait(wait_ms);
+    uint8_t oa[VIBEOS_OA_SIZE];
+    vibeos_ustring_t name;
+    vibeos_nt_iosb_t iosb;
+    vibeos_ntstatus_t st;
+    uint64_t h = INVALID_HANDLE;
+
+    if (!path || !RtlDosPathNameToNtPathName_U(path, &name, 0, 0)) {
+        SetLastError(3u);   /* ERROR_PATH_NOT_FOUND */
+        return INVALID_HANDLE;
+    }
+    named(oa, &name, sa);
+    st = NtCreateMailslotFile(&h, 0x80000000u | 0x00040000u | VIBEOS_SYNCHRONIZE, oa, &iosb,
+                              0x20u /* FILE_SYNCHRONOUS_IO_NONALERT */, 0, max, &wait);
+    RtlFreeUnicodeString(&name);
+    if (st != 0) {
+        /* A name that is a path, and no mailslot's. */
+        SetLastError(st == (vibeos_ntstatus_t)VIBEOS_STATUS_OBJECT_NAME_INVALID ? 123u : RtlNtStatusToDosError(st));
+        return INVALID_HANDLE;
+    }
+    return h;
+}
+
+uint64_t CreateMailslotA(const char *path, uint32_t max, uint32_t wait_ms, const void *sa) {
+    uint16_t w[260];
+
+    if (path && !widen(path, w, 260u)) {
+        SetLastError(123u);
+        return INVALID_HANDLE;
+    }
+    return CreateMailslotW(path ? w : 0, max, wait_ms, sa);
+}
+
+BOOL32 GetMailslotInfo(uint64_t h, uint32_t *max, uint32_t *next, uint32_t *count, uint32_t *wait_ms) {
+    vibeos_nt_mailslot_info_t m;
+    vibeos_nt_iosb_t iosb;
+    vibeos_ntstatus_t st = NtQueryInformationFile(h, &iosb, &m, sizeof(m), VIBEOS_NT_FILE_MAILSLOT_QUERY);
+
+    if (st != 0) {
+        return answer(st);
+    }
+    if (max) {
+        *max = m.max;
+    }
+    if (next) {
+        *next = m.next;
+    }
+    if (count) {
+        *count = m.messages;
+    }
+    if (wait_ms) {
+        *wait_ms = m.wait == -1 ? FOR_EVER : (uint32_t)(-m.wait / 10000);
+    }
+    return 1;
+}
+
+BOOL32 SetMailslotInfo(uint64_t h, uint32_t wait_ms) {
+    int64_t wait = slot_wait(wait_ms);
+    vibeos_nt_iosb_t iosb;
+
+    return answer(NtSetInformationFile(h, &iosb, &wait, sizeof(wait), VIBEOS_NT_FILE_MAILSLOT_SET));
+}

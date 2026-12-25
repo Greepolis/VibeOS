@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Mailslots as a program has them (hello.exe's mailslot_check, in the boot).
+#
+# Expected reason: nt_program_did_not_run=k32_mailslot.
+# Target source: user/win/kernel32/pipe_api.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py user/win/kernel32/pipe_api.c scripts/dev/cases/nt-mailslot-boot.txt build-gcc-Release
+
+### for ever is a time like another (nt_program_did_not_run=k32_mailslot)
+--- old
+        *wait_ms = m.wait == -1 ? FOR_EVER : (uint32_t)(-m.wait / 10000);
++++ new
+        *wait_ms = (uint32_t)(-m.wait / 10000);

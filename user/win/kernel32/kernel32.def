@@ -501,6 +501,10 @@ WaitNamedPipeW
 PeekNamedPipe
 SetNamedPipeHandleState
 GetNamedPipeInfo
+CreateMailslotA
+CreateMailslotW
+GetMailslotInfo
+SetMailslotInfo
 GetNamedPipeHandleStateA
 GetNamedPipeHandleStateW
 TransactNamedPipe

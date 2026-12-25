@@ -198,7 +198,7 @@ static long nt_system_processes(uint64_t buf, uint32_t len, uint64_t ret_len) {
             si_put(b, VIBEOS_NT_SPROC_KERNEL_TIME, nt_ticks_to_100ns(all - user), 8u);
             si_put(b, VIBEOS_NT_SPROC_PRIORITY, 8u, 4u);
             si_put(b, VIBEOS_NT_SPROC_PID, pid, 8u);
-            si_put(b, VIBEOS_NT_SPROC_PARENT, ks_id(s)->ppid, 8u);
+            si_put(b, VIBEOS_NT_SPROC_PARENT, nt_maker_of(s), 8u);
             for (i = 0; i + 1u < sizeof(exe) && path[i]; i++) {
                 from = path[i] == '/' ? i + 1u : from;
                 exe[i] = path[i];

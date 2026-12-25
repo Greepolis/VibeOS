@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Threads of other processes, by their ids. Host tests in
+# tests/kernel/nt_abi_tests.c.
+# Target source: kernel/abi/nt/thread.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/thread.c scripts/dev/cases/nt-creator.txt
+
+### a thread is opened as a process's whose it is not
+--- old
+    if (slot < 0 || (cid[0] != 0u && cid[0] != t.pid)) {
++++ new
+    if (slot < 0) {
+
+### another process's thread is anybody's
+--- old
+    st = nt_process_judged(ps);
++++ new
+    st = nt_process_judged(ps) == VIBEOS_STATUS_INVALID_CID ? VIBEOS_STATUS_INVALID_CID : VIBEOS_STATUS_SUCCESS;

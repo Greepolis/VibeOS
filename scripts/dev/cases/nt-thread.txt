@@ -97,12 +97,6 @@
 +++ new
             b[0] = 0;
 
-### NtOpenThread opens a thread of another process (W5 step 2)
---- old
-        if (ks_id(slot)->tgid != ks_id(me)->tgid || !ks_id(slot)->is_user || s == VIBEOS_TASK_ZOMBIE ||
-+++ new
-        if (!ks_id(slot)->is_user || s == VIBEOS_TASK_ZOMBIE ||
-
 ### NtGetNextThread starts again from the first every time (W5 step 2)
 --- old
         start = v.slot < 0 ? 0u : (uint32_t)v.slot + 1u;

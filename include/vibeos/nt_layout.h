@@ -100,6 +100,7 @@
 #define VIBEOS_STATUS_INSUFFICIENT_RESOURCES 0xC000009Au
 #define VIBEOS_STATUS_HANDLE_NOT_CLOSABLE    0xC0000235u
 #define VIBEOS_STATUS_BUFFER_TOO_SMALL       0xC0000023u
+#define VIBEOS_STATUS_FILE_CLOSED            0xC0000128u
 #define VIBEOS_STATUS_FILE_RENAMED           0xC00000D5u   /* Wine's ntstatus.h; not in mingw-w64's */
 #define VIBEOS_STATUS_QUOTA_EXCEEDED         0xC0000044u
 /* The memory services' (W3). */
@@ -291,6 +292,14 @@ typedef struct {
 #define VIBEOS_NT_FILE_NOTIFY     41u   /* FileIoCompletionNotificationInformation     */
 #define VIBEOS_NT_SKIP_PORT_ON_SUCCESS 1u
 #define VIBEOS_NT_FILE_PIPE_LOCAL 24u
+#define VIBEOS_NT_FILE_MAILSLOT_QUERY 26u   /* FileMailslotQueryInformation, _Set      */
+#define VIBEOS_NT_FILE_MAILSLOT_SET   27u
+#define VIBEOS_NT_MAILSLOT_NO_MESSAGE 0xFFFFFFFFu
+/* FILE_MAILSLOT_QUERY_INFORMATION; the other is its last field alone. */
+typedef struct {
+    uint32_t max, quota, next, messages;
+    int64_t wait;
+} vibeos_nt_mailslot_info_t;
 #define VIBEOS_NT_PIPE_WAIT_NAME 14u
 #define VIBEOS_NT_PIPE_PEEK_DATA 16u
 

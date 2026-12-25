@@ -148,6 +148,9 @@ typedef struct vibeos_task {
      * alert, which an alertable wait takes (step 4). */
     uint32_t nt_suspend;
     uint8_t nt_alerted;
+    /* The Windows process that made this one, 0 for none: its parent still
+     * once it has ended, when ppid is init's. */
+    uint32_t nt_creator;
     int8_t nt_priority;   /* the increment SetThreadPriority gave; reported, not scheduled by */
 
     /* Built whole and kept in SETUP by its creator until it says go - a

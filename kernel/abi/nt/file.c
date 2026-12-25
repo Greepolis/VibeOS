@@ -116,7 +116,7 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
     uint64_t off = NT_OFF_CURRENT;
     long n;
     uint32_t st, need, pipe = VIBEOS_STATUS_SUCCESS;
-    int refused = 0, end;
+    int refused = 0, end, device;
 
     if (apc != 0u && !nt_user_ok(apc, 1u, 0)) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);
@@ -134,6 +134,7 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
     if (!f) {
         return NT_STATUS(nt_file_refusal(file, need));
     }
+    device = nt_pipe_is(f) || nt_slot_is(f);
     /* A joined file's calls are told to its port, and to nobody else. */
     if (apc != 0u && f->nt_port) {
         vibeos_file_put(f);
@@ -146,10 +147,12 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
     if (!write) {
         nt_watch_filled(buf, len);
     }
-    if (nt_pipe_is(f)) {
+    if (device) {
         uint32_t moved;   /* it has no offsets, and says more than an errno can */
 
-        if (nt_pipe_async(f)) {
+        if (nt_slot_is(f)) {
+            pipe = nt_slot_rw(f, write, buf, (uint32_t)len, &moved);
+        } else if (nt_pipe_async(f)) {
             const nt_pipe_ask_t a = { buf, (uint32_t)len, event, apc, ctx, iosb_u };
 
             pipe = nt_pipe_ask(f, write ? NT_PIPE_ASK_WRITE : NT_PIPE_ASK_READ, &a, &moved);
@@ -199,7 +202,7 @@ static long nt_rw(int write, uint64_t file, uint64_t event, uint64_t apc, uint64
             }
         }
     }
-    st = nt_pipe_is(f) ? pipe
+    st = device ? pipe
        : refused ? VIBEOS_STATUS_FILE_LOCK_CONFLICT
        : n < 0 ? nt_status_of_errno(n)
        : (!write && n == 0 && len != 0u) ? VIBEOS_STATUS_END_OF_FILE : VIBEOS_STATUS_SUCCESS;
@@ -642,6 +645,9 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
     if (st == VIBEOS_STATUS_SUCCESS && nt_pipe_name(&name) != 0u) {
         return nt_pipe_open(&name, nt_pipe_name(&name), access, attributes, disposition, options, out, iosb_u);
     }
+    if (st == VIBEOS_STATUS_SUCCESS && nt_slot_name(&name) != 0u) {
+        return nt_slot_open(&name, nt_slot_name(&name), access, attributes, disposition, options, out, iosb_u);
+    }
     if (st == VIBEOS_STATUS_SUCCESS) {
         st = nt_vfs_path(&name, path, sizeof(path));
     }
@@ -894,7 +900,7 @@ static long nt_create_file(uint64_t out, uint64_t want, uint64_t oa, uint64_t io
 #define NT_ATTR_ARCHIVE   0x20u
 
 enum {
-    NT_FI_BASIC = 4, NT_FI_STANDARD = 5, NT_FI_INTERNAL = 6, NT_FI_NAME = 9, NT_FI_RENAME = 10,
+    NT_FI_BASIC = 4, NT_FI_STANDARD = 5, NT_FI_INTERNAL = 6, NT_FI_ACCESS = 8, NT_FI_NAME = 9, NT_FI_RENAME = 10,
     NT_FI_LINK = 11,
     NT_FI_DISPOSITION = 13, NT_FI_POSITION = 14, NT_FI_ALL = 18, NT_FI_ALLOCATION = 19,
     NT_FI_END_OF_FILE = 20, NT_FI_NETWORK_OPEN = 34, NT_FI_ATTRIBUTE_TAG = 35
@@ -1337,13 +1343,14 @@ static uint32_t nt_console_set(vibeos_file_t *f, uint32_t mode) {
 static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t out, uint64_t len,
                                       uint64_t cls) {
     uint8_t b[512];
-    uint32_t need, done, st = VIBEOS_STATUS_SUCCESS, i;
+    uint32_t need, done, st = VIBEOS_STATUS_SUCCESS, i, granted = 0;
     vibeos_file_stat_t s;
     vibeos_nt_iosb_t iosb;
     vibeos_file_t *f;
 
     switch ((uint32_t)cls) {
         case NT_FI_BASIC: need = 40u; break;
+        case NT_FI_ACCESS: need = 4u; break;
         case NT_FI_STANDARD: need = 24u; break;
         case NT_FI_INTERNAL: case NT_FI_POSITION: case NT_FI_ATTRIBUTE_TAG: need = 8u; break;
         case NT_FI_NAME: need = 4u; break;
@@ -1351,6 +1358,7 @@ static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t o
         case NT_FI_ALL: need = 100u; break;
         case VIBEOS_NT_FILE_PIPE: need = 8u; break;
         case VIBEOS_NT_FILE_PIPE_LOCAL: need = 40u; break;
+        case VIBEOS_NT_FILE_MAILSLOT_QUERY: need = (uint32_t)sizeof(vibeos_nt_mailslot_info_t); break;
         case VIBEOS_NT_FILE_NOTIFY: need = 4u; break;
         case VIBEOS_NT_FILE_VIBEOS_CONSOLE: need = (uint32_t)sizeof(vibeos_nt_console_info_t); break;
         default: return NT_STATUS(VIBEOS_STATUS_INVALID_INFO_CLASS);
@@ -1358,9 +1366,13 @@ static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t o
     if (len < need) {
         return NT_STATUS(VIBEOS_STATUS_INFO_LENGTH_MISMATCH);
     }
-    f = nt_file_get(file, nt_query_needs((uint32_t)cls), 0);
+    f = nt_file_get(file, nt_query_needs((uint32_t)cls), &granted);
     if (!f) {
         return NT_STATUS(nt_file_refusal(file, nt_query_needs((uint32_t)cls)));
+    }
+    if (f->ops->nt_type) {
+        vibeos_file_put(f);
+        return NT_STATUS(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH);   /* an event, or another thing that is no file */
     }
     for (i = 0; i < sizeof(b); i++) {
         b[i] = 0;
@@ -1386,6 +1398,9 @@ static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t o
         case NT_FI_STANDARD:
             nt_standard(b, 0, &s, f);
             break;
+        case NT_FI_ACCESS:
+            put32(b, 0, granted);
+            break;
         case NT_FI_INTERNAL:
             put64(b, 0, s.ino);
             break;
@@ -1409,6 +1424,21 @@ static long nt_query_information_file(uint64_t file, uint64_t iosb_u, uint64_t o
                 return NT_STATUS(st);
             }
             break;
+        case VIBEOS_NT_FILE_MAILSLOT_QUERY: {
+            vibeos_nt_mailslot_info_t m = { 0 };
+
+            st = nt_slot_query(f, &m);
+            if (st != VIBEOS_STATUS_SUCCESS) {
+                vibeos_file_put(f);
+                return NT_STATUS(st);
+            }
+            put32(b, 0, m.max);
+            put32(b, 4u, m.quota);
+            put32(b, 8u, m.next);
+            put32(b, 12u, m.messages);
+            put64(b, 16u, (uint64_t)m.wait);
+            break;
+        }
         case VIBEOS_NT_FILE_PIPE: case VIBEOS_NT_FILE_PIPE_LOCAL:
             st = !nt_pipe_is(f) ? VIBEOS_STATUS_INVALID_PARAMETER
                : nt_pipe_query(f, (uint32_t)cls, b) == 0u ? VIBEOS_STATUS_PIPE_DISCONNECTED : VIBEOS_STATUS_SUCCESS;
@@ -1472,7 +1502,7 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
         case NT_FI_DISPOSITION: need = 1u; break;
         case NT_FI_RENAME: case NT_FI_LINK: need = 20u; break;
         case VIBEOS_NT_FILE_VIBEOS_CONSOLE: need = 4u; break;
-        case VIBEOS_NT_FILE_PIPE: need = 8u; break;
+        case VIBEOS_NT_FILE_PIPE: case VIBEOS_NT_FILE_MAILSLOT_SET: need = 8u; break;
         case VIBEOS_NT_FILE_COMPLETION: need = 16u; break;
         case VIBEOS_NT_FILE_NOTIFY: need = 4u; break;
         default: return NT_STATUS(VIBEOS_STATUS_INVALID_INFO_CLASS);
@@ -1496,6 +1526,9 @@ static long nt_set_information_file(uint64_t file, uint64_t iosb_u, uint64_t in,
             break;
         case VIBEOS_NT_FILE_PIPE:
             st = nt_pipe_set(f, (uint32_t)get64(b, 0), (uint32_t)(get64(b, 0) >> 32));
+            break;
+        case VIBEOS_NT_FILE_MAILSLOT_SET:
+            st = nt_slot_set(f, (int64_t)get64(b, 0));
             break;
         case VIBEOS_NT_FILE_COMPLETION:
             st = nt_port_join(f, get64(b, 0), get64(b, 8));

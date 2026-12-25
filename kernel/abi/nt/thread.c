@@ -258,6 +258,7 @@ static uint32_t thread_spawn_body(nt_mm_t *m, ks_regs_t *frame, uint64_t start, 
     }
     child->tgid = parent->tgid;
     child->ppid = parent->ppid;
+    child->nt_creator = parent->nt_creator;
     child->pgid = parent->pgid;
     child->sid = parent->sid;
     /* The creator's mask, when it is a thread of the same process; a thread
@@ -635,10 +636,10 @@ static long thread_open_slot(const thread_seen_t *t, uint64_t out, uint32_t want
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
 }
 
-/* A live thread of the calling process, by its id, described into `t`; -1
- * for none. */
-static int thread_by_tid(uint32_t tid, thread_seen_t *t) {
-    int me = ks_current(), slot;
+/* A live thread by its id, described into `t`, and its process held; -1 for
+ * none. */
+static int thread_by_tid(uint32_t tid, thread_seen_t *t, vibeos_procstate_t **ps) {
+    int slot;
     uint32_t i;
 
     ks_lock(ks_sched_lock(), __func__);
@@ -653,11 +654,11 @@ static int thread_by_tid(uint32_t tid, thread_seen_t *t) {
     if (slot >= 0) {
         vibeos_task_state_t s = vibeos_task_state((uint32_t)slot);
 
-        if (ks_id(slot)->tgid != ks_id(me)->tgid || !ks_id(slot)->is_user || s == VIBEOS_TASK_ZOMBIE ||
-            s == VIBEOS_TASK_FREE) {
+        if (!ks_id(slot)->is_user || s == VIBEOS_TASK_ZOMBIE || s == VIBEOS_TASK_FREE) {
             slot = -1;
         } else {
             thread_seen_fill(slot, t);
+            *ps = nt_process_hold(slot);
         }
     }
     ks_unlock(ks_sched_lock());
@@ -665,21 +666,27 @@ static int thread_by_tid(uint32_t tid, thread_seen_t *t) {
 }
 
 /* NtOpenThread(ThreadHandle, DesiredAccess, ObjectAttributes, ClientId): a
- * thread of this process, by its id; another process's is W6's. */
+ * thread by its id, of this process or of one the caller may open (H-040). */
 static long nt_open_thread(uint64_t out, uint64_t want, uint64_t oa, uint64_t client_u) {
     uint64_t cid[2];
     thread_seen_t t;
+    vibeos_procstate_t *ps = 0;
+    uint32_t st;
     int slot;
 
     if (client_u == 0u || nt_copy_in(cid, client_u, sizeof(cid)) != 0) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
-    if (cid[0] != 0u && cid[0] != ks_id(ks_current())->tgid) {
-        return NT_STATUS(VIBEOS_STATUS_INVALID_CID);
+    slot = thread_by_tid((uint32_t)cid[1], &t, &ps);
+    st = nt_process_judged(ps);
+    if (slot >= 0 && t.pid == ks_id(ks_current())->tgid) {
+        st = VIBEOS_STATUS_SUCCESS;   /* one's own, whatever its credentials keep */
     }
-    slot = thread_by_tid((uint32_t)cid[1], &t);
-    if (slot < 0) {
-        return NT_STATUS(VIBEOS_STATUS_INVALID_CID);
+    if (slot < 0 || (cid[0] != 0u && cid[0] != t.pid)) {
+        st = VIBEOS_STATUS_INVALID_CID;
+    }
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return NT_STATUS(st);
     }
     return thread_open_slot(&t, out, (uint32_t)want, oa);
 }

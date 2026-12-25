@@ -89,12 +89,12 @@ static int kcopy(void *dst, const void *src, uint64_t n) {
     return 0;
 }
 
-static uint16_t up(uint16_t c) { return c >= 'a' && c <= 'z' ? (uint16_t)(c - 32u) : c; }
+#define up nt_device_up
 
-/* Where a pipe's name begins in `n` - \??\pipe\ or \Device\NamedPipe\ - which
- * is its end for the pipes' own directory; 0 for a name of anything else. */
-uint32_t nt_pipe_name(const nt_name_t *n) {
-    static const char *const at[2] = { "\\??\\PIPE", "\\DEVICE\\NAMEDPIPE" };
+/* Where the name begins in `n` that one of a device's two spellings, in upper
+ * case, stands before: its end for the device's own directory; 0 for a name of
+ * anything else. */
+uint32_t nt_device_name(const nt_name_t *n, const char *const at[2]) {
     uint32_t i, k;
 
     for (k = 0; k < 2u; k++) {
@@ -105,6 +105,13 @@ uint32_t nt_pipe_name(const nt_name_t *n) {
         }
     }
     return 0;
+}
+
+/* \??\pipe\ or \Device\NamedPipe\. */
+uint32_t nt_pipe_name(const nt_name_t *n) {
+    static const char *const at[2] = { "\\??\\PIPE", "\\DEVICE\\NAMEDPIPE" };
+
+    return nt_device_name(n, at);
 }
 
 /* Under the lock: is it an instance of the pipe `chars` names? Pipes' names
@@ -510,8 +517,8 @@ const vibeos_file_ops_t g_nt_pipe_ops = {
 /* ---- making and opening ------------------------------------------------------------- */
 
 /* A handle to `f`, whose reference goes with it, and the status block. */
-static long pipe_handle(vibeos_file_t *f, uint32_t access, uint32_t attributes, uint64_t out,
-                        uint64_t iosb_u, uint32_t info) {
+long nt_device_handle(vibeos_file_t *f, uint32_t access, uint32_t attributes, uint64_t out,
+                      uint64_t iosb_u, uint32_t info) {
     vibeos_nt_iosb_t iosb;
     uint64_t h;
     uint32_t st = nt_handle_install(f, access, attributes, &h);
@@ -627,7 +634,7 @@ static long nt_create_named_pipe(const vibeos_call_t *c) {
         vibeos_file_put(f);
         return NT_STATUS(st);
     }
-    return pipe_handle(f, nt_map_access_with(nt_file_nt_type(), (uint32_t)c->a[1]), attributes, c->a[0], c->a[3], info);
+    return nt_device_handle(f, nt_map_access_with(nt_file_nt_type(), (uint32_t)c->a[1]), attributes, c->a[0], c->a[3], info);
 }
 
 /* A client's end of a listening instance of the pipe at `at` in `name` - or,
@@ -720,7 +727,7 @@ long nt_pipe_open(const nt_name_t *name, uint32_t at, uint32_t access, uint32_t 
         }
         /* Somebody else's by now: another instance may be listening. */
     }
-    return pipe_handle(f, access, attributes, out, iosb_u, 1u);
+    return nt_device_handle(f, access, attributes, out, iosb_u, 1u);
 }
 
 /* ---- what else a pipe is asked ------------------------------------------------------ */

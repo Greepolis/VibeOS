@@ -920,6 +920,9 @@ __declspec(dllimport) int32_t GetCurrentActCtx(uint64_t *);
 __declspec(dllimport) int32_t SetThreadErrorMode(uint32_t, uint32_t *);
 __declspec(dllimport) uint32_t GetThreadErrorMode(void);
 __declspec(dllimport) int32_t GetOverlappedResult(uint64_t, void *, uint32_t *, int32_t);
+__declspec(dllimport) uint64_t CreateMailslotA(const char *, uint32_t, uint32_t, void *);
+__declspec(dllimport) int GetMailslotInfo(uint64_t, uint32_t *, uint32_t *, uint32_t *, uint32_t *);
+__declspec(dllimport) int SetMailslotInfo(uint64_t, uint32_t);
 __declspec(dllimport) uint64_t CreateNamedPipeA(const char *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
                                                 const void *);
 __declspec(dllimport) int32_t ConnectNamedPipe(uint64_t, void *);
@@ -1543,6 +1546,27 @@ static const char *pipe_check(void) {
     }
 }
 
+/* A mailslot (WO-054): two messages told apart, and a read of none that ends. */
+static const char *mailslot_check(void) {
+    static const char name[] = "\\\\.\\mailslot\\hello";
+    uint64_t s = CreateMailslotA(name, 0, 0, 0);
+    uint64_t w = CreateFileA(name, 0x40000000u, 3u, 0, 3u, 0, 0);
+    uint32_t n = 0, next = 0, count = 0, wait = 0;
+    char b[8];
+
+    if (s == ~0ull || w == ~0ull || CreateMailslotA(name, 0, 0, 0) != ~0ull ||
+        CreateMailslotA("hello", 0, 0, 0) != ~0ull || GetLastError() != 123u || !WriteFile(w, "one", 3u, &n, 0) ||
+        !WriteFile(w, "four", 4u, &n, 0) || !GetMailslotInfo(s, 0, &next, &count, 0) || next != 3u || count != 2u ||
+        !ReadFile(s, b, sizeof(b), &n, 0) || n != 3u || !ReadFile(s, b, sizeof(b), &n, 0) || n != 4u ||
+        b[3] != 'r' || ReadFile(s, b, sizeof(b), &n, 0) || GetLastError() != 121u ||
+        !SetMailslotInfo(s, 0xFFFFFFFFu) || !GetMailslotInfo(s, 0, &next, 0, &wait) || next != 0xFFFFFFFFu ||
+        wait != 0xFFFFFFFFu || WriteFile(s, "no", 2u, &n, 0) || GetLastError() != 5u || !CloseHandle(s) ||
+        WriteFile(w, "late", 4u, &n, 0) || !CloseHandle(w)) {
+        return "NT_HELLO_FAIL k32_mailslot\n";
+    }
+    return 0;
+}
+
 static uint32_t g_io_moved;
 
 static void __attribute__((ms_abi)) io_routine(uint32_t error, uint32_t moved, void *overlapped) {
@@ -1944,6 +1968,7 @@ static const char *sync_check(void) {
     {
         const char *bad = pipe_check();
 
+        bad = bad ? bad : mailslot_check();
         bad = bad ? bad : watch_check();
         bad = bad ? bad : context_check();
         bad = bad ? bad : pool_check();

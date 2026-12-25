@@ -229,6 +229,8 @@ NT_IMPORT NTSTATUS_T NtCreateNamedPipeFile(uint64_t *file, uint32_t access, void
                                            uint32_t share, uint32_t disposition, uint32_t options, uint32_t type,
                                            uint32_t mode, uint32_t completion, uint32_t instances, uint32_t in,
                                            uint32_t out, const int64_t *wait);
+NT_IMPORT NTSTATUS_T NtCreateMailslotFile(uint64_t *file, uint32_t access, void *attributes, vibeos_nt_iosb_t *iosb,
+                                          uint32_t options, uint32_t quota, uint32_t max, const int64_t *wait);
 NT_IMPORT NTSTATUS_T NtFsControlFile(uint64_t file, uint64_t event, void *apc, void *context, vibeos_nt_iosb_t *iosb,
                                      uint32_t code, const void *in, uint32_t in_len, void *out, uint32_t out_len);
 NT_IMPORT NTSTATUS_T NtLockFile(uint64_t file, uint64_t event, void *apc, void *context, vibeos_nt_iosb_t *iosb,

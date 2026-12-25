@@ -361,7 +361,8 @@ static void t_system_processes(void) {
 
     ks_id(second)->tgid = 301;
     ks_id(second)->is_thread = 1;
-    ks_id(lead)->ppid = pid;
+    ks_id(lead)->ppid = 1;             /* init's, its creator having ended */
+    ks_id(lead)->nt_creator = pid;
     memcpy(ks_image(lead)->exe_path, path, sizeof(path));
     (void)vibeos_task_transition((uint32_t)dead, VIBEOS_TASK_RUNNING, "test");
     (void)vibeos_task_transition((uint32_t)dead, VIBEOS_TASK_ZOMBIE, "test");
@@ -3004,8 +3005,16 @@ static void t_thread_info(void) {
         int other = kf_spawn(58, 58);
 
         ((uint64_t *)kf_uptr(cid))[1] = ks_id(other)->pid;
+        expect(nt(VIBEOS_NT_NR_NtOpenThread, out, 0x001FFFFFu, 0, cid, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   thread_slot(*(uint64_t *)kf_uptr(out)) == other, "another process's thread, by its id alone");
+        ((uint64_t *)kf_uptr(cid))[0] = 57u;
         expect(nt(VIBEOS_NT_NR_NtOpenThread, out, 0x001FFFFFu, 0, cid, 0) == ST(VIBEOS_STATUS_INVALID_CID),
-               "nor is another process's thread, by its id alone (W6 opens those)");
+               "but not as another's");
+        ((uint64_t *)kf_uptr(cid))[0] = 0;
+        ks_ps(ks_current())->cred.euid = 1000u;
+        expect(nt(VIBEOS_NT_NR_NtOpenThread, out, 0x001FFFFFu, 0, cid, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED),
+               "nor by somebody who may not have its process");
+        ks_ps(ks_current())->cred.euid = 0;
     }
     {
         /* What a thread is told to be, it says it is. */
@@ -4380,6 +4389,11 @@ static void t_jobs(void) {
     expect(ASSIGN(job, p[1]) == ST(VIBEOS_STATUS_SUCCESS) && IN_JOB(p[1], job) && NOT_IN_JOB(p[1], job2) &&
                IN_JOB(p[1], 0) && NOT_IN_JOB(p[0], job),
            "put in one, it is in that one and in some job");
+    expect(nt(VIBEOS_NT_NR_NtOpenJobObject, out, 0x4u, oattr("\\BaseNamedObjects\\work", 0), 0, 0) ==
+                   ST(VIBEOS_STATUS_SUCCESS) &&
+               ASSIGN(*(uint64_t *)kf_uptr(out), p[2]) == ST(VIBEOS_STATUS_ACCESS_DENIED) && NOT_IN_JOB(p[2], job) &&
+               nt(VIBEOS_NT_NR_NtClose, *(uint64_t *)kf_uptr(out), 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "a handle that may only ask puts nobody in it");
     /* The port. */
     expect(nt(VIBEOS_NT_NR_NtCreateIoCompletion, out, 0x001F0003u, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS), "a port");
     port = *(uint64_t *)kf_uptr(out);
@@ -6277,6 +6291,124 @@ static void message_client_comes(void) {
     (void)pipe_join(&g_late, "\\??\\pipe\\m", 0xC0100000u);
 }
 
+/* ---- mailslots (WO-054) ---- */
+
+static long slot_make(uint64_t *h, const char *name, uint32_t max, int64_t wait) {
+    uint64_t out = kf_ualloc(8), io = kf_ualloc(16), w = kf_ualloc(8), rest[4] = { 0x20u, 0, max, w };
+    long st;
+
+    *(int64_t *)kf_uptr(w) = wait;
+    kf_next_sp(stack_args(rest, 4));
+    st = nt(VIBEOS_NT_NR_NtCreateMailslotFile, out, 0xC0100000u, oattr(name, 0), io, 0);
+    *h = *(uint64_t *)kf_uptr(out);
+    return st;
+}
+
+static uint64_t g_slot_client;
+static void slot_told(void) {
+    kf_on_wait(0);
+    (void)pipe_io(1, g_slot_client, "late", 4);
+}
+
+static void t_mailslots(void) {
+    const long good = ST(VIBEOS_STATUS_SUCCESS), bad = ST(VIBEOS_STATUS_INVALID_PARAMETER);
+    static const char name[] = "\\??\\mailslot\\t";
+    static char big[70000];
+    uint64_t s, c, c2, other, n, ev, buf = kf_ualloc(64), more[20u];
+    vibeos_nt_mailslot_info_t *m = (vibeos_nt_mailslot_info_t *)kf_uptr(buf);
+    uint64_t t0;
+    uint32_t i;
+    char b[16];
+    int me = fresh(77);
+
+    g_pipe_sync = 0x20u;
+    expect(pipe_join(&c, name, 0xC0100000u) == ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND), "a mailslot nobody made");
+    expect(slot_make(&s, "\\??\\C:\\tmp\\t", 0, 0) == ST(VIBEOS_STATUS_OBJECT_NAME_INVALID) &&
+               slot_make(&s, "\\??\\mailslot\\", 0, 0) == ST(VIBEOS_STATUS_OBJECT_NAME_INVALID),
+           "a mailslot is under the mailslots' own name");
+    expect(slot_make(&s, name, 6, 0) == good && slot_make(&other, "\\??\\MailSlot\\T", 0, 0) ==
+                                                    ST(VIBEOS_STATUS_OBJECT_NAME_COLLISION),
+           "made once, by any case of its name");
+    expect(file_info(0, s, buf, 24, VIBEOS_NT_FILE_MAILSLOT_QUERY, &n) == good && m->max == 6u && m->messages == 0u &&
+               m->next == VIBEOS_NT_MAILSLOT_NO_MESSAGE && m->wait == 0, "nothing in it yet");
+    expect(pipe_io(0, s, b, 8) == ST(VIBEOS_STATUS_IO_TIMEOUT), "a read of none ends at its time");
+    expect(pipe_join(&c, name, 0xC0100000u) == good && pipe_join(&c2, name, 0xC0100000u) == good, "two write to it");
+    expect(pipe_io(1, s, b, 1) == bad && pipe_io(0, c, b, 1) == bad &&
+               file_info(0, c, buf, 24, VIBEOS_NT_FILE_MAILSLOT_QUERY, &n) == bad, "each end goes one way");
+    expect(pipe_io(1, c, "a", 1) == good && pipe_io(1, c2, "bc", 2) == good && pipe_io(1, c, b, 0) == good &&
+               pipe_io(1, c, "toolong", 7) == bad, "three messages, one of nothing, and one past the longest");
+    expect(file_info(0, s, buf, 24, VIBEOS_NT_FILE_MAILSLOT_QUERY, &n) == good && m->messages == 3u && m->next == 1u,
+           "counted, the first one's length told");
+    expect(pipe_io(0, s, b, 8) == good && g_pipe_info == 1u && b[0] == 'a' &&
+               file_info(0, s, buf, 24, VIBEOS_NT_FILE_MAILSLOT_QUERY, &n) == good && m->messages == 2u &&
+               m->next == 2u, "a read takes one, and the next is told of");
+    expect(pipe_io(0, s, b, 1) == ST(VIBEOS_STATUS_BUFFER_TOO_SMALL) && pipe_io(0, s, b, 8) == good &&
+               g_pipe_info == 2u && !memcmp(b, "bc", 2), "one too long for the buffer is left whole");
+    expect(pipe_io(0, s, b, 8) == good && g_pipe_info == 0u && pipe_io(0, s, b, 8) == ST(VIBEOS_STATUS_IO_TIMEOUT),
+           "nothing is a message too");
+
+    /* As long as the maker says. */
+    *(int64_t *)kf_uptr(buf) = -500000;   /* 50 ms */
+    t0 = ks_ticks();
+    expect(file_info(1, s, buf, 8, VIBEOS_NT_FILE_MAILSLOT_SET, &n) == good &&
+               pipe_io(0, s, b, 8) == ST(VIBEOS_STATUS_IO_TIMEOUT) && ks_ticks() > t0, "a new time is waited");
+    *(int64_t *)kf_uptr(buf) = -1;
+    g_slot_client = c;
+    kf_on_wait(slot_told);
+    expect(file_info(1, s, buf, 8, VIBEOS_NT_FILE_MAILSLOT_SET, &n) == good && pipe_io(0, s, b, 8) == good &&
+               g_pipe_info == 4u && !memcmp(b, "late", 4), "or for ever, until one comes");
+    kf_on_wait(0);
+    expect(file_info(1, c, buf, 8, VIBEOS_NT_FILE_MAILSLOT_SET, &n) == bad, "which a writer does not say");
+
+    ks_ps(me)->cred.euid = 1000u;
+    expect(pipe_join(&other, name, 0xC0100000u) == ST(VIBEOS_STATUS_ACCESS_DENIED), "another user's is not written to");
+    ks_ps(me)->cred.euid = 0;
+
+    /* Its reader gone, the name is free and the writers are told. */
+    expect(nt(VIBEOS_NT_NR_NtClose, s, 0, 0, 0, 0) == good && pipe_io(1, c, "x", 1) == ST(VIBEOS_STATUS_FILE_CLOSED) &&
+               slot_make(&s, name, 0, 0) == good && pipe_io(1, c, "x", 1) == ST(VIBEOS_STATUS_FILE_CLOSED) &&
+               pipe_io(0, s, b, 8) == ST(VIBEOS_STATUS_IO_TIMEOUT), "a new one of its name is not theirs");
+    expect(pipe_join(&other, name, 0xC0100000u) == good && pipe_io(1, other, big, 65000) == good &&
+               pipe_io(1, other, big, 1000) == ST(VIBEOS_STATUS_INSUFFICIENT_RESOURCES) &&
+               pipe_io(0, s, big, 65000) == good && g_pipe_info == 65000u && pipe_io(1, other, big, 1000) == good,
+           "with no room a write is refused, not waited for");
+    (void)nt(VIBEOS_NT_NR_NtClose, c, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, c2, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, other, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, s, 0, 0, 0, 0);
+
+    /* The table is given back, and one process has its share of it. */
+    for (i = 0; i < 40u; i++) {
+        if (slot_make(&s, name, 0, 0) != good || nt(VIBEOS_NT_NR_NtClose, s, 0, 0, 0, 0) != good) {
+            break;
+        }
+    }
+    expect(i == 40u && vibeos_pipe_in_use() == 0u, "forty, one after another");
+    for (i = 0; i < 20u; i++) {
+        char one[] = "\\??\\mailslot\\a";
+
+        one[sizeof(one) - 2u] = (char)('a' + i);
+        if (slot_make(&more[i], one, 0, 0) != good) {
+            break;
+        }
+    }
+    expect(i == 16u, "sixteen at once are one process's share");
+    while (i-- > 0u) {
+        (void)nt(VIBEOS_NT_NR_NtClose, more[i], 0, 0, 0, 0);
+    }
+
+    /* What is no file has no file's answers. */
+    expect(create_event(&ev, 0x001F0003u, 0, 1, 0) == good &&
+               file_info(0, ev, buf, 64, 8, &n) == ST(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH) &&
+               file_info(0, ev, buf, 64, 0xDEADBEEFu, &n) == ST(VIBEOS_STATUS_INVALID_INFO_CLASS),
+           "an event is asked for a file's class");
+    kf_fs_add("/win", 0, 0, 1);
+    kf_fs_add("/win/few.txt", "few", 3, 0);
+    expect(open_file(&s, 0x00100001u, "\\??\\C:\\win\\few.txt") == good &&
+               file_info(0, s, buf, 4, 8, &n) == good && *(uint32_t *)kf_uptr(buf) == 0x00100001u,
+           "FileAccessInformation: what the handle grants");
+}
+
 static void t_pipes(void) {
     uint64_t s, c, s2, root;
     uint32_t peek[8];
@@ -6791,6 +6923,7 @@ int test_nt_abi(void) {
     t_system();
     t_absolute_wait();
     t_pipes();
+    t_mailslots();
     t_pipes_not_waited_for();
     t_file_port();
     t_blocks();

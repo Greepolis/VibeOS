@@ -236,6 +236,7 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
     /* CLONE_PARENT: a sibling of the caller rather than its child - what a
      * process that wants its helper reaped by its own parent asks for. */
     child->ppid = (flags & LINUX_CLONE_PARENT) ? parent->ppid : parent->tgid;
+    child->nt_creator = win64 ? parent->tgid : 0u;
     child->pgid = parent->pgid;
     child->sid = parent->sid;
     child->signal_stopped = 0;

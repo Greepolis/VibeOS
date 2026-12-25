@@ -435,6 +435,23 @@ uint32_t nt_pipe_ask(vibeos_file_t *f, int kind, const nt_pipe_ask_t *a, uint32_
 uint32_t nt_pipe_cancel(const vibeos_file_t *f, uint64_t iosb, int any_thread);
 void nt_pipe_deliver(void);
 void nt_pipe_thread_gone(uint32_t tid);
+/* What pipes and mailslots share: a device's name inside an NT one, their
+ * names' case, and the handle an open of one gives. */
+static inline uint16_t nt_device_up(uint16_t c) {
+    return c >= 'a' && c <= 'z' ? (uint16_t)(c - 32u) : c;
+}
+uint32_t nt_device_name(const nt_name_t *n, const char *const at[2]);
+long nt_device_handle(vibeos_file_t *f, uint32_t access, uint32_t attributes, uint64_t out,
+                      uint64_t iosb_u, uint32_t info);
+/* Mailslots (mailslot.c), by the same names. */
+void nt_slot_reset(void);
+uint32_t nt_slot_name(const nt_name_t *n);
+long nt_slot_open(const nt_name_t *name, uint32_t at, uint32_t access, uint32_t attributes,
+                  uint32_t disposition, uint32_t options, uint64_t out, uint64_t iosb_u);
+int nt_slot_is(const vibeos_file_t *f);
+uint32_t nt_slot_rw(vibeos_file_t *f, int write, uint64_t buf, uint32_t len, uint32_t *moved);
+uint32_t nt_slot_query(const vibeos_file_t *f, vibeos_nt_mailslot_info_t *out);
+uint32_t nt_slot_set(const vibeos_file_t *f, int64_t wait);
 /* The APC of a call on `f` over when it returns with `st`, for its thread, or
  * its completion for the port `f` is joined to (file.c). */
 void nt_io_told(const vibeos_file_t *f, uint32_t st, uint64_t info, uint64_t apc, uint64_t ctx, uint64_t iosb);
@@ -459,6 +476,14 @@ void nt_job_child_join(int job, int slot, uint32_t seq);
 int nt_process_gone(int slot, uint32_t seq, uint32_t *code);
 uint32_t nt_process_where(uint64_t h, uint32_t need, int *slot, uint32_t *seq, uint32_t *ended);
 void nt_process_end(int slot, uint32_t seq, uint32_t status);
+/* May the caller have a handle into the process `slot` is a task of (H-040)?
+ * Held under the scheduler's lock, judged and let go outside it. */
+vibeos_procstate_t *nt_process_hold(int slot);
+uint32_t nt_process_judged(vibeos_procstate_t *ps);
+/* The process id of a task's parent, as Windows has it: whose it was made by. */
+static inline uint32_t nt_maker_of(int slot) {
+    return ks_id(slot)->nt_creator ? ks_id(slot)->nt_creator : ks_id(slot)->ppid;
+}
 /* A thread made suspended, let go as NtResumeThread lets it (thread.c). */
 void nt_thread_let_go(int slot, uint32_t seq);
 long nt_apc_after(ks_regs_t *frame, long result);

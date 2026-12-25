@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Mailslots: whole messages, one way, for as long as their reader is there.
+# Host test: t_mailslots in tests/kernel/nt_abi_tests.c.
+# Target source: kernel/abi/nt/mailslot.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/mailslot.c scripts/dev/cases/nt-mailslot.txt
+
+### a second slot takes a name that is taken
+--- old
+    if (slot_named(want->name, want->len)) {
++++ new
+    if (0) {
+
+### a name is told by its case
+--- old
+        for (k = 0; k < len && nt_device_up(s->name[k]) == nt_device_up(chars[k]); k++) {
++++ new
+        for (k = 0; k < len && s->name[k] == chars[k]; k++) {
+
+### any end reads and writes
+--- old
+    if (!s || write != (f->pipe_write == CLIENT)) {
++++ new
+    if (!s) {
+
+### a message too long for the buffer is cut
+--- old
+            st = s->next > len ? VIBEOS_STATUS_BUFFER_TOO_SMALL : VIBEOS_STATUS_SUCCESS;
++++ new
+            *size = s->next > len ? len : s->next;
+            st = VIBEOS_STATUS_SUCCESS;
+
+### the length of the next is not looked up
+--- old
+        (void)vibeos_pipe_peek(ring, 0, &s->next, sizeof(s->next), kcopy, &ps);
++++ new
+        (void)ps;
+
+### the maker's longest is not asked for
+--- old
+        } else if (s->max != 0u && len > s->max) {
++++ new
+        } else if (0) {
+
+### a message goes in where there is no room for it
+--- old
+        } else if ((uint64_t)vibeos_pipe_room(s->ring) < (uint64_t)len + sizeof(len)) {
++++ new
+        } else if (0) {
+
+### a read never ends
+--- old
+        if (ks_ticks() >= deadline) {
++++ new
+        if (s->wait != 0 && ks_ticks() >= deadline + 1000000u) {
+
+### another user's is written to
+--- old
+    if (s && who.euid != 0u && s->uid != who.euid) {
++++ new
+    if (0) {
+
+### its reader gone, the ring stays the writers'
+--- old
+        ring = s->ring;
+        s->ring = -1;
+        s->server = 0;
++++ new
+        s->server = 0;
+
+### a writer that goes is still counted
+--- old
+        s->clients--;
++++ new
+        s->clients += 0u;
+
+### one process has them all
+--- old
+    } else if (!s || mine >= NT_SLOT_PER_PROCESS ||
++++ new
+    } else if (!s ||
+
+### a writer says how long the reader waits
+--- old
+    if (!nt_slot_is(f) || !s || f->pipe_write != SERVER) {
+        return VIBEOS_STATUS_INVALID_PARAMETER;
+    }
+    nt_ob_lock();
+    s->wait = wait;
++++ new
+    if (!nt_slot_is(f) || !s) {
+        return VIBEOS_STATUS_INVALID_PARAMETER;
+    }
+    nt_ob_lock();
+    s->wait = wait;

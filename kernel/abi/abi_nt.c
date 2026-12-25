@@ -16,7 +16,7 @@ static const vibeos_nt_service_t g_services[] = {
 };
 #define SERVICES ((uint32_t)(sizeof(g_services) / sizeof(g_services[0])))
 
-#define NT_TABLES_MAX 16u
+#define NT_TABLES_MAX 24u
 
 static const vibeos_row_t *g_by_nr[SERVICES];
 static uint32_t g_table_count;

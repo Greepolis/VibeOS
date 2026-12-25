@@ -26,6 +26,8 @@ extern const vibeos_row_t nt_change_rows[];
 extern const uint32_t nt_change_row_count;
 extern const vibeos_row_t nt_pipe_rows[];
 extern const uint32_t nt_pipe_row_count;
+extern const vibeos_row_t nt_mailslot_rows[];
+extern const uint32_t nt_mailslot_row_count;
 extern const vibeos_row_t nt_job_rows[];
 extern const uint32_t nt_job_row_count;
 extern const vibeos_row_t nt_directory_rows[];
@@ -57,6 +59,7 @@ static const struct {
     { nt_sync_rows, &nt_sync_row_count },
     { nt_iocp_rows, &nt_iocp_row_count },
     { nt_pipe_rows, &nt_pipe_row_count },
+    { nt_mailslot_rows, &nt_mailslot_row_count },
     { nt_job_rows, &nt_job_row_count },
     { nt_directory_rows, &nt_directory_row_count },
     { nt_change_rows, &nt_change_row_count },
@@ -115,6 +118,7 @@ void vibeos_nt_abi_init(void) {
     nt_ob_reset();
     nt_iocp_reset();
     nt_pipe_reset();
+    nt_slot_reset();
     nt_job_reset();
     nt_change_reset();
     for (i = 0; i < (uint32_t)(sizeof(g_tables) / sizeof(g_tables[0])); i++) {

@@ -157,6 +157,7 @@ static const uint32_t g_dos_errors[][2] = {
     { 0xC00000B2u, 535u },    /* PIPE_CONNECTED */
     { 0xC00000B3u, 536u },    /* PIPE_LISTENING */
     { 0xC00000B4u, 230u },    /* INVALID_READ_MODE: ERROR_BAD_PIPE */
+    { 0xC0000128u, 6u },      /* FILE_CLOSED: ERROR_INVALID_HANDLE */
     { 0xC00000B5u, 121u },    /* IO_TIMEOUT: ERROR_SEM_TIMEOUT */
     { 0xC00000BAu, 5u },      /* FILE_IS_A_DIRECTORY: ERROR_ACCESS_DENIED */
     { 0xC00000BBu, 50u },     /* NOT_SUPPORTED */

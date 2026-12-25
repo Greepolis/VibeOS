@@ -187,7 +187,7 @@ static uint32_t process_view(uint64_t h, uint32_t need, process_view_t *v) {
         v->slot = me;
         v->seq = ks_seq(me);
         v->pid = ks_id(me)->tgid;
-        v->ppid = ks_id(me)->ppid;
+        v->ppid = nt_maker_of(me);
         v->exit_code = NT_STILL_ACTIVE;
         v->ended = 0;
         return VIBEOS_STATUS_SUCCESS;
@@ -207,7 +207,7 @@ static uint32_t process_view(uint64_t h, uint32_t need, process_view_t *v) {
     /* Read while the slot is still the process the object names: a reused
      * one's ppid is its new tenant's (#264). */
     ks_lock(ks_sched_lock(), __func__);
-    v->ppid = !v->ended && ks_seq(v->slot) == v->seq ? ks_id(v->slot)->ppid : 0u;
+    v->ppid = !v->ended && ks_seq(v->slot) == v->seq ? nt_maker_of(v->slot) : 0u;
     ks_unlock(ks_sched_lock());
     return VIBEOS_STATUS_SUCCESS;
 }
@@ -264,17 +264,7 @@ uint32_t nt_process_ps_slot_get(uint64_t h, uint32_t need, vibeos_procstate_t **
     ks_irq_off();
     ks_lock(ks_sched_lock(), __func__);
     if (!v.ended && ks_seq(v.slot) == v.seq) {
-        ps = ks_ps(v.slot);
-        if (ps) {
-            uint32_t r = __atomic_load_n(&ps->refs, __ATOMIC_ACQUIRE);
-
-            while (r != 0u && !__atomic_compare_exchange_n(&ps->refs, &r, r + 1u, 0, __ATOMIC_ACQ_REL,
-                                                           __ATOMIC_ACQUIRE)) {
-            }
-            if (r == 0u) {
-                ps = 0;
-            }
-        }
+        ps = nt_process_hold(v.slot);
     }
     ks_unlock(ks_sched_lock());
     ks_irq_on();
@@ -426,13 +416,55 @@ static long open_ended(uint64_t out, uint32_t want, uint32_t pid) {
     return NT_STATUS(st);
 }
 
+/* Under the scheduler's lock: the state of the process `slot` is a task of,
+ * with a reference, for its credentials to be read once the lock is let go,
+ * under the state's own; null for one that has none left. */
+vibeos_procstate_t *nt_process_hold(int slot) {
+    vibeos_procstate_t *ps = ks_ps(slot);
+
+    if (ps) {
+        uint32_t r = __atomic_load_n(&ps->refs, __ATOMIC_ACQUIRE);
+
+        while (r != 0u && !__atomic_compare_exchange_n(&ps->refs, &r, r + 1u, 0, __ATOMIC_ACQ_REL,
+                                                       __ATOMIC_ACQUIRE)) {
+        }
+        if (r == 0u) {
+            ps = 0;
+        }
+    }
+    return ps;
+}
+
+/* Who may have a handle to it at all (v8 review, H-040). Any mask was granted
+ * to anybody, and since W7 a handle reads and writes the process's memory and
+ * runs a thread in it: an unprivileged program opened a root daemon and ran
+ * code as root. Linux's ptrace rule, with the effective ids; the superuser is
+ * never refused. Takes the reference nt_process_hold gave; INVALID_CID for
+ * none. */
+uint32_t nt_process_judged(vibeos_procstate_t *ps) {
+    vibeos_cred_t me, them;
+
+    if (!ps) {
+        return VIBEOS_STATUS_INVALID_CID;
+    }
+    nt_cred(&me);
+    ks_lock(&ps->files_lock, __func__);
+    them = ps->cred;
+    ks_unlock(&ps->files_lock);
+    ks_procstate_put(ps);
+    if (vibeos_cred_may_inspect(&me, me.euid, me.egid, &them) != 0) {
+        return VIBEOS_STATUS_ACCESS_DENIED;
+    }
+    return VIBEOS_STATUS_SUCCESS;
+}
+
 /* NtOpenProcess(ProcessHandle, DesiredAccess, ObjectAttributes, ClientId): a
  * handle to the process the client id's first word names. */
 static long nt_open_process(uint64_t out, uint32_t want, uint64_t cid) {
-    vibeos_cred_t me, them;
-    vibeos_procstate_t *ps = 0;
     process_seen_t seen;
     uint64_t pid = 0;
+    vibeos_procstate_t *ps = 0;
+    uint32_t st;
     int slot;
 
     if (cid == 0u || nt_copy_in(&pid, cid, 8u) != 0) {
@@ -444,41 +476,20 @@ static long nt_open_process(uint64_t out, uint32_t want, uint64_t cid) {
     if (slot >= 0 && (ks_id(slot)->pid != ks_id(slot)->tgid || !ks_id(slot)->is_user)) {
         slot = -1;   /* a thread's id, or a kernel task's: not a process */
     }
-    /* Its credentials are read after the scheduler's lock is let go, under
-     * the state's own: one reference, unless it has none left. */
-    if (slot >= 0 && (ps = ks_ps(slot)) != 0) {
-        uint32_t r = __atomic_load_n(&ps->refs, __ATOMIC_ACQUIRE);
-
-        while (r != 0u && !__atomic_compare_exchange_n(&ps->refs, &r, r + 1u, 0, __ATOMIC_ACQ_REL,
-                                                       __ATOMIC_ACQUIRE)) {
-        }
-        if (r == 0u) {
-            ps = 0;
-        }
-    }
     if (slot >= 0) {
         seen.slot = slot;
         seen.seq = ks_seq(slot);
         seen.pid = ks_id(slot)->tgid;
+        ps = nt_process_hold(slot);
     }
     ks_unlock(ks_sched_lock());
     ks_irq_on();
-    if (slot < 0 || !ps) {
-        return pid != 0u && pid <= 0xFFFFFFFFu ? open_ended(out, want, (uint32_t)pid)
-                                               : NT_STATUS(VIBEOS_STATUS_INVALID_CID);
+    st = nt_process_judged(ps);
+    if (st == VIBEOS_STATUS_INVALID_CID && pid != 0u && pid <= 0xFFFFFFFFu) {
+        return open_ended(out, want, (uint32_t)pid);
     }
-    /* Who may have a handle to it at all (v8 review, H-040). Any mask was
-     * granted to anybody, and since W7 a handle reads and writes the process's
-     * memory and runs a thread in it: an unprivileged program opened a root
-     * daemon and ran code as root. Linux's ptrace rule, with the effective
-     * ids; the superuser is never refused. */
-    nt_cred(&me);
-    ks_lock(&ps->files_lock, __func__);
-    them = ps->cred;
-    ks_unlock(&ps->files_lock);
-    ks_procstate_put(ps);
-    if (vibeos_cred_may_inspect(&me, me.euid, me.egid, &them) != 0) {
-        return NT_STATUS(VIBEOS_STATUS_ACCESS_DENIED);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return NT_STATUS(st);
     }
     return nt_create_common(&g_nt_process_ops, out, want, 0, 0, process_init_seen, &seen);
 }
@@ -685,7 +696,7 @@ static int spawn_child(ks_regs_t *frame, uint64_t handle_u, long *result) {
 
     if (nt_copy_in(&base, handle_u, 8u) != 0 || base == 0u || (base & 0xFFFu) != 0u ||
         nt_copy_in(hdr, base, sizeof(hdr)) != 0 || hdr[0] != NT_SPAWN_MAGIC ||
-        hdr[1] != (uint64_t)ks_id(me)->ppid || hdr[1] == (uint64_t)ks_id(me)->tgid) {
+        hdr[1] != (uint64_t)ks_id(me)->nt_creator || hdr[1] == (uint64_t)ks_id(me)->tgid) {
         return 0;
     }
     hdr[0] = 0;   /* used: a later call of this process's own is a parent's */
