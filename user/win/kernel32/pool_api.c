@@ -9,7 +9,7 @@
  * a thread to itself, where Windows puts sixty-three on one: the callbacks that
  * ask to run on the wait thread run one at a time, as they would there.
  *
- * Timers and cleanup groups are not here; an environment that names a group is
+ * Timer queues are timer_api.c. Threadpool timers and cleanup groups are not here; an environment that names a group is
  * refused rather than ignored. */
 
 #pragma GCC optimize("no-tree-loop-distribute-patterns")

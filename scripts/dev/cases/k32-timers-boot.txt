@@ -1,0 +1,10 @@
+# kernel32's timer queues. Checked by hello.exe in the boot.
+#
+# Target source: user/win/kernel32/timer_api.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py user/win/kernel32/timer_api.c scripts/dev/cases/k32-timers-boot.txt build-gcc-Release
+
+### a timer deleted with INVALID_HANDLE_VALUE is not waited for (k32_timer_default)
+--- old
+        while (t->runs != 0u) {
++++ new
+        while (0) {

@@ -10,3 +10,9 @@
         if (st == VIBEOS_STATUS_SUCCESS && vibeos_vmspace_open_low(v, start, end) != 0) {
 +++ new
         if (0) {
+
+### an image's written page still says copy-on-write (WO-077; image_written)
+--- old
+(image ? !vibeos_vmspace_written(v, va) :
++++ new
+(image ? 1 :

@@ -2536,12 +2536,14 @@ uint64_t CreateWaitableTimerA(const void *sa, BOOL32 manual, const char *name) {
 uint64_t OpenWaitableTimerW(uint32_t access, BOOL32 inherit, const uint16_t *name) {
     named_t n;
     uint64_t h = 0;
-    void *oa = attributes_w(&n, name, inherit, 0);
+    void *oa;
 
-    if (!oa) {
+    if (!name) {
+        set_error(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    return opened(NtOpenTimer(&h, access, oa), &h);
+    oa = attributes_w(&n, name, inherit, 0);
+    return oa ? opened(NtOpenTimer(&h, access, oa), &h) : 0;
 }
 
 uint64_t OpenWaitableTimerA(uint32_t access, BOOL32 inherit, const char *name) {

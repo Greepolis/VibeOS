@@ -162,6 +162,35 @@ static const char *vm_check(void) {
 /* Sections (W3 step 5): one of memory alone, two views of it, and a store
  * through one read back through the other - the views are one memory - then
  * NtQuerySection's size and both views unmapped. Null, or the failure line. */
+/* A page of the program's own data: copy-on-write to VirtualQuery until it is
+ * stored into, and the process's from then on. */
+static const char *image_check(void) {
+    static volatile uint8_t data[0x3000] = { 1 };
+    const uint64_t page = ((uint64_t)(uintptr_t)data + 0xFFFu) & ~0xFFFull;
+    vibeos_nt_memory_basic_t m[3];
+    uint64_t at = page, len = 0x1000u, got = 0;
+    uint32_t old = 0, i;
+
+    for (i = 0; i < 3u; i++) {
+        if (NtQueryVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, page, VIBEOS_NT_MEMORY_BASIC_INFORMATION, &m[i],
+                                 sizeof(m[i]), &got) != VIBEOS_STATUS_SUCCESS) {
+            return "NT_HELLO_FAIL image_query\n";
+        }
+        if (i == 0u) {
+            *(volatile uint8_t *)(uintptr_t)page = 7;
+        } else if (i == 1u &&
+                   (NtProtectVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, &at, &len, VIBEOS_NT_PAGE_READONLY, &old) !=
+                        VIBEOS_STATUS_SUCCESS || old != VIBEOS_NT_PAGE_READWRITE ||
+                    NtProtectVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, &at, &len, VIBEOS_NT_PAGE_WRITECOPY, &old) !=
+                        VIBEOS_STATUS_SUCCESS)) {
+            return "NT_HELLO_FAIL image_protect\n";
+        }
+    }
+    return m[0].protect == VIBEOS_NT_PAGE_WRITECOPY && m[1].protect == VIBEOS_NT_PAGE_READWRITE &&
+                   m[1].region_size == 0x1000u && m[2].protect == VIBEOS_NT_PAGE_READWRITE
+               ? 0 : "NT_HELLO_FAIL image_written\n";
+}
+
 static const char *sec_check(void) {
     vibeos_nt_section_basic_t sb;
     volatile uint8_t *a, *b;
@@ -870,6 +899,12 @@ __declspec(dllimport) uint64_t CreateActCtxA(const void *);
 __declspec(dllimport) int32_t SetEvent(uint64_t);
 __declspec(dllimport) void Sleep(uint32_t);
 __declspec(dllimport) int32_t QueueUserWorkItem(void *, void *, uint32_t);
+__declspec(dllimport) void SetLastError(uint32_t);
+__declspec(dllimport) void *CreateTimerQueue(void);
+__declspec(dllimport) int32_t CreateTimerQueueTimer(void **, void *, void *, void *, uint32_t, uint32_t, uint32_t);
+__declspec(dllimport) int32_t ChangeTimerQueueTimer(void *, void *, uint32_t, uint32_t);
+__declspec(dllimport) int32_t DeleteTimerQueueTimer(void *, void *, uint64_t);
+__declspec(dllimport) int32_t DeleteTimerQueueEx(void *, uint64_t);
 __declspec(dllimport) void *CreateThreadpoolWork(void *, void *, const void *);
 __declspec(dllimport) void SubmitThreadpoolWork(void *);
 __declspec(dllimport) void WaitForThreadpoolWorkCallbacks(void *, int32_t);
@@ -1356,6 +1391,76 @@ static const char *pool_check(void) {
     return g_wait_ran == 101u ? 0 : "NT_HELLO_FAIL k32_pool_timeout\n";
 }
 
+typedef struct {
+    void *queue, *timer;
+    volatile uint32_t ran;
+    uint32_t sleeps, last;   /* deletes itself in this call, 0 never */
+    volatile uint32_t pending;
+} ticked_t;
+
+static void ticks(void *p, uint8_t timed_out) {
+    ticked_t *t = (ticked_t *)p;
+    const uint32_t n = __sync_add_and_fetch(&t->ran, timed_out ? 1u : 1000u);
+
+    if (n == t->last) {
+        SetLastError(0);
+        t->pending = !DeleteTimerQueueTimer(t->queue, t->timer, 0) && GetLastError() == 997u;
+    }
+    if (t->sleeps) {
+        Sleep(t->sleeps);
+    }
+}
+
+/* Timer queues: a timer that fires once, one that repeats until it deletes
+ * itself, one changed, and a queue deleted with a callback still running. */
+static const char *timers_check(void) {
+    void *q = CreateTimerQueue();
+    static ticked_t once, again, slow, late;
+    uint64_t gone = CreateEventA(0, 1, 0, 0);
+    uint32_t i;
+
+    again.queue = q;
+    again.last = 3;
+    slow.sleeps = 300;
+    if (!q || !CreateTimerQueueTimer(&once.timer, q, (void *)ticks, &once, 0, 0, 0) ||
+        !CreateTimerQueueTimer(&again.timer, q, (void *)ticks, &again, 30, 30, 0) ||
+        !CreateTimerQueueTimer(&late.timer, q, (void *)ticks, &late, 60000, 0, 0)) {
+        return "NT_HELLO_FAIL k32_timer_made\n";
+    }
+    for (i = 0; i < 500u && !again.pending; i++) {
+        Sleep(10);
+    }
+    Sleep(100);
+    if (once.ran != 1u || again.ran != 3u || !again.pending || late.ran != 0u) {
+        return "NT_HELLO_FAIL k32_timer_ran\n";
+    }
+    if (!ChangeTimerQueueTimer(q, once.timer, 0, 10) || !ChangeTimerQueueTimer(q, late.timer, 0, 0)) {
+        return "NT_HELLO_FAIL k32_timer_changed\n";
+    }
+    for (i = 0; i < 500u && late.ran == 0u; i++) {
+        Sleep(10);
+    }
+    if (late.ran != 1u || once.ran != 1u || !DeleteTimerQueueTimer(q, late.timer, ~0ull) ||
+        !CreateTimerQueueTimer(&slow.timer, q, (void *)ticks, &slow, 0, 0, 0)) {
+        return "NT_HELLO_FAIL k32_timer_late\n";
+    }
+    for (i = 0; i < 500u && slow.ran == 0u; i++) {
+        Sleep(1);
+    }
+    if (DeleteTimerQueueEx(q, gone) || GetLastError() != 997u || NtWaitForSingleObject(gone, 0, 0) != 0u) {
+        return "NT_HELLO_FAIL k32_timer_pending\n";
+    }
+    (void)NtClose(gone);
+    /* The queue nobody made: its timers are deleted, and it is not. */
+    slow.ran = 0;
+    if (!CreateTimerQueueTimer(&slow.timer, 0, (void *)ticks, &slow, 0, 0, 0) ||
+        !DeleteTimerQueueTimer(0, slow.timer, ~0ull) || slow.ran != 1u || DeleteTimerQueueEx(0, 0) ||
+        GetLastError() != 6u) {
+        return "NT_HELLO_FAIL k32_timer_default\n";
+    }
+    return 0;
+}
+
 static uint64_t g_context;
 
 static uint32_t context_of_maker(void *seen) {
@@ -1456,6 +1561,7 @@ static const char *sync_check(void) {
         bad = bad ? bad : watch_check();
         bad = bad ? bad : context_check();
         bad = bad ? bad : pool_check();
+        bad = bad ? bad : timers_check();
         bad = bad ? bad : fiber_check();
         bad = bad ? bad : turn_check();
         return bad ? bad : library_check();
@@ -1931,6 +2037,9 @@ int nt_hello_start(void) {
         const char *why = vm_check();
         if (!why) {
             why = sec_check();
+        }
+        if (!why) {
+            why = image_check();
         }
         if (!why) {
             why = thread_check();

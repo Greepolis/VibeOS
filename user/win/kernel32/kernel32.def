@@ -151,6 +151,13 @@ RegisterWaitForSingleObject
 UnregisterWait
 UnregisterWaitEx
 CreateThreadpool
+CancelTimerQueueTimer
+ChangeTimerQueueTimer
+CreateTimerQueue
+CreateTimerQueueTimer
+DeleteTimerQueue
+DeleteTimerQueueEx
+DeleteTimerQueueTimer
 CloseThreadpool
 CreateThreadpoolWork
 SubmitThreadpoolWork
