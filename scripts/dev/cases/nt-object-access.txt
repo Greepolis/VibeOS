@@ -17,3 +17,9 @@
     if (mapped & ~others) {
 +++ new
     if (0 && (mapped & ~others)) {
+
+### a right the type has not is dropped, and the object opened
+--- old
+    return want != 0u && (want & ~(all | generic | VIBEOS_SYNCHRONIZE)) == 0u ? VIBEOS_STATUS_SUCCESS
++++ new
+    return want != 0u && all != 0u && generic != 0u ? VIBEOS_STATUS_SUCCESS

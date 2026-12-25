@@ -101,7 +101,10 @@ long nt_create_common_obj(const vibeos_file_ops_t *ops, uint64_t handle_u, uint3
         /* An object found by name is somebody's: asked before a handle to it
          * is given (#170). One this call made is the caller's own. */
         if (open_only || existed) {
-            st = nt_ob_authorize(f, want, access, &access);
+            st = open_only ? nt_rights_known(ops, want) : VIBEOS_STATUS_SUCCESS;
+            if (st == VIBEOS_STATUS_SUCCESS) {
+                st = nt_ob_authorize(f, want, access, &access);
+            }
             if (st != VIBEOS_STATUS_SUCCESS) {
                 vibeos_file_put(f);
                 return NT_STATUS(st);

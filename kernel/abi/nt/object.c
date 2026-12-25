@@ -351,6 +351,21 @@ uint32_t nt_ob_authorize(const vibeos_file_t *f, uint32_t want, uint32_t mapped,
     return VIBEOS_STATUS_SUCCESS;
 }
 
+/* Is `want` something an object of this type can be opened for? Not for
+ * nothing, and not for rights the type does not have: the bits used to be
+ * dropped, and the handle was good for less than its opener was told. */
+uint32_t nt_rights_known(const vibeos_file_ops_t *ops, uint32_t want) {
+    const uint32_t generic = VIBEOS_GENERIC_READ | VIBEOS_GENERIC_WRITE | VIBEOS_GENERIC_EXECUTE |
+                             VIBEOS_GENERIC_ALL | VIBEOS_MAXIMUM_ALLOWED;
+    const uint32_t all = ops && ops->nt_type ? ops->nt_type->all_access : 0xFFFFFFFFu;
+
+    if (want & VIBEOS_ACCESS_SYSTEM_SECURITY) {
+        return VIBEOS_STATUS_PRIVILEGE_NOT_HELD;   /* SeSecurityPrivilege, which nobody has */
+    }
+    return want != 0u && (want & ~(all | generic | VIBEOS_SYNCHRONIZE)) == 0u ? VIBEOS_STATUS_SUCCESS
+                                                                              : VIBEOS_STATUS_ACCESS_DENIED;
+}
+
 uint32_t nt_map_access(const vibeos_file_ops_t *ops, uint32_t want) {
     return nt_map_access_with(ops ? ops->nt_type : 0, want);
 }

@@ -199,6 +199,7 @@ uint32_t nt_ob_create(const vibeos_file_ops_t *ops, const nt_name_t *name, uint3
                       void (*init)(struct nt_ob *o, const void *ctx), const void *ctx);
 uint32_t nt_ob_open(const vibeos_file_ops_t *ops, const nt_name_t *name, vibeos_file_t **out);
 /* What `want` grants of `ops`'s type: the generic rights mapped onto its own. */
+uint32_t nt_rights_known(const vibeos_file_ops_t *ops, uint32_t want);
 uint32_t nt_map_access(const vibeos_file_ops_t *ops, uint32_t want);
 /* What the caller may hold of an object it found by name rather than made,
  * until objects carry security descriptors (#170): everything for its owner

@@ -22,6 +22,8 @@
 
 int test_nt_abi(void);
 
+int nt_apc_pending(int slot);   /* kernel/abi/nt/apc.c */
+
 static int g_fail;
 
 static void expect(int cond, const char *what) {
@@ -627,6 +629,13 @@ static void t_mutants(void) {
     expect(nt(VIBEOS_NT_NR_NtOpenMutant, kf_ualloc(8), VIBEOS_MUTANT_ALL_ACCESS,
               oattr("\\BaseNamedObjects\\mu", 0), 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
            "opened by name from another process");
+    expect(nt(VIBEOS_NT_NR_NtOpenMutant, kf_ualloc(8), 0, oattr("\\BaseNamedObjects\\mu", 0), 0, 0) ==
+                   ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               nt(VIBEOS_NT_NR_NtOpenMutant, kf_ualloc(8), VIBEOS_SYNCHRONIZE | 2u,
+                  oattr("\\BaseNamedObjects\\mu", 0), 0, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               nt(VIBEOS_NT_NR_NtOpenMutant, kf_ualloc(8), VIBEOS_ACCESS_SYSTEM_SECURITY,
+                  oattr("\\BaseNamedObjects\\mu", 0), 0, 0) == ST(VIBEOS_STATUS_PRIVILEGE_NOT_HELD),
+           "for nothing, or for a right a mutant has not, it is not opened");
     expect(create_mutant(&other, oattr("\\BaseNamedObjects\\mu", 0), 1) ==
                ST(VIBEOS_STATUS_OBJECT_NAME_EXISTS) && mutant_count(other, &owned) == 0 &&
                owned == 0, "created again by name: the existing one, its owner unchanged");
@@ -2733,6 +2742,9 @@ static void t_apcs(void) {
         expect(nt(VIBEOS_NT_NR_NtQueueApcThread, VIBEOS_NT_CURRENT_THREAD, 0x10, 0, 0, 0) ==
                    ST(VIBEOS_STATUS_INVALID_PARAMETER),
                "a routine that is nobody's memory is refused");
+        kf_next_sp(stack_args(rest, 1));
+        expect(nt(VIBEOS_NT_NR_NtQueueApcThread, VIBEOS_NT_CURRENT_THREAD, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   !nt_apc_pending(ks_current()), "no routine: taken, and nothing to run");
     }
 }
 

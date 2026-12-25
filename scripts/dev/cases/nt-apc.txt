@@ -72,7 +72,7 @@
 
 ### a routine nobody can run is queued
 --- old
-    if (routine == 0u || !nt_user_ok(routine, 1u, 0)) {
+    if (routine != 0u && !nt_user_ok(routine, 1u, 0)) {
 +++ new
     if (routine == 0u) {
 
@@ -104,3 +104,9 @@
         return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);
     }
     if (test_alert && apc_take(&a)) {
+
+### an APC without a routine is queued
+--- old
+    if (st != VIBEOS_STATUS_SUCCESS || routine == 0u) {
++++ new
+    if (st != VIBEOS_STATUS_SUCCESS) {

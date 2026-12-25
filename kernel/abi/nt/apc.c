@@ -140,11 +140,15 @@ static long nt_queue_apc_thread(uint64_t h, uint64_t routine, uint64_t a1, uint6
     int slot;
     uint32_t seq, st;
 
-    if (routine == 0u || !nt_user_ok(routine, 1u, 0)) {
+    if (routine != 0u && !nt_user_ok(routine, 1u, 0)) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);
     }
     st = nt_thread_target(h, NT_THREAD_SET_CONTEXT_RIGHT, &slot, &seq);
-    if (st != VIBEOS_STATUS_SUCCESS) {
+    if (st == VIBEOS_STATUS_THREAD_IS_TERMINATING) {
+        st = VIBEOS_STATUS_UNSUCCESSFUL;   /* this service's word for it (kernel32:sync) */
+    }
+    /* No routine: taken, and nothing to call. */
+    if (st != VIBEOS_STATUS_SUCCESS || routine == 0u) {
         return NT_STATUS(st);
     }
     return NT_STATUS(nt_apc_put(slot, seq, ks_id(slot)->tgid, routine, a1, a2, a3));
