@@ -189,6 +189,38 @@ static const char *sec_check(void) {
             VIBEOS_STATUS_SUCCESS || sb.size != 0x3000u || got != sizeof(sb)) {
         return "NT_HELLO_FAIL sec_query\n";
     }
+    {
+        /* Below four gigabytes, by ZeroBits and by requirements (WO-001): on the
+         * machine that is over the kernel's own map, so what is stored there
+         * and read back has to be this program's. */
+        vibeos_nt_mem_address_requirements_t where = { 0, 0x20000FFFull, 0 };
+        vibeos_nt_mem_ext_param_t param = { VIBEOS_NT_MEM_EXT_ADDRESS_REQUIREMENTS, (uint64_t)(uintptr_t)&where };
+        uint64_t low = 0, lows = 0x20000u, view = 0, views = 0;
+
+        if (NtAllocateVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, &low, 3u, &lows,
+                                    VIBEOS_NT_MEM_RESERVE | VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READWRITE) !=
+                VIBEOS_STATUS_SUCCESS || low == 0u || low + lows > 0x20000000ull) {
+            return "NT_HELLO_FAIL low_alloc\n";
+        }
+        *(volatile uint64_t *)(uintptr_t)(low + 0x1FFF8u) = 0x10Eu;
+        if (NtMapViewOfSectionEx(sec, VIBEOS_NT_CURRENT_PROCESS, &view, 0, &views, 0, VIBEOS_NT_PAGE_READWRITE,
+                                 &param, 1u) != VIBEOS_STATUS_SUCCESS || view == 0u ||
+            view + views > 0x20001000ull || (view >= low && view < low + lows)) {
+            return "NT_HELLO_FAIL low_view\n";
+        }
+        *(volatile uint8_t *)(uintptr_t)(view + 0x2346u) = 0x77u;
+        if (b[0x2346] != 0x77u || *(volatile uint8_t *)(uintptr_t)(view + 0x2345u) != 0x6Bu ||
+            *(volatile uint64_t *)(uintptr_t)(low + 0x1FFF8u) != 0x10Eu ||
+            *(volatile uint64_t *)(uintptr_t)low != 0u) {
+            return "NT_HELLO_FAIL low_memory\n";
+        }
+        lows = 0;
+        if (NtUnmapViewOfSection(VIBEOS_NT_CURRENT_PROCESS, view) != VIBEOS_STATUS_SUCCESS ||
+            NtFreeVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, &low, &lows, VIBEOS_NT_MEM_RELEASE) !=
+                VIBEOS_STATUS_SUCCESS) {
+            return "NT_HELLO_FAIL low_free\n";
+        }
+    }
     if (NtUnmapViewOfSection(VIBEOS_NT_CURRENT_PROCESS, ba) != VIBEOS_STATUS_SUCCESS ||
         NtUnmapViewOfSection(VIBEOS_NT_CURRENT_PROCESS, bb + 0x1000u) != VIBEOS_STATUS_SUCCESS ||
         NtUnmapViewOfSection(VIBEOS_NT_CURRENT_PROCESS, ba) != VIBEOS_STATUS_NOT_MAPPED_VIEW ||
@@ -901,10 +933,156 @@ static uint32_t sync_routine(void *param) {
     return 0;
 }
 
+/* A DLL's own thread-local storage (WO-009), loaded while another thread is
+ * already there: that one, this one and one made after each have the DLL's
+ * value and keep their own, and both of the DLL's entry points hear of the
+ * thread that begins and ends meanwhile - not of the one that was there. */
+__declspec(dllimport) void *GetProcAddress(uint64_t, const char *);
+__declspec(dllimport) int32_t DisableThreadLibraryCalls(uint64_t);
+__declspec(dllimport) int32_t GetExitCodeThread(uint64_t, uint32_t *);
+
+static uint64_t (*g_dll_swap)(uint64_t);
+static uint64_t g_dll_go, g_dll_up;
+static volatile uint64_t g_dll_saw[2];
+
+static uint32_t dll_tls_routine(void *which) {
+    const uint32_t k = which != 0;
+
+    (void)SetEvent(g_dll_up);
+    if (WaitForSingleObject(g_dll_go, 0xFFFFFFFFu) != 0u) {
+        return 1;
+    }
+    g_dll_saw[k] = g_dll_swap(100u + k);
+    return g_dll_swap(0) == 100u + k ? 0u : 2u;
+}
+
+static const char *dll_tls_check(void) {
+    uint32_t (*heard)(uint32_t, uint32_t);
+    uint64_t th[2], dll;
+    uint32_t i;
+
+    g_dll_go = CreateEventA(0, 1, 0, 0);
+    g_dll_up = CreateEventA(0, 1, 0, 0);
+    th[0] = CreateThread(0, 0, (void *)dll_tls_routine, 0, 0, 0);
+    /* Running, and not only made: a thread that starts after the DLL is there
+     * is given its block as any new one is, and says nothing of the other way. */
+    if (!g_dll_up || !th[0] || WaitForSingleObject(g_dll_up, 0xFFFFFFFFu) != 0u) {
+        return "NT_HELLO_FAIL dll_tls_load\n";
+    }
+    dll = LoadLibraryA("tlsdll.dll");
+    g_dll_swap = (uint64_t (*)(uint64_t))GetProcAddress(dll, "tlsdll_swap");
+    heard = (uint32_t (*)(uint32_t, uint32_t))GetProcAddress(dll, "tlsdll_heard");
+    if (!g_dll_go || !th[0] || !dll || !g_dll_swap || !heard) {
+        return "NT_HELLO_FAIL dll_tls_load\n";
+    }
+    if (g_dll_swap(7u) != 0xD115u || heard(0, 1u) != 1u || heard(1u, 1u) != 1u) {
+        return "NT_HELLO_FAIL dll_tls_here\n";
+    }
+    /* With static TLS it goes on hearing of threads, whatever it asks. */
+    if (!DisableThreadLibraryCalls(dll) || DisableThreadLibraryCalls(12u)) {
+        return "NT_HELLO_FAIL dll_tls_quiet\n";
+    }
+    th[1] = CreateThread(0, 0, (void *)dll_tls_routine, (void *)1, 0, 0);
+    if (!th[1] || !SetEvent(g_dll_go)) {
+        return "NT_HELLO_FAIL dll_tls_load\n";
+    }
+    for (i = 0; i < 2u; i++) {
+        uint32_t code = 9u;
+
+        if (WaitForSingleObject(th[i], 0xFFFFFFFFu) != 0u || !GetExitCodeThread(th[i], &code) || code != 0u ||
+            g_dll_saw[i] != 0xD115u || !CloseHandle(th[i])) {
+            return i ? "NT_HELLO_FAIL dll_tls_new_thread\n" : "NT_HELLO_FAIL dll_tls_old_thread\n";
+        }
+    }
+    if (g_dll_swap(0) != 7u || !CloseHandle(g_dll_go) || !CloseHandle(g_dll_up)) {
+        return "NT_HELLO_FAIL dll_tls_kept\n";
+    }
+    /* At most one of the two was there before the DLL and heard of by nobody;
+     * a pool's thread may have come or gone too. */
+    for (i = 0; i < 2u; i++) {
+        if (heard(i, 2u) < 1u || heard(i, 3u) < 2u) {
+            return "NT_HELLO_FAIL dll_tls_told\n";
+        }
+    }
+    return 0;
+}
+
+/* Threads taking turns through a condition variable and a critical section:
+ * the section they sleep in and wake to is the one they entered (M-339). */
+#define TURN_THREADS 3u
+#define TURN_ROUNDS  150u
+__declspec(dllimport) void InitializeCriticalSection(void *);
+__declspec(dllimport) void EnterCriticalSection(void *);
+__declspec(dllimport) void LeaveCriticalSection(void *);
+__declspec(dllimport) int32_t SleepConditionVariableCS(void *, void *, uint32_t);
+
+static uint64_t g_turn_cs[5], g_turn_cv;
+static volatile uint32_t g_turn;
+
+static uint32_t turn_routine(void *param) {
+    const uint32_t me = (uint32_t)(uintptr_t)param;
+    uint32_t i;
+
+    for (i = 0; i < TURN_ROUNDS; i++) {
+        EnterCriticalSection(g_turn_cs);
+        while (g_turn % TURN_THREADS != me) {
+            if (!SleepConditionVariableCS(&g_turn_cv, g_turn_cs, 10000u)) {
+                LeaveCriticalSection(g_turn_cs);
+                return 1;
+            }
+        }
+        g_turn = g_turn + 1u;
+        WakeAllConditionVariable(&g_turn_cv);
+        LeaveCriticalSection(g_turn_cs);
+    }
+    return 0;
+}
+
+static const char *turn_check(void) {
+    uint64_t th[TURN_THREADS];
+    uint32_t i, code = 9u, bad = 0;
+
+    InitializeCriticalSection(g_turn_cs);
+    for (i = 0; i < TURN_THREADS; i++) {
+        th[i] = CreateThread(0, 0, (void *)turn_routine, (void *)(uintptr_t)i, 0, 0);
+    }
+    for (i = 0; i < TURN_THREADS; i++) {
+        bad |= !th[i] || WaitForSingleObject(th[i], 60000u) != 0u || !GetExitCodeThread(th[i], &code) || code != 0u ||
+               !CloseHandle(th[i]);
+    }
+    return bad || g_turn != TURN_THREADS * TURN_ROUNDS || (int32_t)(uint32_t)g_turn_cs[1] != -1
+               ? "NT_HELLO_FAIL condition_section\n"
+               : 0;
+}
+
+/* A program by its name alone, from the command line: the system's directory is
+ * looked in; as an application name it is a path, and not there (WO-063). */
+__declspec(dllimport) int32_t CreateProcessA(const char *, char *, void *, void *, int32_t, uint32_t, void *,
+                                             const char *, void *, void *);
+__declspec(dllimport) int32_t GetExitCodeProcess(uint64_t, uint32_t *);
+
+static const char *program_check(void) {
+    uint32_t startup[26] = { sizeof(startup) }, code = 9u;
+    struct {
+        uint64_t process, thread;
+        uint32_t pid, tid;
+    } pi = { 0, 0, 0, 0 };
+    char line[] = "winver";
+
+    if (CreateProcessA("winver.exe", 0, 0, 0, 0, 0, 0, 0, startup, &pi) || GetLastError() != 2u ||
+        !CreateProcessA(0, line, 0, 0, 0, 0, 0, 0, startup, &pi) ||
+        WaitForSingleObject(pi.process, 60000u) != 0u || !GetExitCodeProcess(pi.process, &code) || code != 0u ||
+        !CloseHandle(pi.process) || !CloseHandle(pi.thread)) {
+        return "NT_HELLO_FAIL k32_find_program\n";
+    }
+    return 0;
+}
+
 /* A DLL by its own path: that file, once, under that name, beside the one of
  * system32 it is a copy of; what is no image, or not there, says which. */
 static const char *library_check(void) {
     static const char here[] = "C:\\tmp\\plug.dll", up[] = "c:/tmp/PLUG";
+    const char *why;
     char name[64];
     uint64_t h, own, sys;
     uint32_t i;
@@ -933,7 +1111,8 @@ static const char *library_check(void) {
         return "NT_HELLO_FAIL k32_plug_refused\n";
     }
     (void)DeleteFileA(here);   /* mapped, and stays so: whether it goes is not asked here */
-    return 0;
+    why = program_check();
+    return why ? why : dll_tls_check();
 }
 
 static uint64_t g_pipe_server;
@@ -1278,6 +1457,7 @@ static const char *sync_check(void) {
         bad = bad ? bad : context_check();
         bad = bad ? bad : pool_check();
         bad = bad ? bad : fiber_check();
+        bad = bad ? bad : turn_check();
         return bad ? bad : library_check();
     }
 }

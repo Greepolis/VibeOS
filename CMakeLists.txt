@@ -1411,7 +1411,7 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
         # FinalCommander imports beyond the rest (docs/shell/s7.md step 3): a
         # DLL missing from the disk ends a process before its first line.
         set(VIBEOS_WIN_PLACEHOLDERS hid imm32 setupapi
-            ws2_32 ole32 oleaut32 combase propsys crypt32 iphlpapi mpr psapi secur32)
+            ws2_32 ole32 oleaut32 combase propsys crypt32 iphlpapi mpr psapi secur32 version)
         # Three of FinalCommander's that do something (docs/shell/s7.md step 3):
         # the API set Rust's locks wait through, and two faces of one random
         # source. Each is a small DLL against our ntdll alone.
@@ -1448,6 +1448,16 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
                 VERBATIM
             )
         endforeach()
+        # A DLL with static TLS, for hello.exe to load (WO-009).
+        add_custom_command(
+            OUTPUT "${VIBEOS_WIN_DIR}/tlsdll.dll"
+            COMMAND "${VIBEOS_MINGW_GCC}" ${VIBEOS_WIN_FLAGS} -shared
+                    -o "${VIBEOS_WIN_DIR}/tlsdll.dll" "${VIBEOS_WIN_SRC}/hello/tlsdll.c"
+                    -e vibeos_tlsdll_main -Wl,--dynamicbase
+            DEPENDS "${VIBEOS_WIN_SRC}/hello/tlsdll.c" "${VIBEOS_WIN_SRC}/include/vibeos_ntdll.h"
+            COMMENT "Building tlsdll.dll with mingw-w64"
+            VERBATIM
+        )
         # What calling a function nobody wrote looks like (W2). mingw's import
         # libraries by file name: ld for PE also links against a DLL, and
         # -lkernel32 found the placeholder kernel32.dll in this directory first -
@@ -1460,6 +1470,15 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
                     -Wl,--dynamicbase
             DEPENDS "${VIBEOS_WIN_SRC}/stubcall/stubcall.c" "${VIBEOS_WIN_DIR}/libntdll.a"
             COMMENT "Building stubcall.exe with mingw-w64"
+            VERBATIM
+        )
+        add_custom_command(
+            OUTPUT "${VIBEOS_WIN_DIR}/winver.exe"
+            COMMAND "${VIBEOS_MINGW_GCC}" ${VIBEOS_WIN_FLAGS}
+                    -o "${VIBEOS_WIN_DIR}/winver.exe" "${VIBEOS_WIN_SRC}/winver/winver.c"
+                    -l:libmsvcrt.a -l:libkernel32.a -e vibeos_winver_start -Wl,--dynamicbase
+            DEPENDS "${VIBEOS_WIN_SRC}/winver/winver.c"
+            COMMENT "Building winver.exe with mingw-w64"
             VERBATIM
         )
         # shell32.dll (docs/shell/s6.md step 5): the three calls Wine's cmd makes.
@@ -1479,6 +1498,7 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             DEPENDS "${VIBEOS_WIN_DIR}/shell32.dll"
                     "${VIBEOS_WIN_DIR}/ntdll.dll" "${VIBEOS_WIN_DIR}/msvcrt.dll"
                     "${VIBEOS_WIN_DIR}/hello.exe" "${VIBEOS_WIN_DIR}/stubcall.exe"
+                    "${VIBEOS_WIN_DIR}/tlsdll.dll" "${VIBEOS_WIN_DIR}/winver.exe"
                     "${VIBEOS_WIN_DIR}/kernel32.dll" "${VIBEOS_WIN_DIR}/user32.dll"
                     "${VIBEOS_WIN_DIR}/gdi32.dll" "${VIBEOS_WIN_DIR}/hid.dll"
                     "${VIBEOS_WIN_DIR}/imm32.dll" "${VIBEOS_WIN_DIR}/setupapi.dll"
@@ -1494,7 +1514,7 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
                     "${VIBEOS_WIN_DIR}/iphlpapi.dll"
                     "${VIBEOS_WIN_DIR}/mpr.dll"
                     "${VIBEOS_WIN_DIR}/psapi.dll"
-                    "${VIBEOS_WIN_DIR}/secur32.dll"
+                    "${VIBEOS_WIN_DIR}/secur32.dll" "${VIBEOS_WIN_DIR}/version.dll"
                     "${VIBEOS_WIN_DIR}/api-ms-win-core-synch-l1-2-0.dll")
         find_program(VIBEOS_MINGW_OBJDUMP_WIN x86_64-w64-mingw32-objdump)
         if(VIBEOS_BUILD_TESTS AND VIBEOS_MINGW_OBJDUMP_WIN AND Python3_EXECUTABLE)

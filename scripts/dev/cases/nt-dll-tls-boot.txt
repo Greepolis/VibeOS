@@ -1,0 +1,23 @@
+# A DLL's static TLS and what it hears of threads (user/win/ntdll/start.c, WO-009),
+# broken; caught at boot by hello.exe's dll_tls_check, which the gate reads as
+# nt_program_did_not_run=dll_tls_<which>.
+#
+# Target source: user/win/ntdll/start.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py user/win/ntdll/start.c scripts/dev/cases/nt-dll-tls-boot.txt
+
+### only the loading thread is given the DLL's block (dll_tls_old_thread)
+--- old
+    for (t = g_tls_threads; t; t = t->next) {
+        st = tls_block(t, k);
++++ new
+    for (t = g_tls_threads; t; t = t->next) {
+        if (t->block != (uint64_t *)(uintptr_t)vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_TLS_POINTER)) {
+            continue;
+        }
+        st = tls_block(t, k);
+
+### the DLLs are never told that a thread ends (dll_tls_told)
+--- old
+    tell_modules(3u);
++++ new
+    tls_callbacks(vibeos_nt_rd64(vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_PEB) + VIBEOS_PEB_IMAGE_BASE), 3u);

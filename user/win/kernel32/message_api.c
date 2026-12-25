@@ -335,7 +335,7 @@ uint32_t FormatMessageA(uint32_t flags, const void *source, uint32_t id, uint32_
     } else if (!(flags & FM_ALLOCATE) && size < (uint32_t)bytes) {
         err = ERR_BUFFER;
     }
-    if (err == 0u || (err == ERR_NO_WORK_DONE && !(flags & FM_ALLOCATE))) {
+    if (err == 0u) {   /* with nothing to say the buffer is left as it was */
         (void)WideCharToMultiByte(0, 0, w, (int32_t)n + 1, buf, (int32_t)size, 0, 0);
     }
     HeapFree(GetProcessHeap(), 0, w);

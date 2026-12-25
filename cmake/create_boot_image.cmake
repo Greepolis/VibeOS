@@ -209,13 +209,14 @@ endif()
 set(WIN_SYS_DIR "${EFI_ROOT_DIR}/usr/lib/windows/system32")
 foreach(WIN_DLL ntdll.dll msvcrt.dll kernel32.dll user32.dll advapi32.dll shell32.dll gdi32.dll hid.dll
                 imm32.dll setupapi.dll
-                ws2_32.dll ole32.dll oleaut32.dll combase.dll propsys.dll crypt32.dll bcrypt.dll bcryptprimitives.dll iphlpapi.dll mpr.dll psapi.dll secur32.dll api-ms-win-core-synch-l1-2-0.dll)
+                ws2_32.dll ole32.dll oleaut32.dll combase.dll propsys.dll crypt32.dll bcrypt.dll bcryptprimitives.dll iphlpapi.dll mpr.dll psapi.dll secur32.dll version.dll api-ms-win-core-synch-l1-2-0.dll winver.exe)
     if(EXISTS "${CMAKE_BINARY_DIR}/win/${WIN_DLL}")
         file(MAKE_DIRECTORY "${WIN_SYS_DIR}")
         file(COPY_FILE "${CMAKE_BINARY_DIR}/win/${WIN_DLL}" "${WIN_SYS_DIR}/${WIN_DLL}" ONLY_IF_DIFFERENT)
     endif()
 endforeach()
-foreach(WIN_TEST hello.exe stubcall.exe)
+# tlsdll.dll is there to be found beside the program that loads it.
+foreach(WIN_TEST hello.exe stubcall.exe tlsdll.dll)
     if(EXISTS "${CMAKE_BINARY_DIR}/win/${WIN_TEST}")
         file(MAKE_DIRECTORY "${EFI_ROOT_DIR}/win")
         file(COPY_FILE "${CMAKE_BINARY_DIR}/win/${WIN_TEST}" "${EFI_ROOT_DIR}/win/${WIN_TEST}" ONLY_IF_DIFFERENT)
@@ -235,6 +236,7 @@ endif()
 # A DLL left in /win by a build from before the move would be found by nothing
 # and shipped by everything: take them off.
 file(GLOB WIN_STALE_DLLS "${EFI_ROOT_DIR}/win/*.dll")
+list(FILTER WIN_STALE_DLLS EXCLUDE REGEX "/tlsdll\\.dll$")
 if(WIN_STALE_DLLS)
     file(REMOVE ${WIN_STALE_DLLS})
 endif()

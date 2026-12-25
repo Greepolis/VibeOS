@@ -47,6 +47,8 @@ BOOL32 SetFileAttributesW(const uint16_t *name, uint32_t attributes);
 uint32_t GetFullPathNameW(const uint16_t *name, uint32_t size, uint16_t *buf, uint16_t **file_part);
 uint32_t GetEnvironmentVariableW(const uint16_t *name, uint16_t *buf, uint32_t size);
 uint32_t GetSystemDirectoryW(uint16_t *buf, uint32_t size);
+uint32_t GetWindowsDirectoryW(uint16_t *buf, uint32_t size);
+uint32_t GetModuleFileNameW(uint64_t module, uint16_t *buf, uint32_t size);
 BOOL32 FileTimeToSystemTime(const int64_t *ft, systime_t *st);
 uint32_t GetACP(void);
 
@@ -1229,11 +1231,74 @@ static uint32_t search_one(const uint16_t *dir, uint32_t dlen, const uint16_t *f
     return GetFullPathNameW(path, size, buf, part);
 }
 
-/* `path` is a semicolon-separated list; none means the current directory, then
- * the system's. A name with a directory in it is looked at where it says. */
+/* The directories of a semicolon-separated list, in turn. */
+static uint32_t search_list(const uint16_t *p, const uint16_t *file, const uint16_t *ext, uint32_t size,
+                            uint16_t *buf, uint16_t **part) {
+    uint32_t r;
+
+    while (*p) {
+        uint32_t n = 0;
+
+        while (p[n] && p[n] != ';') {
+            n++;
+        }
+        if (n && (r = search_one(p, n, file, ext, size, buf, part)) != 0u) {
+            return r;
+        }
+        p += n + (p[n] ? 1u : 0u);
+    }
+    return 0;
+}
+
+/* Where Windows looks for a name nobody gave a directory: beside the program,
+ * in the current directory, in the system's two, then along PATH. */
+static uint32_t search_usual(const uint16_t *file, const uint16_t *ext, uint32_t size, uint16_t *buf,
+                             uint16_t **part) {
+    static const uint16_t path_name[] = { 'P', 'A', 'T', 'H', 0 };
+    uint16_t dir[1024];
+    uint32_t i, r;
+
+    i = GetModuleFileNameW(0, dir, 1024u);
+    while (i && dir[i - 1u] != '\\') {
+        i--;
+    }
+    if ((i && (r = search_one(dir, i, file, ext, size, buf, part)) != 0u) ||
+        (r = search_one(file, 0, file, ext, size, buf, part)) != 0u) {
+        return r;
+    }
+    i = GetSystemDirectoryW(dir, 1024u);
+    if (i && i < 1024u && (r = search_one(dir, i, file, ext, size, buf, part)) != 0u) {
+        return r;
+    }
+    i = GetWindowsDirectoryW(dir, 1024u);
+    if (i && i < 1024u && (r = search_one(dir, i, file, ext, size, buf, part)) != 0u) {
+        return r;
+    }
+    i = GetEnvironmentVariableW(path_name, dir, 1024u);
+    return i && i < 1024u ? search_list(dir, file, ext, size, buf, part) : 0u;
+}
+
+/* The program a command line names, `image` with its extension, made the whole
+ * path of the one that is found; as it was when none is (CreateProcess). */
+void vibeos_k32_find_program(uint16_t *image, uint32_t cap) {
+    uint16_t found[260];
+    uint32_t i, r;
+
+    for (i = 0; image[i]; i++) {
+        if (image[i] == '\\' || image[i] == '/' || image[i] == ':') {
+            return;
+        }
+    }
+    r = search_usual(image, 0, 260u, found, 0);
+    for (i = 0; r && r < 260u && r < cap && i <= r; i++) {
+        image[i] = found[i];
+    }
+}
+
+/* `path` is a semicolon-separated list; none means where Windows looks. A name
+ * with a directory in it is looked at where it says. */
 uint32_t SearchPathW(const uint16_t *path, const uint16_t *file, const uint16_t *ext, uint32_t size,
                      uint16_t *buf, uint16_t **part) {
-    uint16_t sys[260];
     uint32_t i, r;
 
     if (!file || !file[0]) {
@@ -1249,31 +1314,11 @@ uint32_t SearchPathW(const uint16_t *path, const uint16_t *file, const uint16_t 
             return r;
         }
     }
-    if (path) {
-        const uint16_t *p = path;
-
-        while (*p) {
-            uint32_t n = 0;
-
-            while (p[n] && p[n] != ';') {
-                n++;
-            }
-            if (n && (r = search_one(p, n, file, ext, size, buf, part)) != 0u) {
-                return r;
-            }
-            p += n + (p[n] ? 1u : 0u);
-        }
-    } else {
-        if ((r = search_one(file, 0, file, ext, size, buf, part)) != 0u) {
-            return r;
-        }
-        i = GetSystemDirectoryW(sys, 260u);
-        if (i && i < 260u && (r = search_one(sys, i, file, ext, size, buf, part)) != 0u) {
-            return r;
-        }
+    r = path ? search_list(path, file, ext, size, buf, part) : search_usual(file, ext, size, buf, part);
+    if (!r) {
+        SetLastError(ERR_FILE_NOT_FOUND);
     }
-    SetLastError(ERR_FILE_NOT_FOUND);
-    return 0;
+    return r;
 }
 
 BOOL32 SetVolumeLabelW(const uint16_t *root, const uint16_t *label) {

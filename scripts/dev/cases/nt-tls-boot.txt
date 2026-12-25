@@ -7,6 +7,6 @@
 
 ### a new thread gets no block of its own
 --- old
-        st = tls_attach(2u);
+        st = tls_thread_begin();
 +++ new
         st = VIBEOS_STATUS_SUCCESS;

@@ -1,0 +1,13 @@
+# Where CreateProcess looks for a program named without a directory (WO-063);
+# caught at boot by hello.exe's program_check (nt_program_did_not_run=k32_find_program).
+#
+# Target source: user/win/kernel32/kernel32.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py user/win/kernel32/kernel32.c scripts/dev/cases/k32-find-program-boot.txt
+
+### a program is looked for in the current directory alone
+--- old
+    if (!app) {
+        vibeos_k32_find_program(image, 260u);
++++ new
+    if (0) {
+        vibeos_k32_find_program(image, 260u);

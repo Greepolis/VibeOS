@@ -2144,12 +2144,9 @@ uint32_t GetFileType(uint64_t h) {
     return dev[0] == 7u ? 1u /* FILE_TYPE_DISK */ : dev[0] == 0x11u ? 3u /* FILE_TYPE_PIPE */ : 2u;
 }
 
-/* A critical section, as Windows lays it out - LockCount at 8 (-1 free, else
- * the number of threads that want it, less one), RecursionCount at 12, the
- * owner's id at 16 - and as Windows waits on it: a thread that finds it held
- * sleeps on the process's keyed event under the section's address, and the
- * leaving owner releases one sleeper there (W5 step 8). Until then it only
- * counted, which was right while a process had one thread. */
+/* A critical section is ntdll's (rtl/critsec.c) - one, so that a condition
+ * variable leaves and enters the same one these do (M-339). Made here without
+ * the debug record, which would need memory these cannot say they lack. */
 void InitializeCriticalSection(void *cs) {
     uint8_t *p = (uint8_t *)cs;
     uint32_t i;
@@ -2172,59 +2169,26 @@ BOOL32 InitializeCriticalSectionEx(void *cs, uint32_t spin, uint32_t flags) {
 }
 
 void EnterCriticalSection(void *cs) {
-    uint8_t *p = (uint8_t *)cs;
-    volatile int32_t *lock = (volatile int32_t *)(p + 8);
-    volatile uint64_t *owner = (volatile uint64_t *)(p + 16);
-    uint64_t me = GetCurrentThreadId();
-
-    if (*owner == me) {
-        __atomic_add_fetch(lock, 1, __ATOMIC_ACQ_REL);
-        (*(int32_t *)(p + 12))++;
-        return;
-    }
-    if (__atomic_add_fetch(lock, 1, __ATOMIC_ACQ_REL) != 0) {
-        /* Held: the owner's leave releases one of us under this address. */
-        (void)NtWaitForKeyedEvent(0, cs, 0, 0);
-    }
-    *owner = me;
-    *(int32_t *)(p + 12) = 1;
+    (void)RtlEnterCriticalSection((vibeos_rtl_critical_section_t *)cs);
 }
 
 BOOL32 TryEnterCriticalSection(void *cs) {
-    uint8_t *p = (uint8_t *)cs;
-    volatile int32_t *lock = (volatile int32_t *)(p + 8);
-    uint64_t me = GetCurrentThreadId();
-    int32_t free_ = -1;
-
-    if (*(volatile uint64_t *)(p + 16) == me) {
-        __atomic_add_fetch(lock, 1, __ATOMIC_ACQ_REL);
-        (*(int32_t *)(p + 12))++;
-        return 1;
-    }
-    if (!__atomic_compare_exchange_n(lock, &free_, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        return 0;
-    }
-    *(volatile uint64_t *)(p + 16) = me;
-    *(int32_t *)(p + 12) = 1;
-    return 1;
+    return RtlTryEnterCriticalSection((vibeos_rtl_critical_section_t *)cs);
 }
 
 void LeaveCriticalSection(void *cs) {
-    uint8_t *p = (uint8_t *)cs;
-    volatile int32_t *lock = (volatile int32_t *)(p + 8);
-
-    if (--(*(int32_t *)(p + 12)) != 0) {
-        __atomic_sub_fetch(lock, 1, __ATOMIC_ACQ_REL);   /* still ours, one level less */
-        return;
-    }
-    *(volatile uint64_t *)(p + 16) = 0u;
-    if (__atomic_sub_fetch(lock, 1, __ATOMIC_ACQ_REL) >= 0) {
-        (void)NtReleaseKeyedEvent(0, cs, 0, 0);   /* somebody wanted it: hand it on */
-    }
+    (void)RtlLeaveCriticalSection((vibeos_rtl_critical_section_t *)cs);
 }
 
 void DeleteCriticalSection(void *cs) {
     (void)cs;
+}
+
+/* A DLL that has nothing to do when a thread starts or ends says so. */
+BOOL32 DisableThreadLibraryCalls(uint64_t module) {
+    NTSTATUS_T st = LdrDisableThreadCalloutsForDll((void *)(uintptr_t)module);
+
+    return failed(st) ? fail(st) : 1;
 }
 
 /* ---- threads (W5 step 8) ---------------------------------------------------------------- */
@@ -3024,7 +2988,8 @@ void RaiseException(uint32_t code, uint32_t flags, uint32_t nargs, const uint64_
 
 /* ---- processes (W6) ---------------------------------------------------------------------
  * CreateProcess over NtCreateUserProcess. The image is the application name or
- * the command line's first token, ".exe" added when it has no extension;
+ * the command line's first token, ".exe" added when it has no extension and
+ * looked for where Windows looks (vibeos_k32_find_program);
  * bInheritHandles, STARTF_USESTDHANDLES's three handles and CREATE_SUSPENDED
  * go to the kernel as Windows' own kernel32 passes them. */
 
@@ -3036,6 +3001,8 @@ typedef struct {
 static uint32_t process_basic(uint64_t h, uint8_t *b) {
     return NtQueryInformationProcess(h, 0, b, 48, 0);
 }
+
+void vibeos_k32_find_program(uint16_t *image, uint32_t cap);   /* cmd_api.c */
 
 BOOL32 CreateProcessW(const uint16_t *app, uint16_t *cmd, void *pattr, void *tattr, BOOL32 inherit,
                       uint32_t flags, void *env, const uint16_t *curdir, void *startup,
@@ -3083,6 +3050,9 @@ BOOL32 CreateProcessW(const uint16_t *app, uint16_t *cmd, void *pattr, void *tat
         image[n++] = 'e';
     }
     image[n] = 0;
+    if (!app) {
+        vibeos_k32_find_program(image, 260u);   /* an application name is a path, as it stands */
+    }
     if (!RtlDosPathNameToNtPathName_U(image, &nt, 0, 0)) {
         set_error(ERROR_PATH_NOT_FOUND);
         return 0;

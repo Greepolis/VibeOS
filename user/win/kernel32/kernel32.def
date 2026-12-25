@@ -26,6 +26,7 @@ CreateThread
 CreateWaitableTimerA
 CreateWaitableTimerW
 DeleteCriticalSection
+DisableThreadLibraryCalls
 DeleteFileA
 DeleteFileW
 DuplicateHandle
