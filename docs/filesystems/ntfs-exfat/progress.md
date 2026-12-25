@@ -205,3 +205,9 @@ Checked against volumes this project did not write: `mkntfs` at 512 B, 4 KiB
 and 64 KiB clusters with 120 files put in by `ntfscp`, each read back and
 compared, and `mkfs.exfat` at 4, 32 and 128 KiB. A table in pieces and an
 attribute list are proved by the host fixture only.
+
+The rest of M-249 on 2026-12-25. A name is matched by Windows' own case table,
+the one the NT personality has and Windows writes to a volume's `$UpCase`, so
+`É` finds `é`; the volume's copy is not read. And a directory's index blocks
+are asked of its `$BITMAP` first: one Windows has freed keeps its entries, and
+files deleted since were listed from it.

@@ -9,6 +9,7 @@
 
 #include "vibeos/storage.h"
 #include "vibeos/ntfs.h"
+#include "vibeos/nt_upcase.h"
 #include "vibeos/mbz.h"
 #include "vibeos/abi_linux.h"
 
@@ -29,6 +30,7 @@ static uint64_t rd64(const uint8_t *p) {
 #define NTFS_ATTR_DATA      0x80u
 #define NTFS_ATTR_INDEX_ROOT 0x90u
 #define NTFS_ATTR_INDEX_ALLOCATION 0xA0u
+#define NTFS_ATTR_BITMAP    0xB0u
 #define NTFS_ATTR_END       0xFFFFFFFFu
 #define NTFS_MFT_ROOT       5u          /* the root directory's record */
 #define NTFS_FLAG_IN_USE    0x0001u
@@ -704,10 +706,6 @@ int vibeos_ntfs_mount(vibeos_ntfs_t *fs, vibeos_blockcache_t *cache,
 
 /* ---- name handling --------------------------------------------------------*/
 
-static char ntfs_upper(char c) {
-    return (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
-}
-
 /* The next character of a UTF-16 name as UTF-8, and its length (M-249, as
  * exFAT's in M-245): every one outside ASCII used to be '?' in a listing and
  * unequal to anything in a lookup. Half a surrogate pair is not a character. */
@@ -746,25 +744,34 @@ static uint32_t ntfs_name_next(const uint8_t *utf16, uint32_t chars, uint32_t *a
     return 4;
 }
 
+/* The character a UTF-8 name goes on with, folded to upper case: by Windows'
+ * own table, which is the one Windows writes to a volume's $UpCase, and so for
+ * more than ASCII (M-249). Past the 16-bit characters there is no case. */
+static uint32_t ntfs_folded(const uint8_t *s, uint32_t len, uint32_t *at) {
+    uint32_t c = s[(*at)++], more = c >= 0xF0u ? 3u : c >= 0xE0u ? 2u : c >= 0xC0u ? 1u : 0u;
+
+    if (more != 0u) {
+        c &= 0x3Fu >> more;
+        while (more-- != 0u && *at < len && (s[*at] & 0xC0u) == 0x80u) {
+            c = (c << 6) | (s[(*at)++] & 0x3Fu);
+        }
+    }
+    return c < 0x10000u ? vibeos_nt_upcase((uint16_t)c) : c;
+}
+
 static int ntfs_name_eq(const uint8_t *utf16, uint32_t chars,
                         const char *want, uint32_t want_len) {
     uint32_t i = 0, pos = 0;
 
-    while (i < chars) {
+    while (i < chars && pos < want_len) {
         uint8_t u8[4];
-        uint32_t m = ntfs_name_next(utf16, chars, &i, u8), k;
+        uint32_t m = ntfs_name_next(utf16, chars, &i, u8), k = 0;
 
-        if (m > want_len - pos) {
+        if (ntfs_folded(u8, m, &k) != ntfs_folded((const uint8_t *)want, want_len, &pos)) {
             return 0;
         }
-        for (k = 0; k < m; k++) {
-            if (ntfs_upper((char)u8[k]) != ntfs_upper(want[pos + k])) {
-                return 0;
-            }
-        }
-        pos += m;
     }
-    return pos == want_len;
+    return i == chars && pos == want_len;
 }
 
 /* ---- directories ----------------------------------------------------------*/
@@ -901,6 +908,82 @@ static int ntfs_index_walk(const uint8_t *base, uint32_t value_len,
  */
 #define NTFS_MAX_INDEX_BLOCKS 65536u
 
+/* `len` bytes at `at` of attribute `type`, whose extent `a` is one of; whole
+ * sectors, and `a` and `cur` move on with it. 0, or -1. */
+static int ntfs_attr_bytes(vibeos_ntfs_t *fs, uint32_t type, ntfs_data_attr_t *a, ntfs_cursor_t *cur,
+                           uint64_t at, uint8_t *out, uint32_t len) {
+    uint32_t done = 0;
+
+    while (done < len) {
+        uint64_t vcn = (at + done) / fs->cluster_bytes;
+        uint32_t within = (uint32_t)((at + done) % fs->cluster_bytes);
+        uint32_t n = fs->cluster_bytes - within;
+        int sparse = 0;
+        int64_t lcn;
+
+        if (vcn > a->high) {
+            if (ntfs_attr_at(fs, type, vcn, a) != 1 || a->resident) {
+                return -1;
+            }
+            cur->have = 0;
+        }
+        if (n > len - done) {
+            n = len - done;
+        }
+        lcn = vcn < a->low ? -1 : ntfs_map_vcn(a->runs, a->runs_len, vcn - a->low, &sparse, cur);
+        if (lcn < 0 || sparse ||
+            ntfs_read_sectors(fs, (uint64_t)lcn * fs->sectors_per_cluster + within / fs->bytes_per_sector,
+                              out + done, n / fs->bytes_per_sector) != 0) {
+            return -1;      /* an index has no holes, and no block past its runs */
+        }
+        done += n;
+    }
+    return 0;
+}
+
+/* Index blocks one fs->bitmap says of. */
+#define NTFS_BITMAP_BLOCKS (VIBEOS_NTFS_INDEX_BLOCK_MAX * 8u)
+
+/* The `piece`-th part of the directory's $BITMAP into fs->bitmap: 1, 0 when it
+ * has none, -1. A block Windows freed keeps its entries and its "INDX", and
+ * was listed with files deleted since (M-249). What the bitmap does not reach
+ * is not in use. */
+static int ntfs_index_bitmap(vibeos_ntfs_t *fs, uint64_t piece) {
+    const uint64_t at = piece * VIBEOS_NTFS_INDEX_BLOCK_MAX;
+    ntfs_data_attr_t b;
+    ntfs_cursor_t cur;
+    uint32_t i, n = VIBEOS_NTFS_INDEX_BLOCK_MAX;
+    int r = ntfs_attr_at(fs, NTFS_ATTR_BITMAP, 0, &b);
+
+    if (r <= 0) {
+        return r;
+    }
+    for (i = 0; i < VIBEOS_NTFS_INDEX_BLOCK_MAX; i++) {
+        fs->bitmap[i] = 0;
+    }
+    if (b.resident) {
+        for (i = 0; i < n && at + i < b.value_len; i++) {
+            fs->bitmap[i] = b.value[at + i];
+        }
+        return 1;
+    }
+    if (at >= b.size) {
+        return 1;
+    }
+    if (b.size - at < n) {
+        n = (uint32_t)(b.size - at);
+    }
+    cur.have = 0;
+    if (ntfs_attr_bytes(fs, NTFS_ATTR_BITMAP, &b, &cur, at, fs->bitmap,
+                        (n + fs->bytes_per_sector - 1u) / fs->bytes_per_sector * fs->bytes_per_sector) != 0) {
+        return -1;
+    }
+    for (i = n; i < VIBEOS_NTFS_INDEX_BLOCK_MAX; i++) {
+        fs->bitmap[i] = 0;
+    }
+    return 1;
+}
+
 /* Walk a directory index: the root first, then its allocation.
  *
  * The allocation half is why this driver could not read a single real NTFS
@@ -927,7 +1010,7 @@ static int ntfs_index_scan(vibeos_ntfs_t *fs,
     uint32_t block_bytes;
     uint64_t bytes, at;
     ntfs_cursor_t idx_cur;
-    int r;
+    int r, mapped = 0;
 
     r = ntfs_attr_at(fs, NTFS_ATTR_INDEX_ROOT, 0, &a);
     if (r <= 0) {
@@ -967,36 +1050,26 @@ static int ntfs_index_scan(vibeos_ntfs_t *fs,
     bytes = a.size;
     idx_cur.have = 0;   /* the blocks are visited in order: one walk */
     for (at = 0; at < bytes && bytes - at >= block_bytes; at += block_bytes) {
-        uint32_t done = 0;
+        const uint64_t block = at / block_bytes;
 
-        if (at / block_bytes >= NTFS_MAX_INDEX_BLOCKS) {
+        if (block >= NTFS_MAX_INDEX_BLOCKS) {
             vibeos_mbz_hit(VIBEOS_MBZ_NTFS_BAD_METADATA, at);
             return -1;   /* said, not a directory that ends early (M-249) */
         }
-        while (done < block_bytes) {
-            uint64_t vcn = (at + done) / fs->cluster_bytes;
-            uint32_t within = (uint32_t)((at + done) % fs->cluster_bytes);
-            uint32_t n = fs->cluster_bytes - within;
-            int sparse = 0;
-            int64_t lcn;
-
-            if (vcn > a.high) {
-                if (ntfs_attr_at(fs, NTFS_ATTR_INDEX_ALLOCATION, vcn, &a) != 1 || a.resident) {
-                    return -1;
-                }
-                idx_cur.have = 0;
+        if (block % NTFS_BITMAP_BLOCKS == 0u) {
+            mapped = ntfs_index_bitmap(fs, block / NTFS_BITMAP_BLOCKS);
+            /* The bitmap may have been read through the record `a` points into. */
+            if (mapped < 0 || ntfs_attr_at(fs, NTFS_ATTR_INDEX_ALLOCATION, at / fs->cluster_bytes, &a) != 1 ||
+                a.resident) {
+                return -1;
             }
-            if (n > block_bytes - done) {
-                n = block_bytes - done;
-            }
-            lcn = vcn < a.low ? -1 : ntfs_map_vcn(a.runs, a.runs_len, vcn - a.low, &sparse, &idx_cur);
-            if (lcn < 0 || sparse ||
-                ntfs_read_sectors(fs,
-                                  (uint64_t)lcn * fs->sectors_per_cluster + within / fs->bytes_per_sector,
-                                  fs->index_block + done, n / fs->bytes_per_sector) != 0) {
-                return -1;      /* an index has no holes, and no block past its runs */
-            }
-            done += n;
+            idx_cur.have = 0;
+        }
+        if (mapped && !(fs->bitmap[block % NTFS_BITMAP_BLOCKS / 8u] & (1u << (block % 8u)))) {
+            continue;
+        }
+        if (ntfs_attr_bytes(fs, NTFS_ATTR_INDEX_ALLOCATION, &a, &idx_cur, at, fs->index_block, block_bytes) != 0) {
+            return -1;
         }
         if (fs->index_block[0] != 'I' || fs->index_block[1] != 'N' ||
             fs->index_block[2] != 'D' || fs->index_block[3] != 'X') {

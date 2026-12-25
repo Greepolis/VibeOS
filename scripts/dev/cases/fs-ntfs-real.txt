@@ -69,11 +69,11 @@
 
 ### an index block has a cluster to itself
 --- old
-            uint64_t vcn = (at + done) / fs->cluster_bytes;
-            uint32_t within = (uint32_t)((at + done) % fs->cluster_bytes);
+        uint64_t vcn = (at + done) / fs->cluster_bytes;
+        uint32_t within = (uint32_t)((at + done) % fs->cluster_bytes);
 +++ new
-            uint64_t vcn = at / block_bytes;
-            uint32_t within = done;
+        uint64_t vcn = at / len;
+        uint32_t within = done;
 
 ### a character outside ASCII is a question mark
 --- old

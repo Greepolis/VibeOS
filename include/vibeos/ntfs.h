@@ -68,6 +68,7 @@ typedef struct {
      * extents (M-248); the list that says which. Here and not on the kernel's
      * stack, where a record was 4 KiB of it (M-178): the driver asks to be
      * serialised, so a call has them to itself. */
+    uint8_t bitmap[VIBEOS_NTFS_INDEX_BLOCK_MAX];   /* which index blocks are in use, a piece of it */
     uint8_t rec[VIBEOS_NTFS_MFT_RECORD_MAX];
     uint8_t ext[VIBEOS_NTFS_MFT_RECORD_MAX];
     uint8_t list[VIBEOS_NTFS_LIST_MAX];

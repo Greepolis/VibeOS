@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# NTFS names by Windows' case table, and index blocks that are not in use
+# (M-249). Host tests: test_ntfs_not_contents and test_ntfs_large_clusters in
+# tests/kernel/kernel_tests.c.
+# Target source: kernel/fs/ntfs.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/ntfs.c scripts/dev/cases/fs-ntfs-index.txt
+
+### only ASCII has case
+--- old
+    return c < 0x10000u ? vibeos_nt_upcase((uint16_t)c) : c;
++++ new
+    return c < 0x80u ? vibeos_nt_upcase((uint16_t)c) : c;
+
+### a name that begins like another is that one
+--- old
+    return i == chars && pos == want_len;
++++ new
+    return pos == want_len;
+
+### a freed index block is still listed
+--- old
+        if (mapped && !(fs->bitmap
++++ new
+        if (0 && !(fs->bitmap
+
+### a bitmap on a cluster is taken for an empty one
+--- old
+    if (at >= b.size) {
++++ new
+    if (1) {

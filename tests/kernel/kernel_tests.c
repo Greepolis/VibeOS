@@ -10908,6 +10908,13 @@ static int test_ntfs_not_contents(void) {
         strcmp((char *)buf, "R\xC3\xA9SIDENT.TXT") != 0) {
         return -6;
     }
+    /* And found by its capital, as Windows finds it; an e with no accent, or
+     * the name cut short, is another. */
+    if (vibeos_fs_lookup(&mnt, "/r\xC3\x89sident.txt", &node) != 0 ||
+        vibeos_fs_lookup(&mnt, "/resident.txt", &node) == 0 ||
+        vibeos_fs_lookup(&mnt, "/r\xC3\x89sident.tx", &node) == 0) {
+        return -7;
+    }
     return 0;
 }
 
@@ -10923,7 +10930,7 @@ static int test_ntfs_large_clusters(void) {
     static uint8_t table[24u * VIBEOS_BLOCK_SIZE];
     static uint8_t buf[20000];
     char name[64];
-    uint8_t *a, *blk;
+    uint8_t *a, *blk, *rec;
     uint32_t i, pass, off;
 
     if (nt_mount(&fs, &bc, &dev) != 0) {
@@ -10990,6 +10997,43 @@ static int test_ntfs_large_clusters(void) {
             strcmp(name, "THIRD") != 0 ||
             vibeos_fs_list(&mnt, "/", 5, name, sizeof(name), 0, 0) == 0) {
             return -4;
+        }
+        /* The third block freed: its entries are there still, and the
+         * directory's bitmap, in the record or on a cluster, does not count it. */
+        rec = nt_sec(32u) + (nt_record(5) - nt_sec(NT_MFT_LCN));
+        for (a = rec + 64; nt_r32(a) != 0xA0u; a += nt_r32(a + 4)) {
+            if (nt_r32(a + 4) == 0u || a > rec + NT_RECORD) {
+                return -8;
+            }
+        }
+        a += 72;
+        if (a < rec + 512 && a + 80 > rec + 510) {
+            return -9;      /* on the sector's fixup */
+        }
+        for (off = 5u;; off = 1u) {
+            memset(a, 0, 72);
+            nt_w32(a, 0xB0u);
+            nt_w32(a + 4, pass == 0u ? 32u : 72u);
+            if (pass == 0u) {
+                nt_w32(a + 0x10, 8u);
+                nt_w16(a + 0x14, 24u);
+                a[24] = (uint8_t)off;
+            } else {
+                a[8] = 1u;
+                nt_w16(a + 0x20, 64u);
+                nt_w64(a + 0x30, 8u);
+                nt_w64(a + 0x38, 8u);
+                a[64] = 0x11u; a[65] = 1u; a[66] = 5u; a[67] = 0u;
+                nt_sec(160u)[0] = (uint8_t)off;
+            }
+            nt_w32(a + nt_r32(a + 4), 0xFFFFFFFFu);
+            if (nt_again(&fs, &bc, &mnt) != 0 || vibeos_fs_lookup(&mnt, "/first", &node) != 0 ||
+                (vibeos_fs_lookup(&mnt, "/third", &node) == 0) != (off == 5u)) {
+                return -7;
+            }
+            if (off == 1u) {
+                break;
+            }
         }
         /* From inside a sector, across the clusters' border, to inside another. */
         if (vibeos_fs_lookup(&mnt, "/big.bin", &node) != 0 ||
