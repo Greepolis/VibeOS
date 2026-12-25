@@ -4334,6 +4334,12 @@ def main():
                 problems.append("tls_lost_across_switch")
             if "gs survived context switches" not in text:
                 problems.append("gs_lost_across_switch")
+            # exec hands the next program clean vector registers (WO-020):
+            # hello leaves a register full and MXCSR's flags raised, and the
+            # program it execs says what it found.
+            if ("exec: vector registers fresh" not in text
+                    or "exec: vector registers are the last" in text):
+                problems.append("exec_kept_vector_registers")
             # H-046: hello holds a non-canonical rsp across ticks. The kernel
             # used to panic re-entering it; a panic is caught above as
             # guest_panicked, and a lost line here says it did not get through.

@@ -28,9 +28,21 @@ static void user_exit(long code) {
 int vibeos_main(int argc, char **argv, char **envp) {
     /* argv[0] is a single digit chosen by the kernel: task 0 prints 'A',
      * task 1 prints 'B', and so on. */
+    static const char fresh[] = "exec: vector registers fresh\n";
+    static const char stale[] = "exec: vector registers are the last program's\n";
     long id = 0;
     char line[2];
     int writes;
+    unsigned int mxcsr = 0;
+    unsigned long xmm7 = 1;
+
+    /* Before anything can use them: hello.c leaves both dirty and execs this. */
+    __asm__ __volatile__("stmxcsr %0\n\tmovq %%xmm7, %1" : "=m"(mxcsr), "=m"(xmm7));
+    if (mxcsr == 0x1F80u && xmm7 == 0ul) {
+        user_write(1, fresh, sizeof(fresh) - 1);
+    } else {
+        user_write(1, stale, sizeof(stale) - 1);
+    }
 
     (void)envp;
     if (argc > 0 && argv[0] && argv[0][0] >= '0' && argv[0][0] <= '9') {

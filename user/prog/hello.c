@@ -882,6 +882,11 @@ int vibeos_main(int argc, char **argv, char **envp) {
     {
         long child = user_syscall3(SYS_fork, 0, 0, 0);
         if (child == 0) {
+            /* A register full and flags raised, which TASK.ELF must not see. */
+            static const unsigned int dirty = 0x1FBFu;
+            static const unsigned long secret = 0x5EC2E75EC2E75EC2ul;
+
+            __asm__ __volatile__("ldmxcsr %0\n\tmovq %1, %%xmm7" :: "m"(dirty), "m"(secret));
             user_syscall3(SYS_execve, (long)(unsigned long)exec_path, 0, 0);
             user_syscall3(SYS_exit, 99, 0, 0); /* only if exec failed */
         } else if (child > 0) {

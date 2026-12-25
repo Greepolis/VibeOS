@@ -949,12 +949,18 @@ void ks_exec_switch(int slot, const vibeos_image_t *img) {
 }
 
 void ks_exec_regs(int slot, ks_regs_t *regs, uint64_t entry, uint64_t sp) {
+    unsigned char fresh[512] __attribute__((aligned(16)));
     vibeos_x86_64_isr_frame_t *frame = hw_regs(regs);
     uint32_t k;
 
     for (k = 0; k < (uint32_t)sizeof(*frame); k++) {
         ((uint8_t *)(void *)frame)[k] = 0;
     }
+    /* The vector registers too: they are live while the kernel runs, so the
+     * next image began with the last one's - its data, its rounding and its
+     * exception flags (WO-020; kernel32:thread found the flags). */
+    hw_fpu_init_area(fresh);
+    hw_fpu_restore(fresh);
     /* The old image is gone and its thread-local storage with it. Clear the
      * base here and in the register, because exec returns straight to user
      * space without passing through the scheduler's restore. */
