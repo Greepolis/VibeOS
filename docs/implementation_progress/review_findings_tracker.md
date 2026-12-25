@@ -14,6 +14,10 @@ Status words: **fixed** (commit named, red test first unless the row says why
 not), **in progress**, **verified-open** (confirmed against the code, not yet
 fixed), **false** (checked and refuted - evidence linked).
 
+A row from M-342 on that is fixed in `abi/linux/` or `abi/nt/` says `Twin: ...`:
+what the other personality needed, or why nothing
+(`scripts/dev/check-personality-twin.py`).
+
 Earlier reviews are closed and written up: the sixth
 ([review_sixth_verified.md](review_sixth_verified.md)), the seventh
 ([review_seventh_verified.md](review_seventh_verified.md)) and those before
