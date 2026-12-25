@@ -673,6 +673,14 @@ __declspec(dllimport) int32_t ReadFile(uint64_t, void *, uint32_t, uint32_t *, v
 __declspec(dllimport) int32_t CreatePipe(uint64_t *, uint64_t *, const void *, uint32_t);
 __declspec(dllimport) int32_t ReadDirectoryChangesW(uint64_t, void *, uint32_t, int32_t, uint32_t, uint32_t *, void *,
                                                     void *);
+__declspec(dllimport) uint64_t CreateActCtxA(const void *);
+__declspec(dllimport) uint64_t CreateThread(const void *, uint64_t, void *, void *, uint32_t, uint32_t *);
+__declspec(dllimport) void ReleaseActCtx(uint64_t);
+__declspec(dllimport) int32_t ActivateActCtx(uint64_t, uint64_t *);
+__declspec(dllimport) int32_t DeactivateActCtx(uint32_t, uint64_t);
+__declspec(dllimport) int32_t GetCurrentActCtx(uint64_t *);
+__declspec(dllimport) int32_t SetThreadErrorMode(uint32_t, uint32_t *);
+__declspec(dllimport) uint32_t GetThreadErrorMode(void);
 __declspec(dllimport) int32_t GetOverlappedResult(uint64_t, void *, uint32_t *, int32_t);
 __declspec(dllimport) uint64_t CreateNamedPipeA(const char *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
                                                 const void *);
@@ -930,6 +938,44 @@ static const char *watch_check(void) {
     return ok && RemoveDirectoryA("C:\\tmp\\kw") ? 0 : "NT_HELLO_FAIL k32_watch\n";
 }
 
+static uint64_t g_context;
+
+static uint32_t context_of_maker(void *seen) {
+    return GetCurrentActCtx((uint64_t *)seen) != 0;
+}
+
+/* An activation context carried about, and a thread that begins in it. */
+static const char *context_check(void) {
+    struct {
+        uint32_t size, flags;
+        const char *source;
+        uint64_t rest[4];
+    } c = { sizeof(c), 0, "C:\\tmp", { 0, 0, 0, 0 } };
+    int64_t limit = -300000000;
+    uint64_t cookie = 0, seen = 1, th;
+    uint32_t was = 9u;
+
+    g_context = CreateActCtxA(&c);
+    if (g_context == ~0ull || !GetCurrentActCtx(&seen) || seen != 0u || !ActivateActCtx(g_context, &cookie) ||
+        (th = CreateThread(0, 0, (void *)context_of_maker, &seen, 0, 0)) == 0u ||
+        NtWaitForSingleObject(th, 0, &limit) != VIBEOS_STATUS_SUCCESS || seen != g_context ||
+        DeactivateActCtx(0, cookie + 1u) || !DeactivateActCtx(0, cookie) || !GetCurrentActCtx(&seen) || seen != 0u) {
+        return "NT_HELLO_FAIL k32_actctx\n";
+    }
+    (void)NtClose(th);
+    ReleaseActCtx(g_context);
+    ReleaseActCtx(g_context);   /* the thread's */
+    c.source = "C:\\tmp\\no.manifest";
+    if (CreateActCtxA(&c) != ~0ull || GetLastError() != 2u) {
+        return "NT_HELLO_FAIL k32_actctx_missing\n";
+    }
+    if (!SetThreadErrorMode(0x8001u, &was) || was != 0u || GetThreadErrorMode() != 0x8001u ||
+        SetThreadErrorMode(4u, 0) || !SetThreadErrorMode(0, 0)) {
+        return "NT_HELLO_FAIL k32_error_mode\n";
+    }
+    return 0;
+}
+
 static const char *sync_check(void) {
     int64_t limit = -300000000;   /* thirty seconds: a lost wake is a failure, not a hang */
     uint64_t th[SYNC_THREADS], h, h2;
@@ -990,6 +1036,7 @@ static const char *sync_check(void) {
         const char *bad = pipe_check();
 
         bad = bad ? bad : watch_check();
+        bad = bad ? bad : context_check();
         bad = bad ? bad : fiber_check();
         return bad ? bad : library_check();
     }

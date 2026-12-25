@@ -31,10 +31,39 @@ void *vibeos_rtl_fls_table(void) {
     return g_callback;
 }
 
+/* This fiber's values, made the first time they are needed; 0 for no memory. */
+static fls_data_t *own_data(void) {
+    void **slot = vibeos_rtl_fls_slot();
+    fls_data_t *d = (fls_data_t *)*slot;
+
+    if (d) {
+        return d;
+    }
+    d = (fls_data_t *)vibeos_rtl_alloc(sizeof(*d));
+    if (!d) {
+        return 0;
+    }
+    memset(d, 0, sizeof(*d));
+    RtlAcquireSRWLockExclusive(&g_lock);
+    d->next = g_all;
+    if (g_all) {
+        g_all->prev = d;
+    }
+    g_all = d;
+    RtlReleaseSRWLockExclusive(&g_lock);
+    *slot = d;
+    return d;
+}
+
 RTL_API vibeos_ntstatus_t RtlFlsAlloc(void *callback, uint32_t *index) {
     fls_data_t *d;
     uint32_t i;
 
+    /* The fiber that asks for an index has values from then on, each a null
+     * until it is set (kernel32:thread, kernel32:fiber). */
+    if (!own_data()) {
+        return (vibeos_ntstatus_t)VIBEOS_STATUS_NO_MEMORY;
+    }
     RtlAcquireSRWLockExclusive(&g_lock);
     for (i = 1; i < FLS_MAX && g_used[i]; i++) {
     }
@@ -110,26 +139,14 @@ RTL_API vibeos_ntstatus_t RtlFlsGetValue(uint32_t index, void **value) {
 }
 
 RTL_API vibeos_ntstatus_t RtlFlsSetValue(uint32_t index, void *value) {
-    void **slot = vibeos_rtl_fls_slot();
-    fls_data_t *d = (fls_data_t *)*slot;
+    fls_data_t *d;
 
     if (index == 0u || index >= FLS_MAX) {
         return (vibeos_ntstatus_t)VIBEOS_STATUS_INVALID_PARAMETER;
     }
+    d = own_data();
     if (!d) {
-        d = (fls_data_t *)vibeos_rtl_alloc(sizeof(*d));
-        if (!d) {
-            return (vibeos_ntstatus_t)VIBEOS_STATUS_NO_MEMORY;
-        }
-        memset(d, 0, sizeof(*d));
-        RtlAcquireSRWLockExclusive(&g_lock);
-        d->next = g_all;
-        if (g_all) {
-            g_all->prev = d;
-        }
-        g_all = d;
-        RtlReleaseSRWLockExclusive(&g_lock);
-        *slot = d;
+        return (vibeos_ntstatus_t)VIBEOS_STATUS_NO_MEMORY;
     }
     d->v[index] = value;
     return 0;

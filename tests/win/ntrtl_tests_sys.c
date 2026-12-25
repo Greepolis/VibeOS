@@ -1057,11 +1057,12 @@ static void t_fls(void) {
     g_host_fls = 0;
     CHECK(RtlFlsAlloc((void *)(uintptr_t)fls_gone, &a) == 0 && a == 1, "index 0 is never given");
     CHECK(RtlFlsAlloc(0, &b) == 0 && b == 2, "then the next");
-    CHECK(RtlFlsGetValue(a, &one) == (vibeos_ntstatus_t)VIBEOS_STATUS_INVALID_PARAMETER, "a fiber that set nothing has no values");
+    CHECK(fls_get(a) == 0 && fls_get(b) == 0, "nulls, to the fiber that asked for them");
     CHECK(RtlFlsSetValue(a, (void *)(uintptr_t)5) == 0 && fls_get(a) == (void *)(uintptr_t)5 && fls_get(b) == 0, "a value is its index's");
     CHECK(RtlFlsSetValue(0, (void *)(uintptr_t)5) != 0 && RtlFlsSetValue(128, (void *)(uintptr_t)5) != 0 && RtlFlsSetValue(127, 0) == 0, "indices 1 to 127");
     one = g_host_fls;
     g_host_fls = 0;                                /* another fiber */
+    CHECK(RtlFlsGetValue(a, &two) == (vibeos_ntstatus_t)VIBEOS_STATUS_INVALID_PARAMETER, "one that set nothing has no values");
     CHECK(RtlFlsSetValue(a, (void *)(uintptr_t)7) == 0 && fls_get(a) == (void *)(uintptr_t)7, "and its fiber's");
     two = g_host_fls;
     RtlFlsSetValue(b, (void *)(uintptr_t)100);

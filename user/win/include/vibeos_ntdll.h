@@ -387,6 +387,8 @@ RTL_API vibeos_ntstatus_t RtlCreateUserStack(size_t commit, size_t reserve, uint
                                              size_t reserve_align, void *initial_teb);
 RTL_API void RtlFreeUserStack(void *allocation);
 RTL_API __attribute__((noreturn)) void RtlExitUserThread(NTSTATUS_T status);
+RTL_API uint32_t RtlGetThreadErrorMode(void);
+RTL_API NTSTATUS_T RtlSetThreadErrorMode(uint32_t mode, uint32_t *old);
 /* UTF-7, for kernel32 (ntdll/rtl/utf7.c). */
 RTL_API uint32_t vibeos_ntdll_to_utf7(const vibeos_wchar_t *w, uint32_t wn, char *out, uint32_t cap, int *full);
 RTL_API uint32_t vibeos_ntdll_from_utf7(const char *in, uint32_t n, vibeos_wchar_t *out, uint32_t cap, int *full);

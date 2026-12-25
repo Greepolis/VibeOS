@@ -608,17 +608,28 @@ uint64_t CreateFileA(const char *name, uint32_t access, uint32_t share, const vo
 uint32_t GetThreadId(uint64_t h);   /* below, with the thread calls; CreateThread reports it */
 
 /* A thread in `process` - this one, or another (W7 step 2). */
+void vibeos_k32_contexts_gone(void);   /* actctx.c */
+void *vibeos_k32_context_start(void *start, void **param);
+void vibeos_k32_context_unstart(void *param);
+
 uint64_t CreateRemoteThread(uint64_t process, const void *sa, size_t stack, void *start, void *param,
                             uint32_t flags, uint32_t *tid) {
     named_t n;
     uint64_t h = 0;
     NTSTATUS_T st;
+    void *const own = start;
 
+    if (process == VIBEOS_NT_CURRENT_PROCESS) {
+        start = vibeos_k32_context_start(start, &param);   /* a thread begins in its maker's context */
+    }
     (void)attributes_w(&n, 0, inherits(sa), 0);
     st = NtCreateThreadEx(&h, 0x001FFFFFu /* THREAD_ALL_ACCESS */, n.oa, process,
                           start, param, (flags & 4u) ? 1u : 0u /* CREATE_SUSPENDED */, 0,
                           (flags & 0x10000u) ? 0 : stack, (flags & 0x10000u) ? stack : 0, 0);
     if (failed(st)) {
+        if (start != own) {
+            vibeos_k32_context_unstart(param);
+        }
         return (uint64_t)fail(st);
     }
     if (tid) {
@@ -1091,6 +1102,28 @@ uint32_t GetErrorMode(void) {
     return g_error_mode;
 }
 
+/* A thread's own, in its TEB as ntdll numbers the three (HardErrorMode): the
+ * same three bits as Win32's 1, 2 and 0x8000 are 0x10, 0x20 and 0x40 there. */
+#define TEB_HARD_ERROR_MODE 0x16B0u
+
+uint32_t GetThreadErrorMode(void) {
+    const uint32_t m = *(volatile uint32_t *)(uintptr_t)(vibeos_nt_teb() + TEB_HARD_ERROR_MODE);
+
+    return ((m >> 4) & 3u) | ((m & 0x40u) << 9);
+}
+
+BOOL32 SetThreadErrorMode(uint32_t mode, uint32_t *old) {
+    if (mode & ~0x8003u) {
+        set_error(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (old) {
+        *old = GetThreadErrorMode();
+    }
+    *(volatile uint32_t *)(uintptr_t)(vibeos_nt_teb() + TEB_HARD_ERROR_MODE) = ((mode & 3u) << 4) | ((mode & 0x8000u) >> 9);
+    return 1;
+}
+
 void *SetUnhandledExceptionFilter(void *filter) {
     void *old = g_exception_filter;
     g_exception_filter = filter;
@@ -1099,8 +1132,10 @@ void *SetUnhandledExceptionFilter(void *filter) {
 
 int vibeos_kernel32_main(uint64_t instance, uint32_t reason, void *reserved) {
     (void)instance;
-    (void)reason;
     (void)reserved;
+    if (reason == 3u) {   /* DLL_THREAD_DETACH */
+        vibeos_k32_contexts_gone();
+    }
     return 1;
 }
 

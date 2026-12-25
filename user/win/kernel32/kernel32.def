@@ -135,6 +135,15 @@ ResetEvent
 ResumeThread
 SetEndOfFile
 SetErrorMode
+SetThreadErrorMode
+GetThreadErrorMode
+CreateActCtxA
+CreateActCtxW
+AddRefActCtx
+ReleaseActCtx
+ActivateActCtx
+DeactivateActCtx
+GetCurrentActCtx
 SetEvent
 SetFileAttributesA
 SetFileAttributesW

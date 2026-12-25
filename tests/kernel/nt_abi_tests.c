@@ -2981,6 +2981,7 @@ static void t_blocks(void) {
     expect(rd64(teb + VIBEOS_TEB_SELF) == base + VIBEOS_NT_BLOCK_TEB &&
            rd64(teb + VIBEOS_TEB_PEB) == base + VIBEOS_NT_BLOCK_PEB &&
            rd64(teb + VIBEOS_TEB_STACK_BASE) == s.stack_base &&
+           rd64(teb + VIBEOS_TEB_DEALLOCATION_STACK) == s.stack_limit &&
            rd64(teb + VIBEOS_TEB_CLIENT_PROCESS) == 7u && rd64(teb + VIBEOS_TEB_CLIENT_THREAD) == 8u,
            "the TEB: itself, the PEB, the stack, who it is");
     expect(rd64(peb + VIBEOS_PEB_IMAGE_BASE) == s.image_base &&

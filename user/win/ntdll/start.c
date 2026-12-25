@@ -855,6 +855,24 @@ static void tls_detach(void) {
 
 /* RtlExitUserThread: the end a thread chooses, by returning or by ExitThread.
  * Its fiber's storage goes first, while its thread-local block is there. */
+/* The thread's error mode, in ntdll's three bits: 0x10, 0x20 and 0x40. */
+#define TEB_HARD_ERROR_MODE 0x16B0u
+
+RTL_API uint32_t RtlGetThreadErrorMode(void) {
+    return *(volatile uint32_t *)(uintptr_t)(vibeos_nt_teb() + TEB_HARD_ERROR_MODE);
+}
+
+RTL_API NTSTATUS_T RtlSetThreadErrorMode(uint32_t mode, uint32_t *old) {
+    if (mode & ~0x70u) {
+        return VIBEOS_STATUS_INVALID_PARAMETER_1;
+    }
+    if (old) {
+        *old = RtlGetThreadErrorMode();
+    }
+    *(volatile uint32_t *)(uintptr_t)(vibeos_nt_teb() + TEB_HARD_ERROR_MODE) = mode;
+    return VIBEOS_STATUS_SUCCESS;
+}
+
 RTL_API __attribute__((noreturn)) void RtlExitUserThread(NTSTATUS_T status) {
     volatile uint64_t *fls = (volatile uint64_t *)(uintptr_t)(vibeos_nt_teb() + VIBEOS_TEB_FLS_SLOTS);
 
@@ -916,6 +934,13 @@ __attribute__((noreturn)) void vibeos_nt_process_start(uint64_t peb, uint64_t st
         for (;;) {
             /* NtContinue does not return. */
         }
+    }
+    {
+        /* A thread, or a process: x87 rounds to 53 bits on Windows, where the
+         * kernel hands out the processor's 64 (kernel32:thread). */
+        const uint16_t cw = 0x27Fu;
+
+        __asm__ __volatile__("fldcw %0" : : "m"(cw));
     }
     if (peb == 0u) {
         uint32_t (*routine)(void *) = (uint32_t (*)(void *))(uintptr_t)start;
