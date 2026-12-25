@@ -163,11 +163,9 @@ int32_t RtlCompareUnicodeString(
 
 ### the division sign is upper-cased with the Latin-1 letters
 --- old
-    if (c >= 0xE0 && c <= 0xFE && c != 0xF7) {
-        return (vibeos_wchar_t)(c - 0x20);
+    return (vibeos_wchar_t)vibeos_nt_upcase((uint16_t)c);
 +++ new
-    if (c >= 0xE0 && c <= 0xFE) {
-        return (vibeos_wchar_t)(c - 0x20);
+    return c == 0xF7u ? 0xD7u : (vibeos_wchar_t)vibeos_nt_upcase((uint16_t)c);
 
 ### 0x80 of Windows-1252 is not the euro sign
 --- old

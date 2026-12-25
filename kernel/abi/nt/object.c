@@ -18,6 +18,7 @@
  * objects come with ntdll:om, which tests them. */
 
 #include "nt_internal.h"
+#include "vibeos/nt_upcase.h"
 
 /* quota: NT_OB_PER_PROCESS a process, enforced where one is made. */
 static nt_ob_t g_ob[NT_OB_MAX];
@@ -70,7 +71,7 @@ void nt_ob_release(vibeos_file_t *f) {
 /* ---- names ----------------------------------------------------------------------- */
 
 static uint16_t fold(uint16_t c) {
-    return (c >= 'a' && c <= 'z') ? (uint16_t)(c - 'a' + 'A') : c;
+    return vibeos_nt_upcase(c);
 }
 
 static int name_eq(const nt_ob_t *o, const nt_name_t *n) {

@@ -808,8 +808,14 @@ static void t_chars(void) {
     CHECK(RtlUpcaseUnicodeChar(0xF7) == 0xF7 && RtlUpcaseUnicodeChar(0xDF) == 0xDF && RtlUpcaseUnicodeChar(0xDF - 1) == 0xDE,
           "the division sign and sharp s have no upper case");
     CHECK(RtlUpcaseUnicodeChar(0xFF) == 0x178, "y diaeresis goes to U+0178");
-    CHECK(RtlUpcaseUnicodeChar(0x3B1) == 0x3B1 && RtlUpcaseUnicodeChar(0) == 0 && RtlUpcaseUnicodeChar(0xFFFF) == 0xFFFF,
-          "outside the subset a character is unchanged");
+    CHECK(RtlUpcaseUnicodeChar(0x3B1) == 0x391 && RtlUpcaseUnicodeChar(0x450) == 0x400 && RtlUpcaseUnicodeChar(0x561) == 0x531 &&
+              RtlUpcaseUnicodeChar(0x1E01) == 0x1E00 && RtlUpcaseUnicodeChar(0xFF41) == 0xFF21,
+          "Greek, Cyrillic, Armenian, Latin Extended Additional and full-width letters go up (WO-084)");
+    CHECK(RtlUpcaseUnicodeChar(0x3C2) == 0x3C2 && RtlUpcaseUnicodeChar(0x131) == 0x131 && RtlUpcaseUnicodeChar(0xB5) == 0xB5 &&
+              RtlUpcaseUnicodeChar(0x1E00) == 0x1E00,
+          "a letter whose upper case is another letter's stays, as an upper case does between two lower");
+    CHECK(RtlUpcaseUnicodeChar(0) == 0 && RtlUpcaseUnicodeChar(0xFFFF) == 0xFFFF && RtlUpcaseUnicodeChar(0x4E00) == 0x4E00,
+          "a character with no case is unchanged");
 
     c = RtlAnsiCharToUnicodeChar(&p);
     CHECK(c == 'A' && p == text + 1, "ASCII, and the pointer advances by one");

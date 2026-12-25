@@ -159,8 +159,7 @@ uint64_t vibeos_reg_changes(void);
 /* Bytes held, for the quota and the tests. */
 uint64_t vibeos_reg_bytes(void);
 
-/* Windows' upcase of one UTF-16 unit, as far as the registry folds names:
- * ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic. */
+/* Windows' upcase of one UTF-16 unit, by which the registry folds names. */
 uint16_t vibeos_reg_upcase(uint16_t c);
 
 #endif

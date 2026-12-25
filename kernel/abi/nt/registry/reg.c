@@ -18,6 +18,7 @@
 
 #include "vibeos/ntreg.h"
 #include "vibeos/nt_layout.h"
+#include "vibeos/nt_upcase.h"
 
 #define PAGE 4096u
 #define REG_FLAG_USED     0x1u
@@ -293,39 +294,7 @@ static uint16_t blob_unit(void *b, uint32_t len, uint32_t i) {
 /* ---- names --------------------------------------------------------------------------- */
 
 uint16_t vibeos_reg_upcase(uint16_t c) {
-    if (c >= 'a' && c <= 'z') {
-        return (uint16_t)(c - 32u);
-    }
-    if (c < 0x80u) {
-        return c;
-    }
-    if (c >= 0xE0u && c <= 0xFEu && c != 0xF7u) {
-        return (uint16_t)(c - 32u);
-    }
-    if (c == 0xFFu) {
-        return 0x178u;
-    }
-    /* Latin Extended-A: pairs, upper first, except where the pairing shifts by
-     * one around the two ranges that start on an odd code point. */
-    if ((c >= 0x100u && c <= 0x137u) || (c >= 0x14Au && c <= 0x177u)) {
-        return (uint16_t)(c & ~1u);
-    }
-    if ((c >= 0x139u && c <= 0x148u) || (c >= 0x179u && c <= 0x17Eu)) {
-        return (c & 1u) ? c : (uint16_t)(c - 1u);
-    }
-    if (c >= 0x3B1u && c <= 0x3C9u && c != 0x3C2u) {
-        return (uint16_t)(c - 32u);   /* Greek */
-    }
-    if (c == 0x3C2u) {
-        return 0x3A3u;                /* final sigma */
-    }
-    if (c >= 0x430u && c <= 0x44Fu) {
-        return (uint16_t)(c - 32u);   /* Cyrillic */
-    }
-    if (c >= 0x450u && c <= 0x45Fu) {
-        return (uint16_t)(c - 80u);
-    }
-    return c;
+    return vibeos_nt_upcase(c);
 }
 
 /* -1, 0 or 1: a stored name against a given one, without case, as the

@@ -2,11 +2,10 @@
 /* Code pages and case (docs/abi/windows.md W2).
  *
  * The ANSI code page is Windows-1252 and nothing else is offered: DBCS lead bytes
- * do not exist in it, so one character is always one byte. Case mapping covers
- * what W2's callers and the Wine tests of these functions need, not Unicode: see
- * RtlUpcaseUnicodeChar. */
+ * do not exist in it, so one character is always one byte. */
 
 #include "rtl_internal.h"
+#include "vibeos/nt_upcase.h"
 
 /* 0x80-0x9F of Windows-1252. The five bytes it leaves undefined (81 8D 8F 90 9D)
  * map to the control character of the same value, as Windows maps them. */
@@ -40,22 +39,9 @@ unsigned char vibeos_rtl_upcase_ansi(unsigned char c) {
     }
 }
 
-/* The subset W2 needs: ASCII, and Latin-1's lower-case letters (U+00E0-U+00FE
- * except the division sign U+00F7, each 0x20 down) with U+00FF going up to
- * U+0178. Windows also maps U+00B5, Greek, Cyrillic and the rest of Latin
- * Extended; those wait for a caller that needs them, and a string compared
- * case-insensitively here is therefore wrong for them. */
+/* Windows' table, all of it: the kernel's registry folds by the same one. */
 vibeos_wchar_t RtlUpcaseUnicodeChar(vibeos_wchar_t c) {
-    if (c >= 'a' && c <= 'z') {
-        return (vibeos_wchar_t)(c - 0x20);
-    }
-    if (c >= 0xE0 && c <= 0xFE && c != 0xF7) {
-        return (vibeos_wchar_t)(c - 0x20);
-    }
-    if (c == 0xFF) {
-        return 0x0178;
-    }
-    return c;
+    return (vibeos_wchar_t)vibeos_nt_upcase((uint16_t)c);
 }
 
 vibeos_wchar_t RtlAnsiCharToUnicodeChar(unsigned char **src) {

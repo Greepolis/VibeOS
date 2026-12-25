@@ -134,6 +134,10 @@ static void t_keys(void) {
                again.idx == sw.idx,
            "made again in another case, it is opened");
     vibeos_reg_unref(again);
+    expect(vibeos_reg_upcase(0x561u) == 0x531u && vibeos_reg_upcase(0x10D0u) == 0x1C90u &&
+               vibeos_reg_upcase(0x1E01u) == 0x1E00u && vibeos_reg_upcase(0x1E00u) == 0x1E00u &&
+               vibeos_reg_upcase(0x3C2u) == 0x3C2u && vibeos_reg_upcase(0x3C9u) == 0x3A9u,
+           "names fold by Windows' whole table, not by a few alphabets (WO-084)");
     expect(create_(m, "Software\\Vendor\\App", 0, &a, &disp) == VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND,
            "only the last component may be new");
     expect(create_(sw, "Vendor", 0, &a, &disp) == VIBEOS_STATUS_SUCCESS &&

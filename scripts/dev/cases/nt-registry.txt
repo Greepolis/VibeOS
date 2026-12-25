@@ -9,15 +9,15 @@
 
 ### names are compared with their case
 --- old
-    if (c >= 'a' && c <= 'z') {
-        return (uint16_t)(c - 32u);
-    }
-    if (c < 0x80u) {
+    return vibeos_nt_upcase(c);
 +++ new
-    if (c >= 'a' && c <= 'z') {
-        return c;
-    }
-    if (c < 0x80u) {
+    return c;
+
+### names past ASCII are compared with their case (WO-084)
+--- old
+    return vibeos_nt_upcase(c);
++++ new
+    return c < 0x80u ? vibeos_nt_upcase(c) : c;
 
 ### subkeys are kept in the order they were made, not by name
 --- old
