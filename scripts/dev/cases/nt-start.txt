@@ -27,3 +27,15 @@
             if (*at + 2u > end) {
 +++ new
             if (*at + 2u > end + 0x1000u) {
+
+### the program's path keeps the kernel's separators
+--- old
+        if (c[0] == '/' && c[1] == 0u) {
++++ new
+        if (0) {
+
+### a directory whose name only begins like the system's is taken for it
+--- old
+        if (system[i] == 0 && path[i] == '/') {
++++ new
+        if (system[i] == 0) {

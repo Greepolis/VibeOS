@@ -206,3 +206,9 @@
     n = n > sizeof(text) ? (uint32_t)sizeof(text) : n;
 +++ new
     n = n > 2u ? n - 2u : n;
+
+### a thread's stack is put anywhere whatever ZeroBits says (WO-001)
+--- old
+        st = nt_mm_alloc_stack(&m, zero_bits, reserve, commit, &stack);
++++ new
+        st = nt_mm_alloc_stack(&m, 0u, reserve, commit, &stack);

@@ -40,9 +40,9 @@
 
 ### a view is mapped into a process the caller only named
 --- old
-    if (process != VIBEOS_NT_CURRENT_PROCESS) {
+    if (want_base != 0u || m->pin >= 0) {
 +++ new
-    if (0) {
+    if (want_base != 0u) {
 
 ### a moved image is reported as mapped at its base
 --- old
@@ -68,15 +68,15 @@
 
 ### views of memory alone are copies, not the section's pages
 --- old
-        rc = vibeos_umem_map_file(me, ps, base, len, file, off, shared, &t);
+        rc = own ? vibeos_umem_map_file(me, ps, base, len, file, off, shared, &t)
 +++ new
-        rc = vibeos_umem_map_file(me, ps, base, len, file, off, 0 && shared, &t);
+        rc = own ? vibeos_umem_map_file(me, ps, base, len, file, off, 0 && shared, &t)
 
 ### a copy-on-write view shares the section's pages
 --- old
-                     (protect & 0xFFu) != VIBEOS_NT_PAGE_WRITECOPY &&
+            vibeos_umem_copied_vm(&m->v, base, base + len, 1, shared);
 +++ new
-                     1 &&
+
 
 ### a writable view of a read-only section is made
 --- old
@@ -109,14 +109,10 @@
         } else if (vibeos_umem_region_in(ps, base, len)) {
             st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;
         }
-    } else {
-        base = vibeos_umem_place(ps, len, VIBEOS_NT_ALLOCATION_GRANULARITY);
 +++ new
         } else if (0) {
             st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;
         }
-    } else {
-        base = vibeos_umem_place(ps, len, VIBEOS_NT_ALLOCATION_GRANULARITY);
 
 ### a writable section is made of a file the handle may not write
 --- old
@@ -213,3 +209,33 @@
     } else if (!nt_is_view(ra) || !nt_is_view(rb)) {
 +++ new
     } else if (0) {
+
+### a view goes into the caller whatever process was named (WO-077)
+--- old
+                 : vibeos_umem_map_file_vm(&m->v, ps, base, len, file, off, shared, &t);
++++ new
+                 : vibeos_umem_map_file(me, ps, base, len, file, off, 1, &t);
+
+### a file's view does not tell what was written of it (WO-077)
+--- old
+        } else if (copies || !shared) {
++++ new
+        } else if (copies && shared) {
+
+### a view is given any alignment asked for (WO-077)
+--- old
+    if (at.align != 0u) {
++++ new
+    if (0) {
+
+### a place is asked for and named at once (WO-077)
+--- old
+    if (want_base != 0u && (at->lo != 0u || at->hi != 0u)) {
++++ new
+    if (0) {
+
+### unmapping asks no right of the process named (WO-077)
+--- old
+    uint32_t st = nt_mm_get(process, 0x0008u /* PROCESS_VM_OPERATION */, &m);
++++ new
+    uint32_t st = nt_mm_get(process, 0u, &m);

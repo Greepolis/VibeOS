@@ -22,9 +22,10 @@
  * A guard page is one nobody may touch until somebody does (nt_guard_touched);
  * a system call given a buffer in one fails, and leaves the guard as it is.
  * Gaps, named: PAGE_NOCACHE is recorded and reported, not enforced.
- * MEM_TOP_DOWN places as any other request does. ZeroBits is honoured by
- * refusing what the arena cannot place under it, which is everything: the arena
- * is above four gigabytes. MEM_WRITE_WATCH and MEM_LARGE_PAGES are
+ * MEM_TOP_DOWN places as any other request does. The arena is above four
+ * gigabytes, so ZeroBits and a ceiling below that place in the eight megabytes
+ * there are at the bottom (ks_low_arena), and are STATUS_NO_MEMORY when those
+ * are full. MEM_WRITE_WATCH and MEM_LARGE_PAGES are
  * STATUS_NOT_SUPPORTED.
  *
  * Another process's memory (W7 step 1): every call takes a process handle
@@ -206,15 +207,20 @@ static uint32_t nt_prot_access(uint32_t protect) {
     }
 }
 
+int nt_copies(uint32_t protect) {
+    const uint32_t base = protect & 0xFFu;
+
+    return base == VIBEOS_NT_PAGE_WRITECOPY || base == VIBEOS_NT_PAGE_EXECUTE_WRITECOPY;
+}
+
 /* May a page of `r` be made `protect`? 0, or the refusal. An image's pages may
  * always be written, each process its own copy; private memory has nobody to
  * copy from. */
 static uint32_t nt_protect_allowed(const vibeos_vma_t *r, uint32_t protect) {
-    const uint32_t base = protect & 0xFFu, want = nt_prot_access(protect);
+    const uint32_t want = nt_prot_access(protect);
 
     if (!nt_is_view(r)) {
-        return base == VIBEOS_NT_PAGE_WRITECOPY || base == VIBEOS_NT_PAGE_EXECUTE_WRITECOPY
-                   ? VIBEOS_STATUS_INVALID_PAGE_PROTECTION : 0u;
+        return nt_copies(protect) ? VIBEOS_STATUS_INVALID_PAGE_PROTECTION : 0u;
     }
     if (r->alloc_prot & VIBEOS_NT_ALLOC_IMAGE) {
         return 0u;
@@ -237,6 +243,44 @@ static uint32_t nt_protect_of(const vibeos_vma_t *r) {
                                               : VIBEOS_NT_PAGE_EXECUTE_READ;
     }
     return (r->prot & VIBEOS_PROT_WRITE) ? VIBEOS_NT_PAGE_READWRITE : VIBEOS_NT_PAGE_READONLY;
+}
+
+/* The protection of the page at `va`, in `r`: a copy-on-write page that has been
+ * stored into is the process's own, and reported as what it is (WO-077). */
+static uint32_t nt_page_protect(vibeos_vmspace_t *v, const vibeos_vma_t *r, uint64_t va) {
+    const uint32_t p = nt_protect_of(r);
+
+    if (!nt_copies(p) || vibeos_vmspace_copy_pending(v, va)) {
+        return p;
+    }
+    return (p & ~0xFFu) | ((p & 0xFFu) == VIBEOS_NT_PAGE_WRITECOPY ? VIBEOS_NT_PAGE_READWRITE
+                                                                  : VIBEOS_NT_PAGE_EXECUTE_READWRITE);
+}
+
+/* Where the pages from `va` on that are protected as it is end, in `r`. */
+static uint64_t nt_protect_run(vibeos_vmspace_t *v, const vibeos_vma_t *r, uint64_t va) {
+    const uint64_t end = r->base + r->len;
+    const uint32_t p = nt_page_protect(v, r, va);
+
+    if (r->state == VIBEOS_VMA_RESERVED || !nt_copies(nt_protect_of(r))) {
+        return end;
+    }
+    do {
+        va += 0x1000u;
+    } while (va < end && nt_page_protect(v, r, va) == p);
+    return va < end ? va : end;
+}
+
+/* Give the pages of one allocation the protection its regions were just given.
+ * `mark`: whether its pages are to be copied or not as it says now - a file's
+ * view had them marked when it was mapped - `shared`: whether they are the
+ * section's own. */
+static void nt_protect_pages(vibeos_vmspace_t *v, uint64_t start, uint64_t end, uint32_t protect,
+                             vibeos_prot_t prot, int mark, int shared) {
+    if (mark) {
+        vibeos_umem_copied_vm(v, start, end, nt_copies(protect), shared);
+    }
+    vibeos_umem_protect_vm(v, start, end, prot);
 }
 
 /* The process a memory call is about, held for the call: its state, and its
@@ -306,7 +350,7 @@ void nt_mm_put(nt_mm_t *m) {
  * every Linux call takes it; another's ends on a signal, so the caller gets
  * back the hold nt_mm_get took instead of being killed in the middle of the
  * wait with it (M-323). 0, or nonzero when the wait was interrupted. */
-static int nt_mm_lock(vibeos_procstate_t *ps) {
+int nt_mm_lock(vibeos_procstate_t *ps) {
     int me = ks_current();
 
     if (me >= 0 && ks_ps(me) == ps) {
@@ -359,14 +403,19 @@ static int nt_in_alloc(vibeos_procstate_t *ps, uint64_t start, uint64_t end, uin
     return 1;
 }
 
-/* Where the kernel may place an allocation it chooses the address of: at or
- * above `lo`, ending at or below `hi` (0: anywhere), at a multiple of `align`
- * (0: 64 KiB). NtAllocateVirtualMemoryEx's MEM_ADDRESS_REQUIREMENTS. */
-typedef struct {
-    uint64_t lo;
-    uint64_t hi;
-    uint64_t align;
-} nt_place_t;
+/* Bounds an address below 2^(32 - ZeroBits), or, past 31, by the mask it is:
+ * its highest bit and every one below. */
+uint64_t nt_zero_bits_top(uint64_t zero_bits) {
+    uint32_t i;
+
+    if (zero_bits != 0u && zero_bits < 32u) {
+        return (1ull << (32u - zero_bits)) - 1u;
+    }
+    for (i = 1; i < 64u; i *= 2u) {
+        zero_bits |= zero_bits >> i;
+    }
+    return zero_bits;
+}
 
 /* The allocation request both services make, once their arguments are read:
  * the status, and on success the range in *start_out and *end_out.
@@ -386,12 +435,12 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
                             uint32_t type, uint32_t protect, uint64_t zero_bits,
                             const nt_place_t *at, uint64_t *start_out, uint64_t *end_out) {
     vibeos_prot_t prot;
+    nt_place_t under = *at;
     uint64_t start = 0, end = 0;
     uint32_t st = VIBEOS_STATUS_SUCCESS;
     int reserved;
     /* Private memory has nobody to copy from; a commit may be in a view. */
-    const int copies = (protect & 0xFFu) == VIBEOS_NT_PAGE_WRITECOPY ||
-                       (protect & 0xFFu) == VIBEOS_NT_PAGE_EXECUTE_WRITECOPY;
+    const int copies = nt_copies(protect);
 
     if (!(type & (VIBEOS_NT_MEM_COMMIT | VIBEOS_NT_MEM_RESERVE | VIBEOS_NT_MEM_RESET |
                   VIBEOS_NT_MEM_RESET_UNDO))) {
@@ -424,14 +473,13 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
          (copies && (want == 0u || (type & VIBEOS_NT_MEM_RESERVE))))) {
         return VIBEOS_STATUS_INVALID_PAGE_PROTECTION;
     }
-    /* ZeroBits bounds where the kernel places an allocation - below 2^(32 -
-     * ZeroBits), or under a mask past 31 - and the arena is above four
-     * gigabytes, so nothing it could place would do: refused as Windows
-     * refuses a request it has no room for. An address the caller names is
-     * not placed, and Wine's test asks that a conflict there be a conflict
-     * whatever ZeroBits says (ntdll:virtual, W3 step 9). */
-    if (zero_bits != 0u && want == 0u) {
-        return VIBEOS_STATUS_NO_MEMORY;
+    /* ZeroBits bounds where the kernel places an allocation (WO-001). An
+     * address the caller names is not placed, and Wine's test asks that a
+     * conflict there be a conflict whatever ZeroBits says (ntdll:virtual, W3
+     * step 9). */
+    if (zero_bits != 0u) {
+        under.hi = nt_zero_bits_top(zero_bits);
+        at = &under;
     }
 
     if (nt_mm_lock(ps) != 0) {
@@ -497,6 +545,9 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
         if (st == VIBEOS_STATUS_SUCCESS && !vibeos_umem_as_room(ps, end - start)) {
             st = VIBEOS_STATUS_NO_MEMORY;   /* RLIMIT_AS, the commit limit's stand-in */
         }
+        if (st == VIBEOS_STATUS_SUCCESS && vibeos_vmspace_open_low(v, start, end) != 0) {
+            st = VIBEOS_STATUS_NO_MEMORY;
+        }
         if (st == VIBEOS_STATUS_SUCCESS &&
             vibeos_vma_insert_alloc(&ps->mm->vmas, start, end - start,
                                     commit ? prot : VIBEOS_PROT_NONE,
@@ -512,6 +563,8 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
         end = NT_PAGE_ROUND(want + size);
         r = vibeos_vma_find(&ps->mm->vmas, start);
         if (r && r->alloc_base != 0u && nt_is_view(r) && nt_in_alloc(ps, start, end, r->alloc_base, &reserved)) {
+            const int shared = r->backing == VIBEOS_BACKING_SHARED;
+
             /* A view is committed already. Of memory alone, committing again
              * gives it the protection; of a file it is refused (WO-019). */
             st = !(r->alloc_prot & VIBEOS_NT_ALLOC_MEMORY_VIEW) ? VIBEOS_STATUS_ALREADY_COMMITTED
@@ -522,7 +575,7 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
                 st = VIBEOS_STATUS_NO_MEMORY;
             }
             if (st == VIBEOS_STATUS_SUCCESS) {
-                vibeos_umem_protect_vm(v, start, end, prot);
+                nt_protect_pages(v, start, end, protect, prot, 1, shared);
             }
         } else
         /* Inside one allocation of this personality's: an image's pages, or
@@ -578,11 +631,11 @@ uint32_t nt_mm_alloc_rw(nt_mm_t *m, uint64_t size, uint64_t *base) {
     return st;
 }
 
-uint32_t nt_mm_alloc_stack(nt_mm_t *m, uint64_t reserve, uint64_t commit, uint64_t *base) {
+uint32_t nt_mm_alloc_stack(nt_mm_t *m, uint64_t zero_bits, uint64_t reserve, uint64_t commit, uint64_t *base) {
     const nt_place_t anywhere = { 0u, 0u, 0u };
     uint64_t start = 0, end = 0, low, a, b;
     uint32_t st = nt_allocate(m->ps, &m->v, 0u, reserve, VIBEOS_NT_MEM_RESERVE,
-                              VIBEOS_NT_PAGE_READWRITE, 0u, &anywhere, &start, &end);
+                              VIBEOS_NT_PAGE_READWRITE, zero_bits, &anywhere, &start, &end);
 
     *base = 0u;
     if (st != VIBEOS_STATUS_SUCCESS) {
@@ -705,10 +758,10 @@ static long nt_allocate_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t
  * flags, as Wine reads them: at most one of each type, and an address
  * requirement whose numbers Windows would accept - an alignment of a power of
  * two from 64 KiB, a floor at 64 KiB below the top, a ceiling that ends a page
- * above the floor. NUMA nodes, partitions and an image's machine are accepted
- * and change nothing: there is one node and one partition. */
-static uint32_t nt_ext_params(uint64_t params_u, uint64_t count, nt_place_t *at,
-                              uint32_t *attributes) {
+ * above the floor. NUMA nodes and partitions are accepted and change nothing:
+ * there is one of each. */
+uint32_t nt_ext_params(uint64_t params_u, uint64_t count, nt_place_t *at, uint32_t *attributes,
+                       uint32_t *machine) {
     const uint64_t limit = VIBEOS_NT_MAX_USER_ADDRESS + 1u;
     vibeos_nt_mem_ext_param_t p;
     vibeos_nt_mem_address_requirements_t a;
@@ -737,6 +790,9 @@ static uint32_t nt_ext_params(uint64_t params_u, uint64_t count, nt_place_t *at,
         present |= 1u << t;
         if (t == VIBEOS_NT_MEM_EXT_ATTRIBUTE_FLAGS) {
             *attributes = (uint32_t)p.value;
+        }
+        if (t == VIBEOS_NT_MEM_EXT_IMAGE_MACHINE) {
+            *machine = (uint32_t)p.value;
         }
         if (t != VIBEOS_NT_MEM_EXT_ADDRESS_REQUIREMENTS) {
             continue;
@@ -775,9 +831,7 @@ static uint32_t nt_ext_params(uint64_t params_u, uint64_t count, nt_place_t *at,
  * never with an address the caller names. The checks in Wine's order, which
  * its test reads (ntdll:virtual, W3 step 10).
  *
- * Gaps, named: an address requirement below the arena - which starts above
- * four gigabytes - cannot be met and is STATUS_NO_MEMORY, as ZeroBits is. An
- * ARM64EC attribute is refused, as on a machine that is not ARM64. */
+ * An ARM64EC attribute is refused, as on a machine that is not ARM64. */
 static long nt_allocate_virtual_memory_ex_in(nt_mm_t *m, uint64_t process, uint64_t base_u, uint64_t size_u,
                                           uint64_t type, uint64_t protect, uint64_t params_u,
                                           uint64_t count) {
@@ -787,9 +841,9 @@ static long nt_allocate_virtual_memory_ex_in(nt_mm_t *m, uint64_t process, uint6
     nt_place_t at = { 0u, 0u, 0u };
     vibeos_procstate_t *ps;
     uint64_t want = 0, size = 0, start, end;
-    uint32_t st, attributes = 0;
+    uint32_t st, attributes = 0, machine = 0;
 
-    if ((st = nt_ext_params(params_u, count, &at, &attributes)) != VIBEOS_STATUS_SUCCESS) {
+    if ((st = nt_ext_params(params_u, count, &at, &attributes, &machine)) != VIBEOS_STATUS_SUCCESS) {
         return NT_STATUS(st);
     }
     if ((type & ~known) != 0u) {
@@ -1034,12 +1088,15 @@ static long nt_protect_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t 
         /* refused as it is */
     } else {
         const vibeos_vma_t *c;
+        const int shared = r->backing == VIBEOS_BACKING_SHARED;
+        const int mark = shared || (r->alloc_prot & VIBEOS_NT_ALLOC_IMAGE) != 0u;
         uint64_t va;
 
-        old = nt_protect_of(r);
+        old = nt_page_protect(&m->v, r, start);
         /* What may never be writable - a view of a section opened for reading -
-         * is not made so by asking. */
-        for (va = start; (full & VIBEOS_PROT_WRITE) && va < end; va = c->base + c->len) {
+         * is not made so by asking. A store that takes a copy writes nothing of
+         * the section's. */
+        for (va = start; (full & VIBEOS_PROT_WRITE) && !nt_copies((uint32_t)protect) && va < end; va = c->base + c->len) {
             c = vibeos_vma_find(&ps->mm->vmas, va);
             /* nt_in_alloc walked this range under the same lock and found a
              * region at every step - a guarantee held by another function,
@@ -1059,7 +1116,7 @@ static long nt_protect_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t 
             st = VIBEOS_STATUS_NO_MEMORY;
         }
         if (st == VIBEOS_STATUS_SUCCESS) {
-            vibeos_umem_protect_vm(&m->v, start, end, prot);
+            nt_protect_pages(&m->v, start, end, (uint32_t)protect, prot, mark, shared);
         }
     }
     ks_mm_unlock(ps);
@@ -1120,8 +1177,8 @@ static long nt_query_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t va
         mbi.state = VIBEOS_NT_MEM_FREE;
         mbi.protect = VIBEOS_NT_PAGE_NOACCESS;
     } else {
-        const uint32_t protect = r->state == VIBEOS_VMA_RESERVED ? 0u : nt_protect_of(r);
-        uint64_t end = r->base + r->len;
+        const uint32_t protect = r->state == VIBEOS_VMA_RESERVED ? 0u : nt_page_protect(&m->v, r, page);
+        uint64_t end = nt_protect_run(&m->v, r, page), whole = r->base + r->len;
 
         mbi.allocation_base = r->alloc_base ? r->alloc_base : r->base;
         mbi.allocation_protect =
@@ -1132,10 +1189,11 @@ static long nt_query_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t va
                    r->backing == VIBEOS_BACKING_ANON ? VIBEOS_NT_MEM_PRIVATE : VIBEOS_NT_MEM_MAPPED;
         /* Regions differ in what NtQueryVirtualMemory does not say - a
          * machine protection two spellings share - and run on as one. */
-        while (r->alloc_base != 0u && (n = vibeos_vma_find(&ps->mm->vmas, end)) != 0 &&
+        while (r->alloc_base != 0u && end == whole && (n = vibeos_vma_find(&ps->mm->vmas, end)) != 0 &&
                n->alloc_base == r->alloc_base && n->state == r->state &&
-               (n->state == VIBEOS_VMA_RESERVED || nt_protect_of(n) == protect)) {
-            end = n->base + n->len;
+               (n->state == VIBEOS_VMA_RESERVED || nt_page_protect(&m->v, n, n->base) == protect)) {
+            end = nt_protect_run(&m->v, n, n->base);
+            whole = n->base + n->len;
         }
         mbi.region_size = end - page;
     }

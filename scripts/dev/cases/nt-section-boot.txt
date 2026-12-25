@@ -10,6 +10,6 @@
 
 ### views of memory alone are copies of it
 --- old
-        rc = vibeos_umem_map_file(me, ps, base, len, file, off, shared, &t);
+        rc = own ? vibeos_umem_map_file(me, ps, base, len, file, off, shared, &t)
 +++ new
-        rc = vibeos_umem_map_file(me, ps, base, len, file, off, 0 && shared, &t);
+        rc = own ? vibeos_umem_map_file(me, ps, base, len, file, off, 0 && shared, &t)

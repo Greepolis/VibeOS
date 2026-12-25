@@ -74,6 +74,32 @@ uint64_t vibeos_umem_place(vibeos_procstate_t *ps, uint64_t bytes, uint64_t alig
     return vibeos_umem_place_in(ps, bytes, align, 0u, ~0ull);
 }
 
+/* Under a ceiling the arena is wholly above: from the bottom of the little
+ * there is below four gigabytes, the first gap that fits. It has no cursor -
+ * it is small, and what asks for it asks seldom. */
+static uint64_t place_low(vibeos_procstate_t *ps, uint64_t bytes, uint64_t align, uint64_t lo, uint64_t hi) {
+    uint64_t base, end;
+    vibeos_vma_t *v;
+
+    ks_low_arena(&base, &end);
+    base = lo > base ? lo : base;
+    end = hi < end ? hi + 1u : end;
+    if (bytes == 0u || align > end) {
+        return 0u;
+    }
+    for (;;) {
+        base = (base + align - 1u) & ~(align - 1u);
+        if (base >= end || bytes > end - base) {
+            return 0u;
+        }
+        v = vibeos_umem_region_in(ps, base, bytes);
+        if (!v) {
+            return base;
+        }
+        base = v->base + v->len;
+    }
+}
+
 /* A floor above the cursor is searched from without moving the cursor: one
  * request for space far up would otherwise leave everything below it to
  * nobody. Under the mm lock. */
@@ -85,6 +111,9 @@ uint64_t vibeos_umem_place_in(vibeos_procstate_t *ps, uint64_t bytes, uint64_t a
     int again = cur > ks_mmap_base() && lo < cur;   /* there is a below to go back to */
     vibeos_vma_t *v;
 
+    if (hi < ks_mmap_base()) {
+        return place_low(ps, bytes, align, lo, hi);
+    }
     for (;;) {
         const uint64_t from = base;
 
@@ -211,6 +240,20 @@ void vibeos_umem_protect_pages(int me, uint64_t addr, uint64_t end, vibeos_prot_
     vibeos_umem_protect_vm(&v, addr, end, prot);
 }
 
+void vibeos_umem_copied_vm(vibeos_vmspace_t *v, uint64_t addr, uint64_t end, int on, int shared) {
+    uint64_t va;
+
+    for (va = addr; va != 0u && va < end; va += 4096ull) {
+        uint64_t nx = vibeos_vmspace_next_table(v, va);   /* H-049, as unmap */
+
+        if (nx != va) {
+            va = nx - 4096ull;
+            continue;
+        }
+        (void)vibeos_vmspace_set_copied(v, va, on, shared);
+    }
+}
+
 void vibeos_umem_protect_vm(vibeos_vmspace_t *vm, uint64_t addr, uint64_t end, vibeos_prot_t prot) {
     vibeos_vmspace_t v = *vm;
     uint64_t va;
@@ -310,12 +353,31 @@ vibeos_file_t *vibeos_umem_hidden_file(const char *stem, long *err) {
     return 0;
 }
 
-long vibeos_umem_map_file(int me, vibeos_procstate_t *ps, uint64_t base, uint64_t len,
-                          vibeos_file_t *f, uint64_t off, int shared, const vibeos_vma_t *t) {
+/* Fill the page at `va` of a space that is not the running one, where one of
+ * its own was just mapped: read into a page of the kernel's and copied. 0, or a
+ * negative errno. */
+static long fill_vm(vibeos_vmspace_t *v, uint64_t va, vibeos_file_t *f, uint64_t off) {
+    void *page = ks_page_alloc();
+    long n = -VIBEOS_ENOMEM;
+
+    if (page) {
+        n = f->ops->pread ? f->ops->pread(f, (uint64_t)(uintptr_t)page, 4096u, off) : -VIBEOS_EINVAL;
+        if (n > 0 && ks_vm_copy(v, va, page, (uint32_t)n, 1) != 0) {
+            n = -VIBEOS_ENOMEM;
+        }
+        ks_page_free(page, __func__);
+    }
+    return n;
+}
+
+/* `me` is the task a private mapping is filled as, or -1: then `space` may be
+ * anybody's. */
+static long map_file(int me, vibeos_vmspace_t *space, vibeos_procstate_t *ps, uint64_t base, uint64_t len,
+                     vibeos_file_t *f, uint64_t off, int shared, const vibeos_vma_t *t) {
     const vibeos_prot_t access = t->prot;
     const vibeos_prot_t fill = (vibeos_prot_t)(VIBEOS_PROT_READ | VIBEOS_PROT_WRITE | VIBEOS_PROT_USER);
     const uint64_t pages = (len + 0xFFFull) / 4096ull;
-    vibeos_vmspace_t v = ks_vm(me);
+    vibeos_vmspace_t v = *space;
     vibeos_vma_t r = *t;
     uint64_t i;
     long rc = 0;
@@ -336,8 +398,8 @@ long vibeos_umem_map_file(int me, vibeos_procstate_t *ps, uint64_t base, uint64_
             rc = s;
             break;
         }
-        if (ks_map_page(me, base + i * 4096ull, page,
-                        (vibeos_prot_t)(access | VIBEOS_PROT_SHARED)) != 0) {
+        if (ks_map_page_vm(&v, base + i * 4096ull, page,
+                           (vibeos_prot_t)(access | VIBEOS_PROT_SHARED)) != 0) {
             rc = -VIBEOS_ENOMEM;
         }
         ks_page_unhold(page);
@@ -348,12 +410,13 @@ long vibeos_umem_map_file(int me, vibeos_procstate_t *ps, uint64_t base, uint64_
     for (i = 0; !shared && i < pages && rc == 0; i++) {
         long n;
 
-        if (ks_map_anon(me, base + i * 4096ull, fill) != 0) {
+        if ((me < 0 ? ks_vm_map_anon(&v, base + i * 4096ull, fill) : ks_map_anon(me, base + i * 4096ull, fill)) != 0) {
             rc = -VIBEOS_ENOMEM;
             break;
         }
-        n = f->ops->pread ? f->ops->pread(f, base + i * 4096ull, 4096u, off + i * 4096ull)
-                          : -VIBEOS_EINVAL;
+        n = me < 0 ? fill_vm(&v, base + i * 4096ull, f, off + i * 4096ull)
+            : f->ops->pread ? f->ops->pread(f, base + i * 4096ull, 4096u, off + i * 4096ull)
+                            : -VIBEOS_EINVAL;
         if (n < 0) {
             rc = n;
         }
@@ -372,7 +435,19 @@ long vibeos_umem_map_file(int me, vibeos_procstate_t *ps, uint64_t base, uint64_
         return rc;
     }
     if (!shared && access != fill) {
-        vibeos_umem_protect_pages(me, base, base + pages * 4096ull, access);
+        vibeos_umem_protect_vm(&v, base, base + pages * 4096ull, access);
     }
     return 0;
+}
+
+long vibeos_umem_map_file(int me, vibeos_procstate_t *ps, uint64_t base, uint64_t len,
+                          vibeos_file_t *f, uint64_t off, int shared, const vibeos_vma_t *t) {
+    vibeos_vmspace_t v = ks_vm(me);
+
+    return map_file(me, &v, ps, base, len, f, off, shared, t);
+}
+
+long vibeos_umem_map_file_vm(vibeos_vmspace_t *v, vibeos_procstate_t *ps, uint64_t base, uint64_t len,
+                             vibeos_file_t *f, uint64_t off, int shared, const vibeos_vma_t *t) {
+    return map_file(-1, v, ps, base, len, f, off, shared, t);
 }

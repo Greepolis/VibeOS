@@ -101,14 +101,14 @@
 
 ### the old protection is the new one
 --- old
-        old = nt_protect_of(r);
+        old = nt_page_protect(&m->v, r, start);
 +++ new
         old = (uint32_t)protect;
 
 ### a protection change leaves the pages as they were
 --- old
         if (st == VIBEOS_STATUS_SUCCESS) {
-            vibeos_umem_protect_vm(&m->v, start, end, prot);
+            nt_protect_pages(&m->v, start, end, (uint32_t)protect, prot, mark, shared);
         }
 +++ new
 
@@ -146,9 +146,14 @@
 
 ### ZeroBits refuses a named address before its conflict is seen (W3 step 9)
 --- old
-    if (zero_bits != 0u && want == 0u) {
+        under.hi = nt_zero_bits_top(zero_bits);
+        at = &under;
 +++ new
-    if (zero_bits != 0u) {
+        under.hi = nt_zero_bits_top(zero_bits);
+        at = &under;
+        if (want > under.hi) {
+            return VIBEOS_STATUS_NO_MEMORY;
+        }
 
 ### a size of zero is taken from inside the allocation, to decommit or release (W3 step 9)
 --- old
@@ -360,9 +365,9 @@ nt_page_as(ps, &v, page, was) == 0) {
 
 ### private memory is made copy-on-write (WO-019)
 --- old
-                   ? VIBEOS_STATUS_INVALID_PAGE_PROTECTION : 0u;
+        return nt_copies(protect) ? VIBEOS_STATUS_INVALID_PAGE_PROTECTION : 0u;
 +++ new
-                   ? 0u : 0u;
+        return 0u;
 
 ### an ended thread keeps its stack (WO-120)
 --- old
@@ -401,3 +406,21 @@ nt_page_as(ps, &v, page, was) == 0) {
         } else if (range[1] == 0u) {
 +++ new
         } else if (0) {
+
+### ZeroBits past 31 are counted, not a mask (WO-001)
+--- old
+        zero_bits |= zero_bits >> i;
++++ new
+        zero_bits |= 0u;
+
+### a copy-on-write page that was written still says so (WO-077)
+--- old
+    if (!nt_copies(p) || vibeos_vmspace_copy_pending(v, va)) {
++++ new
+    if (1) {
+
+### a page's protection is taken for its whole region's (WO-077)
+--- old
+    } while (va < end && nt_page_protect(v, r, va) == p);
++++ new
+    } while (va < end);

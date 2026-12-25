@@ -152,7 +152,11 @@ static void kf_mm_reset(void) {
     vibeos_vma_pool_init(g_kf_vmas, (uint32_t)(sizeof(g_kf_vmas) / sizeof(g_kf_vmas[0])));
 }
 
-static int kf_mm_va(uint64_t va) { return va >= KF_MM_LO && va < KF_MM_HI; }
+#define KF_LOW_LO 0x00400000ull           /* ks_low_arena: under any host pointer too */
+#define KF_LOW_HI 0x00C00000ull
+static int kf_mm_va(uint64_t va) {
+    return (va >= KF_MM_LO && va < KF_MM_HI) || (va >= KF_LOW_LO && va < KF_LOW_HI);
+}
 
 
 /* A page of a region made on first touch (W3) that nothing has touched: the
@@ -1493,6 +1497,13 @@ int ks_map_anon(int slot, uint64_t va, vibeos_prot_t prot) {
     }
     (void)vibeos_frame_put(phys);
     return 0;
+}
+int ks_map_page_vm(vibeos_vmspace_t *v, uint64_t va, void *page, vibeos_prot_t prot) {
+    return vibeos_vmspace_map(v, va, kf_phys_of(page), prot) == 0 ? 0 : -1;
+}
+void ks_low_arena(uint64_t *lo, uint64_t *hi) {
+    *lo = KF_LOW_LO;
+    *hi = KF_LOW_HI;
 }
 int ks_map_page(int slot, uint64_t va, void *page, vibeos_prot_t prot) {
     return g_t[slot].has_as && vibeos_vmspace_map(&g_t[slot].as, va, kf_phys_of(page), prot) == 0

@@ -104,6 +104,42 @@ static int needs_quotes(const char *a) {
     return 0;
 }
 
+/* The program's path as Windows spells it: the kernel's own names are found
+ * from drive C:, with the system's directory under its Windows name
+ * (nt_vfs_path's inverse). What the kernel calls it went out as it was until
+ * GetModuleFileName's answer was opened again and was no path at all
+ * (ntdll:thread, WO-016). */
+static long put_image_path(const nt_blk_t *b, uint32_t *at, uint32_t end, const char *path) {
+    static const char system[] = "/usr/lib/windows";
+    const uint32_t start = *at;
+    uint32_t i;
+
+    if (path[0] == '/') {
+        for (i = 0; system[i] && path[i] == system[i]; i++) {
+        }
+        if (system[i] == 0 && path[i] == '/') {
+            path += i;
+            i = put_utf16(b, at, end, "C:/Windows") < 0;
+        } else {
+            i = put_utf16(b, at, end, "C:") < 0;
+        }
+        if (i != 0u) {
+            return -1;
+        }
+    }
+    if (put_utf16(b, at, end, path) < 0) {
+        return -1;
+    }
+    for (i = start; path[0] == '/' && i < *at; i += 2u) {
+        uint8_t *c = &b->pages[i / 4096u][i % 4096u];
+
+        if (c[0] == '/' && c[1] == 0u) {
+            c[0] = '\\';
+        }
+    }
+    return (long)(*at - start);
+}
+
 int vibeos_nt_build_blocks(uint8_t *const pages[VIBEOS_NT_BLOCK_PAGES], uint64_t base,
                            const vibeos_nt_start_t *s) {
     nt_blk_t b;
@@ -121,7 +157,7 @@ int vibeos_nt_build_blocks(uint8_t *const pages[VIBEOS_NT_BLOCK_PAGES], uint64_t
     /* The strings first: they are what can fail to fit. Each ends with a zero
      * the length does not count, as Windows' do. */
     path_at = at;
-    n = put_utf16(&b, &at, strings_end - 2u, s->image_path ? s->image_path : "");
+    n = put_image_path(&b, &at, strings_end - 2u, s->image_path ? s->image_path : "");
     if (n < 0) {
         return -1;
     }

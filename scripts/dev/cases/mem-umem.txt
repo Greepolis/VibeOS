@@ -58,3 +58,27 @@
     if (lo <= cur) {
 +++ new
     if (1) {
+
+### a range placed low may end past its ceiling (WO-001)
+--- old
+        if (base >= end || bytes > end - base) {
++++ new
+        if (base >= end) {
+
+### what is placed low goes over what is there (WO-001)
+--- old
+        v = vibeos_umem_region_in(ps, base, bytes);
+        if (!v) {
+            return base;
+        }
++++ new
+        v = 0;
+        if (!v) {
+            return base;
+        }
+
+### a file's page mapped into another process is not filled (WO-077)
+--- old
+        n = f->ops->pread ? f->ops->pread(f, (uint64_t)(uintptr_t)page, 4096u, off) : -VIBEOS_EINVAL;
++++ new
+        n = f->ops->pread ? 0 : -VIBEOS_EINVAL;

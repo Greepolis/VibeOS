@@ -1,0 +1,12 @@
+# Memory below four gigabytes (WO-001), on the machine: there it lies over the
+# kernel's identity map, which no host test has. Caught by hello.exe's sec_check,
+# which faults on its first store (nt_program_did_not_run).
+#
+# Target source: kernel/abi/nt/memory.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/abi/nt/memory.c scripts/dev/cases/nt-low-boot.txt
+
+### the low window is not opened for memory made on first touch
+--- old
+        if (st == VIBEOS_STATUS_SUCCESS && vibeos_vmspace_open_low(v, start, end) != 0) {
++++ new
+        if (0) {

@@ -323,20 +323,18 @@ typedef struct {
     uint32_t data, shared, protect, of_file;
 } section_view_t;
 
-static long map_data_view(const section_view_t *sec, vibeos_file_t *file, uint32_t granted,
-                          uint64_t base_u, uint64_t offset_u, uint64_t size_u, uint32_t protect) {
-    vibeos_procstate_t *ps;
+static long map_data_view(const section_view_t *sec, nt_mm_t *m, vibeos_file_t *file, uint32_t granted,
+                          uint64_t base_u, const nt_place_t *at, uint64_t offset_u, uint64_t size_u,
+                          uint32_t protect) {
+    vibeos_procstate_t *ps = m->ps;
     vibeos_vma_t t;
     vibeos_prot_t access;
     uint64_t want_base = 0, want_size = 0, off = 0, base, len;
     uint32_t st, need = 0;
     long rc;
-    int me = ks_current();
+    const int me = ks_current(), own = m->pin < 0;
+    const int shared = sec->shared, copies = nt_copies(protect);
 
-    if (me < 0 || !ks_id(me)->is_user) {
-        return NT_STATUS(VIBEOS_STATUS_INVALID_HANDLE);
-    }
-    ps = ks_ps(me);
     st = view_allowed(sec->protect, protect, &need);
     if (st == 0u && (protect & ~(0xFFu | VIBEOS_NT_PAGE_NOCACHE | VIBEOS_NT_PAGE_WRITECOMBINE))) {
         st = VIBEOS_STATUS_INVALID_PAGE_PROTECTION;
@@ -360,6 +358,9 @@ static long map_data_view(const section_view_t *sec, vibeos_file_t *file, uint32
         (want_base & (VIBEOS_NT_ALLOCATION_GRANULARITY - 1u)) != 0u) {
         return NT_STATUS(VIBEOS_STATUS_MAPPED_ALIGNMENT);
     }
+    if (want_base != 0u && (at->lo != 0u || at->hi != 0u)) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);   /* a place is asked for, or named */
+    }
     if (off >= sec->size) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_VIEW_SIZE);
     }
@@ -376,7 +377,9 @@ static long map_data_view(const section_view_t *sec, vibeos_file_t *file, uint32
     t.user_prot = protect;
     t.alloc_prot = protect | (sec->of_file ? 0u : VIBEOS_NT_ALLOC_MEMORY_VIEW);
 
-    ks_mm_lock(ps);
+    if (nt_mm_lock(ps) != 0) {
+        return NT_STATUS(VIBEOS_STATUS_ALERTED);
+    }
     if (want_base != 0u) {
         base = want_base;
         if (!ks_user_fixed_ok(base, len)) {
@@ -385,7 +388,8 @@ static long map_data_view(const section_view_t *sec, vibeos_file_t *file, uint32
             st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;
         }
     } else {
-        base = vibeos_umem_place(ps, len, VIBEOS_NT_ALLOCATION_GRANULARITY);
+        base = vibeos_umem_place_in(ps, len, VIBEOS_NT_ALLOCATION_GRANULARITY, at->lo,
+                                    at->hi ? at->hi : ~0ull);
         if (base == 0u) {
             st = VIBEOS_STATUS_NO_MEMORY;
         }
@@ -394,24 +398,35 @@ static long map_data_view(const section_view_t *sec, vibeos_file_t *file, uint32
         st = VIBEOS_STATUS_NO_MEMORY;
     }
     if (st == 0u) {
-        /* A copy-on-write view of a shared section is the process's own copy:
-         * its stores reach nobody else. */
-        int shared = sec->shared &&
-                     (protect & 0xFFu) != VIBEOS_NT_PAGE_WRITECOPY &&
-                     (protect & 0xFFu) != VIBEOS_NT_PAGE_EXECUTE_WRITECOPY;
-
         /* A shared view that may not be written now may never be: through a
          * handle without SECTION_MAP_WRITE, or of a section that is not
          * writable, NtProtectVirtualMemory must not make it so (H-033, this
-         * personality's). A copy-on-write view stores into its own pages. */
+         * personality's). One that copies is not asked. */
         if (shared && (!(granted & NT_SECTION_MAP_WRITE) ||
                        !(sec->protect & (VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_EXECUTE_READWRITE)))) {
             t.prot = (vibeos_prot_t)(t.prot | VIBEOS_PROT_NOWRITE);
         }
         t.alloc_base = base;
-        rc = vibeos_umem_map_file(me, ps, base, len, file, off, shared, &t);
+        /* A view its stores copy (PAGE_WRITECOPY) is mapped to be read, and each
+         * page then marked: the section's own pages are never open to a store,
+         * not for the moment between. */
+        if (copies) {
+            t.prot = (vibeos_prot_t)(t.prot & ~VIBEOS_PROT_WRITE);
+        }
+        rc = own ? vibeos_umem_map_file(me, ps, base, len, file, off, shared, &t)
+                 : vibeos_umem_map_file_vm(&m->v, ps, base, len, file, off, shared, &t);
         if (rc != 0) {
             st = rc == -VIBEOS_ENOMEM ? VIBEOS_STATUS_NO_MEMORY : nt_status_of_errno(rc);
+        } else if (copies && vibeos_vma_change(&ps->mm->vmas, base, len, VIBEOS_VMA_CHANGE_PROT, access, protect,
+                                               VIBEOS_VMA_PRESENT) != 0) {
+            (void)vibeos_umem_unmap_vm(&m->v, ps, base, base + len);
+            st = VIBEOS_STATUS_NO_MEMORY;
+        } else if (copies || !shared) {
+            /* A file's view has pages of its own from the start; marked too,
+             * whatever may be done with them now, so that one the program has
+             * written is told from one it has not (nt_page_protect). */
+            vibeos_umem_copied_vm(&m->v, base, base + len, 1, shared);
+            vibeos_umem_protect_vm(&m->v, base, base + len, access);
         }
     }
     ks_mm_unlock(ps);
@@ -422,21 +437,21 @@ static long map_data_view(const section_view_t *sec, vibeos_file_t *file, uint32
         nt_copy_out(size_u, &len, sizeof(len)) != 0) {
         /* The view is in place and the caller cannot learn where: taken
          * down again rather than left as an address nobody holds (#230). */
-        ks_mm_lock(ps);
-        (void)vibeos_umem_unmap(me, ps, base, base + len);
-        ks_mm_unlock(ps);
+        if (nt_mm_lock(ps) == 0) {
+            (void)vibeos_umem_unmap_vm(&m->v, ps, base, base + len);
+            ks_mm_unlock(ps);
+        }
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
 }
 
-/* NtMapViewOfSection(SectionHandle, ProcessHandle, BaseAddress, ZeroBits,
- * CommitSize, SectionOffset, ViewSize, InheritDisposition, AllocationType,
- * Win32Protect), into the calling process. An image is placed by the kernel; a
- * caller that names an address for one is asking for what W2 did not do. */
-static long nt_map_view_of_section(uint64_t sec_h, uint64_t process, uint64_t base_u,
-                                   uint64_t zero_bits, uint64_t commit, uint64_t offset_u,
-                                   uint64_t size_u, uint64_t protect) {
+/* What both services do with their arguments read: a view of data into the
+ * process `process` names, or an image into the calling one, which the kernel
+ * places; a caller that names an address for an image is asking for what W2 did
+ * not do. `machine` is the one an image was asked for as, 0 for its own. */
+static long map_view_in(nt_mm_t *m, uint64_t sec_h, uint64_t process, uint64_t base_u, const nt_place_t *at,
+                        uint32_t machine, uint64_t offset_u, uint64_t size_u, uint64_t protect) {
     vibeos_file_t *f, *file;
     section_view_t sec = { 0, 0, 0, 0, 0 };
     uint64_t want_base = 0, base = 0, size = 0;
@@ -444,12 +459,9 @@ static long nt_map_view_of_section(uint64_t sec_h, uint64_t process, uint64_t ba
     nt_ob_t *o;
     int rc, me = ks_current();
 
-    (void)commit;
-    if (process != VIBEOS_NT_CURRENT_PROCESS) {
-        return NT_STATUS(VIBEOS_STATUS_INVALID_HANDLE);   /* another process: W6 */
-    }
-    if (zero_bits > 21u && zero_bits < 32u) {
-        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER_4);
+    st = nt_mm_get(process, 0x0008u /* PROCESS_VM_OPERATION */, m);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return NT_STATUS(st);
     }
     st = nt_handle_ref(sec_h, &g_nt_section_ops, 0, &f, &granted);   /* its rights: view_allowed's */
     if (st != VIBEOS_STATUS_SUCCESS) {
@@ -473,7 +485,7 @@ static long nt_map_view_of_section(uint64_t sec_h, uint64_t process, uint64_t ba
         return NT_STATUS(VIBEOS_STATUS_INVALID_HANDLE);
     }
     if (sec.data) {
-        long r = map_data_view(&sec, file, granted, base_u, offset_u, size_u, (uint32_t)protect);
+        long r = map_data_view(&sec, m, file, granted, base_u, at, offset_u, size_u, (uint32_t)protect);
 
         vibeos_file_put(file);
         return r;
@@ -489,7 +501,11 @@ static long nt_map_view_of_section(uint64_t sec_h, uint64_t process, uint64_t ba
         vibeos_file_put(file);
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
-    if (want_base != 0u) {
+    if (machine != 0u && machine != 0x8664u) {
+        vibeos_file_put(file);
+        return NT_STATUS(VIBEOS_STATUS_NOT_SUPPORTED);   /* this machine runs its own */
+    }
+    if (want_base != 0u || m->pin >= 0) {
         vibeos_file_put(file);
         return NT_STATUS(VIBEOS_STATUS_NOT_IMPLEMENTED);
     }
@@ -524,6 +540,68 @@ static long nt_map_view_of_section(uint64_t sec_h, uint64_t process, uint64_t ba
     return NT_STATUS(rc ? NT_STATUS_IMAGE_NOT_AT_BASE : VIBEOS_STATUS_SUCCESS);
 }
 
+#define NT_AT_ROUND_TO_PAGE 0x40000000u   /* 32-bit processes' alone */
+
+/* NtMapViewOfSection(SectionHandle, ProcessHandle, BaseAddress, ZeroBits,
+ * CommitSize, SectionOffset, ViewSize, InheritDisposition, AllocationType,
+ * Win32Protect). */
+static long nt_map_view_of_section(uint64_t sec_h, uint64_t process, uint64_t base_u, uint64_t zero_bits,
+                                   uint64_t offset_u, uint64_t size_u, uint32_t type, uint64_t protect) {
+    nt_place_t at = { 0u, 0u, 0u };
+    nt_mm_t m = NT_MM_NONE;
+    uint64_t want = 0;
+    long r;
+
+    if (zero_bits > 21u && zero_bits < 32u) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER_4);
+    }
+    if ((type & NT_AT_ROUND_TO_PAGE) != 0u) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER_9);
+    }
+    if (zero_bits != 0u) {
+        if (nt_copy_in(&want, base_u, sizeof(want)) != 0) {
+            return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
+        }
+        if (want == 0u) {
+            at.hi = nt_zero_bits_top(zero_bits);   /* a named address decides for itself */
+        } else if (want > nt_zero_bits_top(zero_bits)) {
+            return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER_4);
+        }
+    }
+    r = map_view_in(&m, sec_h, process, base_u, &at, 0u, offset_u, size_u, protect);
+    nt_mm_put(&m);
+    return r;
+}
+
+/* NtMapViewOfSectionEx(SectionHandle, ProcessHandle, BaseAddress,
+ * SectionOffset, ViewSize, AllocationType, Win32Protect, ExtendedParameters,
+ * ParameterCount): the same, its place given by address requirements
+ * (nt_ext_params), which for a view may not ask for an alignment.
+ * Placeholders are not filled with views. */
+static long nt_map_view_of_section_ex(uint64_t sec_h, uint64_t process, uint64_t base_u, uint64_t offset_u,
+                                      uint64_t size_u, uint32_t type, uint64_t protect, uint64_t params_u,
+                                      uint64_t count) {
+    nt_place_t at = { 0u, 0u, 0u };
+    nt_mm_t m = NT_MM_NONE;
+    uint32_t attributes = 0, machine = 0;
+    uint32_t st = nt_ext_params(params_u, count, &at, &attributes, &machine);
+    long r;
+
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return NT_STATUS(st);
+    }
+    if (at.align != 0u) {
+        return NT_STATUS(VIBEOS_STATUS_INVALID_PARAMETER);
+    }
+    if ((type & (NT_AT_ROUND_TO_PAGE | VIBEOS_NT_MEM_REPLACE_PLACEHOLDER)) != 0u) {
+        return NT_STATUS((type & NT_AT_ROUND_TO_PAGE) ? VIBEOS_STATUS_INVALID_PARAMETER
+                                                      : VIBEOS_STATUS_NOT_SUPPORTED);
+    }
+    r = map_view_in(&m, sec_h, process, base_u, &at, machine, offset_u, size_u, protect);
+    nt_mm_put(&m);
+    return r;
+}
+
 /* NtUnmapViewOfSection(ProcessHandle, BaseAddress): the view this address is
  * in - all of it, every region of its allocation, wherever in it the address
  * falls, as Wine's does - out of the address space. An image's regions leave
@@ -531,19 +609,19 @@ static long nt_map_view_of_section(uint64_t sec_h, uint64_t process, uint64_t ba
  * by running on from the first; an image nobody could take down cost its
  * regions for the life of the process (WO-019). */
 static long nt_unmap_view_of_section(uint64_t process, uint64_t base) {
+    nt_mm_t m = NT_MM_NONE;
     vibeos_procstate_t *ps;
     const vibeos_vma_t *r;
-    uint32_t st = VIBEOS_STATUS_SUCCESS;
-    int me = ks_current();
+    uint32_t st = nt_mm_get(process, 0x0008u /* PROCESS_VM_OPERATION */, &m);
 
-    if (process != VIBEOS_NT_CURRENT_PROCESS || me < 0 || !ks_id(me)->is_user) {
-        return NT_STATUS(VIBEOS_STATUS_INVALID_HANDLE);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return NT_STATUS(st);
     }
-    ps = ks_ps(me);
-    if (!ps) {
-        return NT_STATUS(VIBEOS_STATUS_INVALID_HANDLE);   /* a user task has one (code scanning #316) */
+    ps = m.ps;
+    if (nt_mm_lock(ps) != 0) {
+        nt_mm_put(&m);
+        return NT_STATUS(VIBEOS_STATUS_ALERTED);
     }
-    ks_mm_lock(ps);
     r = vibeos_vma_find(&ps->mm->vmas, base);
     if (!r || r->alloc_base == 0u || !nt_is_view(r)) {
         st = VIBEOS_STATUS_NOT_MAPPED_VIEW;   /* no view there, or private memory */
@@ -553,7 +631,7 @@ static long nt_unmap_view_of_section(uint64_t process, uint64_t base) {
         for (r = ps->mm->vmas.head; r && st == VIBEOS_STATUS_SUCCESS;) {
             if (r->alloc_base != ab) {
                 r = r->next;
-            } else if (vibeos_umem_unmap(me, ps, r->base, r->base + r->len) != 0) {
+            } else if (vibeos_umem_unmap_vm(&m.v, ps, r->base, r->base + r->len) != 0) {
                 st = VIBEOS_STATUS_NO_MEMORY;
             } else {
                 r = ps->mm->vmas.head;   /* the list has moved */
@@ -561,6 +639,7 @@ static long nt_unmap_view_of_section(uint64_t process, uint64_t base) {
         }
     }
     ks_mm_unlock(ps);
+    nt_mm_put(&m);
     return NT_STATUS(st);
 }
 
@@ -664,8 +743,12 @@ static long nt_query_section(uint64_t sec_h, uint64_t cls, uint64_t buf, uint64_
       nt_open_section(ARG(0), NT_ARG32(1), ARG(2))) \
     X(VIBEOS_NT_NR_NtMapViewOfSection, NtMapViewOfSection, MAP, \
       PTRS(OUT(2, 8), OUT(6, 8)), \
-      nt_map_view_of_section(ARG(0), ARG(1), ARG(2), ARG(3), ARG(4), ARG(5), ARG(6), \
+      nt_map_view_of_section(ARG(0), ARG(1), ARG(2), ARG(3), ARG(5), ARG(6), NT_ARG32(8), \
                              NT_ARG32(9))) \
+    X(VIBEOS_NT_NR_NtMapViewOfSectionEx, NtMapViewOfSectionEx, MAP, \
+      PTRS(OUT(2, 8), OUT(4, 8)), \
+      nt_map_view_of_section_ex(ARG(0), ARG(1), ARG(2), ARG(3), ARG(4), NT_ARG32(5), NT_ARG32(6), ARG(7), \
+                                NT_ARG32(8))) \
     X(VIBEOS_NT_NR_NtUnmapViewOfSection, NtUnmapViewOfSection, UNMAP, NOPTR, \
       nt_unmap_view_of_section(ARG(0), ARG(1))) \
     X(VIBEOS_NT_NR_NtQuerySection, NtQuerySection, MINCORE, \

@@ -507,9 +507,14 @@ int ks_demand_fill(int slot, uint64_t va) {
 
 /* A page somebody else owns too. The kernel reaches memory by identity, so the
  * pointer a filesystem holds its page by is the frame's address. */
+int ks_map_page_vm(vibeos_vmspace_t *v, uint64_t va, void *page, vibeos_prot_t prot) {
+    return vibeos_vmspace_map_raw(v, va, (uint64_t)(uintptr_t)page, ks_leaf_of(prot)) != 0 ? -1 : 0;
+}
+
 int ks_map_page(int slot, uint64_t va, void *page, vibeos_prot_t prot) {
-    return hw_map_page(&g_tasks[slot].proc.as, va, (uint64_t)(uintptr_t)page, ks_leaf_of(prot)) != 0
-               ? -1 : 0;
+    vibeos_vmspace_t v = ks_vm(slot);
+
+    return ks_map_page_vm(&v, va, page, prot);
 }
 
 void ks_page_unhold(void *page) {
@@ -520,11 +525,18 @@ void ks_page_unhold(void *page) {
  * the 512 GiB of PML4 slot 1 - and nowhere else. The low window, where Linux
  * programs are linked, is carved out of the kernel's identity map a page at a
  * time, over physical memory reserved for exactly the image that lives there;
- * it is not somewhere to put an arbitrary mapping. */
+ * it is not somewhere to put an arbitrary mapping - but for a Windows program,
+ * which has no image there and asks for memory below four gigabytes, it is the
+ * one place there is (ks_low_arena, WO-001). */
 int ks_user_fixed_ok(uint64_t base, uint64_t len) {
     const uint64_t lo = VIBEOS_HW_USER_BASE, hi = VIBEOS_HW_USER_BASE + (512ull << 30);
 
     return base >= lo && len <= hi - lo && base <= hi - len;
+}
+
+void ks_low_arena(uint64_t *lo, uint64_t *hi) {
+    *lo = VIBEOS_HW_LOW_USER_BASE;
+    *hi = VIBEOS_HW_LOW_USER_LIMIT;
 }
 
 int ks_map_user_pages(int slot, uint64_t va, uint64_t pages) {

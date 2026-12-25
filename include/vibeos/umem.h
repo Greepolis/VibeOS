@@ -68,11 +68,17 @@ vibeos_file_t *vibeos_umem_hidden_file(const char *stem, long *err);
  * nothing: 0, or a negative errno with nothing mapped. Under the mm lock. */
 long vibeos_umem_map_file(int me, vibeos_procstate_t *ps, uint64_t base, uint64_t len,
                           vibeos_file_t *f, uint64_t off, int shared, const vibeos_vma_t *t);
+/* The same into an address space that need not be the caller's. */
+long vibeos_umem_map_file_vm(vibeos_vmspace_t *v, vibeos_procstate_t *ps, uint64_t base, uint64_t len,
+                             vibeos_file_t *f, uint64_t off, int shared, const vibeos_vma_t *t);
 
 /* Give the pages of [addr, end) that exist the protection `prot`: present
  * ones, swapped ones, copy-on-write ones as the page-table layer keeps each.
  * The region list is the caller's to have changed first. */
 void vibeos_umem_protect_pages(int me, uint64_t addr, uint64_t end, vibeos_prot_t prot);
 void vibeos_umem_protect_vm(vibeos_vmspace_t *v, uint64_t addr, uint64_t end, vibeos_prot_t prot);
+/* Have the next store to each page of [addr, end) copy it, or undo that
+ * (vibeos_vmspace_set_copied); protected after, as the program asked. */
+void vibeos_umem_copied_vm(vibeos_vmspace_t *v, uint64_t addr, uint64_t end, int on, int shared);
 
 #endif

@@ -248,10 +248,28 @@ typedef struct {
 /* The handle must grant `need`; the pseudo-handle for oneself grants all. */
 uint32_t nt_mm_get(uint64_t process, uint32_t need, nt_mm_t *m);
 void nt_mm_put(nt_mm_t *m);
+/* The mm lock of the process held: nonzero when the wait was interrupted. */
+int nt_mm_lock(vibeos_procstate_t *ps);
+/* Where the kernel may place an allocation it chooses the address of: at or
+ * above `lo`, ending at or below `hi` (0: anywhere), at a multiple of `align`
+ * (0: 64 KiB). NtAllocateVirtualMemoryEx's MEM_ADDRESS_REQUIREMENTS. */
+typedef struct {
+    uint64_t lo;
+    uint64_t hi;
+    uint64_t align;
+} nt_place_t;
+
+/* PAGE_WRITECOPY, executable or not. */
+int nt_copies(uint32_t protect);
+/* The ceiling ZeroBits sets, for a value a service has let through: 0 is none. */
+uint64_t nt_zero_bits_top(uint64_t zero_bits);
+/* The extended parameters: the place, the attribute flags, the image's machine. */
+uint32_t nt_ext_params(uint64_t params_u, uint64_t count, nt_place_t *at, uint32_t *attributes,
+                       uint32_t *machine);
 uint32_t nt_mm_alloc_rw(nt_mm_t *m, uint64_t size, uint64_t *base);
 /* A thread's stack: `reserve` bytes at *base, the last `commit` committed and
  * the page below them a guard. */
-uint32_t nt_mm_alloc_stack(nt_mm_t *m, uint64_t reserve, uint64_t commit, uint64_t *base);
+uint32_t nt_mm_alloc_stack(nt_mm_t *m, uint64_t zero_bits, uint64_t reserve, uint64_t commit, uint64_t *base);
 void nt_mm_free(nt_mm_t *m, uint64_t base, uint64_t size);
 /* The ending thread's stack and TEB, given back. Only from its own exit. */
 void nt_thread_memory_release(int slot);

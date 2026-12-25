@@ -2163,9 +2163,11 @@ static void t_nt_chroot(void) {
 
 /* NtCreateThreadEx(handle, access, attributes, process, start, param, flags,
  * zero bits, stack size, maximum stack, attribute list). */
+static uint64_t g_thread_zero_bits;
+
 static long create_thread(uint64_t *h, uint64_t start, uint64_t param, uint64_t max_stack) {
     uint64_t out = kf_ualloc(8);
-    uint64_t rest[7] = { start, param, 0, 0, 0, max_stack, 0 };
+    uint64_t rest[7] = { start, param, 0, g_thread_zero_bits, 0, max_stack, 0 };
     long r;
 
     kf_next_sp(stack_args(rest, 7));
@@ -2189,6 +2191,15 @@ static void t_thread_nproc(void) {
     ks_ps(me)->cred.uid = ks_ps(me)->cred.euid = 0u;
     expect(create_thread(&h, kf_ualloc(16), 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
            "and the superuser is not counted against it");
+    g_thread_zero_bits = 25u;
+    expect(create_thread(&h, kf_ualloc(16), 0, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER_3),
+           "ZeroBits that are neither a count nor a mask");
+    g_thread_zero_bits = 3u;
+    expect(vibeos_vma_find(&ks_ps(me)->mm->vmas, 0x00400000u) == 0 &&
+               create_thread(&h, kf_ualloc(16), 0, 0x100000u) == ST(VIBEOS_STATUS_SUCCESS) &&
+               vibeos_vma_find(&ks_ps(me)->mm->vmas, 0x00400000u) != 0,
+           "a thread whose stack is asked for below half a gigabyte has it there (WO-001)");
+    g_thread_zero_bits = 0u;
 }
 
 /* W5 step 1: a thread is a task of the process, started at ntdll's entry with
@@ -3181,8 +3192,18 @@ static void t_sections(void) {
                        vibeos_vma_find(&ks_ps(ks_current())->mm->vmas, base + 0x2000u) != 0,
                    "an image is unmapped whole, over the hole between its sections, and no other");
         }
-        expect(map_view(sh, 4, &base, &size) == ST(VIBEOS_STATUS_INVALID_HANDLE),
-               "into another process: W6's");
+        expect(map_view(sh, 0xBAD0u, &base, &size) == ST(VIBEOS_STATUS_INVALID_HANDLE),
+               "into a process no handle names");
+        {
+            uint64_t cid = kf_ualloc(16), ho = kf_ualloc(8), b = 0, z = 0;
+
+            (void)kf_spawn(63, 63);
+            ((uint64_t *)kf_uptr(cid))[0] = 63u;
+            ((uint64_t *)kf_uptr(cid))[1] = 0u;
+            expect(nt(VIBEOS_NT_NR_NtOpenProcess, ho, 0x0008u, 0, cid, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       map_view(sh, *(uint64_t *)kf_uptr(ho), &b, &z) == ST(VIBEOS_STATUS_NOT_IMPLEMENTED) && b == 0u,
+                   "an image into another process is refused, and not mapped here instead");
+        }
         expect(nt(VIBEOS_NT_NR_NtClose, sh, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
                "and the section closes");
 
@@ -3285,11 +3306,21 @@ static void t_blocks(void) {
            "the PEB: the program, the parameters, Windows 10, session 1");
     expect(rd64(rupp + VIBEOS_RUPP_STD_INPUT) == 4u && rd64(rupp + VIBEOS_RUPP_STD_OUTPUT) == 8u &&
            rd64(rupp + VIBEOS_RUPP_STD_ERROR) == 12u, "the standard handles");
-    expect(ustr_is(pages, base, VIBEOS_NT_BLOCK_PARAMS + VIBEOS_RUPP_IMAGE_PATH, "/win/hello.exe"),
-           "the image path, in UTF-16");
+    expect(ustr_is(pages, base, VIBEOS_NT_BLOCK_PARAMS + VIBEOS_RUPP_IMAGE_PATH, "C:\\win\\hello.exe"),
+           "the image path, as Windows spells it");
     expect(ustr_is(pages, base, VIBEOS_NT_BLOCK_PARAMS + VIBEOS_RUPP_COMMAND_LINE,
                    "\"C:\\a b.exe\" x"),
            "the command line: arguments joined, the one with a space quoted");
+    s.image_path = "/usr/lib/windows/system32/cmd.exe";
+    expect(vibeos_nt_build_blocks(pages, base, &s) == 0 &&
+               ustr_is(pages, base, VIBEOS_NT_BLOCK_PARAMS + VIBEOS_RUPP_IMAGE_PATH,
+                       "C:\\Windows\\system32\\cmd.exe"),
+           "the system's directory has its Windows name");
+    s.image_path = "/usr/lib/windowsapps/x.exe";
+    expect(vibeos_nt_build_blocks(pages, base, &s) == 0 &&
+               ustr_is(pages, base, VIBEOS_NT_BLOCK_PARAMS + VIBEOS_RUPP_IMAGE_PATH,
+                       "C:\\usr\\lib\\windowsapps\\x.exe"),
+           "and a directory whose name only begins like it keeps its own");
     memset(longarg, 'a', sizeof(longarg) - 1u);
     s.argv = big;
     expect(vibeos_nt_build_blocks(pages, base, &s) != 0,
@@ -4865,8 +4896,33 @@ static void t_placeholders(void) {
            "and the arena below it still placed from");
     p3 = 0;
     expect(valloc_ex(&p3, &s, VIBEOS_NT_MEM_RESERVE, VIBEOS_NT_PAGE_READWRITE,
-                     requirements(0, 0x20001000u - 1u, 0), 1) == ST(VIBEOS_STATUS_NO_MEMORY),
-           "a ceiling below the arena cannot be met (the ZeroBits gap)");
+                     requirements(0, 0x00900000u - 1u, 0), 1) == ST(VIBEOS_STATUS_SUCCESS) &&
+               p3 == 0x00400000u,
+           "a ceiling below the arena: from the bottom of what there is under it (WO-001)");
+    p2 = 0;
+    expect(valloc_ex(&p2, &s, VIBEOS_NT_MEM_RESERVE, VIBEOS_NT_PAGE_READWRITE,
+                     requirements(0, 0x00900000u - 1u, 0x40000u), 1) == ST(VIBEOS_STATUS_SUCCESS) &&
+               p2 == 0x00440000u,
+           "the next past the first, at the alignment asked for");
+    p1 = 0;
+    xs = 0x100000u;
+    expect(valloc_ex(&p1, &xs, VIBEOS_NT_MEM_RESERVE, VIBEOS_NT_PAGE_READWRITE,
+                     requirements(0, ks_mmap_base() + 0x7FFFFu, 0), 1) == ST(VIBEOS_STATUS_NO_MEMORY),
+           "a ceiling inside the arena is kept to as well");
+    expect(valloc(&p1, &xs, 11, VIBEOS_NT_MEM_RESERVE, VIBEOS_NT_PAGE_READWRITE) ==
+               ST(VIBEOS_STATUS_NO_MEMORY),
+           "ZeroBits that leave no room under the window");
+    xs = 0x100000u;
+    expect(valloc(&p1, &xs, 0x00400001u, VIBEOS_NT_MEM_RESERVE, VIBEOS_NT_PAGE_READWRITE) ==
+               ST(VIBEOS_STATUS_SUCCESS) && p1 >= 0x00400000u && p1 + xs <= 0x00800000u && p1 > p2,
+           "ZeroBits that are a mask, in the first gap that fits");
+    a = p1;
+    p1 = 0;
+    xs = 0x800000u;
+    expect(valloc(&p1, &xs, 3, VIBEOS_NT_MEM_RESERVE, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_NO_MEMORY),
+           "and more than is left there is no memory");
+    xs = 0;
+    expect(vfree(&a, &xs, VIBEOS_NT_MEM_RELEASE) == ST(VIBEOS_STATUS_SUCCESS), "the low range is given back");
     expect(kf_uaccess_under_mm() == 0u,
            "no store into the program's memory under its own mm lock");
 }
@@ -4910,6 +4966,23 @@ static long sec_map(uint64_t sec, uint64_t *base, uint64_t off, uint64_t *size, 
     *(uint64_t *)kf_uptr(s) = *size;
     kf_next_sp(stack_args(rest, 6));
     r = nt(VIBEOS_NT_NR_NtMapViewOfSection, sec, VIBEOS_NT_CURRENT_PROCESS, b, 0, 0);
+    *base = *(uint64_t *)kf_uptr(b);
+    *size = *(uint64_t *)kf_uptr(s);
+    return r;
+}
+
+/* NtMapViewOfSectionEx, into `process`. */
+static long sec_map_ex(uint64_t sec, uint64_t process, uint64_t *base, uint64_t off, uint64_t *size, uint32_t type,
+                       uint32_t protect, uint64_t params, uint32_t count) {
+    uint64_t b = kf_ualloc(8), s = kf_ualloc(8), o = kf_ualloc(8);
+    uint64_t rest[5] = { s, type, protect, params, count };
+    long r;
+
+    *(uint64_t *)kf_uptr(b) = *base;
+    *(uint64_t *)kf_uptr(s) = *size;
+    *(uint64_t *)kf_uptr(o) = off;
+    kf_next_sp(stack_args(rest, 5));
+    r = nt(VIBEOS_NT_NR_NtMapViewOfSectionEx, sec, process, b, o, 0);
     *base = *(uint64_t *)kf_uptr(b);
     *size = *(uint64_t *)kf_uptr(s);
     return r;
@@ -5045,6 +5118,108 @@ static void t_io_completion(void) {
     }
 }
 
+/* Wine 9.0's test_NtMapViewOfSectionEx, and what it does not ask: the view is
+ * another process's, of the same memory, and goes when that process is told. */
+static void t_section_ex(void) {
+    const uint64_t here = VIBEOS_NT_CURRENT_PROCESS;
+    uint64_t cid = kf_ualloc(16), out = kf_ualloc(8), two = kf_ualloc(32), sec, h, ro, b = 0, z, x, far = 0;
+    vibeos_nt_mem_ext_param_t *p2 = kf_uptr(two);
+    int me = fresh(48), other = kf_spawn(49, 49);
+    uint8_t q = 'E', w = 'W', y = 0;
+
+    expect(sec_create(&sec, 0, 0x40000u, VIBEOS_NT_PAGE_READWRITE, 0x08000000u, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "a section of memory");
+    z = 0x1000u;
+    expect(sec_map_ex(sec, 0, &b, 0, &z, 0, VIBEOS_NT_PAGE_READWRITE, 0, 0) == ST(VIBEOS_STATUS_INVALID_HANDLE),
+           "into no process");
+    expect(sec_map_ex(sec, here, &b, 0, &z, 0, VIBEOS_NT_PAGE_READWRITE, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               b != 0u && (b & 0xFFFFu) == 0u && z == 0x1000u && kf_poke(b + 5u, &q, 1) == 0,
+           "a page of it, at 64 KiB");
+    x = b;
+    z = 0;
+    expect(sec_map_ex(sec, here, &x, 0, &z, 0, VIBEOS_NT_PAGE_READWRITE, 0, 0) ==
+               ST(VIBEOS_STATUS_CONFLICTING_ADDRESSES) &&
+               sec_map_ex(sec, here, &x, 1, &z, 0, VIBEOS_NT_PAGE_READWRITE, 0, 0) ==
+                   ST(VIBEOS_STATUS_MAPPED_ALIGNMENT) &&
+               (x = b + 0x1000u, sec_map_ex(sec, here, &x, 0, &z, 0, VIBEOS_NT_PAGE_READWRITE, 0, 0)) ==
+                   ST(VIBEOS_STATUS_MAPPED_ALIGNMENT) &&
+               sec_map_ex(sec, here, &x, 0, &z, 0x40000000u, VIBEOS_NT_PAGE_READWRITE, 0, 0) ==
+                   ST(VIBEOS_STATUS_INVALID_PARAMETER),
+           "where something is, at an odd offset or address, and rounded to a page");
+    x = 0;
+    z = 0x40000u;
+    expect(sec_map_ex(sec, here, &x, 0, &z, 0, VIBEOS_NT_PAGE_READWRITE, requirements(0, 0x00900000u - 1u, 0), 1) ==
+               ST(VIBEOS_STATUS_SUCCESS) && x != 0u && x + z <= 0x00900000u && kf_peek(x + 5u, &y, 1) == 0 && y == 'E',
+           "under a ceiling, the whole of it");
+    expect(sec_map_ex(sec, here, &x, 0, &z, 0, VIBEOS_NT_PAGE_READWRITE, requirements(0, 0x00900000u - 1u, 0), 1) ==
+               ST(VIBEOS_STATUS_INVALID_PARAMETER) && sec_unmap(x) == ST(VIBEOS_STATUS_SUCCESS),
+           "but not with an address named too");
+    p2[0] = p2[1] = *(vibeos_nt_mem_ext_param_t *)kf_uptr(requirements(0, 0, 0));
+    x = 0;
+    expect(sec_map_ex(sec, here, &x, 0, &z, 0, VIBEOS_NT_PAGE_READWRITE, two, 2) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
+           "one kind of parameter twice");
+
+    ((uint64_t *)kf_uptr(cid))[0] = 49u;
+    ((uint64_t *)kf_uptr(cid))[1] = 0u;
+    (void)nt(VIBEOS_NT_NR_NtOpenProcess, out, 0x0008u, 0, cid, 0);
+    h = *(uint64_t *)kf_uptr(out);
+    (void)nt(VIBEOS_NT_NR_NtOpenProcess, out, 0x0010u, 0, cid, 0);
+    ro = *(uint64_t *)kf_uptr(out);
+    z = 0x1000u;
+    expect(sec_map_ex(sec, ro, &far, 0, &z, 0, VIBEOS_NT_PAGE_READWRITE, 0, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED),
+           "into a process through a handle that may only read it");
+    x = 0;
+    expect(sec_map_ex(sec, here, &x, 0, &z, 0, VIBEOS_NT_PAGE_READWRITE, requirements(0, 0, 0x10000u), 1) ==
+               ST(VIBEOS_STATUS_INVALID_PARAMETER),
+           "a view is not asked for at an alignment");
+    /* A file's bytes, in a process that did not open it. */
+    {
+        uint64_t fh = 0, sf = 0;
+
+        kf_fs_add("/win", 0, 0, 1);
+        kf_fs_add("/win/view.txt", "a view", 6, 0);
+        expect(open_file(&fh, 0x00120089u, "\\??\\C:\\win\\view.txt") == ST(VIBEOS_STATUS_SUCCESS) &&
+                   sec_create(&sf, 0, 0, VIBEOS_NT_PAGE_READONLY, 0x08000000u, fh) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   (z = 0, sec_map_ex(sf, h, &far, 0, &z, 0, VIBEOS_NT_PAGE_READONLY, 0, 0)) ==
+                       ST(VIBEOS_STATUS_SUCCESS) && z == 0x1000u,
+               "a file's view in another process");
+        kf_set_current(other);
+        y = 1;
+        expect(kf_peek(far + 5u, &y, 1) == 0 && y == 'w' && kf_peek(far + 6u, &y, 1) == 0 && y == 0 &&
+                   kf_poke(far, &w, 1) != 0,
+               "read there, zeros after it, and not written");
+        kf_set_current(me);
+        expect(nt(VIBEOS_NT_NR_NtUnmapViewOfSection, h, far, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS), "and unmapped");
+        far = 0;
+        z = 0x1000u;
+    }
+    expect(sec_map_ex(sec, h, &far, 0, &z, 0, VIBEOS_NT_PAGE_WRITECOPY, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "a copy-on-write view in another process");
+    kf_set_current(other);
+    y = 0;
+    expect(kf_peek(far + 5u, &y, 1) == 0 && y == 'E' && kf_poke(far + 5u, &w, 1) == 0, "where it is read and stored");
+    kf_set_current(me);
+    expect(kf_peek(b + 5u, &y, 1) == 0 && y == 'E' &&
+               nt(VIBEOS_NT_NR_NtUnmapViewOfSection, h, far, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "and the store is that process's alone");
+    far = 0;
+    expect(sec_map_ex(sec, h, &far, 0, &z, 0, VIBEOS_NT_PAGE_READWRITE, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               vibeos_vma_find(&ks_ps(other)->mm->vmas, far) != 0,
+           "a view in another process");
+    kf_set_current(other);
+    y = 0;
+    expect(kf_peek(far + 5u, &y, 1) == 0 && y == 'E' && (q = 'F', kf_poke(far + 6u, &q, 1)) == 0,
+           "which reads what was stored here");
+    kf_set_current(me);
+    expect(kf_peek(b + 6u, &y, 1) == 0 && y == 'F', "and whose stores come back");
+    expect(nt(VIBEOS_NT_NR_NtUnmapViewOfSection, ro, far, 0, 0, 0) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               nt(VIBEOS_NT_NR_NtUnmapViewOfSection, h, far, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               vibeos_vma_find(&ks_ps(other)->mm->vmas, far) == 0 &&
+               vibeos_vma_find(&ks_ps(me)->mm->vmas, b) != 0,
+           "unmapped there and not here");
+    expect(g_kf_aspace_pins == 0, "and no address space is still held");
+}
+
 static void t_data_sections(void) {
     vibeos_nt_section_basic_t sb;
     vibeos_nt_memory_basic_t m;
@@ -5093,6 +5268,16 @@ static void t_data_sections(void) {
                kf_peek(b3 + 0x1234u, &y, 1) == 0 && y == 'W',
            "a copy-on-write view starts with the section's bytes and keeps its stores");
 
+    /* A view that writes the section, made one that copies and back. */
+    {
+        uint32_t old = 0;
+
+        expect(vprotect(b2 + 0x3000u, 0x2000u, VIBEOS_NT_PAGE_WRITECOPY, &old) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   kf_poke(b2 + 0x4000u, &w, 1) == 0 && kf_peek(b1 + 0x4000u, &y, 1) == 0 && y == 0 &&
+                   vprotect(b2 + 0x3000u, 0x2000u, VIBEOS_NT_PAGE_READWRITE, &old) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   kf_poke(b2 + 0x3000u, &w, 1) == 0 && kf_peek(b1 + 0x3000u, &y, 1) == 0 && y == 'W',
+               "copying undone: a page not written is the section's again");
+    }
     x = b3;
     xs = 0x1000u;
     expect(valloc(&x, &xs, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_WRITECOPY) == ST(VIBEOS_STATUS_SUCCESS),
@@ -5121,6 +5306,8 @@ static void t_data_sections(void) {
         expect(sec_map(s2, &bo, ~0ull, &zo, VIBEOS_NT_PAGE_READONLY) == ST(VIBEOS_STATUS_SUCCESS) &&
                    kf_peek(bo + 0x1234u, &y, 1) == 0 && y == 'Q' && kf_poke(bo, &q, 1) != 0,
                "a read-only view through it: the same bytes, and no store");
+        expect((vibeos_vma_find(&ks_ps(ks_current())->mm->vmas, bo)->prot & VIBEOS_PROT_NOWRITE) != 0,
+               "and its region says it may never have one (H-033)");
         bx = 0;
         zx = 0;
         expect(sec_map(s2, &bx, ~0ull, &zx, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_ACCESS_DENIED),
@@ -5131,11 +5318,31 @@ static void t_data_sections(void) {
             expect(vprotect(bo, 0x1000u, VIBEOS_NT_PAGE_READWRITE, &old) == ST(VIBEOS_STATUS_SECTION_PROTECTION) &&
                        vprotect(bo, 0x1000u, VIBEOS_NT_PAGE_EXECUTE_READ, &old) == ST(VIBEOS_STATUS_SECTION_PROTECTION),
                    "a view is given no more than it was mapped with");
-            /* The page is the section's own, so copy-on-write would be a store
-             * into the section. */
-            expect(vprotect(bo, 0x1000u, VIBEOS_NT_PAGE_WRITECOPY, &old) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
-                       kf_poke(bo, &q, 1) != 0 && kf_peek(b1, &y, 1) == 0 && y != q,
-                   "nor makes its read-only view writable afterwards (H-033's ceiling)");
+            /* A store that copies is no store into the section (WO-077). */
+            expect(vprotect(bo, 0x3000u, VIBEOS_NT_PAGE_WRITECOPY, &old) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       old == VIBEOS_NT_PAGE_READONLY && kf_poke(b1 + 2u, &w, 1) == 0 &&
+                       kf_peek(bo + 2u, &y, 1) == 0 && y == 'W',
+                   "a read-only view may copy when it is written: until then the section's pages");
+            expect(kf_poke(bo + 0x1000u, &q, 1) == 0 && kf_peek(bo + 0x1000u, &y, 1) == 0 && y == 'Q' &&
+                       kf_peek(b1 + 0x1000u, &y, 1) == 0 && y == 0 && kf_peek(bo + 0x1234u, &y, 1) == 0 && y == 'Q',
+                   "and its stores are its own (H-033's ceiling)");
+            expect(vquery(bo, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) && m.region_size == 0x1000u &&
+                       m.protect == VIBEOS_NT_PAGE_WRITECOPY &&
+                       vquery(bo + 0x1000u, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       m.region_size == 0x1000u && m.protect == VIBEOS_NT_PAGE_READWRITE &&
+                       vquery(bo + 0x2000u, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       m.region_size == 0x1000u && m.protect == VIBEOS_NT_PAGE_WRITECOPY,
+                   "a page that was written says so, and it alone");
+            expect(vprotect(bo + 0x1000u, 0x1000u, VIBEOS_NT_PAGE_READONLY, &old) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       old == VIBEOS_NT_PAGE_READWRITE &&
+                       vprotect(bo + 0x1000u, 0x1000u, VIBEOS_NT_PAGE_WRITECOPY, &old) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       vquery(bo + 0x1000u, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       m.protect == VIBEOS_NT_PAGE_READWRITE,
+                   "copied once, it is the program's: asked to copy again it is written");
+            expect(vprotect(bo, 0x3000u, VIBEOS_NT_PAGE_READONLY, &old) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       kf_poke(bo, &q, 1) != 0 && kf_poke(b1 + 2u, &q, 1) == 0 && kf_peek(bo + 2u, &y, 1) == 0 &&
+                       y == 'Q',
+                   "read-only again: what was not copied is the section's still");
         }
         expect(sec_unmap(bo) == ST(VIBEOS_STATUS_SUCCESS), "and the view goes");
     }
@@ -5282,7 +5489,10 @@ static void t_data_sections(void) {
     zx = 0;
     expect(sec_map(s3, &bx, ~0ull, &zx, VIBEOS_NT_PAGE_WRITECOPY) == ST(VIBEOS_STATUS_SUCCESS) &&
                zx == 0x1000u && kf_peek(bx, text, 12) == 0 && memcmp(text, "twelve bytes", 12) == 0 &&
-               kf_peek(bx + 12u, &y, 1) == 0 && y == 0 && kf_poke(bx, &w, 1) == 0,
+               kf_peek(bx + 12u, &y, 1) == 0 && y == 0 &&
+               vquery(bx, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) && m.protect == VIBEOS_NT_PAGE_WRITECOPY &&
+               kf_poke(bx, &w, 1) == 0 && vquery(bx, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) &&
+               m.protect == VIBEOS_NT_PAGE_READWRITE,
            "its view holds the file's bytes, zeros after them, and takes a store of its own");
     x = bx;
     xs = 0x1000u;
@@ -5708,6 +5918,7 @@ int test_nt_abi(void) {
     t_reg_rights();
     t_placeholders();
     t_data_sections();
+    t_section_ex();
     t_io_completion();
     t_alert_by_thread_id();
     return g_fail ? -1 : 0;

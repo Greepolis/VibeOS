@@ -221,12 +221,17 @@ int ks_demand_fill(int slot, uint64_t va);
  * share_page - at `va`. The mapping takes its own reference; the caller still
  * has the one the page came with, and gives it back with ks_page_unhold. */
 int ks_map_page(int slot, uint64_t va, void *page, vibeos_prot_t prot);
+/* The same in an address space held some other way: another process's, pinned. */
+int ks_map_page_vm(vibeos_vmspace_t *v, uint64_t va, void *page, vibeos_prot_t prot);
 void ks_page_unhold(void *page);
 int ks_map_user_pages(int slot, uint64_t va, uint64_t pages);
 /* May a program place a mapping of `len` bytes at `base`, an address it chose?
  * The architecture's policy on where user memory may be: a personality asks,
  * for a mapping at a fixed address, and never decides. */
 int ks_user_fixed_ok(uint64_t base, uint64_t len);
+/* Where memory below four gigabytes may be placed, for a caller that has to
+ * have it there: [*lo, *hi). Small, and never what a program names. */
+void ks_low_arena(uint64_t *lo, uint64_t *hi);
 void ks_tlb_drain(void);
 void ks_tlb_flush_page(uint64_t va);
 void ks_pageinfo(int slot, uint64_t va, vibeos_pageinfo_t *out);
