@@ -67,14 +67,29 @@ void vibeos_nt_abi_init(void);
 
 /* ---- what a process finds in its own memory when it starts -------------------
  *
- * Five pages the loader maps read-write at a fixed address: the PEB, the
- * process parameters with their strings, and the first thread's TEB. Built here,
+ * Pages the loader maps read-write at a fixed address: the PEB, the first
+ * thread's TEB, and the process parameters with their strings and the
+ * environment, as many pages as those take. Built here,
  * portably, into pages the caller has zeroed and will map; every pointer stored
  * in them is the user address the program will see. */
-#define VIBEOS_NT_BLOCK_PAGES 5u
 #define VIBEOS_NT_BLOCK_PEB 0x0000u      /* one page                         */
-#define VIBEOS_NT_BLOCK_PARAMS 0x1000u   /* two pages: fields, then strings  */
-#define VIBEOS_NT_BLOCK_TEB 0x3000u      /* two pages: x64's TEB is 0x1838   */
+#define VIBEOS_NT_BLOCK_TEB 0x1000u      /* two pages: x64's TEB is 0x1838   */
+#define VIBEOS_NT_BLOCK_PARAMS 0x3000u   /* the rest: fields, then strings   */
+/* At most: an exec's arguments and environment, 64 KiB each, in UTF-16. */
+#define VIBEOS_NT_BLOCK_PAGES 80u
+
+/* What a Windows program that starts another hands it, and an exec has no
+ * place for, crosses as entries at the head of the environment. The first says
+ * which process it is meant for: a Linux program in between hands its
+ * environment on to whatever it starts. None of them reaches the program. */
+#define VIBEOS_NT_CARRY "=VibeOS:"
+#define VIBEOS_NT_CARRY_FOR 'f'          /* the pid, eight hex digits        */
+#define VIBEOS_NT_CARRY_LINE 'c'         /* the command line as written      */
+#define VIBEOS_NT_CARRY_DIR 'p'          /* the current directory            */
+#define VIBEOS_NT_CARRY_TITLE 't'
+#define VIBEOS_NT_CARRY_DESKTOP 'd'
+#define VIBEOS_NT_CARRY_SHELL 's'
+#define VIBEOS_NT_CARRY_WINDOW 'w'       /* StartingX to ShowWindowFlags     */
 
 typedef struct {
     uint64_t image_base;      /* the program, as PEB.ImageBaseAddress          */
@@ -84,14 +99,17 @@ typedef struct {
     uint32_t processors;
     uint64_t std_handle[3];   /* input, output, error                          */
     const char *image_path;   /* as exec was given it                          */
-    const char *const *argv;  /* joined into the command line                  */
+    const char *const *argv;  /* joined into the command line, if none came    */
+    const char *const *envp;  /* may be null; the environment, when a Windows
+                               * program made this process (VIBEOS_NT_CARRY)   */
 } vibeos_nt_start_t;
 
-/* 0, or -1 if the strings do not fit in the parameters' pages. `pages` are the
- * kernel's pointers to the five pages, in order; `base` is where the first will
- * be mapped. */
-int vibeos_nt_build_blocks(uint8_t *const pages[VIBEOS_NT_BLOCK_PAGES], uint64_t base,
-                           const vibeos_nt_start_t *s);
+/* How many pages the blocks take for `s`, or 0 if more than there are. */
+uint32_t vibeos_nt_block_pages(const vibeos_nt_start_t *s);
+
+/* 0, or -1 if the strings do not fit in the `n` pages. `pages` are the kernel's
+ * pointers to them, in order; `base` is where the first will be mapped. */
+int vibeos_nt_build_blocks(uint8_t *const *pages, uint32_t n, uint64_t base, const vibeos_nt_start_t *s);
 
 /* The counts the boot reports: services asked for that are not written yet,
  * services refused by decision, and the last of the first kind. */
@@ -122,5 +140,8 @@ void vibeos_nt_thread_exit(int slot);
  * creation, alone: bytes written to `out`, the NUL included, or -1. For the
  * host tests (#144). */
 long vibeos_nt_spawn_utf8(uint64_t u, uint32_t n, uint8_t *out, uint32_t cap);
+
+/* A command line split into arguments, in place. */
+uint32_t vibeos_nt_spawn_split(uint8_t *b, uint32_t from, uint32_t *args, uint32_t max);
 
 #endif

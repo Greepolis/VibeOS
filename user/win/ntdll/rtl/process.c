@@ -12,11 +12,6 @@
 
 #include "rtl_internal.h"
 
-#define RUPP_WINDOW_TITLE 0x0B0u
-#define RUPP_DESKTOP_INFO 0x0C0u
-#define RUPP_SHELL_INFO 0x0D0u
-#define RUPP_RUNTIME_DATA 0x0E0u
-#define RUPP_ENVIRONMENT_SIZE 0x3F0u
 
 /* The current process's string at `field`, as a UNICODE_STRING, or null. */
 static const vibeos_ustring_t *proc_ustr(uint32_t field) {
@@ -62,8 +57,8 @@ RTL_API void *RtlNormalizeProcessParams(void *params) {
     uint8_t *b = (uint8_t *)params;
     static const uint32_t fields[] = { VIBEOS_RUPP_CURDIR_PATH, VIBEOS_RUPP_DLL_PATH,
                                        VIBEOS_RUPP_IMAGE_PATH, VIBEOS_RUPP_COMMAND_LINE,
-                                       RUPP_WINDOW_TITLE, RUPP_DESKTOP_INFO, RUPP_SHELL_INFO,
-                                       RUPP_RUNTIME_DATA };
+                                       VIBEOS_RUPP_WINDOW_TITLE, VIBEOS_RUPP_DESKTOP_INFO, VIBEOS_RUPP_SHELL_INFO,
+                                       VIBEOS_RUPP_RUNTIME_DATA };
     uint32_t i;
 
     if (b && !(*(uint32_t *)(void *)(b + VIBEOS_RUPP_FLAGS) & VIBEOS_RUPP_FLAG_NORMALIZED)) {
@@ -85,8 +80,8 @@ RTL_API void *RtlDeNormalizeProcessParams(void *params) {
     uint8_t *b = (uint8_t *)params;
     static const uint32_t fields[] = { VIBEOS_RUPP_CURDIR_PATH, VIBEOS_RUPP_DLL_PATH,
                                        VIBEOS_RUPP_IMAGE_PATH, VIBEOS_RUPP_COMMAND_LINE,
-                                       RUPP_WINDOW_TITLE, RUPP_DESKTOP_INFO, RUPP_SHELL_INFO,
-                                       RUPP_RUNTIME_DATA };
+                                       VIBEOS_RUPP_WINDOW_TITLE, VIBEOS_RUPP_DESKTOP_INFO, VIBEOS_RUPP_SHELL_INFO,
+                                       VIBEOS_RUPP_RUNTIME_DATA };
     uint32_t i;
 
     if (b && (*(uint32_t *)(void *)(b + VIBEOS_RUPP_FLAGS) & VIBEOS_RUPP_FLAG_NORMALIZED)) {
@@ -154,16 +149,16 @@ RTL_API NTSTATUS_T RtlCreateProcessParametersEx(void **result, const vibeos_ustr
     put_ustr(b, VIBEOS_RUPP_DLL_PATH, &at, dllpath);
     put_ustr(b, VIBEOS_RUPP_IMAGE_PATH, &at, image);
     put_ustr(b, VIBEOS_RUPP_COMMAND_LINE, &at, cmdline);
-    put_ustr(b, RUPP_WINDOW_TITLE, &at, title);
-    put_ustr(b, RUPP_DESKTOP_INFO, &at, desktop);
-    put_ustr(b, RUPP_SHELL_INFO, &at, shell);
-    put_ustr(b, RUPP_RUNTIME_DATA, &at, runtime);
+    put_ustr(b, VIBEOS_RUPP_WINDOW_TITLE, &at, title);
+    put_ustr(b, VIBEOS_RUPP_DESKTOP_INFO, &at, desktop);
+    put_ustr(b, VIBEOS_RUPP_SHELL_INFO, &at, shell);
+    put_ustr(b, VIBEOS_RUPP_RUNTIME_DATA, &at, runtime);
     if (envb) {
         for (i = 0; i < envb; i++) {
             b[at + i] = ((const uint8_t *)env)[i];
         }
         rtl_wr64(b, VIBEOS_RUPP_ENVIRONMENT, (uint64_t)(uintptr_t)(b + at));
-        rtl_wr64(b, RUPP_ENVIRONMENT_SIZE, envb);
+        rtl_wr64(b, VIBEOS_RUPP_ENVIRONMENT_SIZE, envb);
     }
     if (pp) {   /* the standard handles: the creator's */
         rtl_wr64(b, VIBEOS_RUPP_STD_INPUT, rtl_rd64(pp, VIBEOS_RUPP_STD_INPUT));

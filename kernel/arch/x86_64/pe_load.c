@@ -374,13 +374,25 @@ int hw_pe_map_images(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *hdr,
 }
 
 int hw_pe_start_blocks(hw_proc_t *p, hw_procstate_t *ps, uint64_t exe_base,
-                       const char *const *argv, const char *path) {
+                       const char *const *argv, const char *const *envp, const char *path) {
     uint8_t *pages[VIBEOS_NT_BLOCK_PAGES];
     vibeos_nt_start_t s;
     int cur = hw_current_task();
-    uint32_t i, k, mask;
+    uint32_t i, k, mask, count;
 
-    for (i = 0; i < VIBEOS_NT_BLOCK_PAGES; i++) {
+    _Static_assert(VIBEOS_HW_NT_BLOCK + VIBEOS_NT_BLOCK_PAGES * 4096ull <= VIBEOS_HW_USER_MMAP_BASE,
+                   "the blocks end before the mapping area");
+    for (i = 0; i < (uint32_t)sizeof(s); i++) {
+        ((uint8_t *)(void *)&s)[i] = 0;
+    }
+    s.image_path = path;
+    s.argv = argv;
+    s.envp = envp;
+    count = vibeos_nt_block_pages(&s);
+    if (count == 0u) {
+        return hw_exec_refuse(VIBEOS_EXEC_ARGS_TOO_LARGE, path, "nt_parameters");
+    }
+    for (i = 0; i < count; i++) {
         uint8_t *page = (uint8_t *)hw_alloc_page();
 
         if (!page) {
@@ -398,19 +410,16 @@ int hw_pe_start_blocks(hw_proc_t *p, hw_procstate_t *ps, uint64_t exe_base,
         hw_page_put((uint64_t)(uintptr_t)page);   /* the mapping owns it now */
         pages[i] = page;   /* still reachable through the identity map */
     }
-    /* One region for the five, as the stack has one: munmap, mprotect and fork
+    /* One region for them all, as the stack has one: munmap, mprotect and fork
      * decide by regions. */
     if (vibeos_vma_insert(&ps->mm->vmas, VIBEOS_HW_NT_BLOCK,
-                          (uint64_t)VIBEOS_NT_BLOCK_PAGES * 4096ull,
+                          (uint64_t)count * 4096ull,
                           (vibeos_prot_t)(VIBEOS_PROT_READ | VIBEOS_PROT_WRITE |
                                           VIBEOS_PROT_USER),
                           VIBEOS_BACKING_ANON, 0, 0) != 0) {
         return hw_exec_refuse(VIBEOS_EXEC_NO_MEMORY, path, "nt_blocks_region");
     }
 
-    for (i = 0; i < (uint32_t)sizeof(s); i++) {
-        ((uint8_t *)(void *)&s)[i] = 0;
-    }
     mask = ks_cpus_online_mask();
     for (i = 0; i < 32u; i++) {
         s.processors += (mask >> i) & 1u;
@@ -426,9 +435,7 @@ int hw_pe_start_blocks(hw_proc_t *p, hw_procstate_t *ps, uint64_t exe_base,
     s.std_handle[0] = 4u;
     s.std_handle[1] = 8u;
     s.std_handle[2] = 12u;
-    s.image_path = path;
-    s.argv = argv;
-    if (vibeos_nt_build_blocks(pages, VIBEOS_HW_NT_BLOCK, &s) != 0) {
+    if (vibeos_nt_build_blocks(pages, count, VIBEOS_HW_NT_BLOCK, &s) != 0) {
         return hw_exec_refuse(VIBEOS_EXEC_ARGS_TOO_LARGE, path, "nt_parameters");
     }
     p->start_arg = VIBEOS_HW_NT_BLOCK + VIBEOS_NT_BLOCK_PEB;

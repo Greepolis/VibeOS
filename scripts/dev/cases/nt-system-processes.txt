@@ -1,0 +1,47 @@
+# The list of processes and their threads (WO-059): NtQuerySystemInformation's
+# SystemProcessInformation. Host test: t_system_processes in
+# tests/kernel/nt_abi_tests.c.
+# Target source: kernel/abi/nt/system.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/system.c scripts/dev/cases/nt-system-processes.txt
+
+### a process that has ended is still listed
+--- old
+s == VIBEOS_TASK_SETUP || s == VIBEOS_TASK_ZOMBIE ||
++++ new
+s == VIBEOS_TASK_SETUP ||
+
+### the threads come in the order of their slots
+--- old
+        if (id < best || (id == best && t->pid == t->tgid)) {
++++ new
+        if (best == 0xFFFFFFFFu || (tgid == 0u && id < best)) {
+
+### a thread is written past the length given
+--- old
+            bad |= need + sizeof(t) <= len && nt_copy_out(buf + need, t, sizeof(t)) != 0;
++++ new
+            bad |= nt_copy_out(buf + need, t, sizeof(t)) != 0;
+
+### the name is written past the length given
+--- old
+        bad |= need + i <= len && nt_copy_out(buf + need, name, units * 2u + 2u) != 0;
++++ new
+        bad |= nt_copy_out(buf + need, name, units * 2u + 2u) != 0;
+
+### a buffer too short is a success
+--- old
+                     need > len ? VIBEOS_STATUS_INFO_LENGTH_MISMATCH : VIBEOS_STATUS_SUCCESS);
++++ new
+                     VIBEOS_STATUS_SUCCESS);
+
+### no record says where the next one is
+--- old
+        if (last != 0xFFFFFFFFu && need <= len) {
++++ new
+        if (0) {
+
+### the name keeps its directory
+--- old
+            from = path[i] == '/' ? i + 1u : from;
++++ new
+            from = 0;

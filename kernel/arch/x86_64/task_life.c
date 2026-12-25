@@ -843,7 +843,7 @@ stack:
             top_page[i] = 0;
         }
         pers = hw_personality_of_abi(p->abi);
-        if (!pers || pers->start_blocks(p, ps, pe_exe_base, argv, path) != 0) {
+        if (!pers || pers->start_blocks(p, ps, pe_exe_base, argv, envp, path) != 0) {
             goto fail;
         }
         goto layout;

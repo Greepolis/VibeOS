@@ -222,8 +222,8 @@ static void t_write_file(void) {
     expect(io->status == 0u && io->information == 5u, "the status block says success, five bytes");
 
     kf_next_sp(stack_args(rest, 5));
-    expect(nt(VIBEOS_NT_NR_NtWriteFile, 6, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_HANDLE),
-           "a handle that is not a multiple of four is no handle");
+    expect(nt(VIBEOS_NT_NR_NtWriteFile, 3, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_HANDLE),
+           "the marks alone, without a number above them, are no handle");
     kf_next_sp(stack_args(rest, 5));
     expect(nt(VIBEOS_NT_NR_NtWriteFile, 4u * 300u, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_HANDLE),
            "a handle naming no descriptor is INVALID_HANDLE");
@@ -316,6 +316,62 @@ static void t_absolute_wait(void) {
            "a wait until a system time ends at that time");
 }
 
+/* The processes and their threads (WO-059). The other process's second thread
+ * has the lower slot of the two and the higher id: the order told is the ids'. */
+static void t_system_processes(void) {
+    const uint32_t pid = ks_id(ks_current())->tgid;
+    int second = kf_spawn(303, 303), lead = kf_spawn(301, 301), dead = kf_spawn(302, 302);
+    uint64_t lenp = kf_ualloc(4), out = kf_ualloc(4096);
+    uint8_t *p = (uint8_t *)kf_uptr(out), *q = 0;
+    uint32_t *need = (uint32_t *)kf_uptr(lenp), at = 0, seen = 0, len, mine = 0;
+    static const char path[] = "/win/other.exe";
+
+    ks_id(second)->tgid = 301;
+    ks_id(second)->is_thread = 1;
+    ks_id(lead)->ppid = pid;
+    memcpy(ks_image(lead)->exe_path, path, sizeof(path));
+    (void)vibeos_task_transition((uint32_t)dead, VIBEOS_TASK_RUNNING, "test");
+    (void)vibeos_task_transition((uint32_t)dead, VIBEOS_TASK_ZOMBIE, "test");
+    memset(p, 0xA5, 4096);
+    expect(nt(VIBEOS_NT_NR_NtQuerySystemInformation, VIBEOS_NT_SYSTEM_PROCESS_INFORMATION, 0, 0, lenp, 0) ==
+                   ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH) && *need > 3u * VIBEOS_NT_STHREAD_SIZE,
+           "SystemProcessInformation: no buffer, and the length it takes");
+    len = *need;
+    expect(nt(VIBEOS_NT_NR_NtQuerySystemInformation, VIBEOS_NT_SYSTEM_PROCESS_INFORMATION, out, len - 8u, lenp, 0) ==
+                   ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH) && *need == len && p[len - 8u] == 0xA5u && p[len] == 0xA5u,
+           "one too short is told so again, and written no further than it goes");
+    expect(nt(VIBEOS_NT_NR_NtQuerySystemInformation, VIBEOS_NT_SYSTEM_PROCESS_INFORMATION, out, len, lenp, 0) ==
+                   ST(VIBEOS_STATUS_SUCCESS) && *need == len && p[len] == 0xA5u,
+           "the length it asked for is enough");
+    for (;;) {
+        const uint32_t next = *(uint32_t *)(void *)(p + at), id = *(uint32_t *)(void *)(p + at + VIBEOS_NT_SPROC_PID);
+
+        seen++;
+        mine += id == pid;
+        q = id == 301u ? p + at : q;
+        expect(id != 302u && id != 303u, "neither the dead nor a thread is a process");
+        if (next == 0u || at + next >= len) {
+            break;
+        }
+        at += next;
+    }
+    expect(seen >= 2u && mine == 1u && q != 0, "every process is there once, one after another");
+    if (q) {
+        const uint8_t *t = q + VIBEOS_NT_SPROC_SIZE;
+        const uint64_t name = *(uint64_t *)(void *)(q + VIBEOS_NT_SPROC_NAME + 8u);
+
+        expect(*(uint32_t *)(void *)(q + VIBEOS_NT_SPROC_THREADS) == 2u &&
+                   *(uint64_t *)(void *)(q + VIBEOS_NT_SPROC_PARENT) == pid, "its threads counted, its parent named");
+        expect(*(const uint64_t *)(const void *)(t + VIBEOS_NT_STHREAD_TID) == 301u &&
+                   *(const uint64_t *)(const void *)(t + VIBEOS_NT_STHREAD_SIZE + VIBEOS_NT_STHREAD_TID) == 303u &&
+                   *(const uint64_t *)(const void *)(t + VIBEOS_NT_STHREAD_SIZE + VIBEOS_NT_STHREAD_PID) == 301u,
+               "in the order they were made, not of their slots, each saying whose it is");
+        expect(*(uint16_t *)(void *)(q + VIBEOS_NT_SPROC_NAME) == 18u && name >= out && name + 20u <= out + len &&
+                   memcmp(kf_uptr(name), "o\0t\0h\0e\0r\0.\0e\0x\0e\0\0", 20) == 0,
+               "and its name, without the directory, inside the buffer");
+    }
+}
+
 static void t_system(void) {
     uint64_t t = kf_ualloc(8), c = kf_ualloc(8), f = kf_ualloc(8), buf = kf_ualloc(64);
     const vibeos_nt_system_basic_t *sbi = (const vibeos_nt_system_basic_t *)kf_uptr(buf);
@@ -350,8 +406,9 @@ static void t_system(void) {
                        ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH),
                "SystemPerformanceInformation: the pages free and in use add up to the machine's");
     }
-    expect(nt(VIBEOS_NT_NR_NtQuerySystemInformation, 5, buf, 64, 0, 0) ==
+    expect(nt(VIBEOS_NT_NR_NtQuerySystemInformation, 7, buf, 64, 0, 0) ==
                ST(VIBEOS_STATUS_INVALID_INFO_CLASS), "a class W1 does not answer");
+    t_system_processes();
     {
         /* The random class fills every byte it is asked for and none past it:
          * 600 bytes is three chunks, the last one short. */
@@ -481,6 +538,12 @@ static void t_events(void) {
                ST(VIBEOS_STATUS_SUCCESS), "a notification event, signalled, without attributes");
     expect(wait1(b, 0) == ST(VIBEOS_STATUS_WAIT_0) && wait1(b, 0) == ST(VIBEOS_STATUS_WAIT_0),
            "a notification event satisfies every wait until reset");
+    expect(wait1(VIBEOS_NT_CURRENT_PROCESS, -1000000) == ST(VIBEOS_STATUS_TIMEOUT) &&
+               wait1(VIBEOS_NT_CURRENT_THREAD, 0) == ST(VIBEOS_STATUS_TIMEOUT),
+           "one's own process or thread, by its pseudo-handle, has not ended");
+    h[0] = b;
+    h[1] = VIBEOS_NT_CURRENT_PROCESS;
+    expect(waitn(h, 2, 0, 0) == ST(VIBEOS_STATUS_INVALID_HANDLE), "and among several is no handle");
     h[0] = a;
     h[1] = b;
     expect(waitn(h, 2, 0, 0) == ST(VIBEOS_STATUS_WAIT_0 + 1u), "any: the index of the one signalled");
@@ -829,8 +892,12 @@ static void t_handles_and_names(void) {
            "and one within them is given, in the place of the source CLOSE_SOURCE closed");
     expect(nt(VIBEOS_NT_NR_NtClose, VIBEOS_NT_CURRENT_PROCESS, 0, 0, 0, 0) ==
                ST(VIBEOS_STATUS_SUCCESS), "closing the process's pseudo-handle closes nothing");
-    expect(nt(VIBEOS_NT_NR_NtClose, 6, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_HANDLE),
-           "a handle that is not a multiple of four");
+    expect(create_event(&a, VIBEOS_EVENT_ALL_ACCESS, 0, VIBEOS_NT_NOTIFICATION_EVENT, 1) ==
+                   ST(VIBEOS_STATUS_SUCCESS) &&
+               wait1(a + 1u, 0) == ST(VIBEOS_STATUS_WAIT_0) && wait1(a + 3u, 0) == ST(VIBEOS_STATUS_WAIT_0) &&
+               nt(VIBEOS_NT_NR_NtClose, a + 2u, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               wait1(a, 0) == ST(VIBEOS_STATUS_INVALID_HANDLE),
+           "the low two bits of a handle are the program's own mark, and not looked at");
 
     /* Names. */
     oa = oattr("\\BaseNamedObjects\\vibe", VIBEOS_OBJ_CASE_INSENSITIVE);
@@ -3417,7 +3484,7 @@ static void t_blocks(void) {
     s.std_handle[2] = 12;
     s.image_path = "/win/hello.exe";
     s.argv = argv;
-    expect(vibeos_nt_build_blocks(pages, base, &s) == 0, "the blocks are built");
+    expect(vibeos_nt_build_blocks(pages, 5u, base, &s) == 0, "the blocks are built");
     teb = mem[VIBEOS_NT_BLOCK_TEB / 4096u];
     peb = mem[VIBEOS_NT_BLOCK_PEB / 4096u];
     rupp = mem[VIBEOS_NT_BLOCK_PARAMS / 4096u];
@@ -3440,19 +3507,99 @@ static void t_blocks(void) {
                    "\"C:\\a b.exe\" x"),
            "the command line: arguments joined, the one with a space quoted");
     s.image_path = "/usr/lib/windows/system32/cmd.exe";
-    expect(vibeos_nt_build_blocks(pages, base, &s) == 0 &&
+    expect(vibeos_nt_build_blocks(pages, 5u, base, &s) == 0 &&
                ustr_is(pages, base, VIBEOS_NT_BLOCK_PARAMS + VIBEOS_RUPP_IMAGE_PATH,
                        "C:\\Windows\\system32\\cmd.exe"),
            "the system's directory has its Windows name");
     s.image_path = "/usr/lib/windowsapps/x.exe";
-    expect(vibeos_nt_build_blocks(pages, base, &s) == 0 &&
+    expect(vibeos_nt_build_blocks(pages, 5u, base, &s) == 0 &&
                ustr_is(pages, base, VIBEOS_NT_BLOCK_PARAMS + VIBEOS_RUPP_IMAGE_PATH,
                        "C:\\usr\\lib\\windowsapps\\x.exe"),
            "and a directory whose name only begins like it keeps its own");
     memset(longarg, 'a', sizeof(longarg) - 1u);
     s.argv = big;
-    expect(vibeos_nt_build_blocks(pages, base, &s) != 0,
+    expect(vibeos_nt_build_blocks(pages, 5u, base, &s) != 0,
            "arguments larger than the parameters' pages are refused");
+    /* The room asked for is enough for them, and there is a most. */
+    memset(mem, 0, sizeof(mem));
+    i = vibeos_nt_block_pages(&s);
+    expect(i > 5u && i <= VIBEOS_NT_BLOCK_PAGES && vibeos_nt_build_blocks(pages, i, base, &s) == 0,
+           "and fit in as many pages as they are said to take");
+    {
+        static char huge[70000];
+        const char *more[] = { huge, huge, huge, 0 };
+
+        memset(huge, 'a', sizeof(huge) - 1u);
+        s.argv = more;
+        expect(vibeos_nt_block_pages(&s) == 0u, "more than there can be: none");
+    }
+    /* What a Windows program says of its child (WO-122). */
+    {
+        const char *env[] = { "=VibeOS:f=00000007", "=VibeOS:c=\"x\"  y\\\"", "=VibeOS:p=C:\\tmp\\",
+                              "=VibeOS:t=T\xC3\xA9", "=VibeOS:w=0000000100000002",
+                              "=C:=C:\\", "A=b", 0 };
+        const char *none[] = { "=VibeOS:f=00000007", 0 };
+        const uint32_t at = VIBEOS_NT_BLOCK_PARAMS;
+        const uint16_t *w;
+        uint64_t e;
+
+        s.argv = argv;
+        s.envp = env;
+        memset(mem, 0, sizeof(mem));
+        expect(vibeos_nt_build_blocks(pages, vibeos_nt_block_pages(&s), base, &s) == 0 &&
+                   ustr_is(pages, base, at + VIBEOS_RUPP_COMMAND_LINE, "\"x\"  y\\\"") &&
+                   ustr_is(pages, base, at + VIBEOS_RUPP_CURDIR_PATH, "C:\\tmp\\"),
+               "the command line and the directory as its creator wrote them");
+        expect(rd16(rupp + VIBEOS_RUPP_WINDOW_TITLE) == 4u && rd16(rupp + VIBEOS_RUPP_DESKTOP_INFO) == 0u &&
+                   rd64(rupp + VIBEOS_RUPP_WINDOW) == 0x200000001ull && rd64(rupp + VIBEOS_RUPP_WINDOW + 8u) == 0u,
+               "a title of two characters, no desktop, and where the window goes");
+        e = rd64(rupp + VIBEOS_RUPP_ENVIRONMENT);
+        w = (const uint16_t *)(const void *)((const uint8_t *)mem + (e - base));
+        expect(e > base && w[0] == '=' && w[1] == 'C' && w[7] == 0u && w[8] == 'A' && w[10] == 'b' && w[11] == 0u &&
+                   w[12] == 0u && rd64(rupp + VIBEOS_RUPP_ENVIRONMENT_SIZE) == 26u,
+               "the environment, without what is the kernel's own");
+        s.pid = 9;
+        memset(mem, 0, sizeof(mem));
+        expect(vibeos_nt_build_blocks(pages, vibeos_nt_block_pages(&s), base, &s) == 0 &&
+                   ustr_is(pages, base, at + VIBEOS_RUPP_COMMAND_LINE, "\"C:\\a b.exe\" x") &&
+                   rd64(rupp + VIBEOS_RUPP_ENVIRONMENT) == 0u && rd16(rupp + VIBEOS_RUPP_WINDOW_TITLE) == 0u,
+               "said of another process, it is nothing to this one");
+        s.pid = 7;
+        s.envp = none;
+        memset(mem, 0xFF, sizeof(mem));
+        expect(vibeos_nt_build_blocks(pages, vibeos_nt_block_pages(&s), base, &s) == 0 &&
+                   *(const uint32_t *)(const void *)((const uint8_t *)mem + (rd64(rupp + VIBEOS_RUPP_ENVIRONMENT) -
+                                                                              base)) == 0u,
+               "an environment given empty is there, and empty");
+    }
+}
+
+/* The rules a C runtime splits a command line by. */
+static void t_spawn_split(void) {
+    static const struct {
+        const char *line;
+        const char *want[5];
+    } t[] = { { "a b\tc", { "a", "b", "c" } },
+              { "\"C:\\a b\\\" x", { "C:\\a b\\", "x" } },
+              { "p \"a b\" \"\" c\\d", { "p", "a b", "", "c\\d" } },
+              { "p a\\\\\"b c\" d", { "p", "a\\b c", "d" } },
+              { "p a\\\"b c", { "p", "a\"b", "c" } },
+              { "p \"a\"\"b\" c", { "p", "a\"b", "c" } },
+              { "p a\\\\", { "p", "a\\\\" } } };
+    uint32_t i, k, n, args[5];
+
+    for (i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        uint8_t b[40];
+        int same = 1;
+
+        memset(b, 0, sizeof(b));
+        memcpy(b, t[i].line, strlen(t[i].line));
+        n = vibeos_nt_spawn_split(b, 0, args, 5u);
+        for (k = 0; k < 5u && t[i].want[k]; k++) {
+            same = same && k < n && strcmp((const char *)b + args[k], t[i].want[k]) == 0;
+        }
+        expect(same && k == n, t[i].line);
+    }
 }
 
 /* ---- virtual memory (W3 step 2) ------------------------------------------------ */
@@ -6018,6 +6165,32 @@ static void t_pipes_not_waited_for(void) {
                ask_status(&a) == VIBEOS_STATUS_CANCELLED && event_state(ev) == 1, "one is cancelled, and then all");
     expect(nt(VIBEOS_NT_NR_NtCancelIoFileEx, s, 0, iosb, 0, 0) == ST(VIBEOS_STATUS_NOT_FOUND), "of which none is left");
 
+    /* Two processes with the one end: what comes is the first asker's, though
+     * the second is who looks first. */
+    {
+        const int other = kf_spawn(76, 76);
+        uint64_t both[2] = { s, c };
+
+        for (i = 0; i < 2u; i++) {
+            vibeos_file_t *f = vibeos_fdtable_get(&ks_ps(me)->files, both[i] / 4u - 1u), *old = 0;
+
+            vibeos_file_get(f);
+            (void)vibeos_fdtable_install_at(&ks_ps(other)->files, both[i] / 4u - 1u, f, 0u, &old);
+        }
+        expect(ask(rd, s, ev, &a, 8) == pending, "a read of one process's");
+        kf_set_current(other);
+        expect(ask(rd, s, 0, &a2, 8) == pending && pipe_io(1, c, "1st", 3) == good && ask_status(&a2) == 0x1234u,
+               "and one of another's on the same end does not take its turn");
+        kf_set_current(me);
+        (void)event_state(ev);   /* any call of its own: it writes its own answers */
+        expect(event_state(ev) == 1 && ask_status(&a) == 0u && !memcmp(kf_uptr(a.buf), "1st", 3), "which it keeps");
+        kf_set_current(other);
+        expect(pipe_io(1, c, "2nd", 3) == good && ask_status(&a2) == 0u && !memcmp(kf_uptr(a2.buf), "2nd", 3) &&
+                   nt(VIBEOS_NT_NR_NtClose, s, 0, 0, 0, 0) == good && nt(VIBEOS_NT_NR_NtClose, c, 0, 0, 0, 0) == good,
+               "until it is over");
+        kf_set_current(me);
+    }
+
     /* More than the pipe holds: a write that goes in as it is read. */
     for (i = 0; i < big; i++) {
         ((uint8_t *)kf_uptr(w.buf))[i] = (uint8_t)(i % 251u);
@@ -6226,6 +6399,7 @@ int test_nt_abi(void) {
     t_blocks();
     t_events();
     t_spawn_utf8();
+    t_spawn_split();
     t_open_process_recycled();
     t_open_thread_recycled();
     t_dup_other_fault();

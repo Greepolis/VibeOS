@@ -103,8 +103,152 @@ static long nt_system_performance(uint64_t buf, uint32_t len, uint64_t ret_len) 
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
 }
 
+/* The live user task with the smallest id above `after` - of the process `tgid`,
+ * or of any when that is 0, and then `after` is a process's id - or -1. Slots
+ * are used again, so their order is no order: a program is told the threads in
+ * the order they were made. Under the scheduler's lock. */
+static int next_task(uint32_t tgid, uint32_t after) {
+    uint32_t i, best = 0xFFFFFFFFu;
+    int found = -1;
+
+    for (i = 0; i < ks_slots(); i++) {
+        const vibeos_task_t *t = ks_id((int)i);
+        const vibeos_task_state_t s = vibeos_task_state(i);
+        const uint32_t id = tgid ? t->pid : t->tgid;
+
+        if (!t->is_user || s == VIBEOS_TASK_FREE || s == VIBEOS_TASK_SETUP || s == VIBEOS_TASK_ZOMBIE ||
+            (tgid != 0u && t->tgid != tgid) || id <= after) {
+            continue;
+        }
+        /* Of a process, the thread it began with if that is still there: it
+         * is the one that keeps the process's whole time. */
+        if (id < best || (id == best && t->pid == t->tgid)) {
+            best = id;
+            found = (int)i;
+        }
+    }
+    return found;
+}
+
+static void si_put(uint8_t *b, uint32_t at, uint64_t v, uint32_t n) {
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        b[at + i] = (uint8_t)(v >> (8u * i));
+    }
+}
+
+static void si_zero(uint8_t *b, uint32_t n) {
+    while (n--) {
+        *b++ = 0;
+    }
+}
+
+/* One thread of process `pid`, the next after `*tid`: its record in `b`, and
+ * its id. 0 when there is none. */
+static int system_thread(uint32_t pid, uint32_t *tid, uint8_t *b) {
+    uint64_t all, user = 0;
+    int s;
+
+    si_zero(b, VIBEOS_NT_STHREAD_SIZE);
+    ks_lock(ks_sched_lock(), __func__);
+    s = next_task(pid, *tid);
+    if (s >= 0) {
+        *tid = ks_id(s)->pid;
+        all = vibeos_linux_cpu(s, 0, &user);
+        si_put(b, VIBEOS_NT_STHREAD_KERNEL_TIME, nt_ticks_to_100ns(all - user), 8u);
+        si_put(b, VIBEOS_NT_STHREAD_USER_TIME, nt_ticks_to_100ns(user), 8u);
+        si_put(b, VIBEOS_NT_STHREAD_CREATED, nt_ticks_to_filetime(ks_id(s)->start_tick), 8u);
+        si_put(b, VIBEOS_NT_STHREAD_PID, pid, 8u);
+        si_put(b, VIBEOS_NT_STHREAD_TID, *tid, 8u);
+        si_put(b, VIBEOS_NT_STHREAD_PRIORITY, 8u, 4u);
+        si_put(b, VIBEOS_NT_STHREAD_BASE_PRIORITY, 8u, 4u);
+        si_put(b, VIBEOS_NT_STHREAD_STATE, ks_id(s)->sleeping ? 5u : 2u, 4u);
+    }
+    ks_unlock(ks_sched_lock());
+    return s >= 0;
+}
+
+/* SystemProcessInformation: every user process - Linux's too, there is one
+ * table - with its threads after it and its name after those. Each record is
+ * read under the lock and written without it, so what comes back is one
+ * process at a time and not one instant of the whole machine, as on Windows.
+ * The length needed is always told, and nothing is written past the one given.
+ * Memory, handle and I/O counts are zero: nothing here counts them. */
+static long nt_system_processes(uint64_t buf, uint32_t len, uint64_t ret_len) {
+    uint8_t b[VIBEOS_NT_SPROC_SIZE], name[2u * 64u + 2u];
+    uint32_t need = 0, pid = 0, last = 0xFFFFFFFFu, tid;
+    int s, bad = 0;
+
+    for (;;) {
+        char exe[VIBEOS_PATH_MAX];
+        uint32_t i, from = 0, threads = 0, units, at = need;
+        uint64_t all, user = 0;
+
+        si_zero(b, sizeof(b));
+        ks_lock(ks_sched_lock(), __func__);
+        s = next_task(0, pid);
+        if (s >= 0) {
+            const char *path = ks_image(s)->exe_path;
+
+            pid = ks_id(s)->tgid;
+            all = vibeos_linux_cpu(s, 1, &user);
+            si_put(b, VIBEOS_NT_SPROC_CREATED, nt_ticks_to_filetime(ks_id(s)->start_tick), 8u);
+            si_put(b, VIBEOS_NT_SPROC_USER_TIME, nt_ticks_to_100ns(user), 8u);
+            si_put(b, VIBEOS_NT_SPROC_KERNEL_TIME, nt_ticks_to_100ns(all - user), 8u);
+            si_put(b, VIBEOS_NT_SPROC_PRIORITY, 8u, 4u);
+            si_put(b, VIBEOS_NT_SPROC_PID, pid, 8u);
+            si_put(b, VIBEOS_NT_SPROC_PARENT, ks_id(s)->ppid, 8u);
+            for (i = 0; i + 1u < sizeof(exe) && path[i]; i++) {
+                from = path[i] == '/' ? i + 1u : from;
+                exe[i] = path[i];
+            }
+            exe[i] = 0;
+        }
+        ks_unlock(ks_sched_lock());
+        if (s < 0) {
+            break;
+        }
+        need += VIBEOS_NT_SPROC_SIZE;
+        for (tid = 0;; threads++) {
+            uint8_t t[VIBEOS_NT_STHREAD_SIZE];
+
+            if (!system_thread(pid, &tid, t)) {
+                break;
+            }
+            bad |= need + sizeof(t) <= len && nt_copy_out(buf + need, t, sizeof(t)) != 0;
+            need += (uint32_t)sizeof(t);
+        }
+        si_zero(name, sizeof(name));
+        units = nt_utf16_put(exe + from, name, 0, sizeof(name) - 2u);
+        units = units < 64u ? units : 64u;
+        if (units != 0u) {
+            si_put(b, VIBEOS_NT_SPROC_NAME, units * 2u, 2u);
+            si_put(b, VIBEOS_NT_SPROC_NAME + 2u, units * 2u + 2u, 2u);
+            si_put(b, VIBEOS_NT_SPROC_NAME + 8u, buf + need, 8u);
+        }
+        i = (units * 2u + 2u + 7u) & ~7u;
+        bad |= need + i <= len && nt_copy_out(buf + need, name, units * 2u + 2u) != 0;
+        need += i;
+        si_put(b, VIBEOS_NT_SPROC_THREADS, threads, 4u);
+        bad |= need <= len && nt_copy_out(buf + at, b, sizeof(b)) != 0;
+        if (last != 0xFFFFFFFFu && need <= len) {
+            const uint32_t next = at - last;
+
+            bad |= nt_copy_out(buf + last + VIBEOS_NT_SPROC_NEXT, &next, sizeof(next)) != 0;
+        }
+        last = at;
+        ks_breathe();
+    }
+    if (ret_len != 0u && nt_copy_out(ret_len, &need, sizeof(need)) != 0) {
+        bad = 1;
+    }
+    return NT_STATUS(bad ? VIBEOS_STATUS_ACCESS_VIOLATION :
+                     need > len ? VIBEOS_STATUS_INFO_LENGTH_MISMATCH : VIBEOS_STATUS_SUCCESS);
+}
+
 /* NtQuerySystemInformation(Class, Buffer, Length, ReturnLength). W1 answers
- * SystemBasicInformation, and the class above; any other class is STATUS_INVALID_INFO_CLASS, and a
+ * SystemBasicInformation, and the classes above; any other class is STATUS_INVALID_INFO_CLASS, and a
  * length other than the structure's STATUS_INFO_LENGTH_MISMATCH with nothing
  * written. The user address range is Windows' own until W3 decides where an NT
  * process's allocations go. */
@@ -121,6 +265,9 @@ static long nt_query_system_information(uint64_t cls, uint64_t buf, uint64_t len
     }
     if ((uint32_t)cls == VIBEOS_NT_SYSTEM_PERFORMANCE_INFORMATION) {
         return nt_system_performance(buf, (uint32_t)len, ret_len);
+    }
+    if ((uint32_t)cls == VIBEOS_NT_SYSTEM_PROCESS_INFORMATION) {
+        return nt_system_processes(buf, (uint32_t)len, ret_len);
     }
     if ((uint32_t)cls != VIBEOS_NT_SYSTEM_BASIC_INFORMATION) {
         return NT_STATUS(VIBEOS_STATUS_INVALID_INFO_CLASS);

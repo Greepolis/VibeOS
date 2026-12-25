@@ -523,3 +523,14 @@ GetPriorityClass
 CheckRemoteDebuggerPresent
 QueryFullProcessImageNameW
 QueryFullProcessImageNameA
+Thread32First
+Thread32Next
+CreateToolhelp32Snapshot
+Process32First
+Process32FirstW
+Process32Next
+Process32NextW
+Module32First
+Module32FirstW
+Module32Next
+Module32NextW

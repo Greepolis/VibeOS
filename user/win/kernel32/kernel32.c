@@ -438,11 +438,18 @@ BOOL32 DuplicateHandle(uint64_t src_process, uint64_t src, uint64_t dst_process,
 
 /* The command line as the process parameters hold it. Their string is counted
  * and the kernel's copy is terminated, which is what a caller of this expects. */
+/* Read once: a program that changes the parameters' pointer afterwards still
+ * gets the line it had, as on Windows. */
 const uint16_t *GetCommandLineW(void) {
-    uint64_t peb = vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_PEB);
-    uint64_t params = vibeos_nt_rd64(peb + VIBEOS_PEB_PROCESS_PARAMS);
+    static uint64_t line;
 
-    return (const uint16_t *)(uintptr_t)vibeos_nt_rd64(params + VIBEOS_RUPP_COMMAND_LINE + VIBEOS_USTR_BUFFER);
+    if (!line) {
+        uint64_t peb = vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_PEB);
+        uint64_t params = vibeos_nt_rd64(peb + VIBEOS_PEB_PROCESS_PARAMS);
+
+        line = vibeos_nt_rd64(params + VIBEOS_RUPP_COMMAND_LINE + VIBEOS_USTR_BUFFER);
+    }
+    return (const uint16_t *)(uintptr_t)line;
 }
 
 /* STD_INPUT_HANDLE (-10), STD_OUTPUT_HANDLE (-11), STD_ERROR_HANDLE (-12):
@@ -3091,7 +3098,24 @@ void RaiseException(uint32_t code, uint32_t flags, uint32_t nargs, const uint64_
  * the command line's first token, ".exe" added when it has no extension and
  * looked for where Windows looks (vibeos_k32_find_program);
  * bInheritHandles, STARTF_USESTDHANDLES's three handles and CREATE_SUSPENDED
- * go to the kernel as Windows' own kernel32 passes them. */
+ * go to the kernel as Windows' own kernel32 passes them, and what STARTUPINFO
+ * says of the window in the parameters (WO-122). */
+
+#define CREATE_UNICODE_ENVIRONMENT 0x400u
+#define COMMAND_LINE_MAX 32767u
+
+typedef struct {
+    uint32_t cb;
+    uint16_t *reserved, *desktop, *title;
+    uint32_t window[8];            /* dwX to dwFlags */
+    uint16_t show, reserved2_bytes;
+    uint8_t *reserved2;
+    uint64_t std[3];
+} startupinfo_t;
+
+_Static_assert(sizeof(startupinfo_t) == 104u && __builtin_offsetof(startupinfo_t, window) == 32u &&
+                   __builtin_offsetof(startupinfo_t, std) == 80u,
+               "STARTUPINFOW");
 
 typedef struct {
     uint64_t process, thread;
@@ -3103,12 +3127,56 @@ static uint32_t process_basic(uint64_t h, uint8_t *b) {
 }
 
 void vibeos_k32_find_program(uint16_t *image, uint32_t cap);   /* cmd_api.c */
+uint32_t GetFileAttributesW(const uint16_t *name);
+
+/* An environment in bytes, as wide characters on the heap; null when there is
+ * no memory for it. */
+static uint16_t *wide_env(const char *env) {
+    uint32_t n = 0, got = 0;
+    uint16_t *w;
+
+    while (env[n]) {
+        while (env[n]) {
+            n++;
+        }
+        n++;
+    }
+    n++;
+    w = (uint16_t *)HeapAlloc(GetProcessHeap(), 0, 2u * ((size_t)n + 1u));
+    if (w) {
+        (void)RtlMultiByteToUnicodeN(w, 2u * n, &got, env, n);
+        w[got / 2u] = 0;
+    }
+    return w;
+}
+
+/* The directory a child is to start in, whole and with the separator the
+ * parameters keep. 0 if there is none such. */
+static int child_dir(const uint16_t *dir, uint16_t *full) {
+    const uint32_t n = GetFullPathNameW(dir, NAME_CHARS, full, 0);
+    uint32_t a;
+
+    if (n == 0u || n >= NAME_CHARS) {
+        return 0;
+    }
+    a = GetFileAttributesW(full);
+    if (a == INVALID_FILE_ATTRIBUTES || !(a & 0x10u /* DIRECTORY */)) {
+        return 0;
+    }
+    if (full[n - 1u] != '\\') {
+        full[n] = '\\';
+        full[n + 1u] = 0;
+    }
+    return 1;
+}
 
 BOOL32 CreateProcessW(const uint16_t *app, uint16_t *cmd, void *pattr, void *tattr, BOOL32 inherit,
                       uint32_t flags, void *env, const uint16_t *curdir, void *startup,
                       process_information_t *pi) {
-    uint16_t image[260];
-    vibeos_ustring_t img, line, nt, *dir = 0, cd;
+    uint16_t image[260], full[NAME_CHARS + 2u];
+    vibeos_ustring_t img, line, nt, *dir = 0, cd, title, desktop, shell;
+    const startupinfo_t *si = (const startupinfo_t *)startup;
+    uint16_t *wenv = 0;
     void *params = 0;
     uint64_t ph = 0, th = 0;
     uint8_t b[48];
@@ -3117,6 +3185,24 @@ BOOL32 CreateProcessW(const uint16_t *app, uint16_t *cmd, void *pattr, void *tat
 
     (void)pattr;
     (void)tattr;
+    pi->process = pi->thread = 0;
+    pi->pid = pi->tid = 0;
+    if (cmd && wlen(cmd) > COMMAND_LINE_MAX - 1u) {
+        set_error(ERROR_FILENAME_EXCED_RANGE);
+        return 0;
+    }
+    if (app && !app[0]) {
+        set_error(3u /* ERROR_PATH_NOT_FOUND */);
+        return 0;
+    }
+    if (curdir) {
+        if (!child_dir(curdir, full)) {
+            set_error(267u /* ERROR_DIRECTORY */);
+            return 0;
+        }
+        RtlInitUnicodeString(&cd, full);
+        dir = &cd;
+    }
     if (app) {
         while (app[n] && n + 5u < 260u) {
             image[n] = app[n];
@@ -3159,19 +3245,39 @@ BOOL32 CreateProcessW(const uint16_t *app, uint16_t *cmd, void *pattr, void *tat
     }
     RtlInitUnicodeString(&img, nt.Buffer);
     RtlInitUnicodeString(&line, cmd ? cmd : image);
-    if (curdir) {
-        RtlInitUnicodeString(&cd, curdir);
-        dir = &cd;
+    if (env && !(flags & CREATE_UNICODE_ENVIRONMENT)) {
+        wenv = wide_env((const char *)env);
+        if (!wenv) {
+            RtlFreeUnicodeString(&nt);
+            set_error(8u /* ERROR_NOT_ENOUGH_MEMORY */);
+            return 0;
+        }
+        env = wenv;
     }
-    st = RtlCreateProcessParametersEx(&params, &img, 0, dir, &line, env, 0, 0, 0, 0, 1);
-    if (!failed(st) && startup && (*(uint32_t *)((uint8_t *)startup + 0x3C) & 0x100u)) {
-        /* STARTF_USESTDHANDLES: hStdInput, hStdOutput, hStdError at 0x50. */
+    /* A title nobody gave is the program's path, a desktop this process's. */
+    RtlInitUnicodeString(&title, si && si->title ? si->title : image);
+    RtlInitUnicodeString(&shell, si ? si->reserved : 0);
+    if (si && si->desktop) {
+        RtlInitUnicodeString(&desktop, si->desktop);
+    } else {
+        desktop = *(const vibeos_ustring_t *)(uintptr_t)(vibeos_nt_rd64(peb() + VIBEOS_PEB_PROCESS_PARAMS) +
+                                                         VIBEOS_RUPP_DESKTOP_INFO);
+    }
+    st = RtlCreateProcessParametersEx(&params, &img, 0, dir, &line, env, &title, &desktop, &shell, 0, 1);
+    if (!failed(st) && si) {
+        uint8_t *const p = (uint8_t *)params;
         uint32_t k;
 
-        for (k = 0; k < 3u; k++) {
-            *(uint64_t *)((uint8_t *)params + VIBEOS_RUPP_STD_INPUT + 8u * k) =
-                *(uint64_t *)((uint8_t *)startup + 0x50 + 8u * k);
+        for (k = 0; k < 8u; k++) {
+            *(uint32_t *)(void *)(p + VIBEOS_RUPP_WINDOW + 4u * k) = si->window[k];
         }
+        *(uint32_t *)(void *)(p + VIBEOS_RUPP_WINDOW + 32u) = si->show;
+        for (k = 0; k < 3u && (si->window[7] & 0x100u /* STARTF_USESTDHANDLES */); k++) {
+            *(uint64_t *)(void *)(p + VIBEOS_RUPP_STD_INPUT + 8u * k) = si->std[k];
+        }
+    }
+    if (wenv) {
+        (void)HeapFree(GetProcessHeap(), 0, wenv);
     }
     if (!failed(st)) {
         st = NtCreateUserProcess(&ph, &th, 0x001FFFFFu, 0x001FFFFFu, 0, 0,
@@ -3190,18 +3296,58 @@ BOOL32 CreateProcessW(const uint16_t *app, uint16_t *cmd, void *pattr, void *tat
     return 1;
 }
 
+/* `s` as wide characters on the heap in *out; 0 if there was no memory. */
+static int wide_copy(const char *s, uint16_t **out) {
+    uint32_t n = 0;
+
+    *out = 0;
+    if (!s) {
+        return 1;
+    }
+    while (s[n]) {
+        n++;
+    }
+    *out = (uint16_t *)HeapAlloc(GetProcessHeap(), 0, 2u * ((size_t)n + 1u));
+    return *out && widen(s, *out, n + 1u) >= 0;
+}
+
 BOOL32 CreateProcessA(const char *app, char *cmd, void *pattr, void *tattr, BOOL32 inherit,
                       uint32_t flags, void *env, const char *curdir, void *startup,
                       process_information_t *pi) {
-    static uint16_t wapp[260], wcmd[2048], wdir[260];
+    /* On the heap, not in static buffers: two threads may each start one. */
+    const char *from[6] = { app, cmd, curdir, 0, 0, 0 };
+    uint16_t *w[6];
+    startupinfo_t si;
+    uint32_t i, err;
+    BOOL32 ok = 1;
 
-    if ((app && widen(app, wapp, 260) < 0) || (cmd && widen(cmd, wcmd, 2048) < 0) ||
-        (curdir && widen(curdir, wdir, 260) < 0)) {
-        set_error(ERROR_INVALID_PARAMETER);
-        return 0;
+    if (startup) {
+        si = *(const startupinfo_t *)startup;
+        from[3] = (const char *)si.reserved;
+        from[4] = (const char *)si.desktop;
+        from[5] = (const char *)si.title;
     }
-    return CreateProcessW(app ? wapp : 0, cmd ? wcmd : 0, pattr, tattr, inherit, flags, env,
-                          curdir ? wdir : 0, startup, pi);
+    for (i = 0; i < 6u; i++) {
+        ok = wide_copy(from[i], &w[i]) && ok;
+    }
+    if (!ok) {
+        set_error(8u /* ERROR_NOT_ENOUGH_MEMORY */);
+    } else {
+        if (startup) {
+            si.reserved = w[3];
+            si.desktop = w[4];
+            si.title = w[5];
+        }
+        ok = CreateProcessW(w[0], w[1], pattr, tattr, inherit, flags, env, w[2], startup ? &si : 0, pi);
+    }
+    err = GetLastError();
+    for (i = 0; i < 6u; i++) {
+        if (w[i]) {
+            (void)HeapFree(GetProcessHeap(), 0, w[i]);
+        }
+    }
+    set_error(err);
+    return ok;
 }
 
 BOOL32 GetExitCodeProcess(uint64_t h, uint32_t *code) {

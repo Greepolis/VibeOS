@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# What a child is told by its creator (WO-122), asked by the child: hello.exe in
+# the boot.
+#
+# Target source: kernel/abi/nt/process.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/abi/nt/process.c scripts/dev/cases/k32-child-boot.txt build-gcc-Release
+
+### the child does not say that what was carried is its own
+--- old
+        (void)nt_copy_out(hdr[9], pid, sizeof(pid));
++++ new
+        (void)pid;

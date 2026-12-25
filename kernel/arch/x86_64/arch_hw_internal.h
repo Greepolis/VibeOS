@@ -637,7 +637,7 @@ typedef struct hw_personality {
     int (*map_images)(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *hdr, uint64_t len,
                       uint64_t staged, const char *path, uint32_t file_id, uint64_t *exe_base);
     int (*start_blocks)(hw_proc_t *p, hw_procstate_t *ps, uint64_t exe_base,
-                        const char *const *argv, const char *path);
+                        const char *const *argv, const char *const *envp, const char *path);
     /* A task of this personality is ending, by any path, while its address
      * space is still loaded: what it owned is let go (an NT mutant is
      * abandoned, #147). May be null. */
@@ -693,7 +693,7 @@ int hw_pe_map_images(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *hdr,
                      uint64_t len, uint64_t staged, const char *path, uint32_t file_id,
                      uint64_t *exe_base);
 int hw_pe_start_blocks(hw_proc_t *p, hw_procstate_t *ps, uint64_t exe_base,
-                       const char *const *argv, const char *path);
+                       const char *const *argv, const char *const *envp, const char *path);
 /* An image probed, and one mapped into a running process (W2): ks_pe_probe and
  * ks_map_pe_image's work. */
 struct vibeos_file;
@@ -708,8 +708,9 @@ int hw_map_pe_image(int slot, const struct vibeos_file *f, uint64_t *base, uint6
  * ntdll, twenty-four megabytes. Wine's test programs ask for 0x140000000, which
  * is not a user address here, and are eight and thirteen megabytes. */
 #define VIBEOS_HW_PE_EXE_MOVED (VIBEOS_HW_USER_BASE + 0x00800000ull)
-/* The PEB, the parameters and the TEB: five pages just below the mapping area. */
-#define VIBEOS_HW_NT_BLOCK (VIBEOS_HW_USER_MMAP_BASE - 0x00010000ull)
+/* The PEB, the TEB and the parameters: up to VIBEOS_NT_BLOCK_PAGES just below
+ * the mapping area. */
+#define VIBEOS_HW_NT_BLOCK (VIBEOS_HW_USER_MMAP_BASE - 0x00060000ull)
 /* Where the NT personality's DLL is: C:\Windows\System32, which is
  * /usr/lib/windows/system32 (docs/filesystems/hierarchy/hierarchy.md, E4-023). */
 #define VIBEOS_HW_NTDLL_PATH "/usr/lib/windows/system32/ntdll.dll"

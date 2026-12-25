@@ -21,11 +21,11 @@
 #define NT_PROCESS_QUERY_LIMITED 0x1000u
 #define NT_PROCESS_ALL_ACCESS 0x001FFFFFu
 #define NT_SPAWN_MAGIC 0x4E57505356424956ull   /* "VIBVSPWN" */
-#define NT_SPAWN_BYTES (64u * 1024u)
+#define NT_SPAWN_BYTES (160u * 1024u)
 #define NT_SPAWN_ARGS 64u
-#define NT_SPAWN_ENVS 128u
+#define NT_SPAWN_ENVS 512u       /* with what is carried: VIBEOS_NT_CARRY's entries */
 #define NT_SPAWN_ENTRY_MARK 3u   /* rcx at ntdll's entry: a new process's child */
-#define NT_SPAWN_HDR 9u          /* magic, ppid, path, argv, envp, flags, three handles */
+#define NT_SPAWN_HDR 10u         /* magic, ppid, path, argv, envp, flags, three handles, whose it is */
 #define NT_SPAWN_VEC (8u * NT_SPAWN_HDR)
 #define NT_SPAWN_INHERIT 1u
 #define NT_PROCESS_CREATE_FLAGS_INHERIT_HANDLES 0x0004u
@@ -479,38 +479,61 @@ static int spawn_ustr(uint64_t params, uint32_t field, int normalised, uint64_t 
     return 0;
 }
 
-/* The command line split as a Windows program's C runtime splits it: blanks
- * between arguments, quotes around blanks, a backslash before a quote escaping
- * it. In place, in the block from `from`; the offsets of the arguments in
- * args[], their count returned. */
-static uint32_t spawn_split(spawn_blk_t *k, uint32_t from, uint32_t *args, uint32_t max) {
+/* The command line in `b` split as a Windows program's C runtime splits it, in
+ * place, from `from`; the offsets of the arguments in args[], their count
+ * returned. The program's name ends at a blank, or at the quote that closes
+ * it, and a backslash in it is only that. In an argument, quotes keep blanks
+ * together, two of them inside quotes are one, and backslashes mean something
+ * only before a quote: each two are one, and one left over makes the quote a
+ * character. */
+uint32_t vibeos_nt_spawn_split(uint8_t *b, uint32_t from, uint32_t *args, uint32_t max) {
     uint32_t n = 0, r = from, w;
 
     for (;;) {
         int quoted = 0;
 
-        while (k->b[r] == ' ' || k->b[r] == '\t') {
+        while (n > 0u && (b[r] == ' ' || b[r] == '\t')) {
             r++;
         }
-        if (!k->b[r] || n == max) {
+        if (!b[r] || n == max) {
             return n;
         }
-        args[n++] = w = r;
-        while (k->b[r] && (quoted || (k->b[r] != ' ' && k->b[r] != '\t'))) {
-            if (k->b[r] == '\\' && k->b[r + 1u] == '"') {
-                k->b[w++] = '"';
-                r += 2u;
-            } else if (k->b[r] == '"') {
-                quoted = !quoted;
+        args[n] = w = r;
+        while (b[r] && (quoted || (b[r] != ' ' && b[r] != '\t'))) {
+            uint32_t slashes = 0;
+
+            while (n > 0u && b[r + slashes] == '\\') {
+                slashes++;
+            }
+            if (slashes > 0u) {
+                const int before = b[r + slashes] == '"';
+                uint32_t keep = before ? slashes / 2u : slashes;
+
+                r += slashes;
+                while (keep-- > 0u) {
+                    b[w++] = '\\';
+                }
+                if (before && (slashes & 1u)) {
+                    b[w++] = '"';
+                    r++;
+                }
+            } else if (b[r] == '"') {
+                if (n > 0u && quoted && b[r + 1u] == '"') {
+                    b[w++] = '"';
+                    r++;
+                } else {
+                    quoted = !quoted;
+                }
                 r++;
             } else {
-                k->b[w++] = k->b[r++];
+                b[w++] = b[r++];
             }
         }
-        if (k->b[r]) {
+        n++;
+        if (b[r]) {
             r++;
         }
-        k->b[w] = 0;
+        b[w] = 0;
     }
 }
 
@@ -574,6 +597,16 @@ static int spawn_child(ks_regs_t *frame, uint64_t handle_u, long *result) {
     }
     hdr[0] = 0;   /* used: a later call of this process's own is a parent's */
     (void)nt_copy_out(base, hdr, 8u);
+    {
+        /* What is carried is for this process, whose id only it knows. */
+        char pid[8];
+        uint32_t i;
+
+        for (i = 0; i < 8u; i++) {
+            pid[i] = "0123456789abcdef"[(ks_id(me)->tgid >> (28u - 4u * i)) & 15u];
+        }
+        (void)nt_copy_out(hdr[9], pid, sizeof(pid));
+    }
     spawn_table(hdr);
     *result = vibeos_linux_execve(frame, hdr[2], hdr[3], hdr[4]);
     /* The parent has its handle already; a child whose image cannot run ends
@@ -583,6 +616,74 @@ static int spawn_child(ks_regs_t *frame, uint64_t handle_u, long *result) {
         ks_task_exit_group(nt_status_of_errno(*result));
     }
     return 1;
+}
+
+/* An entry of the environment that is the kernel's own (VIBEOS_NT_CARRY), up to
+ * its '=': its offset, with the block left where the value goes. */
+static uint32_t spawn_carry(spawn_blk_t *k, char kind) {
+    static const char mark[] = VIBEOS_NT_CARRY;
+    const uint32_t from = k->at;
+    uint32_t i;
+
+    for (i = 0; mark[i]; i++) {
+        k->b[k->at++] = (uint8_t)mark[i];
+    }
+    k->b[k->at++] = (uint8_t)kind;
+    k->b[k->at++] = '=';
+    return from;
+}
+
+/* What the creator says of the process beside its image, arguments and
+ * environment: the entries for the head of its environment, their offsets in
+ * vec, their count in *n. The first is for whom, its digits the child's to
+ * write, and where those are in *pid_at. A string that does not fit is left
+ * out, and the child has what one that was given none has. */
+static uint32_t spawn_carried(spawn_blk_t *k, uint64_t params, int normalised, uint64_t *vec, uint32_t *n,
+                              uint32_t *pid_at) {
+    static const struct {
+        char kind;
+        uint16_t field;
+    } strings[] = { { VIBEOS_NT_CARRY_LINE, VIBEOS_RUPP_COMMAND_LINE },
+                    { VIBEOS_NT_CARRY_DIR, VIBEOS_RUPP_CURDIR_PATH },
+                    { VIBEOS_NT_CARRY_TITLE, VIBEOS_RUPP_WINDOW_TITLE },
+                    { VIBEOS_NT_CARRY_DESKTOP, VIBEOS_RUPP_DESKTOP_INFO },
+                    { VIBEOS_NT_CARRY_SHELL, VIBEOS_RUPP_SHELL_INFO } };
+    uint32_t window[VIBEOS_RUPP_WINDOW_WORDS], i, chars;
+    uint64_t buf;
+
+    if (nt_copy_in(window, params + VIBEOS_RUPP_WINDOW, sizeof(window)) != 0) {
+        return VIBEOS_STATUS_ACCESS_VIOLATION;
+    }
+    if (k->cap - k->at < 256u) {
+        return VIBEOS_STATUS_INVALID_PARAMETER;
+    }
+    vec[(*n)++] = spawn_carry(k, VIBEOS_NT_CARRY_FOR);
+    *pid_at = k->at;
+    for (i = 0; i < 8u; i++) {
+        k->b[k->at++] = '0';
+    }
+    k->b[k->at++] = 0;
+    vec[(*n)++] = spawn_carry(k, VIBEOS_NT_CARRY_WINDOW);
+    for (i = 0; i < 8u * VIBEOS_RUPP_WINDOW_WORDS; i++) {
+        k->b[k->at++] = (uint8_t)"0123456789abcdef"[(window[i / 8u] >> (28u - 4u * (i % 8u))) & 15u];
+    }
+    k->b[k->at++] = 0;
+    for (i = 0; i < sizeof(strings) / sizeof(strings[0]); i++) {
+        uint32_t from;
+
+        if (spawn_ustr(params, strings[i].field, normalised, &buf, &chars) != 0) {
+            return VIBEOS_STATUS_ACCESS_VIOLATION;
+        }
+        if (buf == 0u || chars == 0u || k->cap - k->at < 3u * chars + 64u) {
+            continue;
+        }
+        from = spawn_carry(k, strings[i].kind);
+        if (spawn_utf8(k, buf, chars) < 0) {
+            return VIBEOS_STATUS_ACCESS_VIOLATION;
+        }
+        vec[(*n)++] = from;
+    }
+    return VIBEOS_STATUS_SUCCESS;
 }
 
 /* What the attribute list and the create information ask for (WO-016). */
@@ -686,13 +787,14 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
                                    uint32_t taccess, uint32_t pflags, uint32_t tflags, uint64_t params,
                                    uint64_t info, uint64_t list) {
     static uint8_t g_blk[NT_SPAWN_BYTES];   /* under g_spawn_lock */
+    static uint64_t vec[NT_SPAWN_ARGS + NT_SPAWN_ENVS + 2u];
     static vibeos_lock_t g_spawn_lock;
     spawn_blk_t k;
     spawn_extra_t extra;
     nt_name_t name;
     char path[VIBEOS_PATH_MAX];
-    uint64_t buf, base = 0, vec[NT_SPAWN_ARGS + NT_SPAWN_ENVS + 2u], hdr[NT_SPAWN_HDR], env = 0, h = 0;
-    uint32_t chars, flags = 0, args[NT_SPAWN_ARGS], envs = 0, nargs, i, st;
+    uint64_t buf, base = 0, hdr[NT_SPAWN_HDR], env = 0, h = 0;
+    uint32_t chars, flags = 0, args[NT_SPAWN_ARGS], envs = 0, nargs, i, st, pid_at = 0;
     long cmd, r, pid;
     int normalised, slot = -1;
     const vibeos_image_t *self = ks_image(ks_current());
@@ -788,10 +890,15 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
             return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
         }
     }
-    nargs = cmd >= 0 ? spawn_split(&k, (uint32_t)cmd, args, NT_SPAWN_ARGS) : 0u;
+    nargs = cmd >= 0 ? vibeos_nt_spawn_split(k.b, (uint32_t)cmd, args, NT_SPAWN_ARGS) : 0u;
     if (nargs == 0u) {
         args[0] = (uint32_t)hdr[2];   /* no command line: the image's path is argv[0] */
         nargs = 1;
+    }
+    st = spawn_carried(&k, params, normalised, &vec[NT_SPAWN_ARGS + 1u], &envs, &pid_at);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        ks_unlock_preemptible(&g_spawn_lock);
+        return NT_STATUS(st);
     }
     /* The environment: NAME=value strings, each ended by a NUL, the block by
      * an empty one. */
@@ -836,6 +943,7 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
     hdr[2] += base;
     hdr[3] = base + NT_SPAWN_VEC;                              /* argv */
     hdr[4] = base + NT_SPAWN_VEC + 8u * (NT_SPAWN_ARGS + 1u);  /* envp */
+    hdr[9] = base + pid_at;
     for (i = 0; i < NT_SPAWN_ARGS + 1u; i++) {
         vec[i] = i < nargs ? base + args[i] : 0u;
     }

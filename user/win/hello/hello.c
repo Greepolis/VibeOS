@@ -1110,6 +1110,57 @@ __declspec(dllimport) int32_t CreateProcessA(const char *, char *, void *, void 
                                              const char *, void *, void *);
 __declspec(dllimport) int32_t GetExitCodeProcess(uint64_t, uint32_t *);
 
+/* What a child was told by its creator (WO-122), asked in the child through
+ * kernel32: 0, or which of it was wrong. */
+__declspec(dllimport) const char *GetCommandLineA(void);
+__declspec(dllimport) void GetStartupInfoA(void *);
+__declspec(dllimport) uint32_t GetEnvironmentVariableA(const char *, char *, uint32_t);
+__declspec(dllimport) uint32_t GetCurrentDirectoryA(uint32_t, char *);
+__declspec(dllimport) uint32_t GetWindowsDirectoryA(char *, uint32_t);
+
+static const char k_told_line[] = "\"C:\\win\\hello.exe\"  \"\"  a\\\\\"b c\" \"d\"\"e\"  told!";
+
+typedef struct {
+    uint32_t cb;
+    const char *reserved, *desktop, *title;
+    uint32_t x, y, width, height, columns, rows, fill, flags;
+    uint16_t show, more;
+    uint64_t more_at, std[3];
+} hello_startup_t;
+
+static int same_text(const char *a, const char *b) {
+    uint32_t i = 0;
+
+    while (a[i] && a[i] == b[i]) {
+        i++;
+    }
+    return a[i] == b[i];
+}
+
+static uint32_t told_child(void) {
+    hello_startup_t si;
+    char text[260], win[260];
+
+    if (!same_text(GetCommandLineA(), k_told_line)) {
+        return 101u;
+    }
+    GetStartupInfoA(&si);
+    if (si.cb != 104u || !same_text(si.title, "a title") || !same_text(si.desktop, "winsta0\\default") ||
+        si.x != 0x34343434u || si.rows != 7u || si.fill != 0xA55Au || si.flags != 1u || si.show != 3u) {
+        return 102u;
+    }
+    if (GetEnvironmentVariableA("VibeTold", text, sizeof(text)) != 5u || !same_text(text, "x = y") ||
+        GetEnvironmentVariableA("VibeVar", text, sizeof(text)) != 0u ||
+        !SetEnvironmentVariableA("VibeMore", "1") || GetEnvironmentVariableA("VibeTold", text, 260u) != 5u) {
+        return 103u;
+    }
+    if (GetCurrentDirectoryA(sizeof(text), text) == 0u || GetWindowsDirectoryA(win, sizeof(win)) == 0u ||
+        !same_text(text, win)) {
+        return 104u;
+    }
+    return 100u;
+}
+
 static const char *program_check(void) {
     uint32_t startup[26] = { sizeof(startup) }, code = 9u;
     struct {
@@ -1123,6 +1174,36 @@ static const char *program_check(void) {
         WaitForSingleObject(pi.process, 60000u) != 0u || !GetExitCodeProcess(pi.process, &code) || code != 0u ||
         !CloseHandle(pi.process) || !CloseHandle(pi.thread)) {
         return "NT_HELLO_FAIL k32_find_program\n";
+    }
+    {
+        static const char env[] = "FIRST=1\0VibeTold=x = y\0";
+        hello_startup_t si = { .cb = sizeof(si), .desktop = "winsta0\\default", .title = "a title",
+                               .x = 0x34343434u, .rows = 7u, .fill = 0xA55Au, .flags = 1u, .show = 3u };
+        char told[sizeof(k_told_line)], win[260];
+        uint32_t i;
+
+        for (i = 0; i < sizeof(told); i++) {
+            told[i] = k_told_line[i];
+        }
+        if (CreateProcessA(0, told, 0, 0, 0, 0, 0, "C:\\no\\such", &si, &pi) || GetLastError() != 267u ||
+            pi.process != 0u) {
+            return "NT_HELLO_FAIL k32_child_directory\n";
+        }
+        code = 9u;
+        if (GetWindowsDirectoryA(win, sizeof(win)) == 0u ||
+            !CreateProcessA(0, told, 0, 0, 0, 0, (void *)(uintptr_t)env, win, &si, &pi) ||
+            WaitForSingleObject(pi.process, 60000u) != 0u || !GetExitCodeProcess(pi.process, &code) ||
+            !CloseHandle(pi.process) || !CloseHandle(pi.thread)) {
+            return "NT_HELLO_FAIL k32_child_told\n";
+        }
+        switch (code) {
+            case 100u: break;
+            case 101u: return "NT_HELLO_FAIL k32_child_line\n";
+            case 102u: return "NT_HELLO_FAIL k32_child_startup\n";
+            case 103u: return "NT_HELLO_FAIL k32_child_environment\n";
+            case 104u: return "NT_HELLO_FAIL k32_child_curdir\n";
+            default: return "NT_HELLO_FAIL k32_child_code\n";
+        }
     }
     return 0;
 }
@@ -1166,6 +1247,57 @@ static const char *library_check(void) {
 
 static uint64_t g_pipe_server;
 static const char *pipe_overlapped_check(void);
+
+__declspec(dllimport) uint64_t CreateToolhelp32Snapshot(uint32_t, uint32_t);
+__declspec(dllimport) int32_t Process32FirstW(uint64_t, void *);
+__declspec(dllimport) int32_t Process32NextW(uint64_t, void *);
+__declspec(dllimport) int32_t Thread32First(uint64_t, void *);
+__declspec(dllimport) int32_t Module32First(uint64_t, void *);
+__declspec(dllimport) int32_t Module32Next(uint64_t, void *);
+
+/* What there is, as toolhelp tells it (WO-059): this process, with its name and
+ * its threads; its modules, the program before the DLLs; and nothing of a
+ * snapshot that is closed. */
+static const char *toolhelp_check(void) {
+    static uint32_t e[1080u / 4u];
+    const uint32_t me = (uint32_t)vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_CLIENT_PROCESS);
+    const uint16_t *exe = (const uint16_t *)(const void *)((const uint8_t *)e + 44u);
+    const char *mod = (const char *)e + 48u;
+    const uint64_t *base = (const uint64_t *)(const void *)((const uint8_t *)e + 24u);
+    uint64_t s = CreateToolhelp32Snapshot(2u, 0);
+    uint32_t mine = 0, n = 0, k32 = 0;
+    int32_t more;
+
+    e[0] = 568u;
+    for (more = Process32FirstW(s, e); more; more = Process32NextW(s, e)) {
+        if (e[2] == me) {
+            mine++;
+            n = e[7] >= 1u && exe[0] != 0 && exe[0] != '/' && exe[0] != '\\';
+        }
+    }
+    if (GetLastError() != 18u || mine != 1u || n != 1u) {
+        return "NT_HELLO_FAIL k32_toolhelp_process\n";
+    }
+    e[0] = 28u;
+    if (Thread32First(s, e) || !CloseHandle(s) || Process32FirstW(s, e)) {
+        return "NT_HELLO_FAIL k32_toolhelp_kinds\n";
+    }
+    s = CreateToolhelp32Snapshot(8u, 0);
+    e[0] = 568u;
+    n = 0;
+    for (more = Module32First(s, e); more; more = Module32Next(s, e)) {
+        if (n == 0u && *base != GetModuleHandleA(0)) {
+            return "NT_HELLO_FAIL k32_toolhelp_program_first\n";
+        }
+        n++;
+        k32 += *base == GetModuleHandleA("kernel32.dll") && e[2] == me &&
+               (mod[0] | 0x20) == 'k' && mod[8] == '.';
+    }
+    if (n < 3u || k32 != 1u || !CloseHandle(s)) {
+        return "NT_HELLO_FAIL k32_toolhelp_modules\n";
+    }
+    return "";
+}
 
 /* Answers one question, on the server's side of a pipe of messages. */
 static uint32_t __attribute__((ms_abi)) pipe_answers(void *arg) {
@@ -1303,7 +1435,11 @@ static const char *pipe_check(void) {
         return "NT_HELLO_FAIL k32_named_pipe\n";
     }
     (void)NtClose(th);
-    return pipe_overlapped_check();
+    {
+        const char *why = toolhelp_check();
+
+        return why[0] ? why : pipe_overlapped_check();
+    }
 }
 
 static uint32_t g_io_moved;
@@ -2149,6 +2285,9 @@ int nt_hello_start(void) {
     }
     if (is_child(peb)) {
         (void)NtTerminateProcess(VIBEOS_NT_CURRENT_PROCESS, 42u);
+    }
+    if (is_child_as(peb, " told!")) {
+        (void)NtTerminateProcess(VIBEOS_NT_CURRENT_PROCESS, told_child());
     }
     if (is_child_as(peb, " sleep")) {
         int64_t long_wait = -200000000;   /* twenty seconds */

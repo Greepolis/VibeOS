@@ -251,6 +251,15 @@ typedef struct {
 #define VIBEOS_RUPP_IMAGE_PATH      0x060u   /* UNICODE_STRING                   */
 #define VIBEOS_RUPP_COMMAND_LINE    0x070u   /* UNICODE_STRING                   */
 #define VIBEOS_RUPP_ENVIRONMENT     0x080u
+#define VIBEOS_RUPP_WINDOW          0x088u   /* StartingX, StartingY, CountX, CountY,
+                                              * CountCharsX, CountCharsY, FillAttribute,
+                                              * WindowFlags, ShowWindowFlags: 32 bits each */
+#define VIBEOS_RUPP_WINDOW_WORDS    9u
+#define VIBEOS_RUPP_WINDOW_TITLE    0x0B0u   /* UNICODE_STRING                   */
+#define VIBEOS_RUPP_DESKTOP_INFO    0x0C0u   /* UNICODE_STRING                   */
+#define VIBEOS_RUPP_SHELL_INFO      0x0D0u   /* UNICODE_STRING                   */
+#define VIBEOS_RUPP_RUNTIME_DATA    0x0E0u   /* UNICODE_STRING                   */
+#define VIBEOS_RUPP_ENVIRONMENT_SIZE 0x3F0u
 #define VIBEOS_RUPP_SIZE            0x400u   /* the fields, padded; strings follow */
 #define VIBEOS_RUPP_FLAG_NORMALIZED 0x1u
 
@@ -349,6 +358,42 @@ typedef struct {
  * backslash is its root. Not a number from the disk - there is one volume a
  * Windows program sees, and it is the process's root. */
 #define VIBEOS_NT_VOLUME_NAME "Volume{6f69622d-6f73-4943-8a3a-000000000001}"
+
+/* SYSTEM_PROCESS_INFORMATION (class 5), its fields filled here by offset, and
+ * the SYSTEM_THREAD_INFORMATIONs that follow each. */
+#define VIBEOS_NT_SYSTEM_PROCESS_INFORMATION 5u
+#define VIBEOS_NT_SPROC_NEXT          0u
+#define VIBEOS_NT_SPROC_THREADS       4u
+#define VIBEOS_NT_SPROC_CREATED      32u
+#define VIBEOS_NT_SPROC_USER_TIME    40u
+#define VIBEOS_NT_SPROC_KERNEL_TIME  48u
+#define VIBEOS_NT_SPROC_NAME         56u   /* a UNICODE_STRING */
+#define VIBEOS_NT_SPROC_PRIORITY     72u
+#define VIBEOS_NT_SPROC_PID          80u
+#define VIBEOS_NT_SPROC_PARENT       88u
+#define VIBEOS_NT_SPROC_SIZE        256u
+#define VIBEOS_NT_STHREAD_KERNEL_TIME 0u
+#define VIBEOS_NT_STHREAD_USER_TIME   8u
+#define VIBEOS_NT_STHREAD_CREATED    16u
+#define VIBEOS_NT_STHREAD_PID        40u
+#define VIBEOS_NT_STHREAD_TID        48u
+#define VIBEOS_NT_STHREAD_PRIORITY   56u
+#define VIBEOS_NT_STHREAD_BASE_PRIORITY 60u
+#define VIBEOS_NT_STHREAD_STATE      68u   /* 2 running, 5 waiting */
+#define VIBEOS_NT_STHREAD_SIZE       80u
+
+/* PEB_LDR_DATA, which PEB.Ldr points at, and the LDR_DATA_TABLE_ENTRY of each
+ * module in its three lists: ntdll's to write, any program's to walk. An
+ * entry's links are its first fields, in the lists' order. */
+#define VIBEOS_LDR_DATA_SIZE       0x58u
+#define VIBEOS_LDR_LOAD_ORDER      0x10u   /* InLoadOrderModuleList; the next two follow */
+#define VIBEOS_LDR_ENTRY_SIZE      0x120u
+#define VIBEOS_LDR_ENTRY_BASE      0x30u
+#define VIBEOS_LDR_ENTRY_ENTRY     0x38u
+#define VIBEOS_LDR_ENTRY_IMAGE_SIZE 0x40u
+#define VIBEOS_LDR_ENTRY_FULL_NAME 0x48u
+#define VIBEOS_LDR_ENTRY_BASE_NAME 0x58u
+#define VIBEOS_LDR_ENTRY_LOAD_COUNT 0x6Cu
 
 /* SYSTEM_PERFORMANCE_INFORMATION (class 2): the fields filled here, by offset. */
 #define VIBEOS_NT_SYSTEM_PERFORMANCE_INFORMATION 2u

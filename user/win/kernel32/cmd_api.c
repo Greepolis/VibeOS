@@ -51,6 +51,8 @@ uint32_t GetWindowsDirectoryW(uint16_t *buf, uint32_t size);
 uint32_t GetModuleFileNameW(uint64_t module, uint16_t *buf, uint32_t size);
 BOOL32 FileTimeToSystemTime(const int64_t *ft, systime_t *st);
 uint32_t GetACP(void);
+int32_t WideCharToMultiByte(uint32_t cp, uint32_t flags, const uint16_t *s, int32_t n, char *out, int32_t cap,
+                            const char *def, BOOL32 *used);
 
 static uint32_t wl(const uint16_t *s) {
     uint32_t n = 0;
@@ -205,23 +207,60 @@ uint32_t ExpandEnvironmentStringsW(const uint16_t *src, uint16_t *dst, uint32_t 
     return at + 1u;
 }
 
-/* STARTUPINFOW is 104 bytes, its three handles the last 24. */
+/* The three strings of a STARTUPINFO, lpReserved, lpDesktop and lpTitle, and
+ * where the parameters have them. */
+static const uint16_t k_startup_string[3] = { VIBEOS_RUPP_SHELL_INFO, VIBEOS_RUPP_DESKTOP_INFO,
+                                              VIBEOS_RUPP_WINDOW_TITLE };
+
+/* STARTUPINFOW is 104 bytes, its three handles the last 24. What it says is
+ * what this process's creator gave it (WO-122). */
 void GetStartupInfoW(void *info) {
+    static const uint16_t none[1] = { 0 };
     uint8_t *p = info;
+    uint64_t text;
     uint32_t i;
 
     for (i = 0; i < 104u; i++) {
         p[i] = 0;
     }
     *(uint32_t *)p = 104u;
+    for (i = 0; i < 3u; i++) {
+        text = vibeos_nt_rd64(params() + k_startup_string[i] + VIBEOS_USTR_BUFFER);
+        *(uint64_t *)(p + 8u + 8u * i) = text ? text : (uint64_t)(uintptr_t)none;
+    }
+    for (i = 0; i < VIBEOS_RUPP_WINDOW_WORDS - 1u; i++) {
+        *(uint32_t *)(p + 32u + 4u * i) = *(const uint32_t *)(uintptr_t)(params() + VIBEOS_RUPP_WINDOW + 4u * i);
+    }
+    *(uint16_t *)(p + 64) = *(const uint16_t *)(uintptr_t)(params() + VIBEOS_RUPP_WINDOW + 32u);
     *(uint64_t *)(p + 80) = GetStdHandle((uint32_t)-10);
     *(uint64_t *)(p + 88) = GetStdHandle((uint32_t)-11);
     *(uint64_t *)(p + 96) = GetStdHandle((uint32_t)-12);
 }
 
-/* No title or desktop is passed on, so there is no string to convert. */
+/* The strings are converted once and kept: nobody frees what this hands out. */
 void GetStartupInfoA(void *info) {
+    static uint64_t kept[3];
+    uint64_t *at = (uint64_t *)info + 1;
+    uint32_t i;
+
     GetStartupInfoW(info);
+    for (i = 0; i < 3u; i++) {
+        if (!__atomic_load_n(&kept[i], __ATOMIC_ACQUIRE)) {
+            const uint16_t *w = (const uint16_t *)(uintptr_t)at[i];
+            const uint32_t cap = 3u * wl(w) + 1u;
+            char *a = (char *)RtlAllocateHeap(heap(), 0, cap);
+            uint64_t was = 0;
+
+            if (a && WideCharToMultiByte(0u /* CP_ACP */, 0u, w, -1, a, (int32_t)cap, 0, 0) <= 0) {
+                a[0] = 0;
+            }
+            if (a && !__atomic_compare_exchange_n(&kept[i], &was, (uint64_t)(uintptr_t)a, 0, __ATOMIC_ACQ_REL,
+                                                  __ATOMIC_ACQUIRE)) {
+                (void)RtlFreeHeap(heap(), 0, a);   /* another thread was first */
+            }
+        }
+        at[i] = kept[i];
+    }
 }
 
 BOOL32 SetStdHandle(uint32_t which, uint64_t h) {

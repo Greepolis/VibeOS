@@ -1,0 +1,16 @@
+# A wait on the caller's own process or thread by its pseudo-handle
+# (kernel32:sync). Host test: t_events in tests/kernel/nt_abi_tests.c.
+# Target source: kernel/abi/nt/sync.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/sync.c scripts/dev/cases/nt-wait-own.txt
+
+### a pseudo-handle is no handle to a wait
+--- old
+    return nt_wait(own ? 0u : 1u, &h,
++++ new
+    return nt_wait(1u + 0u * (uint32_t)own, &h,
+
+### only the process's is taken
+--- old
+    const int own = h == VIBEOS_NT_CURRENT_PROCESS || h == VIBEOS_NT_CURRENT_THREAD;
++++ new
+    const int own = h == VIBEOS_NT_CURRENT_PROCESS;

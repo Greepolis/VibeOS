@@ -927,7 +927,13 @@ static long nt_wait_for_alert(uint64_t addr, uint64_t timeout_u) {
 
 /* NtWaitForSingleObject(Handle, Alertable, Timeout). */
 static long nt_wait_single(uint64_t h, uint64_t alertable, uint64_t timeout) {
-    return nt_wait(1u, &h, 0, (int)(alertable & 0xFFu), timeout);
+    /* The caller's own process or thread, by its pseudo-handle: it cannot have
+     * ended while it asks, so this is a wait for the time or an APC. Of the
+     * single wait alone - several objects at once refuse a pseudo-handle, as
+     * Windows does (kernel32:sync). */
+    const int own = h == VIBEOS_NT_CURRENT_PROCESS || h == VIBEOS_NT_CURRENT_THREAD;
+
+    return nt_wait(own ? 0u : 1u, &h, 0, (int)(alertable & 0xFFu), timeout);
 }
 
 /* An event set, a mutant given up, a semaphore released by one: whichever the

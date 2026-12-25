@@ -140,13 +140,111 @@ static long put_image_path(const nt_blk_t *b, uint32_t *at, uint32_t end, const 
     return (long)(*at - start);
 }
 
-int vibeos_nt_build_blocks(uint8_t *const pages[VIBEOS_NT_BLOCK_PAGES], uint64_t base,
-                           const vibeos_nt_start_t *s) {
+/* Is this entry of the environment the kernel's own, and which? 0 for one that
+ * is the program's. */
+static char carry_kind(const char *e) {
+    static const char mark[] = VIBEOS_NT_CARRY;
+    uint32_t i;
+
+    for (i = 0; mark[i]; i++) {
+        if (e[i] != mark[i]) {
+            return 0;
+        }
+    }
+    return e[i] && e[i + 1u] == '=' ? e[i] : '?';
+}
+
+/* `n` hex digits at `s`: 1 with their value, or 0. */
+static int hex_word(const char *s, uint32_t n, uint32_t *out) {
+    uint32_t v = 0, i;
+
+    for (i = 0; i < n; i++) {
+        const char c = s[i];
+
+        if (c >= '0' && c <= '9') {
+            v = v * 16u + (uint32_t)(c - '0');
+        } else if (c >= 'a' && c <= 'f') {
+            v = v * 16u + (uint32_t)(c - 'a') + 10u;
+        } else {
+            return 0;
+        }
+    }
+    *out = v;
+    return 1;
+}
+
+/* What the process that made this one sent under `kind`, or null. The entry
+ * that says for whom is the first of the environment; without it, or meant for
+ * another process, there is nothing. */
+static const char *carried(const vibeos_nt_start_t *s, char kind) {
+    const uint32_t skip = (uint32_t)sizeof(VIBEOS_NT_CARRY) + 1u;   /* the kind and '=' for the NUL */
+    uint32_t i, pid;
+
+    if (!s->envp || !s->envp[0] || carry_kind(s->envp[0]) != VIBEOS_NT_CARRY_FOR ||
+        !hex_word(s->envp[0] + skip, 8u, &pid) || pid != s->pid) {
+        return 0;
+    }
+    for (i = 0; s->envp[i]; i++) {
+        if (carry_kind(s->envp[i]) == kind) {
+            return s->envp[i] + skip;
+        }
+    }
+    return 0;
+}
+
+static uint32_t text_len(const char *s) {
+    uint32_t n = 0;
+
+    while (s && s[n]) {
+        n++;
+    }
+    return n;
+}
+
+/* The bytes of UTF-8 are never fewer than the units they become. */
+uint32_t vibeos_nt_block_pages(const vibeos_nt_start_t *s) {
+    uint64_t bytes = VIBEOS_NT_BLOCK_PARAMS + VIBEOS_RUPP_SIZE + 2u * (text_len(s->image_path) + 16u);
+    uint32_t i;
+
+    for (i = 0; s->argv && s->argv[i]; i++) {
+        bytes += 2u * (text_len(s->argv[i]) + 4u);
+    }
+    for (i = 0; s->envp && s->envp[i]; i++) {
+        bytes += 2u * (text_len(s->envp[i]) + 1u);
+    }
+    bytes = (bytes + 8u + 4095u) / 4096u;
+    return bytes <= VIBEOS_NT_BLOCK_PAGES ? (uint32_t)bytes : 0u;
+}
+
+/* `text` and its zero at *at, named by the UNICODE_STRING at `field`. 0, or -1
+ * if it does not fit there or is longer than such a string can say. */
+static int put_string(const nt_blk_t *b, uint32_t field, uint32_t *at, uint32_t end, const char *text) {
+    const uint32_t from = *at;
+    const long n = put_utf16(b, at, end - 2u, text);
+
+    if (n < 0 || n > 0xFFFC) {
+        return -1;
+    }
+    put16(b, *at, 0);
+    *at += 2u;
+    put_ustr(b, field, from, (uint32_t)n);
+    return 0;
+}
+
+int vibeos_nt_build_blocks(uint8_t *const *pages, uint32_t npages, uint64_t base, const vibeos_nt_start_t *s) {
+    static const struct {
+        char kind;
+        uint16_t field;
+    } strings[] = { { VIBEOS_NT_CARRY_DIR, VIBEOS_RUPP_CURDIR_PATH },
+                    { VIBEOS_NT_CARRY_TITLE, VIBEOS_RUPP_WINDOW_TITLE },
+                    { VIBEOS_NT_CARRY_DESKTOP, VIBEOS_RUPP_DESKTOP_INFO },
+                    { VIBEOS_NT_CARRY_SHELL, VIBEOS_RUPP_SHELL_INFO } };
+    const char *line = carried(s, VIBEOS_NT_CARRY_LINE), *text;
     nt_blk_t b;
     const uint32_t peb = VIBEOS_NT_BLOCK_PEB;
     const uint32_t rupp = VIBEOS_NT_BLOCK_PARAMS;
     const uint32_t teb = VIBEOS_NT_BLOCK_TEB;
-    const uint32_t strings_end = VIBEOS_NT_BLOCK_TEB;   /* the params' two pages */
+    const uint32_t strings_end = npages * 4096u;
     uint32_t at = rupp + VIBEOS_RUPP_SIZE;
     uint32_t path_at, cmd_at, i;
     long n;
@@ -165,11 +263,15 @@ int vibeos_nt_build_blocks(uint8_t *const pages[VIBEOS_NT_BLOCK_PAGES], uint64_t
     at += 2u;
     put_ustr(&b, rupp + VIBEOS_RUPP_IMAGE_PATH, path_at, (uint32_t)n);
 
-    /* The command line: the arguments joined by spaces, each with spaces in it
-     * quoted - what a C runtime splits back into argv. Quotes inside an
-     * argument are W6's, with the rest of Windows' quoting rules. */
+    /* The command line: what the Windows program that made this one wrote, to
+     * the letter (WO-122). From a Linux one there are only arguments: joined
+     * by spaces, each with spaces in it quoted - what a C runtime splits back
+     * into argv. */
     cmd_at = at;
-    for (i = 0; s->argv && s->argv[i]; i++) {
+    if (line && put_utf16(&b, &at, strings_end - 2u, line) < 0) {
+        return -1;
+    }
+    for (i = 0; !line && s->argv && s->argv[i]; i++) {
         int q = needs_quotes(s->argv[i]);
 
         if ((i > 0u && put_utf16(&b, &at, strings_end - 2u, " ") < 0) ||
@@ -179,9 +281,54 @@ int vibeos_nt_build_blocks(uint8_t *const pages[VIBEOS_NT_BLOCK_PAGES], uint64_t
             return -1;
         }
     }
+    if (at - cmd_at > 0xFFFCu) {
+        return -1;   /* longer than a UNICODE_STRING says, and than Windows takes */
+    }
     put_ustr(&b, rupp + VIBEOS_RUPP_COMMAND_LINE, cmd_at, at - cmd_at);
     put16(&b, at, 0);
     at += 2u;
+
+    /* The rest of what its creator said of it. */
+    for (i = 0; i < sizeof(strings) / sizeof(strings[0]); i++) {
+        text = carried(s, strings[i].kind);
+        if (text && put_string(&b, rupp + strings[i].field, &at, strings_end, text) != 0) {
+            return -1;
+        }
+    }
+    text = carried(s, VIBEOS_NT_CARRY_WINDOW);
+    for (i = 0; text && i < VIBEOS_RUPP_WINDOW_WORDS; i++) {
+        uint32_t v;
+
+        if (!hex_word(text + 8u * i, 8u, &v)) {
+            break;
+        }
+        put32(&b, rupp + VIBEOS_RUPP_WINDOW + 4u * i, v);
+    }
+    /* And the environment it was given: NAME=value strings and an empty one.
+     * One started by a Linux program has none: that one's PATH is not
+     * Windows'. ntdll moves it to the heap, where it can change. */
+    if (carried(s, VIBEOS_NT_CARRY_FOR)) {
+        const uint32_t from = at;
+
+        for (i = 0; s->envp[i]; i++) {
+            if (carry_kind(s->envp[i])) {
+                continue;
+            }
+            if (put_utf16(&b, &at, strings_end - 2u, s->envp[i]) < 0) {
+                return -1;
+            }
+            put16(&b, at, 0);
+            at += 2u;
+        }
+        if (at + 4u > strings_end) {
+            return -1;
+        }
+        put16(&b, at, 0);
+        put16(&b, at + 2u, 0);   /* an empty one ends with two as well */
+        at += at == from ? 4u : 2u;
+        put64(&b, rupp + VIBEOS_RUPP_ENVIRONMENT, base + from);
+        put64(&b, rupp + VIBEOS_RUPP_ENVIRONMENT_SIZE, at - from);
+    }
 
     /* RTL_USER_PROCESS_PARAMETERS: normalised - its pointers are addresses, not
      * offsets from the block - with the standard handles. */

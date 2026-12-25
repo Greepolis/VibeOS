@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Toolhelp snapshots (WO-059), as kernel32 gives them. Checked by hello.exe in
+# the boot.
+#
+# Target source: user/win/ntdll/start.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py user/win/ntdll/start.c scripts/dev/cases/k32-toolhelp-boot.txt build-gcc-Release
+
+### the loader lists ntdll before the program
+--- old
+    add_module("<exe>", 0, exe);
+    add_module("ntdll.dll", 0, (uint64_t)(uintptr_t)__ImageBase);
++++ new
+    add_module("ntdll.dll", 0, (uint64_t)(uintptr_t)__ImageBase);
+    add_module("<exe>", 0, exe);

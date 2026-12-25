@@ -439,8 +439,10 @@ uint32_t nt_handle_install(vibeos_file_t *f, uint32_t access, uint32_t attribute
     return VIBEOS_STATUS_SUCCESS;
 }
 
+/* The low two bits of a handle are the program's to mark it with: Windows never
+ * looks at them (kernel32:sync), and neither does this. */
 static int fd_of_handle(uint64_t h, uint32_t *fd) {
-    if (h == 0u || (h & 3u) != 0u || h / 4u > (uint64_t)VIBEOS_FD_MAX) {
+    if (h < 4u || h / 4u > (uint64_t)VIBEOS_FD_MAX) {
         return 0;
     }
     *fd = (uint32_t)(h / 4u - 1u);

@@ -75,11 +75,17 @@
 +++ new
             0) {
 
-### a handle that is not a multiple of four is taken as one (moved with nt_file_get, v7 review)
+### the marks alone are taken for a handle
 --- old
-    if (h == 0u || (h & 3u) != 0u || h / 4u > (uint64_t)VIBEOS_FD_MAX) {
+    if (h < 4u || h / 4u > (uint64_t)VIBEOS_FD_MAX) {
 +++ new
     if (h == 0u || h / 4u > (uint64_t)VIBEOS_FD_MAX) {
+
+### a marked handle is no handle
+--- old
+    if (h < 4u || h / 4u > (uint64_t)VIBEOS_FD_MAX) {
++++ new
+    if (h < 4u || (h & 3u) != 0u || h / 4u > (uint64_t)VIBEOS_FD_MAX) {
 
 ### a duplicate into another process is left there when its number cannot be told (#158)
 --- old

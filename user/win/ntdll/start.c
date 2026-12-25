@@ -253,6 +253,97 @@ typedef struct {
 static module_t g_mod[MODULES];
 static uint32_t g_mods;
 
+/* What PEB.Ldr points at: the modules as Windows lists them, for whoever walks
+ * the lists - a program's own code, a debugger, kernel32's toolhelp snapshot of
+ * another process. A module whose entry finds no memory is loaded all the same
+ * and missing from here. Changed under the loader's lock; read from outside it,
+ * so an entry is whole before a link leads to it. */
+static uint64_t g_ldr[VIBEOS_LDR_DATA_SIZE / 8u];
+
+static void ldr_begin(uint64_t peb) {
+    uint32_t i;
+
+    g_ldr[0] = VIBEOS_LDR_DATA_SIZE | (1ull << 32);   /* Length; Initialized */
+    for (i = 0; i < 3u; i++) {
+        uint64_t *head = &g_ldr[VIBEOS_LDR_LOAD_ORDER / 8u + 2u * i];
+
+        head[0] = head[1] = (uint64_t)(uintptr_t)head;
+    }
+    *(volatile uint64_t *)(uintptr_t)(peb + VIBEOS_PEB_LDR) = (uint64_t)(uintptr_t)g_ldr;
+}
+
+/* The module's entry at the end of each list, the program itself not in the
+ * one of what was initialised. */
+static void ldr_add(uint64_t base, int program) {
+    uint64_t *e = (uint64_t *)vibeos_rtl_alloc(VIBEOS_LDR_ENTRY_SIZE + 2u * 260u);
+    uint16_t *path = (uint16_t *)(void *)(e + VIBEOS_LDR_ENTRY_SIZE / 8u);
+    vibeos_ustring_t full = { 0, 2u * 260u, path }, *us;
+    uint32_t i, at = 0, units;
+
+    if (!e) {
+        return;
+    }
+    for (i = 0; i < VIBEOS_LDR_ENTRY_SIZE / 8u; i++) {
+        e[i] = 0;
+    }
+    path[0] = 0;
+    if (program) {
+        const uint64_t params = vibeos_nt_rd64(vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_PEB) +
+                                               VIBEOS_PEB_PROCESS_PARAMS);
+        const vibeos_ustring_t *image = (const vibeos_ustring_t *)(uintptr_t)(params + VIBEOS_RUPP_IMAGE_PATH);
+
+        for (i = 0; i < image->Length / 2u && i < 259u; i++) {
+            path[i] = image->Buffer[i];
+        }
+        path[i] = 0;
+        full.Length = (uint16_t)(2u * i);
+    } else {
+        (void)LdrGetDllFullName((void *)(uintptr_t)base, &full);
+    }
+    units = full.Length / 2u;
+    for (i = 0; i < units; i++) {
+        at = path[i] == '\\' ? i + 1u : at;
+    }
+    us = (vibeos_ustring_t *)(void *)((uint8_t *)e + VIBEOS_LDR_ENTRY_FULL_NAME);
+    us->Length = full.Length;
+    us->MaximumLength = (uint16_t)(full.Length + 2u);
+    us->Buffer = path;
+    us = (vibeos_ustring_t *)(void *)((uint8_t *)e + VIBEOS_LDR_ENTRY_BASE_NAME);
+    us->Length = (uint16_t)(2u * (units - at));
+    us->MaximumLength = (uint16_t)(us->Length + 2u);
+    us->Buffer = path + at;
+    e[VIBEOS_LDR_ENTRY_BASE / 8u] = base;
+    e[VIBEOS_LDR_ENTRY_ENTRY / 8u] = pe_entry_rva(base) ? base + pe_entry_rva(base) : 0u;
+    *(uint32_t *)(void *)((uint8_t *)e + VIBEOS_LDR_ENTRY_IMAGE_SIZE) = rd32(base + rd32(base + 0x3Cu) + 24u + 56u);
+    *(uint16_t *)(void *)((uint8_t *)e + VIBEOS_LDR_ENTRY_LOAD_COUNT) = 0xFFFFu;   /* never let go of */
+    for (i = 0; i < (program ? 2u : 3u); i++) {
+        uint64_t *head = &g_ldr[VIBEOS_LDR_LOAD_ORDER / 8u + 2u * i], *link = &e[2u * i];
+
+        link[0] = (uint64_t)(uintptr_t)head;
+        link[1] = head[1];
+        __atomic_store_n((uint64_t *)(uintptr_t)head[1], (uint64_t)(uintptr_t)link, __ATOMIC_RELEASE);
+        head[1] = (uint64_t)(uintptr_t)link;
+    }
+}
+
+/* A module that refused to start is in no list; its entry goes back. */
+static void ldr_remove(uint64_t base) {
+    uint64_t *head = &g_ldr[VIBEOS_LDR_LOAD_ORDER / 8u], *e = (uint64_t *)(uintptr_t)head[0];
+    uint32_t i;
+
+    while (e != head && e[VIBEOS_LDR_ENTRY_BASE / 8u] != base) {
+        e = (uint64_t *)(uintptr_t)e[0];
+    }
+    if (e == head) {
+        return;
+    }
+    for (i = 0; i < 3u; i++) {
+        ((uint64_t *)(uintptr_t)e[2u * i + 1u])[0] = e[2u * i];
+        ((uint64_t *)(uintptr_t)e[2u * i])[1] = e[2u * i + 1u];
+    }
+    vibeos_rtl_free(e);
+}
+
 static void add_module(const char *name, uint16_t *path, uint64_t base) {
     uint32_t i;
 
@@ -268,6 +359,7 @@ static void add_module(const char *name, uint16_t *path, uint64_t base) {
     g_mod[g_mods].started = 0;
     g_mod[g_mods].quiet = 0;
     g_mods++;
+    ldr_add(base, name[0] == '<');
 }
 
 /* The base of the loaded module whose image holds `pc`, or 0: where the
@@ -562,6 +654,7 @@ static uint64_t start_module(uint64_t base, const char *name, int optional, int 
     }
     if (st != VIBEOS_STATUS_SUCCESS) {
         tls_forget(base);
+        ldr_remove(base);
         g_mod[at].base = 0;
         g_mod[at].path = 0;
         (void)NtUnmapViewOfSection(VIBEOS_NT_CURRENT_PROCESS, base);
@@ -1118,10 +1211,23 @@ __attribute__((noreturn)) void vibeos_nt_process_start(uint64_t peb, uint64_t st
     /* GetProcessHeap reads the PEB, inline in every program's own code. */
     *(volatile uint64_t *)(uintptr_t)(peb + VIBEOS_PEB_PROCESS_HEAP) =
         (uint64_t)(uintptr_t)vibeos_rtl_process_heap();
-    add_module("ntdll.dll", 0, (uint64_t)(uintptr_t)__ImageBase);
-    /* The program too, under a name no DLL has: its code is where most
-     * exceptions happen, and its unwind tables are found through this list. */
+    {
+        /* The environment came among the start blocks; from here on it is a
+         * heap block, which is what replacing it lets go of. */
+        const uint64_t params = vibeos_nt_rd64(peb + VIBEOS_PEB_PROCESS_PARAMS);
+        void *env = 0;
+
+        if (vibeos_nt_rd64(params + VIBEOS_RUPP_ENVIRONMENT) != 0u &&
+            RtlCreateEnvironment(1, (vibeos_wchar_t **)&env) == VIBEOS_STATUS_SUCCESS) {
+            *(volatile uint64_t *)(uintptr_t)(params + VIBEOS_RUPP_ENVIRONMENT) = (uint64_t)(uintptr_t)env;
+        }
+    }
+    /* The program first, as Windows lists it, under a name no DLL has: its code
+     * is where most exceptions happen, and its unwind tables are found through
+     * this list. */
+    ldr_begin(peb);
     add_module("<exe>", 0, exe);
+    add_module("ntdll.dll", 0, (uint64_t)(uintptr_t)__ImageBase);
     g_mod[0].started = g_mod[1].started = 1;   /* neither is started from here */
     /* Held until the program runs: a thread some DllMain makes, or one from
      * outside, starts once all of them are there. */
