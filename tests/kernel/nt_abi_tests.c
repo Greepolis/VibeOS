@@ -551,8 +551,15 @@ static long waitn(const uint64_t *hs, uint32_t n, int all, int64_t timeout) {
     return nt(VIBEOS_NT_NR_NtWaitForMultipleObjects, n, arr, all ? 0 : 1, 0, 0);
 }
 
+static uint64_t g_to_set;
+
+static void set_waited_for(void) {
+    (void)nt(VIBEOS_NT_NR_NtSetEvent, g_to_set, 0, 0, 0, 0);
+}
+
 static void t_events(void) {
     uint64_t a, b, h[2];
+    uint32_t woken;
     kf_outcome_t how;
 
     fresh(40);
@@ -597,8 +604,22 @@ static void t_events(void) {
            nt(VIBEOS_NT_NR_NtPulseEvent, b, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
            event_state(b) == 0, "a pulse with nobody waiting leaves the event reset");
     (void)wait1(a, -1);   /* reset again; nothing */
+    g_to_set = a;
+    kf_on_wait(set_waited_for);
+    expect(wait1(a, -10000000) == ST(VIBEOS_STATUS_WAIT_0) && event_state(a) == 0,
+           "an event set while it is waited for ends the wait");
+    kf_on_wait(0);
     (void)nt(VIBEOS_NT_NR_NtWaitForSingleObject, a, 0, 0, 0, &how);
     expect(how == KF_BLOCKED, "no timeout on an event nobody will set waits for ever");
+    /* The wait above never came back, so the event still has its waiter. */
+    woken = kf_wakes();
+    (void)nt(VIBEOS_NT_NR_NtResetEvent, a, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtSetEvent, b, 0, 0, 0, 0);
+    expect(kf_wakes() == woken, "an event nobody waits for disturbs no core, nor does a reset");
+    (void)nt(VIBEOS_NT_NR_NtSetEvent, a, 0, 0, 0, 0);
+    expect(kf_wakes() == woken + 1u, "one somebody waits for is heard at once, not at the next tick");
+    (void)nt(VIBEOS_NT_NR_NtPulseEvent, a, 0, 0, 0, 0);
+    expect(kf_wakes() == woken + 2u, "and so is a pulse");
 }
 
 static long create_mutant(uint64_t *h, uint64_t oa, int owned) {
@@ -922,6 +943,8 @@ static int32_t semaphore_count(uint64_t h) {
 
 static void t_semaphores(void) {
     uint64_t s, prev = kf_ualloc(4);
+    uint32_t woken;
+    kf_outcome_t how;
 
     fresh(52);
     expect(create_semaphore(&s, 3, 2) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
@@ -941,6 +964,12 @@ static void t_semaphores(void) {
            "a release up to the maximum, reporting the count before it");
     expect(nt(VIBEOS_NT_NR_NtReleaseSemaphore, s, 0, prev, 0, 0) ==
                ST(VIBEOS_STATUS_INVALID_PARAMETER), "a release of none is refused");
+    (void)wait1(s, 0);
+    (void)wait1(s, 0);
+    (void)nt(VIBEOS_NT_NR_NtWaitForSingleObject, s, 0, 0, 0, &how);
+    woken = kf_wakes();
+    (void)nt(VIBEOS_NT_NR_NtReleaseSemaphore, s, 1, 0, 0, 0);
+    expect(how == KF_BLOCKED && kf_wakes() == woken + 1u, "a release is heard at once by who waits for it");
 }
 
 /* Sleep: a relative interval passes on the clock before the call returns. */

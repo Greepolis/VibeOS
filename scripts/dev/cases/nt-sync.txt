@@ -16,21 +16,21 @@
 
 ### wait-any reports the first index, not the one signalled
 --- old
-                    result = NT_STATUS((ab ? VIBEOS_STATUS_ABANDONED_WAIT_0
-                                           : VIBEOS_STATUS_WAIT_0) + i);
+                        result = NT_STATUS((ab ? VIBEOS_STATUS_ABANDONED_WAIT_0
+                                               : VIBEOS_STATUS_WAIT_0) + i);
 +++ new
-                    result = NT_STATUS((ab ? VIBEOS_STATUS_ABANDONED_WAIT_0
-                                           : VIBEOS_STATUS_WAIT_0));
+                        result = NT_STATUS((ab ? VIBEOS_STATUS_ABANDONED_WAIT_0
+                                               : VIBEOS_STATUS_WAIT_0));
 
 ### wait-all settles for the first signalled object
 --- old
-            for (i = 0; i < n && (o[i] ? signaled_now(o[i], tid, pulses[i]) : fready[i]); i++) {
-            }
-            if (i == n) {
+                for (i = 0; i < n && (o[i] ? signaled_now(o[i], tid, pulses[i]) : fready[i]); i++) {
+                }
+                if (i == n) {
 +++ new
-            for (i = 0; i < n && (o[i] ? signaled_now(o[i], tid, pulses[i]) : fready[i]); i++) {
-            }
-            if (i >= 1u) {
+                for (i = 0; i < n && (o[i] ? signaled_now(o[i], tid, pulses[i]) : fready[i]); i++) {
+                }
+                if (i >= 1u) {
 
 ### a timeout never ends the wait
 --- old
@@ -158,3 +158,35 @@ static int keyed_signaled(nt_ob_t *o, uint32_t tid) {
         uint64_t sys = nt_ticks_to_filetime(now);   /* what NtQuerySystemTime says, or the wait never ends */
 +++ new
         uint64_t sys = VIBEOS_NT_EPOCH_DELTA + now * per;
+
+### a set is not heard before the next tick
+--- old
+    heard = how != EV_RESET && signalled(o);
++++ new
+    heard = 0;
+
+### a set wakes every core, waited for or not
+--- old
+    heard = how != EV_RESET && signalled(o);
++++ new
+    heard = 1;
+
+### a semaphore's release is not heard before the next tick
+--- old
+    o->u.sem.count += n;
+    heard = signalled(o);
++++ new
+    o->u.sem.count += n;
+    heard = 0;
+
+### a wait takes an uncounted object for a counted one
+--- old
+        if (!looked || !counted || now != seen) {
++++ new
+        if (!looked || now != seen) {
+
+### a signal is not counted
+--- old
+    (void)__atomic_add_fetch(&g_signals, 1u, __ATOMIC_RELEASE);
++++ new
+

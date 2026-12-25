@@ -188,10 +188,34 @@ static long nt_open_event(uint64_t out, uint64_t want, uint64_t oa) {
  * reported if asked. */
 enum { EV_SET, EV_RESET, EV_PULSE };
 
+/* Counts every change that can satisfy a wait for an event, a mutant or a
+ * semaphore, under the object lock and after the change. A wait on nothing else
+ * compares it with what it was at its last look, and at a tick with nothing new
+ * leaves the lock every other one needs alone (M-292). */
+static uint32_t g_signals;
+
+/* An object was signalled, the object lock held: 1 when somebody waits for it. */
+static int signalled(const nt_ob_t *o) {
+    (void)__atomic_add_fetch(&g_signals, 1u, __ATOMIC_RELEASE);
+    return o->waiters != 0u;
+}
+
+/* Whoever waits for what was just signalled looks now, on whichever core it is
+ * parked. A waiter used to find out at its next tick, so a lock handed from one
+ * thread to another cost up to a whole one each time (WO-115). `heard` is read
+ * under the object lock and acted on after it: with nobody waiting, which is
+ * most sets, no core is disturbed. */
+static void wake_if(int heard) {
+    if (heard) {
+        ks_wake_waiters();
+    }
+}
+
 static long event_change(uint64_t h, uint64_t prev_u, int how) {
     vibeos_file_t *f;
     nt_ob_t *o;
     int32_t prev;
+    int heard;
     uint32_t st = nt_handle_ref(h, &g_nt_event_ops, VIBEOS_EVENT_MODIFY_STATE, &f, 0);
 
     if (st != VIBEOS_STATUS_SUCCESS) {
@@ -227,7 +251,9 @@ static long event_change(uint64_t h, uint64_t prev_u, int how) {
             }
             break;
     }
+    heard = how != EV_RESET && signalled(o);
     nt_ob_unlock();
+    wake_if(heard);
     vibeos_file_put(f);
     if (prev_u != 0u &&
         nt_copy_out(prev_u, &prev, sizeof(prev)) != 0) {
@@ -237,9 +263,13 @@ static long event_change(uint64_t h, uint64_t prev_u, int how) {
 }
 
 void nt_event_set(vibeos_file_t *f) {
+    int heard;
+
     nt_ob_lock();
     nt_ob_of(f)->u.ev.state = 1;
+    heard = signalled(nt_ob_of(f));
     nt_ob_unlock();
+    wake_if(heard);
 }
 
 static long nt_set_event(uint64_t h, uint64_t prev) { return event_change(h, prev, EV_SET); }
@@ -342,6 +372,7 @@ static void mutant_abandon(nt_ob_t *o, void *ctx) {
         o->u.mu.owner = 0;
         o->u.mu.count = 0;
         o->u.mu.abandoned = 1;
+        (void)signalled(o);
     }
 }
 
@@ -384,6 +415,7 @@ static long nt_release_mutant(uint64_t h, uint64_t prev_u) {
     vibeos_file_t *f;
     nt_ob_t *o;
     int32_t prev;
+    int heard;
     uint32_t st = nt_handle_ref(h, &g_nt_mutant_ops, 0, &f, 0);
 
     if (st != VIBEOS_STATUS_SUCCESS) {
@@ -400,7 +432,9 @@ static long nt_release_mutant(uint64_t h, uint64_t prev_u) {
     if (--o->u.mu.count == 0u) {
         o->u.mu.owner = 0;
     }
+    heard = o->u.mu.owner == 0u && signalled(o);
     nt_ob_unlock();
+    wake_if(heard);
     vibeos_file_put(f);
     if (prev_u != 0u && nt_copy_out(prev_u, &prev, sizeof(prev)) != 0) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
@@ -503,6 +537,7 @@ static long nt_release_semaphore(uint64_t h, uint64_t count, uint64_t prev_u) {
     vibeos_file_t *f;
     nt_ob_t *o;
     int32_t n = (int32_t)(uint32_t)count, prev;
+    int heard;
     uint32_t st;
 
     if (n <= 0) {
@@ -521,7 +556,9 @@ static long nt_release_semaphore(uint64_t h, uint64_t count, uint64_t prev_u) {
         return NT_STATUS(VIBEOS_STATUS_SEMAPHORE_LIMIT_EXCEEDED);
     }
     o->u.sem.count += n;
+    heard = signalled(o);
     nt_ob_unlock();
+    wake_if(heard);
     vibeos_file_put(f);
     if (prev_u != 0u && nt_copy_out(prev_u, &prev, sizeof(prev)) != 0) {
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
@@ -641,6 +678,8 @@ static long nt_wait_after(uint32_t n, const uint64_t *handles, int all, int aler
     uint32_t pulses[VIBEOS_NT_MAX_WAIT_OBJECTS];
     int fready[VIBEOS_NT_MAX_WAIT_OBJECTS];
     uint32_t i, got = 0, st = VIBEOS_STATUS_SUCCESS;
+    uint32_t seen = 0, now;
+    int counted = 1, looked = 0;   /* every object's signals are counted; asked once */
     int me = ks_current();
     uint32_t tid = my_tid();
     int64_t t = 0;
@@ -687,6 +726,8 @@ static long nt_wait_after(uint32_t n, const uint64_t *handles, int all, int aler
     nt_ob_lock();
     for (i = 0; i < n; i++) {
         o[i] = f[i]->ops->nt_type ? nt_ob_of(f[i]) : 0;
+        counted &= f[i]->ops == &g_nt_event_ops || f[i]->ops == &g_nt_mutant_ops ||
+                   f[i]->ops == &g_nt_semaphore_ops;
         if (o[i]) {
             o[i]->waiters++;
             pulses[i] = o[i]->u.ev.pulses;
@@ -720,40 +761,46 @@ static long nt_wait_after(uint32_t n, const uint64_t *handles, int all, int aler
             fready[i] = !o[i] && !__atomic_load_n(&f[i]->nt_busy, __ATOMIC_ACQUIRE) &&
                         (!f[i]->ops->ready || nt_pipe_async(f[i]) || (f[i]->ops->ready(f[i]) & VIBEOS_READY_IN));
         }
-        nt_ob_lock();
-        if (all) {
-            for (i = 0; i < n && (o[i] ? signaled_now(o[i], tid, pulses[i]) : fready[i]); i++) {
-            }
-            if (i == n) {
-                uint32_t abandoned = 0;
-                for (i = 0; i < n; i++) {
-                    abandoned |= o[i] ? o[i]->file->ops->nt_type->acquire(o[i], tid) : 0u;
+        /* Read before the look: a signal after it is a difference at the next. */
+        now = __atomic_load_n(&g_signals, __ATOMIC_ACQUIRE);
+        if (!looked || !counted || now != seen) {
+            looked = 1;
+            seen = now;
+            nt_ob_lock();
+            if (all) {
+                for (i = 0; i < n && (o[i] ? signaled_now(o[i], tid, pulses[i]) : fready[i]); i++) {
                 }
-                result = NT_STATUS(abandoned ? VIBEOS_STATUS_ABANDONED_WAIT_0
-                                             : VIBEOS_STATUS_WAIT_0);
-                done = 1;
-            }
-        } else {
-            for (i = 0; i < n; i++) {
-                if (o[i] ? signaled_now(o[i], tid, pulses[i]) : fready[i]) {
-                    uint32_t ab = o[i] ? o[i]->file->ops->nt_type->acquire(o[i], tid) : 0u;
-                    result = NT_STATUS((ab ? VIBEOS_STATUS_ABANDONED_WAIT_0
-                                           : VIBEOS_STATUS_WAIT_0) + i);
+                if (i == n) {
+                    uint32_t abandoned = 0;
+                    for (i = 0; i < n; i++) {
+                        abandoned |= o[i] ? o[i]->file->ops->nt_type->acquire(o[i], tid) : 0u;
+                    }
+                    result = NT_STATUS(abandoned ? VIBEOS_STATUS_ABANDONED_WAIT_0
+                                                 : VIBEOS_STATUS_WAIT_0);
                     done = 1;
-                    break;
+                }
+            } else {
+                for (i = 0; i < n; i++) {
+                    if (o[i] ? signaled_now(o[i], tid, pulses[i]) : fready[i]) {
+                        uint32_t ab = o[i] ? o[i]->file->ops->nt_type->acquire(o[i], tid) : 0u;
+                        result = NT_STATUS((ab ? VIBEOS_STATUS_ABANDONED_WAIT_0
+                                               : VIBEOS_STATUS_WAIT_0) + i);
+                        done = 1;
+                        break;
+                    }
                 }
             }
-        }
-        if (done) {
-            for (i = 0; i < n; i++) {
-                if (o[i]) {
-                    o[i]->waiters--;
+            if (done) {
+                for (i = 0; i < n; i++) {
+                    if (o[i]) {
+                        o[i]->waiters--;
+                    }
                 }
+                nt_ob_unlock();
+                break;
             }
             nt_ob_unlock();
-            break;
         }
-        nt_ob_unlock();
         /* An alertable wait ends for an APC or the alert, after the objects
          * were asked and before the time: Windows' order. */
         if (alertable && (st = nt_alertable_end(me)) != 0u) {
@@ -895,7 +942,7 @@ static long nt_alert_thread_by_id(uint64_t tid) {
     }
     nt_ob_lock();
     g_alert[slot].seq = seq;
-    g_alert[slot].pending = 1u;
+    __atomic_store_n(&g_alert[slot].pending, 1u, __ATOMIC_RELEASE);
     nt_ob_unlock();
     ks_wake_waiters();
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
@@ -905,6 +952,9 @@ static long nt_alert_thread_by_id(uint64_t tid) {
 static int alert_take(int me) {
     int got = 0;
 
+    if (!__atomic_load_n(&g_alert[me].pending, __ATOMIC_ACQUIRE)) {
+        return 0;   /* at every tick of the wait: without the lock (M-292) */
+    }
     nt_ob_lock();
     if (g_alert[me].pending && g_alert[me].seq == ks_seq(me)) {
         got = 1;
@@ -1385,7 +1435,7 @@ static long keyed_meet(uint64_t h, uint64_t key, int release, int alertable, uin
     vibeos_file_t *f = 0;
     nt_keyed_t *k;
     int64_t t = 0;
-    int forever, me = ks_current();
+    int forever, heard, me = ks_current();
     uint32_t owner = h == 0u ? ks_id(me)->tgid : 0u;
     uint64_t deadline;
     uint32_t st = VIBEOS_STATUS_SUCCESS;
@@ -1419,7 +1469,9 @@ static long keyed_meet(uint64_t h, uint64_t key, int release, int alertable, uin
     } else {
         k->waiting++;
     }
+    heard = release && k->waiting != 0u;
     nt_ob_unlock();
+    wake_if(heard);
     for (;;) {
         int done = 0;
 
@@ -1434,6 +1486,7 @@ static long keyed_meet(uint64_t h, uint64_t key, int release, int alertable, uin
         }
         nt_ob_unlock();
         if (done) {
+            wake_if(!release);   /* the releaser waits to be taken */
             break;
         }
         if (!forever && ks_ticks() >= deadline) {

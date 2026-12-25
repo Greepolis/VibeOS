@@ -98,6 +98,9 @@ void kf_fault(uint64_t uaddr, uint64_t len);        /* this range now faults   *
 /* The user stack pointer the next call arrives with (then back to 0). */
 void kf_next_sp(uint64_t sp);
 
+/* How many times the kernel has told the waiting cores to look again. */
+uint32_t kf_wakes(void);
+
 /* Call `entry` as the current task. `out` receives the outcome. */
 long kf_call(kf_entry_t entry, uint64_t nr, uint64_t a0, uint64_t a1, uint64_t a2,
              uint64_t a3, uint64_t a4, uint64_t a5, kf_outcome_t *out);
