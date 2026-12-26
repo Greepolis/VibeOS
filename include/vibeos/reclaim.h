@@ -75,6 +75,14 @@ int vibeos_reclaim_admit(int privileged);
  * a boolean throws that away. */
 uint32_t vibeos_reclaim_run(uint32_t want);
 
+/* What an allocation asks first: below the low mark, give something back. Not
+ * at every page - a scan that finds nothing costs as much as one that does, and
+ * under pressure every page taken paid for one (M-213). A run is good for as
+ * many allocations as it freed, or for a batch when it freed nothing; at the
+ * minimum each allocation asks again, because the next one is refused. */
+#define VIBEOS_RECLAIM_BATCH 32u
+void vibeos_reclaim_before_alloc(void);
+
 /* Pin and unpin. A pinned frame is never a candidate. Page tables, DMA
  * buffers, and anything a device holds an address for. */
 void vibeos_reclaim_pin(uint64_t phys);

@@ -112,6 +112,28 @@ int vibeos_reclaim_admit(int privileged) {
     return 1;
 }
 
+/* Allocations left before the next run. Every core counts it down; a lost or
+ * doubled step moves the next run by one page. */
+static uint32_t g_credit;
+
+void vibeos_reclaim_before_alloc(void) {
+    vibeos_mem_pressure_t p = vibeos_reclaim_pressure();
+    uint32_t left, freed;
+
+    if (p == VIBEOS_MEM_OK) {
+        __atomic_store_n(&g_credit, 0u, __ATOMIC_RELAXED);
+        return;
+    }
+    left = __atomic_load_n(&g_credit, __ATOMIC_RELAXED);
+    if (p == VIBEOS_MEM_LOW && left != 0u) {
+        __atomic_store_n(&g_credit, left - 1u, __ATOMIC_RELAXED);
+        return;
+    }
+    freed = vibeos_reclaim_run(VIBEOS_RECLAIM_BATCH);
+    /* This allocation is the first of them. */
+    __atomic_store_n(&g_credit, (freed ? freed : VIBEOS_RECLAIM_BATCH) - 1u, __ATOMIC_RELAXED);
+}
+
 /* ---- pinning ------------------------------------------------------------- */
 
 /* Pinning is kept as a flag on the frame descriptor rather than as a list

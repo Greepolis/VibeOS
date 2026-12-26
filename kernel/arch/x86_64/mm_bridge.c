@@ -1004,9 +1004,7 @@ static void *hw_alloc_page_admitted(int privileged) {
          * Below the low mark, try to give something back first. The clean tier
          * costs nothing to drop - the file still has the page - so this is
          * worth doing before refusing anybody. */
-        if (vibeos_reclaim_pressure() != VIBEOS_MEM_OK) {
-            (void)vibeos_reclaim_run(32u);
-        }
+        vibeos_reclaim_before_alloc();
         if (!vibeos_reclaim_admit(privileged)) {
             return 0;
         }

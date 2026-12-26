@@ -219,6 +219,32 @@ static void test_unconfigured_is_ok(void) {
 
 /* --- the scan ------------------------------------------------------------- */
 
+/* Under pressure a run pays for as many allocations as it freed (M-213). */
+static void test_run_once_a_batch(void) {
+    uint32_t i;
+
+    rc_reset(100, 10);
+    g_free = 500;
+    vibeos_reclaim_before_alloc();
+    CHECK(vibeos_reclaim_stats()->scans == 0u, "no pressure, no scan");
+    g_free = 50;
+    g_clean_stock = 4;
+    for (i = 0; i < 4u; i++) {
+        vibeos_reclaim_before_alloc();
+    }
+    CHECK(vibeos_reclaim_stats()->scans == 1u, "four freed: one scan for four allocations");
+    for (i = 0; i < VIBEOS_RECLAIM_BATCH; i++) {
+        vibeos_reclaim_before_alloc();
+    }
+    CHECK(vibeos_reclaim_stats()->scans == 2u, "nothing to free: one scan for a batch");
+    vibeos_reclaim_before_alloc();
+    CHECK(vibeos_reclaim_stats()->scans == 3u, "and then it asks again");
+    g_free = 5;
+    vibeos_reclaim_before_alloc();
+    vibeos_reclaim_before_alloc();
+    CHECK(vibeos_reclaim_stats()->scans == 5u, "at the minimum every allocation asks");
+}
+
 /* What it frees is what the clean tier gave it, and it says so. */
 static void test_run_reports_what_it_freed(void) {
     rc_reset(100, 10);
@@ -272,6 +298,7 @@ int test_reclaim(void) {
     test_boundaries();
     test_transitions_counted_once();
     test_run_reports_what_it_freed();
+    test_run_once_a_batch();
     test_shortfall_is_counted();
     test_zero_is_a_noop();
     test_no_source();

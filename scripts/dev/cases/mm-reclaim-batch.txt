@@ -1,0 +1,24 @@
+# One reclaim run for the allocations it paid for (M-213): test_run_once_a_batch
+# in tests/kernel/reclaim_tests.c.
+#
+# Target source: kernel/mm/reclaim.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/mm/reclaim.c scripts/dev/cases/mm-reclaim-batch.txt
+
+### every allocation under pressure scans
+--- old
+    if (p == VIBEOS_MEM_LOW && left != 0u) {
++++ new
+    if (0 && left != 0u) {
+
+### the minimum waits for the batch to end
+--- old
+    if (p == VIBEOS_MEM_LOW && left != 0u) {
++++ new
+    if (left != 0u) {
+
+### a short run is good for a whole batch
+--- old
+    __atomic_store_n(&g_credit, (freed ? freed : VIBEOS_RECLAIM_BATCH) - 1u, __ATOMIC_RELAXED);
++++ new
+    (void)freed;
+    __atomic_store_n(&g_credit, VIBEOS_RECLAIM_BATCH - 1u, __ATOMIC_RELAXED);
