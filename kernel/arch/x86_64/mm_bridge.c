@@ -202,24 +202,8 @@ static uint32_t g_pool_next;
  * because the cost is now nothing and the failure mode of being too small is a
  * refusal to run a program - and refused *by name* rather than by truncation,
  * which is the distinction the whole phase is about. */
-#define VIBEOS_HW_EXEC_STAGE_BYTES (64u * 1024u)
-static uint8_t g_exec_elf_static[65536] __attribute__((aligned(16)));
-uint8_t *g_exec_elf = g_exec_elf_static;
-uint32_t g_exec_elf_cap = (uint32_t)sizeof(g_exec_elf_static);
-
-/* And a second one, for a dynamic program's interpreter.
- *
- * It cannot share the buffer above: loading a dynamic program means having
- * both images in memory at once, because the interpreter is mapped into the
- * same address space as the program that named it.
- *
- * It used to be two megabytes because musl's loader is its C library and is
- * about seven hundred kilobytes - back when this held the image. It holds the
- * interpreter's headers now, for the same reason as the window above. */
-/* Same reasoning as the exec window above. */
-#define VIBEOS_HW_INTERP_STAGE_BYTES (64u * 1024u)
-uint8_t *g_interp_elf;
-uint32_t g_interp_elf_cap;
+/* The window itself, and a second for a dynamic program's interpreter - both are
+ * needed at once - are a lane's (hw_exec_lane_t). */
 
 /* How many address spaces map each physical frame.
  *
@@ -296,7 +280,7 @@ static vibeos_vma_t g_vma_pool[VIBEOS_HW_VMA_ENTRIES];
  *
  * Every exec reads a whole program off the disk, so a shell that runs twenty
  * commands reads twenty programs it has already seen - and the read happens
- * under g_exec_lock with interrupts masked, which is why a 2 MiB FAT read was
+ * under one exec lock with interrupts masked, which is why a 2 MiB FAT read was
  * once indistinguishable from a hang. Caching by (file, offset) makes the
  * second read free.
  *
@@ -1480,46 +1464,6 @@ void hw_pmm_bringup(const vibeos_boot_info_t *boot_info) {
         return;
     }
     g_hw_pmm_ready = 1;
-
-    /* Now that pages exist, take a contiguous staging area large enough for a
-     * real program. Failing is not fatal: the small static buffer still works,
-     * and small programs still run - they simply cannot be large ones. */
-    {
-        void *stage = vibeos_pmm_alloc_pages(&g_hw_pmm,
-                                             VIBEOS_HW_EXEC_STAGE_BYTES / 4096u);
-        if (stage && ((uint64_t)(uintptr_t)stage + VIBEOS_HW_EXEC_STAGE_BYTES)
-                <= VIBEOS_HW_IDENTITY_LIMIT) {
-            g_exec_elf = (uint8_t *)stage;
-            g_exec_elf_cap = VIBEOS_HW_EXEC_STAGE_BYTES;
-            vibeos_x86_64_serial_puts("[HW] exec staging buffer bytes=0x");
-            vibeos_x86_64_serial_print_hex(
-                (uint64_t)VIBEOS_HW_EXEC_STAGE_BYTES);
-            vibeos_x86_64_serial_puts("\n");
-        } else {
-            vibeos_x86_64_serial_puts("[HW] exec staging buffer stays at 64 KiB; "
-                                     "large programs will not load\n");
-        }
-    }
-    {
-        void *stage = vibeos_pmm_alloc_pages(&g_hw_pmm,
-                                             VIBEOS_HW_INTERP_STAGE_BYTES / 4096u);
-
-        if (stage && ((uint64_t)(uintptr_t)stage + VIBEOS_HW_INTERP_STAGE_BYTES)
-                <= VIBEOS_HW_IDENTITY_LIMIT) {
-            g_interp_elf = (uint8_t *)stage;
-            g_interp_elf_cap = VIBEOS_HW_INTERP_STAGE_BYTES;
-            vibeos_x86_64_serial_puts("[HW] interpreter staging buffer bytes=0x");
-            vibeos_x86_64_serial_print_hex(
-                (uint64_t)VIBEOS_HW_INTERP_STAGE_BYTES);
-            vibeos_x86_64_serial_puts("\n");
-        } else {
-            /* Left null on purpose. A dynamic program is then refused with the
-             * same message as before this existed, which is a truthful "cannot
-             * load" rather than a load that goes somewhere undefined. */
-            vibeos_x86_64_serial_puts("[HW] no interpreter staging buffer; "
-                                     "dynamic programs will not load\n");
-        }
-    }
 
     /* Last, and the order matters.
      *

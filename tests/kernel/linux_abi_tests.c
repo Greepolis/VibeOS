@@ -9327,6 +9327,15 @@ static void exec_swap(void) {
            "the user's program takes the other's name");
 }
 
+/* Another program started while one is being loaded (M-268). */
+static uint64_t g_beside_argv;
+static void exec_beside(void) {
+    extern char kf_exec_image[16], kf_exec_argv0[16];
+
+    expect(SYS3(59, ustr("/tmp/x/evil"), g_beside_argv, 0) == -VIBEOS_ENOMEM && kf_exec_image[8] == 'e' &&
+               strcmp(kf_exec_argv0, "two") == 0, "a program loads while another is being loaded");
+}
+
 static void t_exec_setid(void) {
     extern vibeos_cred_t kf_exec_cred;
     extern char kf_exec_image[16];
@@ -9387,6 +9396,22 @@ static void t_exec_setid(void) {
                c->euid == 1000 && c->egid == 1000 && c->no_new_privs == 1, "with it set the bits mean nothing");
     (void)become_child();
     expect(SYS2(157, 39, 0) == 1, "and a child has it");
+    {
+        extern char kf_exec_argv0[16];
+        extern void (*kf_exec_loading)(void);
+        extern int kf_exec_lanes_busy(void);
+        uint64_t av = kf_ualloc(32);
+        uint64_t *p = (uint64_t *)kf_uptr(av);
+
+        p[0] = ustr("one"); p[1] = 0; p[2] = ustr("two"); p[3] = 0;
+        g_beside_argv = av + 16u;
+        kf_exec_loading = exec_beside;
+        expect(SYS3(59, ustr("/tmp/x/su"), av, 0) == -VIBEOS_ENOMEM && kf_exec_loading == 0 &&
+                   kf_exec_image[8] == 's' && strcmp(kf_exec_argv0, "one") == 0,
+               "and the first still has its own bytes and arguments (M-268)");
+        expect(SYS3(59, ustr("/tmp/x"), 0, 0) < 0 && SYS3(59, ustr("/tmp/x/su"), 1, 0) == -VIBEOS_EFAULT &&
+                   kf_exec_lanes_busy() == 0, "every exec gave its lane back");
+    }
 
     /* The user's own file given the name between the look and the read. */
     kf_set_current(root);

@@ -7,7 +7,7 @@
 
 ### a nosuid mount is not asked about
 --- old
-                         !(vibeos_fs_flags(file.mnt) & VIBEOS_MNT_NOSUID));
+                         !(vibeos_fs_flags(file->mnt) & VIBEOS_MNT_NOSUID));
 +++ new
                          1);
 
@@ -19,8 +19,8 @@
 
 ### a script's own bits are taken, not its interpreter's
 --- old
-    f->mnt = w.mnt;
-    f->node = w.node;
+    f->mnt = x->w.mnt;
+    f->node = x->w.node;
     return 1;
 +++ new
     return 1;
@@ -32,6 +32,6 @@
 
 ### the program is read by its name again
 --- old
-        n = ks_read_file_node(f->mnt, path, &f->node, elf, elf_cap, &id);
+    n = ks_read_file_node(f->mnt, path, &f->node, elf, elf_cap, &id);
 +++ new
-        n = ks_read_file_cached(path, elf, elf_cap, &id);
+    n = ks_read_file_cached(path, elf, elf_cap, &id);

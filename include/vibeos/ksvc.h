@@ -308,14 +308,17 @@ int ks_task_start_win64(int slot, uint64_t ip, uint64_t sp, uint64_t a0, uint64_
 
 /* execve's halves: the staging buffer and its reader, the loader, and the
  * switch to the new image once it is committed. */
-uint8_t *ks_exec_buffer(uint32_t *cap);
+/* A lane of VIBEOS_EXEC_LANES, waited for if none is free, and given back. */
+int ks_exec_enter(void);
+void ks_exec_leave(int lane);
+uint8_t *ks_exec_buffer(int lane, uint32_t *cap);
 /* The interpreter execve's check found, as the caller (M-163): its path from
  * the system's root and the node it named. The loader reads that path and
  * refuses unless the same node is still there, so the file asked about is the
  * file mapped - a second walk from "/" with the kernel's authority found
- * another for a relative PT_INTERP or a chroot. Under g_exec_lock; a null path
+ * another for a relative PT_INTERP or a chroot. Kept in the lane; a null path
  * forgets it. */
-void ks_exec_interp_resolved(const char *path, uint64_t node_id, const void *mnt);
+void ks_exec_interp_resolved(int lane, const char *path, uint64_t node_id, const void *mnt);
 long ks_read_file_cached(const char *path, void *buf, uint32_t cap, uint32_t *out_id);
 /* The same for a file already found: read by its node, so what is run is the
  * file whose permissions and owner were looked at, whatever the name is given
@@ -326,7 +329,7 @@ int ks_exec_refuse(vibeos_exec_fail_t why, const char *path, const char *detail)
 int ks_image_create(vibeos_image_t *img, vibeos_procstate_t *ps,
                     const unsigned char *elf, uint64_t len, uint64_t staged,
                     const char *const *argv, const char *const *envp,
-                    const char *path, uint32_t file_id);
+                    const char *path, uint32_t file_id, int lane);
 void ks_image_drop(vibeos_image_t *img, const char *why);
 /* Make `img` the task's image and load it; the old address space is destroyed
  * unless another task still runs in it. */

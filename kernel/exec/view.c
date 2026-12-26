@@ -50,6 +50,10 @@ void vibeos_exec_print_stats(void) {
     vibeos_x86_64_serial_print_hex(s->cache_audit_changed);
     vibeos_x86_64_serial_puts(" file_ids_reused=0x");
     vibeos_x86_64_serial_print_hex(s->file_ids_reused);
+    vibeos_x86_64_serial_puts(" beside=0x");
+    vibeos_x86_64_serial_print_hex(s->beside);
+    vibeos_x86_64_serial_puts(" lane_waits=0x");
+    vibeos_x86_64_serial_print_hex(s->lane_waits);
     vibeos_x86_64_serial_puts(" file_ids_replaced=0x");
     vibeos_x86_64_serial_print_hex(s->file_ids_replaced);
     vibeos_x86_64_serial_puts(" file_ids_retired=0x");

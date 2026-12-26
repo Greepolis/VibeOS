@@ -23,6 +23,12 @@
  * Kept portable and separate from the architecture layer so the counters can be
  * asserted by a host test as well as by the boot gate.
  */
+
+/* How many programs may be starting at once. Each works in a lane of its own -
+ * the buffers a program is read into and built in, about half a megabyte in all
+ * - from ks_exec_enter, which waits for one, to ks_exec_leave (M-268). */
+#define VIBEOS_EXEC_LANES 4
+
 typedef enum vibeos_exec_fail {
     VIBEOS_EXEC_OK = 0,
     VIBEOS_EXEC_NOT_FOUND,        /* the path did not resolve                 */
@@ -99,6 +105,10 @@ typedef struct vibeos_exec_stats {
      * Printed so a boot that reused one says so; the table is large enough
      * that an ordinary boot reuses none. */
     uint64_t file_ids_reused;
+    /* Execs that ran beside another one, and those that waited because every lane
+     * was taken. Load decides both: reported, not asserted. */
+    uint64_t beside;
+    uint64_t lane_waits;
     uint64_t file_ids_replaced;
     uint64_t file_ids_retired;   /* at the last generation, never handed out again (#236) */
 } vibeos_exec_stats_t;

@@ -564,8 +564,6 @@ void hw_spin_lock_named(hw_lock_t *lock, const char *fn);
 extern hw_cow_rec_t g_cow_ring[HW_COW_RING];
 void hw_sched_point(const char *where);
 void hw_panic(const char *why);
-extern uint8_t *g_exec_elf;
-extern uint32_t g_exec_elf_cap;
 int hw_page_put(uint64_t phys);
 uint64_t hw_read_cr3(void);
 void hw_write_cr3(uint64_t pml4_phys);
@@ -576,6 +574,7 @@ void *hw_alloc_user_page(void);
 int hw_spin_depth(void);   /* spin locks this core holds */
 /* The locks held across a disk's answer (M-241); `since` is when the wait began. */
 int hw_lock_try(volatile uint32_t *word, uint64_t since);
+int hw_spin_try_preemptible(hw_lock_t *lock);
 void hw_lock_wait(volatile uint32_t *word, uint64_t since);
 void hw_lock_give(volatile uint32_t *word);
 void hw_disk_lock(volatile uint32_t *word);
@@ -600,7 +599,7 @@ int hw_proc_create(hw_proc_t *p, hw_procstate_t *ps,
                           const unsigned char *elf, uint64_t len,
                           uint64_t staged,
                           const char *const *argv, const char *const *envp,
-                          const char *path, uint32_t file_id);
+                          const char *path, uint32_t file_id, int lane);
 int hw_map_user_pages(vibeos_hw_aspace_t *as, uint64_t va, uint64_t pages);
 uint64_t hw_proc_cr3(const hw_proc_t *p);
 void hw_pipe_init(void);
@@ -647,7 +646,7 @@ typedef struct hw_personality {
      * two halves: map the images, then build the start blocks on the stack. */
     int (*is_image)(const void *hdr, uint64_t len);
     int (*map_images)(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *hdr, uint64_t len,
-                      uint64_t staged, const char *path, uint32_t file_id, uint64_t *exe_base);
+                      uint64_t staged, const char *path, uint32_t file_id, uint64_t *exe_base, int lane);
     int (*start_blocks)(hw_proc_t *p, hw_procstate_t *ps, uint64_t exe_base,
                         const char *const *argv, const char *const *envp, const char *path);
     /* A task of this personality is ending, by any path, while its address
@@ -703,7 +702,7 @@ long vibeos_x86_64_syscall_any(vibeos_x86_64_isr_frame_t *frame);
 int hw_pe_fill_page(uint32_t tag, uint64_t base, uint64_t page_va, uint8_t *page);
 int hw_pe_map_images(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *hdr,
                      uint64_t len, uint64_t staged, const char *path, uint32_t file_id,
-                     uint64_t *exe_base);
+                     uint64_t *exe_base, int lane);
 int hw_pe_start_blocks(hw_proc_t *p, hw_procstate_t *ps, uint64_t exe_base,
                        const char *const *argv, const char *const *envp, const char *path);
 /* An image probed, and one mapped into a running process (W2): ks_pe_probe and
@@ -884,17 +883,29 @@ extern void vibeos_x86_64_task_enter(vibeos_x86_64_isr_frame_t *task);
  * records; the capture is task_life.c's). */
 void hw_crash_init(void);
 extern uint64_t g_pml4[512] __attribute__((aligned(4096)));
-extern uint8_t *g_interp_elf;
-extern uint32_t g_interp_elf_cap;
-/* ks_exec_interp_resolved's record (M-163): under g_exec_lock, as
- * g_interp_elf is. */
+/* ks_exec_interp_resolved's record (M-163). */
 typedef struct {
     int set;
     char path[VIBEOS_PATH_MAX];
     uint64_t node_id;
     const void *mnt;
 } hw_exec_interp_t;
-extern hw_exec_interp_t g_exec_interp;
+/* What one exec works in on this side of ks_exec_enter: the header windows of the
+ * program and of its interpreter, and the startup block before it is in its
+ * pages. A program the kernel starts takes a lane like any other. */
+#define VIBEOS_HW_EXEC_STAGE_BYTES (64u * 1024u)
+#define VIBEOS_HW_INTERP_STAGE_BYTES (64u * 1024u)
+typedef struct {
+    hw_lock_t lock;
+    hw_exec_interp_t interp;
+    vibeos_path_t interp_walk;
+    uint8_t elf[VIBEOS_HW_EXEC_STAGE_BYTES] __attribute__((aligned(16)));
+    uint8_t interp_elf[VIBEOS_HW_INTERP_STAGE_BYTES] __attribute__((aligned(16)));
+    uint8_t stack_block[(VIBEOS_EXEC_STACK_BLOCK + 4095u) & ~4095u] __attribute__((aligned(16)));
+} hw_exec_lane_t;
+extern hw_exec_lane_t g_exec_lanes[VIBEOS_EXEC_LANES];
+int hw_exec_enter(void);
+void hw_exec_leave(int lane);
 extern hw_cached_file_t g_cached_files[VIBEOS_HW_CACHE_FILES];
 extern uint32_t g_cached_file_count;
 int hw_elf_read_cached(void *ctx, uint64_t off, uint32_t len, void *buf);

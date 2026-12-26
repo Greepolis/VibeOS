@@ -1,0 +1,28 @@
+# Several programs start at once, each in a lane of its own (M-268):
+# t_exec_setid in tests/kernel/linux_abi_tests.c starts one while another is
+# being loaded.
+#
+# Target source: kernel/abi/linux/proc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/abi/linux/proc.c scripts/dev/cases/abi-exec-lanes.txt
+
+### every exec's arguments go into the first lane
+--- old
+    linux_exec_lane_t *x = &g_exec_lane[lane];
+    vibeos_procstate_t *nps, *ops;
++++ new
+    linux_exec_lane_t *x = &g_exec_lane[0];
+    vibeos_procstate_t *nps, *ops;
+
+### every program is staged in the first lane's window
+--- old
+    elf = ks_exec_buffer(lane, &elf_cap);
++++ new
+    elf = ks_exec_buffer(0, &elf_cap);
+
+### an exec that fails keeps its lane
+--- old
+    ks_exec_leave(lane);
++++ new
+    if (rc == 0) {
+        ks_exec_leave(lane);
+    }

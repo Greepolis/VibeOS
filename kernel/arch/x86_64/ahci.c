@@ -13,7 +13,7 @@
  * would mean a table that is wrong on the next hypervisor.
  *
  * Polled, not interrupt-driven, and deliberately: the filesystem calls this
- * from inside g_exec_lock, with interrupts masked, so a completion interrupt
+ * from inside an exec, with interrupts masked, so a completion interrupt
  * could never arrive. That is the same reason the multi-sector path matters -
  * see the note about the 2 MB read under a spinlock in CLAUDE.md.
  */

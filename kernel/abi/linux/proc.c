@@ -15,37 +15,11 @@
 #include "vibeos/elf.h"
 #include "vibeos/script.h"
 
-static vibeos_lock_t g_exec_lock;
-
 /* The program file an exec runs, as its walk found it. */
 typedef struct {
     vibeos_fsmount_t *mnt;
     vibeos_fs_node_t node;
 } linux_exec_file_t;
-
-/* Whose bytes the staging buffer holds, beside their path: under g_exec_lock.
- * By the path alone, a file given a staged one's name ran as the one before it
- * - with a set-user-ID bit on the new one, somebody's own code as its owner. */
-static linux_exec_file_t g_exec_cached_file;
-
-static int linux_exec_cache_hit(const char *path, const linux_exec_file_t *f) {
-    const vibeos_fs_node_t *a = &g_exec_cached_file.node, *b = &f->node;
-    uint32_t i;
-    if (__atomic_load_n(&g_exec_cached_len, __ATOMIC_ACQUIRE) <= 0 || g_exec_cached_file.mnt != f->mnt ||
-        a->id != b->id || a->gen != b->gen || a->size != b->size || a->mtime_ns != b->mtime_ns ||
-        a->ctime_ns != b->ctime_ns) {
-        return 0;
-    }
-    for (i = 0; i < sizeof(g_exec_cached); i++) {
-        if (g_exec_cached[i] != path[i]) {
-            return 0;
-        }
-        if (path[i] == 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
 
 /* fork(): duplicate the calling task, address space and all. The child resumes
  * at the same instruction with a 0 return value. `exit_sig` is what its parent
@@ -934,50 +908,80 @@ static long linux_sys_waitid(uint64_t idtype, uint64_t id, uint64_t info_ptr, ui
  * fit gets E2BIG rather than a kernel that walks off the end of an array. */
 /* Each vector's bounds: half of Linux's smallest ARG_MAX in bytes. They were
  * 16 entries and 512 bytes, which an ordinary shell's `rm *.o` or a build's
- * environment passes (M-268). Four of these exist, all under g_exec_lock. */
+ * environment passes (M-268). */
 #define LINUX_MAX_ARGV VIBEOS_EXEC_VEC_MAX
 
 #define LINUX_ARG_BYTES VIBEOS_EXEC_VEC_BYTES
 
 typedef struct {
     const char *slot[LINUX_MAX_ARGV + 1];
+    /* Why the last copy into this vector failed, for the exec refusal to quote:
+     * "bad-args" alone says a vector could not be read, and a page that is not
+     * mapped and one that is mapped but refused are different bugs. One of each
+     * per vector: shared by argv and envp, envp's success wiped the reason
+     * argv had just recorded. */
+    const char *fail_why;
+    uint64_t fail_addr;      /* what the range check refused: a garbage pointer, or a page not resident */
+    uint32_t poison_words;   /* how many of the first 64 words of that page read as poison */
     char store[LINUX_ARG_BYTES];
 } linux_argv_t;
 
-/* Why the last argv copy failed, for the exec refusal to quote.
- *
- * "bad-args" alone says a vector could not be read and not which of the range
- * check's several reasons applied - and that check has a why for exactly this
- * situation, because "not accessible" without a reason is a dead end. The
- * distinction that matters here: a page that is not mapped and a page that is
- * mapped but refused are different bugs, and the argv vector lives in a page
- * the child has just written through a copy-on-write fault. */
-/* Set on failure and never cleared, which is deliberate and was learned the
- * short way.
- *
- * The first version cleared it on entry. execve calls this twice - argv then
- * envp - so when argv failed and envp then succeeded, envp's entry wiped the
- * reason argv had just recorded and the refusal printed `at=argv:-`. The
- * diagnostic erased its own evidence, and it took two boots out of twenty-four
- * to find out, because the failure it explains is intermittent.
- *
- * Only read immediately after a call returned negative, so the last failure to
- * set it is the one being reported. */
-static const char *g_argv_fail_why = "-";
+/* What one exec works in: too much for a kernel stack, and one a lane
+ * (ks_exec_enter), so that as many programs start at once as there are lanes. It was
+ * one set of statics under one lock, held across the read of the image: every
+ * exec of the system waited for the slowest (M-268). */
+typedef struct {
+    linux_argv_t argv, envp;
+    linux_argv_t script_argv[2];   /* two: a nested script's is built from the last one's */
+    char binfmt[1024];
+    char interp[VIBEOS_SCRIPT_LINE], arg[VIBEOS_SCRIPT_LINE];
+    vibeos_path_t w;
+    vibeos_elf_image_t probe;
+    /* Which file the lane's staging buffer still holds, from the last exec in
+     * it. A shell runs the same binary over and over, and the read can be
+     * skipped when it is the same file - by its node and not by the path alone:
+     * a file given a staged one's name ran as the one before it, with a
+     * set-user-ID bit on the new one somebody's own code as its owner. */
+    char cached[128];
+    linux_exec_file_t cached_file;
+    long cached_len;         /* 0: nothing */
+    uint32_t cached_id;      /* the cache identity the bytes came from, 0 for none */
+    uint32_t cached_gen;     /* g_exec_cache_gen from before they were read */
+} linux_exec_lane_t;
 
-/* The address the range check refused, beside the reason. Set wherever the
- * reason is set, because a reason without the address it applies to cannot
- * tell a garbage pointer from a page that is merely not resident. */
-static uint64_t g_argv_fail_addr;
+/* quota: none - one a lane of the kernel's; an exec waits for a lane. */
+static linux_exec_lane_t g_exec_lane[VIBEOS_EXEC_LANES];
 
-/* How many of the first 64 words of that page read as poison. */
-static uint32_t g_argv_poison_words;
+/* Good for as long as nobody has written a file since before the bytes were
+ * read: a program that has been rewritten must not run as its old self (#249). */
+static int linux_exec_cache_hit(const linux_exec_lane_t *x, const char *path, const linux_exec_file_t *f) {
+    const vibeos_fs_node_t *a = &x->cached_file.node, *b = &f->node;
+    uint32_t i;
+    if (x->cached_len <= 0 || x->cached_gen != __atomic_load_n(&g_exec_cache_gen, __ATOMIC_ACQUIRE) ||
+        x->cached_file.mnt != f->mnt ||
+        a->id != b->id || a->gen != b->gen || a->size != b->size || a->mtime_ns != b->mtime_ns ||
+        a->ctime_ns != b->ctime_ns) {
+        return 0;
+    }
+    for (i = 0; i < sizeof(x->cached); i++) {
+        if (x->cached[i] != path[i]) {
+            return 0;
+        }
+        if (path[i] == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static long linux_copy_user_argv(uint64_t uvec, linux_argv_t *out) {
     uint32_t count = 0;
     uint32_t used = 0;
 
     out->slot[0] = 0;
+    out->fail_why = "-";
+    out->fail_addr = 0;
+    out->poison_words = 0;
     if (uvec == 0u) {
         return 0;
     }
@@ -988,10 +992,10 @@ static long linux_copy_user_argv(uint64_t uvec, linux_argv_t *out) {
         {
             uint32_t why = 0;
             if (!ks_user_range_why(uvec + (uint64_t)count * 8u, 8, 0, &why)) {
-                g_argv_fail_why = ks_user_range_why_name(why);
-                g_argv_fail_addr = uvec + (uint64_t)count * 8u;
+                out->fail_why = ks_user_range_why_name(why);
+                out->fail_addr = uvec + (uint64_t)count * 8u;
                 if (uvec == VIBEOS_FRAME_POISON) {
-                    g_argv_fail_why = "use_after_free:argv_vector_is_poison";
+                    out->fail_why = "use_after_free:argv_vector_is_poison";
                 }
                 return -VIBEOS_EFAULT;
             }
@@ -1000,27 +1004,27 @@ static long linux_copy_user_argv(uint64_t uvec, linux_argv_t *out) {
          * between the check above and the read. */
         if (vibeos_uaccess_copy(&ptr, (const void *)(uintptr_t)
                 (uvec + (uint64_t)count * 8u), 8u) != 0) {
-            g_argv_fail_why = "fault_reading_argv_vector";
-            g_argv_fail_addr = uvec + (uint64_t)count * 8u;
+            out->fail_why = "fault_reading_argv_vector";
+            out->fail_addr = uvec + (uint64_t)count * 8u;
             return -VIBEOS_EFAULT;
         }
         if (ptr == 0u) {
             break;
         }
         if (count == LINUX_MAX_ARGV) {
-            g_argv_fail_why = "too_many_entries";
+            out->fail_why = "too_many_entries";
             return -VIBEOS_E2BIG;
         }
         if (used >= LINUX_ARG_BYTES) {
-            g_argv_fail_why = "arg_bytes_exhausted";
+            out->fail_why = "arg_bytes_exhausted";
             return -VIBEOS_E2BIG;
         }
         if (ks_copy_user_string(ptr, &out->store[used],
                                 (int)(LINUX_ARG_BYTES - used)) != 0) {
             uint32_t why = 0;
             (void)ks_user_range_why(ptr, 1, 0, &why);
-            g_argv_fail_why = ks_user_range_why_name(why);
-            g_argv_fail_addr = ptr;
+            out->fail_why = ks_user_range_why_name(why);
+            out->fail_addr = ptr;
             /* A pointer that *is* the free-page poison is not a wild pointer.
              * It means the memory holding this argv vector was released while
              * something still referred to it, and the range check is the only
@@ -1054,8 +1058,8 @@ static long linux_copy_user_argv(uint64_t uvec, linux_argv_t *out) {
                         poisoned++;
                     }
                 }
-                g_argv_poison_words = poisoned;
-                g_argv_fail_why = (poisoned >= 64u)
+                out->poison_words = poisoned;
+                out->fail_why = (poisoned >= 64u)
                                 ? "use_after_free:whole_page_is_poison"
                                 : "use_after_free:argv_is_poison";
             }
@@ -1068,8 +1072,8 @@ static long linux_copy_user_argv(uint64_t uvec, linux_argv_t *out) {
         /* The copy stops at the room there is and says nothing: an argument
          * past it used to reach the program cut short (M-268). */
         if (used + (uint32_t)len + 1u == LINUX_ARG_BYTES) {
-            g_argv_fail_why = "arg_bytes_exhausted";
-            g_argv_fail_addr = ptr;
+            out->fail_why = "arg_bytes_exhausted";
+            out->fail_addr = ptr;
             return -VIBEOS_E2BIG;
         }
         used += (uint32_t)len + 1u;
@@ -1079,81 +1083,47 @@ static long linux_copy_user_argv(uint64_t uvec, linux_argv_t *out) {
     return (long)count;
 }
 
-/* The file at `path` in the shared staging buffer, or what the read said, and
+/* The file at `path` in the lane's staging buffer, or what the read said, and
  * in `*out_id` the cache identity its pages come from (0: none).
  *
- * The identity is handed back, not left in g_exec_cached_id for the caller to
- * read later (M-173). linux_exec_cache_drop runs on every file write-back,
- * from any core and without the exec lock, and zeroes it. An exec that read
- * the global after a write elsewhere passed identity 0 with the file's full
- * length, and the loader then filled every page from the 64 KiB staging
- * buffer at the file's offsets - past its end, into the frame table. A glibc
- * program's .dynamic came out as free-frame descriptors and ld.so crashed on
- * a null DT_STRTAB, about one boot in three under the parallel corpus. */
-static long linux_exec_stage(const char *path, const linux_exec_file_t *f, uint8_t *elf, uint32_t elf_cap,
-                             uint32_t *out_id) {
+ * The identity is handed back, not left somewhere for the caller to read later
+ * (M-173): a write anywhere on the machine forgets what is staged, and an exec
+ * that read the identity after one passed 0 with the file's full length - the
+ * loader then filled every page from the 64 KiB buffer at the file's offsets,
+ * past its end, into the frame table. */
+static long linux_exec_stage(linux_exec_lane_t *x, const char *path, const linux_exec_file_t *f, uint8_t *elf,
+                             uint32_t elf_cap, uint32_t *out_id) {
+    uint32_t gen, id = 0, i;
     long n;
-    uint32_t id = 0;
-    int stale = 0;
 
     *out_id = 0;
     if (f->node.is_dir) {
         return -1;
     }
-    {
-        /* One snapshot of length and identity: a drop between the two reads
-         * moves the generation, and makes this a miss (#249). */
-        uint32_t gen = __atomic_load_n(&g_exec_cache_gen, __ATOMIC_ACQUIRE);
-        int hit = linux_exec_cache_hit(path, f);
-
-        id = __atomic_load_n(&g_exec_cached_id, __ATOMIC_ACQUIRE);
-        n = __atomic_load_n(&g_exec_cached_len, __ATOMIC_ACQUIRE);
-        if (hit && __atomic_load_n(&g_exec_cache_gen, __ATOMIC_ACQUIRE) == gen &&
-            n > 0 && (id != 0u || n <= (long)elf_cap)) {
-            *out_id = id;
-            return n;   /* already staged, byte for byte */
-        }
+    if (linux_exec_cache_hit(x, path, f) && (x->cached_id != 0u || x->cached_len <= (long)elf_cap)) {
+        *out_id = x->cached_id;
+        return x->cached_len;   /* already staged, byte for byte */
     }
-    linux_exec_cache_drop();
-    {
-        uint32_t gen0 = __atomic_load_n(&g_exec_cache_gen, __ATOMIC_ACQUIRE);
-
-        n = ks_read_file_node(f->mnt, path, &f->node, elf, elf_cap, &id);
-        /* A write-back during the read: these bytes may be the file before
-         * it, so they are used once and not remembered (#249). Every exec
-         * that reads this cache holds g_exec_lock, as this one does, so
-         * nobody sees what is published below before it is dropped again. */
-        stale = __atomic_load_n(&g_exec_cache_gen, __ATOMIC_ACQUIRE) != gen0;
-    }
+    x->cached_len = 0;
+    /* From before the read: a write-back during it may leave the file as it was
+     * before, so these bytes are used once and never found again (#249). */
+    gen = __atomic_load_n(&g_exec_cache_gen, __ATOMIC_ACQUIRE);
+    n = ks_read_file_node(f->mnt, path, &f->node, elf, elf_cap, &id);
     *out_id = id;
     if (n > 0) {
-        uint32_t i;
-        for (i = 0; i < sizeof(g_exec_cached) - 1u && path[i]; i++) {
-            g_exec_cached[i] = path[i];
+        for (i = 0; i < sizeof(x->cached) - 1u && path[i]; i++) {
+            x->cached[i] = path[i];
         }
-        g_exec_cached[i] = 0;
-        g_exec_cached_file = *f;
-        /* The identity before the length: a reader that sees the length sees
-         * the identity that goes with it. */
-        __atomic_store_n(&g_exec_cached_id, id, __ATOMIC_RELEASE);
-        __atomic_store_n(&g_exec_cached_len, n, __ATOMIC_RELEASE);
-        if (stale) {
-            linux_exec_cache_drop();
-        }
-        /* Clear whatever the previous program left beyond this one.
-         *
-         * The staging buffer is shared by every exec, so a read that
-         * stops short leaves the tail of the last image in place - and
-         * the result is not obviously broken, it is a plausible ELF made
-         * of two programs. That parses far enough to fail somewhere
-         * confusing. Zeroing costs one pass over memory on a path that
-         * already read the file, and turns a subtle corruption into a
-         * clean parse failure. */
-        {
-            uint32_t z;
-            for (z = (uint32_t)n; z < elf_cap; z++) {
-                elf[z] = 0;
-            }
+        x->cached[i] = 0;
+        x->cached_file = *f;
+        x->cached_id = id;
+        x->cached_gen = gen;
+        x->cached_len = n;
+        /* Clear whatever the lane's previous program left beyond this one: a
+         * read that stops short would leave a plausible ELF made of two
+         * programs, which parses far enough to fail somewhere confusing. */
+        for (i = (uint32_t)n; i < elf_cap; i++) {
+            elf[i] = 0;
         }
     }
     return n;
@@ -1212,16 +1182,13 @@ static int linux_staged_read(void *ctx, uint64_t off, uint32_t len, void *buf) {
     return 0;
 }
 
-/* Under g_exec_lock, with the file staged. 0: it is a program, load it.
+/* In lane `lane`, with the file staged. 0: it is a program, load it.
  * 1: it is a script, and `path` and `argv` now name its interpreter.
  * Negative: what execve returns. */
-static long linux_exec_script(char *path, linux_exec_file_t *f, const char *name, const char *const **argv,
-                              const char *image, size_t n, uint32_t depth) {
-    /* Two, because a nested script's new argv is built from the last one. */
-    static linux_argv_t g_script_argv[2];
-    static char g_binfmt[1024];
-    static char interp[VIBEOS_SCRIPT_LINE], arg[VIBEOS_SCRIPT_LINE];
-    static vibeos_path_t w;
+static long linux_exec_script(int lane, char *path, linux_exec_file_t *f, const char *name,
+                              const char *const **argv, const char *image, size_t n, uint32_t depth) {
+    linux_exec_lane_t *x = &g_exec_lane[lane];
+    char *interp = x->interp, *arg = x->arg;
     uint32_t id = 0, i;
     long r;
     int how;
@@ -1235,37 +1202,36 @@ static long linux_exec_script(char *path, linux_exec_file_t *f, const char *name
          * class). The parse is the loader's own, with no window: only the
          * path is wanted here, and a file whose headers cannot be read for it
          * is refused rather than let through unasked. */
-        static vibeos_elf_image_t probe;
         linux_staged_t st;
         uint32_t cap = 0;
         uint64_t ext = 0;
 
-        ks_exec_interp_resolved(0, 0, 0);   /* nothing from an earlier exec */
+        ks_exec_interp_resolved(lane, 0, 0, 0);   /* nothing from an earlier exec */
         /* `n` is the file's size, and only the staging buffer's worth of it
          * is here: the headers must lie inside that, and the interpreter's
          * path is read through a reader that refuses past it. */
-        (void)ks_exec_buffer(&cap);
+        (void)ks_exec_buffer(lane, &cap);
         st.image = (const uint8_t *)image;
         st.avail = n < cap ? n : cap;
         if (vibeos_elf_header_extent(image, st.avail, &ext) != 0 || ext > st.avail ||
             vibeos_elf_parse_read(image, n, 0u, 0u, ~(uint64_t)0,
                                   VIBEOS_ELF_ALLOW_DYN | VIBEOS_ELF_ALLOW_INTERP,
-                                  linux_staged_read, &st, &probe) != VIBEOS_ELF_OK) {
+                                  linux_staged_read, &st, &x->probe) != VIBEOS_ELF_OK) {
             return -VIBEOS_ENOEXEC;
         }
-        if (probe.has_interp) {
-            r = linux_walk_as_caller(probe.interp, &w);
-            if (r == 0 && (!w.exists || w.node.is_dir)) {
+        if (x->probe.has_interp) {
+            r = linux_walk_as_caller(x->probe.interp, &x->w);
+            if (r == 0 && (!x->w.exists || x->w.node.is_dir)) {
                 r = -VIBEOS_ENOENT;
             }
             if (r != 0) {
                 return r == -VIBEOS_ENOENT ? -VIBEOS_ENOENT : r;
             }
-            if (linux_may(&w.node, VIBEOS_MAY_EXEC) != 0 || (vibeos_fs_flags(w.mnt) & VIBEOS_MNT_NOEXEC)) {
+            if (linux_may(&x->w.node, VIBEOS_MAY_EXEC) != 0 || (vibeos_fs_flags(x->w.mnt) & VIBEOS_MNT_NOEXEC)) {
                 return -VIBEOS_EACCES;
             }
             /* The file asked about is the file the loader maps (M-163). */
-            ks_exec_interp_resolved(w.path, w.node.id, w.mnt);
+            ks_exec_interp_resolved(lane, x->w.path, x->w.node.id, x->w.mnt);
         }
         return 0;
     }
@@ -1273,32 +1239,32 @@ static long linux_exec_script(char *path, linux_exec_file_t *f, const char *name
         return 0;
     }
     arg[0] = 0;
-    how = vibeos_script_parse(image, n, interp, sizeof(interp), arg, sizeof(arg));
+    how = vibeos_script_parse(image, n, interp, sizeof(x->interp), arg, sizeof(x->arg));
     if (how < 0) {
         return -VIBEOS_ENOEXEC;
     }
     if (how == 0) {
-        long t = ks_read_file_cached("/etc/vibeos/binfmt", g_binfmt, sizeof(g_binfmt), &id);
+        long t = ks_read_file_cached("/etc/vibeos/binfmt", x->binfmt, sizeof(x->binfmt), &id);
 
         /* The reader answers the file's size, which can be past the buffer
          * (M-161): read as the table's length it walked off the end. Only
          * what is here is the table, and a line cut by the buffer's end is
          * not part of it. */
-        if (t > (long)sizeof(g_binfmt)) {
-            t = (long)sizeof(g_binfmt);
-            while (t > 0 && g_binfmt[t - 1] != '\n') {
+        if (t > (long)sizeof(x->binfmt)) {
+            t = (long)sizeof(x->binfmt);
+            while (t > 0 && x->binfmt[t - 1] != '\n') {
                 t--;
             }
         }
-        if (t <= 0 || !vibeos_binfmt_find(g_binfmt, (size_t)t, path, interp, sizeof(interp))) {
+        if (t <= 0 || !vibeos_binfmt_find(x->binfmt, (size_t)t, path, interp, sizeof(x->interp))) {
             return -VIBEOS_ENOEXEC;
         }
     }
     if (depth >= VIBEOS_SCRIPT_DEPTH) {
         return -VIBEOS_ELOOP;
     }
-    r = linux_walk_as_caller(interp, &w);
-    if (r == 0 && !w.exists) {
+    r = linux_walk_as_caller(interp, &x->w);
+    if (r == 0 && !x->w.exists) {
         r = -VIBEOS_ENOENT;
     }
     if (r != 0) {
@@ -1308,23 +1274,238 @@ static long linux_exec_script(char *path, linux_exec_file_t *f, const char *name
         return r;
     }
     /* The questions a program is asked, asked of what will actually run. */
-    if (w.node.is_dir || linux_may(&w.node, VIBEOS_MAY_EXEC) != 0 ||
-        (vibeos_fs_flags(w.mnt) & VIBEOS_MNT_NOEXEC)) {
+    if (x->w.node.is_dir || linux_may(&x->w.node, VIBEOS_MAY_EXEC) != 0 ||
+        (vibeos_fs_flags(x->w.mnt) & VIBEOS_MNT_NOEXEC)) {
         return -VIBEOS_EACCES;
     }
-    r = linux_script_argv(&g_script_argv[depth & 1u], interp, arg,
+    r = linux_script_argv(&x->script_argv[depth & 1u], interp, arg,
                           (depth == 0u && name[0]) ? name : path, *argv);
     if (r != 0) {
         return r;
     }
-    *argv = g_script_argv[depth & 1u].slot;
-    for (i = 0; i + 1u < VIBEOS_PATH_MAX && w.path[i]; i++) {
-        path[i] = w.path[i];
+    *argv = x->script_argv[depth & 1u].slot;
+    for (i = 0; i + 1u < VIBEOS_PATH_MAX && x->w.path[i]; i++) {
+        path[i] = x->w.path[i];
     }
     path[i] = 0;
-    f->mnt = w.mnt;
-    f->node = w.node;
+    f->mnt = x->w.mnt;
+    f->node = x->w.node;
     return 1;
+}
+
+/* The part of an exec that works in its lane: the arguments copied in, the file
+ * staged - a script's interpreter in its place - and the new image built. 0
+ * with `*np` and `*out_nps` made, or what execve returns with nothing left
+ * behind. */
+static long linux_exec_load(int lane, const char *name, char *path, linux_exec_file_t *file,
+                            uint64_t argv_uptr, uint64_t envp_uptr, vibeos_image_t *np,
+                            vibeos_procstate_t **out_nps) {
+    linux_exec_lane_t *x = &g_exec_lane[lane];
+    vibeos_procstate_t *nps, *ops;
+    uint8_t *elf;
+    uint32_t elf_cap;
+    long n;
+    uint32_t k;
+    uint32_t exec_id = 0;   /* the staged file's cache identity, held by this exec (M-173) */
+    const char *fallback_argv[2];
+    const char *const *argv;
+
+    fallback_argv[0] = name;
+    fallback_argv[1] = 0;
+    elf = ks_exec_buffer(lane, &elf_cap);
+    {
+        long na = linux_copy_user_argv(argv_uptr, &x->argv);
+        long ne = linux_copy_user_argv(envp_uptr, &x->envp);
+        if (na < 0 || ne < 0) {
+            /* Which vector, because argv and envp fail for different reasons:
+             * a program with too many arguments and a program handed a bad
+             * environment pointer are not the same bug. */
+            {
+                /* One string, so the line stays one fact: which vector and
+                 * why. Two fields printed separately from two cores come back
+                 * interleaved and read as a contradiction. */
+                char detail[96];
+                const char *which = (na < 0) ? "argv:" : "envp:";
+                const linux_argv_t *bad = (na < 0) ? &x->argv : &x->envp;
+                const char *why = bad->fail_why;
+                uint32_t w = 0, ci;
+                for (ci = 0; which[ci] && w < sizeof(detail) - 1u; ci++) {
+                    detail[w++] = which[ci];
+                }
+                for (ci = 0; why && why[ci] && w < sizeof(detail) - 1u; ci++) {
+                    detail[w++] = why[ci];
+                }
+                /* Who was asking, and whether they had an address space.
+                 *
+                 * "pml4_absent_or_not_user" says a range check found no user
+                 * page tables; it does not say whether the caller was a kernel
+                 * task that never had any, or a user task whose tables went
+                 * missing under it. Those are completely different defects and
+                 * the reason alone cannot tell them apart, which is why this
+                 * refusal has been open all session on a stable signature.
+                 *
+                 * Appended to the same string rather than printed separately:
+                 * two fields from two cores come back interleaved and read as
+                 * a contradiction. */
+                {
+                    static const char hexd[] = "0123456789abcdef";
+                    int cur = ks_current();
+                    uint64_t cr3 = (cur >= 0) ? ks_cr3(cur) : 0ull;
+                    int is_user = (cur >= 0) ? ks_id(cur)->is_user : -1;
+                    int is_thread = (cur >= 0) ? ks_id(cur)->is_thread : -1;
+                    const char *tag = " task=";
+                    int j;
+
+                    for (ci = 0; tag[ci] && w < sizeof(detail) - 1u; ci++) {
+                        detail[w++] = tag[ci];
+                    }
+                    if (cur < 0 && w < sizeof(detail) - 1u) {
+                        detail[w++] = '-';
+                    } else {
+                        for (j = 1; j >= 0; j--) {
+                            if (w < sizeof(detail) - 1u) {
+                                detail[w++] =
+                                    hexd[((uint32_t)cur >> (j * 4)) & 0xFu];
+                            }
+                        }
+                    }
+                    tag = (is_user > 0) ? " user" : (is_user == 0 ? " kernel"
+                                                                  : " none");
+                    for (ci = 0; tag[ci] && w < sizeof(detail) - 1u; ci++) {
+                        detail[w++] = tag[ci];
+                    }
+                    if (is_thread > 0) {
+                        tag = " thread";
+                        for (ci = 0; tag[ci] && w < sizeof(detail) - 1u; ci++) {
+                            detail[w++] = tag[ci];
+                        }
+                    }
+                    /* And the address that was refused. A top-level entry
+                     * that is absent means the whole 512 GiB region holding
+                     * that address is unmapped, which is what a garbage
+                     * pointer looks like and is not what a paged-out stack
+                     * looks like - so the address separates the two. */
+                    tag = " at=";
+                    for (ci = 0; tag[ci] && w < sizeof(detail) - 1u; ci++) {
+                        detail[w++] = tag[ci];
+                    }
+                    for (j = 15; j >= 0; j--) {
+                        if (w < sizeof(detail) - 1u) {
+                            detail[w++] =
+                                hexd[(bad->fail_addr >> (j * 4)) & 0xFu];
+                        }
+                    }
+                    tag = " poisonw=";
+                    for (ci = 0; tag[ci] && w < sizeof(detail) - 1u; ci++) {
+                        detail[w++] = tag[ci];
+                    }
+                    for (j = 1; j >= 0; j--) {
+                        if (w < sizeof(detail) - 1u) {
+                            detail[w++] =
+                                hexd[(bad->poison_words >> (j * 4)) & 0xFu];
+                        }
+                    }
+                    tag = " cr3=";
+                    for (ci = 0; tag[ci] && w < sizeof(detail) - 1u; ci++) {
+                        detail[w++] = tag[ci];
+                    }
+                    for (j = 15; j >= 0; j--) {
+                        if (w < sizeof(detail) - 1u) {
+                            detail[w++] = hexd[(cr3 >> (j * 4)) & 0xFu];
+                        }
+                    }
+                }
+                detail[w] = 0;
+                (void)ks_exec_refuse(VIBEOS_EXEC_BAD_ARGS, path, detail);
+            }
+            return (na < 0) ? na : ne;
+        }
+        /* A caller that passes no argv still gets an argv[0]: the path it was
+         * started from, which is what a program prints as its own name - and
+         * what BusyBox uses to decide which applet it is. */
+        argv = (na > 0) ? x->argv.slot : (const char *const *)fallback_argv;
+    }
+    /* A script names what runs it, and that is read in its place. */
+    for (k = 0;; k++) {
+        long next;
+
+        n = linux_exec_stage(x, path, file, elf, elf_cap, &exec_id);
+        if (n <= 0) {
+            break;
+        }
+        next = linux_exec_script(lane, path, file, name, &argv, (const char *)elf, (size_t)n, k);
+        if (next == 0) {
+            break;
+        }
+        if (next < 0) {
+            return next;
+        }
+    }
+    if (n <= 0) {
+        /* Which of the two it was matters: a file that cannot be read and a
+         * file that reads but does not parse are different bugs, and the shell
+         * prints the same "cannot exec" for both. */
+        /* DEBUG, not ERROR. A shell resolving a bare command name tries it as
+         * a path first, and a C runtime asks for /proc/self/exe, which this
+         * filesystem does not have. Both miss on every healthy boot, and an
+         * error that fires every time teaches you to ignore errors. It is
+         * still recorded, so it is in the ring dump if a failure turns out to
+         * be about one of these. */
+        ks_log(VIBEOS_LOG_DEBUG, 3u, (uint64_t)n, 0,
+               "execve could not read the program image");
+        /* Counted as well as printed. This one had a message of its own, which
+         * is exactly how it stayed outside the tally: a sentence in the log is
+         * not a reason anything can assert on. It is also the *expected*
+         * refusal on a healthy boot - a shell resolving a bare command name
+         * tries it as a path first, and a C runtime asks for /proc/self/exe -
+         * so the gate's expected set is not empty, and a set that must contain
+         * this and nothing else is a much stronger assertion than a count. */
+        (void)ks_exec_refuse(VIBEOS_EXEC_NOT_FOUND, path, "read_file");
+        return -VIBEOS_ENOENT;
+    }
+    /* The new image gets a new process. The program break, the mapping cursor,
+     * the regions and the dispositions all describe the old image, and a
+     * sibling thread still running that image keeps the old process. Built
+     * before the old one is let go, which is why the pool has room for an exec
+     * per core. */
+    ops = ks_ps(ks_current());
+    if (!ops) {
+        return -VIBEOS_EINVAL;
+    }
+    nps = ks_procstate_new();
+    if (!nps) {
+        return -VIBEOS_ENOMEM;
+    }
+    /* Who runs it: who runs this one, but for the file's set-user-ID and
+     * set-group-ID bits (M-262). Before the image, whose AT_UID and AT_SECURE
+     * say it, and once: read again at the commit, a thread's setuid in between
+     * would leave the two different. The bits are those of the node the bytes
+     * were read from, a script's own are nobody's, and a Windows program has
+     * no such thing. */
+    ks_lock(&ops->files_lock, __func__);
+    nps->cred = ops->cred;
+    ks_unlock(&ops->files_lock);
+    vibeos_cred_exec(&nps->cred, file->node.mode, file->node.uid, file->node.gid,
+                     n >= 4 && elf[0] == 0x7fu && elf[1] == 'E' && elf[2] == 'L' && elf[3] == 'F' &&
+                         !(vibeos_fs_flags(file->mnt) & VIBEOS_MNT_NOSUID));
+    if (ks_image_create(np, nps, elf, (uint64_t)n,
+                        (uint64_t)elf_cap, argv,
+                        x->envp.slot[0] ? x->envp.slot : 0, path,
+                        exec_id, lane) != 0) {
+        ks_procstate_put(nps);
+        ks_log(VIBEOS_LOG_ERROR, 4u, (uint64_t)n, 0,
+               "execve rejected the program image");
+        ks_con_lock();
+        ks_con_puts("[EXEC] image rejected: ");
+        ks_con_puts_name(path);
+        ks_con_puts(" bytes=0x");
+        ks_con_hex((uint64_t)n);
+        ks_con_puts("\n");
+        ks_con_unlock();
+        return -VIBEOS_ENOMEM;
+    }
+    *out_nps = nps;
+    return 0;
 }
 
 static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_uptr,
@@ -1333,17 +1514,11 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
     char path[VIBEOS_PATH_MAX];     /* absolute, from the working directory (A4) */
     linux_exec_file_t file;         /* what `path` names, and is read from       */
     vibeos_image_t np;
-    vibeos_procstate_t *nps, *ops;
+    vibeos_procstate_t *nps = 0, *ops;
     vibeos_task_t *t;
-    uint8_t *elf;
-    uint32_t elf_cap;
-    long n;
     uint32_t k;
-    uint32_t exec_id = 0;   /* the staged file's cache identity, held by this exec (M-173) */
-    static linux_argv_t g_exec_argv;   /* under g_exec_lock, like the image buffer */
-    static linux_argv_t g_exec_envp;
-    const char *fallback_argv[2];
-    const char *const *argv;
+    int lane;
+    long rc;
 
     if (ks_current() < 0 || !ks_id(ks_current())->is_user) {
         return -VIBEOS_EINVAL;
@@ -1414,210 +1589,13 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
         file.mnt = w.mnt;
         file.node = w.node;
     }
-    fallback_argv[0] = name;
-    fallback_argv[1] = 0;
-    /* The exec staging buffer is a single shared one, so the read and the load out
-     * of it have to be one critical section: two cores exec'ing at once would
-     * otherwise each load the other's image. */
-    ks_lock_preemptible(&g_exec_lock);
-    elf = ks_exec_buffer(&elf_cap);
-    {
-        long na = linux_copy_user_argv(argv_uptr, &g_exec_argv);
-        long ne = linux_copy_user_argv(envp_uptr, &g_exec_envp);
-        if (na < 0 || ne < 0) {
-            /* Which vector, because argv and envp fail for different reasons:
-             * a program with too many arguments and a program handed a bad
-             * environment pointer are not the same bug. */
-            {
-                /* One string, so the line stays one fact: which vector and
-                 * why. Two fields printed separately from two cores come back
-                 * interleaved and read as a contradiction. */
-                char detail[96];
-                const char *which = (na < 0) ? "argv:" : "envp:";
-                const char *why = g_argv_fail_why;
-                uint32_t w = 0, ci;
-                for (ci = 0; which[ci] && w < sizeof(detail) - 1u; ci++) {
-                    detail[w++] = which[ci];
-                }
-                for (ci = 0; why && why[ci] && w < sizeof(detail) - 1u; ci++) {
-                    detail[w++] = why[ci];
-                }
-                /* Who was asking, and whether they had an address space.
-                 *
-                 * "pml4_absent_or_not_user" says a range check found no user
-                 * page tables; it does not say whether the caller was a kernel
-                 * task that never had any, or a user task whose tables went
-                 * missing under it. Those are completely different defects and
-                 * the reason alone cannot tell them apart, which is why this
-                 * refusal has been open all session on a stable signature.
-                 *
-                 * Appended to the same string rather than printed separately:
-                 * two fields from two cores come back interleaved and read as
-                 * a contradiction. */
-                {
-                    static const char hexd[] = "0123456789abcdef";
-                    int cur = ks_current();
-                    uint64_t cr3 = (cur >= 0) ? ks_cr3(cur) : 0ull;
-                    int is_user = (cur >= 0) ? ks_id(cur)->is_user : -1;
-                    int is_thread = (cur >= 0) ? ks_id(cur)->is_thread : -1;
-                    const char *tag = " task=";
-                    int j;
-
-                    for (ci = 0; tag[ci] && w < sizeof(detail) - 1u; ci++) {
-                        detail[w++] = tag[ci];
-                    }
-                    if (cur < 0 && w < sizeof(detail) - 1u) {
-                        detail[w++] = '-';
-                    } else {
-                        for (j = 1; j >= 0; j--) {
-                            if (w < sizeof(detail) - 1u) {
-                                detail[w++] =
-                                    hexd[((uint32_t)cur >> (j * 4)) & 0xFu];
-                            }
-                        }
-                    }
-                    tag = (is_user > 0) ? " user" : (is_user == 0 ? " kernel"
-                                                                  : " none");
-                    for (ci = 0; tag[ci] && w < sizeof(detail) - 1u; ci++) {
-                        detail[w++] = tag[ci];
-                    }
-                    if (is_thread > 0) {
-                        tag = " thread";
-                        for (ci = 0; tag[ci] && w < sizeof(detail) - 1u; ci++) {
-                            detail[w++] = tag[ci];
-                        }
-                    }
-                    /* And the address that was refused. A top-level entry
-                     * that is absent means the whole 512 GiB region holding
-                     * that address is unmapped, which is what a garbage
-                     * pointer looks like and is not what a paged-out stack
-                     * looks like - so the address separates the two. */
-                    tag = " at=";
-                    for (ci = 0; tag[ci] && w < sizeof(detail) - 1u; ci++) {
-                        detail[w++] = tag[ci];
-                    }
-                    for (j = 15; j >= 0; j--) {
-                        if (w < sizeof(detail) - 1u) {
-                            detail[w++] =
-                                hexd[(g_argv_fail_addr >> (j * 4)) & 0xFu];
-                        }
-                    }
-                    tag = " poisonw=";
-                    for (ci = 0; tag[ci] && w < sizeof(detail) - 1u; ci++) {
-                        detail[w++] = tag[ci];
-                    }
-                    for (j = 1; j >= 0; j--) {
-                        if (w < sizeof(detail) - 1u) {
-                            detail[w++] =
-                                hexd[(g_argv_poison_words >> (j * 4)) & 0xFu];
-                        }
-                    }
-                    tag = " cr3=";
-                    for (ci = 0; tag[ci] && w < sizeof(detail) - 1u; ci++) {
-                        detail[w++] = tag[ci];
-                    }
-                    for (j = 15; j >= 0; j--) {
-                        if (w < sizeof(detail) - 1u) {
-                            detail[w++] = hexd[(cr3 >> (j * 4)) & 0xFu];
-                        }
-                    }
-                }
-                detail[w] = 0;
-                (void)ks_exec_refuse(VIBEOS_EXEC_BAD_ARGS, path, detail);
-            }
-            ks_unlock_preemptible(&g_exec_lock);
-            return (na < 0) ? na : ne;
-        }
-        /* A caller that passes no argv still gets an argv[0]: the path it was
-         * started from, which is what a program prints as its own name - and
-         * what BusyBox uses to decide which applet it is. */
-        argv = (na > 0) ? g_exec_argv.slot : (const char *const *)fallback_argv;
+    lane = ks_exec_enter();
+    rc = linux_exec_load(lane, name, path, &file, argv_uptr, envp_uptr, &np, &nps);
+    ks_exec_leave(lane);
+    if (rc != 0) {
+        return rc;
     }
-    /* A script names what runs it, and that is read in its place. */
-    for (k = 0;; k++) {
-        long next;
-
-        n = linux_exec_stage(path, &file, elf, elf_cap, &exec_id);
-        if (n <= 0) {
-            break;
-        }
-        next = linux_exec_script(path, &file, name, &argv, (const char *)elf, (size_t)n, k);
-        if (next == 0) {
-            break;
-        }
-        if (next < 0) {
-            ks_unlock_preemptible(&g_exec_lock);
-            return next;
-        }
-    }
-    if (n <= 0) {
-        /* Which of the two it was matters: a file that cannot be read and a
-         * file that reads but does not parse are different bugs, and the shell
-         * prints the same "cannot exec" for both. */
-        /* DEBUG, not ERROR. A shell resolving a bare command name tries it as
-         * a path first, and a C runtime asks for /proc/self/exe, which this
-         * filesystem does not have. Both miss on every healthy boot, and an
-         * error that fires every time teaches you to ignore errors. It is
-         * still recorded, so it is in the ring dump if a failure turns out to
-         * be about one of these. */
-        ks_log(VIBEOS_LOG_DEBUG, 3u, (uint64_t)n, 0,
-               "execve could not read the program image");
-        /* Counted as well as printed. This one had a message of its own, which
-         * is exactly how it stayed outside the tally: a sentence in the log is
-         * not a reason anything can assert on. It is also the *expected*
-         * refusal on a healthy boot - a shell resolving a bare command name
-         * tries it as a path first, and a C runtime asks for /proc/self/exe -
-         * so the gate's expected set is not empty, and a set that must contain
-         * this and nothing else is a much stronger assertion than a count. */
-        (void)ks_exec_refuse(VIBEOS_EXEC_NOT_FOUND, path, "read_file");
-        ks_unlock_preemptible(&g_exec_lock);
-        return -VIBEOS_ENOENT;
-    }
-    /* The new image gets a new process. The program break, the mapping cursor,
-     * the regions and the dispositions all describe the old image, and a
-     * sibling thread still running that image keeps the old process. Built
-     * before the old one is let go, which is why the pool has room for an exec
-     * per core. */
-    ops = ks_ps(ks_current());
-    if (!ops) {
-        ks_unlock_preemptible(&g_exec_lock);
-        return -VIBEOS_EINVAL;
-    }
-    nps = ks_procstate_new();
-    if (!nps) {
-        ks_unlock_preemptible(&g_exec_lock);
-        return -VIBEOS_ENOMEM;
-    }
-    /* Who runs it: who runs this one, but for the file's set-user-ID and
-     * set-group-ID bits (M-262). Before the image, whose AT_UID and AT_SECURE
-     * say it, and once: read again at the commit, a thread's setuid in between
-     * would leave the two different. The bits are those of the node the bytes
-     * were read from, a script's own are nobody's, and a Windows program has
-     * no such thing. */
-    ks_lock(&ops->files_lock, __func__);
-    nps->cred = ops->cred;
-    ks_unlock(&ops->files_lock);
-    vibeos_cred_exec(&nps->cred, file.node.mode, file.node.uid, file.node.gid,
-                     n >= 4 && elf[0] == 0x7fu && elf[1] == 'E' && elf[2] == 'L' && elf[3] == 'F' &&
-                         !(vibeos_fs_flags(file.mnt) & VIBEOS_MNT_NOSUID));
-    if (ks_image_create(&np, nps, elf, (uint64_t)n,
-                        (uint64_t)elf_cap, argv,
-                        g_exec_envp.slot[0] ? g_exec_envp.slot : 0, path,
-                        exec_id) != 0) {
-        ks_procstate_put(nps);
-        ks_log(VIBEOS_LOG_ERROR, 4u, (uint64_t)n, 0,
-               "execve rejected the program image");
-        ks_con_lock();
-        ks_con_puts("[EXEC] image rejected: ");
-        ks_con_puts_name(path);
-        ks_con_puts(" bytes=0x");
-        ks_con_hex((uint64_t)n);
-        ks_con_puts("\n");
-        ks_con_unlock();
-        ks_unlock_preemptible(&g_exec_lock);
-        return -VIBEOS_ENOMEM;
-    }
-    ks_unlock_preemptible(&g_exec_lock);
+    ops = ks_ps(ks_current());   /* there: the load refuses a task without one */
 
     t = ks_id(ks_current());
 
@@ -1900,13 +1878,13 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
      * critical sections and another core lands in the middle of it. The
      * boot gate's log-integrity check found this by seeing a hex field
      * cut off right after its "0x". */
-    ks_log(VIBEOS_LOG_DEBUG, 41u, (uint64_t)n, np.entry,
+    ks_log(VIBEOS_LOG_DEBUG, 41u, file.node.size, np.entry,
            "execve loaded a program (a0 = bytes, a1 = entry)");
     ks_con_lock();
     ks_con_puts("[EXEC] ");
     ks_con_puts_name(path);
     ks_con_puts(" bytes=0x");
-    ks_con_hex((uint64_t)n);
+    ks_con_hex((uint64_t)file.node.size);
     ks_con_puts(" entry=0x");
     ks_con_hex(np.entry);
     ks_con_puts("\n");

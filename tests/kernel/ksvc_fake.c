@@ -1750,18 +1750,34 @@ void ks_thread_regs(int child, int parent, const ks_regs_t *frame, uint64_t stac
     g_t[child].gs = g_t[parent].gs;
 }
 
-static uint8_t g_exec_buf[4096];
+static uint8_t g_exec_buf[VIBEOS_EXEC_LANES][4096];
+static uint32_t g_exec_busy;     /* a bit a lane */
+int kf_exec_lanes_busy(void) { return (int)g_exec_busy; }
+/* As the machine: the first free one. With none free a real exec waits; here
+ * there is nobody to wait for, so it is a test's mistake. */
+int ks_exec_enter(void) {
+    int i;
+
+    for (i = 0; i < VIBEOS_EXEC_LANES; i++) {
+        if (!(g_exec_busy & (1u << i))) {
+            g_exec_busy |= 1u << i;
+            return i;
+        }
+    }
+    abort();
+}
+void ks_exec_leave(int lane) { g_exec_busy &= ~(1u << lane); }
 /* Run once, between execve's look at the program and its reading of it. */
 void (*kf_exec_between)(void);
-uint8_t *ks_exec_buffer(uint32_t *cap) {
+uint8_t *ks_exec_buffer(int lane, uint32_t *cap) {
     void (*fn)(void) = kf_exec_between;
 
     kf_exec_between = 0;
     if (fn) {
         fn();
     }
-    *cap = sizeof(g_exec_buf);
-    return g_exec_buf;
+    *cap = sizeof(g_exec_buf[lane]);
+    return g_exec_buf[lane];
 }
 long ks_read_file_node(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_node_t *node, void *buf,
                        uint32_t cap, uint32_t *out_id) {
@@ -1776,8 +1792,8 @@ long ks_read_file_node(vibeos_fsmount_t *mnt, const char *path, const vibeos_fs_
 char kf_exec_interp_path[256];
 uint64_t kf_exec_interp_id;
 int kf_exec_interp_set;
-void ks_exec_interp_resolved(const char *path, uint64_t node_id, const void *mnt) {
-    (void)mnt;
+void ks_exec_interp_resolved(int lane, const char *path, uint64_t node_id, const void *mnt) {
+    (void)mnt; (void)lane;
     kf_exec_interp_set = path != 0;
     kf_exec_interp_path[0] = 0;
     if (path) {
@@ -1880,14 +1896,24 @@ int ks_exec_refuse(vibeos_exec_fail_t why, const char *path, const char *detail)
 /* What the last program to reach the loader was, and who it would run as. */
 vibeos_cred_t kf_exec_cred;
 char kf_exec_image[16];
+char kf_exec_argv0[16];
+/* Run once, with a program read and its arguments copied: another exec beside it. */
+void (*kf_exec_loading)(void);
 int ks_image_create(vibeos_image_t *img, vibeos_procstate_t *ps,
                     const unsigned char *elf, uint64_t len, uint64_t staged,
                     const char *const *argv, const char *const *envp,
-                    const char *path, uint32_t file_id) {
+                    const char *path, uint32_t file_id, int lane) {
+    void (*fn)(void) = kf_exec_loading;
+
+    kf_exec_loading = 0;
+    if (fn) {
+        fn();
+    }
+    snprintf(kf_exec_argv0, sizeof(kf_exec_argv0), "%s", argv && argv[0] ? argv[0] : "");
     kf_exec_cred = ps->cred;
     memcpy(kf_exec_image, elf, len < sizeof(kf_exec_image) ? len : sizeof(kf_exec_image));
-    (void)img; (void)staged; (void)argv; (void)envp;
-    (void)path; (void)file_id;
+    (void)img; (void)staged; (void)envp;
+    (void)path; (void)file_id; (void)lane;
     return -1;   /* no loader here: execve is tested up to the image */
 }
 void ks_image_drop(vibeos_image_t *img, const char *why) { (void)img; (void)why; }

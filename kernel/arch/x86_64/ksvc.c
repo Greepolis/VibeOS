@@ -897,29 +897,56 @@ int ks_task_start_win64(int slot, uint64_t ip, uint64_t sp, uint64_t a0, uint64_
     return 0;
 }
 
-uint8_t *ks_exec_buffer(uint32_t *cap) {
-    *cap = g_exec_elf_cap;
-    return g_exec_elf;
+/* quota: none - one a lane; an exec waits for a lane. */
+hw_exec_lane_t g_exec_lanes[VIBEOS_EXEC_LANES];
+
+/* The first lane that is free: one shell's programs then follow one another in
+ * the same, whose window still holds what it ran last. With none free, one to
+ * wait for, by who is asking so that not all wait for the same. */
+int hw_exec_enter(void) {
+    int i;
+
+    for (i = 0; i < VIBEOS_EXEC_LANES; i++) {
+        if (hw_spin_try_preemptible(&g_exec_lanes[i].lock)) {
+            break;
+        }
+    }
+    if (i == VIBEOS_EXEC_LANES) {
+        i = hw_current_task() < 0 ? 0 : hw_current_task() % VIBEOS_EXEC_LANES;
+        __atomic_add_fetch(&vibeos_exec_stats()->lane_waits, 1ull, __ATOMIC_RELAXED);
+        hw_spin_lock_preemptible(&g_exec_lanes[i].lock);
+    }
+    if (i != 0) {
+        __atomic_add_fetch(&vibeos_exec_stats()->beside, 1ull, __ATOMIC_RELAXED);
+    }
+    return i;
 }
-hw_exec_interp_t g_exec_interp;
-void ks_exec_interp_resolved(const char *path, uint64_t node_id, const void *mnt) {
+void hw_exec_leave(int lane) { hw_spin_unlock_preemptible(&g_exec_lanes[lane].lock); }
+int ks_exec_enter(void) { return hw_exec_enter(); }
+void ks_exec_leave(int lane) { hw_exec_leave(lane); }
+uint8_t *ks_exec_buffer(int lane, uint32_t *cap) {
+    *cap = (uint32_t)sizeof(g_exec_lanes[lane].elf);
+    return g_exec_lanes[lane].elf;
+}
+void ks_exec_interp_resolved(int lane, const char *path, uint64_t node_id, const void *mnt) {
+    hw_exec_interp_t *r = &g_exec_lanes[lane].interp;
     uint32_t i = 0;
 
-    g_exec_interp.set = 0;
+    r->set = 0;
     if (!path) {
         return;
     }
-    while (path[i] && i + 1u < sizeof(g_exec_interp.path)) {
-        g_exec_interp.path[i] = path[i];
+    while (path[i] && i + 1u < sizeof(r->path)) {
+        r->path[i] = path[i];
         i++;
     }
     if (path[i]) {
         return;   /* longer than a path may be: nothing recorded, so refused */
     }
-    g_exec_interp.path[i] = 0;
-    g_exec_interp.node_id = node_id;
-    g_exec_interp.mnt = mnt;
-    g_exec_interp.set = 1;
+    r->path[i] = 0;
+    r->node_id = node_id;
+    r->mnt = mnt;
+    r->set = 1;
 }
 long ks_read_file_cached(const char *path, void *buf, uint32_t cap, uint32_t *out_id) {
     return hw_read_file_cached(path, buf, cap, out_id);
@@ -934,8 +961,8 @@ int ks_exec_refuse(vibeos_exec_fail_t why, const char *path, const char *detail)
 int ks_image_create(vibeos_image_t *img, vibeos_procstate_t *ps,
                     const unsigned char *elf, uint64_t len, uint64_t staged,
                     const char *const *argv, const char *const *envp,
-                    const char *path, uint32_t file_id) {
-    return hw_proc_create(img, ps, elf, len, staged, argv, envp, path, file_id);
+                    const char *path, uint32_t file_id, int lane) {
+    return hw_proc_create(img, ps, elf, len, staged, argv, envp, path, file_id, lane);
 }
 void ks_image_drop(vibeos_image_t *img, const char *why) { hw_aspace_destroy_why(&img->as, why); }
 

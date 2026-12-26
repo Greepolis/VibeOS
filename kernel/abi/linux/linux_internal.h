@@ -126,9 +126,6 @@ void linux_siginfo_from(linux_siginfo_t *o, uint32_t sig, const vibeos_siginfo_t
 
 
 /* The exec staging cache (common.c): which image the staging buffer holds. */
-extern char g_exec_cached[128];
-extern long g_exec_cached_len;
-extern uint32_t g_exec_cached_id;
 extern uint32_t g_exec_cache_gen;   /* moved by every drop (#249) */
 void linux_exec_cache_drop(void);
 

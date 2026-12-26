@@ -481,15 +481,14 @@ int hw_exec_refuse(vibeos_exec_fail_t why, const char *path,
  * so now rather than leaving a caller to assume: one caller has the whole image
  * in memory, the other has a 64 KiB header window and the rest in the page
  * cache. */
-/* The startup block of the program being started, before it is in its pages.
- * One exec's at a time, as g_interp_elf is. */
-static uint8_t g_stack_block[(VIBEOS_EXEC_STACK_BLOCK + 4095u) & ~4095u] __attribute__((aligned(16)));
-
+/* `lane` is the caller's (hw_exec_enter): its interpreter window and its startup
+ * block are used here, and `elf` is usually its program window. */
 int hw_proc_create(hw_proc_t *p, hw_procstate_t *ps,
                           const unsigned char *elf, uint64_t len,
                           uint64_t staged,
                           const char *const *argv, const char *const *envp,
-                          const char *path, uint32_t file_id) {
+                          const char *path, uint32_t file_id, int lane) {
+    hw_exec_lane_t *x = &g_exec_lanes[lane];
     vibeos_elf_image_t img;
     int rc = -1;
     vibeos_elf_stack_desc_t sd;
@@ -555,7 +554,7 @@ int hw_proc_create(hw_proc_t *p, hw_procstate_t *ps,
      * stack and the unwinding on failure are the same. */
     pers = hw_personality_of_image(elf, len < staged ? len : staged);
     if (pers) {
-        if (pers->map_images(p, ps, elf, len, staged, path, file_id, &pe_exe_base) != 0) {
+        if (pers->map_images(p, ps, elf, len, staged, path, file_id, &pe_exe_base, lane) != 0) {
             goto fail;
         }
         goto stack;
@@ -700,11 +699,6 @@ int hw_proc_create(hw_proc_t *p, hw_procstate_t *ps,
         long n;
         uint64_t bias;
 
-        if (g_interp_elf == 0) {
-            /* Say no rather than half-load. */
-            { rc = hw_exec_refuse(VIBEOS_EXEC_NO_STAGING, interp_path, "interp_staging"); goto fail; }
-        }
-
         /* By its path, as the program named it. Until docs/abi/ A4 the kernel
          * translated /lib/ld-musl-x86_64.so.1 into an 8.3 name on the boot
          * volume, because FAT reads here had no long names and no /lib; the
@@ -714,9 +708,8 @@ int hw_proc_create(hw_proc_t *p, hw_procstate_t *ps,
         /* Through every symbolic link on the way, as Linux opens it: the
          * hierarchy makes /lib an alias of /usr/lib (E4-023), and the reader
          * below asks the mount table and the filesystem for the name as
-         * written, which follow no links. Static, because a walk result is a
-         * path's worth of bytes and this runs deep in exec's stack (E4-014);
-         * g_exec_lock makes it this exec's, as it does g_interp_elf. */
+         * written, which follow no links. In the lane, because a walk result is
+         * a path's worth of bytes and this runs deep in exec's stack (E4-014). */
         /* And the node execve's check asked about, not a second answer to
          * the name (M-163). The check walked as the caller - from its root
          * and its working directory - and the walk here, from "/" with the
@@ -727,32 +720,32 @@ int hw_proc_create(hw_proc_t *p, hw_procstate_t *ps,
          * mapped. With nothing recorded - an exec the kernel started for
          * itself - only an absolute name is taken. */
         {
-            static vibeos_path_t interp_walk;
-            int want = g_exec_interp.set;
+            vibeos_path_t *walk = &x->interp_walk;
+            int want = x->interp.set;
 
             if (want) {
-                interp_path = g_exec_interp.path;
+                interp_path = x->interp.path;
             } else if (interp_path[0] != '/') {
                 rc = hw_exec_refuse(VIBEOS_EXEC_NO_INTERP, img.interp, "interp_relative");
                 goto fail;
             }
-            if (vibeos_path_walk("/", "/", interp_path, 0u, &interp_walk) == 0 &&
-                interp_walk.exists && !interp_walk.node.is_dir) {
-                interp_path = interp_walk.path;
+            if (vibeos_path_walk("/", "/", interp_path, 0u, walk) == 0 &&
+                walk->exists && !walk->node.is_dir) {
+                interp_path = walk->path;
             }
-            if (want && (!interp_walk.exists || interp_walk.node.id != g_exec_interp.node_id ||
-                         (const void *)interp_walk.mnt != g_exec_interp.mnt)) {
-                g_exec_interp.set = 0;
+            if (want && (!walk->exists || walk->node.id != x->interp.node_id ||
+                         (const void *)walk->mnt != x->interp.mnt)) {
+                x->interp.set = 0;
                 rc = hw_exec_refuse(VIBEOS_EXEC_NO_INTERP, img.interp, "interp_changed");
                 goto fail;
             }
-            n = hw_read_file_cached(interp_path, g_interp_elf, g_interp_elf_cap, &interp_id);
+            n = hw_read_file_cached(interp_path, x->interp_elf, (uint32_t)sizeof(x->interp_elf), &interp_id);
             if (want && n > 0 &&
-                (vibeos_path_walk("/", "/", g_exec_interp.path, 0u, &interp_walk) != 0 || !interp_walk.exists ||
-                 interp_walk.node.id != g_exec_interp.node_id || (const void *)interp_walk.mnt != g_exec_interp.mnt)) {
+                (vibeos_path_walk("/", "/", x->interp.path, 0u, walk) != 0 || !walk->exists ||
+                 walk->node.id != x->interp.node_id || (const void *)walk->mnt != x->interp.mnt)) {
                 n = -1;   /* moved while it was read: what was read is not the file asked about */
             }
-            g_exec_interp.set = 0;
+            x->interp.set = 0;
         }
         if (n <= 0) {
             { rc = hw_exec_refuse(VIBEOS_EXEC_NO_INTERP, img.interp, "read"); goto fail; }
@@ -763,7 +756,7 @@ int hw_proc_create(hw_proc_t *p, hw_procstate_t *ps,
          * with it whenever the program's last page is partly used. */
         bias = (img.end_vaddr + 0xFFFFull + 0x10000ull) & ~0xFFFull;
 
-        if (vibeos_elf_parse_ex(g_interp_elf, (uint64_t)n, bias,
+        if (vibeos_elf_parse_ex(x->interp_elf, (uint64_t)n, bias,
                                 VIBEOS_HW_LOW_USER_BASE,
                                 VIBEOS_HW_USER_STACK_TOP,
                                 VIBEOS_ELF_ALLOW_DYN, &interp) != VIBEOS_ELF_OK) {
@@ -775,7 +768,7 @@ int hw_proc_create(hw_proc_t *p, hw_procstate_t *ps,
              * of it is mapped. */
             { rc = hw_exec_refuse(VIBEOS_EXEC_INTERP_CHAIN, img.interp, "interp_chain"); goto fail; }
         }
-        if (hw_map_elf_image(&p->as, &ps->mm->vmas, &interp, g_interp_elf,
+        if (hw_map_elf_image(&p->as, &ps->mm->vmas, &interp, x->interp_elf,
                              interp_id, (uint64_t)n, 0) != 0) {
             { rc = hw_exec_refuse(VIBEOS_EXEC_NO_MEMORY, img.interp, "map_interp"); goto fail; }
         }
@@ -886,7 +879,7 @@ stack:
     }
     sd.execfn = path;
     sd.platform = "x86_64";
-    p->user_sp = vibeos_elf_build_stack(g_stack_block, sizeof(g_stack_block),
+    p->user_sp = vibeos_elf_build_stack(x->stack_block, sizeof(x->stack_block),
                                         VIBEOS_HW_USER_STACK_TOP, &sd);
     if (p->user_sp == 0) {
         /* Arguments too large for the stack we mapped. */
@@ -895,7 +888,7 @@ stack:
     /* Into the pages at the top, and as many more below the ones mapped above
      * as a long argument list needs (M-268). */
     for (i = 0; (uint64_t)i * 4096ull < VIBEOS_HW_USER_STACK_TOP - p->user_sp; i++) {
-        const uint8_t *from = g_stack_block + sizeof(g_stack_block) - ((uint64_t)i + 1u) * 4096ull;
+        const uint8_t *from = x->stack_block + sizeof(x->stack_block) - ((uint64_t)i + 1u) * 4096ull;
         uint8_t *to = i < VIBEOS_HW_USER_STACK_PAGES ? stack_page[i] : (uint8_t *)hw_alloc_page();
         uint32_t b;
 
@@ -917,7 +910,7 @@ layout:
     __atomic_store_n(&ps->mm->mmap_cur, VIBEOS_HW_USER_MMAP_BASE, __ATOMIC_RELEASE);
     /* The denominator. A count of refusals with nothing to compare it against
      * says only that something went wrong somewhere. */
-    vibeos_exec_stats()->loaded++;
+    __atomic_add_fetch(&vibeos_exec_stats()->loaded, 1ull, __ATOMIC_RELAXED);
     return 0;
 
 fail:
@@ -1539,7 +1532,7 @@ int hw_task_create_idle(hw_cpu_t *cpu) {
  * READY to be picked by the scheduler. */
 int hw_task_spawn_user(const unsigned char *elf, uint64_t len,
                               const char *const *argv) {
-    int i = hw_task_alloc();
+    int i = hw_task_alloc(), lane;
     if (i < 0) {
         return -1;
     }
@@ -1560,13 +1553,16 @@ int hw_task_spawn_user(const unsigned char *elf, uint64_t len,
         hw_task_release(i);
         return -1;
     }
+    lane = hw_exec_enter();
     if (hw_proc_create(&g_tasks[i].proc, g_tasks[i].ps, elf, len, len, argv,
-                       0, 0, 0u) != 0) {
+                       0, 0, 0u, lane) != 0) {
+        hw_exec_leave(lane);
         hw_procstate_put(g_tasks[i].ps);
         g_tasks[i].ps = 0;
         hw_task_release(i);
         return -1;
     }
+    hw_exec_leave(lane);
     g_tasks[i].kstack_top = hw_alloc_kstack(&g_tasks[i].kstack_base, &g_tasks[i].kstack_pages);
     if (g_tasks[i].kstack_top == 0) {
         hw_procstate_put(g_tasks[i].ps);

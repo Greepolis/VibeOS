@@ -61,6 +61,6 @@ const char *vibeos_exec_refuse(vibeos_exec_fail_t why) {
     if ((uint32_t)why >= (uint32_t)VIBEOS_EXEC_REASON_COUNT) {
         return "?";
     }
-    g_stats.refused[why]++;
+    __atomic_add_fetch(&g_stats.refused[why], 1u, __ATOMIC_RELAXED);
     return vibeos_exec_fail_name(why);
 }

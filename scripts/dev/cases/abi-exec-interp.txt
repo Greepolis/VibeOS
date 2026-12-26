@@ -17,12 +17,12 @@
 
 ### the interpreter is not asked
 --- old
-        if (probe.has_interp) {
+        if (x->probe.has_interp) {
 +++ new
-        if (0 && probe.has_interp) {
+        if (0 && x->probe.has_interp) {
 
 ### the check does not hand the loader what it found
 --- old
-            ks_exec_interp_resolved(w.path, w.node.id, w.mnt);
+            ks_exec_interp_resolved(lane, x->w.path, x->w.node.id, x->w.mnt);
 +++ new
-            (void)w;
+            (void)x;

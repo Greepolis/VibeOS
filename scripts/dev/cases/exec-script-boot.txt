@@ -12,6 +12,6 @@
 
 ### the table is not asked
 --- old
-        if (t <= 0 || !vibeos_binfmt_find(g_binfmt, (size_t)t, path, interp, sizeof(interp))) {
+        if (t <= 0 || !vibeos_binfmt_find(x->binfmt, (size_t)t, path, interp, sizeof(x->interp))) {
 +++ new
-        if (1 || t <= 0 || !vibeos_binfmt_find(g_binfmt, (size_t)t, path, interp, sizeof(interp))) {
+        if (1 || t <= 0 || !vibeos_binfmt_find(x->binfmt, (size_t)t, path, interp, sizeof(x->interp))) {

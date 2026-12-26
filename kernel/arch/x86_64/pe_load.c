@@ -22,12 +22,12 @@
 #include "arch_hw_internal.h"
 #include "vibeos/file.h"
 
-/* The base-relocation directory of the image being mapped, read whole: an exec
- * holds g_exec_lock, so this is one exec's at a time. Wine's test programs
+/* The base-relocation directory of the image being mapped, read whole, one
+ * for each lane an exec may be in (hw_exec_enter). Wine's test programs
  * carry five kilobytes; a DLL that needs more is refused by name rather than
  * half relocated. */
 #define HW_PE_RELOC_MAX 65536u
-static uint8_t g_pe_relocs[HW_PE_RELOC_MAX];
+static uint8_t g_pe_relocs[VIBEOS_EXEC_LANES][HW_PE_RELOC_MAX];   /* quota: none - one a lane */
 
 /* The mapper's two questions about a moved image, answered by the PE parser. */
 static int hw_pe_page_has(const hw_reloc_t *r, uint64_t va) {
@@ -39,11 +39,11 @@ static int hw_pe_fix_page(const hw_reloc_t *r, vibeos_elf_read_fn read, void *rc
     return vibeos_pe_relocate_page((const vibeos_pe_image_t *)r->image, r->relocs, r->len, read, rctx, va,
                             page);
 }
-/* The two images' descriptions, for the same reason and under the same lock.
+/* The two images' descriptions, for the same reason, one pair a lane.
  * They were locals - 1,368 bytes each - and in the gcc Debug build they took
  * the exec of a Windows program past the base of its eight-kilobyte kernel
  * stack (hw_kstack_check names it now). */
-static vibeos_pe_image_t g_pe_exe, g_pe_dll;
+static vibeos_pe_image_t g_pe_exe[VIBEOS_EXEC_LANES], g_pe_dll[VIBEOS_EXEC_LANES];   /* quota: none - one a lane */
 
 /* What a moved image's pages need when they are faulted in rather than filled
  * at exec: the image placed where it was put, and its relocation directory.
@@ -322,8 +322,10 @@ static int hw_pe_map_one(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *
 
 int hw_pe_map_images(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *hdr,
                      uint64_t len, uint64_t staged, const char *path, uint32_t file_id,
-                     uint64_t *exe_base) {
-    vibeos_pe_image_t *exe = &g_pe_exe, *dll = &g_pe_dll;
+                     uint64_t *exe_base, int lane) {
+    vibeos_pe_image_t *exe = &g_pe_exe[lane], *dll = &g_pe_dll[lane];
+    hw_exec_lane_t *x = &g_exec_lanes[lane];
+    uint8_t *relocs = g_pe_relocs[lane];
     uint32_t dll_id = 0;
     long n;
 
@@ -333,22 +335,18 @@ int hw_pe_map_images(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *hdr,
     if (hw_pe_map_one(p, ps, hdr, len < staged ? len : staged, len, file_id,
                       VIBEOS_HW_USER_BASE, VIBEOS_HW_PE_EXE_END,
                       VIBEOS_HW_PE_EXE_MOVED, VIBEOS_HW_PE_DLL_BASE, 0, path, exe,
-                      g_pe_relocs) != 0) {
+                      relocs) != 0) {
         return -1;
     }
-    /* Our ntdll, through the interpreter's staging buffer: an exec holds
-     * g_exec_lock, so the buffer is this exec's for as long as it runs. */
-    if (g_interp_elf == 0) {
-        return hw_exec_refuse(VIBEOS_EXEC_NO_STAGING, VIBEOS_HW_NTDLL_PATH, "pe_staging");
-    }
-    n = hw_read_file_cached(VIBEOS_HW_NTDLL_PATH, g_interp_elf, g_interp_elf_cap, &dll_id);
+    /* Our ntdll, through the lane's window for an interpreter. */
+    n = hw_read_file_cached(VIBEOS_HW_NTDLL_PATH, x->interp_elf, (uint32_t)sizeof(x->interp_elf), &dll_id);
     if (n <= 0) {
         return hw_exec_refuse(VIBEOS_EXEC_NO_INTERP, VIBEOS_HW_NTDLL_PATH, "read");
     }
-    if (hw_pe_map_one(p, ps, g_interp_elf,
-                      (uint64_t)n < g_interp_elf_cap ? (uint64_t)n : g_interp_elf_cap,
+    if (hw_pe_map_one(p, ps, x->interp_elf,
+                      (uint64_t)n < (uint32_t)sizeof(x->interp_elf) ? (uint64_t)n : (uint32_t)sizeof(x->interp_elf),
                       (uint64_t)n, dll_id, VIBEOS_HW_PE_DLL_BASE, VIBEOS_HW_NT_BLOCK,
-                      0u, 0u, 1, VIBEOS_HW_NTDLL_PATH, dll, g_pe_relocs) != 0) {
+                      0u, 0u, 1, VIBEOS_HW_NTDLL_PATH, dll, relocs) != 0) {
         return -1;
     }
     /* The first thread starts in ntdll, which links the program and calls its
@@ -451,7 +449,7 @@ int hw_pe_start_blocks(hw_proc_t *p, hw_procstate_t *ps, uint64_t exe_base,
 /* ---- an image mapped into a running process (NtMapViewOfSection, W2) ----------------
  *
  * The same placing and relocating as exec's, into the calling process's own
- * address space, with buffers of its own: exec's are g_exec_lock's, which a
+ * address space, with buffers of its own: exec's are its lane's, which a
  * system call of another personality does not hold. A preemptible lock, since
  * reading an image goes to the disk. */
 

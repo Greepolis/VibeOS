@@ -225,7 +225,7 @@ int g_net_up;
  *
  * Safe only for a lock no interrupt handler ever takes: with interrupts left
  * enabled, a handler wanting this lock would spin forever against the code it
- * interrupted. g_exec_lock qualifies - execve is its only user. */
+ * interrupted. An exec's lane qualifies. */
 void hw_spin_lock_preemptible(hw_lock_t *lock) {
     const uint64_t since = hw_tsc();
 
@@ -233,6 +233,15 @@ void hw_spin_lock_preemptible(hw_lock_t *lock) {
         hw_lock_wait((volatile uint32_t *)&lock->locked, since);
     }
     lock->flags = 0;
+}
+
+/* Not a wait: whoever has been waiting for it goes first. */
+int hw_spin_try_preemptible(hw_lock_t *lock) {
+    if (!hw_lock_try((volatile uint32_t *)&lock->locked, hw_tsc())) {
+        return 0;
+    }
+    lock->flags = 0;
+    return 1;
 }
 
 void hw_spin_unlock_preemptible(hw_lock_t *lock) {
