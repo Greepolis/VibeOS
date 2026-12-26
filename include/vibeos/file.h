@@ -295,6 +295,11 @@ struct vibeos_file {
  * open that touches no data (`access` 0) takes part in nothing. */
 int vibeos_file_share_claim(vibeos_file_t *f, uint32_t access, uint32_t share);
 
+/* A second description of the same file, for reading and with a reference to
+ * give back: none of `f`'s position, locks, share mode or name to be deleted.
+ * Null for what is not a regular file, or when there is no room. */
+vibeos_file_t *vibeos_file_twin(const vibeos_file_t *f);
+
 void vibeos_file_set_lock(void (*lock)(void), void (*unlock)(void));
 /* Who a new description counts against: the caller's user, 0 for nobody -
  * root, or the kernel for itself. Called with no lock held. */

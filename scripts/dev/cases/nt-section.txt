@@ -245,3 +245,8 @@
     if (file->ops->stat && file->ops->stat(file, &is) == 0 && is.size == 0u) {
 +++ new
     if (0) {
+
+### a view's file is held after the view has gone
+--- old
+        (void)vibeos_umem_mapped_sweep(ps->mm);   /* its file, if nothing else maps it */
++++ new

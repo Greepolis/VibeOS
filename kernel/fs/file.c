@@ -178,6 +178,22 @@ vibeos_file_t *vibeos_file_alloc(const vibeos_file_ops_t *ops, uint32_t flags) {
     return f;
 }
 
+vibeos_file_t *vibeos_file_twin(const vibeos_file_t *f) {
+    vibeos_file_t *t;
+
+    if (!f || !f->mnt || f->isdir || f->node == 0u || (t = vibeos_file_alloc(f->ops, VIBEOS_O_RDONLY)) == 0) {
+        return 0;
+    }
+    (void)vibeos_file_path_copy(f, t->path);
+    lock();
+    t->mnt = f->mnt;
+    t->node = f->node;
+    t->node_gen = f->node_gen;
+    t->size = f->size;
+    unlock();
+    return t;
+}
+
 int vibeos_file_share_claim(vibeos_file_t *f, uint32_t access, uint32_t share) {
     uint32_t i;
 

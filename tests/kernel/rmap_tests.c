@@ -117,6 +117,8 @@ static void test_remove_middle(void) {
     (void)vibeos_rmap_add(FRAME(7), 0x3000ull, 0xA000ull);
 
     CHECK(vibeos_rmap_remove(FRAME(7), 0x2000ull, 0x9000ull) == 0, "remove b");
+    CHECK(vibeos_rmap_root_pages(0x2000ull) == 0u && vibeos_rmap_root_pages(0x1000ull) == 1u,
+          "a page let go is not counted");
     CHECK(vibeos_rmap_count(FRAME(7)) == 2u, "two left");
 
     n = vibeos_rmap_holders(FRAME(7), got, 4u);
@@ -169,7 +171,14 @@ static void test_forget_root_indexed(void) {
     (void)vibeos_rmap_add(FRAME(5), 0x1000ull, 0xA000ull);
     (void)vibeos_rmap_add(FRAME(5), 0x2000ull, 0xA000ull);   /* ahead of root 1 on frame 5 */
 
+    /* How many pages each has, which is what says who ends when there are no
+     * more (M-264). */
+    CHECK(vibeos_rmap_root_pages(0x1000ull) == 3u && vibeos_rmap_root_pages(0x2000ull) == 2u &&
+              vibeos_rmap_root_pages(0x3000ull) == 0u,
+          "each root counts its own pages");
     vibeos_rmap_forget_root(0x1000ull);
+    CHECK(vibeos_rmap_root_pages(0x1000ull) == 0u && vibeos_rmap_root_pages(0x2000ull) == 2u,
+          "a root forgotten has none, and the other its own");
 
     CHECK(vibeos_rmap_stats()->forget_indexed == 3u, "three holders removed by the root's list");
     CHECK(vibeos_rmap_stats()->forget_scans == 0u, "and no walk over every frame");

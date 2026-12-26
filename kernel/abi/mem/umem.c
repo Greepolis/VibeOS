@@ -337,12 +337,79 @@ int vibeos_umem_of_file(const vibeos_vma_t *r) {
 
 long vibeos_umem_file_page(const vibeos_mm_t *mm, const vibeos_vma_t *r, uint64_t va, void *page) {
     vibeos_file_t *f = vibeos_umem_of_file(r) ? mm->mapped[r->backing_id - 1u] : 0;
+    long n;
 
     if (!f || !f->ops->pread) {
         return -VIBEOS_EINVAL;
     }
-    return f->ops->pread(f, (uint64_t)(uintptr_t)page, 4096u,
-                         (r->backing_offset & ~VIBEOS_MM_MAPPED_TAG) + ((va & ~0xFFFull) - r->base));
+    n = f->ops->pread(f, (uint64_t)(uintptr_t)page, 4096u,
+                      (r->backing_offset & ~VIBEOS_MM_MAPPED_TAG) + ((va & ~0xFFFull) - r->base));
+    /* A view of the NT personality's is all there: zeros, where its file has
+     * been cut since. */
+    return n == 0 && r->user_prot != 0u ? 4096 : n;
+}
+
+uint32_t vibeos_umem_mapped_sweep(vibeos_mm_t *m) {
+    uint8_t named[VIBEOS_MM_MAPPED_FILES];
+    const vibeos_vma_t *v;
+    uint32_t i, n = 0;
+
+    for (i = 0; i < VIBEOS_MM_MAPPED_FILES; i++) {
+        named[i] = 0;
+    }
+    for (v = m->vmas.head; v; v = v->next) {
+        /* SHARED: a Windows view of memory only reserved (section.c). */
+        if ((v->backing == VIBEOS_BACKING_FILE || v->backing == VIBEOS_BACKING_SHARED) &&
+            (v->backing_offset & VIBEOS_MM_MAPPED_TAG) &&
+            v->backing_id >= 1u && v->backing_id <= VIBEOS_MM_MAPPED_FILES) {
+            named[v->backing_id - 1u] = 1;
+        }
+    }
+    for (i = 0; i < VIBEOS_MM_MAPPED_FILES; i++) {
+        if (!named[i] && m->mapped[i]) {
+            vibeos_file_put(m->mapped[i]);
+            m->mapped[i] = 0;
+            n++;
+        }
+    }
+    return n;
+}
+
+uint32_t vibeos_umem_mapped_id(vibeos_mm_t *m, vibeos_file_t *f) {
+    uint32_t i, free_id = 0;
+
+    for (i = 0; i < VIBEOS_MM_MAPPED_FILES; i++) {
+        if (m->mapped[i] == f) {
+            return i + 1u;
+        }
+        if (!m->mapped[i] && free_id == 0u) {
+            free_id = i + 1u;
+        }
+    }
+    /* Every slot taken: munmap gives back what it unmaps, so what is left
+     * to find is a mapping MAP_FIXED or mremap replaced. */
+    if (free_id == 0u && vibeos_umem_mapped_sweep(m) != 0u) {
+        for (i = 0; i < VIBEOS_MM_MAPPED_FILES && free_id == 0u; i++) {
+            if (!m->mapped[i]) {
+                free_id = i + 1u;
+            }
+        }
+    }
+    if (free_id != 0u) {
+        vibeos_file_get(f);
+        m->mapped[free_id - 1u] = f;
+    }
+    return free_id;
+}
+
+/* A page of a mapped file just made, as its region has it. A view of the NT
+ * personality's is marked besides, so that one the program has written is told
+ * from one it has not. */
+void vibeos_umem_file_page_made(vibeos_vmspace_t *v, const vibeos_vma_t *r, uint64_t va) {
+    if (r->user_prot != 0u) {
+        vibeos_umem_copied_vm(v, va, va + 4096ull, 1, 0);
+        vibeos_umem_protect_vm(v, va, va + 4096ull, r->prot);
+    }
 }
 
 static uint32_t g_memfd_seq;
@@ -453,9 +520,29 @@ static long map_file(int me, vibeos_vmspace_t *space, vibeos_procstate_t *ps, ui
         }
         ks_page_unhold(page);
     }
-    /* Private: a page of the process's own for each, written while it is
-     * still writable, then given its protection. A short read is the end of
-     * the file, and the rest stays zeros. */
+    /* Private: a page is read when it is touched (M-264), through a description
+     * of the view's own - the caller's would keep its share mode, and a name to
+     * be deleted with its last handle, for as long as the view. */
+    if (!shared) {
+        vibeos_file_t *own = f->ops->pread ? vibeos_file_twin(f) : 0;
+        const uint32_t id = own ? vibeos_umem_mapped_id(ps->mm, own) : 0u;
+
+        vibeos_file_put(own);
+        if (id != 0u) {
+            r.backing = VIBEOS_BACKING_FILE;
+            r.backing_id = id;
+            r.backing_offset = off | VIBEOS_MM_MAPPED_TAG;
+            r.state = VIBEOS_VMA_DEMAND;
+            /* In the low window the kernel's own map is there until opened, and
+             * a touch of it is no missing page (WO-001). */
+            return vibeos_vmspace_open_low(&v, base, base + pages * 4096ull) == 0 &&
+                           vibeos_vma_insert_like(&ps->mm->vmas, base, pages * 4096ull, &r) == 0
+                       ? 0 : -VIBEOS_ENOMEM;
+        }
+    }
+    /* With no description to be had, now: a page of the process's own for
+     * each, written while it is still writable, then given its protection. A
+     * short read is the end of the file, and the rest stays zeros. */
     for (i = 0; !shared && i < pages && rc == 0; i++) {
         long n;
 

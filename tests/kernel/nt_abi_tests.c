@@ -19,6 +19,7 @@
 #include "vibeos/pipe.h"
 #include "vibeos/ntreg.h"
 #include "vibeos/vfs.h"
+#include "vibeos/umem.h"
 
 int test_nt_abi(void);
 
@@ -6724,20 +6725,47 @@ static void t_data_sections(void) {
                "how its pages are cached is kept and reported (WO-077)");
     }
     {
-        uint64_t fw = 0, sx = 0, vb = 0, vz = 0;
+        uint64_t fw = 0, sw = 0, sx = 0, vb = 0, vz = 0;
 
         expect(open_file(&fw, VIBEOS_GENERIC_READ | VIBEOS_GENERIC_WRITE, "\\??\\C:\\win\\grow.txt") ==
                        ST(VIBEOS_STATUS_SUCCESS) &&
                    sec_create(&sx, 0, 0x2000u, VIBEOS_NT_PAGE_WRITECOPY, 0x08000000u, fw) ==
                        ST(VIBEOS_STATUS_SECTION_TOO_BIG) &&
-                   sec_create(&sx, 0, 0x2000u, VIBEOS_NT_PAGE_READWRITE, 0x08000000u, fw) ==
+                   sec_create(&sw, 0, 0x2000u, VIBEOS_NT_PAGE_READWRITE, 0x08000000u, fw) ==
                        ST(VIBEOS_STATUS_SUCCESS) &&
+                   nt(VIBEOS_NT_NR_NtClose, sw, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
                    sec_create(&sx, 0, 0x2000u, VIBEOS_NT_PAGE_READONLY, 0x08000000u, fw) ==
                        ST(VIBEOS_STATUS_SUCCESS) &&
                    sec_map(sx, &vb, ~0ull, &vz, VIBEOS_NT_PAGE_READONLY) == ST(VIBEOS_STATUS_SUCCESS) &&
                    kf_peek(vb, &y, 1) == 0 && y == 'a' && kf_peek(vb + 0x1FFFu, &y, 1) == 0 && y == 0u &&
                    sec_unmap(vb) == ST(VIBEOS_STATUS_SUCCESS),
                "a writable section makes its file as long as it is, and only that one (WO-077)");
+        /* A page of it is read when it is touched (M-264), and by the view: the
+         * two handles closed, the file is nobody's to share any more. */
+        vb = 0;
+        vz = 0;
+        expect(sec_map(sx, &vb, ~0ull, &vz, VIBEOS_NT_PAGE_READONLY) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   vibeos_umem_untouched(ks_current(), ks_ps(ks_current()), vb) && vibeos_umem_untouched(ks_current(), ks_ps(ks_current()), vb + 0x1000u) &&
+                   vquery(vb, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) && m.region_size == 0x2000u &&
+                   m.state == VIBEOS_NT_MEM_COMMIT && m.type == VIBEOS_NT_MEM_MAPPED,
+               "a view of a file reads nothing of it, and is all there");
+        expect(nt(VIBEOS_NT_NR_NtClose, fw, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   nt(VIBEOS_NT_NR_NtClose, sx, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   kf_peek(vb, &y, 1) == 0 && y == 'a' && !vibeos_umem_untouched(ks_current(), ks_ps(ks_current()), vb) &&
+                   vibeos_umem_untouched(ks_current(), ks_ps(ks_current()), vb + 0x1000u) && kf_poke(vb, &w, 1) != 0,
+               "a touch reads its page and no other, for reading as it was mapped");
+        {
+            uint64_t alone = 0, info = 0;
+
+            g_share = 0;
+            expect(create_file(&alone, &info, VIBEOS_GENERIC_READ | VIBEOS_GENERIC_WRITE, "\\??\\C:\\win\\grow.txt",
+                               1, 0x40) == ST(VIBEOS_STATUS_SUCCESS) &&
+                       nt(VIBEOS_NT_NR_NtClose, alone, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+                   "a view shares nothing: with the handles closed, another may have the file to itself");
+            g_share = 7u;
+        }
+        expect(sec_unmap(vb) == ST(VIBEOS_STATUS_SUCCESS) && vibeos_umem_mapped_sweep(ks_ps(ks_current())->mm) == 0u,
+               "and the view gone, nothing holds the file");
     }
     bx = 0;
     zx = 0;

@@ -357,6 +357,8 @@ static void kernel_cli_print_meminfo(void) {
     kernel_log_u64_hex(st->demand_file);
     vibeos_x86_64_serial_puts(" demand_refused=0x");
     kernel_log_u64_hex(st->demand_refused);
+    vibeos_x86_64_serial_puts(" oom_ended=0x");
+    kernel_log_u64_hex(st->oom_ended);
     /* Shared pages a fork handed on as they were. The boot's self-test maps
      * one and forks, so zero means a fork made a shared mapping private. */
     vibeos_x86_64_serial_puts(" fork_kept_shared=0x");

@@ -118,6 +118,7 @@ typedef struct vibeos_mm_stats {
     uint64_t demand_zeroed;       /* pages of promised memory made at a touch  */
     uint64_t demand_file;         /* pages of a mapped file read at a touch    */
     uint64_t demand_refused;      /* ...and touches there was no memory for    */
+    uint64_t oom_ended;           /* processes ended for another's page (M-264) */
     uint64_t fork_kept_shared;    /* shared pages a fork mapped into the child
                                    * as they were, not copy-on-write (L3)     */
     uint64_t fork_frame_gone;     /* the frame fork read was already free (M-070) */

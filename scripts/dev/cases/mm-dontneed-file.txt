@@ -18,6 +18,6 @@
 
 ### munmap keeps a file nobody maps (M-324; "and once nothing maps it, munmap lets the file go")
 --- old
-            (void)linux_mapped_sweep(ks_ps(me)->mm);
+            (void)vibeos_umem_mapped_sweep(ks_ps(me)->mm);
 +++ new
             (void)0;

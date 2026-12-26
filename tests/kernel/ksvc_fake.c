@@ -1496,10 +1496,11 @@ static int kf_page(int slot, vibeos_vmspace_t *v, const vibeos_mm_t *mm, const v
         return 0;
     }
     e = vibeos_vmspace_entry(&own, page);
-    if (vibeos_umem_file_page(mm, r, page, kf_phys(*e & KF_PTE_ADDR)) <= 0) {
+    if (!e || vibeos_umem_file_page(mm, r, page, kf_phys(*e & KF_PTE_ADDR)) <= 0) {
         (void)vibeos_vmspace_unmap(&own, page);
         return -1;
     }
+    vibeos_umem_file_page_made(&own, r, page);
     return 0;
 }
 

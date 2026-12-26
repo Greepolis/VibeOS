@@ -247,6 +247,7 @@ if(VIBEOS_BUILD_TESTS)
         tests/kernel/parttab_tests.c
         tests/kernel/madt_tests.c
         tests/kernel/mcfg_tests.c
+        tests/kernel/oom_tests.c
         tests/kernel/logsink_tests.c
         tests/kernel/gpt_tests.c
         tests/kernel/blkfail_tests.c

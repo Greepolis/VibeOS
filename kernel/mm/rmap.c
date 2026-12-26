@@ -45,6 +45,7 @@ typedef struct rmap_node {
 static struct {
     uint64_t root;
     uint32_t head;
+    uint32_t n;       /* how many are on it */
 } g_roots[RMAP_ROOTS];
 static uint32_t g_unindexed;   /* holders recorded with no root slot */
 
@@ -218,10 +219,25 @@ static uint32_t root_slot(uint64_t root) {
         if (g_roots[s].root == 0u || g_roots[s].root == RMAP_ROOT_GONE) {
             g_roots[s].root = root;
             g_roots[s].head = RMAP_NONE;
+            g_roots[s].n = 0;
             return s;
         }
     }
     return RMAP_NONE;
+}
+
+uint32_t vibeos_rmap_root_pages(uint64_t root_phys) {
+    uint32_t s, n = 0;
+
+    if (!g_ready || root_phys <= RMAP_ROOT_GONE) {
+        return 0;
+    }
+    rmap_lock();
+    if ((s = root_find(root_phys)) != RMAP_NONE) {
+        n = g_roots[s].n;
+    }
+    rmap_unlock();
+    return n;
 }
 
 /* ---- the list ------------------------------------------------------------ */
@@ -287,6 +303,7 @@ static int add_locked(uint32_t idx, uint64_t root_phys, uint64_t va) {
             g_nodes[g_roots[s].head].rprev = n;
         }
         g_roots[s].head = n;
+        g_roots[s].n++;
     }
 
     g_stats.nodes_used++;
@@ -306,6 +323,7 @@ static void release_node(uint32_t n) {
     } else {
         uint32_t p = g_nodes[n].rprev, q = g_nodes[n].rnext;
 
+        g_roots[g_nodes[n].rslot].n--;
         if (p == RMAP_NONE) {
             g_roots[g_nodes[n].rslot].head = q;
         } else {

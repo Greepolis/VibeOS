@@ -12455,6 +12455,7 @@ int test_mounttab(void);
 int test_parttab(void);
 int test_madt(void);
 int test_mcfg(void);
+int test_oom(void);
 int test_logsink(void);
 int test_gpt(void);
 int test_blkfail(void);
@@ -12842,6 +12843,7 @@ int main(void) {
     RUN_TEST(test_parttab);
     RUN_TEST(test_madt);
     RUN_TEST(test_mcfg);
+    RUN_TEST(test_oom);
     RUN_TEST(test_logsink);
     RUN_TEST(test_gpt);
     RUN_TEST(test_blkfail);

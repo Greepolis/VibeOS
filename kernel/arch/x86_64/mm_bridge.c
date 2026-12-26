@@ -65,6 +65,7 @@
 #include "vibeos/task.h"
 #include "vibeos/runq.h"
 #include "vibeos/lifetime.h"
+#include "vibeos/oom.h"
 #include "vibeos/vfs.h"
 
 /* kernel.ld: the whole loaded image, text through bss, page-aligned. */
@@ -2773,6 +2774,9 @@ int hw_demand_file_fill(const vibeos_abi_t *abi, const vibeos_mm_t *mm, vibeos_h
         }
         if (vibeos_umem_file_page(mm, region, page_va, page) > 0) {
             if (hw_map_page(as, page_va, (uint64_t)(uintptr_t)page, leaf) == 0) {
+                vibeos_vmspace_t v = hw_vm(as);
+
+                vibeos_umem_file_page_made(&v, region, page_va);
                 __atomic_fetch_add(&vibeos_mm_stats()->demand_file, 1ull, __ATOMIC_RELAXED);
                 done = 1;
             } else {
@@ -2834,6 +2838,67 @@ int hw_demand_file_fill(const vibeos_abi_t *abi, const vibeos_mm_t *mm, vibeos_h
         (void)vibeos_frame_put(phys);   /* the mapping holds its own */
     }
     return done;
+}
+
+/* A promised page of `t`'s has found no memory. 1 if it is to be touched again:
+ * the process with the most pages has been told to end, or one was not long
+ * ago. 0 when the page is not coming - this is that process, or half a minute
+ * has gone by.
+ *
+ * How long ago, and not whether it is still there: an address space stops being
+ * anybody's before its pages have come back, and those of most of a machine
+ * take seconds. Asking for the process ended the one that waited as well, in
+ * two boots of three.
+ *
+ * Only a task that may be switched away from waits. A system call that touches
+ * user memory with a lock held cannot: the one that is to end may need it. */
+static int hw_oom_wait(hw_task_t *t) {
+    static vibeos_oom_candidate_t cand[VIBEOS_HW_MAX_TASKS];   /* under g_sched_lock */
+    static int slot_of[VIBEOS_HW_MAX_TASKS];
+    static uint64_t told_until;
+    const uint64_t now = g_timer_ticks, self = hw_vm(&t->proc.as).root_phys;
+    uint32_t n = 0, pid = 0, pages = 0;
+    int i, pick, waiting;
+
+    if (!hw_may_switch_here() || (t->id.sig_pending & (1ull << VIBEOS_SIGKILL)) != 0u) {
+        return 0;
+    }
+    if (t->oom_until == 0u) {
+        t->oom_until = now + 30u * VIBEOS_HW_TIMER_HZ;
+    } else if (now >= t->oom_until) {
+        return 0;
+    }
+    hw_spin_lock_named(&g_sched_lock, __func__);
+    waiting = now < told_until;
+    for (i = 0; i < VIBEOS_HW_MAX_TASKS && !waiting; i++) {
+        if (!hw_task_live(i)) {
+            continue;
+        }
+        cand[n].root = hw_vm(&g_tasks[i].proc.as).root_phys;
+        if (cand[n].root == 0u) {
+            continue;   /* its address space has gone already */
+        }
+        cand[n].pages = vibeos_rmap_root_pages(cand[n].root);
+        cand[n].spared = g_tasks[i].id.pid == g_init_pid;
+        slot_of[n++] = i;
+    }
+    pick = waiting ? 0 : vibeos_oom_pick(cand, n, self);
+    if (!waiting && pick >= 0) {
+        told_until = now + 10u * VIBEOS_HW_TIMER_HZ;
+        pid = g_tasks[slot_of[pick]].id.tgid;
+        pages = cand[pick].pages;
+        (void)hw_signal_raise(slot_of[pick], VIBEOS_SIGKILL);
+        __atomic_fetch_add(&vibeos_mm_stats()->oom_ended, 1ull, __ATOMIC_RELAXED);
+    }
+    hw_spin_unlock(&g_sched_lock);
+    if (pages != 0u) {
+        hw_log(VIBEOS_LOG_INFO, 0u, (uint64_t)pid, (uint64_t)pages,
+               "out of memory: ending the process with the most pages (a0 = pid, a1 = pages)");
+    }
+    if (pick >= 0) {
+        ks_breathe();
+    }
+    return pick >= 0;
 }
 
 static int hw_stack_grow(hw_task_t *t, uint64_t fault_va) {
@@ -2898,7 +2963,6 @@ static int hw_stack_grow(hw_task_t *t, uint64_t fault_va) {
         done = hw_demand_file_fill(t->proc.abi, ps->mm, &t->proc.as, region, page_va);
         if (done < 0) {
             t->no_memory_at = page_va + 1u;
-            __atomic_fetch_add(&vibeos_mm_stats()->demand_refused, 1ull, __ATOMIC_RELAXED);
         } else if (done == 0) {
             t->no_file_at = page_va + 1u;
         }
@@ -2909,7 +2973,6 @@ static int hw_stack_grow(hw_task_t *t, uint64_t fault_va) {
                (page = stack ? hw_alloc_page() : hw_alloc_user_page()) == 0) {
         if (!stack) {
             t->no_memory_at = page_va + 1u;
-            __atomic_fetch_add(&vibeos_mm_stats()->demand_refused, 1ull, __ATOMIC_RELAXED);
         }
     } else if (page) {
         /* A demand region's page takes the region's own protection - a
@@ -2938,6 +3001,15 @@ static int hw_stack_grow(hw_task_t *t, uint64_t fault_va) {
         hw_page_put((uint64_t)(uintptr_t)page);   /* the mapping owns it, or nobody does */
     }
     __atomic_store_n(&ps->mm->mm_busy, 0u, __ATOMIC_RELEASE);
+    if (t->no_memory_at != page_va + 1u) {
+        t->oom_until = 0;
+    } else if (hw_oom_wait(t)) {
+        t->no_memory_at = 0;
+        return 1;
+    } else {
+        t->oom_until = 0;
+        __atomic_fetch_add(&vibeos_mm_stats()->demand_refused, 1ull, __ATOMIC_RELAXED);
+    }
     return done;
 }
 

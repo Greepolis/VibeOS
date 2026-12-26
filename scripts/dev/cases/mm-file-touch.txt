@@ -7,9 +7,9 @@
 
 ### a file's bytes are not read into its mapping
 --- old
-    return f->ops->pread(f, (uint64_t)(uintptr_t)page, 4096u,
+    n = f->ops->pread(f, (uint64_t)(uintptr_t)page, 4096u,
 +++ new
-    return !f->ops->pread(f, (uint64_t)(uintptr_t)page, 0u,
+    n = !f->ops->pread(f, (uint64_t)(uintptr_t)page, 0u,
 
 ### every page of a mapping is its first
 --- old

@@ -665,6 +665,7 @@ static long nt_unmap_view_of_section(uint64_t process, uint64_t base) {
                 r = ps->mm->vmas.head;   /* the list has moved */
             }
         }
+        (void)vibeos_umem_mapped_sweep(ps->mm);   /* its file, if nothing else maps it */
     }
     ks_mm_unlock(ps);
     nt_mm_put(&m);
@@ -677,7 +678,8 @@ static uint32_t image_file_of(const vibeos_procstate_t *ps, uint64_t alloc_base)
     const vibeos_vma_t *r;
 
     for (r = ps->mm->vmas.head; r; r = r->next) {
-        if (r->alloc_base == alloc_base && r->backing == VIBEOS_BACKING_FILE && r->backing_id != 0u) {
+        if (r->alloc_base == alloc_base && r->backing == VIBEOS_BACKING_FILE && r->backing_id != 0u &&
+            !vibeos_umem_of_file(r)) {
             return r->backing_id;
         }
     }

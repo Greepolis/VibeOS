@@ -190,6 +190,9 @@ typedef struct {
     uint64_t no_memory_at;
     /* The same for one whose file has nothing there, or not any more: SIGBUS. */
     uint64_t no_file_at;
+    /* When it stops waiting for the memory of a process ended for it; 0 while
+     * it waits for none (hw_oom_wait). */
+    uint64_t oom_until;
     uint32_t disk_locks;   /* block caches' locks it holds (hw_disk_lock) */
     /* The handlers, flags, restorers and per-signal masks are the process's and
      * live in hw_procstate_t. Pending and blocked stay here because they are the
@@ -686,6 +689,7 @@ int hw_signal_send(int task_index, uint32_t sig, const vibeos_siginfo_t *info);
 int hw_task_hold_while_stopped(void);
 int hw_signal_take(int task_index, uint32_t sig, vibeos_siginfo_t *out);
 void hw_task_exit_group(uint64_t code);
+int hw_task_live(int i);   /* a user task, neither being built nor ended */
 void hw_task_kill_group(uint32_t sig);   /* the process, killed by `sig` */
 int hw_task_by_pid(uint32_t pid);
 int hw_task_by_tid(uint32_t tid);

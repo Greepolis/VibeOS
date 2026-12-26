@@ -1133,7 +1133,7 @@ uint32_t g_init_pid;   /* the first program the kernel starts: who adopts orphan
 
 /* A live user task's slot state, for the walks below: neither free, nor being
  * built, nor ended. */
-static int hw_task_live(int i) {
+int hw_task_live(int i) {
     vibeos_task_state_t st = hw_slot_state(i);
 
     return g_tasks[i].id.is_user && st != HW_TASK_FREE && st != HW_TASK_RESERVED &&
@@ -1580,6 +1580,7 @@ int hw_task_spawn_user(const unsigned char *elf, uint64_t len,
     g_tasks[i].fs_base = 0;
     g_tasks[i].gs_base = 0;
     g_tasks[i].disk_locks = 0;
+    g_tasks[i].oom_until = 0;
     {
         uint32_t sg;
         g_tasks[i].id.exit_signal = 0;

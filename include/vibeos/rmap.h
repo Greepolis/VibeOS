@@ -124,6 +124,9 @@ void vibeos_rmap_set_relax(void (*relax)(uint64_t spins));
 
 /* How many mappings hold this frame. */
 uint32_t vibeos_rmap_count(uint64_t frame_phys);
+/* How many pages the address space at `root_phys` has in memory, shared ones
+ * included; 0 for one the layer has no list of. */
+uint32_t vibeos_rmap_root_pages(uint64_t root_phys);
 
 /* Enumerate them. `out` receives up to `max` holders; the return value is how
  * many were written, which is at most `max` even when more exist - a caller

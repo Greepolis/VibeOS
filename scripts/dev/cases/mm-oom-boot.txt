@@ -1,0 +1,12 @@
+# The one that touched ends, as before M-264's last part. The reclaim load's
+# parent is killed for the memory its child holds. Expect
+# reclaim_hog_not_ended.
+#
+# Target source: kernel/arch/x86_64/mm_bridge.c
+# Run: SABOTAGE_VERIFY=scripts/dev/verify-boot.sh python3 scripts/dev/sabotage.py kernel/arch/x86_64/mm_bridge.c scripts/dev/cases/mm-oom-boot.txt build-gcc-Release
+
+### the process that touched ends, however little it has
+--- old
+    } else if (hw_oom_wait(t)) {
++++ new
+    } else if (0 && hw_oom_wait(t)) {

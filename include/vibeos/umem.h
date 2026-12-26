@@ -73,6 +73,16 @@ int vibeos_umem_of_file(const vibeos_vma_t *r);
  * is what keeps the file. */
 long vibeos_umem_file_page(const vibeos_mm_t *mm, const vibeos_vma_t *r, uint64_t va, void *page);
 
+/* Such a page has just been mapped: whatever else its region wants of it. */
+void vibeos_umem_file_page_made(vibeos_vmspace_t *v, const vibeos_vma_t *r, uint64_t va);
+
+/* The number a private file mapping's region names `f` by: a slot of the
+ * address space's table of mapped files, plus one, which holds a reference; 0
+ * when it is full of files regions still name (#74). And: let go of every file
+ * no region names any more, saying how many. Under the mm lock. */
+uint32_t vibeos_umem_mapped_id(vibeos_mm_t *m, vibeos_file_t *f);
+uint32_t vibeos_umem_mapped_sweep(vibeos_mm_t *m);
+
 /* A file on /tmp that nothing names, gone with its last reference; `stem` is
  * its path's prefix ("/tmp/.shm-"). Null with *err set when none could be made.
  * Not under the mm lock: it walks a path. */
@@ -83,7 +93,7 @@ vibeos_file_t *vibeos_umem_hidden_file(const char *stem, long *err);
  * allocation; the backing is set here). Shared: the file's own pages, which a
  * store reaches - only a filesystem that keeps its files in pages can give
  * them, -ENODEV otherwise; pages past the file's end are left out. Private:
- * pages of the process's own, filled from the file, zeros past its end. All or
+ * pages of the process's own, read as they are touched, zeros past its end. All or
  * nothing: 0, or a negative errno with nothing mapped. Under the mm lock. */
 long vibeos_umem_map_file(int me, vibeos_procstate_t *ps, uint64_t base, uint64_t len,
                           vibeos_file_t *f, uint64_t off, int shared, const vibeos_vma_t *t);

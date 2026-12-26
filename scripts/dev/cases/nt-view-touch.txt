@@ -1,0 +1,29 @@
+# A Windows program's view of a file, read a page at a time (M-264), broken;
+# caught by t_data_sections in tests/kernel/nt_abi_tests.c.
+#
+# Target source: kernel/abi/mem/umem.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/mem/umem.c scripts/dev/cases/nt-view-touch.txt build-gcc-Release
+
+### a view is read whole when it is mapped
+--- old
+        vibeos_file_t *own = f->ops->pread ? vibeos_file_twin(f) : 0;
++++ new
+        vibeos_file_t *own = 0;
+
+### a view keeps the description its section was made with
+--- old
+        vibeos_file_t *own = f->ops->pread ? vibeos_file_twin(f) : 0;
++++ new
+        vibeos_file_t *own = f;
+
+        vibeos_file_get(own);
+
+### a page read is not told from one written
+--- old
+        vibeos_umem_copied_vm(v, va, va + 4096ull, 1, 0);
++++ new
+
+### a page read may be stored to, whatever the view was mapped for
+--- old
+        vibeos_umem_protect_vm(v, va, va + 4096ull, r->prot);
++++ new

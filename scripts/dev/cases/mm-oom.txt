@@ -1,0 +1,24 @@
+# Which process ends when memory does (M-264), broken; caught by test_oom in
+# tests/kernel/oom_tests.c.
+#
+# Target source: kernel/mm/oom.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/mm/oom.c scripts/dev/cases/mm-oom.txt build-gcc-Release
+
+### init is ended like anybody
+--- old
+        if (c[i].root != self && !c[i].spared && c[i].pages > most) {
++++ new
+        if (c[i].root != self && c[i].pages > most) {
+
+### whoever comes first ends, however little it has
+--- old
+            most = c[i].pages;
+            pick = (int)i;
++++ new
+            pick = pick < 0 ? (int)i : pick;
+
+### a process ends for one that has more
+--- old
+        if (c[i].root == self && c[i].pages > most) {
++++ new
+        if (0) {

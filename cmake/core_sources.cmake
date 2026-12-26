@@ -18,6 +18,7 @@ set(VIBEOS_KERNEL_CORE_SOURCES
     kernel/mm/vma.c
     kernel/mm/backing.c
     kernel/mm/rmap.c
+    kernel/mm/oom.c
     kernel/mm/reclaim.c
     kernel/mm/swapmap.c
     kernel/mm/anon.c

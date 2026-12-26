@@ -163,65 +163,6 @@ static vibeos_prot_t linux_prot_of(uint64_t prot) {
  *
  * Runs under the process's mm lock, so a fork cloning the tables and the region
  * list, or a sibling's brk or munmap, cannot see it half-built. */
-/* A slot of the address space's mapped-file table holding `f`, plus one, for
- * a private file mapping to name (#74); 0 when the table is full of files
- * regions still name. A full table is first swept of slots no region names
- * any more - an unmapped library, a closed mapping. Under the mm lock. */
-/* Let go of every file no region names any more, and say how many slots
- * that freed. Under the mm lock: the put is the release of a regular file's
- * description, which since L1 step 4 writes nothing back. */
-static uint32_t linux_mapped_sweep(vibeos_mm_t *m) {
-    uint8_t named[VIBEOS_MM_MAPPED_FILES];
-    const vibeos_vma_t *v;
-    uint32_t i, n = 0;
-
-    for (i = 0; i < VIBEOS_MM_MAPPED_FILES; i++) {
-        named[i] = 0;
-    }
-    for (v = m->vmas.head; v; v = v->next) {
-        if (v->backing == VIBEOS_BACKING_FILE && (v->backing_offset & VIBEOS_MM_MAPPED_TAG) &&
-            v->backing_id >= 1u && v->backing_id <= VIBEOS_MM_MAPPED_FILES) {
-            named[v->backing_id - 1u] = 1;
-        }
-    }
-    for (i = 0; i < VIBEOS_MM_MAPPED_FILES; i++) {
-        if (!named[i] && m->mapped[i]) {
-            vibeos_file_put(m->mapped[i]);
-            m->mapped[i] = 0;
-            n++;
-        }
-    }
-    return n;
-}
-
-static uint32_t linux_mapped_id(vibeos_procstate_t *ps, vibeos_file_t *f) {
-    vibeos_mm_t *m = ps->mm;
-    uint32_t i, free_id = 0;
-
-    for (i = 0; i < VIBEOS_MM_MAPPED_FILES; i++) {
-        if (m->mapped[i] == f) {
-            return i + 1u;
-        }
-        if (!m->mapped[i] && free_id == 0u) {
-            free_id = i + 1u;
-        }
-    }
-    /* Every slot taken: munmap gives back what it unmaps, so what is left
-     * to find is a mapping MAP_FIXED or mremap replaced. */
-    if (free_id == 0u && linux_mapped_sweep(m) != 0u) {
-        for (i = 0; i < VIBEOS_MM_MAPPED_FILES && free_id == 0u; i++) {
-            if (!m->mapped[i]) {
-                free_id = i + 1u;
-            }
-        }
-    }
-    if (free_id != 0u) {
-        vibeos_file_get(f);
-        m->mapped[free_id - 1u] = f;
-    }
-    return free_id;
-}
-
 static long linux_mmap_locked(int me, vibeos_procstate_t *ps, uint64_t addr, uint64_t len,
                               uint64_t prot, uint64_t flags, vibeos_file_t *f, uint64_t off, uint32_t tag) {
     const int shared = (flags & LINUX_MAP_TYPE) != LINUX_MAP_PRIVATE;
@@ -241,7 +182,7 @@ static long linux_mmap_locked(int me, vibeos_procstate_t *ps, uint64_t addr, uin
         if (off & (VIBEOS_MM_MAPPED_TAG | (VIBEOS_MM_MAPPED_TAG << 1))) {
             return -VIBEOS_EINVAL;   /* an offset the region could not carry */
         }
-        file_id = linux_mapped_id(ps, f);
+        file_id = vibeos_umem_mapped_id(ps->mm, f);
         if (file_id == 0u) {
             return -VIBEOS_ENOMEM;
         }
@@ -1203,7 +1144,7 @@ static long linux_sys_munmap(uint64_t addr, uint64_t len) {
          * next fills (M-324): it held its description, kept a mount busy and
          * an unlinked file's blocks allocated. */
         if (r == 0) {
-            (void)linux_mapped_sweep(ks_ps(me)->mm);
+            (void)vibeos_umem_mapped_sweep(ks_ps(me)->mm);
         }
         ks_mm_unlock(ks_ps(me));
         return r;

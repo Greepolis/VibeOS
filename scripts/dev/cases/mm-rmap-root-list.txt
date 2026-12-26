@@ -42,3 +42,8 @@
     for (i = 0; g_unindexed != 0u && i < g_frames; i++) {
 +++ new
     for (i = 0; 0 && g_unindexed != 0u && i < g_frames; i++) {
+
+### a page let go is still counted as its address space's (M-264)
+--- old
+        g_roots[g_nodes[n].rslot].n--;
++++ new

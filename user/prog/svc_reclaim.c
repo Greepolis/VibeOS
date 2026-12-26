@@ -331,6 +331,82 @@ static void abandon_phase(void) {
     }
 }
 
+/* Who ends when there is nothing left (M-264): the process that has the memory,
+ * not the one that asks for a page of it.
+ *
+ * A child fills memory as above and keeps it. The parent, a hundredth of its
+ * size, then goes past the minimum without waiting for anybody. The child ends
+ * by SIGKILL, and the parent has every page it asked for. */
+#define HOG_PUSH_BLOCKS 64u
+
+static void hog_phase(void) {
+    uint64_t free_pages = 0, total_pages = 0, swap_pages = 0, swap_free = 0;
+    int fds[2], hold[2];
+    int64_t pid = -1, ended = 0;
+    char c = 0;
+    int status = 0;
+    uint32_t i, p, bad = 0;
+
+    if (sys3(SYS_pipe, (uint64_t)(uintptr_t)fds, 0, 0) != 0 ||
+        sys3(SYS_pipe, (uint64_t)(uintptr_t)hold, 0, 0) != 0 || (pid = sys3(SYS_fork, 0, 0, 0)) < 0) {
+        say("RECLAIM_FAIL: hog pipe or fork");
+        (void)sys3(SYS_exit, 1, 0, 0);
+    }
+    if (pid == 0) {
+        uint32_t got = 0;
+
+        (void)sys3(SYS_close, (uint64_t)hold[1], 0, 0);
+        for (; got < MAX_BLOCKS; got++) {
+            int64_t a = sys6(SYS_mmap, 0, BLOCK_BYTES, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, (uint64_t)-1, 0);
+
+            if (a <= 0 || free_and_total(&free_pages, &total_pages, &swap_pages, &swap_free) != 0 ||
+                (free_pages <= total_pages / 64u && swap_free < swap_pages / 4u)) {
+                break;
+            }
+            for (p = 0; p < BLOCK_PAGES; p++) {
+                ((uint64_t *)((uint8_t *)(uintptr_t)a + p * 4096u))[0] = stamp(got, p);
+            }
+        }
+        (void)sys3(SYS_write, (uint64_t)fds[1], (uint64_t)(uintptr_t)"x", 1);
+        /* Nobody writes here: the pages are held until it is ended, or the
+         * parent has given up and closes the other end. */
+        (void)sys3(SYS_read, (uint64_t)hold[0], (uint64_t)(uintptr_t)&c, 1);
+        (void)sys3(SYS_exit, 3, 0, 0);
+    }
+    if (sys3(SYS_read, (uint64_t)fds[0], (uint64_t)(uintptr_t)&c, 1) != 1) {
+        say("RECLAIM_FAIL: the hog never filled");
+        (void)sys3(SYS_exit, 1, 0, 0);
+    }
+    for (i = 0; i < HOG_PUSH_BLOCKS && ended == 0; i++) {
+        int64_t a = sys6(SYS_mmap, 0, BLOCK_BYTES, PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | MAP_ANONYMOUS, (uint64_t)-1, 0);
+
+        if (a <= 0) {
+            break;
+        }
+        g_block[i] = (uint8_t *)(uintptr_t)a;
+        for (p = 0; p < BLOCK_PAGES; p++) {
+            ((uint64_t *)(g_block[i] + p * 4096u))[0] = stamp(i, p);
+        }
+        ended = sys3(SYS_wait4, (uint64_t)pid, (uint64_t)(uintptr_t)&status, 1 /* WNOHANG */);
+    }
+    (void)sys3(SYS_close, (uint64_t)hold[1], 0, 0);
+    if (ended == 0) {
+        ended = sys3(SYS_wait4, (uint64_t)pid, (uint64_t)(uintptr_t)&status, 0);
+    }
+    for (p = 0; p < i * BLOCK_PAGES; p++) {
+        bad += ((const uint64_t *)(g_block[p / BLOCK_PAGES] + (p % BLOCK_PAGES) * 4096u))[0] !=
+               stamp(p / BLOCK_PAGES, p % BLOCK_PAGES);
+    }
+    if (ended != pid || (status & 0x7F) != 9 || bad != 0u) {
+        say4("RECLAIM_FAIL: the hog was not ended for its memory: pushed=", i, " status=",
+             (uint64_t)(uint32_t)status, " changed=", bad, 0, 0);
+        (void)sys3(SYS_exit, 1, 0, 0);
+    }
+    say4("RECLAIM_HOG_OK pushed=", i, 0, 0, 0, 0, 0, 0);
+}
+
 int vibeos_main(void) {
     uint64_t free_pages = 0, total_pages = 0, swap_pages = 0, swap_free = 0, low;
     uint32_t got = 0, past = 0, refused = 0, bad = 0, i, p;
@@ -436,6 +512,7 @@ int vibeos_main(void) {
     }
     say4("RECLAIM_OK blocks=", got, " past_low=", past, 0, 0, 0, 0);
     abandon_phase();
+    hog_phase();
     (void)sys3(SYS_exit, 0, 0, 0);
     return 0;
 }
