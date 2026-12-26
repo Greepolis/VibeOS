@@ -65,6 +65,7 @@ int test_linux_layout(void) {
 #include <linux/utsname.h>
 #include <linux/sysinfo.h>
 #include <linux/in.h>
+#include <linux/sockios.h>
 #include <linux/un.h>
 #include <linux/tcp.h>
 #include <asm/socket.h>
@@ -186,6 +187,8 @@ static void libc_sfield(size_t off, size_t size, const char *st, const char *fie
 }
 #define LIBC_SFIELD(ours, st, f) \
     libc_sfield(offsetof(ours, f), sizeof(((ours *)0)->f), #st, #f, 0, #ours "." #f " is struct " #st "'s")
+#define LIBC_SFIELD2(ours, f, st, theirs) \
+    libc_sfield(offsetof(ours, f), sizeof(((ours *)0)->f), #st, #theirs, 0, #ours "." #f " is struct " #st "'s " #theirs)
 #define LIBC_SIZE(ours, st) libc_sfield(0, sizeof(ours), #st, "", 1, "sizeof " #ours " is struct " #st "'s")
 #define LIBC_SPAD(ours, f, st, next) \
     libc_sfield(offsetof(ours, f), sizeof(((ours *)0)->f), #st, #next, 2, #ours "." #f " ends where " #next " starts")
@@ -572,6 +575,17 @@ int test_linux_layout(void) {
     CONST(LINUX_TIOCGWINSZ, TIOCGWINSZ);
     CONST(LINUX_TIOCSWINSZ, TIOCSWINSZ);
     CONST(LINUX_FIONREAD, FIONREAD);
+    CONST(LINUX_SIOCGIFNAME, SIOCGIFNAME);
+    CONST(LINUX_SIOCGIFCONF, SIOCGIFCONF);
+    CONST(LINUX_SIOCGIFFLAGS, SIOCGIFFLAGS);
+    CONST(LINUX_SIOCGIFADDR, SIOCGIFADDR);
+    CONST(LINUX_SIOCGIFDSTADDR, SIOCGIFDSTADDR);
+    CONST(LINUX_SIOCGIFBRDADDR, SIOCGIFBRDADDR);
+    CONST(LINUX_SIOCGIFNETMASK, SIOCGIFNETMASK);
+    CONST(LINUX_SIOCGIFMETRIC, SIOCGIFMETRIC);
+    CONST(LINUX_SIOCGIFMTU, SIOCGIFMTU);
+    CONST(LINUX_SIOCGIFHWADDR, SIOCGIFHWADDR);
+    CONST(LINUX_SIOCGIFINDEX, SIOCGIFINDEX);
     CONST(LINUX_FS_IOC_GETFLAGS, FS_IOC_GETFLAGS);
     CONST(LINUX_FS_IOC_SETFLAGS, FS_IOC_SETFLAGS);
     CONST(LINUX_FS_IOC32_GETFLAGS, FS_IOC32_GETFLAGS);
@@ -1329,6 +1343,26 @@ int test_linux_layout(void) {
     LIBC_CONST(LINUX_SOL_SOCKET, "SOL_SOCKET");
     LIBC_CONST(LINUX_SO_REUSEADDR, "SO_REUSEADDR");
     LIBC_CONST(LINUX_SO_KEEPALIVE, "SO_KEEPALIVE");
+    LIBC_CONST(LINUX_IFF_UP, "IFF_UP");
+    LIBC_CONST(LINUX_IFF_BROADCAST, "IFF_BROADCAST");
+    LIBC_CONST(LINUX_IFF_LOOPBACK, "IFF_LOOPBACK");
+    LIBC_CONST(LINUX_IFF_RUNNING, "IFF_RUNNING");
+    LIBC_CONST(LINUX_ARPHRD_ETHER, "ARPHRD_ETHER");
+    LIBC_CONST(LINUX_ARPHRD_LOOPBACK, "ARPHRD_LOOPBACK");
+    LIBC_SIZE(linux_ifreq_t, ifreq);
+    LIBC_SFIELD2(linux_ifreq_t, name, ifreq, ifr_ifrn);
+    LIBC_SFIELD2(linux_ifreq_t, u, ifreq, ifr_ifru);
+    LIBC_SFIELD2(linux_ifreq_t, u.addr, ifreq, ifr_ifru.ifru_addr);
+    LIBC_SFIELD2(linux_ifreq_t, u.hw, ifreq, ifr_ifru.ifru_hwaddr);
+    LIBC_SFIELD2(linux_ifreq_t, u.flags, ifreq, ifr_ifru.ifru_flags);
+    LIBC_SFIELD2(linux_ifreq_t, u.value, ifreq, ifr_ifru.ifru_ivalue);
+    LIBC_SIZE(linux_hwaddr_t, sockaddr);
+    LIBC_SFIELD2(linux_hwaddr_t, family, sockaddr, sa_family);
+    LIBC_SFIELD2(linux_hwaddr_t, data, sockaddr, sa_data);
+    LIBC_SIZE(linux_ifconf_t, ifconf);
+    LIBC_SFIELD2(linux_ifconf_t, len, ifconf, ifc_len);
+    LIBC_SPAD(linux_ifconf_t, pad, ifconf, ifc_ifcu);
+    LIBC_SFIELD2(linux_ifconf_t, req, ifconf, ifc_ifcu);
     LIBC_CONST(LINUX_AF_UNSPEC, "AF_UNSPEC");
     LIBC_CONST(LINUX_AF_UNIX, "AF_UNIX");
     LIBC_CONST(LINUX_SOCK_RAW, "SOCK_RAW");
@@ -1370,8 +1404,10 @@ int test_linux_layout(void) {
     CONST(LINUX_SO_DOMAIN, SO_DOMAIN);
     CONST(LINUX_IPPROTO_IP, IPPROTO_IP);
     CONST(LINUX_IPPROTO_TCP, IPPROTO_TCP);
+    CONST(LINUX_IPPROTO_ICMP, IPPROTO_ICMP);
     CONST(LINUX_IPPROTO_UDP, IPPROTO_UDP);
     CONST(LINUX_TCP_NODELAY, TCP_NODELAY);
+    CONST(LINUX_IP_RECVERR, IP_RECVERR);
     CONST(VIBEOS_EDOM, EDOM);
     CONST(LINUX_UNIX_PATH_MAX, UNIX_PATH_MAX);
     SIZE(linux_sockaddr_un_t, struct sockaddr_un);

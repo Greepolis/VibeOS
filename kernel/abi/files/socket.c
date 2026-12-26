@@ -587,7 +587,7 @@ static long in_getopt(vibeos_file_t *f, int opt, void *val, uint32_t *len) {
     int sock;
     int32_t v;
 
-    if (opt != VIBEOS_SO_ACCEPTCONN && opt != VIBEOS_SO_NREAD && opt != VIBEOS_SO_ERROR) {
+    if (opt != VIBEOS_SO_ACCEPTCONN && opt != VIBEOS_SO_NREAD && opt != VIBEOS_SO_ERROR && opt != VIBEOS_SO_TYPE) {
         return vibeos_sockopt_get(f, opt, val, len);
     }
     if (*len < sizeof(v)) {
@@ -602,8 +602,10 @@ static long in_getopt(vibeos_file_t *f, int opt, void *val, uint32_t *len) {
 
         if (opt == VIBEOS_SO_ACCEPTCONN) {
             v = s->type == VIBEOS_INET_SOCK_TCP && s->state == VIBEOS_TCP_LISTEN;
+        } else if (opt == VIBEOS_SO_TYPE) {
+            v = s->type == VIBEOS_INET_SOCK_ICMP ? VIBEOS_SOCK_RAW : f->sk_type;
         } else if (opt == VIBEOS_SO_NREAD) {
-            v = s->type == VIBEOS_INET_SOCK_UDP ? (s->rx_len >= 8u ? (int32_t)(((uint32_t)s->rx[s->rx_head] << 8) | s->rx[s->rx_head + 1u]) : 0)
+            v = s->type != VIBEOS_INET_SOCK_TCP ? (s->rx_len >= 8u ? (int32_t)(((uint32_t)s->rx[s->rx_head] << 8) | s->rx[s->rx_head + 1u]) : 0)
                                                 : (int32_t)s->rx_len;
         } else {
             /* A connection that failed is the error a non-blocking connect is
@@ -734,7 +736,7 @@ vibeos_file_t *vibeos_open_socket(int sock) {
     ks_lock(ks_net_lock(), __func__);
     f->sock = sock;
     f->sock_gen = ks_net()->sockets[sock].gen;
-    f->sk_type = ks_net()->sockets[sock].type == VIBEOS_INET_SOCK_UDP ? VIBEOS_SOCK_DGRAM : VIBEOS_SOCK_STREAM;
+    f->sk_type = ks_net()->sockets[sock].type == VIBEOS_INET_SOCK_TCP ? VIBEOS_SOCK_STREAM : VIBEOS_SOCK_DGRAM;
     ks_unlock(ks_net_lock());
     vibeos_sockopt_init(f, f->sk_type, VIBEOS_SA_INET);
     return f;

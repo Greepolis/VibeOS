@@ -3978,6 +3978,79 @@ static uint16_t sin_port(uint64_t u) {
     return (uint16_t)((s[2] << 8) | s[3]);
 }
 
+/* A raw ICMP socket, as BusyBox's ping uses one, and what ifconfig asks (M-331). */
+static void t_sock_icmp(void) {
+    int me = fresh(88);
+    uint64_t sa = kf_ualloc(16), out = kf_ualloc(16), lenp = kf_ualloc(4), buf = kf_ualloc(128), ifr = kf_ualloc(80),
+             ifc = kf_ualloc(16);
+    uint8_t *b = (uint8_t *)kf_uptr(buf);
+    linux_sockaddr_in_t *a = (linux_sockaddr_in_t *)kf_uptr(sa);
+    linux_ifreq_t *q = (linux_ifreq_t *)kf_uptr(ifr);
+    linux_ifconf_t *c = (linux_ifconf_t *)kf_uptr(ifc);
+    /* An echo request, id 7 seq 1, with its checksum. */
+    static const uint8_t echo[8] = {8, 0, 0xF7, 0xF7, 0, 7, 0, 1};
+    long s;
+
+    kf_net_up(0x0A00020Fu, 0x0A000202u);
+    ks_ps(me)->cred.euid = 1000u;
+    expect(SYS3(41, 2, 3, 1) == -VIBEOS_EPERM, "a raw socket is the superuser's");
+    ks_ps(me)->cred.euid = 0u;
+    expect(SYS3(41, 2, 3, 17) == -VIBEOS_EPROTONOSUPPORT, "and ICMP's only");
+    s = SYS3(41, 2, 3 | 0x800, 1);
+    *(int32_t *)kf_uptr(lenp) = 4;
+    expect(s >= 0 && SYS5(55, (uint64_t)s, 1, 3 /* SO_TYPE */, out, lenp) == 0 && *(int32_t *)kf_uptr(out) == 3 &&
+           SYS5(55, (uint64_t)s, 1, 38 /* SO_PROTOCOL */, out, lenp) == 0 && *(int32_t *)kf_uptr(out) == 1,
+           "its type is SOCK_RAW and its protocol ICMP");
+    memset(a, 0, sizeof(*a));
+    a->sin_family = 2;
+    a->sin_addr = 0x0100007Fu;
+    memcpy(b, echo, sizeof(echo));
+    expect(SYS6(44, (uint64_t)s, buf, 8, 0, sa, 16) == 8, "an echo request goes as it was written");
+    vibeos_inet_poll(ks_net(), 1);
+    vibeos_inet_poll(ks_net(), 2);
+    *(int32_t *)kf_uptr(lenp) = 16;
+    memset(a, 0, sizeof(*a));
+    expect(SYS6(45, (uint64_t)s, buf, 128, 0, sa, lenp) == 28 && b[0] == 0x45 && b[9] == 1 && b[20] == 8,
+           "the socket hears the request, the IP header first");
+    expect(SYS6(45, (uint64_t)s, buf, 128, 0, sa, lenp) == 28 && b[20] == 0 && b[25] == 7 && b[27] == 1 &&
+           a->sin_addr == 0x0100007Fu && a->sin_port == 0u, "and the answer to it, from whom it was");
+    expect(SYS6(45, (uint64_t)s, buf, 128, 0, sa, lenp) == -VIBEOS_EAGAIN, "and nothing twice");
+    a->sin_family = 2;
+    a->sin_addr = 0x0202000Au;
+    memcpy(b, echo, sizeof(echo));
+    expect(SYS3(42, (uint64_t)s, sa, 16) == 0, "it connects to a peer");
+    a->sin_addr = 0x0100007Fu;
+    expect(SYS6(44, (uint64_t)s, buf, 8, 0, sa, 16) == 8, "and sends to another");
+    vibeos_inet_poll(ks_net(), 3);
+    vibeos_inet_poll(ks_net(), 4);
+    expect(SYS6(45, (uint64_t)s, buf, 128, 0, 0, 0) == -VIBEOS_EAGAIN, "whose answers it does not hear");
+
+    c->len = 80;
+    c->req = ifr;
+    expect(SYS3(16, (uint64_t)s, 0x8912, ifc) == 0 && c->len == 80 && !strcmp(q[0].name, "lo") &&
+           q[0].u.addr.sin_addr == 0x0100007Fu && !strcmp(q[1].name, "eth0") &&
+           q[1].u.addr.sin_addr == 0x0F02000Au, "SIOCGIFCONF: both interfaces and their addresses");
+    c->len = 79;
+    expect(SYS3(16, (uint64_t)s, 0x8912, ifc) == 0 && c->len == 40, "only the records that fit whole");
+    c->req = 0;
+    expect(SYS3(16, (uint64_t)s, 0x8912, ifc) == 0 && c->len == 80, "with no buffer, the room they need");
+    strcpy(q->name, "eth0");
+    expect(SYS3(16, (uint64_t)s, 0x8913, ifr) == 0 && q->u.flags == (1 | 2 | 0x40), "eth0 is up, running, and has a broadcast");
+    expect(SYS3(16, (uint64_t)s, 0x891B, ifr) == 0 && q->u.addr.sin_addr == 0x00FFFFFFu, "its mask");
+    expect(SYS3(16, (uint64_t)s, 0x8919, ifr) == 0 && q->u.addr.sin_addr == 0xFF02000Au, "its broadcast address");
+    expect(SYS3(16, (uint64_t)s, 0x8921, ifr) == 0 && q->u.value == 1500, "its mtu");
+    expect(SYS3(16, (uint64_t)s, 0x8927, ifr) == 0 && q->u.hw.family == 1 && q->u.hw.data[0] == 0x52 &&
+           q->u.hw.data[5] == 0x56, "its hardware address");
+    expect(SYS3(16, (uint64_t)s, 0x8933, ifr) == 0 && q->u.value == 2 &&
+           SYS3(16, (uint64_t)s, 0x8910, ifr) == 0 && !strcmp(q->name, "eth0"), "its number, and its name by it");
+    strcpy(q->name, "eth");
+    expect(SYS3(16, (uint64_t)s, 0x8913, ifr) == -VIBEOS_ENODEV, "no such interface");
+    expect(SYS3(16, (uint64_t)s, 0x8913, 0x1000) == -VIBEOS_EFAULT, "nor an address outside the program");
+    kf_net_up(0, 0x0A000202u);
+    strcpy(q->name, "eth0");
+    expect(SYS3(16, (uint64_t)s, 0x8915, ifr) == -VIBEOS_EADDRNOTAVAIL, "before a lease it has no address");
+}
+
 static void t_sock_bsd(void) {
     int me = fresh(88);   /* first: it empties the user arena the allocations below come from */
     uint64_t sa = kf_ualloc(16), out = kf_ualloc(32), lenp = kf_ualloc(4), val = kf_ualloc(16), buf = kf_ualloc(64);
@@ -4184,6 +4257,13 @@ static void t_sockopt_linux(void) {
     expect(SYS3(42, (uint64_t)u, sa, 16) == -VIBEOS_EACCES &&
                SYS5(54, (uint64_t)u, 1, 6 /* SO_BROADCAST */, val, 4) == 0 && SYS3(42, (uint64_t)u, sa, 16) == 0,
            "connect to the broadcast address asks for SO_BROADCAST (#61)");
+    d = SYS3(41, 1 /* AF_UNIX */, 2, 0);
+    *v = 1;
+    *len = 4;
+    expect(SYS5(54, (uint64_t)u, 0, 11 /* IP_RECVERR */, val, 4) == 0 && (*v = 0) == 0 &&
+               SYS5(55, (uint64_t)u, 0, 11, val, lenp) == 0 && *v == 1 &&
+               SYS5(54, (uint64_t)d, 0, 11, val, 4) == -VIBEOS_EOPNOTSUPP,
+           "IP_RECVERR, which glibc's resolver will not ask a server without (M-331)");
     d = SYS3(41, 2, 2, 0);
     *v = 1;
     put_sin(sa, 0x08080808u, 9);
@@ -9812,6 +9892,7 @@ static void (*const g_handler_groups[])(void) = {
     t_epoll,
     t_inotify,
     t_sock_halfclose,
+    t_sock_icmp,
     t_sock_bsd,
     t_sockopt_linux,
     t_loopback,

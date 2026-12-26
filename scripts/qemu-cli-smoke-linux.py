@@ -4145,11 +4145,20 @@ def main():
                     problems.append("sockets_l5_failed")
                 if not SKIP_ECHO and "L5P_WGET_SAW " + wget_state["token"] not in text:
                     problems.append("wget_not_fetched")
+                # BusyBox's ping and ifconfig (M-331): what they printed.
+                if not re.search(r"L5P_PING_LO 1 packets transmitted, 1 packets received", text) or \
+                        not re.search(r"L5P_PING_GW 1 packets transmitted, 1 packets received", text):
+                    problems.append("ping_not_answered")
+                if not re.search(r"L5P_IFCONFIG +inet addr:10\.0\.2\.\d+ +Bcast:10\.0\.2\.255 +Mask:255\.255\.255\.0", text):
+                    problems.append("ifconfig_without_address")
                 if L5_DNS_NAME:
                     m = re.search(r"SOCK_RESOLVED " + re.escape(L5_DNS_NAME)
                                   + r" (\d+)\.(\d+)\.(\d+)\.(\d+)", text)
                     if not m or not all(int(x) < 256 for x in m.groups()) or m.group(1) in ("0", "127"):
                         problems.append("dns_not_resolved")
+                    # The same name through BusyBox's static glibc (M-331).
+                    if not re.search(r"L5P_PING_NAME PING " + re.escape(L5_DNS_NAME) + r" \(\d+\.", text):
+                        problems.append("busybox_name_not_resolved")
 
             # The graphical shell, to the extent a serial log can speak for
             # it: the console has to have reached the on-screen terminal. Only

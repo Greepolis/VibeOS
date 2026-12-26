@@ -47,7 +47,10 @@
 enum {
     VIBEOS_INET_SOCK_NONE = 0,
     VIBEOS_INET_SOCK_UDP = 1,
-    VIBEOS_INET_SOCK_TCP = 2
+    VIBEOS_INET_SOCK_TCP = 2,
+    /* ICMP as it is on the wire (M-331): a send is an ICMP message, a receive
+     * a whole IP packet, header first, as Linux's raw sockets have it. */
+    VIBEOS_INET_SOCK_ICMP = 3
 };
 
 /* TCP connection states (RFC 793). */

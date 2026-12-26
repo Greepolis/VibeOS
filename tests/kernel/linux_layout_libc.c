@@ -31,6 +31,8 @@
 #include <sys/mount.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#include <net/if.h>
+#include <net/if_arp.h>
 
 #define F(name) { #name, offsetof(struct dirent64, name), sizeof(((struct dirent64 *)0)->name) }
 
@@ -49,9 +51,19 @@ static const struct { const char *st, *name; size_t off, size; } g_sfields[] = {
     SS(ucred), SF(ucred, pid), SF(ucred, uid), SF(ucred, gid),
     SS(linger), SF(linger, l_onoff), SF(linger, l_linger),
     SS(sched_param), SF(sched_param, sched_priority),
+    SS(ifreq), SF(ifreq, ifr_ifrn), SF(ifreq, ifr_ifru), SF(ifreq, ifr_ifru.ifru_addr), SF(ifreq, ifr_ifru.ifru_hwaddr),
+    SF(ifreq, ifr_ifru.ifru_flags), SF(ifreq, ifr_ifru.ifru_ivalue),
+    SS(ifconf), SF(ifconf, ifc_len), SF(ifconf, ifc_ifcu),
+    SS(sockaddr), SF(sockaddr, sa_family), SF(sockaddr, sa_data),
 };
 
 static const struct { const char *name; long long value; } g_consts[] = {
+    { "IFF_UP", IFF_UP },
+    { "IFF_BROADCAST", IFF_BROADCAST },
+    { "IFF_LOOPBACK", IFF_LOOPBACK },
+    { "IFF_RUNNING", IFF_RUNNING },
+    { "ARPHRD_ETHER", ARPHRD_ETHER },
+    { "ARPHRD_LOOPBACK", ARPHRD_LOOPBACK },
     { "AF_UNSPEC", AF_UNSPEC },
     { "AF_UNIX", AF_UNIX },
     { "SOCK_RAW", SOCK_RAW },

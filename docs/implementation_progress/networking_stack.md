@@ -10,6 +10,10 @@ Last review: 2026-08-26
 - Service lifecycle integration under service manager control path.
 - Deterministic packet-path simulation API (`vibeos_net_simulate_path`) with latency/drop counters.
 - Extended network telemetry snapshot (`vibeos_net_stats_ext`) including simulated ticks and drops.
+- A raw ICMP socket for the superuser and the `SIOCGIF*` questions about the
+  interfaces (2026-12-26, M-331): BusyBox `ping` and `ifconfig` run at boot
+  (`ping_not_answered`, `ifconfig_without_address`). Interfaces cannot be set
+  from a program.
 - A runtime TCP/IP baseline in `kernel/net/inet.c` is connected to the virtio-net driver, with Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCPv4 and DNS handling for the QEMU path.
 - User networking programs and the QEMU CLI smoke path exercise the on-metal network route rather than only the host simulation model.
 - The receive path rejects invalid TCP checksums and non-zero invalid UDP checksums before dispatching payloads; TCP handshake transitions require an acknowledgement for the transmitted sequence number.

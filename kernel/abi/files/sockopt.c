@@ -43,6 +43,10 @@ static uint32_t flag_of(int opt) {
         case VIBEOS_SO_PASSCRED:  return VIBEOS_SKF_PASSCRED;
         case VIBEOS_SO_REUSEPORT: return VIBEOS_SKF_REUSEPORT;
         case VIBEOS_SO_DEBUG:     return VIBEOS_SKF_DEBUG;
+        /* Remembered: the stack hands no ICMP error to a socket, so the queue
+         * this asks for is empty and stays so (MSG_ERRQUEUE). Refused, it cost
+         * every name glibc was asked for (M-331). */
+        case VIBEOS_IP_RECVERR:   return VIBEOS_SKF_RECVERR;
         default:                  return 0;
     }
 }

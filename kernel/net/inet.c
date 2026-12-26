@@ -616,7 +616,44 @@ int vibeos_inet_ping_result(const vibeos_inet_t *net, uint64_t *out_rtt_ms) {
     return 0;
 }
 
-static void icmp_input(vibeos_inet_t *net, uint32_t src, const uint8_t *p, uint32_t len) {
+/* Queue a datagram behind any already waiting. A full queue drops the newest
+ * and is counted: UDP may lose datagrams, but it must never corrupt or
+ * silently overwrite one already delivered. */
+static void dgram_queue(vibeos_inet_t *net, vibeos_inet_socket_t *s, uint32_t src, uint16_t sport,
+                        const uint8_t *data, uint32_t len) {
+    if (len + UDP_FRAME_HDR > VIBEOS_INET_RXBUF - s->rx_len) {
+        s->udp_dropped++;
+        net->rx_dropped++;
+        return;
+    }
+    rx_room_at_end(s, UDP_FRAME_HDR + len);
+    wr16(rx_at(s) + s->rx_len, (uint16_t)len);
+    wr32(rx_at(s) + s->rx_len + 2u, src);
+    wr16(rx_at(s) + s->rx_len + 6u, sport);
+    bcopy_n(rx_at(s) + s->rx_len + UDP_FRAME_HDR, data, len);
+    s->rx_len += UDP_FRAME_HDR + len;
+    s->last_src_ip = src;
+    s->last_src_port = sport;
+}
+
+/* A copy of an ICMP packet, its IP header with it, for each raw socket that
+ * would have it: any address or the one it bound, any peer or the one it
+ * connected to. Before the stack's own answer, and whatever that is, as
+ * Linux's raw_local_deliver. */
+static void icmp_to_sockets(vibeos_inet_t *net, uint32_t src, uint32_t dst, const uint8_t *ip, uint32_t len) {
+    uint32_t i;
+
+    for (i = 0; i < VIBEOS_INET_MAX_SOCKETS; i++) {
+        vibeos_inet_socket_t *s = &net->sockets[i];
+
+        if (s->used && s->type == VIBEOS_INET_SOCK_ICMP && (s->local_ip == 0u || s->local_ip == dst) &&
+            (!s->udp_peer || s->remote_ip == src)) {
+            dgram_queue(net, s, src, 0u, ip, len);
+        }
+    }
+}
+
+static void icmp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst, const uint8_t *p, uint32_t len) {
     /* A message whose checksum is wrong is dropped, as TCP's and UDP's are:
      * it was answered, and a corrupt reply completed a ping (#62). */
     if (len < 8u || vibeos_inet_checksum(p, len) != 0u) {
@@ -633,7 +670,9 @@ static void icmp_input(vibeos_inet_t *net, uint32_t src, const uint8_t *p, uint3
         o[0] = 0;   /* echo reply */
         wr16(o + 2, 0);
         wr16(o + 2, vibeos_inet_checksum(o, n));
-        (void)ip_send(net, src, IP_PROTO_ICMP, n);
+        /* From the address that was asked, which is not the card's when a
+         * program pings 127.0.0.1 (M-331). */
+        (void)ip_send_from(net, dst, src, IP_PROTO_ICMP, 0u, 0u, n);
         return;
     }
     if (p[0] == 0u && net->ping_pending) { /* echo reply */
@@ -678,7 +717,7 @@ static int sock_alloc(vibeos_inet_t *net, int type) {
 }
 
 int vibeos_inet_socket(vibeos_inet_t *net, int type) {
-    if (!net || (type != VIBEOS_INET_SOCK_UDP && type != VIBEOS_INET_SOCK_TCP)) {
+    if (!net || (type != VIBEOS_INET_SOCK_UDP && type != VIBEOS_INET_SOCK_TCP && type != VIBEOS_INET_SOCK_ICMP)) {
         return -VIBEOS_INET_EINVAL;
     }
     return sock_alloc(net, type);
@@ -801,7 +840,9 @@ int vibeos_inet_bind_addr(vibeos_inet_t *net, int sock, uint32_t ip, uint16_t po
     if (!s || s->bound) {
         return -VIBEOS_INET_EINVAL;
     }
-    if (port == 0u) {
+    if (s->type == VIBEOS_INET_SOCK_ICMP) {
+        port = 0;   /* an address and no port: ICMP has none */
+    } else if (port == 0u) {
         if ((port = ephemeral_free(net, s)) == 0u) {
             return -VIBEOS_INET_EADDRINUSE;
         }
@@ -834,7 +875,7 @@ int vibeos_inet_names(const vibeos_inet_t *net, int sock, uint32_t *lip, uint16_
         return -VIBEOS_INET_EINVAL;
     }
     s = &net->sockets[sock];
-    peer = s->type == VIBEOS_INET_SOCK_UDP ? s->udp_peer
+    peer = s->type != VIBEOS_INET_SOCK_TCP ? s->udp_peer
                                           : (s->state != VIBEOS_TCP_CLOSED && s->state != VIBEOS_TCP_LISTEN &&
                                              s->state != VIBEOS_TCP_SYN_SENT);
     *lport = s->local_port;
@@ -871,7 +912,7 @@ uint32_t vibeos_inet_ready(const vibeos_inet_t *net, int sock) {
         return 0;
     }
     s = &net->sockets[sock];
-    if (s->type == VIBEOS_INET_SOCK_UDP) {
+    if (s->type == VIBEOS_INET_SOCK_UDP || s->type == VIBEOS_INET_SOCK_ICMP) {
         return VIBEOS_INET_READY_OUT | (s->rx_len > 0u ? VIBEOS_INET_READY_IN : 0u);
     }
     if (s->type != VIBEOS_INET_SOCK_TCP) {
@@ -946,10 +987,10 @@ long vibeos_inet_sendto(vibeos_inet_t *net, int sock, const void *buf, uint32_t 
                         uint32_t ip, uint16_t port) {
     vibeos_inet_socket_t *s = sock_at(net, sock);
     int r;
-    if (!s || s->type != VIBEOS_INET_SOCK_UDP || !buf) {
+    if (!s || (s->type != VIBEOS_INET_SOCK_UDP && s->type != VIBEOS_INET_SOCK_ICMP) || !buf) {
         return -VIBEOS_INET_EINVAL;
     }
-    if (s->local_port == 0u) {
+    if (s->type == VIBEOS_INET_SOCK_UDP && s->local_port == 0u) {
         if ((s->local_port = ephemeral_free(net, s)) == 0u) {
             return -VIBEOS_INET_EADDRINUSE;
         }
@@ -963,6 +1004,15 @@ long vibeos_inet_sendto(vibeos_inet_t *net, int sock, const void *buf, uint32_t 
         port = s->remote_port;
     } else if (ip == 0u) {
         ip = 0x7F000001u;   /* as connect: "any" is this machine */
+    }
+    if (s->type == VIBEOS_INET_SOCK_ICMP) {
+        /* The message is the sender's, checksum included, as on Linux. */
+        if (len + IP_HDR + ETH_HDR > VIBEOS_INET_MTU) {
+            return -VIBEOS_INET_EINVAL;
+        }
+        bcopy_n(net->scratch + ETH_HDR + IP_HDR, (const uint8_t *)buf, len);
+        r = ip_send_from(net, src_for(net, ip), ip, IP_PROTO_ICMP, 0u, 0u, len);
+        return r != 0 ? r : (long)len;
     }
     r = udp_send(net, ip, s->local_port, port, (const uint8_t *)buf, len);
     if (r != 0) {
@@ -1666,25 +1716,7 @@ static void udp_input(vibeos_inet_t *net, uint32_t src, uint32_t dst,
         if (s->used && s->type == VIBEOS_INET_SOCK_UDP && s->local_port == dport &&
             (s->local_ip == 0u || s->local_ip == dst) &&
             (!s->udp_peer || (s->remote_ip == src && s->remote_port == sport))) {
-            uint32_t k;
-            /* Queue the datagram behind any already waiting. A full queue drops
-             * the newest and is counted: UDP may lose datagrams, but it must
-             * never corrupt or silently overwrite one already delivered. */
-            if (dlen + UDP_FRAME_HDR > VIBEOS_INET_RXBUF - s->rx_len) {
-                s->udp_dropped++;
-                net->rx_dropped++;
-                return;
-            }
-            rx_room_at_end(s, UDP_FRAME_HDR + dlen);
-            wr16(rx_at(s) + s->rx_len, (uint16_t)dlen);
-            wr32(rx_at(s) + s->rx_len + 2u, src);
-            wr16(rx_at(s) + s->rx_len + 6u, sport);
-            for (k = 0; k < dlen; k++) {
-                rx_at(s)[s->rx_len + UDP_FRAME_HDR + k] = data[k];
-            }
-            s->rx_len += UDP_FRAME_HDR + dlen;
-            s->last_src_ip = src;
-            s->last_src_port = sport;
+            dgram_queue(net, s, src, sport, data, dlen);
             return;
         }
     }
@@ -1827,7 +1859,7 @@ int vibeos_inet_connect(vibeos_inet_t *net, int sock, uint32_t ip, uint16_t port
     if (ip == 0u) {
         ip = 0x7F000001u;   /* Linux: "any" as a destination is this machine */
     }
-    if (s->local_port == 0u) {
+    if (s->local_port == 0u && s->type != VIBEOS_INET_SOCK_ICMP) {
         if ((s->local_port = ephemeral_free(net, s)) == 0u) {
             return -VIBEOS_INET_EADDRINUSE;
         }
@@ -1835,14 +1867,11 @@ int vibeos_inet_connect(vibeos_inet_t *net, int sock, uint32_t ip, uint16_t port
     }
     /* A datagram socket's connect names its peer and sends nothing; a second
      * one names another (L5 step 1). */
-    if (s->type == VIBEOS_INET_SOCK_UDP) {
+    if (s->type != VIBEOS_INET_SOCK_TCP) {
         s->remote_ip = ip;
         s->remote_port = port;
         s->udp_peer = 1;
         return 0;
-    }
-    if (s->type != VIBEOS_INET_SOCK_TCP) {
-        return -VIBEOS_INET_EINVAL;
     }
     if (s->state != VIBEOS_TCP_CLOSED) {
         return s->state == VIBEOS_TCP_LISTEN ? -VIBEOS_INET_EINVAL : -VIBEOS_INET_EISCONN;
@@ -2757,7 +2786,8 @@ static void ip_input(vibeos_inet_t *net, const uint8_t *ip, uint32_t len, int lo
                     break;
                 }
             }
-            icmp_input(net, src, payload, plen);
+            icmp_to_sockets(net, src, dst, ip, total);
+            icmp_input(net, src, dst, payload, plen);
             break;
         case IP_PROTO_UDP:  udp_input(net, src, dst, payload, plen); break;
         case IP_PROTO_TCP:  tcp_input(net, src, dst, payload, plen); break;

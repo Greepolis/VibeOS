@@ -2625,6 +2625,7 @@ static long linux_sys_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {
             r = f->ops == &vibeos_fops_console ? linux_tty_ioctl(vibeos_tty_console(), 1, r32, arg)
                 : f->ops == &vibeos_fops_pts   ? linux_tty_ioctl(vibeos_pty_term(f), 1, r32, arg)
                 : f->ops == &vibeos_fops_ptmx  ? linux_tty_ioctl(vibeos_pty_term(f), 0, r32, arg)
+                : f->ops->sockops              ? linux_socket_ioctl(r32, arg)
                                                : 1;
             if (r == 1 && f->ops->ioctl) {
                 /* A request built with _IOR, _IOW or _IOWR says in its own

@@ -1,0 +1,29 @@
+# BusyBox's ping and ifconfig at boot (M-331): what each printed is read by the
+# gate from tests/corpus/run-l5.sh.
+#
+#  1. there is no raw socket. Expect ping_not_answered.
+#  2. an interface says nothing of its address. Expect
+#     ifconfig_without_address.
+#  3. IP_RECVERR is refused, and glibc's resolver gives up. Expect
+#     busybox_name_not_resolved, where the host can resolve at all.
+#
+# Target source: kernel/abi/linux/net.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/abi/linux/net.c scripts/dev/cases/abi-net-if-boot.txt
+
+### there is no raw socket
+--- old
+        if (protocol != LINUX_IPPROTO_ICMP) {
++++ new
+        if (protocol != LINUX_IPPROTO_ICMP || protocol != 0u) {
+
+### an interface says nothing of its address
+--- old
+            linux_if_addr(&q, req == LINUX_SIOCGIFNETMASK    ? mask
++++ new
+            linux_if_addr(&q, req != LINUX_SIOCGIFCONF ? 0u : req == LINUX_SIOCGIFNETMASK ? mask
+
+### IP_RECVERR is refused
+--- old
+    if (level == LINUX_IPPROTO_IP && name == LINUX_IP_RECVERR) {
++++ new
+    if (0) {

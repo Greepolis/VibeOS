@@ -69,6 +69,7 @@ uint32_t linux_revents(vibeos_file_t *f, uint32_t events);
 /* Sockets for the file calls (net.c, docs/abi/ L5): FIONREAD's count, and
  * readv and writev as one receive or send over the vector. */
 long linux_socket_nread(vibeos_file_t *f);
+long linux_socket_ioctl(uint32_t req, uint64_t arg);
 long linux_socket_vec(vibeos_file_t *f, const vibeos_uiov_t *iov, uint32_t n, int write);
 
 /* A signalfd's type (events.c): its records are Linux's layout. */

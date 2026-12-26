@@ -565,6 +565,48 @@ typedef struct {
 #define LINUX_TIOCGWINSZ 0x5413u
 #define LINUX_TIOCSWINSZ 0x5414u
 #define LINUX_FIONREAD   0x541Bu
+/* A socket's, about the machine's interfaces (linux/sockios.h, linux/if.h). */
+#define LINUX_SIOCGIFNAME    0x8910u
+#define LINUX_SIOCGIFCONF    0x8912u
+#define LINUX_SIOCGIFFLAGS   0x8913u
+#define LINUX_SIOCGIFADDR    0x8915u
+#define LINUX_SIOCGIFDSTADDR 0x8917u
+#define LINUX_SIOCGIFBRDADDR 0x8919u
+#define LINUX_SIOCGIFNETMASK 0x891Bu
+#define LINUX_SIOCGIFMETRIC  0x891Du
+#define LINUX_SIOCGIFMTU     0x8921u
+#define LINUX_SIOCGIFHWADDR  0x8927u
+#define LINUX_SIOCGIFINDEX   0x8933u
+#define LINUX_IFF_UP         0x1
+#define LINUX_IFF_BROADCAST  0x2
+#define LINUX_IFF_LOOPBACK   0x8
+#define LINUX_IFF_RUNNING    0x40
+#define LINUX_ARPHRD_ETHER    1
+#define LINUX_ARPHRD_LOOPBACK 772
+
+typedef struct {
+    uint16_t family;                /* ARPHRD_*, for SIOCGIFHWADDR */
+    uint8_t data[14];
+} linux_hwaddr_t;
+
+typedef union {
+    linux_sockaddr_in_t addr;       /* an address, a mask, a broadcast */
+    linux_hwaddr_t hw;
+    int16_t flags;
+    int32_t value;                  /* metric, mtu, index */
+    uint8_t whole[24];
+} linux_ifru_t;
+
+typedef struct {
+    char name[16];
+    linux_ifru_t u;
+} linux_ifreq_t;
+
+typedef struct {
+    int32_t len;
+    uint32_t pad;
+    uint64_t req;
+} linux_ifconf_t;
 #define LINUX_FIONBIO    0x5421u
 #define LINUX_FIONCLEX   0x5450u
 #define LINUX_FIOCLEX    0x5451u
@@ -888,8 +930,10 @@ typedef struct {
 #define LINUX_SO_DOMAIN        39
 #define LINUX_IPPROTO_IP       0
 #define LINUX_IPPROTO_TCP      6
+#define LINUX_IPPROTO_ICMP     1
 #define LINUX_IPPROTO_UDP      17
 #define LINUX_TCP_NODELAY      1
+#define LINUX_IP_RECVERR       11
 
 /* struct sockaddr_un (linux/un.h). */
 #define LINUX_UNIX_PATH_MAX 108u

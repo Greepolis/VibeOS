@@ -273,9 +273,20 @@ static long linux_sock_kind(uint64_t domain, uint64_t type64, uint64_t protocol,
     if (base == 0u || base > 10u) {
         return -VIBEOS_EINVAL;
     }
+    if (base == LINUX_SOCK_RAW && domain == LINUX_AF_INET) {
+        vibeos_cred_t c;
+
+        if (protocol != LINUX_IPPROTO_ICMP) {
+            return -VIBEOS_EPROTONOSUPPORT;
+        }
+        /* CAP_NET_RAW, the superuser's here: it reads what is addressed to
+         * every program, and sends what claims to be from any. */
+        linux_cred(&c);
+        *kind = VIBEOS_SOCK_RAW;
+        return c.euid == 0u ? 0 : -VIBEOS_EPERM;
+    }
     if (base != LINUX_SOCK_STREAM && base != LINUX_SOCK_DGRAM) {
-        return base == LINUX_SOCK_RAW && domain == LINUX_AF_INET ? -VIBEOS_EPROTONOSUPPORT
-                                                                : -VIBEOS_ESOCKTNOSUPPORT;
+        return -VIBEOS_ESOCKTNOSUPPORT;
     }
     *kind = base == LINUX_SOCK_STREAM ? VIBEOS_SOCK_STREAM : VIBEOS_SOCK_DGRAM;
     if (domain == LINUX_AF_UNIX) {
@@ -302,7 +313,8 @@ static long linux_sys_socket(uint64_t domain, uint64_t type, uint64_t protocol) 
     if (domain == LINUX_AF_UNIX) {
         f = vibeos_unix_create(kind, (type & LINUX_SOCK_NONBLOCK) ? VIBEOS_O_NONBLOCK : 0u, &err);
     } else {
-        f = vibeos_sockfile_create(kind == VIBEOS_SOCK_STREAM ? VIBEOS_INET_SOCK_TCP : VIBEOS_INET_SOCK_UDP,
+        f = vibeos_sockfile_create(kind == VIBEOS_SOCK_STREAM ? VIBEOS_INET_SOCK_TCP
+                                   : kind == VIBEOS_SOCK_RAW  ? VIBEOS_INET_SOCK_ICMP : VIBEOS_INET_SOCK_UDP,
                                    ks_id(me)->tgid, &err);
         if (f && (type & LINUX_SOCK_NONBLOCK)) {
             f->flags |= VIBEOS_O_NONBLOCK;
@@ -1071,7 +1083,16 @@ static int linux_opt_of(int level, int name, int *shape) {
     if (level == LINUX_IPPROTO_TCP && name == LINUX_TCP_NODELAY) {
         return VIBEOS_TCP_NODELAY;
     }
+    if (level == LINUX_IPPROTO_IP && name == LINUX_IP_RECVERR) {
+        return VIBEOS_IP_RECVERR;
+    }
     return -1;
+}
+
+/* Is `opt` one that sockets of this kind have not? */
+static int linux_opt_not_its(const vibeos_file_t *f, int opt) {
+    return opt < 0 || (opt == VIBEOS_IP_RECVERR && f->sk_family != VIBEOS_SA_INET) ||
+           (opt == VIBEOS_TCP_NODELAY && !(f->sk_family == VIBEOS_SA_INET && f->sk_type == VIBEOS_SOCK_STREAM));
 }
 
 /* An option this kernel does not have, refused as Linux refuses it - which
@@ -1125,8 +1146,7 @@ static long linux_sys_setsockopt(uint64_t fd, uint64_t level, uint64_t name, uin
     }
     if (len < 0) {
         r = -VIBEOS_EINVAL;
-    } else if (opt < 0 || (opt == VIBEOS_TCP_NODELAY && !(f->sk_family == VIBEOS_SA_INET &&
-                                                          f->sk_type == VIBEOS_SOCK_STREAM))) {
+    } else if (linux_opt_not_its(f, opt)) {
         r = linux_opt_refused(f, VIBEOS_ARG_INT(level), 0);
     } else if (shape == 1) {
         linux_timeval_t tv;
@@ -1212,7 +1232,7 @@ static long linux_sys_getsockopt(uint64_t fd, uint64_t level, uint64_t name, uin
         goto out;
     }
     opt = linux_opt_of(VIBEOS_ARG_INT(level), VIBEOS_ARG_INT(name), &shape);
-    if (opt < 0 || (opt == VIBEOS_TCP_NODELAY && !(f->sk_family == VIBEOS_SA_INET && f->sk_type == VIBEOS_SOCK_STREAM))) {
+    if (linux_opt_not_its(f, opt)) {
         r = linux_opt_refused(f, VIBEOS_ARG_INT(level), 1);
         goto out;
     }
@@ -1237,7 +1257,8 @@ static long linux_sys_getsockopt(uint64_t fd, uint64_t level, uint64_t name, uin
         v.i = v.i == (int32_t)VIBEOS_SA_UNIX ? (int32_t)LINUX_AF_UNIX : (int32_t)LINUX_AF_INET;
     } else if (VIBEOS_ARG_INT(level) == (int)LINUX_SOL_SOCKET && VIBEOS_ARG_INT(name) == LINUX_SO_PROTOCOL) {
         v.i = f->sk_family == VIBEOS_SA_UNIX ? 0
-              : (v.i == VIBEOS_SOCK_STREAM ? LINUX_IPPROTO_TCP : LINUX_IPPROTO_UDP);
+              : (v.i == VIBEOS_SOCK_STREAM ? LINUX_IPPROTO_TCP
+                 : v.i == VIBEOS_SOCK_RAW  ? LINUX_IPPROTO_ICMP : LINUX_IPPROTO_UDP);
     }
     /* As much of the value as the caller has room for, and how much that was. */
     if ((uint32_t)len > got) {
@@ -1249,6 +1270,163 @@ static long linux_sys_getsockopt(uint64_t fd, uint64_t level, uint64_t name, uin
 out:
     vibeos_file_put(f);
     return r;
+}
+
+/* The machine's interfaces, as SIOCGIF* number and name them: the loopback, and
+ * the card if it has an address or not. */
+static const char *const g_ifnames[] = {"lo", "eth0"};
+#define LINUX_IFS 2u
+
+static void linux_if_name(uint32_t i, linux_ifreq_t *q) {
+    const char *name = g_ifnames[i];
+    uint32_t n;
+
+    for (n = 0; n < sizeof(q->name); n++) {
+        q->name[n] = *name;
+        name += *name != 0;
+    }
+}
+
+static void linux_if_clear(linux_ifreq_t *q) {
+    uint32_t n;
+
+    for (n = 0; n < sizeof(q->u.whole); n++) {
+        q->u.whole[n] = 0;
+    }
+}
+
+static void linux_if_addr(linux_ifreq_t *q, uint32_t ip) {
+    linux_if_clear(q);
+    q->u.addr.sin_family = (uint16_t)LINUX_AF_INET;
+    q->u.addr.sin_addr = linux_be32(ip);
+}
+
+/* SIOCGIFCONF: a record for each interface that has an address, as many as fit
+ * whole; with no buffer, the room all of them need. */
+static long linux_if_conf(uint64_t arg, uint32_t ip) {
+    linux_ifconf_t c;
+    linux_ifreq_t q;
+    uint32_t i, at = 0;
+    long r;
+
+    if ((r = linux_net_in(&c, arg, sizeof(c))) != 0) {
+        return r;
+    }
+    for (i = 0; i < LINUX_IFS; i++) {
+        if (i != 0u && ip == 0u) {
+            continue;
+        }
+        if (c.req != 0u) {
+            if (c.len < 0 || at + sizeof(q) > (uint32_t)c.len) {
+                break;
+            }
+            linux_if_name(i, &q);
+            linux_if_addr(&q, i == 0u ? 0x7F000001u : ip);
+            if ((r = linux_net_out(c.req + at, &q, sizeof(q))) != 0) {
+                return r;
+            }
+        }
+        at += (uint32_t)sizeof(q);
+    }
+    c.len = (int32_t)at;
+    return linux_net_out(arg, &c, sizeof(c));
+}
+
+/* What a socket says of the interfaces (M-331): ifconfig's questions, and any
+ * program's that lists addresses. 1 for a request that is none of them.
+ * Nothing here is set: addresses come from DHCP or the boot's configuration. */
+long linux_socket_ioctl(uint32_t req, uint64_t arg) {
+    linux_ifreq_t q;
+    vibeos_inet_t *net = ks_net();
+    uint32_t i, k, ip, mask;
+    uint8_t mac[6];
+    long r;
+
+    switch (req) {
+        case LINUX_SIOCGIFNAME:
+        case LINUX_SIOCGIFCONF:
+        case LINUX_SIOCGIFFLAGS:
+        case LINUX_SIOCGIFADDR:
+        case LINUX_SIOCGIFDSTADDR:
+        case LINUX_SIOCGIFBRDADDR:
+        case LINUX_SIOCGIFNETMASK:
+        case LINUX_SIOCGIFMETRIC:
+        case LINUX_SIOCGIFMTU:
+        case LINUX_SIOCGIFHWADDR:
+        case LINUX_SIOCGIFINDEX:
+            break;
+        default:
+            return 1;
+    }
+    if (!net) {
+        return -VIBEOS_ENODEV;
+    }
+    ks_lock(ks_net_lock(), __func__);
+    ip = net->ip;
+    mask = net->netmask;
+    for (k = 0; k < sizeof(mac); k++) {
+        mac[k] = net->mac[k];
+    }
+    ks_unlock(ks_net_lock());
+    if (req == LINUX_SIOCGIFCONF) {
+        return linux_if_conf(arg, ip);
+    }
+    if ((r = linux_net_in(&q, arg, sizeof(q))) != 0) {
+        return r;
+    }
+    if (req == LINUX_SIOCGIFNAME) {
+        if (q.u.value < 1 || q.u.value > (int32_t)LINUX_IFS) {
+            return -VIBEOS_ENODEV;
+        }
+        i = (uint32_t)q.u.value - 1u;
+        linux_if_name(i, &q);
+        q.u.value = (int32_t)i + 1;
+        return linux_net_out(arg, &q, sizeof(q));
+    }
+    for (i = 0; i < LINUX_IFS; i++) {
+        for (k = 0; k < sizeof(q.name) && q.name[k] == g_ifnames[i][k] && q.name[k]; k++) {
+        }
+        if (k < sizeof(q.name) && q.name[k] == g_ifnames[i][k]) {
+            break;
+        }
+    }
+    if (i == LINUX_IFS) {
+        return -VIBEOS_ENODEV;
+    }
+    if (i == 0u) {
+        ip = 0x7F000001u;
+        mask = 0xFF000000u;
+    }
+    linux_if_clear(&q);
+    switch (req) {
+        case LINUX_SIOCGIFFLAGS:
+            q.u.flags = (int16_t)(LINUX_IFF_UP | LINUX_IFF_RUNNING |
+                                  (i == 0u ? LINUX_IFF_LOOPBACK : LINUX_IFF_BROADCAST));
+            break;
+        case LINUX_SIOCGIFMETRIC:
+            break;
+        case LINUX_SIOCGIFMTU:
+            q.u.value = 1500;
+            break;
+        case LINUX_SIOCGIFINDEX:
+            q.u.value = (int32_t)i + 1;
+            break;
+        case LINUX_SIOCGIFHWADDR:
+            q.u.hw.family = i == 0u ? LINUX_ARPHRD_LOOPBACK : LINUX_ARPHRD_ETHER;
+            for (k = 0; i != 0u && k < sizeof(mac); k++) {
+                q.u.hw.data[k] = mac[k];
+            }
+            break;
+        default:   /* the addresses */
+            if (ip == 0u) {
+                return -VIBEOS_EADDRNOTAVAIL;   /* no lease yet */
+            }
+            linux_if_addr(&q, req == LINUX_SIOCGIFNETMASK    ? mask
+                              : req != LINUX_SIOCGIFBRDADDR  ? ip
+                              : i == 0u                      ? 0u : (ip | ~mask));
+            break;
+    }
+    return linux_net_out(arg, &q, sizeof(q));
 }
 
 /* What FIONREAD says of a socket (fs.c): the bytes a read would return now. */

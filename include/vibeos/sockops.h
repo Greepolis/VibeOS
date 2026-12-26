@@ -103,9 +103,12 @@ typedef struct {
  * question, answered before these are passed. */
 #define VIBEOS_SO_RCVBUFFORCE 21
 #define VIBEOS_SO_SNDBUFFORCE 22
+#define VIBEOS_IP_RECVERR    23
 
 #define VIBEOS_SOCK_STREAM 1
 #define VIBEOS_SOCK_DGRAM  2
+/* Only what SO_TYPE says: a raw socket is a datagram one everywhere else. */
+#define VIBEOS_SOCK_RAW    3
 
 /* vibeos_file_t.sk_flags: the on-off options. */
 #define VIBEOS_SKF_REUSEADDR 0x01u
@@ -118,6 +121,7 @@ typedef struct {
 #define VIBEOS_SKF_PASSCRED  0x80u
 #define VIBEOS_SKF_REUSEPORT 0x100u
 #define VIBEOS_SKF_DEBUG     0x200u
+#define VIBEOS_SKF_RECVERR   0x400u
 
 /* A socket description's options as a new one has them. */
 void vibeos_sockopt_init(vibeos_file_t *f, int type, uint32_t family);

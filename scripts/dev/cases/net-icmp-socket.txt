@@ -1,0 +1,35 @@
+# ICMP sockets in the stack (kernel/net/inet.c, M-331), proved by t_sock_icmp
+# in tests/kernel/linux_abi_tests.c.
+#
+#  1. a packet reaches no socket. Expect "the socket hears the request".
+#  2. the message comes without the packet's header. Expect the same.
+#  3. a connected socket hears everybody. Expect "whose answers it does not
+#     hear".
+#  4. an echo is answered from the card's address, whichever was asked.
+#     Expect "and the answer to it, from whom it was".
+#
+# Target source: kernel/net/inet.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/net/inet.c scripts/dev/cases/net-icmp-socket.txt
+
+### a packet reaches no socket
+--- old
+            icmp_to_sockets(net, src, dst, ip, total);
++++ new
+
+### the message comes without the packet's header
+--- old
+            icmp_to_sockets(net, src, dst, ip, total);
++++ new
+            icmp_to_sockets(net, src, dst, payload, plen);
+
+### a connected socket hears everybody
+--- old
+            (!s->udp_peer || s->remote_ip == src)) {
++++ new
+            (!s->udp_peer || s->remote_ip != 0u)) {
+
+### an echo is answered from the card's address
+--- old
+        (void)ip_send_from(net, dst, src, IP_PROTO_ICMP, 0u, 0u, n);
++++ new
+        (void)ip_send(net, src, IP_PROTO_ICMP, n);

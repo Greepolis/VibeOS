@@ -94,8 +94,9 @@ def main():
     for m in re.finditer(r"\b(?:FIELD2?|TAIL|HOST_FIELD|LIBC_FIELD|LIBC_OFFSET|LIBC_SFIELD|LIBC_STAIL)\(\s*(\w+)\s*,\s*(?:[^,()]+,\s*)?(\w+)", test):
         compared_fields.add((m.group(1), m.group(2)))
     # PAD(ours, field, theirs, next): padding Linux leaves unnamed, compared by
-    # where Linux's next field starts.
-    for m in re.finditer(r"\b(?:PAD|LIBC_SPAD)\(\s*(\w+)\s*,\s*(\w+)\s*,", test):
+    # where Linux's next field starts. LIBC_SFIELD2(ours, field, theirs, their
+    # field) is the two names apart, for a field the C library hides in a union.
+    for m in re.finditer(r"\b(?:PAD|LIBC_SPAD|LIBC_SFIELD2)\(\s*(\w+)\s*,\s*(\w+)\s*,", test):
         compared_fields.add((m.group(1), m.group(2)))
     sized = set(re.findall(r"\b(?:SIZE|LIBC_SIZE)\(\s*(\w+)\s*,", test))
     compared_consts = set(re.findall(r"\b(?:CONST|LIBC_CONST)\(\s*(\w+)\s*,", test))
