@@ -587,6 +587,24 @@ assert klog_missing_lines(
     "counts a replay as the live line"
 
 
+def panicked(text):
+    """Whether this boot panicked, and not the one before it.
+
+    The log disk outlives a boot: the sink's line quotes the last record it
+    found, and the console's `logdisk` lists what is there, the previous run's
+    included. A panic in either made the next boot of the same id fail for it.
+    A panic of this boot is always on the live log as well."""
+    return any("FATAL" in ln and "LOGSINK result=" not in ln
+               and not ln.startswith("[LOGDISK] ")
+               for ln in text.splitlines())
+
+
+assert panicked("[LOG][FATAL] PANIC: x ln=0x0000000000000001\n"), "misses a panic"
+assert not panicked("[IO] LOGSINK result=OK previous=[FATAL] PANIC: x\n"
+                    "[LOGDISK] seq=0x0000000000000b44 [FATAL] PANIC: x\n"), \
+    "calls the previous boot's panic this one's"
+
+
 _RING_HEAD = re.compile(r"\[LOG\] kernel ring: showing 0x([0-9a-f]{16}) of 0x[0-9a-f]{16}")
 _PANIC_HEAD = re.compile(r"\[LOG\] dump count=0x([0-9a-f]{16}) dropped=")
 _CRASH_END = re.compile(r"\[CRASH\] end lines=0x([0-9a-f]{16})")
@@ -2138,12 +2156,8 @@ def main():
             # "action=PANIC" is the trap model's recommendation, not what
             # happened: a ring-3 fault is now classified that way and then
             # survived. What says the machine actually stopped is hw_panic's
-            # own output, so that is what this asserts on - this boot's: the
-            # log sink's line quotes the previous boot's last record, and a
-            # panic there is the last run's, which made the next boot of the
-            # same id fail for it.
-            if any("FATAL" in ln and "LOGSINK result=" not in ln
-                   for ln in text.splitlines()):
+            # own output, so that is what this asserts on: see panicked().
+            if panicked(text):
                 problems.append("panic")
 
             # The supervisor's view of that same crash. A service killed by a
