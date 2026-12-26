@@ -123,6 +123,7 @@ typedef struct vibeos_mm_stats {
     uint64_t fork_entry_moved;    /* an entry changed under fork's pin (M-070)*/
     uint64_t swap_read_checked;   /* page-ins compared with what was written   */
     uint64_t swap_read_mismatch;  /* ...that differed. MUST BE ZERO            */
+    uint64_t swap_written_clear;  /* page-outs not sealed. MUST BE ZERO        */
     uint64_t swap_outs;
     uint64_t swap_used;
 

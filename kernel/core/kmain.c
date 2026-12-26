@@ -825,6 +825,8 @@ int vibeos_kmain(vibeos_kernel_t *kernel, const vibeos_boot_info_t *boot_info) {
             /* Every page-in compared with what was written to its slot. */
             vibeos_x86_64_serial_puts("[MM] SWAP_CHECK MUSTBEZERO read_mismatch=0x");
             kernel_log_u64_hex(vibeos_mm_stats()->swap_read_mismatch);
+            vibeos_x86_64_serial_puts(" written_clear=0x");
+            kernel_log_u64_hex(vibeos_mm_stats()->swap_written_clear);
             vibeos_x86_64_serial_puts(" checked=0x");
             kernel_log_u64_hex(vibeos_mm_stats()->swap_read_checked);
             vibeos_x86_64_serial_puts("\n");

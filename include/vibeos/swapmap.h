@@ -61,6 +61,16 @@ int vibeos_swap_free(uint32_t slot);
 int vibeos_swap_write(uint32_t slot, void *page);
 int vibeos_swap_read(uint32_t slot, void *page);
 
+/* A page as it goes to the device, and back: the same call does both.
+ *
+ * What a program had in memory is on the disk after a page-out, and stays there
+ * once its slot is free and once the machine is off (M-213). Under a key that
+ * only this boot's memory holds, neither can be read. `seq` is the slot's write
+ * count: one slot is written many times, and a keystream used twice gives away
+ * the difference of the two pages. `in` and `out` may be the same page. */
+void vibeos_swap_seal(const uint8_t key[32], uint32_t slot, uint32_t seq,
+                      const void *in, void *out);
+
 int vibeos_swap_is_allocated(uint32_t slot);
 
 /* Whose a slot is: the address and the address space (its root) of the page

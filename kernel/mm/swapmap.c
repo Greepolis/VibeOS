@@ -11,6 +11,7 @@
  */
 
 #include "vibeos/swapmap.h"
+#include "vibeos/random.h"
 
 static uint8_t *g_bitmap;
 static uint32_t g_slots;
@@ -270,4 +271,23 @@ int vibeos_swap_write(uint32_t slot, void *page) {
 
 int vibeos_swap_read(uint32_t slot, void *page) {
     return swap_io(slot, page, 0);
+}
+
+void vibeos_swap_seal(const uint8_t key[32], uint32_t slot, uint32_t seq,
+                      const void *in, void *out) {
+    const uint8_t *from = (const uint8_t *)in;
+    uint8_t *to = (uint8_t *)out;
+    uint8_t nonce[12] = {0}, stream[64];
+    uint32_t block, i;
+
+    for (i = 0; i < 4u; i++) {
+        nonce[i] = (uint8_t)(slot >> (8u * i));
+        nonce[4u + i] = (uint8_t)(seq >> (8u * i));
+    }
+    for (block = 0; block < 4096u / 64u; block++) {
+        vibeos_chacha20_block(key, block, nonce, stream);
+        for (i = 0; i < 64u; i++) {
+            to[block * 64u + i] = (uint8_t)(from[block * 64u + i] ^ stream[i]);
+        }
+    }
 }

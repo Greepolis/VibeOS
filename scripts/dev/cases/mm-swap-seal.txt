@@ -1,0 +1,23 @@
+# A page goes to swap sealed under this boot's key (M-213): test_sealed in
+# tests/kernel/swap_tests.c.
+#
+# Target source: kernel/mm/swapmap.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/mm/swapmap.c scripts/dev/cases/mm-swap-seal.txt
+
+### a slot's writes share one keystream
+--- old
+        nonce[4u + i] = (uint8_t)(seq >> (8u * i));
++++ new
+        (void)seq;
+
+### every slot shares one keystream
+--- old
+        nonce[i] = (uint8_t)(slot >> (8u * i));
++++ new
+        (void)slot;
+
+### every block of a page is sealed with the first one's
+--- old
+        vibeos_chacha20_block(key, block, nonce, stream);
++++ new
+        vibeos_chacha20_block(key, 0u, nonce, stream);

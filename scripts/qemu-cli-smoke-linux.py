@@ -2471,11 +2471,14 @@ def main():
             # slot. vvfat failed this on nearly every slot, silently, for as
             # long as nothing paged in.
             sc = re.search(r"\[MM\] SWAP_CHECK MUSTBEZERO read_mismatch=0x([0-9a-f]{16}) "
-                           r"checked=0x([0-9a-f]{16})", text)
+                           r"written_clear=0x([0-9a-f]{16}) checked=0x([0-9a-f]{16})", text)
             if sc is None:
                 problems.append("swap_check_missing")
             elif int(sc.group(1), 16) != 0:
                 problems.append(f"swap_read_mismatch={int(sc.group(1), 16)}")
+            elif int(sc.group(2), 16) != 0:
+                # A page of a program's memory went to the disk as it was (M-213).
+                problems.append(f"swap_written_clear={int(sc.group(2), 16)}")
 
             msz = re.search(r"\[MM\] SWAP MUSTBEZERO double_free=0x([0-9a-f]{16}) "
                             r"out_of_range=0x([0-9a-f]{16}) "

@@ -50,6 +50,7 @@
 #include "vibeos/swapmap.h"
 #include "vibeos/anon.h"
 #include "vibeos/swaparea.h"
+#include "vibeos/random.h"
 #include "vibeos/log.h"
 #include "vibeos/klog.h"
 #include "vibeos/crash.h"
@@ -1232,19 +1233,41 @@ static uint32_t g_swap_written_pid[VIBEOS_HW_SWAP_SLOTS];
 static uint32_t g_swap_writes[VIBEOS_HW_SWAP_SLOTS];
 static uint32_t hw_swap_pid_now(void);
 
+/* This boot's key for what goes to swap (M-213), read from the pool at the
+ * first page-out, and the page it is sealed into: the program may still read
+ * its own while the device takes the copy. One page, so one page-out at a time;
+ * the lock is a disk's, held across the transfer, and the device takes one
+ * request at a time as it is. */
+static uint8_t g_swap_key[32];
+static int g_swap_keyed;
+static uint8_t g_swap_sealed[4096] __attribute__((aligned(4096)));
+static volatile uint32_t g_swap_seal_lock;
+
 static int hw_swap_write_page(uint32_t slot, void *page) {
-    if (slot < VIBEOS_HW_SWAP_SLOTS) {
-        g_swap_written_pid[slot] = hw_swap_pid_now();
-        g_swap_writes[slot]++;
+    if (slot >= VIBEOS_HW_SWAP_SLOTS) {
+        return -1;   /* no count to seal it under; the area is never larger */
     }
     /* Hashed before the write: the page is read-only to its owner by now (the
      * swap-out marker), so this is what the device is given. */
     uint64_t h = hw_swap_page_hash(page);
-    int rc = vibeos_swap_write(slot, page);
+    int rc;
 
-    if (rc == 0 && slot < VIBEOS_HW_SWAP_SLOTS) {
+    hw_disk_lock(&g_swap_seal_lock);
+    if (!g_swap_keyed) {
+        vibeos_random_read(g_swap_key, (uint32_t)sizeof(g_swap_key));
+        g_swap_keyed = 1;
+    }
+    g_swap_written_pid[slot] = hw_swap_pid_now();
+    g_swap_writes[slot]++;
+    vibeos_swap_seal(g_swap_key, slot, g_swap_writes[slot], page, g_swap_sealed);
+    if (hw_swap_page_hash(g_swap_sealed) == h) {
+        vibeos_mm_stats()->swap_written_clear++;
+    }
+    rc = vibeos_swap_write(slot, g_swap_sealed);
+    if (rc == 0) {
         __atomic_store_n(&g_swap_hash[slot], h, __ATOMIC_RELEASE);
     }
+    hw_disk_unlock(&g_swap_seal_lock);
     return rc;
 }
 
@@ -1382,6 +1405,8 @@ static int hw_swap_read_page(uint32_t slot, void *page) {
 
     if (rc == 0 && slot < VIBEOS_HW_SWAP_SLOTS) {
         uint64_t want = __atomic_load_n(&g_swap_hash[slot], __ATOMIC_ACQUIRE);
+
+        vibeos_swap_seal(g_swap_key, slot, g_swap_writes[slot], page, page);
 
         vibeos_mm_stats()->swap_read_checked++;
         if (hw_swap_page_hash(page) != want) {

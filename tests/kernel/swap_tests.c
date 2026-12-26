@@ -194,6 +194,34 @@ static void test_failed_write_keeps_the_slot(void) {
     CHECK(vibeos_swap_stats()->writes == 0u, "and not counted as a write");
 }
 
+/* What goes to the device is not the page, and comes back as it (M-213). */
+static void test_sealed(void) {
+    static unsigned char page[4096], one[4096], two[4096], back[4096];
+    uint8_t key[32];
+    uint32_t i, same = 0;
+
+    for (i = 0; i < 32u; i++) {
+        key[i] = (uint8_t)(i * 7u + 1u);
+    }
+    memset(page, 0x5A, sizeof(page));
+    vibeos_swap_seal(key, 3u, 1u, page, one);
+    for (i = 0; i < 4096u; i++) {
+        same += one[i] == page[i];
+    }
+    CHECK(same < 64u, "nothing of the page is on the device");
+    CHECK(memcmp(one, one + 64, 64) != 0, "one page's blocks differ though its bytes do not");
+    memcpy(back, one, sizeof(back));
+    vibeos_swap_seal(key, 3u, 1u, back, back);
+    CHECK(memcmp(back, page, sizeof(page)) == 0, "sealed again in place, it is the page");
+    vibeos_swap_seal(key, 3u, 2u, page, two);
+    CHECK(memcmp(one, two, 64) != 0, "the slot's next write has a keystream of its own");
+    vibeos_swap_seal(key, 4u, 1u, page, two);
+    CHECK(memcmp(one, two, 64) != 0, "and so has another slot");
+    key[31] ^= 1u;
+    vibeos_swap_seal(key, 3u, 1u, one, back);
+    CHECK(memcmp(back, page, 64) != 0, "and another boot's key opens nothing");
+}
+
 int test_swap(void) {
     g_fail = 0;
 
@@ -204,9 +232,10 @@ int test_swap(void) {
     test_unallocated_io();
     test_out_of_range();
     test_failed_write_keeps_the_slot();
+    test_sealed();
 
     if (g_fail == 0) {
-        printf("  swap: 7 groups ok\n");
+        printf("  swap: 8 groups ok\n");
     }
     return g_fail == 0 ? 0 : 1;
 }
