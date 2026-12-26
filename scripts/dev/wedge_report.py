@@ -86,7 +86,7 @@ def monitor(path, command, settle=1.5):
     return "\n".join(lines)
 
 
-def read_words(path, addr, count):
+def read_words(path, addr, count, cpu=None):
     """Read `count` 64-bit words of guest memory at a physical address.
 
     Physical rather than virtual because the kernel lives in the identity map,
@@ -101,8 +101,14 @@ def read_words(path, addr, count):
     match as the echoed address and dropped it, which silently shifted every
     word by one - and a frame walk fed shifted words does not fail, it invents
     a plausible-looking chain.
+
+    With `cpu`, a virtual address as that core sees it: a task's kernel stack
+    is mapped above the identity map, and read as physical it is nothing, so
+    every core stopped inside a system call had "no frame chain".
     """
-    out = monitor(path, f"xp /{count}gx 0x{addr:x}")
+    if cpu is not None:
+        monitor(path, f"cpu {cpu}")     # stays chosen for the next connection
+    out = monitor(path, f"{'xp' if cpu is None else 'x'} /{count}gx 0x{addr:x}")
     values = []
     for line in out.splitlines():
         if ":" not in line:
@@ -123,14 +129,14 @@ def plausible_frame(rbp, prev):
     return prev is None or rbp > prev
 
 
-def walk(path, rbp):
+def walk(path, rbp, cpu):
     """Follow the saved frame pointers, from the host side."""
     frames = []
     prev = None
     for _ in range(MAX_FRAMES):
         if not plausible_frame(rbp, prev):
             break
-        words = read_words(path, rbp, 2)
+        words = read_words(path, rbp, 2, cpu)
         if len(words) < 2:
             break
         saved_rbp, ret = words[0], words[1]
@@ -280,11 +286,11 @@ def black_box(monitor_path, kernel):
     return lines
 
 
-def report(monitor_path, kernel):
-    lines = []
+def cores_now(monitor_path):
+    """Every core's registers, or the reason there are none."""
     dump = monitor(monitor_path, "info registers -a", settle=2.0)
     if dump.startswith("monitor unreachable"):
-        return [f"[WEDGE] {dump}"]
+        return dump
 
     # Split on the CPU# headings and parse each block on its own. A single
     # regex walking the whole dump with .*? silently skipped cores - it
@@ -307,21 +313,56 @@ def report(monitor_path, kernel):
             "rsp": field("RSP"),
             "rbp": field("RBP"),
             "cr3": field("CR3"),
+            "raw": body,
         })
+    return cores
 
+
+def moving(monitor_path, kernel, samples=4):
+    """Is the machine stopped, or going round?
+
+    One look says where each core is and not whether it leaves: a core reading
+    the disk for ever looks like one waiting for the disk. So the clock's tick
+    and each core's place, a few times half a second apart."""
+    lines, seen = [], []
+    syms = kernel_symbols(kernel)
+    for _ in range(samples):
+        cores = cores_now(monitor_path)
+        tick = read_words(monitor_path, syms["g_timer_ticks"], 1) if "g_timer_ticks" in syms else []
+        seen.append((tick[0] if tick else 0, cores if isinstance(cores, list) else []))
+        time.sleep(0.5)
+    names = symbolize(kernel, [c["rip"] for _, cores in seen for c in cores if c["rip"]])
+    for tick, cores in seen:
+        lines.append("[WEDGE] tick=%d " % tick +
+                     " ".join("%d:%s@%s/%x" % ((c["num"],) + names.get(c["rip"], ("?", "?")) + (c["cr3"] or 0,))
+                              for c in cores))
+    return lines
+
+
+def report(monitor_path, kernel):
+    lines = []
+    for _ in range(3):
+        cores = cores_now(monitor_path)
+        if isinstance(cores, str):
+            return [f"[WEDGE] {cores}"]
+        if cores and all(c["rip"] is not None for c in cores):
+            break                      # a dump cut short leaves a core out
     if not cores:
         return ["[WEDGE] monitor gave no CPU state"]
 
     wanted = [c["rip"] for c in cores if c["rip"] is not None]
     chains = {}
     for c in cores:
-        chain = walk(monitor_path, c["rbp"] or 0)
+        chain = walk(monitor_path, c["rbp"] or 0, c["num"])
         chains[c["num"]] = chain
         wanted.extend(chain)
 
     names = symbolize(kernel, wanted)
 
     lines.append("[WEDGE] where each core stopped, and how it got there")
+    for ln in monitor(monitor_path, "info status").splitlines():
+        if "status:" in ln:
+            lines.append("[WEDGE] " + ln.strip())   # paused: the emulator stopped it, not the guest
     for c in cores:
         num, rip, cr3 = c["num"], c["rip"], c["cr3"]
         name, where = names.get(rip, ("?", "?"))
@@ -329,6 +370,10 @@ def report(monitor_path, kernel):
         # be on, says so here and nowhere else (M-108's first boot did).
         lines.append(f"[WEDGE] CPU#{num} rip=0x{(rip or 0):016x} rsp=0x{(c['rsp'] or 0):016x} "
                      f"{name} {where}")
+        if rip is None:
+            # Not in 64-bit code, so the monitor calls it EIP: a core that
+            # faulted three times over, or was reset. All it has to say.
+            lines.extend("[WEDGE]    " + ln.strip() for ln in c["raw"].splitlines()[:32] if ln.strip())
         if cr3 is not None:
             # The kernel lives at 0x4000000, which is PML4 entry 0.
             entry = read_words(monitor_path, cr3 & ~0xFFF, 1)
@@ -343,6 +388,7 @@ def report(monitor_path, kernel):
         if not chains.get(num):
             lines.append("[WEDGE]    (no frame chain: idle, or stopped in "
                          "assembly with no frame set up)")
+    lines.extend(moving(monitor_path, kernel))
     lines.extend(black_box(monitor_path, kernel))
     lines.extend(irq_rates(monitor_path, kernel))
     return lines
