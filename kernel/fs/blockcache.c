@@ -10,30 +10,30 @@
 
 #include "vibeos/blockdev.h"
 
-/* The lock, registered rather than assumed. See the header for why it is one
- * lock for every instance and why it is a registration function.
+/* The lock, registered rather than assumed. See the header for what it has to
+ * be and why it is a registration function.
  *
  * Null until somebody registers one, and that is the host-test arrangement:
  * the tests drive this layer from a single thread against an array, so there
  * is nothing to serialise and nothing to deadlock. On a machine, kmain
  * registers before any filesystem mounts. */
-static void (*g_lock)(void);
-static void (*g_unlock)(void);
+static void (*g_lock)(volatile uint32_t *word);
+static void (*g_unlock)(volatile uint32_t *word);
 
-void vibeos_blockcache_set_lock(void (*lock)(void), void (*unlock)(void)) {
+void vibeos_blockcache_set_lock(void (*lock)(volatile uint32_t *word), void (*unlock)(volatile uint32_t *word)) {
     g_lock = lock;
     g_unlock = unlock;
 }
 
-static void bc_lock(void) {
+static void bc_lock(vibeos_blockcache_t *bc) {
     if (g_lock) {
-        g_lock();
+        g_lock(&bc->lock_word);
     }
 }
 
-static void bc_unlock(void) {
+static void bc_unlock(vibeos_blockcache_t *bc) {
     if (g_unlock) {
-        g_unlock();
+        g_unlock(&bc->lock_word);
     }
 }
 
@@ -115,6 +115,7 @@ int vibeos_blockcache_init(vibeos_blockcache_t *bc, const vibeos_blockdev_t *dev
     bc->evict_failed = 0;
     bc->runs = 0;
     bc->read_runs = 0;
+    bc->lock_word = 0;
     return 0;
 }
 
@@ -160,10 +161,7 @@ static vibeos_block_slot_t *find(vibeos_blockcache_t *bc, uint64_t lba) {
     return 0;
 }
 
-/* A run of consecutive dirty sectors, staged for one write_many. Under the
- * cache's lock, which every flush holds: one buffer serves every cache. */
-#define RUN_MAX 8u   /* 4 KiB: the physical sector of anything current */
-static uint8_t g_run[RUN_MAX * VIBEOS_BLOCK_SIZE];
+#define RUN_MAX VIBEOS_BLOCKCACHE_RUN
 
 static int writeback(vibeos_blockcache_t *bc, vibeos_block_slot_t *s) {
     if (!s->valid || !s->dirty) {
@@ -248,10 +246,10 @@ int vibeos_blockcache_read(vibeos_blockcache_t *bc, uint64_t lba, void *buf) {
     if (bc->dev->sectors != 0u && lba >= bc->dev->sectors) {
         return -1;
     }
-    bc_lock();
+    bc_lock(bc);
     s = fetch(bc, lba, 0);
     if (!s) {
-        bc_unlock();
+        bc_unlock(bc);
         return -1;
     }
     /* Copied out under the lock, not after it. The slot can be evicted and
@@ -259,7 +257,7 @@ int vibeos_blockcache_read(vibeos_blockcache_t *bc, uint64_t lba, void *buf) {
      * outside it is the page cache's old defect wearing different clothes: a
      * lookup that hit and handed back somebody else's bytes. */
     block_copy((uint8_t *)buf, s->data);
-    bc_unlock();
+    bc_unlock(bc);
     return 0;
 }
 
@@ -276,7 +274,7 @@ int vibeos_blockcache_read_many(vibeos_blockcache_t *bc, uint64_t lba, void *buf
     if (bc->dev->sectors != 0u && (lba >= bc->dev->sectors || n > bc->dev->sectors - lba)) {
         return -1;
     }
-    bc_lock();
+    bc_lock(bc);
     while (i < n) {
         vibeos_block_slot_t *s = find(bc, lba + i);
         uint32_t run = 0, k;
@@ -295,14 +293,14 @@ int vibeos_blockcache_read_many(vibeos_blockcache_t *bc, uint64_t lba, void *buf
         }
         if (bc->dev->read_many && run > 1u) {
             if (bc->dev->read_many(bc->dev->ctx, lba + i, out + (uint64_t)i * VIBEOS_BLOCK_SIZE, run) != 0) {
-                bc_unlock();
+                bc_unlock(bc);
                 return -1;
             }
             bc->read_runs++;
         } else {
             for (k = 0; k < run; k++) {
                 if (bc->dev->read(bc->dev->ctx, lba + i + k, out + (uint64_t)(i + k) * VIBEOS_BLOCK_SIZE) != 0) {
-                    bc_unlock();
+                    bc_unlock(bc);
                     return -1;
                 }
             }
@@ -329,7 +327,7 @@ int vibeos_blockcache_read_many(vibeos_blockcache_t *bc, uint64_t lba, void *buf
         }
         i += run;
     }
-    bc_unlock();
+    bc_unlock(bc);
     return 0;
 }
 
@@ -345,15 +343,15 @@ int vibeos_blockcache_write(vibeos_blockcache_t *bc, uint64_t lba, const void *b
     if (bc->dev->sectors != 0u && lba >= bc->dev->sectors) {
         return -1;
     }
-    bc_lock();
+    bc_lock(bc);
     s = fetch(bc, lba, 1);
     if (!s) {
-        bc_unlock();
+        bc_unlock(bc);
         return -1;
     }
     block_copy(s->data, (const uint8_t *)buf);
     s->dirty = 1;
-    bc_unlock();
+    bc_unlock(bc);
     return 0;
 }
 
@@ -424,7 +422,7 @@ int vibeos_blockcache_flush(vibeos_blockcache_t *bc) {
      * writes whole. In slot order its halves went out wherever their slots
      * happened to be, and ext4's power-cut sweep (verify-ext4-powercut.sh)
      * stopped the machine between them: a superblock nobody could read. */
-    bc_lock();
+    bc_lock(bc);
     {
         uint32_t left = dirty_in_order(bc);
 
@@ -446,9 +444,9 @@ int vibeos_blockcache_flush(vibeos_blockcache_t *bc) {
                     left = bc->slots[left - 1u].flush_next;
                 }
                 for (k = 0; k < n; k++) {
-                    block_copy(g_run + k * VIBEOS_BLOCK_SIZE, run[k]->data);
+                    block_copy(bc->run + k * VIBEOS_BLOCK_SIZE, run[k]->data);
                 }
-                if (bc->dev->write_many(bc->dev->ctx, next->lba, g_run, n) != 0) {
+                if (bc->dev->write_many(bc->dev->ctx, next->lba, bc->run, n) != 0) {
                     rc = -1;
                 } else {
                     for (k = 0; k < n; k++) {
@@ -468,7 +466,7 @@ int vibeos_blockcache_flush(vibeos_blockcache_t *bc) {
     if (bc->dev->flush != 0 && bc->dev->flush(bc->dev->ctx) != 0) {
         rc = -1;
     }
-    bc_unlock();
+    bc_unlock(bc);
     return rc;
 }
 
@@ -478,7 +476,7 @@ void vibeos_blockcache_invalidate(vibeos_blockcache_t *bc) {
     if (!bc) {
         return;
     }
-    bc_lock();
+    bc_lock(bc);
     for (i = 0; i < bc->slot_count; i++) {
         bc->slots[i].valid = 0;
         bc->slots[i].dirty = 0;
@@ -488,5 +486,5 @@ void vibeos_blockcache_invalidate(vibeos_blockcache_t *bc) {
     for (i = 0; i < VIBEOS_BLOCKCACHE_BUCKETS; i++) {
         bc->bucket[i] = 0;
     }
-    bc_unlock();
+    bc_unlock(bc);
 }

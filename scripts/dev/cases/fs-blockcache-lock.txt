@@ -1,0 +1,24 @@
+# Each block cache is locked by its own word, and let go of on every way out
+# (M-230): test_blockcache_lock in tests/kernel/kernel_tests.c.
+#
+# Target source: kernel/fs/blockcache.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/blockcache.c scripts/dev/cases/fs-blockcache-lock.txt
+
+### one lock serves every cache
+--- old
+        g_lock(&bc->lock_word);
++++ new
+        static volatile uint32_t one;
+        (void)bc;
+        g_lock(&one);
+
+### a device's error leaves the cache locked
+--- old
+                    bc_unlock(bc);
+                    return -1;
+                }
+            }
++++ new
+                    return -1;
+                }
+            }

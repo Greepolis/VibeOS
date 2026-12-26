@@ -60,6 +60,7 @@ typedef struct {
 } vibeos_blockdev_t;
 
 #define VIBEOS_BLOCKCACHE_BUCKETS 256u
+#define VIBEOS_BLOCKCACHE_RUN 8u   /* 4 KiB: the physical sector of anything current */
 
 /* One cached block. The caller supplies the storage, so this header imposes no
  * allocator and no fixed cache size on the kernel. */
@@ -101,6 +102,9 @@ typedef struct {
     /* The valid slots by LBA, a chain a bucket (slot index plus one, 0 for
      * none): a hit looks at its bucket instead of every slot (#79). */
     uint32_t bucket[VIBEOS_BLOCKCACHE_BUCKETS];
+    volatile uint32_t lock_word;   /* this cache's, taken by what set_lock was given */
+    /* A run of consecutive dirty sectors, staged for one write_many. */
+    uint8_t run[VIBEOS_BLOCKCACHE_RUN * VIBEOS_BLOCK_SIZE];
 } vibeos_blockcache_t;
 
 /* Its own lock, by registration.
@@ -113,17 +117,17 @@ typedef struct {
  * adding a second left one entry's frame beside another entry's key, so a
  * lookup *hit* and returned the pages of a different file.
  *
- * One lock for every cache instance rather than one per instance. There is
- * exactly one below the boot filesystem today, several instances are a
- * multi-volume machine's problem, and a per-instance lock would have to live
- * in the struct - which this header deliberately keeps free of anything the
- * portable layer cannot host-test. If contention between volumes ever
- * measures, that is the moment to split it, and not before.
+ * A word for each cache, handed to the function that takes it (M-230). It was
+ * one lock for all of them, with interrupts off, and it is held while the
+ * device answers: a slow stick stopped every disk's readers, and past the spin
+ * locks' limit the wait was called a deadlock and stopped the machine. The
+ * lock must therefore be one that can be waited for: held with interrupts as
+ * they were, by a task that keeps its core.
  *
  * A registration function rather than a weak symbol, because PE/COFF will not
  * resolve a weak definition living in a different object from its caller and
  * the Windows CI job builds this core with mingw. */
-void vibeos_blockcache_set_lock(void (*lock)(void), void (*unlock)(void));
+void vibeos_blockcache_set_lock(void (*lock)(volatile uint32_t *word), void (*unlock)(volatile uint32_t *word));
 
 /* `slots` must have `slot_count` entries, each with `data` already pointing at
  * VIBEOS_BLOCK_SIZE bytes. Returns 0 on success. */

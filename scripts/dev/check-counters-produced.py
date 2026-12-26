@@ -65,6 +65,10 @@ SOURCE_DIRS = ["kernel", "include"]
 # Adding an entry is a decision. A counter parked here because it is
 # inconvenient is the defect this check exists for, wearing a permission slip.
 EXPECTED_UNPRODUCED = {
+    # Not a counter: the word of a cache's own lock. What writes it is the lock
+    # the kernel registers, through a pointer (M-230).
+    "vibeos_blockcache.lock_word": "a lock word, written through a pointer",
+
     # Declared ahead of the I/O phases that will produce them. docs/io/phases.md
     # names each one; they are here so the reporting exists before the
     # mechanism, which is the order this project's plans use deliberately.

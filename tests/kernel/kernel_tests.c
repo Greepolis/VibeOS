@@ -7455,6 +7455,67 @@ static int test_blockcache_hits(void) {
     return 0;
 }
 
+/* M-230: a cache is locked by its own word, around everything it does, and let
+ * go of on every way out - a refusal and a device's error among them. */
+static volatile uint32_t *g_bcl_word;
+static uint32_t g_bcl_taken, g_bcl_wrong;
+
+static void bcl_lock(volatile uint32_t *word) {
+    g_bcl_wrong += *word != 0u;
+    *word = 1u;
+    g_bcl_word = word;
+    g_bcl_taken++;
+}
+
+static void bcl_unlock(volatile uint32_t *word) {
+    g_bcl_wrong += *word != 1u;
+    *word = 0u;
+}
+
+static int test_blockcache_lock(void) {
+    static uint8_t mem[2][4][VIBEOS_BLOCK_SIZE], buf[2u * VIBEOS_BLOCK_SIZE];
+    static vibeos_blockcache_t bc[2];
+    vibeos_block_slot_t slots[2][4];
+    vibeos_blockdev_t dev;
+    uint32_t i, k, was;
+    int bad = 0;
+
+    memset(&dev, 0, sizeof(dev));
+    dev.read = bct_read;
+    dev.write = bct_write;
+    dev.ctx = &g_bct;
+    dev.sectors = BCT_SECTORS;
+    bct_reset();
+    for (k = 0; k < 2u; k++) {
+        memset(slots[k], 0, sizeof(slots[k]));
+        for (i = 0; i < 4u; i++) {
+            slots[k][i].data = mem[k][i];
+        }
+        if (vibeos_blockcache_init(&bc[k], &dev, slots[k], 4u) != 0) {
+            return -1;
+        }
+    }
+    g_bcl_wrong = 0;
+    vibeos_blockcache_set_lock(bcl_lock, bcl_unlock);
+    for (k = 0; k < 2u; k++) {
+        for (i = 0; i < 7u; i++) {
+            was = g_bcl_taken;
+            switch (i) {
+            case 0: bad |= vibeos_blockcache_read(&bc[k], 1, buf) != 0; break;
+            case 1: bad |= vibeos_blockcache_read_many(&bc[k], 2, buf, 2) != 0; break;
+            case 2: bad |= vibeos_blockcache_write(&bc[k], 1, buf) != 0; break;
+            case 3: bad |= vibeos_blockcache_flush(&bc[k]) != 0; break;
+            case 4: vibeos_blockcache_invalidate(&bc[k]); break;
+            case 5: g_bct.fail_reads = 1; bad |= vibeos_blockcache_read(&bc[k], 1, buf) == 0; break;
+            default: bad |= vibeos_blockcache_read_many(&bc[k], 1, buf, 2) == 0; g_bct.fail_reads = 0; break;
+            }
+            bad |= g_bcl_taken != was + 1u || g_bcl_word != &bc[k].lock_word || bc[k].lock_word != 0u;
+        }
+    }
+    vibeos_blockcache_set_lock(0, 0);
+    return bad || g_bcl_wrong != 0u ? -1 : 0;
+}
+
 /* M-230: which slot is reused, and in which order a flush writes, against a
  * model that keeps the order of use as a plain list. */
 static uint64_t g_bct_order[BCT_SECTORS];
@@ -12814,6 +12875,7 @@ int main(void) {
     RUN_TEST(test_pmm_reserve);
     RUN_TEST(test_blockcache_hits);
     RUN_TEST(test_blockcache_order);
+    RUN_TEST(test_blockcache_lock);
     RUN_TEST(test_blockcache_writeback);
     RUN_TEST(test_blockcache_eviction);
     RUN_TEST(test_blockcache_failures);

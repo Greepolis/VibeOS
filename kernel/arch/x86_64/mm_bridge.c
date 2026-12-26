@@ -1123,16 +1123,8 @@ static hw_lock_t g_cache_lock;
  * different levels, and a lock shared across levels is what would have
  * deadlocked the page cache on its first miss - it allocates a frame, and the
  * frame layer takes its own lock to do it. The ordering here is filesystem,
- * then block cache, then the driver, and never upwards. */
-static hw_lock_t g_blockcache_lock;
-
-static void hw_blockcache_lock(void) {
-    hw_spin_lock_named(&g_blockcache_lock, __func__);
-}
-
-static void hw_blockcache_unlock(void) {
-    hw_spin_unlock(&g_blockcache_lock);
-}
+ * then block cache, then the driver, and never upwards. One for each cache,
+ * and not a spin lock (hw_disk_lock, M-230). */
 
 static void hw_cache_lock(void) {
     hw_spin_lock_named(&g_cache_lock, __func__);
@@ -1605,7 +1597,7 @@ void hw_pmm_bringup(const vibeos_boot_info_t *boot_info) {
              * cache's: they sit at different levels and a shared lock between
              * levels is how the page cache would have deadlocked on its first
              * miss. */
-            vibeos_blockcache_set_lock(hw_blockcache_lock, hw_blockcache_unlock);
+            vibeos_blockcache_set_lock(hw_disk_lock, hw_disk_unlock);
             /* Its own lock, like every other layer here, and for the reason
              * CLAUDE.md gives: sharing the frame layer's would deadlock, since
              * this is called from inside the address-space layer while the
