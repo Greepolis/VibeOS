@@ -758,6 +758,28 @@ static int tf_op_share_page(void *fs, const vibeos_fs_node_t *node, uint64_t off
     return r;
 }
 
+static uint64_t tf_op_next_page(void *fs, const vibeos_fs_node_t *node, uint64_t off) {
+    uint64_t at = ~0ull, idx = off / VIBEOS_TMPFS_PAGE;
+    uint32_t i;
+
+    T->lock();
+    if (tf_from_id(T, node->id, &i) == 0 && tf_is(&T->inode[i], VIBEOS_S_IFREG)) {
+        vibeos_tmpfs_inode_t *in = &T->inode[i];
+
+        while (at == ~0ull && idx * VIBEOS_TMPFS_PAGE < in->size) {
+            uint8_t **slot = tf_slot(T, in, idx, 0);
+
+            if (slot && *slot) {
+                at = idx * VIBEOS_TMPFS_PAGE;
+            }
+            /* No page of pointers there: none of what it would have held. */
+            idx += slot ? 1u : PTRS - (idx - VIBEOS_TMPFS_DIRECT) % PTRS;
+        }
+    }
+    T->unlock();
+    return at;
+}
+
 /* The whole-file path the VFS started with: replace a file's contents, making
  * it if it is not there. */
 static long tf_op_write_file(void *fs, const char *path, const void *buf, uint32_t len) {
@@ -1460,6 +1482,7 @@ static const vibeos_fs_ops_t g_tmpfs_ops = {
     .removexattr = tf_op_removexattr,
     .listxattr = tf_op_listxattr,
     .share_page = tf_op_share_page,
+    .next_page = tf_op_next_page,
 };
 
 const vibeos_fs_ops_t *vibeos_tmpfs_ops(void) {

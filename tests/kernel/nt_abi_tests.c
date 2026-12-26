@@ -6455,6 +6455,8 @@ static void t_section_ex(void) {
     expect(g_kf_aspace_pins == 0, "and no address space is still held");
 }
 
+int nt_guard_touched(uint64_t addr);   /* what the machine's fault asks first; 2: touch it again */
+
 static void t_data_sections(void) {
     vibeos_nt_section_basic_t sb;
     vibeos_nt_memory_basic_t m;
@@ -6508,6 +6510,55 @@ static void t_data_sections(void) {
                      ST(VIBEOS_STATUS_INVALID_PARAMETER_6);
         }
         expect(wrong == 0u, "a section neither reserved nor committed, both, a file by its caller's word, large pages");
+    }
+
+    /* Memory only reserved is the section's to commit, for every view of it
+     * (WO-077). */
+    {
+        uint64_t sr = 0, r1 = 0, r2 = 0, r3 = 0, n1 = 0, n2 = 0, n3 = 0, at, len = 0x2000u;
+        uint32_t old = 0;
+
+        expect(sec_create(&sr, 0, 0x8000u, VIBEOS_NT_PAGE_READWRITE, 0x04000000u, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   sec_map(sr, &r1, ~0ull, &n1, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   sec_map(sr, &r2, ~0ull, &n2, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   vquery(r1, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) && m.state == VIBEOS_NT_MEM_RESERVE &&
+                   m.region_size == 0x8000u && m.protect == 0u && m.type == VIBEOS_NT_MEM_MAPPED &&
+                   m.allocation_protect == VIBEOS_NT_PAGE_READWRITE && kf_poke(r1, &q, 1) != 0 &&
+                   nt_guard_touched(r1) == 0,
+               "a view of memory reserved has nothing in it to touch");
+        at = r1 + 0x1000u;
+        expect(valloc(&at, &len, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READONLY) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   vquery(at, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) && m.state == VIBEOS_NT_MEM_COMMIT &&
+                   m.region_size == 0x2000u && m.protect == VIBEOS_NT_PAGE_READONLY &&
+                   vquery(r1, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) && m.region_size == 0x1000u &&
+                   vquery(r2 + 0x1000u, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   m.state == VIBEOS_NT_MEM_COMMIT && m.region_size == 0x2000u &&
+                   m.protect == VIBEOS_NT_PAGE_READWRITE && m.type == VIBEOS_NT_MEM_MAPPED &&
+                   vquery(r2 + 0x3000u, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   m.state == VIBEOS_NT_MEM_RESERVE && m.region_size == 0x5000u,
+               "pages committed in one view are committed in the other, as that one was mapped");
+        expect(kf_poke(r2 + 0x1000u, &q, 1) == 0 && kf_peek(r1 + 0x1000u, &y, 1) == 0 && y == 'Q',
+               "and are the same pages");
+        at = r1 + 0x5000u;
+        len = 0x1000u;
+        expect(valloc(&at, &len, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   kf_poke(at, &w, 1) == 0 && kf_peek(r2 + 0x5000u, &y, 1) != 0 &&
+                   nt_guard_touched(r2 + 0x5000u) == 2 && kf_peek(r2 + 0x5000u, &y, 1) == 0 && y == 'W' &&
+                   nt_guard_touched(r2 + 0x6000u) == 0,
+               "a touch through the other finds them, and no more than them");
+        at = r1 + 0x6000u;
+        expect(valloc(&at, &len, 0, VIBEOS_NT_MEM_COMMIT, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   vprotect(r2 + 0x6000u, 0x1000u, VIBEOS_NT_PAGE_READONLY, &old) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   old == VIBEOS_NT_PAGE_READWRITE &&
+                   vprotect(r2 + 0x7000u, 0x1000u, VIBEOS_NT_PAGE_READONLY, &old) == ST(VIBEOS_STATUS_NOT_COMMITTED),
+               "so does a protection asked for, and what is not committed has none");
+        expect(sec_unmap(r1) == ST(VIBEOS_STATUS_SUCCESS) && sec_unmap(r2) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   sec_map(sr, &r3, ~0ull, &n3, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   vquery(r3 + 0x5000u, 0, sizeof(m), &m) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   m.state == VIBEOS_NT_MEM_COMMIT && kf_peek(r3 + 0x5000u, &y, 1) == 0 && y == 'W' &&
+                   sec_unmap(r3) == ST(VIBEOS_STATUS_SUCCESS) && nt(VIBEOS_NT_NR_NtClose, sr, 0, 0, 0, 0) ==
+                   ST(VIBEOS_STATUS_SUCCESS) && vibeos_umem_mapped_sweep(ks_ps(ks_current())->mm) == 0u,
+               "the section keeps them when its views have gone, and nothing keeps the section");
     }
 
     /* Copy-on-write: the process's own copy, which nobody else sees. */

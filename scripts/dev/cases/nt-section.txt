@@ -62,9 +62,9 @@
 
 ### views of memory alone are copies, not the section's pages
 --- old
-        rc = own ? vibeos_umem_map_file(me, ps, base, len, file, off, shared, &t)
+        } else if ((rc = own ? vibeos_umem_map_file(me, ps, base, len, file, off, shared, &t)
 +++ new
-        rc = own ? vibeos_umem_map_file(me, ps, base, len, file, off, 0 && shared, &t)
+        } else if ((rc = own ? vibeos_umem_map_file(me, ps, base, len, file, off, 0 && shared, &t)
 
 ### a copy-on-write view shares the section's pages
 --- old
@@ -206,15 +206,9 @@
 
 ### a view goes into the caller whatever process was named (WO-077)
 --- old
-                 : vibeos_umem_map_file_vm(&m->v, ps, base, len, file, off, shared, &t);
+                             : vibeos_umem_map_file_vm(&m->v, ps, base, len, file, off, shared, &t)) != 0) {
 +++ new
-                 : vibeos_umem_map_file(me, ps, base, len, file, off, 1, &t);
-
-### a file's view does not tell what was written of it (WO-077)
---- old
-        } else if (copies || !shared) {
-+++ new
-        } else if (copies && shared) {
+                             : vibeos_umem_map_file(me, ps, base, len, file, off, 1, &t)) != 0) {
 
 ### a view is given any alignment asked for (WO-077)
 --- old
@@ -250,3 +244,21 @@
 --- old
         (void)vibeos_umem_mapped_sweep(ps->mm);   /* its file, if nothing else maps it */
 +++ new
+
+### a view of memory reserved has it all at once
+--- old
+        sec.reserve = o->u.sec.attributes & NT_SEC_RESERVE;
++++ new
+        sec.reserve = 0;
+
+### another view never hears what one has had committed
+--- old
+        next = commit ? off : f->ops->next_page ? f->ops->next_page(f, off) : ~0ull;
++++ new
+        next = commit ? off : ~0ull;
+
+### a page committed is protected in the other view as in the one that asked
+--- old
+        protect = r->alloc_prot & (0xFFu | VIBEOS_NT_PAGE_NOCACHE | VIBEOS_NT_PAGE_WRITECOMBINE);
++++ new
+        protect = VIBEOS_NT_PAGE_READONLY;

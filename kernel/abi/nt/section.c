@@ -333,11 +333,76 @@ static long nt_open_section(uint64_t out, uint64_t want, uint64_t oa) {
     return nt_create_common(&g_nt_section_ops, out, (uint32_t)want, oa, 1, 0, 0);
 }
 
+static int view_pages(vibeos_vmspace_t *v, vibeos_procstate_t *ps, uint64_t start, uint64_t end, int commit) {
+    uint64_t va = start;
+
+    while (va < end) {
+        const vibeos_vma_t *r = vibeos_vma_find(&ps->mm->vmas, va);
+        const uint64_t stop = r && r->base + r->len < end ? r->base + r->len : end;
+        vibeos_file_t *f;
+        uint32_t protect;
+        vibeos_prot_t prot;
+        uint64_t off, next;
+        void *page = 0;
+        int bad;
+
+        if (!r) {
+            return -1;
+        }
+        if (r->state != VIBEOS_VMA_RESERVED || !nt_view_reserves(r)) {
+            va = stop;
+            continue;
+        }
+        f = ps->mm->mapped[r->backing_id - 1u];
+        off = (r->backing_offset & ~VIBEOS_MM_MAPPED_TAG) + (va - r->base);
+        next = commit ? off : f->ops->next_page ? f->ops->next_page(f, off) : ~0ull;
+        if (next - off >= stop - va) {
+            va = stop;
+            continue;
+        }
+        va += next - off;
+        /* As the view was mapped. What may never be written says so in the
+         * region already (VIBEOS_PROT_NOWRITE) and keeps saying it. */
+        protect = r->alloc_prot & (0xFFu | VIBEOS_NT_PAGE_NOCACHE | VIBEOS_NT_PAGE_WRITECOMBINE);
+        (void)nt_prot_to_region(protect, &prot);
+        prot = (vibeos_prot_t)(prot | (r->prot & VIBEOS_PROT_NOWRITE));
+        if (f->ops->share_page(f, next, &page) != 0) {
+            return -1;
+        }
+        bad = ks_map_page_vm(v, va, page, (vibeos_prot_t)((nt_copies(protect) ? prot & ~VIBEOS_PROT_WRITE : prot) |
+                                                          VIBEOS_PROT_SHARED)) != 0;
+        ks_page_unhold(page);
+        if (bad) {
+            return -1;
+        }
+        if (vibeos_vma_change(&ps->mm->vmas, va, 0x1000u, VIBEOS_VMA_CHANGE_PROT | VIBEOS_VMA_CHANGE_STATE, prot,
+                              protect, VIBEOS_VMA_PRESENT) != 0) {
+            (void)vibeos_vmspace_unmap(v, va);
+            ks_tlb_flush_page(va);
+            return -1;
+        }
+        if (nt_copies(protect)) {
+            vibeos_umem_copied_vm(v, va, va + 0x1000u, 1, 1);
+            vibeos_umem_protect_vm(v, va, va + 0x1000u, prot);
+        }
+        va += 0x1000u;
+    }
+    return 0;
+}
+
+int nt_view_settle(vibeos_vmspace_t *v, vibeos_procstate_t *ps, uint64_t start, uint64_t end) {
+    return view_pages(v, ps, start, end, 0);
+}
+
+int nt_view_commit(vibeos_vmspace_t *v, vibeos_procstate_t *ps, uint64_t start, uint64_t end) {
+    return view_pages(v, ps, start, end, 1);
+}
+
 /* A view of a data section: [offset, offset + size) of it, at the address
  * given (a multiple of 64 KiB) or wherever there is room. */
 typedef struct {
     uint64_t size;
-    uint32_t data, shared, protect, of_file;
+    uint32_t data, shared, protect, of_file, reserve;
     uint32_t cache;   /* PAGE_NOCACHE or PAGE_WRITECOMBINE, as the section was made */
 } section_view_t;
 
@@ -432,9 +497,21 @@ static long map_data_view(const section_view_t *sec, nt_mm_t *m, vibeos_file_t *
         if (copies) {
             t.prot = (vibeos_prot_t)(t.prot & ~VIBEOS_PROT_WRITE);
         }
-        rc = own ? vibeos_umem_map_file(me, ps, base, len, file, off, shared, &t)
-                 : vibeos_umem_map_file_vm(&m->v, ps, base, len, file, off, shared, &t);
-        if (rc != 0) {
+        if (sec->reserve) {
+            /* Nothing but the address space: a page is there once the section
+             * has it, which it may already. */
+            t.prot = (vibeos_prot_t)(t.prot & VIBEOS_PROT_NOWRITE);
+            t.user_prot = 0;
+            t.backing = VIBEOS_BACKING_SHARED;
+            t.backing_id = vibeos_umem_mapped_id(ps->mm, file);
+            t.backing_offset = off | VIBEOS_MM_MAPPED_TAG;
+            t.state = VIBEOS_VMA_RESERVED;
+            if (t.backing_id == 0u || vibeos_vmspace_open_low(&m->v, base, base + len) != 0 ||
+                vibeos_vma_insert_like(&ps->mm->vmas, base, len, &t) != 0) {
+                st = VIBEOS_STATUS_NO_MEMORY;
+            }
+        } else if ((rc = own ? vibeos_umem_map_file(me, ps, base, len, file, off, shared, &t)
+                             : vibeos_umem_map_file_vm(&m->v, ps, base, len, file, off, shared, &t)) != 0) {
             st = rc == -VIBEOS_ENOMEM ? VIBEOS_STATUS_NO_MEMORY : nt_status_of_errno(rc);
         } else if (copies && vibeos_vma_change(&ps->mm->vmas, base, len, VIBEOS_VMA_CHANGE_PROT, access, protect,
                                                VIBEOS_VMA_PRESENT) != 0) {
@@ -471,7 +548,7 @@ static long map_data_view(const section_view_t *sec, nt_mm_t *m, vibeos_file_t *
 static long map_view_in(nt_mm_t *m, uint64_t sec_h, uint64_t process, uint64_t base_u, const nt_place_t *at,
                         uint32_t machine, uint64_t offset_u, uint64_t size_u, uint64_t protect) {
     vibeos_file_t *f, *file;
-    section_view_t sec = { 0, 0, 0, 0, 0, 0 };
+    section_view_t sec = { 0, 0, 0, 0, 0, 0, 0 };
     uint64_t want_base = 0, base = 0, size = 0;
     uint32_t st, granted = 0, need = 0;
     nt_ob_t *o;
@@ -495,6 +572,7 @@ static long map_view_in(nt_mm_t *m, uint64_t sec_h, uint64_t process, uint64_t b
         sec.shared = o->u.sec.shared;
         sec.protect = o->u.sec.protect;
         sec.of_file = o->u.sec.attributes & NT_SEC_FILE;
+        sec.reserve = o->u.sec.attributes & NT_SEC_RESERVE;
         sec.cache = ((o->u.sec.attributes & NT_SEC_NOCACHE) ? VIBEOS_NT_PAGE_NOCACHE : 0u) |
                     ((o->u.sec.attributes & NT_SEC_WRITECOMBINE) ? VIBEOS_NT_PAGE_WRITECOMBINE : 0u);
     }

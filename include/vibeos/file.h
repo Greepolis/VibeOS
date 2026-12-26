@@ -160,6 +160,8 @@ typedef struct vibeos_file_ops {
      * vibeos_fs_ops_t.share_page, whose answers these are. A type without the
      * entry has no pages to share. */
     int (*share_page)(vibeos_file_t *f, uint64_t off, void **page);
+    /* The first page at or after `off` that it has already, or ~0. */
+    uint64_t (*next_page)(vibeos_file_t *f, uint64_t off);
     /* A socket: what its calls do (vibeos/sockops.h, docs/abi/ L5). */
     const struct vibeos_sock_ops *sockops;
     /* An NT object type: its name, its access rights and what waiting on it

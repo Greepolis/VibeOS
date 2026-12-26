@@ -2077,6 +2077,7 @@ __declspec(dllimport) uint32_t SearchPathA(const char *, const char *, const cha
 
 /* A file copied through the volume's own name, with its time; a copy that must
  * not replace says "exists"; and what is searched for is found. */
+static const char *view_check(void);
 static const char *copy_check(void) {
     char name[64], found[64], *part = 0;
     int64_t t1 = 0, t2 = 1;
@@ -2109,7 +2110,61 @@ static const char *copy_check(void) {
         SearchPathA("C:\\tmp", "k9", 0, 64u, found, &part) != 0u) {
         return "NT_HELLO_FAIL k32_search_path\n";
     }
-    return DeleteFileA("C:\\tmp\\k") && DeleteFileA("C:\\tmp\\k0") ? directory_check() : "NT_HELLO_FAIL k32_copy_removed\n";
+    return DeleteFileA("C:\\tmp\\k") && DeleteFileA("C:\\tmp\\k0") ? view_check() : "NT_HELLO_FAIL k32_copy_removed\n";
+}
+
+/* A view of a file, below four gigabytes: a page of it is read by the fault
+ * that touches it (M-264), which there has to find the kernel's own map out of
+ * the way. And memory only reserved: a page committed through one view is
+ * found by a touch through the other (WO-077). */
+static const char *view_check(void) {
+    vibeos_nt_mem_address_requirements_t where = { 0, 0x20000FFFull, 0 };
+    vibeos_nt_mem_ext_param_t param = { VIBEOS_NT_MEM_EXT_ADDRESS_REQUIREMENTS, (uint64_t)(uintptr_t)&where };
+    uint64_t h = CreateFileA("C:\\tmp\\kv", 0xC0000000u, 7u, 0, 2u, 0x80u, 0), sec = 0, low = 0, zl = 0, a = 0, za = 0;
+    uint64_t b = 0, zb = 0, at, len = 0x1000u;
+    int64_t size = 0x4000;
+    uint32_t done = 0;
+
+    if (!WriteFile(h, "viewed", 6u, &done, 0) ||
+        NtCreateSection(&sec, 0x000F001Fu, 0, 0, VIBEOS_NT_PAGE_WRITECOPY, 0x08000000u, h) != VIBEOS_STATUS_SUCCESS ||
+        !CloseHandle(h) ||
+        NtMapViewOfSectionEx(sec, VIBEOS_NT_CURRENT_PROCESS, &low, 0, &zl, 0, VIBEOS_NT_PAGE_WRITECOPY, &param, 1u) !=
+            VIBEOS_STATUS_SUCCESS || low + zl > 0x20001000ull ||
+        NtMapViewOfSection(sec, VIBEOS_NT_CURRENT_PROCESS, &a, 0, 0, 0, &za, 1, 0, VIBEOS_NT_PAGE_READONLY) !=
+            VIBEOS_STATUS_SUCCESS || NtClose(sec) != VIBEOS_STATUS_SUCCESS) {
+        return "NT_HELLO_FAIL view_map\n";
+    }
+    if (((volatile char *)(uintptr_t)low)[5] != 'd' || ((volatile char *)(uintptr_t)low)[6] != 0) {
+        return "NT_HELLO_FAIL view_bytes\n";
+    }
+    ((volatile char *)(uintptr_t)low)[0] = 'V';
+    if (((volatile char *)(uintptr_t)a)[0] != 'v' || ((volatile char *)(uintptr_t)low)[0] != 'V' ||
+        NtUnmapViewOfSection(VIBEOS_NT_CURRENT_PROCESS, low) != VIBEOS_STATUS_SUCCESS ||
+        NtUnmapViewOfSection(VIBEOS_NT_CURRENT_PROCESS, a) != VIBEOS_STATUS_SUCCESS || !DeleteFileA("C:\\tmp\\kv")) {
+        return "NT_HELLO_FAIL view_copy\n";
+    }
+    a = za = 0;
+    if (NtCreateSection(&sec, 0x000F001Fu, 0, &size, VIBEOS_NT_PAGE_READWRITE, 0x04000000u, 0) !=
+            VIBEOS_STATUS_SUCCESS ||
+        NtMapViewOfSection(sec, VIBEOS_NT_CURRENT_PROCESS, &a, 0, 0, 0, &za, 1, 0, VIBEOS_NT_PAGE_READWRITE) !=
+            VIBEOS_STATUS_SUCCESS ||
+        NtMapViewOfSection(sec, VIBEOS_NT_CURRENT_PROCESS, &b, 0, 0, 0, &zb, 1, 0, VIBEOS_NT_PAGE_READWRITE) !=
+            VIBEOS_STATUS_SUCCESS) {
+        return "NT_HELLO_FAIL view_reserve\n";
+    }
+    at = a + 0x2000u;
+    if (NtAllocateVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, &at, 0, &len, VIBEOS_NT_MEM_COMMIT,
+                                VIBEOS_NT_PAGE_READWRITE) != VIBEOS_STATUS_SUCCESS) {
+        return "NT_HELLO_FAIL view_commit\n";
+    }
+    *(volatile uint32_t *)(uintptr_t)at = 0x5EC7u;
+    if (*(volatile uint32_t *)(uintptr_t)(b + 0x2000u) != 0x5EC7u ||
+        NtUnmapViewOfSection(VIBEOS_NT_CURRENT_PROCESS, a) != VIBEOS_STATUS_SUCCESS ||
+        NtUnmapViewOfSection(VIBEOS_NT_CURRENT_PROCESS, b) != VIBEOS_STATUS_SUCCESS ||
+        NtClose(sec) != VIBEOS_STATUS_SUCCESS) {
+        return "NT_HELLO_FAIL view_shared\n";
+    }
+    return directory_check();
 }
 
 static const char *heap_volume_check(void) {

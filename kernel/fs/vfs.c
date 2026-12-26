@@ -717,6 +717,17 @@ int vibeos_fs_share_page(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, ui
     }
 }
 
+uint64_t vibeos_fs_next_page(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uint64_t offset) {
+    uint64_t r;
+
+    if (!vibeos_fs_is_mounted(mnt) || !node || !mnt->ops->next_page || !fs_enter(mnt)) {
+        return ~0ull;
+    }
+    r = mnt->ops->next_page(mnt->fs, node, offset);
+    fs_leave(mnt);
+    return r;
+}
+
 int vibeos_fs_create_at(vibeos_fsmount_t *mnt, const char *path, uint32_t mode, vibeos_fs_node_t *out,
                         const vibeos_fs_guard_t *g) {
     int r;

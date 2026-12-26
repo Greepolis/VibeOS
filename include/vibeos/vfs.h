@@ -205,6 +205,9 @@ typedef struct {
      * one that keeps it in clusters on a disk has no page to give, and a
      * mapping of its files is private or refused. */
     int (*share_page)(void *fs, const vibeos_fs_node_t *node, uint64_t offset, void **page);
+    /* The first page at or after `offset` the file has rather than a hole, as
+     * its offset; ~0 for none. Beside share_page, and optional like it. */
+    uint64_t (*next_page)(void *fs, const vibeos_fs_node_t *node, uint64_t offset);
 
     /* The last open description of node `id` has gone (E4-019). A file whose
      * last name was removed while it was open is kept until this - its blocks
@@ -405,6 +408,8 @@ void vibeos_fs_set_written_hook(void (*fn)(const vibeos_fs_node_t *node, const c
 /* -ENODEV from a filesystem that has no pages to share. */
 int vibeos_fs_share_page(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uint64_t offset,
                          void **page);
+/* ~0 from one that has none too. */
+uint64_t vibeos_fs_next_page(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uint64_t offset);
 int vibeos_fs_create(vibeos_fsmount_t *mnt, const char *path, uint32_t mode,
                      vibeos_fs_node_t *out);
 /* A node of `mode`'s type; -EPERM from a filesystem that cannot keep it. */

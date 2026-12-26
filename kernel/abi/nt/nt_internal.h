@@ -269,6 +269,17 @@ const nt_type_t *nt_file_nt_type(void);
 static inline int nt_is_view(const vibeos_vma_t *r) {
     return r->backing != VIBEOS_BACKING_ANON || (r->alloc_prot & VIBEOS_NT_ALLOC_IMAGE) != 0u;
 }
+/* A view of memory that is only reserved (SEC_RESERVE), which is the section's
+ * to commit: a page of it committed through one view is there in every other,
+ * of any process. The section's file says which: it has them. Here a page still
+ * says it is reserved until somebody asks, and nt_view_settle is the asking: it
+ * maps those of [start, end) the section has by now. nt_view_commit gives the
+ * section the rest of them first. 0, or -1 for no memory. Under the mm lock. */
+static inline int nt_view_reserves(const vibeos_vma_t *r) {
+    return r->backing == VIBEOS_BACKING_SHARED && (r->backing_offset & VIBEOS_MM_MAPPED_TAG) != 0u;
+}
+int nt_view_settle(vibeos_vmspace_t *v, vibeos_procstate_t *ps, uint64_t start, uint64_t end);
+int nt_view_commit(vibeos_vmspace_t *v, vibeos_procstate_t *ps, uint64_t start, uint64_t end);
 uint32_t nt_image_name(const char *exe, int win32, uint8_t *out, uint32_t cap);
 /* Ticks of CPU time in the 100 ns Windows counts it in. */
 uint64_t nt_ticks_to_100ns(uint64_t ticks);

@@ -133,6 +133,12 @@ int nt_guard_touched(uint64_t addr) {
     }
     ks_mm_lock(ps);
     r = vibeos_vma_find(&ps->mm->vmas, page);
+    if (r && r->state == VIBEOS_VMA_RESERVED && nt_view_reserves(r)) {
+        (void)nt_view_settle(&v, ps, page, page + 0x1000u);   /* committed through another view? */
+        r = vibeos_vma_find(&ps->mm->vmas, page);
+        ks_mm_unlock(ps);
+        return r && r->state != VIBEOS_VMA_RESERVED ? NT_GUARD_GREW : NT_GUARD_NONE;
+    }
     if (r && r->state != VIBEOS_VMA_RESERVED && (r->user_prot & VIBEOS_NT_PAGE_GUARD)) {
         const uint32_t was = r->user_prot;
 
@@ -154,11 +160,36 @@ int nt_guard_touched(uint64_t addr) {
     return what;
 }
 
+/* A service's buffer in a view whose section reserves: what another view has
+ * had committed is there for the kernel's stores too. */
+static int nt_view_reach(uint64_t base, uint64_t len) {
+    const int me = ks_current();
+    vibeos_procstate_t *ps = ks_ps(me);
+    vibeos_vmspace_t v = ks_vm(me);
+    const vibeos_vma_t *r;
+    int view;
+
+    if (!ps || len == 0u || len > ~0ull - 0xFFFull - base) {
+        return 0;
+    }
+    ks_mm_lock(ps);
+    r = vibeos_vma_find(&ps->mm->vmas, base);
+    view = r && nt_view_reserves(r);
+    if (view) {
+        (void)nt_view_settle(&v, ps, base & ~0xFFFull, NT_PAGE_ROUND(base + len));
+    }
+    ks_mm_unlock(ps);
+    return view;
+}
+
 int nt_stack_reach(uint64_t base, uint64_t len) {
     const uint64_t teb = ks_gs_get(ks_current());
     uint64_t top = 0, bottom = 0, page;
     int grew = 0;
 
+    if (nt_view_reach(base, len)) {
+        return 1;
+    }
     /* The TEB judged by the machine's own question: nt_get64's would come
      * back here for a TEB that is not there. */
     if (len == 0u || !nt_user_there(teb, 0x1800u, 0) || nt_get64(teb + VIBEOS_TEB_STACK_BASE, &top) != 0 ||
@@ -596,10 +627,13 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
             const int shared = r->backing == VIBEOS_BACKING_SHARED;
             const uint32_t kept = r->alloc_prot & (VIBEOS_NT_PAGE_NOCACHE | VIBEOS_NT_PAGE_WRITECOMBINE);
 
-            /* A view is committed already. Of memory alone, committing again
-             * gives it the protection; of a file it is refused (WO-019). */
+            /* A view is committed already, unless its section only reserves. Of
+             * memory alone, committing again gives it the protection; of a file it is refused (WO-019). */
             st = !(r->alloc_prot & VIBEOS_NT_ALLOC_MEMORY_VIEW) ? VIBEOS_STATUS_ALREADY_COMMITTED
                                                                 : nt_protect_allowed(r, protect);
+            if (st == VIBEOS_STATUS_SUCCESS && reserved && nt_view_commit(v, ps, start, end) != 0) {
+                st = VIBEOS_STATUS_NO_MEMORY;
+            }
             if (st == VIBEOS_STATUS_SUCCESS &&
                 vibeos_vma_change(&ps->mm->vmas, start, end - start, VIBEOS_VMA_CHANGE_PROT, prot,
                                   protect | kept /* how it is cached is the section's */,
@@ -1112,6 +1146,10 @@ static long nt_protect_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t 
         return NT_STATUS(VIBEOS_STATUS_ALERTED);
     }
     r = vibeos_vma_find(&ps->mm->vmas, start);
+    if (r && nt_view_reserves(r)) {
+        (void)nt_view_settle(&m->v, ps, start, end);
+        r = vibeos_vma_find(&ps->mm->vmas, start);
+    }
     if (!r || !nt_in_alloc(ps, start, end, r->alloc_base, &reserved)) {
         st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;
     } else if (reserved) {
@@ -1196,6 +1234,10 @@ static long nt_query_virtual_memory_in(nt_mm_t *m, uint64_t process, uint64_t va
         return NT_STATUS(VIBEOS_STATUS_ALERTED);
     }
     r = vibeos_vma_find(&ps->mm->vmas, page);
+    if (r && nt_view_reserves(r)) {
+        (void)nt_view_settle(&m->v, ps, page, nt_alloc_end(ps, r->alloc_base));
+        r = vibeos_vma_find(&ps->mm->vmas, page);
+    }
     if (!r) {
         uint64_t next = ks_user_top();
 
@@ -1249,6 +1291,10 @@ static int nt_vm_reach(nt_mm_t *m, uint64_t va, int write) {
     const vibeos_vma_t *r = vibeos_vma_find(&m->ps->mm->vmas, va);
     const uint64_t *e;
 
+    if (r && nt_view_reserves(r)) {
+        (void)nt_view_settle(&m->v, m->ps, va & ~0xFFFull, (va & ~0xFFFull) + 0x1000u);
+        r = vibeos_vma_find(&m->ps->mm->vmas, va);
+    }
     if (!r || r->state == VIBEOS_VMA_RESERVED || !(r->prot & VIBEOS_PROT_READ) ||
         (write && !(r->prot & VIBEOS_PROT_WRITE))) {
         return -1;
