@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-32 open in 2 registers.
+31 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 22
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 21
 
 | ID | What | Status |
 |---|---|---|
@@ -33,7 +33,6 @@ is [next-steps.md](next-steps.md).
 | M-321 | One gate boot of six (2026-12-11, the #259-#261 run, which changes only which close paths drop POSIX record locks and mq_notify) failed ... | open (one occurrence) |
 | M-322 | One gate boot of six (2026-12-11, the M-208 run, which only rate-limits a fault line) failed `nc_in_not_received`: the guest's `nc -l` printed ... | open (three occurrences; host side: reset by the guest) |
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
-| M-331 | (internal, 2026-12-20) Ubuntu's static BusyBox resolves names by loading glibc's `libnss_dns`, which a production root does not have, so its `wget` and `ping` ... | open |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 10
 
