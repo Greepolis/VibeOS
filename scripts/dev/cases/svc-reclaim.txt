@@ -26,6 +26,6 @@
 
 ### the abandon phase never says it finished
 --- old
-        say4("RECLAIM_ABANDON_OK pushed=", pushed, 0, 0, 0, 0, 0, 0);
+        say4("RECLAIM_ABANDON_OK pushed=", pushed, " waited=", waited, 0, 0, 0, 0);
 +++ new
-        say4("RECLAIM_ABANDON_DONE pushed=", pushed, 0, 0, 0, 0, 0, 0);
+        say4("RECLAIM_ABANDON_DONE pushed=", pushed, " waited=", waited, 0, 0, 0, 0);

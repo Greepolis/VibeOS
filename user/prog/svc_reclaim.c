@@ -196,7 +196,7 @@ static void abandon_phase(void) {
     int64_t pid;
     char c = 0;
     int status = 0;
-    uint32_t i, p, past = 0;
+    uint32_t i, p, past = 0, waited = 0;
 
     if (sys3(SYS_pipe, (uint64_t)(uintptr_t)fds, 0, 0) != 0) {
         say("RECLAIM_FAIL: abandon pipe");
@@ -273,8 +273,26 @@ static void abandon_phase(void) {
         (void)sys3(SYS_exit, 1, 0, 0);
     }
     for (i = 0; i < ABANDON_PUSH_BLOCKS; i++) {
-        int64_t a = sys6(SYS_mmap, 0, BLOCK_BYTES, PROT_READ | PROT_WRITE,
-                         MAP_PRIVATE | MAP_ANONYMOUS, (uint64_t)-1, 0);
+        int64_t a;
+
+        /* Not into the minimum, a 256th of memory: with swap full nothing
+         * comes back until the child has gone, so this waits for that. It
+         * used to push on and take mmap's refusal as the end; a page is made
+         * when it is touched since M-264, and a touch that finds no memory is
+         * a SIGKILL. The sixteen blocks end within a few pages of the mark, so
+         * it was one boot in many. */
+        for (p = 0; p < 1000000u; p++) {
+            if (free_and_total(&free_pages, &total_pages, &swap_pages, &swap_free) != 0 ||
+                free_pages > total_pages / 256u + 2u * BLOCK_PAGES) {
+                break;
+            }
+            waited++;
+        }
+        if (p == 1000000u) {
+            break;
+        }
+        a = sys6(SYS_mmap, 0, BLOCK_BYTES, PROT_READ | PROT_WRITE,
+                 MAP_PRIVATE | MAP_ANONYMOUS, (uint64_t)-1, 0);
 
         if (a <= 0) {
             break;
@@ -309,7 +327,7 @@ static void abandon_phase(void) {
                  0, 0, 0, 0, 0, 0);
             (void)sys3(SYS_exit, 1, 0, 0);
         }
-        say4("RECLAIM_ABANDON_OK pushed=", pushed, 0, 0, 0, 0, 0, 0);
+        say4("RECLAIM_ABANDON_OK pushed=", pushed, " waited=", waited, 0, 0, 0, 0);
     }
 }
 
