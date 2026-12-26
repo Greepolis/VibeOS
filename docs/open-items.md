@@ -6,7 +6,7 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-34 open in 2 registers.
+33 open in 2 registers.
 
 ## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 23
 
@@ -36,12 +36,11 @@ is [next-steps.md](next-steps.md).
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
 | M-331 | (internal, 2026-12-20) Ubuntu's static BusyBox resolves names by loading glibc's `libnss_dns`, which a production root does not have, so its `wget` and `ping` ... | open |
 
-## [Windows personality: open items](implementation_progress/windows_open_items.md) - 11
+## [Windows personality: open items](implementation_progress/windows_open_items.md) - 10
 
 | ID | What | Status |
 |---|---|---|
-| WO-017 | A suspended child has not exec'd its image yet (fork then exec), so memory written or a thread made in it before resume belongs to the forked copy and goes ... | open |
-| WO-077 | `kernel32:virtual` runs to its end: 29,367 tests, 16 failures (557 before a file's owner could open it to execute, 2026-12-25). `ntdll:virtual` has about ten, ... | open |
+| WO-077 | `kernel32:virtual` runs to its end: 29,367 tests, 6 failures (2026-12-26; 16 the day before, 557 before a file's owner could open it to execute). ... | open |
 | WO-086 | Every process's current user is `\Registry\User\.DEFAULT`: there are no tokens to name another (W8 step 3; with SEC) | open |
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
 | WO-097 | No access tokens: OpenProcessToken fails, AdjustTokenPrivileges has nothing to adjust, SetEntriesInAcl and the ACL API are missing (advapi32:registry stops ... | open (with SEC) |

@@ -833,10 +833,9 @@ written when they are measured, not guessed now.
 
 Not reached, and named: a page of a view nobody has touched, and a page in
 swap - the fault that would bring either is the owner's, and the copy reports
-a partial one. And a suspended child has not yet exec'd its image (W6's fork
-then exec), so memory written into it before it is resumed is the forked
-copy's and goes with the exec - which step 2 has to settle before a thread
-can be created in a suspended process and survive.
+a partial one. A suspended child had not yet exec'd its image either (W6's
+fork then exec), so what was written into it went with the exec; since
+2026-12-26 its creator waits until the child is its own image (WO-017).
 
 What the oracle says after step 1 (2026-10-31, `ntdll:thread kernel32:thread
 kernel32:process kernel32:virtual`): `ntdll:thread` and `kernel32:process` as
@@ -996,7 +995,7 @@ stopped them is not identified - left open, not closed.
 | `ntdll:thread` | 23 tests, 0 failures | **20 tests, 0 failures** | - |
 | `kernel32:thread` | 907 tests, 0 failures | **954 tests, 0 failures** | closed (WO-020) |
 | `kernel32:process` | 2,564 tests, 44 failures | stops | WaitForDebugEvent; a process's creator once it has ended |
-| `kernel32:virtual` | rc 5, no summary on Wine either | 29,367 tests, 16 failures, to its end | SEC_RESERVE sections (WO-077) |
+| `kernel32:virtual` | rc 5, no summary on Wine either | 29,367 tests, 6 failures, to its end | SEC_RESERVE sections (WO-077) |
 | `kernel32:power` | 5 tests, 0 failures | **as Wine** | - |
 | `kernel32:generated` | 0 tests | **as Wine** | - |
 | `kernel32:directory` | 104 tests, 0 failures | **107 tests, 27 failures, to its end** | WO-064 |
