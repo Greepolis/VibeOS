@@ -1,0 +1,26 @@
+# A task that has freed its tables no longer names them (M-344).
+#
+# The window was a few hundred instructions wide and seen in one boot of some
+# hundreds, so the case puts the name back and holds it for a while: a fork on
+# another core is given the page meanwhile, and its exec or exit finds a holder
+# that is not one. Expect kernel_reported_problems and frames lost.
+#
+# Target source: kernel/arch/x86_64/task_life.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/task_life.c scripts/dev/cases/arch-exit-cr3-boot.txt build-gcc-Release
+
+### an exiting task's cr3 names its tables after they have been freed
+--- old
+        hw_aspace_destroy(&gone_as);
+        (void)vibeos_teardown_step((uint32_t)dying, VIBEOS_TEARDOWN_ASPACE);
++++ new
+        {
+            uint64_t was = (uint64_t)(uintptr_t)gone_as.pml4;
+            volatile uint32_t spin = 0;
+
+            hw_aspace_destroy(&gone_as);
+            g_tasks[dying].cr3 = was;
+            while (spin < 3000000u) {
+                spin = spin + 1u;
+            }
+        }
+        (void)vibeos_teardown_step((uint32_t)dying, VIBEOS_TEARDOWN_ASPACE);

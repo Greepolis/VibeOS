@@ -1966,6 +1966,12 @@ void hw_task_exit(uint64_t code) {
          * read tables already on their way to the allocator. */
         gone_as = g_tasks[dying].proc.as;
         g_tasks[dying].proc.as.pml4 = 0;
+        /* And its cr3, which this core left above. Kept until the slot was
+         * published, it went on naming the top table after that had been
+         * freed: a fork given the same page was then taken to share it with
+         * this task (hw_aspace_shared_by_other), and its exec left the copy to
+         * a holder that was not one - seventy frames, for good (M-344). */
+        g_tasks[dying].cr3 = 0;
         if (!last) {
             /* A sibling is still running in here. Give up the reference
              * without freeing anything - and clear the pointer, so nothing
@@ -2020,10 +2026,10 @@ void hw_task_exit(uint64_t code) {
 
     /* Now, and not before: the address space is gone, so a parent that reaps
      * this slot the instant it sees the zombie cannot have its child's page
-     * tables pulled out from under it. cr3 goes too, so nothing can be
-     * scheduled on a table that has been freed - the guard in
-     * hw_task_load_cpu_state would catch that, but not being wrong beats
-     * being told. */
+     * tables pulled out from under it. cr3 goes too - a user task's went with
+     * its tables, above - so nothing can be scheduled on a table that has been
+     * freed: the guard in hw_task_load_cpu_state would catch that, but not
+     * being wrong beats being told. */
     if (dying >= 0) {
         hw_spin_lock_named(&g_sched_lock, __func__);
         g_tasks[dying].cr3 = 0;
