@@ -274,6 +274,23 @@ int test_fat(void) {
         expect(vibeos_blockcache_write(&g_bc, FIRST, saved) == 0, "M-242: put the boot sector back");
     }
     {
+        /* M-343: a volume mounted again takes the place it had. */
+        vibeos_fsmount_t again;
+        void *first = 0;
+        uint32_t k, ok = 0;
+
+        vibeos_fat_forget_volumes();
+        for (k = 0; k < 3u * VIBEOS_FS_MOUNTS_MAX; k++) {
+            if (vibeos_fat_fs_driver()->mount(&again, &g_bc, FIRST, SECTORS, 0) != 0) {
+                break;
+            }
+            first = k == 0u ? again.fs : first;
+            ok += again.fs == first;
+            vibeos_fs_unmount(&again);
+        }
+        expect(ok == 3u * VIBEOS_FS_MOUNTS_MAX, "M-343: a volume can be mounted and unmounted for ever");
+    }
+    {
         /* M-243: a volume with one FAT. The table's "second copy" was written
          * at fat_lba + sectors_per_fat - which on such a volume is the root
          * directory - on every allocation. */

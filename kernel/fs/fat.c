@@ -119,6 +119,7 @@ typedef struct {
      * cache directly. A volume that does not know its own device cannot be the
      * second one. */
     vibeos_blockcache_t *cache;
+    uint32_t at_lba;   /* where on it the caller said the volume begins; 0 on the boot volume */
 } fat_fs_t;
 
 /* Volumes, and the one the operation in hand is on.
@@ -143,7 +144,8 @@ typedef struct {
  * second volume ever carries real traffic, and lifting it means threading the
  * parameter after all.
  */
-#define FAT_MAX_VOLUMES 4u
+/* As many as the mount table holds: it is what bounds mounts, not this. */
+#define FAT_MAX_VOLUMES VIBEOS_FS_MOUNTS_MAX
 
 /* quota: none - volumes the kernel mounts; no program adds one. */
 static fat_fs_t g_volumes[FAT_MAX_VOLUMES];
@@ -3056,6 +3058,7 @@ int vibeos_fat_mount(void) {
 void *vibeos_fat_mount_volume(vibeos_blockcache_t *bc,
                                      uint32_t first_lba, uint64_t sectors) {
     fat_fs_t *vol;
+    uint32_t i;
     int r;
 
     if (!bc || first_lba == 0u) {
@@ -3067,11 +3070,19 @@ void *vibeos_fat_mount_volume(vibeos_blockcache_t *bc,
     if (g_volume_count == 0u) {
         g_volume_count = 1u;      /* slot 0 is reserved for the boot volume */
     }
-    if (g_volume_count >= FAT_MAX_VOLUMES) {
+    /* The place this volume had the last time it was mounted, if it was: an
+     * unmount says nothing to the driver, and taking a new one each time left
+     * none after three mounts of the same stick (M-343). */
+    for (i = 1; i < g_volume_count; i++) {
+        if (g_volumes[i].cache == bc && g_volumes[i].at_lba == first_lba) {
+            break;
+        }
+    }
+    if (i >= FAT_MAX_VOLUMES) {
         fs_unlock();
         return 0;
     }
-    vol = &g_volumes[g_volume_count];
+    vol = &g_volumes[i];
     r = fat_mount_on(vol, bc, first_lba, sectors);
     if (r != 0) {
         /* Left out of the count, so a failed mount does not consume a slot and
@@ -3080,16 +3091,18 @@ void *vibeos_fat_mount_volume(vibeos_blockcache_t *bc,
         fs_unlock();
         return 0;
     }
-    g_volume_count++;
+    vol->at_lba = first_lba;
+    if (i == g_volume_count) {
+        g_volume_count++;
+    }
     g_fat_cur = &g_volumes[0];
     fs_unlock();
     return vol;
 }
 
 
-/* Forget every volume but the boot one. For tests: a volume has no unmount,
- * because nothing on a running machine ever takes one away, and a test that
- * formats and mounts in a loop would run out of the four there are. */
+/* Forget every volume but the boot one. For tests: the driver is told of no unmount,
+ * and a test wants its places as they were at boot. */
 void vibeos_fat_forget_volumes(void) {
     uint32_t i;
 
