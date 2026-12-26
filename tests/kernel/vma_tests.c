@@ -429,16 +429,16 @@ int test_vma(void) {
      * fifth. The share is what it was, and with no page to be had the refusal
      * is too. */
     {
-        vibeos_vma_list_t l[6];
+        vibeos_vma_list_t many[6];
         uint32_t k, i, n = 0;
 
         setup();
-        memset(l, 0, sizeof(l));
+        memset(many, 0, sizeof(many));
         vibeos_vma_pool_set_more(more);
         g_more_given = 0;
         g_more_have = 1u;
         for (k = 0; k < 5u; k++) {
-            for (i = 0; anon(&l[k], 0x100000ull + i * 2u * PAGE, PAGE, RW) == 0; i++) {
+            for (i = 0; anon(&many[k], 0x100000ull + i * 2u * PAGE, PAGE, RW) == 0; i++) {
                 n++;
             }
         }
@@ -447,17 +447,17 @@ int test_vma(void) {
             goto fail;
         }
         for (k = 0; k < 5u; k++) {
-            vibeos_vma_clear(&l[k]);
+            vibeos_vma_clear(&many[k]);
         }
         /* A fork's copy is asked for whole. */
         setup();
         g_more_given = 0;
         g_more_have = 4u;
         for (i = 0; i < POOL / 4u; i++) {
-            (void)anon(&l[0], 0x100000ull + i * 2u * PAGE, PAGE, RW);
+            (void)anon(&many[0], 0x100000ull + i * 2u * PAGE, PAGE, RW);
         }
         for (k = 1; k < 6u; k++) {
-            if (vibeos_vma_clone(&l[k], &l[0]) != 0 || walk_count(&l[k]) != POOL / 4u) {
+            if (vibeos_vma_clone(&many[k], &many[0]) != 0 || walk_count(&many[k]) != POOL / 4u) {
                 printf("FAIL:vma a fork's regions find room in a pool that was full\n");
                 goto fail;
             }
