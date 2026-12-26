@@ -147,6 +147,9 @@ typedef struct vibeos_task {
      * suspended, or stopped by the machinery SIGSTOP uses otherwise. And its
      * alert, which an alertable wait takes (step 4). */
     uint32_t nt_suspend;
+    /* Made by NtCreateUserProcess and not yet its own image: cleared by the
+     * child once the exec is done, which is what its creator waits for. */
+    uint8_t nt_spawning;
     uint8_t nt_alerted;
     /* The Windows process that made this one, 0 for none: its parent still
      * once it has ended, when ppid is init's. */

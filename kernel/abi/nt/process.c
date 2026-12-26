@@ -10,8 +10,10 @@
  * ntdll's entry with rcx 3 and the block its parent left it in rdx - the path,
  * the arguments, the environment - and ntdll calls NtCreateUserProcess with
  * a pointer to that address as the first argument, which this side
- * recognises and execs. The parent's copy of the block is freed before it
- * returns; the child has its own. */
+ * recognises and execs. The parent waits for that exec, as vfork's does
+ * (WO-017): what it then does to its child - memory, handles, threads,
+ * registers - it does to the new image, and an image that cannot run is a
+ * refusal rather than a process that ends at once. */
 
 #include "nt_internal.h"
 
@@ -712,6 +714,40 @@ static void spawn_table(const uint64_t *hdr) {
     }
 }
 
+/* The child is its own image: it stops itself, as NtSuspendThread would stop
+ * it on this way out of the kernel, and tells its creator, who lets it go when
+ * it was not to be suspended. In one critical section, so that a creator that
+ * sees the mark gone finds the count there to take. */
+static void spawn_done(int me) {
+    vibeos_siginfo_t why = { 0 };
+
+    why.from = VIBEOS_SIG_FROM_SUSPEND;
+    ks_lock(ks_sched_lock(), __func__);
+    ks_id(me)->nt_suspend = 1u;
+    (void)ks_signal_send(me, VIBEOS_SIGSTOP, &why);
+    __atomic_store_n(&ks_id(me)->nt_spawning, 0u, __ATOMIC_RELEASE);
+    ks_unlock(ks_sched_lock());
+}
+
+/* The creator waits for that. A status: the child's own when its image could
+ * not run. A stop asked of the creator meanwhile is taken on its way out; only
+ * its own end ends the wait. */
+static uint32_t spawn_wait(int slot, uint32_t seq) {
+    const uint64_t dying = 1ull << VIBEOS_SIGKILL;
+    uint32_t code;
+
+    while (ks_seq(slot) == seq && __atomic_load_n(&ks_id(slot)->nt_spawning, __ATOMIC_ACQUIRE)) {
+        if (nt_process_gone(slot, seq, &code)) {
+            return code >= 0xC0000000u ? code : VIBEOS_STATUS_PROCESS_IS_TERMINATING;
+        }
+        if (__atomic_load_n(&ks_id(ks_current())->sig_pending, __ATOMIC_ACQUIRE) & dying) {
+            return VIBEOS_STATUS_THREAD_IS_TERMINATING;
+        }
+        ks_wait_tick();
+    }
+    return ks_seq(slot) == seq ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_PROCESS_IS_TERMINATING;
+}
+
 static int spawn_child(ks_regs_t *frame, uint64_t handle_u, long *result) {
     uint64_t base = 0, hdr[NT_SPAWN_HDR];
     int me = ks_current();
@@ -735,12 +771,13 @@ static int spawn_child(ks_regs_t *frame, uint64_t handle_u, long *result) {
     }
     spawn_table(hdr);
     *result = vibeos_linux_execve(frame, hdr[2], hdr[3], hdr[4]);
-    /* The parent has its handle already; a child whose image cannot run ends
-     * with the status the parent would have been refused with. Run, the
-     * frame is the new image's and the call returns into it. */
+    /* A child whose image cannot run ends with the status its creator is then
+     * refused with. Run, the frame is the new image's and the call returns
+     * into it. */
     if (*result < 0) {
         ks_task_exit_group(nt_status_of_errno(*result));
     }
+    spawn_done(me);
     return 1;
 }
 
@@ -907,8 +944,8 @@ static void spawn_extra_done(const spawn_extra_t *x, int slot, uint64_t info) {
  * theirs; the creator's other handles cross only with
  * PROCESS_CREATE_FLAGS_INHERIT_HANDLES, and then those made inheritable. An
  * image that is not there is refused here, before anything is made. A
- * suspended first thread is stopped as NtSuspendThread stops one, before it
- * reaches the image, and NtResumeThread lets it go. */
+ * suspended first thread is stopped as NtSuspendThread stops one, at the first
+ * instruction of its image, and NtResumeThread lets it go. */
 static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, uint32_t paccess,
                                    uint32_t taccess, uint32_t pflags, uint32_t tflags, uint64_t params,
                                    uint64_t info, uint64_t list) {
@@ -1096,11 +1133,8 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
         nt_free_alloc(base, NT_SPAWN_BYTES);
         return NT_STATUS(st);
     }
-    /* One for a job is held until it is in it: it could have run, and started
-     * others, before. */
     pid = vibeos_linux_fork_win64(frame, self->entry, ((ks_regs_sp(frame) - 4096u) & ~0xFull) - 8u,
-                                  NT_SPAWN_ENTRY_MARK, base, 0,
-                                  job >= 0 || (tflags & NT_THREAD_CREATE_SUSPENDED) != 0u);
+                                  NT_SPAWN_ENTRY_MARK, base, 0);
     if (pid < 0) {
         nt_job_child_join(job, -1, 0);
         nt_free_alloc(base, NT_SPAWN_BYTES);
@@ -1113,14 +1147,20 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
     seq = slot >= 0 ? ks_seq(slot) : 0u;
     ks_unlock(ks_sched_lock());
     ks_irq_on();
-    nt_job_child_join(job, slot, seq);
-    if (job >= 0 && slot >= 0 && (tflags & NT_THREAD_CREATE_SUSPENDED) == 0u) {
-        nt_thread_let_go(slot, seq);
-    }
+    st = slot >= 0 ? spawn_wait(slot, seq) : VIBEOS_STATUS_PROCESS_IS_TERMINATING;
     nt_free_alloc(base, NT_SPAWN_BYTES);
     (void)nt_copy_out(ph, &h, 8u);
-    if (slot < 0) {
-        return NT_STATUS(VIBEOS_STATUS_PROCESS_IS_TERMINATING);
+    /* In its job before it runs an instruction: it could have started others. */
+    nt_job_child_join(job, st == VIBEOS_STATUS_SUCCESS ? slot : -1, seq);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        if (slot >= 0 && st == VIBEOS_STATUS_THREAD_IS_TERMINATING) {
+            nt_process_end(slot, seq, st);   /* nobody will let it go */
+        }
+        vibeos_linux_reap((uint32_t)pid);
+        return NT_STATUS(st);
+    }
+    if ((tflags & NT_THREAD_CREATE_SUSPENDED) == 0u) {
+        nt_thread_let_go(slot, seq);
     }
     child = slot;
     r = nt_create_common(&g_nt_process_ops, ph, paccess ? paccess : NT_PROCESS_ALL_ACCESS, 0, 0,

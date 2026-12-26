@@ -267,6 +267,10 @@ static const uint8_t g_untouched[0x3000] = { [0 ... 0x2FFF] = 0x5Au };   /* WO-0
 static volatile uint64_t g_thread_saw;
 static volatile uint64_t g_thread_teb, g_thread_self;
 
+/* What a creator writes into its suspended child: the child's own image has it
+ * when it runs (WO-017). */
+static volatile uint32_t g_from_creator;
+
 static uint32_t thread_routine(void *param) {
     g_thread_teb = vibeos_nt_teb();
     g_thread_self = vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_SELF);   /* gone with the thread */
@@ -2333,7 +2337,7 @@ static const char *process_check(void) {
     (void)NtClose(ph);
     /* Suspended, it has not ended a second later - long enough, under TCG, for
      * a child that was not stopped to have run and exited; resumed, it ends
-     * with 42. */
+     * with 42 and what was written into its image meanwhile. */
     {
         int64_t wait1s = -10000000;
         uint32_t prev = 0;
@@ -2407,11 +2411,20 @@ static const char *process_check(void) {
                 return "NT_HELLO_FAIL remote_memory_image\n";
             }
         }
+        {
+            const uint32_t seven = 7u;
+            uint64_t moved = 0;
+
+            if (NtWriteVirtualMemory(ph, (uint64_t)(uintptr_t)&g_from_creator, &seven, sizeof(seven), &moved) !=
+                VIBEOS_STATUS_SUCCESS) {
+                return "NT_HELLO_FAIL process_suspended_image\n";
+            }
+        }
         if (NtResumeThread(th, &prev) != VIBEOS_STATUS_SUCCESS || prev != 1u ||
             NtWaitForSingleObject(ph, 0, 0) != VIBEOS_STATUS_SUCCESS ||
             NtQueryInformationProcess(ph, VIBEOS_NT_PROCESS_BASIC_INFORMATION, &pbi, sizeof(pbi), 0) !=
                 VIBEOS_STATUS_SUCCESS ||
-            pbi.exit_status != 42u) {
+            pbi.exit_status != 49u) {
             return "NT_HELLO_FAIL process_resume\n";
         }
         (void)NtClose(th);
@@ -2456,7 +2469,7 @@ int nt_hello_start(void) {
         return fail("NT_HELLO_FAIL peb\n");
     }
     if (is_child(peb)) {
-        (void)NtTerminateProcess(VIBEOS_NT_CURRENT_PROCESS, 42u);
+        (void)NtTerminateProcess(VIBEOS_NT_CURRENT_PROCESS, 42u + g_from_creator);
     }
     if (is_child_as(peb, " told!")) {
         (void)NtTerminateProcess(VIBEOS_NT_CURRENT_PROCESS, told_child());

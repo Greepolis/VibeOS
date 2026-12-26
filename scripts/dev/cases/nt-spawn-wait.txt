@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A creator waits until its child is its own image (WO-017), and a child that
+# could not be is refused and reaped (WO-017). Host test: t_spawn_waits in
+# tests/kernel/nt_abi_tests.c.
+# Target source: kernel/abi/nt/process.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/process.c scripts/dev/cases/nt-spawn-wait.txt
+
+### the creator does not wait for the exec
+--- old
+    while (ks_seq(slot) == seq && __atomic_load_n(&ks_id(slot)->nt_spawning, __ATOMIC_ACQUIRE)) {
++++ new
+    while (0) {
+
+### a child that could not run is told of as one that ended
+--- old
+            return code >= 0xC0000000u ? code : VIBEOS_STATUS_PROCESS_IS_TERMINATING;
++++ new
+            return VIBEOS_STATUS_PROCESS_IS_TERMINATING;
+
+### a child that could not run is left a zombie
+--- old
+        vibeos_linux_reap((uint32_t)pid);
+        return NT_STATUS(st);
++++ new
+        return NT_STATUS(st);
+
+### a child that was not to be suspended is not let go
+--- old
+    if ((tflags & NT_THREAD_CREATE_SUSPENDED) == 0u) {
++++ new
+    if (0) {

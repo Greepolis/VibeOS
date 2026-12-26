@@ -3031,6 +3031,39 @@ static void t_spawn_extra(void) {
            "the image's name is the attribute's");
 }
 
+/* What the child does while its creator waits: becomes its own image and holds
+ * itself (spawn_done), or could not. */
+static uint32_t g_spawn_fails, g_spawn_waits;
+static void spawn_execs(void) {
+    uint32_t i;
+
+    for (i = 0; i < ks_slots(); i++) {
+        if (ks_id((int)i)->nt_spawning && vibeos_task_state(i) == VIBEOS_TASK_READY) {
+            g_spawn_waits++;
+            if (g_spawn_fails) {
+                ks_id((int)i)->exit_code = g_spawn_fails;
+                (void)ks_set_state((int)i, VIBEOS_TASK_ZOMBIE, "test");
+            } else {
+                ks_id((int)i)->nt_suspend = 1u;
+                ks_id((int)i)->nt_spawning = 0u;
+            }
+        }
+    }
+}
+
+/* The children of `me`, and one of them. */
+static uint32_t spawned_of(int me, int *one) {
+    uint32_t i, n = 0;
+
+    for (i = 0; i < ks_slots(); i++) {
+        if ((int)i != me && vibeos_task_state(i) != VIBEOS_TASK_FREE && ks_id((int)i)->ppid == ks_id(me)->pid) {
+            *one = (int)i;
+            n++;
+        }
+    }
+    return n;
+}
+
 /* A child is started before its handles are made, and the caller may have no
  * room for them: it is told there is no process, and there is none (M-293). */
 static void t_spawn_quota(void) {
@@ -3058,6 +3091,8 @@ static void t_spawn_quota(void) {
     for (i = 0; i < 300u && r == ST(VIBEOS_STATUS_SUCCESS); i++) {
         r = create_event(&h, VIBEOS_EVENT_ALL_ACCESS, 0, VIBEOS_NT_NOTIFICATION_EVENT, 0);
     }
+    g_spawn_waits = 0;
+    kf_on_wait(spawn_execs);
     r = spawn_with(params, 0, 0, 0, 0);
     expect(r == ST(VIBEOS_STATUS_QUOTA_EXCEEDED), "no room for a handle to the child");
     for (pid = 1; pid < 65536u; pid++) {
@@ -3069,6 +3104,52 @@ static void t_spawn_quota(void) {
         }
     }
     expect(kids == 1u && left == 0u, "and the child that was started is ended");
+}
+
+/* The creator waits until its child is its own image (WO-017): what it does to
+ * a suspended one before letting it go is done to that, and an image that
+ * cannot run is a refusal. */
+static void t_spawn_waits(void) {
+    static const char image[] = "\\??\\C:\\win\\kid.exe";
+    const uint32_t n = (uint32_t)sizeof(image) - 1u;
+    uint64_t params, name;
+    const int me = fresh(59);
+    int kid = -1;
+    uint32_t i;
+    uint8_t *p;
+
+    kf_fs_add("/win", 0, 0, 1);
+    kf_fs_add("/win/kid.exe", "MZ", 2, 0);
+    params = kf_ualloc(VIBEOS_RUPP_SIZE);
+    name = kf_ualloc(2u * n);
+    ks_image(me)->entry = kf_ualloc(16);
+    p = (uint8_t *)kf_uptr(params);
+    memset(p, 0, VIBEOS_RUPP_SIZE);
+    p[VIBEOS_RUPP_FLAGS] = VIBEOS_RUPP_FLAG_NORMALIZED;
+    for (i = 0; i < n; i++) {
+        ((uint16_t *)kf_uptr(name))[i] = (uint16_t)(uint8_t)image[i];
+    }
+    p[VIBEOS_RUPP_IMAGE_PATH] = p[VIBEOS_RUPP_IMAGE_PATH + 2u] = (uint8_t)(2u * n);
+    memcpy(&p[VIBEOS_RUPP_IMAGE_PATH + 8u], &name, 8u);
+
+    g_spawn_waits = 0;
+    kf_on_wait(spawn_execs);
+    expect(spawn_with(params, 0, 1u /* suspended */, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) && g_spawn_waits == 1u &&
+               spawned_of(me, &kid) == 1u && !ks_id(kid)->nt_spawning && ks_id(kid)->nt_suspend == 1u,
+           "a child made suspended is its own image already, and stays stopped");
+    (void)ks_set_state(kid, VIBEOS_TASK_ZOMBIE, "test");
+    vibeos_linux_reap(ks_id(kid)->pid);
+    kf_on_wait(spawn_execs);
+    expect(spawn_with(params, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) && g_spawn_waits == 2u &&
+               spawned_of(me, &kid) == 1u && ks_id(kid)->nt_suspend == 0u,
+           "one that was not is let go once it is");
+    (void)ks_set_state(kid, VIBEOS_TASK_ZOMBIE, "test");
+    vibeos_linux_reap(ks_id(kid)->pid);
+    g_spawn_fails = VIBEOS_STATUS_INVALID_IMAGE_FORMAT;
+    kf_on_wait(spawn_execs);
+    expect(spawn_with(params, 0, 0, 0, 0) == ST(VIBEOS_STATUS_INVALID_IMAGE_FORMAT) && spawned_of(me, &kid) == 0u,
+           "an image that cannot run is refused with why, and leaves no child");
+    g_spawn_fails = 0;
 }
 
 /* ThreadNameInformation: what a thread is called (WO-020). */
@@ -7384,6 +7465,7 @@ int test_nt_abi(void) {
     t_remote_thread();
     t_spawn_extra();
     t_spawn_quota();
+    t_spawn_waits();
     t_thread_name();
     t_thread_info();
     t_timers();

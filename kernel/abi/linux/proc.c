@@ -211,6 +211,7 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
      * process that wants its helper reaped by its own parent asks for. */
     child->ppid = (flags & LINUX_CLONE_PARENT) ? parent->ppid : parent->tgid;
     child->nt_creator = win64 ? parent->tgid : 0u;
+    child->nt_spawning = win64 ? 1u : 0u;
     child->pgid = parent->pgid;
     child->sid = parent->sid;
     child->signal_stopped = 0;
@@ -317,21 +318,6 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
         long pid = (long)child->pid;
         uint32_t seq = ks_seq(idx);
 
-        /* Asked to start stopped (W6's CREATE_SUSPENDED): pending before it is
-         * ready, or a fast child ran to its end first - clang Debug's CI boot.
-         * Not earlier: the child's pending set is cleared above. */
-        if (win64 && win64[5]) {
-            /* Under the scheduler's lock, as every signal to another task is
-             * raised (M-215): the instrument in hw_signal_send named this. */
-            ks_lock(ks_sched_lock(), __func__);
-            /* As NtSuspendThread, count and all: the thread, not its process. */
-            vibeos_siginfo_t why = { 0 };
-
-            why.from = VIBEOS_SIG_FROM_SUSPEND;
-            child->nt_suspend = 1u;
-            (void)ks_signal_send(idx, VIBEOS_SIGSTOP, &why);
-            ks_unlock(ks_sched_lock());
-        }
         (void)ks_set_state(idx, VIBEOS_TASK_READY, __func__);
         ks_mark_ready(idx, "fork");
         /* CLONE_VFORK: this thread waits until the child has exec'd or ended,
@@ -1901,8 +1887,8 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
 /* ---- for the NT personality (docs/abi/windows.md W6) ------------------------------- */
 
 long vibeos_linux_fork_win64(const ks_regs_t *frame, uint64_t ip, uint64_t sp, uint64_t a0,
-                             uint64_t a1, uint64_t a2, int stopped) {
-    const uint64_t w[6] = { ip, sp, a0, a1, a2, (uint64_t)(stopped != 0) };
+                             uint64_t a1, uint64_t a2) {
+    const uint64_t w[5] = { ip, sp, a0, a1, a2 };
 
     return linux_fork_core(frame, VIBEOS_SIGCHLD, 0, 0, 0, 0, 0, 0, w);
 }
@@ -1915,7 +1901,7 @@ long vibeos_linux_execve(ks_regs_t *frame, uint64_t path, uint64_t argv, uint64_
 void vibeos_linux_reap(uint32_t pid) {
     linux_waited_t w;
 
-    (void)linux_wait_child(LINUX_P_PID, pid, LINUX_WNOHANG, 1, &w);
+    (void)linux_wait_child(LINUX_WAIT_PID, pid, LINUX_WNOHANG | LINUX_WEXITED, 1, &w);
 }
 
 static long linux_sys_prctl(uint64_t op, uint64_t arg, uint64_t rest) {
