@@ -12,5 +12,7 @@
 ### a user context's rsp is judged again
 --- old
     if (!bad && c->cs == VIBEOS_HW_KERNEL_CS &&
+        ((c->rsp >> 47)
 +++ new
     if (!bad && (1 || c->cs == VIBEOS_HW_KERNEL_CS) &&
+        ((c->rsp >> 47)

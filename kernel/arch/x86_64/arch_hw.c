@@ -227,16 +227,16 @@ int g_net_up;
  * enabled, a handler wanting this lock would spin forever against the code it
  * interrupted. g_exec_lock qualifies - execve is its only user. */
 void hw_spin_lock_preemptible(hw_lock_t *lock) {
-    while (__sync_lock_test_and_set(&lock->locked, 1)) {
-        while (lock->locked) {
-            __asm__ __volatile__("pause" ::: "memory");
-        }
+    const uint64_t since = hw_tsc();
+
+    while (!hw_lock_try((volatile uint32_t *)&lock->locked, since)) {
+        hw_lock_wait((volatile uint32_t *)&lock->locked, since);
     }
     lock->flags = 0;
 }
 
 void hw_spin_unlock_preemptible(hw_lock_t *lock) {
-    __sync_lock_release(&lock->locked);
+    hw_lock_give((volatile uint32_t *)&lock->locked);
 }
 
 int hw_current_task(void) {
@@ -307,6 +307,114 @@ int hw_spin_depth(void) {
     const uint32_t cpu = vibeos_x86_64_cpu_id();
 
     return cpu < VIBEOS_HW_MAX_CPUS ? (int)g_spin_depth[cpu] : 1;
+}
+
+/* The locks that are held across a disk's answer: a mount's, the FAT driver's,
+ * a block cache's, exec's (M-241). A word: HELD, and OWED when somebody has
+ * waited for more than a millisecond.
+ *
+ * Whoever waits halts, and a halted core takes far longer to come back than the
+ * task that let go takes to ask again: with only HELD, one that went from
+ * operation to operation kept everybody else out for as long as it had work.
+ * So a word that is owed is left alone by whoever has not waited as long. That
+ * is a millisecond at most, after which the newcomer is owed it too - never a
+ * wait for one particular task, which may be on no core at all. OWED is set
+ * only by a task that goes on waiting until it has the lock, and taking the
+ * lock clears it, so it cannot be left behind. */
+#define HW_LOCK_HELD 1u
+#define HW_LOCK_OWED 2u
+
+static uint32_t g_lock_sleepers;
+
+static int hw_lock_owed_to(uint64_t since) {
+    return hw_tsc() - since > g_tsc_hz / 1000u;
+}
+
+int hw_lock_try(volatile uint32_t *word, uint64_t since) {
+    uint32_t v = __atomic_load_n(word, __ATOMIC_RELAXED);
+
+    if (v & HW_LOCK_HELD) {
+        if (!(v & HW_LOCK_OWED) && hw_lock_owed_to(since)) {
+            __atomic_or_fetch(word, HW_LOCK_OWED, __ATOMIC_RELAXED);
+        }
+        return 0;
+    }
+    if ((v & HW_LOCK_OWED) && !hw_lock_owed_to(since)) {
+        return 0;
+    }
+    return __atomic_compare_exchange_n(word, &v, HW_LOCK_HELD, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
+
+/* One look's worth of waiting. A tenth of a millisecond of spinning, which is
+ * more than a lookup in memory takes, and then the core is given away: halted
+ * with interrupts on, so the timer can hand it to another task, until the lock
+ * is released or a tick has passed. Every one of these used to spin through the
+ * holder's journal commit, a system call with its interrupts masked.
+ *
+ * Only a task on its own stack can wait like this (hw_may_switch_here); anybody
+ * else goes on spinning. */
+void hw_lock_wait(volatile uint32_t *word, uint64_t since) {
+    uint64_t rflags;
+
+    hw_tlb_service_flush();   /* the holder may be waiting for this core's */
+    __asm__ __volatile__("pause" ::: "memory");
+    if (hw_tsc() - since < g_tsc_hz / 10000u || !hw_may_switch_here()) {
+        return;
+    }
+    __asm__ __volatile__("pushfq; popq %0; cli" : "=r"(rflags) : : "memory");
+    __atomic_add_fetch(&g_lock_sleepers, 1u, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&hw_this_cpu()->parked, 1u, __ATOMIC_SEQ_CST);
+    if (*word & HW_LOCK_HELD) {
+        __atomic_add_fetch(&vibeos_task_stats()->lock_sleeps, 1u, __ATOMIC_RELAXED);
+        __asm__ __volatile__("sti; hlt; cli" ::: "memory");
+    }
+    __atomic_store_n(&hw_this_cpu()->parked, 0u, __ATOMIC_RELEASE);
+    __atomic_sub_fetch(&g_lock_sleepers, 1u, __ATOMIC_RELAXED);
+    if (rflags & 0x200ull) {
+        __asm__ __volatile__("sti" ::: "memory");
+    }
+}
+
+/* The exchange is a full fence, which is what makes one of the two see the
+ * other: a sleeper that counted itself reads the word, this reads the count. */
+void hw_lock_give(volatile uint32_t *word) {
+    __atomic_and_fetch(word, ~HW_LOCK_HELD, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&g_lock_sleepers, __ATOMIC_RELAXED) != 0u) {
+        hw_end_parks();
+    }
+}
+
+/* A block cache's lock (M-230): held while the device answers, with interrupts
+ * as they were, and waited for as above. Taken and counted in one step, so the
+ * scheduler never finds a holder it does not know of and leaves it its core
+ * (M-146, M-167): a mount's lock does the same and also remembers who has it,
+ * which is a table to search and too much for every block read. */
+void hw_disk_lock(volatile uint32_t *word) {
+    const uint64_t since = hw_tsc();
+
+    for (;;) {
+        uint64_t flags = vibeos_x86_64_irq_save();
+
+        if (hw_lock_try(word, since)) {
+            if (hw_current_task() >= 0) {
+                g_tasks[hw_current_task()].disk_locks++;
+            }
+            vibeos_x86_64_irq_restore(flags);
+            return;
+        }
+        vibeos_x86_64_irq_restore(flags);
+        hw_lock_wait(word, since);
+    }
+}
+
+void hw_disk_unlock(volatile uint32_t *word) {
+    uint64_t flags = vibeos_x86_64_irq_save();
+
+    if (hw_current_task() >= 0 && g_tasks[hw_current_task()].disk_locks != 0u) {
+        g_tasks[hw_current_task()].disk_locks--;
+    }
+    hw_lock_give(word);
+    vibeos_x86_64_irq_restore(flags);
 }
 
 void hw_spin_lock_named(hw_lock_t *lock, const char *fn) {
@@ -1779,22 +1887,19 @@ static void hw_device_table(void) {
 /* ---- what the FAT driver takes from this machine (vibeos/fat.h) ------------------
  *
  * The driver is portable since docs/abi/ L1 step 4; these three were written
- * inside it while it lived here. The lock is the one it always had: a spin
- * that does not mask interrupts, because a two-megabyte read under a lock
- * that did was indistinguishable from a hang (CLAUDE.md), and its callers are
- * syscalls, which run with them masked already. */
-static volatile int g_fat_lock;
+ * inside it while it lived here. The lock does not mask interrupts, because a
+ * two-megabyte read under one that did was indistinguishable from a hang
+ * (CLAUDE.md). It is waited for as a mount's is, and its holder is known to the
+ * scheduler in the same way: until M-241 it was a spin of its own, which a
+ * holder taken off its core could leave with nobody to end it (M-146). */
+static volatile uint32_t g_fat_lock;
 
 static void hw_fat_lock(void) {
-    while (__sync_lock_test_and_set(&g_fat_lock, 1)) {
-        while (g_fat_lock) {
-            __asm__ __volatile__("pause" ::: "memory");
-        }
-    }
+    hw_vfs_mount_lock(&g_fat_lock);
 }
 
 static void hw_fat_unlock(void) {
-    __sync_lock_release(&g_fat_lock);
+    hw_vfs_mount_unlock(&g_fat_lock);
 }
 
 /* A mount's lock, for the drivers that ask the VFS to serialise them
@@ -1810,7 +1915,8 @@ static void hw_fat_unlock(void) {
 /* One for every mount the table can hold: sixteen left the seventeenth
  * mount's lock unnamed and so unguarded by the scheduler (M-167). */
 /* And two words to a mount since #195: its driver's and its names'. */
-#define HW_MNT_HOLDERS (2u * VIBEOS_FS_MOUNTS_MAX)
+/* And the FAT driver's own, and the one mounting takes. */
+#define HW_MNT_HOLDERS (2u * VIBEOS_FS_MOUNTS_MAX + 2u)
 typedef struct {
     volatile uint32_t *word;
     int32_t slot;
@@ -1862,7 +1968,7 @@ void hw_vfs_mount_lock(volatile uint32_t *word) {
     for (;;) {
         uint64_t flags = vibeos_x86_64_irq_save();
 
-        if (!__sync_lock_test_and_set(word, 1u)) {
+        if (hw_lock_try(word, start)) {
             if ((h = hw_mnt_holder(word, 1)) != 0) {
                 h->slot = hw_current_task();
                 h->cpu = vibeos_x86_64_cpu_id();
@@ -1872,30 +1978,28 @@ void hw_vfs_mount_lock(volatile uint32_t *word) {
             return;
         }
         vibeos_x86_64_irq_restore(flags);
-        while (*word) {
-            __asm__ __volatile__("pause" ::: "memory");
-            if (!said && hw_tsc() - start > HW_MNT_WAIT_TSC) {
-                const hw_mnt_holder_t *o = hw_mnt_holder(word, 0);
-                int32_t slot = o ? o->slot : -1;
+        hw_lock_wait(word, start);
+        if (!said && hw_tsc() - start > HW_MNT_WAIT_TSC) {
+            const hw_mnt_holder_t *o = hw_mnt_holder(word, 0);
+            int32_t slot = o ? o->slot : -1;
 
-                said = 1;
-                vibeos_x86_64_serial_lock();
-                vibeos_x86_64_serial_puts("[VFS] MOUNT_LOCK_WAIT cpu=0x");
-                vibeos_x86_64_serial_print_hex((uint64_t)vibeos_x86_64_cpu_id());
-                vibeos_x86_64_serial_puts(" holder_slot=0x");
-                vibeos_x86_64_serial_print_hex((uint64_t)(int64_t)slot);
-                vibeos_x86_64_serial_puts(" holder_pid=0x");
-                vibeos_x86_64_serial_print_hex(slot >= 0 ? hw_task_pid_of(&g_tasks[slot]) : 0u);
-                vibeos_x86_64_serial_puts(" holder_state=");
-                vibeos_x86_64_serial_puts(slot >= 0 ? vibeos_task_state_name(vibeos_task_state((uint32_t)slot))
-                                                    : "unknown");
-                vibeos_x86_64_serial_puts(" holder_cpu=0x");
-                vibeos_x86_64_serial_print_hex(o ? o->cpu : 0u);
-                vibeos_x86_64_serial_puts(" held_ticks=0x");
-                vibeos_x86_64_serial_print_hex(o ? g_timer_ticks - o->since : 0u);
-                vibeos_x86_64_serial_puts("\n");
-                vibeos_x86_64_serial_unlock();
-            }
+            said = 1;
+            vibeos_x86_64_serial_lock();
+            vibeos_x86_64_serial_puts("[VFS] MOUNT_LOCK_WAIT cpu=0x");
+            vibeos_x86_64_serial_print_hex((uint64_t)vibeos_x86_64_cpu_id());
+            vibeos_x86_64_serial_puts(" holder_slot=0x");
+            vibeos_x86_64_serial_print_hex((uint64_t)(int64_t)slot);
+            vibeos_x86_64_serial_puts(" holder_pid=0x");
+            vibeos_x86_64_serial_print_hex(slot >= 0 ? hw_task_pid_of(&g_tasks[slot]) : 0u);
+            vibeos_x86_64_serial_puts(" holder_state=");
+            vibeos_x86_64_serial_puts(slot >= 0 ? vibeos_task_state_name(vibeos_task_state((uint32_t)slot))
+                                                : "unknown");
+            vibeos_x86_64_serial_puts(" holder_cpu=0x");
+            vibeos_x86_64_serial_print_hex(o ? o->cpu : 0u);
+            vibeos_x86_64_serial_puts(" held_ticks=0x");
+            vibeos_x86_64_serial_print_hex(o ? g_timer_ticks - o->since : 0u);
+            vibeos_x86_64_serial_puts("\n");
+            vibeos_x86_64_serial_unlock();
         }
     }
 }
@@ -1907,7 +2011,7 @@ void hw_vfs_mount_unlock(volatile uint32_t *word) {
     if (h) {
         h->slot = -1;
     }
-    __sync_lock_release(word);
+    hw_lock_give(word);
     vibeos_x86_64_irq_restore(flags);
 }
 
@@ -1920,6 +2024,9 @@ void hw_vfs_mount_unlock(volatile uint32_t *word) {
 int hw_task_holds_mount_lock(int slot) {
     uint32_t i;
 
+    if (g_tasks[slot].disk_locks != 0u) {
+        return 1;   /* a block cache's: hw_disk_lock */
+    }
     for (i = 0; i < HW_MNT_HOLDERS; i++) {
         if (g_mnt_holders[i].word != 0 && g_mnt_holders[i].slot == slot) {
             return 1;

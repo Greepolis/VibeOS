@@ -246,6 +246,18 @@ asking *whose* the wrong bytes were - another block's, so two writers - and
 then looking for a second lock instead of a missing one. Share such an object
 by pointer; `mount_copied` counts an operation through a copy.
 
+**Opening interrupts asks which stack you are on.** The first lock wait that
+halted (M-241) checked for a task, no spin lock and no interrupt handler, and
+stopped three boots in nine with nothing in the log. An exit makes its successor
+current and then takes the old address space down, still on the old stack; a
+wait there let a tick save the dying task's frame as the successor's, and that
+task later returned into whatever the stack had become - one core reached the
+AP trampoline that way and faulted three times over. Any new `sti` that is not
+on the way out asks `hw_may_switch_here`. What named it was the core the wedge
+report could *not* read: QEMU prints EIP and not RIP for a core outside 64-bit
+code, and the report showed zeros; `VM status: paused (shutdown)` says it in
+one line now.
+
 ## Sharp edges in the code
 
 **A syscall handler reaches the kernel through `vibeos/ksvc.h` and nothing

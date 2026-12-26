@@ -132,6 +132,8 @@ void vibeos_task_print_stats(void) {
     view_hex(s->slice_kept_alone);
     vibeos_x86_64_serial_puts(" kept_for_mount_lock=0x");
     view_hex(s->kept_for_mount_lock);
+    vibeos_x86_64_serial_puts(" lock_sleeps=0x");
+    view_hex(s->lock_sleeps);
     vibeos_x86_64_serial_puts(" exit_migrated=0x");
     view_hex(s->exit_migrated);
     vibeos_x86_64_serial_puts(" exit_drained_late=0x");

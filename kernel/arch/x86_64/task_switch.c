@@ -809,6 +809,32 @@ void hw_task_load_cpu_state(int idx) {
  * rflags bits that are not negotiable (bit 1 is always set; IF must be on or
  * the task can never be preempted again). Anything else a task may legitimately
  * hold. */
+/* Is `rsp` on the kernel stack that is this task's own? A task without one of
+ * its own - the boot's - answers no. */
+int hw_on_task_stack(int slot, uint64_t rsp) {
+    uint64_t base;
+
+    if (slot < 0 || slot >= VIBEOS_HW_MAX_TASKS || (base = g_tasks[slot].kstack_base) == 0u) {
+        return 0;
+    }
+    return rsp > base && rsp <= base + (uint64_t)g_tasks[slot].kstack_pages * 4096ull;
+}
+
+/* May the caller open interrupts, and with them be switched away from? Only a
+ * task, holding no spin lock, on its own stack. The last is not a formality.
+ * An exit makes its successor current and then takes the old address space
+ * down, on the old stack: a tick there saves the dying task's frame as the
+ * successor's (three boots in nine stopped dead when a mount's lock was waited
+ * for in that stretch). And a signal delivered from the timer may end the task
+ * on the timer's own stack, which the next tick would overwrite. */
+int hw_may_switch_here(void) {
+    uint64_t rsp;
+
+    __asm__ __volatile__("mov %%rsp, %0" : "=r"(rsp));
+    return g_sched_running && hw_spin_depth() == 0 && !hw_in_irq() &&
+           hw_on_task_stack(hw_current_task(), rsp);
+}
+
 void hw_ctx_check(int slot, const char *where) {
     const vibeos_x86_64_isr_frame_t *c;
     const char *bad = 0;
@@ -843,6 +869,11 @@ void hw_ctx_check(int slot, const char *where) {
     if (!bad && c->cs == VIBEOS_HW_KERNEL_CS &&
         ((c->rsp >> 47) != 0ull && (c->rsp >> 47) != 0x1FFFFull)) {
         bad = "rsp is not canonical";
+    }
+    /* Somebody else's frame, saved as this task's: see hw_may_switch_here. */
+    if (!bad && c->cs == VIBEOS_HW_KERNEL_CS && g_tasks[slot].kstack_base != 0u &&
+        !hw_on_task_stack(slot, c->rsp)) {
+        bad = "a kernel rsp that is not on the task's own stack";
     }
     if (!bad && (c->rflags & 0x2ull) == 0ull) { bad = "rflags bit 1 clear"; }
     if (!bad && (c->rflags & 0x200ull) == 0ull) { bad = "rflags has interrupts off"; }

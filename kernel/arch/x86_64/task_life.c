@@ -1380,7 +1380,7 @@ uint64_t g_core_wakes;
  *
  * A waiter that looked just before the change and parks just after this misses
  * it and looks at its next tick, which is what all of them did before. */
-static void hw_end_parks(void) {
+void hw_end_parks(void) {
     uint64_t rflags;
     uint32_t i, me;
 
@@ -1583,6 +1583,7 @@ int hw_task_spawn_user(const unsigned char *elf, uint64_t len,
      * a dead process's thread state. */
     g_tasks[i].fs_base = 0;
     g_tasks[i].gs_base = 0;
+    g_tasks[i].disk_locks = 0;
     {
         uint32_t sg;
         g_tasks[i].id.exit_signal = 0;

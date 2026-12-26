@@ -48,6 +48,9 @@ typedef struct vibeos_task_stats {
      * rather than losing a tick to the idle task (M-327). */
     uint64_t slice_kept_alone;
     uint64_t kept_for_mount_lock;
+    /* Waits for a lock held across a disk's answer that gave the core away
+     * (M-241). Load decides it, so it is reported and not asserted. */
+    uint64_t lock_sleeps;
     /* Exits that finished on another core than they began on: preempted in
      * one of the windows exit runs with interrupts open, and resumed
      * elsewhere. Legal, and why exit asks which core it is on again before it

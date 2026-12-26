@@ -188,6 +188,7 @@ typedef struct {
     /* The promised page its last fault found no memory for, plus one: it is
      * killed for that and not told of a bad address (M-264). */
     uint64_t no_memory_at;
+    uint32_t disk_locks;   /* block caches' locks it holds (hw_disk_lock) */
     /* The handlers, flags, restorers and per-signal masks are the process's and
      * live in hw_procstate_t. Pending and blocked stay here because they are the
      * thread's, which is the Linux model. */
@@ -573,6 +574,13 @@ void hw_tlbq_drain(void);
 void hw_tlbq_drain_tick(void);   /* one batch: the timer's share (v7 review) */
 void *hw_alloc_user_page(void);
 int hw_spin_depth(void);   /* spin locks this core holds */
+/* The locks held across a disk's answer (M-241); `since` is when the wait began. */
+int hw_lock_try(volatile uint32_t *word, uint64_t since);
+void hw_lock_wait(volatile uint32_t *word, uint64_t since);
+void hw_lock_give(volatile uint32_t *word);
+void hw_disk_lock(volatile uint32_t *word);
+void hw_disk_unlock(volatile uint32_t *word);
+void hw_end_parks(void);   /* end the hlt of every other core a waiting task is on */
 void hw_mm_share(hw_procstate_t *child, hw_procstate_t *parent);
 long hw_read_file_cached(const char *path, void *buf, uint32_t cap,
                                 uint32_t *out_id);
@@ -933,6 +941,8 @@ int hw_pick_next(hw_cpu_t *cpu);
 void hw_fpu_restore(const unsigned char *area);
 void hw_task_load_cpu_state(int idx);
 void hw_ctx_check(int slot, const char *where);
+int hw_on_task_stack(int slot, uint64_t rsp);
+int hw_may_switch_here(void);
 int hw_aspace_still_shared(int me);
 void hw_dump_vanished(uint64_t va);
 int hw_task_adopt_kernel(void);
