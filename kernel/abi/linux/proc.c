@@ -1595,7 +1595,10 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
     if (rc != 0) {
         return rc;
     }
-    ops = ks_ps(ks_current());   /* there: the load refuses a task without one */
+    ops = ks_ps(ks_current());
+    if (!ops) {
+        return -VIBEOS_ESRCH;   /* never: the load refuses a task without one */
+    }
 
     t = ks_id(ks_current());
 

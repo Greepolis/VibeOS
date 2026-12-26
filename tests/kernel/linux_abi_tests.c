@@ -9327,10 +9327,14 @@ static void exec_swap(void) {
            "the user's program takes the other's name");
 }
 
+extern char kf_exec_argv0[16];
+extern void (*kf_exec_loading)(void);
+extern int kf_exec_lanes_busy(void);
+
 /* Another program started while one is being loaded (M-268). */
 static uint64_t g_beside_argv;
 static void exec_beside(void) {
-    extern char kf_exec_image[16], kf_exec_argv0[16];
+    extern char kf_exec_image[16];
 
     expect(SYS3(59, ustr("/tmp/x/evil"), g_beside_argv, 0) == -VIBEOS_ENOMEM && kf_exec_image[8] == 'e' &&
                strcmp(kf_exec_argv0, "two") == 0, "a program loads while another is being loaded");
@@ -9397,9 +9401,6 @@ static void t_exec_setid(void) {
     (void)become_child();
     expect(SYS2(157, 39, 0) == 1, "and a child has it");
     {
-        extern char kf_exec_argv0[16];
-        extern void (*kf_exec_loading)(void);
-        extern int kf_exec_lanes_busy(void);
         uint64_t av = kf_ualloc(32);
         uint64_t *p = (uint64_t *)kf_uptr(av);
 
