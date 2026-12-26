@@ -2116,6 +2116,12 @@ def main():
             if "LAPIC timer calibrated" in text and " ref=pm_timer" not in text:
                 problems.append("lapic_timer_not_calibrated_by_pm_timer")
 
+            # PCI configuration space in memory, which the q35's MCFG describes
+            # (M-205). The ports still work and still boot, so only this line
+            # says which was used.
+            if "[PCI] configuration space in memory: " not in text:
+                problems.append("pci_config_space_not_in_memory")
+
             # A recovered fault still means something went wrong that the boot
             # was not supposed to hit. There are exactly three exceptions, and
             # all are deliberate: the int3 self-test; svc-crash, which

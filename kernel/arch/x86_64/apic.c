@@ -214,6 +214,8 @@ int vibeos_x86_64_acpi_init(uint64_t rsdp_addr) {
             vibeos_madt_parse(tbl, tlen, &g_madt);
         } else if (sig_eq(tbl, "FACP", 4)) {
             acpi_parse_fadt(tbl, tlen);
+        } else if (sig_eq(tbl, "MCFG", 4)) {
+            vibeos_x86_64_pci_mcfg(tbl, tlen);
         }
     }
 

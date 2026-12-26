@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# PCI configuration space's place in memory, read from ACPI's MCFG (M-205),
+# broken; caught by test_mcfg in the host tests.
+#
+# Target source: kernel/arch/x86_64/mcfg.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/arch/x86_64/mcfg.c scripts/dev/cases/arch-mcfg.txt
+
+### another segment's window is taken for the first
+--- old
+        if (segment != 0u || e[10] != 0u ||
++++ new
+        if (e[10] != 0u ||
+
+### buses past what can be reached are used
+--- old
+        out->buses = room < (uint64_t)e[11] + 1u ? (uint32_t)room : (uint32_t)e[11] + 1u;
++++ new
+        out->buses = (uint32_t)e[11] + 1u;
+
+### a function's registers begin where the ports have them
+--- old
+(dev << 15) | (fn << 12)
++++ new
+(dev << 11) | (fn << 8)
+
+### a window the table ends inside is read
+--- old
+len - off >= MCFG_ENTRY;
++++ new
+len - off >= 1u;

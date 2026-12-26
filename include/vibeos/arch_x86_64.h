@@ -55,6 +55,7 @@ void vibeos_x86_64_console_interrupt(void);
 
 /* Mark an identity-mapped physical range uncacheable (device registers). */
 void vibeos_x86_64_mark_uncacheable(uint64_t phys, uint64_t len);
+void vibeos_x86_64_pci_mcfg(const uint8_t *mcfg, uint32_t len);   /* ACPI's MCFG, for pci.c */
 
 /* Fixed-delivery IPI to every core but this one. */
 /* The TSC's rate, measured on the clock named (arch_hw.c). */

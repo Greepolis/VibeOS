@@ -64,6 +64,7 @@ set(VIBEOS_KERNEL_CORE_SOURCES
     kernel/fs/storage.c
     kernel/fs/mounttab.c
     kernel/arch/x86_64/madt.c
+    kernel/arch/x86_64/mcfg.c
     kernel/mm/pmm.c
     kernel/net/inet.c
     kernel/net/net_policy.c

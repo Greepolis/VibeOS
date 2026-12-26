@@ -1010,10 +1010,11 @@ typedef struct {
 } hw_pci_fn_t;
 uint32_t hw_pci_count(void);
 const hw_pci_fn_t *hw_pci_at(uint32_t i);
-/* Configuration space through 0xCF8/0xCFC, which is two port accesses with
- * one shared address register between them: every driver goes through these,
- * under one lock, or two cores interleave and one reads the other's register
- * (M-205). */
+/* Configuration space: in memory where the firmware's MCFG says it is and it
+ * answers as the ports do (M-205); otherwise through 0xCF8/0xCFC, which is two
+ * port accesses with one shared address register between them, so every driver
+ * goes through these, under one lock, or two cores interleave and one reads
+ * the other's register. */
 uint32_t hw_pci_cfg_read(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off);
 void hw_pci_cfg_write(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off, uint32_t val);
 void *hw_alloc_pages_contig_unzeroed(uint32_t count);   /* every byte written first (#164) */
