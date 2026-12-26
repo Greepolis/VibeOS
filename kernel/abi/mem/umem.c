@@ -16,6 +16,20 @@
 #include "vibeos/fileops.h"
 #include "vibeos/vfs.h"
 #include "vibeos/random.h"
+#include "vibeos/mm_stats.h"
+#include "vibeos/swapmap.h"
+
+/* A walk of a range's pages lets the machine breathe every so many of them: a
+ * gigabyte of tables is seconds of work, and it was done with interrupts off
+ * (M-317). The regions were changed before the walk began and the mm lock is
+ * still held, so whoever gets the core meanwhile sees the change made. */
+#define PAGES_A_BREATH 512u
+
+static void walk_breath(uint32_t *n) {
+    if (++*n % PAGES_A_BREATH == 0u) {
+        ks_breathe();
+    }
+}
 
 /* Does any region of the process overlap [base, base + len)? The first one
  * that does, or null. Under the process's mm lock. */
@@ -58,6 +72,19 @@ int vibeos_umem_as_room(const vibeos_procstate_t *ps, uint64_t more) {
         total += v->len;
     }
     return total <= ps->rlim_cur[VIBEOS_RLIM_AS];
+}
+
+/* Linux's rule since 4.x (its default overcommit): what one call asks for is
+ * refused only when the whole machine could not hold it. Less than that is a
+ * promise, and a program that touches more than there is ends at the touch
+ * (hw_stack_grow). */
+int vibeos_umem_commit_room(uint64_t bytes) {
+    return bytes / 4096ull <= vibeos_mm_stats()->frames_total + (uint64_t)vibeos_swap_slots();
+}
+
+int vibeos_umem_promise(vibeos_procstate_t *ps, uint64_t base, uint64_t len, vibeos_prot_t prot) {
+    return vibeos_vma_insert_alloc(&ps->mm->vmas, base, len, prot, 0u, VIBEOS_VMA_DEMAND, 0u, 0u) == 0
+               ? 0 : -1;
 }
 
 /* Address space for `bytes` that nothing occupies, at a multiple of `align`,
@@ -154,6 +181,7 @@ long vibeos_umem_unmap_vm(vibeos_vmspace_t *vm, vibeos_procstate_t *ps, uint64_t
                           uint64_t end) {
     vibeos_vmspace_t v = *vm;
     uint64_t va, released = 0;
+    uint32_t steps = 0;
 
     /* The middle of a region needs a descriptor to split it with, and the
      * pool can be empty: then nothing is unmapped and the caller says ENOMEM,
@@ -166,6 +194,8 @@ long vibeos_umem_unmap_vm(vibeos_vmspace_t *vm, vibeos_procstate_t *ps, uint64_t
         /* Over what no table covers in one step (H-049): the loop costs what
          * is mapped, not what the range spans. */
         uint64_t nx = vibeos_vmspace_next_table(&v, va);
+
+        walk_breath(&steps);
         if (nx != va) {
             va = nx - 4096ull;
             continue;
@@ -256,10 +286,13 @@ void vibeos_umem_copied_vm(vibeos_vmspace_t *v, uint64_t addr, uint64_t end, int
 
 void vibeos_umem_protect_vm(vibeos_vmspace_t *vm, uint64_t addr, uint64_t end, vibeos_prot_t prot) {
     vibeos_vmspace_t v = *vm;
+    uint32_t steps = 0;
     uint64_t va;
 
     for (va = addr; va != 0u && va < end; va += 4096ull) {
         uint64_t nx = vibeos_vmspace_next_table(&v, va);   /* H-049, as unmap */
+
+        walk_breath(&steps);
         if (nx != va) {
             va = nx - 4096ull;
             continue;

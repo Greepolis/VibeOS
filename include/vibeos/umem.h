@@ -27,6 +27,15 @@ int vibeos_umem_covered(vibeos_procstate_t *ps, uint64_t addr, uint64_t end);
 /* RLIMIT_AS: may `more` bytes be added to what the process's regions describe? */
 int vibeos_umem_as_room(const vibeos_procstate_t *ps, uint64_t more);
 
+/* Can `bytes` of memory nothing has touched yet be promised at all: is it no
+ * more than the machine has, swap included? */
+int vibeos_umem_commit_room(uint64_t bytes);
+
+/* Private anonymous memory at [base, base+len), made a page at a time on first
+ * touch: a region and nothing else. 0, or -1 when it could not be recorded.
+ * The range is free, and above the kernel's identity map (ks_user_fixed_ok). */
+int vibeos_umem_promise(vibeos_procstate_t *ps, uint64_t base, uint64_t len, vibeos_prot_t prot);
+
 /* Address space for `bytes` that nothing occupies, at a multiple of `align` (a
  * power of two, at least a page), or 0. */
 uint64_t vibeos_umem_place(vibeos_procstate_t *ps, uint64_t bytes, uint64_t align);

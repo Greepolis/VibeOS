@@ -247,6 +247,15 @@ static int src_proc(uint32_t pid, vibeos_procfs_proc_t *out) {
         for (v = ps->mm->vmas.head; v && n < 4096u; v = v->next, n++) {
             uint64_t va;
             for (va = v->base; va < v->base + v->len && out->rss < (1ull << 20); va += 4096u) {
+                const uint64_t nx = vibeos_vmspace_next_table(&vm, va);
+
+                if (nx != va) {   /* nothing touched as far as there */
+                    if (nx == 0u) {
+                        break;
+                    }
+                    va = nx - 4096u;
+                    continue;
+                }
                 out->rss += vibeos_vmspace_resident(&vm, va) == 1 ? 1u : 0u;
             }
         }

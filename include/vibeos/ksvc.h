@@ -130,7 +130,8 @@ int ks_others_runnable(void);
  * slice is over: between the pieces of a call that can be very long. A system
  * call runs with interrupts masked, and one that neither waits nor returns
  * holds its core for as long as it likes (M-299). Returns at once when nothing
- * is pending; the caller holds no lock. */
+ * is pending, or when the caller holds a spin lock; the mm lock it may hold
+ * (M-317). */
 void ks_breathe(void);
 void ks_wait_tick(void);             /* a task giving up the core to wait: idle  */
 void ks_wake_waiters(void);            /* data, room or an end of file appeared    */

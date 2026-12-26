@@ -821,7 +821,11 @@ void hw_ctx_check(int slot, const char *where) {
     if (c->cs == VIBEOS_HW_USER_CODE_SEL) {
         if (c->ss != VIBEOS_HW_USER_DATA_SEL) { bad = "user cs with a non-user ss"; }
     } else if (c->cs == VIBEOS_HW_KERNEL_CS) {
-        if (c->ss != 0x10u) { bad = "kernel cs with a non-kernel ss"; }
+        /* 0 as well: it is what the CPU itself loads into ss when an interrupt
+         * or a fault comes in from ring 3, so a task taken off its core while
+         * its fault is being resolved (ks_breathe) is saved with it, and iretq
+         * to 64-bit ring 0 accepts it. */
+        if (c->ss != 0x10u && c->ss != 0u) { bad = "kernel cs with a non-kernel ss"; }
     } else {
         bad = "cs is not a selector this kernel issues";
     }

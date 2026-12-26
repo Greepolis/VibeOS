@@ -1095,6 +1095,16 @@ static void hw_frame_lock(void) {
     hw_spin_lock_named(&g_mm_lock, __func__);
 }
 
+static hw_lock_t g_vma_lock;
+
+static void hw_vma_lock(void) {
+    hw_spin_lock_named(&g_vma_lock, __func__);
+}
+
+static void hw_vma_unlock(void) {
+    hw_spin_unlock(&g_vma_lock);
+}
+
 /* The page cache gets a lock of its own rather than the frame layer's.
  *
  * It has to: a lookup that misses allocates a frame and, on failure, releases
@@ -1583,7 +1593,11 @@ void hw_pmm_bringup(const vibeos_boot_info_t *boot_info) {
             vibeos_frame_set_lock(hw_frame_lock, hw_frame_unlock);
             vibeos_frame_set_release_watch(hw_frame_release_watch);
             vibeos_frame_set_poison_watch(hw_frame_poison_watch);
-            vibeos_vma_set_lock(hw_frame_lock, hw_frame_unlock);
+            /* A lock of its own, not the frame layer's: every fault and
+             * mmap of every process took that one for the walk of a list
+             * (M-210), and the pool grows by a frame. */
+            vibeos_vma_set_lock(hw_vma_lock, hw_vma_unlock);
+            vibeos_vma_pool_set_more(hw_alloc_page);
             vibeos_vma_pool_init(g_vma_pool, VIBEOS_HW_VMA_ENTRIES);
             vibeos_cache_set_lock(hw_cache_lock, hw_cache_unlock);
             /* The block cache below the filesystem, which until I2 had no
@@ -2759,10 +2773,13 @@ static int hw_stack_may_reach(uint64_t va) {
  * no longer empty once the lock is held, somebody else mapped the page; the
  * retry finds it there.
  *
- * The frame comes from the privileged door, as a page coming back from swap
- * does: the stack is memory the process was promised at exec, and refusing it
- * at the low watermark kills the process for using what it has. It is bounded
- * - two megabytes a process - which is what makes that affordable. */
+ * The stack's frame comes from the privileged door, as a page coming back from
+ * swap does: the stack is memory the process was promised at exec, and refusing
+ * it at the low watermark kills the process for using what it has. It is bounded
+ * - two megabytes a process - which is what makes that affordable. Any other
+ * promised page is as much as a program cares to touch, so it takes the door
+ * the watermarks guard: past them the program that touched it ends, by the
+ * SIGKILL Linux's OOM killer sends, and the machine keeps its reserve (M-264). */
 /* A page of a program's image deferred at exec, made now. The caller holds
  * the address space (the fault's claim, or ks_mm_lock for mlock) and has found
  * the page unmapped in a FILE region in the DEMAND state. 1 when mapped, or
@@ -2842,7 +2859,7 @@ static int hw_stack_grow(hw_task_t *t, uint64_t fault_va) {
     const vibeos_vma_t *region;
     uint64_t *entry;
     uint32_t zero = 0;
-    void *page;
+    void *page = 0;
     int done = 0, stack;
 
     if (!ps) {
@@ -2877,12 +2894,15 @@ static int hw_stack_grow(hw_task_t *t, uint64_t fault_va) {
         if (zero == (uint32_t)(g_current_task + 1)) {
             hw_panic("stack fault under this task's own mm lock: a user store made while holding it");
         }
-        /* Answer a pending TLB flush before faulting again, as ks_mm_lock's
-         * waiters do (b39c801). A kernel-mode store - a syscall copying out to
+        /* Answer a pending TLB flush before faulting again (ks_breathe does),
+         * as ks_mm_lock's waiters do (b39c801). A kernel-mode store - a syscall copying out to
          * a stack page not grown yet - retries with interrupts off, so it never
          * takes the IPI, and the lock's holder may be in a shootdown waiting
          * for exactly this core (M-107). */
-        hw_tlb_service_flush();
+        /* From ring 0 the retry has interrupts off, and the holder may have
+         * been taken off its core while it read a file: with nothing held here
+         * the scheduler gets its window, as ks_mm_lock's waiters give it. */
+        ks_breathe();
         return 1;   /* somebody is changing this address space: fault again */
     }
     region = vibeos_vma_find(&ps->mm->vmas, page_va);
@@ -2895,7 +2915,12 @@ static int hw_stack_grow(hw_task_t *t, uint64_t fault_va) {
     } else if (region && region->backing == VIBEOS_BACKING_ANON &&
                (region->prot & VIBEOS_PROT_USER) && region->state != VIBEOS_VMA_RESERVED &&
                (region->state == VIBEOS_VMA_DEMAND || (stack && (region->prot & VIBEOS_PROT_WRITE))) &&
-               (page = hw_alloc_page()) != 0) {
+               (page = stack ? hw_alloc_page() : hw_alloc_user_page()) == 0) {
+        if (!stack) {
+            t->no_memory_at = page_va + 1u;
+            __atomic_fetch_add(&vibeos_mm_stats()->demand_refused, 1ull, __ATOMIC_RELAXED);
+        }
+    } else if (page) {
         /* A demand region's page takes the region's own protection - a
          * committed PAGE_READONLY page reads as zeros and refuses a store; the
          * stack's is read-write and never executable, as it always was. */
@@ -2909,7 +2934,8 @@ static int hw_stack_grow(hw_task_t *t, uint64_t fault_va) {
         }
         /* Zeroed already: the allocator hands out nothing else. */
         if (hw_map_page(&t->proc.as, page_va, (uint64_t)(uintptr_t)page, leaf) == 0) {
-            vibeos_mm_stats()->stack_grown++;
+            __atomic_fetch_add(stack ? &vibeos_mm_stats()->stack_grown : &vibeos_mm_stats()->demand_zeroed,
+                               1ull, __ATOMIC_RELAXED);
             done = 1;
             /* mlockall(MCL_FUTURE) covers the stack as it grows (M-104). Not
              * against RLIMIT_MEMLOCK: a fault has no caller to refuse, and a
@@ -2934,6 +2960,7 @@ int hw_handle_cow_fault(uint64_t fault_va, uint64_t error_code,
         return 0;
     }
     t = &g_tasks[g_current_task];
+    t->no_memory_at = 0;
 
     /* A page that is not present may be one this kernel sent to swap, and it
      * is checked before the copy-on-write test rather than after it. A swapped

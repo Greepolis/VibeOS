@@ -724,6 +724,8 @@ typedef struct {
 #define LINUX_MAP_ANONYMOUS 0x20
 #define LINUX_MAP_FIXED_NOREPLACE 0x100000
 #define LINUX_MAP_LOCKED    0x2000
+#define LINUX_MAP_NORESERVE 0x4000
+#define LINUX_MAP_POPULATE  0x8000
 /* The flags Linux's mmap has always accepted (its LEGACY_MAP_MASK, the huge
  * page sizes included) and MAP_FIXED_NOREPLACE. MAP_SHARED_VALIDATE exists to
  * refuse everything else; 0x200 and 0x400 are in nobody's list. */

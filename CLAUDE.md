@@ -740,7 +740,10 @@ before it ever reaches clone(). The pages are allocated and mapped without
 PTE_USER, which faults from ring 3 exactly as a guard should. Reserving address
 space without backing it was tried first and could not be told apart from a
 range munmap had just freed: both are "unmapped inside the arena", and mprotect
-began accepting an address the ABI self-test requires it to refuse.
+began accepting an address the ABI self-test requires it to refuse. The region
+list tells them apart, so since M-264 no page of a private anonymous mapping is
+allocated before it is touched, a guard's never: `VIBEOS_VMA_DEMAND` in the
+region, and `hw_stack_grow` makes the page.
 
 **A line in the serial log is not a check.** The ring-3 ABI self-test printed
 "abi: mmap/mprotect/munmap wrong" for an entire session while the boot gate

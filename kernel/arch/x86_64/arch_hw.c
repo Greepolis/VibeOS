@@ -298,6 +298,17 @@ void hw_tlb_service_flush(void) {
     __atomic_fetch_add(&vibeos_mm_stats()->tlb_acks, 1ull, __ATOMIC_RELAXED);
 }
 
+/* How many spin locks each core holds: a wait that would open a window for the
+ * scheduler asks that it is none (hw_stack_grow). Only its own core touches an
+ * entry, with interrupts off. */
+static uint32_t g_spin_depth[VIBEOS_HW_MAX_CPUS];   /* quota: none - one a processor */
+
+int hw_spin_depth(void) {
+    const uint32_t cpu = vibeos_x86_64_cpu_id();
+
+    return cpu < VIBEOS_HW_MAX_CPUS ? (int)g_spin_depth[cpu] : 1;
+}
+
 void hw_spin_lock_named(hw_lock_t *lock, const char *fn) {
     uint64_t flags;
     uint64_t spins = 0;
@@ -322,6 +333,9 @@ void hw_spin_lock_named(hw_lock_t *lock, const char *fn) {
     lock->flags = flags;
     lock->owner_cpu = (int)vibeos_x86_64_cpu_id();
     lock->owner_fn = fn;
+    if ((uint32_t)lock->owner_cpu < VIBEOS_HW_MAX_CPUS) {
+        g_spin_depth[lock->owner_cpu]++;
+    }
 }
 
 void hw_spin_lock(hw_lock_t *lock) {
@@ -336,6 +350,9 @@ void hw_spin_unlock(hw_lock_t *lock) {
      * one. Same shape as the exit ordering this kernel already carries a long
      * comment about. */
     lock->owner_fn = 0;
+    if ((uint32_t)lock->owner_cpu < VIBEOS_HW_MAX_CPUS && g_spin_depth[lock->owner_cpu] != 0u) {
+        g_spin_depth[lock->owner_cpu]--;
+    }
     lock->owner_cpu = -1;
     __sync_lock_release(&lock->locked);
     if (flags & 0x200ull) {   /* only re-enable if the caller had them on */

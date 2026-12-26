@@ -57,6 +57,19 @@
 
 ### one address space takes the whole region pool (M-127)
 --- old
-    if (list && list->count != 0u && (uint64_t)list->count * VIBEOS_VMA_POOL_SHARES >= g_pool_entries) {
+    if (list && list->count != 0u && (uint64_t)list->count * VIBEOS_VMA_POOL_SHARES >= g_first_entries) {
 +++ new
     if (0) {
+
+### a pool run low does not grow (M-210)
+--- old
+        vibeos_vma_t *page = (vibeos_vma_t *)g_more();
++++ new
+        vibeos_vma_t *page = 0;
+
+### a pool that grew lets one address space hold more
+--- old
+        (void)__atomic_add_fetch(&g_pool_entries, each, __ATOMIC_RELAXED);
++++ new
+        (void)__atomic_add_fetch(&g_pool_entries, each, __ATOMIC_RELAXED);
+        g_first_entries = g_pool_entries;

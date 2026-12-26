@@ -9,6 +9,8 @@
 ### munmap steps a page at a time again
 --- old
         uint64_t nx = vibeos_vmspace_next_table(&v, va);
+
+        walk_breath(&steps);
         if (nx != va) {
             va = nx - 4096ull;
             continue;

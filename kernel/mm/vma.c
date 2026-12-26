@@ -12,7 +12,9 @@
 #include "vibeos/mm_stats.h"
 
 static vibeos_vma_t *g_pool;
-static uint32_t g_pool_entries;
+static uint32_t g_pool_entries;     /* that, and what it grew by */
+static uint32_t g_first_entries;    /* what it started with: a list's share is of this */
+static void *(*g_more)(void);
 static vibeos_vma_t *g_free;        /* threaded through `next` */
 static uint32_t g_live;
 static void (*g_lock)(void);
@@ -44,6 +46,7 @@ void vibeos_vma_pool_init(vibeos_vma_t *pool, uint32_t entries) {
 
     g_pool = pool;
     g_pool_entries = entries;
+    g_first_entries = entries;
     g_free = 0;
     g_live = 0;
     if (!pool) {
@@ -57,21 +60,56 @@ void vibeos_vma_pool_init(vibeos_vma_t *pool, uint32_t entries) {
     }
 }
 
+void vibeos_vma_pool_set_more(void *(*page)(void)) {
+    g_more = page;
+}
+
+/* At least `need` descriptors free before the lock is taken, or as many as
+ * there is memory for. Out here because the page is another layer's: under this
+ * one's lock its reclaim could come back for a region. Two cores that both find
+ * it short add a page each, which is only early. */
+static void vma_reserve(uint32_t need) {
+    const uint32_t each = 4096u / (uint32_t)sizeof(vibeos_vma_t);
+
+    while (g_more && __atomic_load_n(&g_pool_entries, __ATOMIC_RELAXED) -
+                         __atomic_load_n(&g_live, __ATOMIC_RELAXED) < need) {
+        vibeos_vma_t *page = (vibeos_vma_t *)g_more();
+        uint32_t i;
+
+        if (!page) {
+            return;
+        }
+        vma_lock();
+        for (i = 0; i < each; i++) {
+            page[i].next = g_free;
+            g_free = &page[i];
+        }
+        (void)__atomic_add_fetch(&g_pool_entries, each, __ATOMIC_RELAXED);
+        vibeos_mm_stats()->vmas_grown += each;
+        vma_unlock();
+    }
+}
+
+/* What any change but a fork's copy can need: a split at each end, and the
+ * same for a few other cores at once. */
+#define VMA_SPARE 16u
+
 uint32_t vibeos_vma_live(void) {
     return g_live;
 }
 
-/* No address space holds more than a quarter of the pool (M-127): the pool
- * is every process's, and one that mapped page after page with alternating
- * protections took all of it, after which nobody else could map anything.
- * The futex and record-lock tables bound a process the same way. */
+/* No address space holds more than a quarter of what the pool started with
+ * (M-127): the pool is every process's, and one that mapped page after page
+ * with alternating protections took all of it, after which nobody else could
+ * map anything. It grows a page at a time now, so four of them no longer do
+ * either (M-210), and the quarter is what bounds how far. */
 static vibeos_vma_t *vma_alloc(const vibeos_vma_list_t *list) {
     vibeos_vma_t *v = g_free;
 
     if (!v) {
         return 0;
     }
-    if (list && list->count != 0u && (uint64_t)list->count * VIBEOS_VMA_POOL_SHARES >= g_pool_entries) {
+    if (list && list->count != 0u && (uint64_t)list->count * VIBEOS_VMA_POOL_SHARES >= g_first_entries) {
         return 0;
     }
     g_free = v->next;
@@ -517,6 +555,7 @@ int vibeos_vma_insert_alloc(vibeos_vma_list_t *list, uint64_t base, uint64_t len
     t.user_prot = user_prot;
     t.alloc_prot = alloc_prot;
     t.alloc_base = alloc_base;
+    vma_reserve(VMA_SPARE);
     vma_lock();
     r = vma_insert_tmpl(list, base, len, &t);
     vma_unlock();
@@ -541,6 +580,7 @@ int vibeos_vma_insert_like(vibeos_vma_list_t *list, uint64_t base, uint64_t len,
                            const vibeos_vma_t *t) {
     int r;
 
+    vma_reserve(VMA_SPARE);
     vma_lock();
     r = vma_insert_tmpl(list, base, len, t);
     vma_unlock();
@@ -550,6 +590,7 @@ int vibeos_vma_insert_like(vibeos_vma_list_t *list, uint64_t base, uint64_t len,
 int vibeos_vma_change(vibeos_vma_list_t *list, uint64_t base, uint64_t len, uint32_t what,
                       vibeos_prot_t prot, uint32_t user_prot, vibeos_vma_state_t state) {
     int r;
+    vma_reserve(VMA_SPARE);
     vma_lock();
     r = vma_change_locked(list, base, len, what & ~VIBEOS_VMA_CHANGE_ALLOC, prot, user_prot,
                           (uint32_t)state, 0u, 0u);
@@ -561,6 +602,7 @@ int vibeos_vma_change_alloc(vibeos_vma_list_t *list, uint64_t base, uint64_t len
                             vibeos_prot_t prot, uint32_t user_prot, vibeos_vma_state_t state,
                             uint64_t alloc_base, uint32_t alloc_prot) {
     int r;
+    vma_reserve(VMA_SPARE);
     vma_lock();
     r = vma_change_locked(list, base, len, what, prot, user_prot, (uint32_t)state, alloc_base,
                           alloc_prot);
@@ -572,6 +614,7 @@ int vibeos_vma_insert(vibeos_vma_list_t *list, uint64_t base, uint64_t len,
                       vibeos_prot_t prot, vibeos_backing_kind_t backing,
                       uint32_t backing_id, uint64_t backing_offset) {
     int r;
+    vma_reserve(VMA_SPARE);
     vma_lock();
     r = vibeos_vma_insert_locked(list, base, len, prot, backing, backing_id, backing_offset);
     vma_unlock();
@@ -580,6 +623,7 @@ int vibeos_vma_insert(vibeos_vma_list_t *list, uint64_t base, uint64_t len,
 
 uint64_t vibeos_vma_remove(vibeos_vma_list_t *list, uint64_t base, uint64_t len) {
     uint64_t r;
+    vma_reserve(VMA_SPARE);
     vma_lock();
     r = vibeos_vma_remove_locked(list, base, len);
     vma_unlock();
@@ -589,6 +633,7 @@ uint64_t vibeos_vma_remove(vibeos_vma_list_t *list, uint64_t base, uint64_t len)
 int vibeos_vma_protect(vibeos_vma_list_t *list, uint64_t base, uint64_t len,
                        vibeos_prot_t prot) {
     int r;
+    vma_reserve(VMA_SPARE);
     vma_lock();
     r = vibeos_vma_protect_locked(list, base, len, prot);
     vma_unlock();
@@ -597,6 +642,7 @@ int vibeos_vma_protect(vibeos_vma_list_t *list, uint64_t base, uint64_t len,
 
 int vibeos_vma_clone(vibeos_vma_list_t *dst, const vibeos_vma_list_t *src) {
     int r;
+    vma_reserve((src ? src->count : 0u) + VMA_SPARE);
     vma_lock();
     r = vibeos_vma_clone_locked(dst, src);
     vma_unlock();

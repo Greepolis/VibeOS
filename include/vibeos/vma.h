@@ -83,6 +83,11 @@ void vibeos_vma_list_reset(vibeos_vma_list_t *list);
  * created afterwards draws on it. */
 void vibeos_vma_pool_init(vibeos_vma_t *pool, uint32_t entries);
 
+/* Where a page comes from when the pool is nearly empty (M-210): called without
+ * the layer's lock, and null when there is no memory. What the pool grew by it
+ * keeps. None is given in most host tests, and then the array is all there is. */
+void vibeos_vma_pool_set_more(void *(*page)(void));
+
 /* Serialise this layer against itself, exactly as the frame layer does.
  *
  * The pool is a free list threaded through the descriptors, and mmap, munmap,
@@ -134,7 +139,8 @@ int vibeos_vma_insert_like(vibeos_vma_list_t *list, uint64_t base, uint64_t len,
  * (RESERVED) - if it has VIBEOS_VMA_CHANGE_STATE; splitting as protect does.
  * The same all-or-nothing rule: every page of the range must be in a region,
  * or nothing changes and the answer is negative. */
-/* One address space holds at most one region in this many of the pool (M-127). */
+/* One address space holds at most one region in this many of what the pool
+ * started with (M-127). */
 #define VIBEOS_VMA_POOL_SHARES 4u
 #define VIBEOS_VMA_CHANGE_PROT  1u
 #define VIBEOS_VMA_CHANGE_STATE 2u

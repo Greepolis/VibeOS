@@ -1,0 +1,71 @@
+# Private anonymous memory made on first touch (M-264, M-310), broken; caught by
+# t_promised_memory in tests/kernel/linux_abi_tests.c.
+#
+# Target source: kernel/abi/linux/mm.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/linux/mm.c scripts/dev/cases/mm-promised.txt build-gcc-Release
+
+### mmap makes every page at once
+--- old
+        return vibeos_umem_promise(ps, base, bytes, access) == 0 ? (long)base : -VIBEOS_ENOMEM;
++++ new
+        for (i = 0; vibeos_umem_promise(ps, base, bytes, access) == 0 && i < pages; i++) {
+            (void)vibeos_umem_make(me, ps, base + i * 4096ull);
+        }
+        return (long)base;
+
+### more than the machine has is promised
+--- old
+        if ((access & VIBEOS_PROT_WRITE) && !(flags & LINUX_MAP_NORESERVE) &&
++++ new
+        if (0 &&
+
+### address space nobody may touch is counted as memory
+--- old
+        if ((access & VIBEOS_PROT_WRITE) && !(flags & LINUX_MAP_NORESERVE) &&
++++ new
+        if (
+
+### mremap makes what it grows by
+--- old
+    promised = like.state == VIBEOS_VMA_DEMAND;
++++ new
+    promised = 0;
+
+### a mapping moved is described as if its pages were there
+--- old
+    promised = like.state == VIBEOS_VMA_DEMAND;
++++ new
+    promised = like.state == VIBEOS_VMA_DEMAND;
+    like.state = VIBEOS_VMA_PRESENT;
+
+### the walk of a move skips a table that is there
+--- old
+            moved = nx - old - 4096ull;
+            continue;
+        }
+        if (vibeos_vmspace_move
++++ new
+            moved = nx - old - 4096ull;
+            continue;
+        }
+        moved = keep;
+        if (0 && vibeos_vmspace_move
+
+### MAP_POPULATE makes nothing
+--- old
+    } else if (r > 0 && (flags & LINUX_MAP_POPULATE)) {
++++ new
+    } else if (0) {
+
+### MADV_DONTNEED takes a frame for each page it gives back
+--- old
+        if (!file && reg->state == VIBEOS_VMA_DEMAND) {
++++ new
+        if (0) {
+
+### a promise no region could record is an address all the same
+--- old
+        return vibeos_umem_promise(ps, base, bytes, access) == 0 ? (long)base : -VIBEOS_ENOMEM;
++++ new
+        (void)vibeos_umem_promise(ps, base, bytes, access);
+        return (long)base;

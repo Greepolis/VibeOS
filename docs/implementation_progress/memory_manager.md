@@ -194,6 +194,23 @@ the copy-on-write fault and `mprotect`, and torn down in two places with
 different rules for the two windows. Counting was added to two of those; making
 it reliable means giving mappings one owner, not more counters.
 
+### Anonymous memory on demand (2026-12-26)
+
+A private anonymous mapping, the break and what mremap adds to either are a
+region marked `VIBEOS_VMA_DEMAND` and nothing else until a page is touched;
+`hw_stack_grow` makes the page then, as it always did for the stack and for
+NT's committed memory (M-264, M-310). `vibeos_umem_commit_room` refuses a
+writable mapping larger than memory and swap together. A touch that finds no
+memory past the watermarks ends the program with SIGKILL. The `[MEM]` line
+counts both: `demand_zeroed`, `demand_refused`.
+
+The region pool grows a page at a time when it runs low (M-210), and a long
+unmap or mprotect lets the interrupts in as it goes (M-317).
+
+What it cost to get there: a task can now be taken off its core inside a page
+fault that came from ring 3, where the CPU has loaded ss with zero. The check
+on a context about to be entered had never seen one and stopped the machine.
+
 ## Superseded by a rewrite
 
 The arrangement described above is being replaced rather than repaired. One

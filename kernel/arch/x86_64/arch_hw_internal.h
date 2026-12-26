@@ -185,6 +185,9 @@ typedef struct {
      * third core would pick it up and two CPUs would run one task,
      * sharing its kernel stack. */
     volatile int on_cpu;
+    /* The promised page its last fault found no memory for, plus one: it is
+     * killed for that and not told of a bad address (M-264). */
+    uint64_t no_memory_at;
     /* The handlers, flags, restorers and per-signal masks are the process's and
      * live in hw_procstate_t. Pending and blocked stay here because they are the
      * thread's, which is the Linux model. */
@@ -569,6 +572,7 @@ void hw_tlb_service_flush(void);
 void hw_tlbq_drain(void);
 void hw_tlbq_drain_tick(void);   /* one batch: the timer's share (v7 review) */
 void *hw_alloc_user_page(void);
+int hw_spin_depth(void);   /* spin locks this core holds */
 void hw_mm_share(hw_procstate_t *child, hw_procstate_t *parent);
 long hw_read_file_cached(const char *path, void *buf, uint32_t cap,
                                 uint32_t *out_id);

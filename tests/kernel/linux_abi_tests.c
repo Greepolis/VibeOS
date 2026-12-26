@@ -35,6 +35,7 @@
 #include "vibeos/vfs.h"
 #include "vibeos/ksvc.h"
 #include "vibeos/mm_stats.h"
+#include "vibeos/swapmap.h"
 #include "vibeos/frame.h"
 #include "vibeos/vmspace.h"
 #include "vibeos/mbz.h"
@@ -8097,6 +8098,73 @@ static void t_mlockall_future(void) {
            "and after munlockall a mapping is not locked");
 }
 
+/* M-264, M-310: private anonymous memory is a promise. No frame is taken for a
+ * page until it is touched - by mmap, brk or mremap's growth - and what no
+ * machine could hold is refused at once. */
+static void t_promised_memory(void) {
+    const uint64_t many = vibeos_mm_stats()->frames_total + (uint64_t)vibeos_swap_slots() + 1u;
+    uint64_t free0;
+    uint8_t x = 'A';
+    long m, m2, b;
+    int me = fresh(206);
+
+    b = SYS1(12, 0);
+    m = MMAP(0, 4096, 3, MAP_PRIV_ANON, -1, 0);
+    (void)kf_poke((uint64_t)m, &x, 1);   /* the tables around here */
+    free0 = vibeos_frame_free_count();
+    m = MMAP(0, 64u * 4096u, 3, MAP_PRIV_ANON, -1, 0);
+    expect(m > 0 && vibeos_frame_free_count() == free0 && entry_of(me, (uint64_t)m) == 0u,
+           "mmap takes no frame for a page nobody has touched");
+    expect(mem_is((uint64_t)m + 5u * 4096u, 0, 4096) && vibeos_frame_free_count() == free0 - 1u,
+           "a page touched is zeros, and one frame");
+    expect(SYS1(12, (uint64_t)b + 8u * 4096u) == b + 8 * 4096 && vibeos_frame_free_count() == free0 - 1u,
+           "nor does the heap take one as it grows");
+    expect(SYS5(25, (uint64_t)m, 64u * 4096u, 96u * 4096u, 0, 0) == m && vibeos_frame_free_count() == free0 - 1u &&
+               kf_poke((uint64_t)m + 95u * 4096u, &x, 1) == 0,
+           "nor a mapping mremap grows, whose new pages are there to touch");
+    expect(SYS5(25, (uint64_t)m, 96u * 4096u, 128u * 4096u, 0, 0) == m,
+           "which is one mapping still, and grows again");
+    m2 = SYS5(25, (uint64_t)m, 128u * 4096u, 128u * 4096u, 3 /* MAYMOVE|FIXED */, 0x38000000ull);
+    expect(m2 == 0x38000000l && mem_is((uint64_t)m2 + 95u * 4096u, 'A', 1) && mem_is((uint64_t)m2, 0, 1) &&
+               kf_peek((uint64_t)m + 95u * 4096u, &x, 1) != 0,
+           "moved, what was touched is where it should be and the rest is still promised");
+    expect(SYS3(10, (uint64_t)m2, 128u * 4096u, 1) == 0 && kf_poke((uint64_t)m2 + 7u * 4096u, &x, 1) != 0 &&
+               mem_is((uint64_t)m2 + 7u * 4096u, 0, 1) && SYS3(10, (uint64_t)m2, 129u * 4096u, 1) != 0,
+           "mprotect changes pages nobody has touched, and still sees the hole after them");
+    m = MMAP(0, 3u * 4096u, 3, MAP_PRIV_ANON, -1, 0);
+    for (b = 0; b < 3 * 4096; b += 4096) {
+        (void)kf_poke((uint64_t)m + (uint64_t)b, &x, 1);
+    }
+    expect(SYS3(10, (uint64_t)m + 4096u, 4096, 1) == 0 && kf_poke((uint64_t)m + 4096u, &x, 1) != 0 &&
+               kf_poke((uint64_t)m, &x, 1) == 0 && kf_poke((uint64_t)m + 8192u, &x, 1) == 0,
+           "mprotect of a page leaves the one before it and the one after");
+    (void)SYS2(11, (uint64_t)m, 3u * 4096u);
+    {
+        /* M-317: what is unmapped is long, and the machine is not held for it. */
+        uint32_t was;
+
+        m = MMAP(0, 4ull << 20, 3, MAP_PRIV_ANON, -1, 0);
+        for (b = 0; b < (4 << 20); b += 1 << 19) {
+            (void)kf_poke((uint64_t)m + (uint64_t)b, &x, 1);
+        }
+        was = kf_breaths();
+        expect(SYS3(10, (uint64_t)m, 4ull << 20, 1) == 0 && kf_breaths() > was, "a long mprotect breathes");
+        was = kf_breaths();
+        expect(SYS2(11, (uint64_t)m, 4ull << 20) == 0 && kf_breaths() > was, "and so does a long munmap");
+    }
+    free0 = vibeos_frame_free_count();
+    m = MMAP(0, 4u * 4096u, 3, MAP_PRIV_ANON | 0x8000 /* MAP_POPULATE */, -1, 0);
+    expect(m > 0 && entry_of(me, (uint64_t)m) != 0u && entry_of(me, (uint64_t)m + 3u * 4096u) != 0u &&
+               vibeos_frame_free_count() <= free0 - 4u,
+           "MAP_POPULATE makes them all now");
+    expect(MMAP(0, many * 4096u, 3, MAP_PRIV_ANON, -1, 0) == -VIBEOS_ENOMEM,
+           "more than the machine has, swap included, is not promised");
+    expect((m = MMAP(0, many * 4096u, 0, MAP_PRIV_ANON, -1, 0)) > 0 && SYS2(11, (uint64_t)m, many * 4096u) == 0 &&
+               (m = MMAP(0, many * 4096u, 3, MAP_PRIV_ANON | 0x4000 /* MAP_NORESERVE */, -1, 0)) > 0 &&
+               SYS2(11, (uint64_t)m, many * 4096u) == 0,
+           "but address space nobody may touch is, and what the program says it will not fill");
+}
+
 static void t_memory_calls(void) {
     uint64_t vec, name, buf;
     uint8_t x = 'A', y = 0, *vp;
@@ -8128,8 +8196,8 @@ static void t_memory_calls(void) {
     (void)SYS3(28, (uint64_t)m, 8192, 4);
     free1 = vibeos_frame_free_count();
     (void)kf_poke((uint64_t)m, &x, 1);
-    expect(SYS3(28, (uint64_t)m, 8192, 8 /* MADV_FREE */) == 0 && mem_is((uint64_t)m, 0, 1) &&
-           vibeos_frame_free_count() == free1, "MADV_FREE does the same, and a page is given back for each one taken");
+    expect(SYS3(28, (uint64_t)m, 8192, 8 /* MADV_FREE */) == 0 && vibeos_frame_free_count() == free1 &&
+           mem_is((uint64_t)m, 0, 1), "MADV_FREE does the same, and a page is given back for each one taken");
     expect(SYS3(28, (uint64_t)m, 8192, 0) == 0 && SYS3(28, (uint64_t)m, 8192, 3) == 0 &&
            SYS3(28, (uint64_t)m, 8192, 21) == 0 && SYS3(28, (uint64_t)m, 0, 4) == 0,
            "advice about speed is taken by doing nothing");
@@ -8148,6 +8216,9 @@ static void t_memory_calls(void) {
     {
         uint32_t under = kf_uaccess_under_mm();
 
+        expect(SYS3(27, (uint64_t)m, 8192, vec) == 0 && vp[0] == 1 && vp[1] == 0,
+               "mincore: a page nobody has touched is not in memory");
+        (void)kf_poke((uint64_t)m + 4096u, &x, 1);
         expect(SYS3(27, (uint64_t)m, 8192, vec) == 0 && vp[0] == 1 && vp[1] == 1 && vp[2] == 9 &&
                kf_uaccess_under_mm() == under,
                "mincore writes a byte a page, and no more - after letting go of the mm lock");
@@ -8326,10 +8397,13 @@ static void t_memory_calls(void) {
             }
         }
         vs = ks_vm(ks_current());
+        (void)kf_poke(three + 4096u, "x", 1);   /* a page there to be unmapped */
         expect(three == 0x31000000ull &&
                MMAP(0x30000000ull, 4096u, 1, 0x22 | 0x10, -1, 0) == -VIBEOS_ENOMEM &&
                !vibeos_vmspace_mapped(&vs, 0x30000000ull),
                "with no region descriptor left, mmap is ENOMEM and maps nothing");
+        expect(MMAP(0x30000000ull, 4096u, 1, 0x21 | 0x10 /* shared */, -1, 0) == -VIBEOS_ENOMEM &&
+               !vibeos_vmspace_mapped(&vs, 0x30000000ull), "nor of a mapping whose pages are made at once");
         expect(SYS2(11, three + 4096u, 4096) == -VIBEOS_ENOMEM && vibeos_vmspace_mapped(&vs, three + 4096u),
                "and munmap of a region's middle is ENOMEM and unmaps nothing");
         for (k = 0; k < 5u; k++) {
@@ -9634,7 +9708,7 @@ static void (*const g_handler_groups[])(void) = {
     t_mmap_placement,
     t_mmap_files,
     t_mmap_shared,
-    t_memory_calls,
+    t_promised_memory, t_memory_calls,
     t_madvise_populate,
     t_untouched_bss,
     t_description_node,

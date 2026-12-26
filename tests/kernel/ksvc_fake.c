@@ -1078,7 +1078,9 @@ void ks_block_point(void) { kf_escape(KF_BLOCKED); }
 int ks_others_runnable(void) { return 0; }
 void ks_wait_tick(void) { ks_idle(); }
 /* One task runs here at a time: nothing to let in. */
-void ks_breathe(void) {}
+static uint32_t g_breaths;
+void ks_breathe(void) { g_breaths++; }
+uint32_t kf_breaths(void) { return g_breaths; }
 static uint32_t g_wakes;
 void ks_wake_waiters(void) { g_wakes++; }
 uint32_t kf_wakes(void) { return g_wakes; }

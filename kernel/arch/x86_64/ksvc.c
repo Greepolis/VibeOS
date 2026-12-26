@@ -112,7 +112,8 @@ void ks_wait_tick(void) { ks_block_point(); }
 void ks_breathe(void) {
     uint64_t rflags;
 
-    if (hw_current_task() < 0) {
+    hw_tlb_service_flush();   /* asked for already, and answered without waiting */
+    if (hw_current_task() < 0 || hw_spin_depth() != 0) {
         return;
     }
     hw_sched_point("breathe");

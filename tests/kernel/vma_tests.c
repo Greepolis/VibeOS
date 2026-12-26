@@ -28,6 +28,14 @@ static void setup(void) {
     vibeos_vma_pool_init(g_pool, POOL);
 }
 
+/* Pages for a pool that ran low (M-210). */
+static vibeos_vma_t g_more_page[4][4096u / sizeof(vibeos_vma_t) + 1u];
+static uint32_t g_more_given, g_more_have;
+
+static void *more(void) {
+    return g_more_given < g_more_have ? (void *)g_more_page[g_more_given++] : 0;
+}
+
 static int anon(vibeos_vma_list_t *l, uint64_t base, uint64_t len,
                 vibeos_prot_t prot) {
     return vibeos_vma_insert(l, base, len, prot, VIBEOS_BACKING_ANON, 0, 0);
@@ -417,8 +425,50 @@ int test_vma(void) {
         vibeos_vma_clear(&w);
     }
 
+    /* M-210: four lists with their share each no longer leave nothing for a
+     * fifth. The share is what it was, and with no page to be had the refusal
+     * is too. */
+    {
+        vibeos_vma_list_t l[6];
+        uint32_t k, i, n = 0;
+
+        setup();
+        memset(l, 0, sizeof(l));
+        vibeos_vma_pool_set_more(more);
+        g_more_given = 0;
+        g_more_have = 1u;
+        for (k = 0; k < 5u; k++) {
+            for (i = 0; anon(&l[k], 0x100000ull + i * 2u * PAGE, PAGE, RW) == 0; i++) {
+                n++;
+            }
+        }
+        if (n != 5u * POOL / 4u || g_more_given != 1u || vibeos_mm_stats()->vmas_grown < POOL) {
+            printf("FAIL:vma a pool run low grows by a page, and a list still has its share and no more\n");
+            goto fail;
+        }
+        for (k = 0; k < 5u; k++) {
+            vibeos_vma_clear(&l[k]);
+        }
+        /* A fork's copy is asked for whole. */
+        setup();
+        g_more_given = 0;
+        g_more_have = 4u;
+        for (i = 0; i < POOL / 4u; i++) {
+            (void)anon(&l[0], 0x100000ull + i * 2u * PAGE, PAGE, RW);
+        }
+        for (k = 1; k < 6u; k++) {
+            if (vibeos_vma_clone(&l[k], &l[0]) != 0 || walk_count(&l[k]) != POOL / 4u) {
+                printf("FAIL:vma a fork's regions find room in a pool that was full\n");
+                goto fail;
+            }
+        }
+        vibeos_vma_pool_set_more(0);
+        setup();
+    }
+
     return 0;
 
 fail:
+    vibeos_vma_pool_set_more(0);
     return -1;
 }

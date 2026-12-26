@@ -12,10 +12,11 @@
  * compiles as an implicit declaration and fails three hundred lines later. */
 static long linux_lock_range(int me, vibeos_procstate_t *ps, uint64_t addr, uint64_t end, int on);
 
-/* brk(0) reports the break; brk(addr) moves it, mapping fresh pages or giving
- * them back. Runs with the process's mm_busy claimed; see linux_sys_brk. */
+/* brk(0) reports the break; brk(addr) moves it, promising the pages it grows
+ * by - each is made when it is touched (M-264) - or giving them back. Runs with
+ * the process's mm_busy claimed; see linux_sys_brk. */
 static long linux_sys_brk_locked(int me, vibeos_procstate_t *ps, uint64_t addr) {
-    uint64_t new_brk, pages;
+    uint64_t new_brk;
 
     if (addr == 0u) {
         return (long)ps->mm->brk_cur;
@@ -27,30 +28,16 @@ static long linux_sys_brk_locked(int me, vibeos_procstate_t *ps, uint64_t addr) 
     /* RLIMIT_DATA (L2 step 4): the heap may not grow past it. A refused brk
      * answers with the break as it was, which is how Linux says no. */
     if (new_brk > ps->mm->brk_cur && (new_brk - ks_heap_base() > ps->rlim_cur[LINUX_RLIMIT_DATA] ||
-                                  !vibeos_umem_as_room(ps, new_brk - ps->mm->brk_cur))) {
+                                  !vibeos_umem_as_room(ps, new_brk - ps->mm->brk_cur) ||
+                                  !vibeos_umem_commit_room(new_brk - ps->mm->brk_cur))) {
         return (long)ps->mm->brk_cur;   /* RLIMIT_DATA, and RLIMIT_AS since 2026-10-07 */
     }
     if (new_brk > ps->mm->brk_cur) {
-        pages = (new_brk - ps->mm->brk_cur) / 4096ull;
-        if (ks_map_user_pages(me, ps->mm->brk_cur, pages) != 0) {
-            return -VIBEOS_ENOMEM;
-        }
-        /* No region recorded, no growth: the pages go again and the break
-         * stays where it was, as Linux answers a brk it cannot honour - not
-         * pages mapped that no region describes (external review, 2026-10-07). */
-        if (vibeos_vma_insert(&ps->mm->vmas, ps->mm->brk_cur,
-                              new_brk - ps->mm->brk_cur,
-                              (vibeos_prot_t)(VIBEOS_PROT_READ |
-                                              VIBEOS_PROT_WRITE |
-                                              VIBEOS_PROT_USER),
-                              VIBEOS_BACKING_ANON, 0, 0) != 0) {
-            vibeos_vmspace_t v = ks_vm(me);
-            uint64_t va;
-
-            for (va = ps->mm->brk_cur; va < new_brk; va += 4096ull) {
-                (void)vibeos_vmspace_unmap(&v, va);
-            }
-            ks_tlb_drain();
+        /* No region recorded, no growth: the break stays where it was, as
+         * Linux answers a brk it cannot honour (external review, 2026-10-07). */
+        if (vibeos_umem_promise(ps, ps->mm->brk_cur, new_brk - ps->mm->brk_cur,
+                                (vibeos_prot_t)(VIBEOS_PROT_READ | VIBEOS_PROT_WRITE |
+                                                VIBEOS_PROT_USER)) != 0) {
             return (long)ps->mm->brk_cur;
         }
         /* Under mlockall(MCL_FUTURE) the growth is locked as it is made, or it
@@ -141,7 +128,8 @@ static vibeos_prot_t linux_prot_of(uint64_t prot) {
  * the architecture does not allow a mapping at is ENOMEM, as an address past
  * the end of user memory is on Linux.
  *
- * **What.** Zeroed pages, or the bytes of a file from `offset`: a private
+ * **What.** Zeroed pages - a private mapping's made one at a time, when each is
+ * touched (M-264) - or the bytes of a file from `offset`: a private
  * mapping of a file is the file's contents in pages of the process's own, read
  * when the mapping is made. That is what MAP_PRIVATE promises - writes stay in
  * the process and never reach the file - and what it leaves open (whether a
@@ -167,15 +155,11 @@ static vibeos_prot_t linux_prot_of(uint64_t prot) {
  * - which this did, calling it "nothing sensible to map" - is why pthread_create
  * failed before it ever reached clone().
  *
- * The guard pages are allocated, not merely promised. Handing back address
- * space and populating it later in mprotect was the first attempt, and it could
- * not tell a reservation from a range that munmap had just freed: both are
- * "unmapped inside the arena", so mprotect started accepting an address the ABI
- * self-test requires it to refuse. One bit in the page table answers the
- * question that two ranges could not, at the cost of a frame per guard page -
- * ks_map_anon maps VIBEOS_PROT_NONE with no user access, so ring 3 faults on it
- * exactly as a guard should. Any other protection is executable only when asked
- * for (M-036).
+ * The guard pages were allocated, not merely promised, for as long as only the
+ * page tables were asked: they could not tell a reservation from a range munmap
+ * had just freed. The region list can, so a guard is a region nobody may touch
+ * and costs nothing. Any other protection is executable only when asked for
+ * (M-036).
  *
  * Runs under the process's mm lock, so a fork cloning the tables and the region
  * list, or a sibling's brk or munmap, cannot see it half-built. */
@@ -291,6 +275,15 @@ static long linux_mmap_locked(int me, vibeos_procstate_t *ps, uint64_t addr, uin
     }
     if (!vibeos_umem_as_room(ps, bytes)) {
         return -VIBEOS_ENOMEM;   /* RLIMIT_AS, as Linux answers it */
+    }
+    if (!f && !shared) {
+        /* Memory of the process's own is a promise: the region is all there is
+         * until a page of it is touched. */
+        if ((access & VIBEOS_PROT_WRITE) && !(flags & LINUX_MAP_NORESERVE) &&
+            !vibeos_umem_commit_room(bytes)) {
+            return -VIBEOS_ENOMEM;
+        }
+        return vibeos_umem_promise(ps, base, bytes, access) == 0 ? (long)base : -VIBEOS_ENOMEM;
     }
     for (i = 0; f && shared && i < pages && r == 0; i++) {
         /* The file's own page, which comes held: the mapping takes a reference
@@ -467,6 +460,16 @@ static long linux_sys_mmap(uint64_t addr, uint64_t len, uint64_t prot, uint64_t 
         (void)vibeos_umem_unmap(ks_current(), ps, (uint64_t)r,
                                 (uint64_t)r + ((len + 0xFFFull) & ~0xFFFull));
         r = -VIBEOS_EAGAIN;
+    } else if (r > 0 && (flags & LINUX_MAP_POPULATE)) {
+        /* MAP_POPULATE: every page now. One that cannot be had is made at its
+         * touch, or not; the mapping stands, as on Linux. */
+        uint64_t at;
+
+        for (at = 0; at < len && vibeos_umem_make(ks_current(), ps, (uint64_t)r + at) == 0; at += 4096ull) {
+            if ((at & 0x1FFFFFull) == 0u) {
+                ks_breathe();
+            }
+        }
     }
     ks_mm_unlock(ps);
     if (f) {
@@ -655,6 +658,9 @@ static long linux_sys_madvise(uint64_t addr, uint64_t len, uint64_t advice) {
             continue;
         }
         (void)vibeos_vmspace_unmap(&v, va);
+        if (!file && reg->state == VIBEOS_VMA_DEMAND) {
+            continue;   /* zeros again at the next touch, and no frame until then */
+        }
         if (ks_map_anon(me, va, file ? (vibeos_prot_t)(VIBEOS_PROT_READ | VIBEOS_PROT_WRITE |
                                                         VIBEOS_PROT_USER)
                                      : reg->prot) != 0) {
@@ -906,15 +912,23 @@ static long linux_mremap_locked(int me, vibeos_procstate_t *ps, uint64_t old, ui
     vibeos_vmspace_t v = ks_vm(me);
     const vibeos_vma_t *reg = vibeos_vma_find(&ps->mm->vmas, old);
     vibeos_backing_kind_t kind;
+    vibeos_vma_t like;
     vibeos_prot_t prot;
     uint64_t base, i, keep, moved;
+    int promised;
 
     if (!reg || old + old_len > reg->base + reg->len) {
         return -VIBEOS_EFAULT;
     }
     kind = reg->backing;
     prot = reg->prot;
-    if (new_len > old_len && !vibeos_umem_as_room(ps, new_len - old_len)) {
+    like = *reg;   /* what the mapping is, wherever and however long it ends up */
+    like.backing_offset += old - reg->base;
+    /* What it grows by is made as the rest of it was: on first touch, unless
+     * its pages are all there already. */
+    promised = like.state == VIBEOS_VMA_DEMAND;
+    if (new_len > old_len && (!vibeos_umem_as_room(ps, new_len - old_len) ||
+                              !vibeos_umem_commit_room(new_len - old_len))) {
         return -VIBEOS_ENOMEM;   /* RLIMIT_AS: what it grows by is more address space */
     }
     if (kind == VIBEOS_BACKING_SHARED) {
@@ -937,7 +951,7 @@ static long linux_mremap_locked(int me, vibeos_procstate_t *ps, uint64_t old, ui
         /* Room after it: grow where it stands. */
         if (ks_user_fixed_ok(old + old_len, new_len - old_len) &&
             !vibeos_umem_region_in(ps, old + old_len, new_len - old_len)) {
-            for (i = old_len; i < new_len; i += 4096ull) {
+            for (i = promised ? new_len : old_len; i < new_len; i += 4096ull) {
                 if (ks_map_anon(me, old + i, prot) != 0) {
                     break;
                 }
@@ -945,7 +959,7 @@ static long linux_mremap_locked(int me, vibeos_procstate_t *ps, uint64_t old, ui
             /* The growth described, or the growth undone: an unrecorded
              * region is a failed mremap like an unmapped page is. */
             if (i == new_len &&
-                vibeos_vma_insert(&ps->mm->vmas, old + old_len, new_len - old_len, reg->prot, kind, 0, 0) == 0) {
+                vibeos_vma_insert_like(&ps->mm->vmas, old + old_len, new_len - old_len, &like) == 0) {
                 /* Locked like any new mapping under MCL_FUTURE, or given back
                  * (M-104). */
                 if (ps->mm->mlock_future &&
@@ -955,7 +969,7 @@ static long linux_mremap_locked(int me, vibeos_procstate_t *ps, uint64_t old, ui
                 }
                 return (long)old;
             }
-            for (; i > old_len; i -= 4096ull) {
+            for (; !promised && i > old_len; i -= 4096ull) {
                 (void)vibeos_vmspace_unmap(&v, old + i - 4096ull);
             }
             ks_tlb_drain();
@@ -993,11 +1007,21 @@ static long linux_mremap_locked(int me, vibeos_procstate_t *ps, uint64_t old, ui
      * asked - never in two halves. */
     keep = old_len < new_len ? old_len : new_len;
     for (moved = 0; moved < keep; moved += 4096ull) {
+        const uint64_t nx = vibeos_vmspace_next_table(&v, old + moved);
+
+        if (nx == 0u || nx >= old + keep) {
+            moved = keep;   /* nothing mapped from here on (H-049's walk) */
+            break;
+        }
+        if (nx != old + moved) {
+            moved = nx - old - 4096ull;
+            continue;
+        }
         if (vibeos_vmspace_move(&v, old + moved, base + moved) < 0) {
             break;
         }
     }
-    for (i = keep; moved == keep && i < new_len; i += 4096ull) {
+    for (i = promised ? new_len : keep; moved == keep && i < new_len; i += 4096ull) {
         if (ks_map_anon(me, base + i, prot) != 0) {
             break;
         }
@@ -1011,11 +1035,7 @@ static long linux_mremap_locked(int me, vibeos_procstate_t *ps, uint64_t old, ui
     if (moved == keep && i == new_len) {
         /* What the region is goes with it: a System V attachment moved by
          * mremap is still that segment's (docs/abi/ L7). */
-        const vibeos_prot_t region_prot = reg->prot;
-        const uint32_t region_id = reg->backing_id;
-        const uint64_t region_off = reg->backing_offset + (old - reg->base);
-
-        if (vibeos_vma_insert(&ps->mm->vmas, base, new_len, region_prot, kind, region_id, region_off) == 0) {
+        if (vibeos_vma_insert_like(&ps->mm->vmas, base, new_len, &like) == 0) {
             if (vibeos_umem_unmap(me, ps, old, old + old_len) == 0) {
                 /* The moved pages kept their marks; what the move grew by is
                  * locked under MCL_FUTURE. The old mapping is gone by now, so a
@@ -1029,7 +1049,7 @@ static long linux_mremap_locked(int me, vibeos_procstate_t *ps, uint64_t old, ui
             (void)vibeos_vma_remove(&ps->mm->vmas, base, new_len);
         }
     }
-    for (i = keep; i < new_len; i += 4096ull) {
+    for (i = keep; !promised && i < new_len; i += 4096ull) {
         (void)vibeos_vmspace_unmap(&v, base + i);
     }
     for (; moved > 0u; moved -= 4096ull) {
@@ -1118,9 +1138,22 @@ static long linux_sys_mprotect(uint64_t addr, uint64_t len, uint64_t prot) {
          * the entry was present. A page munmap has freed is not mapped at all,
          * and stays a fault - which is what the ABI self-test checks. */
         for (va = addr; va < end; va += 4096ull) {
-            /* A page a region promises and nobody has touched - an image's
-             * .bss since W3 - is mapped as far as the program can tell, and
-             * takes the region's new protection when it is made. */
+            /* A page a region promises and nobody has touched is mapped as far
+             * as the program can tell, and takes the region's new protection
+             * when it is made. Where no table exists yet the region answers
+             * for all of it at once. */
+            const uint64_t nx = vibeos_vmspace_next_table(&v, va);
+
+            if (nx != va) {
+                const vibeos_vma_t *reg = vibeos_vma_find(&ks_ps(me)->mm->vmas, va);
+
+                if (reg && reg->state == VIBEOS_VMA_DEMAND) {
+                    const uint64_t top = reg->base + reg->len;
+
+                    va = (nx != 0u && nx < top ? nx : top) - 4096ull;
+                    continue;
+                }
+            }
             if (!vibeos_vmspace_mapped(&v, va) && !vibeos_umem_untouched(me, ks_ps(me), va)) {
                 ks_log(VIBEOS_LOG_WARN, 13u, va, len,
                        "mprotect refused: page not mapped");

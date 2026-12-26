@@ -351,6 +351,10 @@ static void kernel_cli_print_meminfo(void) {
      * was never asked to. */
     vibeos_x86_64_serial_puts(" stack_grown=0x");
     kernel_log_u64_hex(st->stack_grown);
+    vibeos_x86_64_serial_puts(" demand_zeroed=0x");
+    kernel_log_u64_hex(st->demand_zeroed);
+    vibeos_x86_64_serial_puts(" demand_refused=0x");
+    kernel_log_u64_hex(st->demand_refused);
     /* Shared pages a fork handed on as they were. The boot's self-test maps
      * one and forks, so zero means a fork made a shared mapping private. */
     vibeos_x86_64_serial_puts(" fork_kept_shared=0x");
@@ -377,6 +381,8 @@ static void kernel_cli_print_meminfo(void) {
     vibeos_x86_64_serial_puts("\n");
     vibeos_x86_64_serial_puts("[MEM] vmas_live=0x");
     kernel_log_u64_hex(st->vmas_live);
+    vibeos_x86_64_serial_puts(" vmas_grown=0x");
+    kernel_log_u64_hex(st->vmas_grown);
     vibeos_x86_64_serial_puts(" vmas_peak=0x");
     kernel_log_u64_hex(st->vmas_peak);
     vibeos_x86_64_serial_puts(" vmas_created=0x");

@@ -100,6 +100,7 @@ typedef struct vibeos_mm_stats {
     uint64_t vmas_live;          /* regions currently described               */
     uint64_t vmas_created;       /* insert calls that produced a region       */
     uint64_t vmas_split;         /* a partial unmap or protect cut one in two */
+    uint64_t vmas_grown;          /* descriptors the pool grew by (M-210)      */
     uint64_t vmas_peak;          /* the most regions ever live at once       */
     uint64_t vmas_refused;       /* inserts the pool could not satisfy       */
     uint64_t vmas_removed;       /* remove calls, whatever they found         */
@@ -114,6 +115,8 @@ typedef struct vibeos_mm_stats {
     uint64_t fork_swapped_in;     /* pages fork brought back to share them    */
     uint64_t fork_swapped_failed; /* ...and could not: the fork failed        */
     uint64_t stack_grown;         /* pages given to a stack that reached them  */
+    uint64_t demand_zeroed;       /* pages of promised memory made at a touch  */
+    uint64_t demand_refused;      /* ...and touches there was no memory for    */
     uint64_t fork_kept_shared;    /* shared pages a fork mapped into the child
                                    * as they were, not copy-on-write (L3)     */
     uint64_t fork_frame_gone;     /* the frame fork read was already free (M-070) */

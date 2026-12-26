@@ -138,6 +138,7 @@ void kf_set_mem_extra(uint64_t kb);
 int kf_lock_imbalance(void);
 /* Copies to or from user memory made under the caller's mm lock: must be 0. */
 uint32_t kf_uaccess_under_mm(void);
+uint32_t kf_breaths(void);   /* how often a long walk stopped for the machine (ks_breathe) */
 /* Run `fn` once, right after the next release of an address-space lock. */
 void kf_on_mm_unlock(void (*fn)(vibeos_procstate_t *ps));
 /* Run `fn` once, right after the next release of the scheduler's lock: the

@@ -82,3 +82,9 @@
         n = f->ops->pread ? f->ops->pread(f, (uint64_t)(uintptr_t)page, 4096u, off) : -VIBEOS_EINVAL;
 +++ new
         n = f->ops->pread ? 0 : -VIBEOS_EINVAL;
+
+### a long walk never lets the machine breathe (M-317)
+--- old
+    if (++*n % PAGES_A_BREATH == 0u) {
++++ new
+    if (0) {
