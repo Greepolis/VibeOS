@@ -57,9 +57,9 @@ typedef enum vibeos_frame_state {
  * by filling in fields rather than by migrating this structure and its tests a
  * second time. */
 typedef struct vibeos_frame {
-    uint16_t owners;           /* address spaces mapping it; 0 means free     */
-    uint8_t  state;            /* vibeos_frame_state_t                        */
-    uint8_t  flags;            /* PINNED | DIRTY | REFERENCED | SWAP_BACKED   */
+    /* Address spaces mapping it; 0 means free. Sixteen bits until M-213: a
+     * page mapped 65,535 times stopped being counted and was never freed. */
+    uint32_t owners;
     uint32_t backing;          /* backing-store handle, or 0 (P4/P5)          */
     uint32_t lru_next;         /* the free list's link while free             */
     /* How many times this frame has been handed out, wrapping. Read twice, it
@@ -68,7 +68,9 @@ typedef struct vibeos_frame {
      * time another core can take the frame, map it, unmap it and free it again
      * - which looked exactly like a frame freed while still mapped (M-062).
      * This was lru_prev, reserved for reclaim lists P6 built another way. */
-    uint32_t handouts;
+    uint32_t handouts : 24;
+    uint32_t state : 3;        /* vibeos_frame_state_t                        */
+    uint32_t flags : 5;        /* the VIBEOS_FRAME_* marks below              */
 } vibeos_frame_t;
 
 #define VIBEOS_FRAME_PINNED       0x01u  /* never reclaimed                   */

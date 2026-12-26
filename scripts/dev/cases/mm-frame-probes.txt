@@ -1,0 +1,17 @@
+# The frame layer's points of M-213: every word of a freed page is looked at in
+# turn, and the owner count does not stop. tests/kernel/frame_tests.c.
+#
+# Target source: kernel/mm/frame.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/mm/frame.c scripts/dev/cases/mm-frame-probes.txt
+
+### the moving probes stand still
+--- old
+                                        : (i - POISON_PROBES) * step + g_table[index].handouts % step;
++++ new
+                                        : (i - POISON_PROBES) * step;
+
+### the owner count stops at sixteen bits
+--- old
+\#define FRAME_OWNERS_MAX 0xFFFFFFFFu
++++ new
+\#define FRAME_OWNERS_MAX 0xFFFFu

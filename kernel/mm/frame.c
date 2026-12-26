@@ -35,6 +35,7 @@
 #define FRAME_POISON VIBEOS_FRAME_POISON
 
 #define FRAME_NONE 0xFFFFFFFFu   /* end of the free list */
+#define FRAME_OWNERS_MAX 0xFFFFFFFFu
 
 static vibeos_frame_t *g_table;
 static uint32_t g_entries;
@@ -135,14 +136,20 @@ static void frame_check_poison(uint32_t index) {
     if (!w) {
         return;
     }
-    for (i = 0; i < POISON_PROBES; i++) {
-        if (w[i * step] != FRAME_POISON) {
+    for (i = 0; i < 2u * POISON_PROBES; i++) {
+        /* Sixteen words that never change, and sixteen that move on by one at
+         * each hand-out, so a writer that always hits the same few words is
+         * found as well (M-213). Word 1 is the tag's. */
+        uint32_t at = i < POISON_PROBES ? i * step
+                                        : (i - POISON_PROBES) * step + g_table[index].handouts % step;
+
+        if (at != 1u && w[at] != FRAME_POISON) {
             vibeos_mm_stats()->poison_hits++;
             if (g_poison_watch) {
                 /* Word 1 is where the release stored its tag, and the probes
                  * never touch it - so unless the writer covered the whole
                  * page, the frame still names who let go of it. */
-                g_poison_watch(frame_addr(index), i * step, w[i * step], w[1]);
+                g_poison_watch(frame_addr(index), at, w[at], w[1]);
             }
             return;
         }
@@ -427,7 +434,7 @@ void vibeos_frame_get_locked(uint64_t phys) {
     if (index == FRAME_NONE) {
         return;
     }
-    if (g_table[index].owners < 0xFFFFu) {
+    if (g_table[index].owners < FRAME_OWNERS_MAX) {
         g_table[index].owners++;
     }
     /* Saturated: never reclaimed. A frame that leaks can be seen in a counter;
@@ -449,7 +456,7 @@ int vibeos_frame_put_locked(uint64_t phys) {
         vibeos_mm_stats()->frames_double_put++;
         return 0;
     }
-    if (g_table[index].owners == 0xFFFFu) {
+    if (g_table[index].owners == FRAME_OWNERS_MAX) {
         return 0;                     /* saturated above */
     }
     if (--g_table[index].owners != 0u) {
@@ -618,7 +625,7 @@ int vibeos_frame_try_get(uint64_t phys) {
     frame_lock();
     index = frame_index(phys);
     if (index != FRAME_NONE && g_table[index].owners != 0u) {
-        if (g_table[index].owners < 0xFFFFu) {
+        if (g_table[index].owners < FRAME_OWNERS_MAX) {
             g_table[index].owners++;
         }
         got = 1;

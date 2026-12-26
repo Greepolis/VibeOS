@@ -228,6 +228,43 @@ int test_frame(void) {
      * which is the half of "changes nothing" that a partial scan breaks. */
     if (vibeos_frame_alloc(VIBEOS_FRAME_ALLOCATED) == 0ull) { goto fail; }
 
+    /* ---- and a write to any one word, within as many hand-outs as the probes
+     * are apart (M-213): no fixed probe reads word 37. */
+    if (setup() != 0) { goto fail; }
+    {
+        uint32_t turn;
+
+        for (turn = 0; turn < 40u; turn++) {
+            c = vibeos_frame_alloc(VIBEOS_FRAME_ALLOCATED);
+            if (c == 0ull || vibeos_frame_put(c) != 1) { goto fail; }
+            ((uint64_t *)test_map(c))[37] = 0x42u;
+        }
+        if (vibeos_mm_stats()->poison_hits == 0ull) {
+            printf("FAIL:a word no fixed probe reads is never looked at\n");
+            goto fail;
+        }
+    }
+
+    /* ---- a frame with more owners than sixteen bits count is freed with the
+     * last of them, and not before (M-213). */
+    if (setup() != 0) { goto fail; }
+    {
+        uint32_t n;
+
+        c = vibeos_frame_alloc(VIBEOS_FRAME_ALLOCATED);
+        if (c == 0ull) { goto fail; }
+        for (n = 0; n < 70000u; n++) {
+            vibeos_frame_get(c);
+        }
+        for (n = 0; n < 70000u; n++) {
+            if (vibeos_frame_put(c) != 0) { goto fail; }
+        }
+        if (vibeos_frame_put(c) != 1 || vibeos_frame_free_count() != TEST_FRAMES) {
+            printf("FAIL:a frame with 70,000 owners was not given back by the last\n");
+            goto fail;
+        }
+    }
+
     /* ---- unzeroed contiguous allocation (#164) -------------------------
      * The one caller that writes every byte first is handed the freed pages as
      * they are - the poison, never another owner's data - and every other
