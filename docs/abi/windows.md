@@ -458,9 +458,10 @@ Order, each a commit with host tests and sabotage cases:
    any address in it, as Wine's does, and NtFreeVirtualMemory refuses it.
    kernel32 has CreateFileMapping, OpenFileMapping, MapViewOfFile(Ex) and
    UnmapViewOfFile. hello.exe stores through one view and reads through
-   another at boot (`sec_shared`). Not yet: SectionImageInformation, a view
-   placed at an address for an image, unmapping an image's view, SEC_RESERVE
-   as anything but SEC_COMMIT.
+   another at boot (`sec_shared`). Not yet: SectionImageInformation.
+   A SEC_RESERVE section's view is address space until a page is committed
+   through any view of it: the section's hidden file having the page is what
+   says so, and each view learns of it when it is asked about or touched.
 6. **Views from the handle's file (M-106's remainder).** The page cache learns
    files by mount and node, so a view is mapped from the description its handle
    holds and never goes back to the name.
@@ -995,7 +996,7 @@ stopped them is not identified - left open, not closed.
 | `ntdll:thread` | 23 tests, 0 failures | **20 tests, 0 failures** | - |
 | `kernel32:thread` | 907 tests, 0 failures | **954 tests, 0 failures** | closed (WO-020) |
 | `kernel32:process` | 2,564 tests, 44 failures | stops | WaitForDebugEvent; a process's creator once it has ended |
-| `kernel32:virtual` | rc 5, no summary on Wine either | 29,367 tests, 6 failures, to its end | SEC_RESERVE sections (WO-077) |
+| `kernel32:virtual` | rc 5, no summary on Wine either | 29,367 tests, 1 failure, to its end | WO-077 |
 | `kernel32:power` | 5 tests, 0 failures | **as Wine** | - |
 | `kernel32:generated` | 0 tests | **as Wine** | - |
 | `kernel32:directory` | 104 tests, 0 failures | **107 tests, 27 failures, to its end** | WO-064 |

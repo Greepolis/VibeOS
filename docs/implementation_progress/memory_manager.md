@@ -200,15 +200,23 @@ A private anonymous mapping, the break and what mremap adds to either are a
 region marked `VIBEOS_VMA_DEMAND` and nothing else until a page is touched;
 `hw_stack_grow` makes the page then, as it always did for the stack and for
 NT's committed memory (M-264, M-310). `vibeos_umem_commit_room` refuses a
-writable mapping larger than memory and swap together. A touch that finds no
-memory past the watermarks ends the program with SIGKILL. The `[MEM]` line
-counts both: `demand_zeroed`, `demand_refused`.
+writable mapping larger than memory and swap together. The `[MEM]` line counts
+the pages made so: `demand_zeroed`.
+
+A touch that finds no memory past the watermarks ends the process with the most
+pages in memory, by SIGKILL (`oom_ended`), and waits for them (`hw_oom_wait`).
+The reverse map counts them for each address space as it lists them
+(`vibeos_rmap_root_pages`), and `vibeos_oom_pick` chooses: never init, and
+nobody when the one that touched has as many - then that one ends
+(`demand_refused`). One process is ended at a time, and the next not for ten
+seconds: the pages of a large one take that long to come back.
 
 A private mapping of a file is the same promise with a file behind it: the
 region names the file (`vibeos_mm_t.mapped`) and `hw_demand_file_fill` reads
 the page when it is touched, into a page of the process's own (`demand_file`).
 What the file holds by then is what the program sees, as on Linux, and a page
-past the file's last is SIGBUS.
+past the file's last is SIGBUS. A Windows program's view of a file is the same
+region with the copy mark on each page made, and zeros past the end.
 
 The region pool grows a page at a time when it runs low (M-210), and a long
 unmap or mprotect lets the interrupts in as it goes (M-317).

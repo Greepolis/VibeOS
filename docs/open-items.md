@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-31 open in 2 registers.
+30 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 21
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 20
 
 | ID | What | Status |
 |---|---|---|
@@ -23,7 +23,6 @@ is [next-steps.md](next-steps.md).
 | M-203 | CR3 reloaded on every switch without PCID; picker scans every slot under one lock; FXSAVE only (no AVX for programs) (R-015) | open |
 | M-251 | One lock for every FAT volume (busy-wait), a flush after every sector outside batches, FAT_MAX_VOLUMES = 4, FAT16 reads the high cluster word (EA handle on ... | open, in part (2026-12-24): on FAT16 bytes 20 and 21 of an entry are neither ... |
 | M-262 | VIBEOS_PATH_MAX 256 for cwd/root and the rename rewriter (silently stale over 255), st_blksize 512, setuid/setgid ignored by exec, a bounce page allocated per ... | open, in part (2026-12-20): st_blksize and stx_blksize are 4096, so a C library ... |
-| M-264 | Anonymous mmap allocates frames eagerly, RLIMIT_AS defaults to infinity, no per-process RSS cap or OOM victim: one process takes every frame down to the low ... | open, in part (2026-12-26): private anonymous memory - mmap, brk, mremap's ... |
 | M-272 | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open |
 | M-305 | vibeos-install auto overwrites the first free whole disk without confirmation; a failure after the GPT leaves a half-installed disk, dd not verified; ... | open, in part: normalise_modes gives /etc/shadow 0600 itself ... |
 | M-306 | Kernel built -fno-stack-protector, -no-pie at a fixed 0x4000000, no -fcf-protection/-fstack-clash-protection, no -Werror on the core: every gadget's address is ... | open |
@@ -38,7 +37,7 @@ is [next-steps.md](next-steps.md).
 
 | ID | What | Status |
 |---|---|---|
-| WO-077 | `kernel32:virtual` runs to its end: 29,367 tests, 6 failures (2026-12-26; 16 the day before, 557 before a file's owner could open it to execute). ... | open |
+| WO-077 | `kernel32:virtual` runs to its end: 29,367 tests, 1 failure (2026-12-26; 16 the day before, 557 before a file's owner could open it to execute). ... | open |
 | WO-086 | Every process's current user is `\Registry\User\.DEFAULT`: there are no tokens to name another (W8 step 3; with SEC) | open |
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
 | WO-097 | No access tokens: OpenProcessToken fails, AdjustTokenPrivileges has nothing to adjust, SetEntriesInAcl and the ACL API are missing (advapi32:registry stops ... | open (with SEC) |
