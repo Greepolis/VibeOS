@@ -290,6 +290,20 @@ static void t_heap_soak(uint64_t seed, int ops) {
 /* HeapAlloc's family: Microsoft documents that HeapSize answers the size that
  * was requested, that HEAP_ZERO_MEMORY zeroes, and that HeapReAlloc keeps the
  * contents up to the smaller size. */
+/* The process heap under the handle the program is given for it. */
+void vibeos_rtl_process_heap_named(void *handle);
+static void t_heap_named(void) {
+    static uint64_t page[2];
+    void *before = vibeos_rtl_process_heap(), *all[1] = { 0 }, *p;
+
+    vibeos_rtl_process_heap_named(page);
+    p = RtlAllocateHeap(page, 0, 40);
+    CHECK(vibeos_rtl_process_heap() == page && RtlGetProcessHeaps(1, all) >= 1u && all[0] == page && p &&
+              RtlSizeHeap(before, 0, p) == 40u && RtlFreeHeap(page, 0, p),
+          "the process heap answers to the handle it was given");
+    vibeos_rtl_process_heap_named(0);
+}
+
 static void t_heap_api(void) {
     void *h = vibeos_rtl_process_heap();
     size_t used0 = heap_used_bytes();
@@ -992,6 +1006,7 @@ int main(void) {
 #endif
     t_heap();
     t_heap_api();
+    t_heap_named();
     t_heaps();
     t_heap_soak(0x5EED0001ull, 20000);
     t_heap_soak(0x9E3779B97F4A7C15ull, 20000);

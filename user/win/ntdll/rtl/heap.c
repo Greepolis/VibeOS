@@ -76,6 +76,10 @@ typedef struct heap {
 
 static seg_t g_seg[VIBEOS_RTL_SEGMENTS_MAX];
 static heap_t g_process = { .seg = g_seg, .cap = VIBEOS_RTL_SEGMENTS_MAX };
+/* What the program is given for it: a page of its own, private memory as the
+ * handle of every other heap is. The record's address is ntdll's, and
+ * VirtualQuery of it said "image" (WO-077). */
+static void *g_process_handle;   /* set once, before a second thread (start.c) */
 static heap_t *g_heaps;
 static volatile int g_heaps_lock;
 
@@ -114,7 +118,7 @@ static void heap_unlock(heap_t *h) {
 static heap_t *heap_of(const void *handle) {
     heap_t *h;
 
-    if (handle == &g_process) {
+    if (handle == &g_process || (handle && handle == g_process_handle)) {
         return &g_process;
     }
     spin(&g_heaps_lock);
@@ -403,7 +407,11 @@ int vibeos_rtl_heap_check(size_t *total) {
 #define HEAP_CREATE_ENABLE_EXECUTE 0x00040000u
 
 void *vibeos_rtl_process_heap(void) {
-    return &g_process;
+    return g_process_handle ? g_process_handle : &g_process;
+}
+
+void vibeos_rtl_process_heap_named(void *handle) {
+    g_process_handle = handle;
 }
 
 /* RtlCreateHeap(Flags, HeapBase, ReserveSize, CommitSize, Lock, Parameters): a
@@ -485,7 +493,7 @@ RTL_API uint32_t RtlGetProcessHeaps(uint32_t count, void **heaps) {
     heap_t *h;
 
     if (count >= 1u && heaps) {
-        heaps[0] = &g_process;
+        heaps[0] = vibeos_rtl_process_heap();
     }
     spin(&g_heaps_lock);
     for (h = g_heaps; h; h = h->next, n++) {

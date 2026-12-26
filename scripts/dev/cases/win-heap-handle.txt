@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The process heap's handle, which is not its record's address (WO-077). Host
+# test: t_heap_named in tests/win/ntrtl_tests.c.
+# Target source: user/win/ntdll/rtl/heap.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-ntrtl.sh" python3 scripts/dev/sabotage.py user/win/ntdll/rtl/heap.c scripts/dev/cases/win-heap-handle.txt
+
+### the process heap does not know the handle it was given
+--- old
+    if (handle == &g_process || (handle && handle == g_process_handle)) {
++++ new
+    if (handle == &g_process) {

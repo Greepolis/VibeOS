@@ -34,6 +34,8 @@
 extern const uint8_t __ImageBase[];
 /* rtl/heap.c: the process heap's handle, the arena. */
 void *vibeos_rtl_process_heap(void);
+void vibeos_rtl_process_heap_named(void *handle);
+void *vibeos_rtl_pages(size_t bytes);
 void *vibeos_rtl_fls_table(void);   /* rtl/fls.c */
 void *vibeos_rtl_alloc(size_t size);
 void vibeos_rtl_free(void *p);
@@ -1209,6 +1211,7 @@ __attribute__((noreturn)) void vibeos_nt_process_start(uint64_t peb, uint64_t st
 
     *(volatile uint64_t *)(uintptr_t)(peb + VIBEOS_PEB_FLS_CALLBACK) = (uint64_t)(uintptr_t)vibeos_rtl_fls_table();
     /* GetProcessHeap reads the PEB, inline in every program's own code. */
+    vibeos_rtl_process_heap_named(vibeos_rtl_pages(4096u));
     *(volatile uint64_t *)(uintptr_t)(peb + VIBEOS_PEB_PROCESS_HEAP) =
         (uint64_t)(uintptr_t)vibeos_rtl_process_heap();
     {
