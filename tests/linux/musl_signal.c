@@ -186,6 +186,21 @@ static int l2_checks(void) {
         printf("SIG_FAIL: a second fault was not handled the same way\n");
         ok = 0;
     }
+    /* A page of a mapped file past the file's last is SIGBUS, and says where
+     * (M-264): the mapping is there, and what it maps is not. */
+    {
+        int fd = open("/proc/self/exe", O_RDONLY);
+        char *at = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, (off_t)1 << 30);
+
+        g_seg_signo = 0;
+        if (at == MAP_FAILED || sigaction(SIGBUS, &sa, NULL) != 0 || fault_try(at + 4096) != 1 ||
+            g_seg_signo != SIGBUS || g_seg_code != BUS_ADRERR || g_seg_addr != (uintptr_t)at + 4096) {
+            printf("SIG_FAIL: past a mapped file's end: signo=%d code=%d\n", g_seg_signo, g_seg_code);
+            ok = 0;
+        }
+        signal(SIGBUS, SIG_DFL);
+        close(fd);
+    }
     /* getpid through int $0x80 must not run: the vector is not a 64-bit
      * process's to use, and was read with the 64-bit registers (#145). */
     sa.sa_sigaction = on_int80;

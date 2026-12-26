@@ -2484,6 +2484,45 @@ static void t_mmap_files(void) {
     expect(SYS3(1, (uint64_t)fd, buf, 5000) == 5000, "a file of 5000 bytes");
 
     m = MMAP(0, 8192, 1 /* PROT_READ */, 2 /* MAP_PRIVATE */, fd, 0);
+    {
+        /* Read as it is touched (M-264): nothing is there before, so what the
+         * file holds by then is what is seen, and past its last page nothing. */
+        vibeos_vmspace_t v = ks_vm(parent);
+        const long three = MMAP(0, 12288, 3, 2, fd, 0);
+        uint8_t was = PAT(4500u), now = 'n';
+        uint64_t one = kf_ualloc(1);
+        long kid;
+
+        expect(m > 0 && !vibeos_vmspace_mapped(&v, (uint64_t)m) && !vibeos_vmspace_mapped(&v, (uint64_t)m + 4096u),
+               "a private mapping of a file has no page before one is touched");
+        *(uint8_t *)kf_uptr(one) = now;
+        (void)SYS4(18 /* pwrite64 */, (uint64_t)fd, one, 1, 4500);
+        expect(kf_peek((uint64_t)three + 4500u, &y, 1) == 0 && y == 'n' &&
+                   !vibeos_vmspace_mapped(&v, (uint64_t)three),
+               "one touched is what the file holds then, and it alone");
+        *(uint8_t *)kf_uptr(one) = was;
+        (void)SYS4(18, (uint64_t)fd, one, 1, 4500);
+        expect(kf_peek((uint64_t)three + 4500u, &y, 1) == 0 && y == 'n', "and stays what it was read as");
+        expect(kf_peek((uint64_t)three + 8192u, &y, 1) != 0 && SYS3(1, (uint64_t)fd, (uint64_t)three + 8192u, 1) ==
+                                                                  -VIBEOS_EFAULT,
+               "a page past the file's last is nobody's to touch, the kernel's no more than the program's");
+        expect(kf_poke((uint64_t)three + 1u, &x, 1) == 0 && kf_peek((uint64_t)three, &y, 1) == 0 && y == PAT(0u) &&
+                   kf_peek((uint64_t)three + 1u, &y, 1) == 0 && y == 'Z',
+               "a store into an untouched page has the file's bytes around it");
+        expect(SYS3(28 /* madvise */, (uint64_t)three, 4096, 22 /* POPULATE_READ */) == 0 &&
+                   SYS3(28, (uint64_t)m, 4096, 22) == 0 && vibeos_vmspace_mapped(&v, (uint64_t)m) &&
+                   SYS3(28, (uint64_t)three + 8192u, 4096, 22) == -VIBEOS_EFAULT,
+               "populated, a page is there; one the file has not cannot be");
+        (void)SYS2(11, (uint64_t)m, 8192);
+        m = MMAP(0, 8192, 1, 2, fd, 0);
+        kid = SYS0(57);
+        expect(kid > 0, "a fork with the mapping untouched");
+        if (kid > 0) {
+            kf_set_current(slot_of_pid(kid));
+            expect(kf_peek((uint64_t)m + 4999u, &y, 1) == 0 && y == PAT(4999u), "the child reads the file too");
+            kf_set_current(parent);
+        }
+    }
     expect(m > 0, "a private mapping of a file");
     for (i = 0; i < 5000u && m > 0; i += 613u) {
         (void)kf_peek((uint64_t)m + i, &y, 1);

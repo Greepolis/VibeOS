@@ -133,9 +133,9 @@ static vibeos_prot_t linux_prot_of(uint64_t prot) {
  * mapping of a file is the file's contents in pages of the process's own, read
  * when the mapping is made. That is what MAP_PRIVATE promises - writes stay in
  * the process and never reach the file - and what it leaves open (whether a
- * later change to the file shows through) is answered "no". The pages past the
- * end of the file read as zeros, where Linux raises SIGBUS beyond the last
- * page that holds any of it.
+ * later change to the file shows through) is answered as Linux does: until the
+ * page is touched, which is when it is read (M-264). A page past the last that
+ * holds any of the file is SIGBUS.
  *
  * **Whose.** A private mapping's pages are the process's own: a fork makes them
  * copy-on-write and each side's stores stay with it. A shared mapping's are
@@ -227,7 +227,6 @@ static long linux_mmap_locked(int me, vibeos_procstate_t *ps, uint64_t addr, uin
     const int shared = (flags & LINUX_MAP_TYPE) != LINUX_MAP_PRIVATE;
     const vibeos_prot_t access = linux_prot_of(prot);
     const vibeos_prot_t want = shared ? (vibeos_prot_t)(access | VIBEOS_PROT_SHARED) : access;
-    const vibeos_prot_t fill = (vibeos_prot_t)(VIBEOS_PROT_READ | VIBEOS_PROT_WRITE | VIBEOS_PROT_USER);
     const uint64_t pages = (len + 0xFFFull) / 4096ull, bytes = pages * 4096ull;
     vibeos_vmspace_t v = ks_vm(me);
     uint64_t base, i;
@@ -276,16 +275,23 @@ static long linux_mmap_locked(int me, vibeos_procstate_t *ps, uint64_t addr, uin
     if (!vibeos_umem_as_room(ps, bytes)) {
         return -VIBEOS_ENOMEM;   /* RLIMIT_AS, as Linux answers it */
     }
-    if (!f && !shared) {
+    if (!shared) {
         /* Memory of the process's own is a promise: the region is all there is
-         * until a page of it is touched. */
+         * until a page of it is touched - zeros, or what the file has there
+         * then (M-264). */
         if ((access & VIBEOS_PROT_WRITE) && !(flags & LINUX_MAP_NORESERVE) &&
             !vibeos_umem_commit_room(bytes)) {
             return -VIBEOS_ENOMEM;
         }
+        if (f) {
+            const vibeos_vma_t like = { .prot = access, .backing = VIBEOS_BACKING_FILE, .backing_id = file_id,
+                                        .backing_offset = off | VIBEOS_MM_MAPPED_TAG, .state = VIBEOS_VMA_DEMAND };
+
+            return vibeos_vma_insert_like(&ps->mm->vmas, base, bytes, &like) == 0 ? (long)base : -VIBEOS_ENOMEM;
+        }
         return vibeos_umem_promise(ps, base, bytes, access) == 0 ? (long)base : -VIBEOS_ENOMEM;
     }
-    for (i = 0; f && shared && i < pages && r == 0; i++) {
+    for (i = 0; f && i < pages && r == 0; i++) {
         /* The file's own page, which comes held: the mapping takes a reference
          * of its own and the one it came with is given back. */
         void *page = 0;
@@ -303,23 +309,9 @@ static long linux_mmap_locked(int me, vibeos_procstate_t *ps, uint64_t addr, uin
         }
         ks_page_unhold(page);
     }
-    for (i = 0; !(f && shared) && i < pages && r == 0; i++) {
-        /* A file's page is mapped writable to be filled, whatever was asked
-         * for, and given its real protection after. */
-        if (ks_map_anon(me, base + i * 4096ull, f ? fill : want) != 0) {
+    for (i = 0; !f && i < pages && r == 0; i++) {
+        if (ks_map_anon(me, base + i * 4096ull, want) != 0) {
             r = -VIBEOS_ENOMEM;
-            break;
-        }
-    }
-    for (i = 0; f && !shared && i < pages && r == 0; i++) {
-        /* Into the mapping itself: the file's read copies to a user address,
-         * and this is one now. A short read is the end of the file, and the
-         * rest stays zeros. */
-        long n = f->ops->pread(f, base + i * 4096ull, 4096u, off + i * 4096ull);
-        if (n < 0) {
-            r = n;
-        } else if (n < 4096) {
-            break;
         }
     }
     /* The region says what the mapping is, so that what comes after can ask:
@@ -339,11 +331,9 @@ static long linux_mmap_locked(int me, vibeos_procstate_t *ps, uint64_t addr, uin
      * mprotect and fork all decide by (external review, 2026-10-07). */
     if (r == 0 &&
         vibeos_vma_insert(&ps->mm->vmas, base, bytes,
-                          (shared && f && (f->flags & VIBEOS_O_ACCMODE) != VIBEOS_O_RDWR)
+                          (f && (f->flags & VIBEOS_O_ACCMODE) != VIBEOS_O_RDWR)
                               ? (vibeos_prot_t)(access | VIBEOS_PROT_NOWRITE) : access,
-                          shared ? VIBEOS_BACKING_SHARED
-                                 : f ? VIBEOS_BACKING_FILE : VIBEOS_BACKING_ANON,
-                          file_id ? file_id : tag, file_id ? off | VIBEOS_MM_MAPPED_TAG : 0) != 0) {
+                          VIBEOS_BACKING_SHARED, tag, 0) != 0) {
         r = -VIBEOS_ENOMEM;
     }
     if (r != 0) {
@@ -359,12 +349,6 @@ static long linux_mmap_locked(int me, vibeos_procstate_t *ps, uint64_t addr, uin
         }
         ks_tlb_drain();
         return r;
-    }
-    if (f && !shared && want != fill) {
-        for (i = 0; i < pages; i++) {
-            (void)vibeos_vmspace_protect(&v, base + i * 4096ull, want);
-            ks_tlb_flush_page(base + i * 4096ull);
-        }
     }
     return (long)base;
 }
@@ -613,8 +597,9 @@ static long linux_sys_madvise(uint64_t addr, uint64_t len, uint64_t advice) {
         const vibeos_vma_t *reg = vibeos_vma_find(&ps->mm->vmas, va);
         int got = vibeos_vmspace_populate(&v, va, advice == LINUX_MADV_POPULATE_WRITE);
 
-        if (got == 1 && reg && reg->backing == VIBEOS_BACKING_ANON) {
-            got = ks_map_anon(me, va, reg->prot) == 0 ? 0 : -1;
+        if (got == 1 && reg && (reg->backing == VIBEOS_BACKING_ANON || vibeos_umem_of_file(reg))) {
+            got = reg->state == VIBEOS_VMA_DEMAND ? vibeos_umem_make(me, ps, va)
+                                                  : ks_map_anon(me, va, reg->prot);
         }
         if (got < 0) {
             r = -VIBEOS_EFAULT;   /* what Linux says when populating failed */
@@ -640,42 +625,19 @@ static long linux_sys_madvise(uint64_t addr, uint64_t len, uint64_t advice) {
     for (va = addr; discard && r == 0 && va < end; va += 4096ull) {
         const vibeos_vma_t *reg = vibeos_vma_find(&ps->mm->vmas, va);
 
-        vibeos_file_t *file = 0;
-        uint64_t foff = 0;
-
-        if (!reg || !vibeos_vmspace_mapped(&v, va)) {
-            continue;
-        }
         /* A private file mapping's page goes back to what the file holds,
          * as Linux's does (#74): it used to be skipped, and a program read
          * its own discarded stores back after being told they were gone. */
-        if (reg->backing == VIBEOS_BACKING_FILE && (reg->backing_offset & VIBEOS_MM_MAPPED_TAG) &&
-            reg->backing_id >= 1u && reg->backing_id <= VIBEOS_MM_MAPPED_FILES) {
-            file = ps->mm->mapped[reg->backing_id - 1u];
-            foff = (reg->backing_offset & ~VIBEOS_MM_MAPPED_TAG) + (va - reg->base);
-        }
-        if (reg->backing != VIBEOS_BACKING_ANON && !file) {
+        if (!reg || !vibeos_vmspace_mapped(&v, va) ||
+            (reg->backing != VIBEOS_BACKING_ANON && !vibeos_umem_of_file(reg))) {
             continue;
         }
         (void)vibeos_vmspace_unmap(&v, va);
-        if (!file && reg->state == VIBEOS_VMA_DEMAND) {
-            continue;   /* zeros again at the next touch, and no frame until then */
+        if (reg->state == VIBEOS_VMA_DEMAND) {
+            continue;   /* zeros or the file's again at the next touch, and no frame until then */
         }
-        if (ks_map_anon(me, va, file ? (vibeos_prot_t)(VIBEOS_PROT_READ | VIBEOS_PROT_WRITE |
-                                                        VIBEOS_PROT_USER)
-                                     : reg->prot) != 0) {
+        if (ks_map_anon(me, va, reg->prot) != 0) {
             r = -VIBEOS_ENOMEM;   /* the page is gone and no new one could be had */
-        } else if (file) {
-            /* Filled writable, then given the region's protection, as mmap
-             * fills one. Past the file's end the page stays zeros. */
-            long n = file->ops->pread(file, va, 4096u, foff);
-
-            ks_tlb_flush_page(va);
-            if (n < 0) {
-                r = n;
-            }
-            (void)vibeos_vmspace_protect(&v, va, reg->prot);
-            ks_tlb_flush_page(va);
         }
     }
     if (discard) {

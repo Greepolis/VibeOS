@@ -499,7 +499,7 @@ int ks_demand_fill(int slot, uint64_t va) {
         if (e && *e != 0u) {
             return 0;
         }
-        if (!hw_demand_file_fill(t->proc.abi, &t->proc.as, r, va & ~0xFFFull)) {
+        if (hw_demand_file_fill(t->proc.abi, t->ps->mm, &t->proc.as, r, va & ~0xFFFull) <= 0) {
             return -1;
         }
     }
@@ -737,7 +737,7 @@ int ks_vm_copy(vibeos_vmspace_t *v, uint64_t va, void *buf, uint32_t len, int wr
 /* The owner's fault, taken for it: its page tables are held and its mm lock is
  * the caller's, which is what the fault path has too. A page-in lost to the
  * owner's own is a page that is there. */
-int ks_vm_bring_in(vibeos_vmspace_t *v, const vibeos_vma_t *r, uint64_t va) {
+int ks_vm_bring_in(vibeos_vmspace_t *v, const vibeos_mm_t *mm, const vibeos_vma_t *r, uint64_t va) {
     const uint64_t page = va & ~0xFFFull;
     vibeos_hw_aspace_t as;
     uint32_t tries;
@@ -755,7 +755,7 @@ int ks_vm_bring_in(vibeos_vmspace_t *v, const vibeos_vma_t *r, uint64_t va) {
         if ((e && *e != 0u) || !r || r->backing != VIBEOS_BACKING_FILE || r->state != VIBEOS_VMA_DEMAND) {
             return 0;
         }
-        if (!hw_demand_file_fill(g_tasks[ks_current()].proc.abi, &as, r, page)) {
+        if (hw_demand_file_fill(g_tasks[ks_current()].proc.abi, mm, &as, r, page) <= 0) {
             return -1;
         }
     }

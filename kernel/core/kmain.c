@@ -353,6 +353,8 @@ static void kernel_cli_print_meminfo(void) {
     kernel_log_u64_hex(st->stack_grown);
     vibeos_x86_64_serial_puts(" demand_zeroed=0x");
     kernel_log_u64_hex(st->demand_zeroed);
+    vibeos_x86_64_serial_puts(" demand_file=0x");
+    kernel_log_u64_hex(st->demand_file);
     vibeos_x86_64_serial_puts(" demand_refused=0x");
     kernel_log_u64_hex(st->demand_refused);
     /* Shared pages a fork handed on as they were. The boot's self-test maps

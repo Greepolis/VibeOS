@@ -188,6 +188,8 @@ typedef struct {
     /* The promised page its last fault found no memory for, plus one: it is
      * killed for that and not told of a bad address (M-264). */
     uint64_t no_memory_at;
+    /* The same for one whose file has nothing there, or not any more: SIGBUS. */
+    uint64_t no_file_at;
     uint32_t disk_locks;   /* block caches' locks it holds (hw_disk_lock) */
     /* The handlers, flags, restorers and per-signal masks are the process's and
      * live in hw_procstate_t. Pending and blocked stay here because they are the
@@ -992,8 +994,8 @@ extern volatile uint32_t g_tlb_flush_live;
 extern uint64_t g_cow_copy_changed;
 extern uint64_t g_cow_resolved;
 int hw_handle_cow_fault(uint64_t fault_va, uint64_t error_code, uint64_t rip);
-int hw_demand_file_fill(const vibeos_abi_t *abi, vibeos_hw_aspace_t *as, const vibeos_vma_t *region,
-                        uint64_t page_va);
+int hw_demand_file_fill(const vibeos_abi_t *abi, const vibeos_mm_t *mm, vibeos_hw_aspace_t *as,
+                        const vibeos_vma_t *region, uint64_t page_va);
 /* The page at `va` back from swap: 0, or -1 with the entry as it was. */
 int hw_swap_bring_in(vibeos_vmspace_t *sv, uint64_t va);
 #define PTE_PS      0x080ull            /* 2 MiB page at PD level */

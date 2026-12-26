@@ -2779,6 +2779,13 @@ static int hw_fault_no_memory(uint64_t fault_address) {
     return g_tasks[g_current_task].no_memory_at == (fault_address & ~0xFFFull) + 1u;
 }
 
+/* The signal for this fault: its vector's, unless it was a page whose file has
+ * nothing there. */
+static uint32_t hw_fault_signal_at(uint64_t vector, uint64_t fault_address) {
+    return vector == 14u && g_tasks[g_current_task].no_file_at == (fault_address & ~0xFFFull) + 1u
+               ? VIBEOS_SIGBUS : hw_fault_signal(vector);
+}
+
 /* A CPU exception in ring 3, offered to the program before anything is
  * reported (docs/abi/ L2): a SIGSEGV handler that recovers, a garbage
  * collector's write barrier, a JIT's guard page. Until L2 every one of these
@@ -2798,7 +2805,7 @@ int hw_fault_to_handler(vibeos_x86_64_isr_frame_t *frame, uint64_t fault_address
     if (frame->vector == 14u && hw_fault_no_memory(fault_address)) {
         return 0;   /* not the program's to handle: nothing it did is wrong */
     }
-    fsig = hw_fault_signal(frame->vector);
+    fsig = hw_fault_signal_at(frame->vector, fault_address);
     for (i = 0; i < sizeof(why); i++) {
         ((unsigned char *)&why)[i] = 0;
     }
@@ -2856,7 +2863,8 @@ void hw_fault_kill_current_user(const vibeos_x86_64_isr_frame_t *frame,
     if (g_current_task < 0 || !g_tasks[g_current_task].id.is_user) {
         return;   /* nothing to kill: the caller panics instead */
     }
-    sig = vector == 14u && hw_fault_no_memory(fault_address) ? VIBEOS_SIGKILL : hw_fault_signal(vector);
+    sig = vector == 14u && hw_fault_no_memory(fault_address) ? VIBEOS_SIGKILL
+                                                              : hw_fault_signal_at(vector, fault_address);
     /* One call, one line: this is read next to the trap dump above it, and a
      * diagnostic split across two writes came back interleaved from two cores
      * once already and read as a contradiction. */

@@ -1026,6 +1026,7 @@ static inline void linux_si_set_status(linux_siginfo_t *o, int32_t status) {
 #define LINUX_SEGV_MAPERR    1
 #define LINUX_SEGV_ACCERR    2
 #define LINUX_BUS_ADRALN     1
+#define LINUX_BUS_ADRERR     2
 #define LINUX_FPE_INTDIV     1
 #define LINUX_FPE_FLTINV     7
 #define LINUX_ILL_ILLOPN     2

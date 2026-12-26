@@ -63,6 +63,16 @@ int vibeos_umem_untouched(int me, vibeos_procstate_t *ps, uint64_t va);
  * could be had. */
 int vibeos_umem_make(int me, vibeos_procstate_t *ps, uint64_t va);
 
+/* Is `r` a private mapping of a file the program opened, filled a page at a
+ * time by the fault (M-264)? */
+int vibeos_umem_of_file(const vibeos_vma_t *r);
+
+/* The bytes of the page at `va` of such a region of `mm`, into the zeroed page
+ * `page`: how many there were, 0 past the file's last - a page the program may
+ * not touch, SIGBUS on Linux - or a negative errno. Under the mm lock, which
+ * is what keeps the file. */
+long vibeos_umem_file_page(const vibeos_mm_t *mm, const vibeos_vma_t *r, uint64_t va, void *page);
+
 /* A file on /tmp that nothing names, gone with its last reference; `stem` is
  * its path's prefix ("/tmp/.shm-"). Null with *err set when none could be made.
  * Not under the mm lock: it walks a path. */

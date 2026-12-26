@@ -322,11 +322,27 @@ int vibeos_umem_make(int me, vibeos_procstate_t *ps, uint64_t va) {
     if (!r || !vibeos_umem_untouched(me, ps, va)) {
         return 0;
     }
-    /* A program's image left to the fault holds the file, not zeros. */
+    /* A program's image left to the fault holds the file, not zeros, and so
+     * does a file the program mapped. */
     if (r->backing == VIBEOS_BACKING_FILE) {
         return ks_demand_fill(me, va & ~0xFFFull);
     }
     return ks_map_anon(me, va & ~0xFFFull, r->prot) == 0 ? 0 : -1;
+}
+
+int vibeos_umem_of_file(const vibeos_vma_t *r) {
+    return r->backing == VIBEOS_BACKING_FILE && (r->backing_offset & VIBEOS_MM_MAPPED_TAG) != 0u &&
+           r->backing_id >= 1u && r->backing_id <= VIBEOS_MM_MAPPED_FILES;
+}
+
+long vibeos_umem_file_page(const vibeos_mm_t *mm, const vibeos_vma_t *r, uint64_t va, void *page) {
+    vibeos_file_t *f = vibeos_umem_of_file(r) ? mm->mapped[r->backing_id - 1u] : 0;
+
+    if (!f || !f->ops->pread) {
+        return -VIBEOS_EINVAL;
+    }
+    return f->ops->pread(f, (uint64_t)(uintptr_t)page, 4096u,
+                         (r->backing_offset & ~VIBEOS_MM_MAPPED_TAG) + ((va & ~0xFFFull) - r->base));
 }
 
 static uint32_t g_memfd_seq;

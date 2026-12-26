@@ -3598,6 +3598,11 @@ def main():
             sg = re.search(r" stack_grown=0x([0-9a-f]{16})", text)
             if sg is None or int(sg.group(1), 16) == 0:
                 problems.append("stack_never_grew")
+            # A private mapping of a file is read as it is touched (M-264):
+            # the self-test and glibc's loader both map one.
+            df = re.search(r" demand_file=0x([0-9a-f]{16})", text)
+            if df is None or int(df.group(1), 16) == 0:
+                problems.append("mapped_file_never_read_at_a_touch")
             # And the mechanism under the self-test above: the fork in it has to
             # have handed shared pages on as they were. Zero with the self-test
             # passing would be a test that passes for another reason.

@@ -45,10 +45,9 @@
 
 ### a shared page is discarded like a private one
 --- old
-        if (reg->backing != VIBEOS_BACKING_ANON && !file) {
-            continue;
-        }
+            (reg->backing != VIBEOS_BACKING_ANON && !vibeos_umem_of_file(reg))) {
 +++ new
+            0) {
 
 ### a locked page is discarded
 --- old

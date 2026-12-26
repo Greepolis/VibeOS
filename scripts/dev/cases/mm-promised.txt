@@ -59,9 +59,11 @@
 
 ### MADV_DONTNEED takes a frame for each page it gives back
 --- old
-        if (!file && reg->state == VIBEOS_VMA_DEMAND) {
+        if (reg->state == VIBEOS_VMA_DEMAND) {
+            continue;   /* zeros or the file's
 +++ new
         if (0) {
+            continue;   /* zeros or the file's
 
 ### a promise no region could record is an address all the same
 --- old

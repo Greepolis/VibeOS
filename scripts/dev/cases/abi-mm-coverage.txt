@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Target source: kernel/abi/linux/mm.c
 
-### mmap creates anonymous pages with the requested protection
+### mmap creates shared anonymous pages with the requested protection
 --- old
-        if (ks_map_anon(me, base + i * 4096ull, f ? fill : want) != 0) {
+        if (ks_map_anon(me, base + i * 4096ull, want) != 0) {
 +++ new
         if (ks_map_anon(me, base + i * 4096ull, VIBEOS_PROT_NONE) != 0) {
 
@@ -27,11 +27,13 @@
     }
     end = addr;
 
-### MAP_PRIVATE copies the file's bytes into process-owned pages
+### MAP_PRIVATE is a region of the file, not of nothing
 --- old
-        long n = f->ops->pread(f, base + i * 4096ull, 4096u, off + i * 4096ull);
+        if (f) {
+            const vibeos_vma_t like
 +++ new
-        long n = 0;
+        if (0) {
+            const vibeos_vma_t like
 
 ### MAP_SHARED maps the file's own page
 --- old

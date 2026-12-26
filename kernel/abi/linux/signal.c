@@ -141,7 +141,11 @@ void linux_siginfo_from(linux_siginfo_t *o, uint32_t sig, const vibeos_siginfo_t
         case VIBEOS_SIG_FROM_FAULT:
             linux_si_set_addr(o, in->addr);
             switch (in->trapno) {
-                case 14u: o->si_code = (in->fault_err & 1u) ? LINUX_SEGV_ACCERR : LINUX_SEGV_MAPERR; break;
+                case 14u:
+                    o->si_code = sig == VIBEOS_SIGBUS     ? LINUX_BUS_ADRERR   /* past a mapped file's end */
+                                 : (in->fault_err & 1u) ? LINUX_SEGV_ACCERR
+                                                        : LINUX_SEGV_MAPERR;
+                    break;
                 case 0u:  o->si_code = LINUX_FPE_INTDIV; break;
                 case 6u:  o->si_code = LINUX_ILL_ILLOPN; break;
                 case 17u: o->si_code = LINUX_BUS_ADRALN; break;

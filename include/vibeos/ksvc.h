@@ -284,10 +284,11 @@ void ks_aspace_unpin(int pin);
  * -1 when the page is not there for the user, or not writable. */
 int ks_vm_copy(vibeos_vmspace_t *v, uint64_t va, void *buf, uint32_t len, int write);
 /* The page at `va` of a held address space, back from swap, or made from the
- * file of `r` when that is a demand region of one (r may be null: swap only).
+ * file of `r`, a region of `mm`, when that is a demand region of one (r may be
+ * null: swap only).
  * 0 when there is nothing left to bring, -1 when it could not be. Under that
  * process's mm lock. */
-int ks_vm_bring_in(vibeos_vmspace_t *v, const vibeos_vma_t *r, uint64_t va);
+int ks_vm_bring_in(vibeos_vmspace_t *v, const vibeos_mm_t *mm, const vibeos_vma_t *r, uint64_t va);
 /* ks_map_anon into a held address space. */
 int ks_vm_map_anon(vibeos_vmspace_t *v, uint64_t va, vibeos_prot_t prot);
 void ks_drop_aspace(int slot);

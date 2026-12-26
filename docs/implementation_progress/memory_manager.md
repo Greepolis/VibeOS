@@ -204,6 +204,12 @@ writable mapping larger than memory and swap together. A touch that finds no
 memory past the watermarks ends the program with SIGKILL. The `[MEM]` line
 counts both: `demand_zeroed`, `demand_refused`.
 
+A private mapping of a file is the same promise with a file behind it: the
+region names the file (`vibeos_mm_t.mapped`) and `hw_demand_file_fill` reads
+the page when it is touched, into a page of the process's own (`demand_file`).
+What the file holds by then is what the program sees, as on Linux, and a page
+past the file's last is SIGBUS.
+
 The region pool grows a page at a time when it runs low (M-210), and a long
 unmap or mprotect lets the interrupts in as it goes (M-317).
 

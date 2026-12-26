@@ -1,15 +1,30 @@
-# mmap at boot (docs/abi/ L3 step 1): the ring-3 self-test maps over a page at
-# a fixed address and maps its own image off the FAT boot volume.
+# mmap at boot: the ring-3 self-test maps its own image off the FAT boot
+# volume, glibc's loader maps its libraries, and SIGNAL.ELF touches a page past
+# the end of a file it mapped (M-264).
 #
-#  1. a file's bytes are not read into its mapping. Expect
-#     linux_abi_selftest_failed: the mapping of the program's image does not
-#     begin with the ELF magic.
+#  1. a mapped file is not read at the touch. The self-test's mapping of its
+#     image has nothing in it: expect linux_abi_selftest_failed, or the fault
+#     that ends the program first.
+#  2. a page past a file's end is a bad address. Expect SIGNAL.ELF's failure.
+#  3. what was read at a touch is not counted. Expect
+#     mapped_file_never_read_at_a_touch.
 #
-# Target source: kernel/abi/linux/mm.c
-# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/abi/linux/mm.c scripts/dev/cases/abi-mmap-boot.txt
+# Target source: kernel/arch/x86_64/mm_bridge.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/mm_bridge.c scripts/dev/cases/abi-mmap-boot.txt
 
-### a file's bytes are not read into its mapping
+### a mapped file is not read at the touch
 --- old
-        long n = f->ops->pread(f, base + i * 4096ull, 4096u, off + i * 4096ull);
+    if (vibeos_umem_of_file(region)) {
 +++ new
-        long n = 0;
+    if (0) {
+
+### a page past a file's end is a bad address
+--- old
+            t->no_file_at = page_va + 1u;
++++ new
+            t->no_file_at = 0;
+
+### what was read at a touch is not counted
+--- old
+                __atomic_fetch_add(&vibeos_mm_stats()->demand_file, 1ull, __ATOMIC_RELAXED);
++++ new

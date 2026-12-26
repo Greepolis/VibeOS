@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A file mapped privately is read a page at a time, as it is touched (M-264),
+# broken; caught by t_mmap_files in tests/kernel/linux_abi_tests.c.
+#
+# Target source: kernel/abi/mem/umem.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/mem/umem.c scripts/dev/cases/mm-file-touch.txt
+
+### a file's bytes are not read into its mapping
+--- old
+    return f->ops->pread(f, (uint64_t)(uintptr_t)page, 4096u,
++++ new
+    return !f->ops->pread(f, (uint64_t)(uintptr_t)page, 0u,
+
+### every page of a mapping is its first
+--- old
+ + ((va & ~0xFFFull) - r->base));
++++ new
+);
+
+### a mapped file is taken for memory of nobody's file
+--- old
+    return r->backing == VIBEOS_BACKING_FILE && (r->backing_offset & VIBEOS_MM_MAPPED_TAG) != 0u &&
++++ new
+    return 0 && r->backing == VIBEOS_BACKING_FILE && (r->backing_offset & VIBEOS_MM_MAPPED_TAG) != 0u &&

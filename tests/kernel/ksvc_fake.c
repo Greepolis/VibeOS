@@ -167,6 +167,7 @@ static int kf_mm_va(uint64_t va) {
  * that refused it would be stricter than the machine, and a test above it could
  * not fail where the machine does. 1 if `va` is such a page and the access is
  * one the region allows; `make` maps it. */
+static int kf_page(int slot, vibeos_vmspace_t *v, const vibeos_mm_t *mm, const vibeos_vma_t *r, uint64_t va);
 static int kf_demand(uint64_t va, int write, int make) {
     const vibeos_vma_t *r;
 
@@ -178,7 +179,7 @@ static int kf_demand(uint64_t va, int write, int make) {
         (write && !(r->prot & VIBEOS_PROT_WRITE))) {
         return 0;
     }
-    return !make || ks_map_anon(g_cur, va & ~0xFFFull, r->prot) == 0;
+    return !make || kf_page(g_cur, 0, g_t[g_cur].ps->mm, r, va) == 0;
 }
 
 /* The host memory behind one mapped address of the current task, or null. A
@@ -1480,13 +1481,32 @@ vibeos_vmspace_t ks_vm(int slot) {
     memset(&v, 0, sizeof(v));
     return g_t[slot].has_as ? g_t[slot].as : v;
 }
-/* The fake kernel runs no program images, so it has no file a region could
- * defer to the fault: a FILE region in the DEMAND state here gets the page
- * ks_map_anon would make, which is what a host test can observe of it. */
+/* The page a region promises at `va`, in `slot`'s address space or the held one
+ * `v`: a mapped file's bytes (M-264), zeros otherwise - the fake kernel runs no
+ * program images, so a region of one gets what ks_map_anon would make. */
+static int kf_page(int slot, vibeos_vmspace_t *v, const vibeos_mm_t *mm, const vibeos_vma_t *r, uint64_t va) {
+    vibeos_vmspace_t own = v ? *v : ks_vm(slot);
+    const uint64_t page = va & ~0xFFFull;
+    uint64_t *e;
+
+    if ((v ? ks_vm_map_anon(v, page, r->prot) : ks_map_anon(slot, page, r->prot)) != 0) {
+        return -1;
+    }
+    if (!vibeos_umem_of_file(r)) {
+        return 0;
+    }
+    e = vibeos_vmspace_entry(&own, page);
+    if (vibeos_umem_file_page(mm, r, page, kf_phys(*e & KF_PTE_ADDR)) <= 0) {
+        (void)vibeos_vmspace_unmap(&own, page);
+        return -1;
+    }
+    return 0;
+}
+
 int ks_demand_fill(int slot, uint64_t va) {
     const vibeos_vma_t *r = g_t[slot].ps ? vibeos_vma_find(&g_t[slot].ps->mm->vmas, va) : 0;
 
-    return r ? ks_map_anon(slot, va & ~0xFFFull, r->prot) : -1;
+    return r ? kf_page(slot, 0, g_t[slot].ps->mm, r, va) : -1;
 }
 
 /* One fresh zeroed page at `va`, as the architecture maps one: the frame is
@@ -1700,13 +1720,13 @@ int ks_vm_copy(vibeos_vmspace_t *v, uint64_t va, void *buf, uint32_t len, int wr
     }
     return 0;
 }
-/* The fake has no swap and no file pages of its own: a demand region of a file
- * gives a zeroed page, as ks_demand_fill does. */
-int ks_vm_bring_in(vibeos_vmspace_t *v, const vibeos_vma_t *r, uint64_t va) {
+/* The fake has no swap: a demand region of a file gives what ks_demand_fill
+ * does. */
+int ks_vm_bring_in(vibeos_vmspace_t *v, const vibeos_mm_t *mm, const vibeos_vma_t *r, uint64_t va) {
     const uint64_t *e = vibeos_vmspace_entry(v, va & ~0xFFFull);
 
     if (r && r->backing == VIBEOS_BACKING_FILE && r->state == VIBEOS_VMA_DEMAND && (!e || *e == 0u)) {
-        return ks_vm_map_anon(v, va & ~0xFFFull, r->prot);
+        return kf_page(-1, v, mm, r, va);
     }
     return 0;
 }

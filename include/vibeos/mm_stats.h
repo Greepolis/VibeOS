@@ -116,6 +116,7 @@ typedef struct vibeos_mm_stats {
     uint64_t fork_swapped_failed; /* ...and could not: the fork failed        */
     uint64_t stack_grown;         /* pages given to a stack that reached them  */
     uint64_t demand_zeroed;       /* pages of promised memory made at a touch  */
+    uint64_t demand_file;         /* pages of a mapped file read at a touch    */
     uint64_t demand_refused;      /* ...and touches there was no memory for    */
     uint64_t fork_kept_shared;    /* shared pages a fork mapped into the child
                                    * as they were, not copy-on-write (L3)     */

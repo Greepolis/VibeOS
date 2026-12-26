@@ -79,33 +79,17 @@
 +++ new
         if (base == 0u || !ks_user_fixed_ok(base, bytes)) {
 
-### a file's bytes are not read into its mapping
---- old
-        long n = f->ops->pread(f, base + i * 4096ull, 4096u, off + i * 4096ull);
-+++ new
-        long n = 0;
-
 ### a file mapping ignores its offset
 --- old
-        long n = f->ops->pread(f, base + i * 4096ull, 4096u, off + i * 4096ull);
+                                        .backing_offset = off | VIBEOS_MM_MAPPED_TAG,
 +++ new
-        long n = f->ops->pread(f, base + i * 4096ull, 4096u, i * 4096ull);
-
-### only the first page of a file is read
---- old
-        } else if (n < 4096) {
-            break;
-        }
-+++ new
-        } else {
-            break;
-        }
+                                        .backing_offset = VIBEOS_MM_MAPPED_TAG,
 
 ### a file mapping stays writable whatever was asked
 --- old
-    if (f && !shared && want != fill) {
+            const vibeos_vma_t like = { .prot = access,
 +++ new
-    if (0) {
+            const vibeos_vma_t like = { .prot = (vibeos_prot_t)(access | VIBEOS_PROT_WRITE),
 
 ### an offset need not be a page multiple
 --- old

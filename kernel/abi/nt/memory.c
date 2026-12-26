@@ -1254,13 +1254,13 @@ static int nt_vm_reach(nt_mm_t *m, uint64_t va, int write) {
         return -1;
     }
     if (r->state == VIBEOS_VMA_PRESENT) {
-        return ks_vm_bring_in(&m->v, 0, va);   /* mapped already; ks_vm_copy takes a copy-on-write page */
+        return ks_vm_bring_in(&m->v, m->ps->mm, 0, va);   /* mapped already; ks_vm_copy takes a copy-on-write page */
     }
     e = vibeos_vmspace_entry(&m->v, va & ~0xFFFull);
     if ((!e || *e == 0u) && r->backing == VIBEOS_BACKING_ANON) {
         return ks_vm_map_anon(&m->v, va & ~0xFFFull, r->prot);
     }
-    return ks_vm_bring_in(&m->v, r, va);
+    return ks_vm_bring_in(&m->v, m->ps->mm, r, va);
 }
 
 /* NtReadVirtualMemory and NtWriteVirtualMemory(ProcessHandle, BaseAddress,

@@ -14,6 +14,6 @@
 
 ### an image's untouched page is not filled for a reader (WO-018)
 --- old
-        if (!hw_demand_file_fill(g_tasks[ks_current()].proc.abi, &as, r, page)) {
+        if (hw_demand_file_fill(g_tasks[ks_current()].proc.abi, mm, &as, r, page) <= 0) {
 +++ new
         if (as.pml4) {

@@ -26,6 +26,7 @@
 #include "vibeos/exec_stats.h"
 #include "vibeos/pe.h"
 #include "arch_hw_internal.h"
+#include "vibeos/umem.h"
 #include "vibeos/account.h"
 #include "vibeos/forkguard.h"
 #include "vibeos/sched_policy.h"
@@ -2744,20 +2745,42 @@ static int hw_stack_may_reach(uint64_t va) {
 /* A page of a program's image deferred at exec, made now. The caller holds
  * the address space (the fault's claim, or ks_mm_lock for mlock) and has found
  * the page unmapped in a FILE region in the DEMAND state. 1 when mapped, or
- * when the fault should simply be taken again; 0 when it cannot be made.
+ * when the fault should simply be taken again; 0 when its file does not have
+ * it, -VIBEOS_ENOMEM when there is no memory for it.
  *
- * Two kinds. An image where it asked to be maps the page cache's own page,
+ * Three kinds. A file the program mapped privately (M-264): a page of its own,
+ * read now. An image where it asked to be maps the page cache's own page,
  * read-only, as exec used to map it - only later (S7 step 2). A moved image's
  * page (HW_IMAGE_RVA_TAG) is private: its personality fills it from the file
  * and relocates it (2026-12-05). */
-int hw_demand_file_fill(const vibeos_abi_t *abi, vibeos_hw_aspace_t *as, const vibeos_vma_t *region,
-                        uint64_t page_va) {
+int hw_demand_file_fill(const vibeos_abi_t *abi, const vibeos_mm_t *mm, vibeos_hw_aspace_t *as,
+                        const vibeos_vma_t *region, uint64_t page_va) {
     uint64_t phys = 0, leaf = PTE_PRESENT | PTE_USER;
     uint32_t fid;
     int done = 0;
 
     if (!(region->prot & VIBEOS_PROT_EXEC)) {
         leaf |= PTE_NX;
+    }
+    if (vibeos_umem_of_file(region)) {
+        void *page = hw_alloc_user_page();   /* the program's to ask for, so not from the reserve */
+
+        if (!page) {
+            return -VIBEOS_ENOMEM;
+        }
+        if (region->prot & VIBEOS_PROT_WRITE) {
+            leaf |= PTE_WRITE;
+        }
+        if (vibeos_umem_file_page(mm, region, page_va, page) > 0) {
+            if (hw_map_page(as, page_va, (uint64_t)(uintptr_t)page, leaf) == 0) {
+                __atomic_fetch_add(&vibeos_mm_stats()->demand_file, 1ull, __ATOMIC_RELAXED);
+                done = 1;
+            } else {
+                done = -VIBEOS_ENOMEM;
+            }
+        }
+        hw_page_put((uint64_t)(uintptr_t)page);   /* the mapping owns it, or nobody does */
+        return done;
     }
     if (region->backing_offset & HW_IMAGE_RVA_TAG) {
         uint64_t rva = (region->backing_offset & ~HW_IMAGE_RVA_TAG) + (page_va - region->base);
@@ -2770,7 +2793,7 @@ int hw_demand_file_fill(const vibeos_abi_t *abi, vibeos_hw_aspace_t *as, const v
         }
         page = (uint8_t *)hw_alloc_page();
         if (!page) {
-            return 0;
+            return -VIBEOS_ENOMEM;
         }
         rc = pers->fill_image_page(region->backing_id, page_va - rva, page_va, page);
         if (rc == 0) {
@@ -2872,7 +2895,14 @@ static int hw_stack_grow(hw_task_t *t, uint64_t fault_va) {
         done = 1;   /* mapped while this waited for the lock */
     } else if (region && region->backing == VIBEOS_BACKING_FILE && region->state == VIBEOS_VMA_DEMAND &&
                (region->prot & VIBEOS_PROT_USER) && !stack) {
-        done = hw_demand_file_fill(t->proc.abi, &t->proc.as, region, page_va);
+        done = hw_demand_file_fill(t->proc.abi, ps->mm, &t->proc.as, region, page_va);
+        if (done < 0) {
+            t->no_memory_at = page_va + 1u;
+            __atomic_fetch_add(&vibeos_mm_stats()->demand_refused, 1ull, __ATOMIC_RELAXED);
+        } else if (done == 0) {
+            t->no_file_at = page_va + 1u;
+        }
+        done = done > 0;
     } else if (region && region->backing == VIBEOS_BACKING_ANON &&
                (region->prot & VIBEOS_PROT_USER) && region->state != VIBEOS_VMA_RESERVED &&
                (region->state == VIBEOS_VMA_DEMAND || (stack && (region->prot & VIBEOS_PROT_WRITE))) &&
@@ -2922,6 +2952,7 @@ int hw_handle_cow_fault(uint64_t fault_va, uint64_t error_code,
     }
     t = &g_tasks[g_current_task];
     t->no_memory_at = 0;
+    t->no_file_at = 0;
 
     /* A page that is not present may be one this kernel sent to swap, and it
      * is checked before the copy-on-write test rather than after it. A swapped

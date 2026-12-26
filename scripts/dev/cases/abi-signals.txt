@@ -83,9 +83,9 @@
 
 ### a fault on a page that is there is reported as one that is not
 --- old
-                case 14u: o->si_code = (in->fault_err & 1u) ? LINUX_SEGV_ACCERR : LINUX_SEGV_MAPERR; break;
+                                 : (in->fault_err & 1u) ? LINUX_SEGV_ACCERR
 +++ new
-                case 14u: o->si_code = LINUX_SEGV_MAPERR; break;
+                                 : 0                    ? LINUX_SEGV_ACCERR
 
 ### SS_AUTODISARM is ignored
 --- old
