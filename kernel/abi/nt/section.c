@@ -38,6 +38,9 @@
 #define NT_STATUS_INVALID_IMAGE_FORMAT VIBEOS_STATUS_INVALID_IMAGE_FORMAT
 #define NT_FILE_READ_DATA            0x0001u
 #define NT_FILE_WRITE_DATA           0x0002u
+#define NT_FILE_EXECUTE              0x0020u
+#define NT_PAGE_ANY_EXECUTE          (VIBEOS_NT_PAGE_EXECUTE | VIBEOS_NT_PAGE_EXECUTE_READ | \
+                                      VIBEOS_NT_PAGE_EXECUTE_READWRITE | VIBEOS_NT_PAGE_EXECUTE_WRITECOPY)
 
 /* A section holds the file it was made from - a reference, so the file stays
  * while any handle to the section does - and goes with its last handle. */
@@ -104,8 +107,7 @@ static void section_init(nt_ob_t *o, const void *ctx) {
  * been allowed at all. And the handle's rights it needs. 0, or a status. */
 static uint32_t view_allowed(uint32_t section, uint32_t view, uint32_t *need) {
     const uint32_t s = section & 0xFFu, v = view & 0xFFu;
-    const int s_exec = (s & (VIBEOS_NT_PAGE_EXECUTE | VIBEOS_NT_PAGE_EXECUTE_READ |
-                             VIBEOS_NT_PAGE_EXECUTE_READWRITE | VIBEOS_NT_PAGE_EXECUTE_WRITECOPY)) != 0u;
+    const int s_exec = (s & NT_PAGE_ANY_EXECUTE) != 0u;
     const int s_write = (s & (VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_EXECUTE_READWRITE)) != 0u;
     /* Every protection but execute-only and no-access lets the section be
      * read. A read-only view of an execute-only section was granted, which
@@ -202,8 +204,10 @@ static long create_data_section(uint64_t out, uint32_t want, uint64_t oa, uint64
             return NT_STATUS(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH);   /* not a file */
         }
         /* The handle's rights bound the section's: a file it may not write
-         * cannot be the store behind a writable section. */
+         * cannot be the store behind a writable section, nor one it may not
+         * execute the code of an executable one (WO-077). */
         if (!(granted & NT_FILE_READ_DATA) ||
+            ((protect & NT_PAGE_ANY_EXECUTE) && !(granted & NT_FILE_EXECUTE)) ||
             ((protect & (VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_EXECUTE_READWRITE)) &&
              !(granted & NT_FILE_WRITE_DATA))) {
             vibeos_file_put(ctx.file);
@@ -397,7 +401,7 @@ static long map_data_view(const section_view_t *sec, nt_mm_t *m, vibeos_file_t *
     }
     if (want_base != 0u) {
         base = want_base;
-        if (!ks_user_fixed_ok(base, len)) {
+        if (!nt_fixed_ok(base, len)) {
             st = VIBEOS_STATUS_INVALID_PARAMETER_3;
         } else if (vibeos_umem_region_in(ps, base, len)) {
             st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;
@@ -461,10 +465,9 @@ static long map_data_view(const section_view_t *sec, nt_mm_t *m, vibeos_file_t *
     return NT_STATUS(VIBEOS_STATUS_SUCCESS);
 }
 
-/* What both services do with their arguments read: a view of data into the
- * process `process` names, or an image into the calling one, which the kernel
- * places; a caller that names an address for an image is asking for what W2 did
- * not do. `machine` is the one an image was asked for as, 0 for its own. */
+/* What both services do with their arguments read: a view of data, or an
+ * image, into the process `process` names. `machine` is the one an image was
+ * asked for as, 0 for its own. */
 static long map_view_in(nt_mm_t *m, uint64_t sec_h, uint64_t process, uint64_t base_u, const nt_place_t *at,
                         uint32_t machine, uint64_t offset_u, uint64_t size_u, uint64_t protect) {
     vibeos_file_t *f, *file;
@@ -522,9 +525,16 @@ static long map_view_in(nt_mm_t *m, uint64_t sec_h, uint64_t process, uint64_t b
         vibeos_file_put(file);
         return NT_STATUS(VIBEOS_STATUS_NOT_SUPPORTED);   /* this machine runs its own */
     }
-    if (want_base != 0u || m->pin >= 0) {
-        vibeos_file_put(file);
-        return NT_STATUS(VIBEOS_STATUS_NOT_IMPLEMENTED);
+    if (want_base != 0u) {
+        const uint32_t bad = (want_base & (VIBEOS_NT_ALLOCATION_GRANULARITY - 1u)) != 0u
+                                 ? VIBEOS_STATUS_MAPPED_ALIGNMENT
+                             : at->lo != 0u || at->hi != 0u || !nt_fixed_ok(want_base, sec.size)
+                                 ? VIBEOS_STATUS_INVALID_PARAMETER : 0u;
+
+        if (bad != 0u) {
+            vibeos_file_put(file);
+            return NT_STATUS(bad);
+        }
     }
     /* The same question as at creation. The mapper reads the description's
      * node, not the path, so a rename after this look changes nothing it
@@ -535,21 +545,22 @@ static long map_view_in(nt_mm_t *m, uint64_t sec_h, uint64_t process, uint64_t b
         vibeos_file_put(file);
         return NT_STATUS(VIBEOS_STATUS_FILE_RENAMED);
     }
-    rc = ks_map_pe_image(me, file, &base, &size);
+    rc = ks_map_pe_image(&m->v, m->ps, file, want_base, at->lo, at->hi ? at->hi : ~0ull, &base, &size);
     vibeos_file_put(file);
     if (rc < 0) {
-        return NT_STATUS(rc == -VIBEOS_ENOMEM ? VIBEOS_STATUS_NO_MEMORY
-                                              : NT_STATUS_INVALID_IMAGE_FORMAT);
+        return NT_STATUS(rc == -VIBEOS_ENOMEM   ? VIBEOS_STATUS_NO_MEMORY
+                         : rc == -VIBEOS_EEXIST ? VIBEOS_STATUS_CONFLICTING_ADDRESSES
+                         : rc == -VIBEOS_EINTR  ? VIBEOS_STATUS_ALERTED
+                                                : NT_STATUS_INVALID_IMAGE_FORMAT);
     }
     if (nt_copy_out(base_u, &base, sizeof(base)) != 0 ||
         nt_copy_out(size_u, &size, sizeof(size)) != 0) {
         /* As a data view (#230): an image the caller cannot learn the
          * address of is taken down (#265). */
-        vibeos_procstate_t *ps = ks_ps(me);
-
-        ks_mm_lock(ps);
-        (void)vibeos_umem_unmap(me, ps, base, base + size);
-        ks_mm_unlock(ps);
+        if (nt_mm_lock(m->ps) == 0) {
+            (void)vibeos_umem_unmap_vm(&m->v, m->ps, base, (base + size + 0xFFFu) & ~0xFFFull);
+            ks_mm_unlock(m->ps);
+        }
         return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     /* Moved is a success with its own number: the loader then knows the
@@ -739,6 +750,10 @@ static long nt_query_section(uint64_t sec_h, uint64_t cls, uint64_t buf, uint64_
     if (st != VIBEOS_STATUS_INVALID_HANDLE &&
         len < ((uint32_t)cls == 1u ? NT_SECTION_IMAGE_INFO_SIZE : sizeof(sbi)) && (uint32_t)cls <= 1u) {
         return NT_STATUS(VIBEOS_STATUS_INFO_LENGTH_MISMATCH);
+    }
+    /* All of what the caller says it has, though less is written. */
+    if (st != VIBEOS_STATUS_INVALID_HANDLE && !nt_user_ok(buf, len, 1)) {
+        return NT_STATUS(VIBEOS_STATUS_ACCESS_VIOLATION);
     }
     if (st != 0u) {
         return NT_STATUS(st);

@@ -248,7 +248,7 @@ int hw_pe_fill_page(uint32_t tag, uint64_t base, uint64_t page_va, uint8_t *page
  * cache identity `id` for the rest: at its own base if that lies in [lo, hi),
  * else at `moved` (0: nowhere else) inside [moved, moved_hi). 0, or the
  * refusal's -1. */
-static int hw_pe_map_one(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *buf,
+static int hw_pe_map_one(vibeos_hw_aspace_t *as, hw_procstate_t *ps, const unsigned char *buf,
                          uint64_t window, uint64_t len, uint32_t id, uint64_t lo, uint64_t hi,
                          uint64_t moved, uint64_t moved_hi,
                          int want_dll, const char *path, vibeos_pe_image_t *pe,
@@ -310,7 +310,7 @@ static int hw_pe_map_one(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *
          * it through, and the record is published for it. */
         reloc.lazy = id != 0u && hw_pe_rec_publish(id, len, pe, relocs, size) == 0;
     }
-    if (hw_map_elf_image(&p->as, &ps->mm->vmas, &pe->layout, buf, id, len, &reloc) != 0) {
+    if (hw_map_elf_image(as, &ps->mm->vmas, &pe->layout, buf, id, len, &reloc) != 0) {
         return hw_exec_refuse(VIBEOS_EXEC_NO_MEMORY, path, "pe_map");
     }
     /* One allocation, as Windows has it: VirtualQuery names the image from any
@@ -332,7 +332,7 @@ int hw_pe_map_images(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *hdr,
     /* As the ELF path does, before anything is mapped: the struct arrives
      * holding the previous program's regions. */
     vibeos_vma_list_reset(&ps->mm->vmas);
-    if (hw_pe_map_one(p, ps, hdr, len < staged ? len : staged, len, file_id,
+    if (hw_pe_map_one(&p->as, ps, hdr, len < staged ? len : staged, len, file_id,
                       VIBEOS_HW_USER_BASE, VIBEOS_HW_PE_EXE_END,
                       VIBEOS_HW_PE_EXE_MOVED, VIBEOS_HW_PE_DLL_BASE, 0, path, exe,
                       relocs) != 0) {
@@ -343,7 +343,7 @@ int hw_pe_map_images(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *hdr,
     if (n <= 0) {
         return hw_exec_refuse(VIBEOS_EXEC_NO_INTERP, VIBEOS_HW_NTDLL_PATH, "read");
     }
-    if (hw_pe_map_one(p, ps, x->interp_elf,
+    if (hw_pe_map_one(&p->as, ps, x->interp_elf,
                       (uint64_t)n < (uint32_t)sizeof(x->interp_elf) ? (uint64_t)n : (uint32_t)sizeof(x->interp_elf),
                       (uint64_t)n, dll_id, VIBEOS_HW_PE_DLL_BASE, VIBEOS_HW_NT_BLOCK,
                       0u, 0u, 1, VIBEOS_HW_NTDLL_PATH, dll, relocs) != 0) {
@@ -369,6 +369,22 @@ int hw_pe_map_images(hw_proc_t *p, hw_procstate_t *ps, const unsigned char *hdr,
     vibeos_x86_64_serial_puts("\n");
     vibeos_x86_64_serial_unlock();
     return 0;
+}
+
+/* The first thread's stack as every other's is (nt_mm_alloc_stack): committed
+ * from `limit` up, a guard page below, and the rest of what it may grow into
+ * reserved, one allocation. As the region exec makes of it, every address in
+ * it was the stack's to take, and IsBadReadPtr said so (WO-077). */
+static int hw_pe_first_stack(vibeos_vma_list_t *l, uint64_t limit) {
+    const uint64_t lo = VIBEOS_HW_USER_STACK_FLOOR, hi = VIBEOS_HW_USER_STACK_TOP;
+    const vibeos_prot_t rw = (vibeos_prot_t)(VIBEOS_PROT_READ | VIBEOS_PROT_WRITE | VIBEOS_PROT_USER);
+    const uint32_t what = VIBEOS_VMA_CHANGE_PROT | VIBEOS_VMA_CHANGE_STATE;
+
+    return vibeos_vma_change_alloc(l, lo, hi - lo, what | VIBEOS_VMA_CHANGE_ALLOC, VIBEOS_PROT_NONE, 0u,
+                                   VIBEOS_VMA_RESERVED, lo, VIBEOS_NT_PAGE_READWRITE) != 0 ||
+           vibeos_vma_change(l, limit, hi - limit, what, rw, VIBEOS_NT_PAGE_READWRITE, VIBEOS_VMA_DEMAND) != 0 ||
+           vibeos_vma_change(l, limit - 4096u, 4096u, what, VIBEOS_PROT_NONE,
+                             VIBEOS_NT_PAGE_READWRITE | VIBEOS_NT_PAGE_GUARD, VIBEOS_VMA_DEMAND) != 0;
 }
 
 int hw_pe_start_blocks(hw_proc_t *p, hw_procstate_t *ps, uint64_t exe_base,
@@ -424,7 +440,11 @@ int hw_pe_start_blocks(hw_proc_t *p, hw_procstate_t *ps, uint64_t exe_base,
     }
     s.image_base = exe_base;
     s.stack_base = VIBEOS_HW_USER_STACK_TOP;
-    s.stack_limit = VIBEOS_HW_USER_STACK_FLOOR;
+    s.stack_limit = VIBEOS_HW_USER_STACK_TOP - VIBEOS_HW_USER_STACK_PAGES * 4096ull;
+    s.stack_low = VIBEOS_HW_USER_STACK_FLOOR;
+    if (hw_pe_first_stack(&ps->mm->vmas, s.stack_limit) != 0) {
+        return hw_exec_refuse(VIBEOS_EXEC_NO_MEMORY, path, "nt_stack");
+    }
     /* exec keeps the task's identity: these are the ids the program has. */
     s.pid = cur >= 0 ? g_tasks[cur].id.tgid : 0u;
     s.tid = cur >= 0 ? g_tasks[cur].id.pid : 0u;
@@ -448,8 +468,8 @@ int hw_pe_start_blocks(hw_proc_t *p, hw_procstate_t *ps, uint64_t exe_base,
 
 /* ---- an image mapped into a running process (NtMapViewOfSection, W2) ----------------
  *
- * The same placing and relocating as exec's, into the calling process's own
- * address space, with buffers of its own: exec's are its lane's, which a
+ * The same placing and relocating as exec's, into the caller's address space
+ * or one it holds, with buffers of its own: exec's are its lane's, which a
  * system call of another personality does not hold. A preemptible lock, since
  * reading an image goes to the disk. */
 
@@ -518,13 +538,36 @@ int hw_pe_probe(const vibeos_file_t *f, uint64_t *image_size) {
     return rc;
 }
 
-int hw_map_pe_image(int slot, const vibeos_file_t *f, uint64_t *base, uint64_t *size) {
-    hw_task_t *t = &g_tasks[slot];
-    hw_procstate_t *ps = t->ps;
+/* Where an image of `span` bytes goes, when nobody named a place: where it
+ * asks, if that is inside the DLLs' window, within [lo, hi] and free; otherwise
+ * the lowest free place there, at the 64 KiB granularity Windows allocates at;
+ * or below four gigabytes, when `hi` is. 0: nowhere. Under the mm lock. */
+static uint64_t hw_pe_place(hw_procstate_t *ps, uint64_t preferred, uint64_t span, uint64_t lo, uint64_t hi) {
+    uint64_t b = lo > VIBEOS_HW_PE_DLL_BASE ? (lo + 0xFFFFu) & ~0xFFFFull : VIBEOS_HW_PE_DLL_BASE;
+
+    if (hi < VIBEOS_HW_PE_DLL_BASE) {
+        return hi < VIBEOS_HW_USER_BASE ? vibeos_umem_place_in(ps, (span + 0xFFFu) & ~0xFFFull, 0x10000u, lo, hi) : 0u;
+    }
+    if (preferred >= VIBEOS_HW_PE_DLL_BASE && preferred + span <= VIBEOS_HW_NT_BLOCK && preferred >= lo &&
+        preferred + span - 1u <= hi && hw_range_free(&ps->mm->vmas, preferred, span)) {
+        return preferred;
+    }
+    for (; b + span <= VIBEOS_HW_NT_BLOCK && b + span - 1u <= hi; b += 0x10000u) {
+        if (hw_range_free(&ps->mm->vmas, b, span)) {
+            return b;
+        }
+    }
+    return 0u;
+}
+
+int hw_map_pe_image(vibeos_vmspace_t *v, hw_procstate_t *ps, const vibeos_file_t *f, uint64_t want,
+                    uint64_t lo, uint64_t hi, uint64_t *base, uint64_t *size) {
+    const int me = hw_current_task();
+    vibeos_hw_aspace_t as = { v->root };
     vibeos_pe_image_t *pe = &g_ntmap_pe;
     uint32_t id = 0;
     char path[VIBEOS_FILE_PATH];
-    uint64_t window, place = 0, b, span, image_base;
+    uint64_t window, place, span, image_base;
     int64_t delta;
     long n;
     int rc;
@@ -543,28 +586,34 @@ int hw_map_pe_image(int slot, const vibeos_file_t *f, uint64_t *base, uint64_t *
         ks_unlock_preemptible(&g_ntmap_lock);
         return -VIBEOS_ENOEXEC;
     }
-    ks_mm_lock(ps);
-    /* Where it asks, if that is inside the DLLs' window and free; otherwise the
-     * lowest free place there, at the 64 KiB granularity Windows allocates at. */
+    /* Another process's lock is waited for as its other callers wait: until a
+     * signal (nt_mm_lock). */
+    if (me >= 0 && g_tasks[me].ps == ps) {
+        ks_mm_lock(ps);
+    } else if (ks_mm_lock_other(ps) != 0) {
+        ks_unlock_preemptible(&g_ntmap_lock);
+        return -VIBEOS_EINTR;
+    }
     span = pe->layout.image_span;
-    if (pe->preferred_base >= VIBEOS_HW_PE_DLL_BASE &&
-        pe->preferred_base + span <= VIBEOS_HW_NT_BLOCK &&
-        hw_range_free(&ps->mm->vmas, pe->preferred_base, span)) {
-        place = pe->preferred_base;
+    rc = 0;
+    if (want != 0u) {
+        place = want;
+        rc = hw_range_free(&ps->mm->vmas, want, span) ? 0 : -VIBEOS_EEXIST;
+    } else {
+        place = hw_pe_place(ps, pe->preferred_base, span, lo, hi);
+        rc = place != 0u ? 0 : -VIBEOS_ENOMEM;
     }
-    for (b = VIBEOS_HW_PE_DLL_BASE; place == 0u && b + span <= VIBEOS_HW_NT_BLOCK;
-         b += 0x10000u) {
-        if (hw_range_free(&ps->mm->vmas, b, span)) {
-            place = b;
-        }
+    /* In the low window the kernel's own mapping gives way first. */
+    if (rc == 0 && vibeos_vmspace_open_low(v, place, (place + span + 0xFFFu) & ~0xFFFull) != 0) {
+        rc = -VIBEOS_ENOMEM;
     }
-    if (place == 0u) {
+    if (rc != 0) {
         ks_mm_unlock(ps);
         ks_unlock_preemptible(&g_ntmap_lock);
-        return -VIBEOS_ENOMEM;
+        return rc;
     }
     (void)vibeos_file_path_copy(f, path);
-    rc = hw_pe_map_one(&t->proc, ps, g_ntmap_hdr, window, (uint64_t)n, id,
+    rc = hw_pe_map_one(&as, ps, g_ntmap_hdr, window, (uint64_t)n, id,
                        place, place + span, place, place + span,
                        (pe->characteristics & VIBEOS_PE_FILE_DLL) ? 1 : 0, path, pe,
                        g_ntmap_relocs);
@@ -575,7 +624,7 @@ int hw_map_pe_image(int slot, const vibeos_file_t *f, uint64_t *base, uint64_t *
     if (rc != 0) {
         /* The sections mapped before the one that failed: the place was free,
          * so all of it is this image's. */
-        (void)vibeos_umem_unmap(slot, ps, place, (place + pe->layout.image_span + 0xFFFu) & ~0xFFFull);
+        (void)vibeos_umem_unmap_vm(v, ps, place, (place + pe->layout.image_span + 0xFFFu) & ~0xFFFull);
     }
     ks_mm_unlock(ps);
     ks_unlock_preemptible(&g_ntmap_lock);

@@ -709,7 +709,8 @@ int hw_pe_start_blocks(hw_proc_t *p, hw_procstate_t *ps, uint64_t exe_base,
  * ks_map_pe_image's work. */
 struct vibeos_file;
 int hw_pe_probe(const struct vibeos_file *f, uint64_t *image_size);
-int hw_map_pe_image(int slot, const struct vibeos_file *f, uint64_t *base, uint64_t *size);
+int hw_map_pe_image(vibeos_vmspace_t *v, hw_procstate_t *ps, const struct vibeos_file *f, uint64_t want,
+                    uint64_t lo, uint64_t hi, uint64_t *base, uint64_t *size);
 /* Where a PE program may be placed: below the stack's guard page. */
 #define VIBEOS_HW_PE_EXE_END (VIBEOS_HW_USER_STACK_FLOOR - 4096ull)
 /* Where our ntdll may be: above the heap's start, below the mapping area. */

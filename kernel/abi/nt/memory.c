@@ -422,6 +422,13 @@ static int nt_in_alloc(vibeos_procstate_t *ps, uint64_t start, uint64_t end, uin
     return 1;
 }
 
+int nt_fixed_ok(uint64_t base, uint64_t len) {
+    uint64_t lo, hi;
+
+    ks_low_arena(&lo, &hi);
+    return ks_user_fixed_ok(base, len) || (base >= lo && base < hi && len <= hi - base);
+}
+
 /* Bounds an address below 2^(32 - ZeroBits), or, past 31, by the mask it is:
  * its highest bit and every one below. */
 uint64_t nt_zero_bits_top(uint64_t zero_bits) {
@@ -550,7 +557,7 @@ static uint32_t nt_allocate(vibeos_procstate_t *ps, vibeos_vmspace_t *v, uint64_
         if (want != 0u) {
             start = want & ~(VIBEOS_NT_ALLOCATION_GRANULARITY - 1u);
             end = NT_PAGE_ROUND(want + size);
-            if (!ks_user_fixed_ok(start, end - start)) {
+            if (!nt_fixed_ok(start, end - start)) {
                 st = VIBEOS_STATUS_INVALID_PARAMETER_2;
             } else if (vibeos_umem_region_in(ps, start, end - start)) {
                 st = VIBEOS_STATUS_CONFLICTING_ADDRESSES;

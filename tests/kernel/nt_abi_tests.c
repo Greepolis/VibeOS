@@ -3734,15 +3734,16 @@ static long create_section(uint64_t *h, uint32_t attributes, uint64_t file) {
 /* Only the fixture's part of t_sections maps a view: without mingw-w64 there is
  * no image to map, and the helper would be defined for nothing. */
 static uint32_t g_view_protect = 0x02u;
+static uint64_t g_view_at, g_view_zero;   /* the address asked for, and ZeroBits */
 
 static long map_view(uint64_t sec, uint64_t process, uint64_t *base, uint64_t *size) {
     uint64_t b = kf_ualloc(8), s = kf_ualloc(8);
     uint64_t rest[6] = { 0, 0, s, 1, 0, g_view_protect };
 
-    *(uint64_t *)kf_uptr(b) = 0;
+    *(uint64_t *)kf_uptr(b) = g_view_at;
     kf_next_sp(stack_args(rest, 6));
     {
-        long r = nt(VIBEOS_NT_NR_NtMapViewOfSection, sec, process, b, 0, 0);
+        long r = nt(VIBEOS_NT_NR_NtMapViewOfSection, sec, process, b, g_view_zero, 0);
         *base = *(uint64_t *)kf_uptr(b);
         *size = *(uint64_t *)kf_uptr(s);
         return r;
@@ -3891,13 +3892,42 @@ static void t_sections(void) {
                "into a process no handle names");
         {
             uint64_t cid = kf_ualloc(16), ho = kf_ualloc(8), b = 0, z = 0;
+            const int other = kf_spawn(63, 63);
+            const uint32_t mine = ks_ps(ks_current())->mm->vmas.count;
+            const vibeos_vma_t *in;
 
-            (void)kf_spawn(63, 63);
             ((uint64_t *)kf_uptr(cid))[0] = 63u;
             ((uint64_t *)kf_uptr(cid))[1] = 0u;
             expect(nt(VIBEOS_NT_NR_NtOpenProcess, ho, 0x0008u, 0, cid, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
-                       map_view(sh, *(uint64_t *)kf_uptr(ho), &b, &z) == ST(VIBEOS_STATUS_NOT_IMPLEMENTED) && b == 0u,
-                   "an image into another process is refused, and not mapped here instead");
+                       map_view(sh, *(uint64_t *)kf_uptr(ho), &b, &z) == ST(0x40000003u) && b != 0u &&
+                       (in = vibeos_vma_find(&ks_ps(other)->mm->vmas, b)) != 0 && in->alloc_base == b &&
+                       ks_ps(ks_current())->mm->vmas.count == mine,
+                   "an image into another process is mapped there, and not here");
+        }
+        {
+            uint64_t b = 0, z = 0, at;
+
+            /* An image where the caller says, and under a ceiling (WO-077). */
+            g_view_zero = 0x00FFFFFFu;
+            expect(map_view(sh, VIBEOS_NT_CURRENT_PROCESS, &b, &z) == ST(0x40000003u) && b >= 0x00400000u &&
+                       b + z <= 0x00C00000u,
+                   "ZeroBits bound an image as they bound a view");
+            g_view_zero = 0;
+            at = b;
+            (void)sec_unmap(b);
+            g_view_at = at;
+            expect(map_view(sh, VIBEOS_NT_CURRENT_PROCESS, &b, &z) == ST(0x40000003u) && b == at,
+                   "an image goes where the caller names");
+            expect(map_view(sh, VIBEOS_NT_CURRENT_PROCESS, &b, &z) == ST(VIBEOS_STATUS_CONFLICTING_ADDRESSES),
+                   "unless something is there");
+            g_view_at = at + 0x1000u;
+            expect(map_view(sh, VIBEOS_NT_CURRENT_PROCESS, &b, &z) == ST(VIBEOS_STATUS_MAPPED_ALIGNMENT),
+                   "or it is no place an allocation begins");
+            g_view_at = 0x10000u;
+            expect(map_view(sh, VIBEOS_NT_CURRENT_PROCESS, &b, &z) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
+                   "or no program's memory");
+            g_view_at = 0;
+            (void)sec_unmap(at);
         }
         expect(nt(VIBEOS_NT_NR_NtClose, sh, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
                "and the section closes");
@@ -3975,7 +4005,8 @@ static void t_blocks(void) {
     memset(&s, 0, sizeof(s));
     s.image_base = 0x8000000000ull;
     s.stack_base = 0x8000400000ull;
-    s.stack_limit = 0x8000201000ull;
+    s.stack_limit = 0x80003FC000ull;
+    s.stack_low = 0x8000201000ull;
     s.pid = 7;
     s.tid = 8;
     s.processors = 4;
@@ -3991,7 +4022,8 @@ static void t_blocks(void) {
     expect(rd64(teb + VIBEOS_TEB_SELF) == base + VIBEOS_NT_BLOCK_TEB &&
            rd64(teb + VIBEOS_TEB_PEB) == base + VIBEOS_NT_BLOCK_PEB &&
            rd64(teb + VIBEOS_TEB_STACK_BASE) == s.stack_base &&
-           rd64(teb + VIBEOS_TEB_DEALLOCATION_STACK) == s.stack_limit &&
+           rd64(teb + VIBEOS_TEB_STACK_LIMIT) == s.stack_limit &&
+           rd64(teb + VIBEOS_TEB_DEALLOCATION_STACK) == s.stack_low &&
            rd64(teb + VIBEOS_TEB_CLIENT_PROCESS) == 7u && rd64(teb + VIBEOS_TEB_CLIENT_THREAD) == 8u,
            "the TEB: itself, the PEB, the stack, who it is");
     expect(rd64(peb + VIBEOS_PEB_IMAGE_BASE) == s.image_base &&
@@ -6114,6 +6146,11 @@ static void t_placeholders(void) {
                ST(VIBEOS_STATUS_SUCCESS) && p1 >= 0x00400000u && p1 + xs <= 0x00800000u && p1 > p2,
            "ZeroBits that are a mask, in the first gap that fits");
     a = p1;
+    xs = 0x100000u;
+    expect(vfree(&p1, &xs, VIBEOS_NT_MEM_RELEASE) == ST(VIBEOS_STATUS_SUCCESS) &&
+               valloc(&p1, &xs, 0xFFFFFFFFu, VIBEOS_NT_MEM_RESERVE, VIBEOS_NT_PAGE_READWRITE) ==
+                   ST(VIBEOS_STATUS_SUCCESS) && p1 == a,
+           "and a place down there may be named");
     p1 = 0;
     xs = 0x800000u;
     expect(valloc(&p1, &xs, 3, VIBEOS_NT_MEM_RESERVE, VIBEOS_NT_PAGE_READWRITE) == ST(VIBEOS_STATUS_NO_MEMORY),
@@ -6581,6 +6618,8 @@ static void t_data_sections(void) {
                sec_query(s1, 1, 63, &sb) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH) &&
                sec_query(s1, 0, sizeof(sb) - 1u, &sb) == ST(VIBEOS_STATUS_INFO_LENGTH_MISMATCH),
            "an image's information of a data section, a short buffer");
+    expect(sec_query(s1, 0, 1ull << 36, &sb) == ST(VIBEOS_STATUS_ACCESS_VIOLATION),
+           "and a longer one than there is memory");
 
     /* A read-only section takes no writable view, whatever the handle may do. */
     {
@@ -6664,6 +6703,10 @@ static void t_data_sections(void) {
            "a text file opened to read");
     expect(sec_create(&s3, 0, 0, VIBEOS_NT_PAGE_READWRITE, 0x08000000u, fh) ==
                ST(VIBEOS_STATUS_ACCESS_DENIED), "a writable section of a file the handle may not write");
+    expect(sec_create(&s3, 0, 0, VIBEOS_NT_PAGE_EXECUTE_READ, 0x08000000u, fh) == ST(VIBEOS_STATUS_ACCESS_DENIED) &&
+               sec_create(&s3, 0, 0, VIBEOS_NT_PAGE_EXECUTE_WRITECOPY, 0x08000000u, fh) ==
+                   ST(VIBEOS_STATUS_ACCESS_DENIED),
+           "nor an executable one of a file it may not execute");
     expect(sec_create(&s3, 0, 0x2000u, VIBEOS_NT_PAGE_READONLY, 0x08000000u, fh) ==
                ST(VIBEOS_STATUS_SECTION_TOO_BIG), "a section longer than a file nobody can grow");
     expect(sec_create(&s3, 0, 0, VIBEOS_NT_PAGE_WRITECOPY, 0x08000000u, fh) == ST(VIBEOS_STATUS_SUCCESS) &&

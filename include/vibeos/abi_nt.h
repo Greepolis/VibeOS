@@ -94,7 +94,8 @@ void vibeos_nt_abi_init(void);
 typedef struct {
     uint64_t image_base;      /* the program, as PEB.ImageBaseAddress          */
     uint64_t stack_base;      /* the top of the first thread's stack           */
-    uint64_t stack_limit;     /* the lowest address it may grow to             */
+    uint64_t stack_limit;     /* the lowest address of it committed            */
+    uint64_t stack_low;       /* and the lowest it may grow to                 */
     uint32_t pid, tid;
     uint32_t processors;
     uint64_t std_handle[3];   /* input, output, error                          */

@@ -54,6 +54,7 @@ int ks_pe_probe(const struct vibeos_file *f, uint64_t *image_size) {
     return hw_pe_probe(f, image_size);
 }
 
-int ks_map_pe_image(int slot, const struct vibeos_file *f, uint64_t *base, uint64_t *size) {
-    return hw_map_pe_image(slot, f, base, size);
+int ks_map_pe_image(vibeos_vmspace_t *v, vibeos_procstate_t *ps, const struct vibeos_file *f, uint64_t want,
+                    uint64_t lo, uint64_t hi, uint64_t *base, uint64_t *size) {
+    return hw_map_pe_image(v, ps, f, want, lo, hi, base, size);
 }

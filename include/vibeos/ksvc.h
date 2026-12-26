@@ -393,15 +393,18 @@ int ks_tls_set(int slot, uint64_t base);
  * through %gs (docs/abi/windows.md W1). */
 /* PE images (docs/abi/windows.md W2): is the file at `path` one, and how much
  * address space it spans - 0, -ENOENT, -ENODATA when it does not so much as begin
- * as one, or -ENOEXEC; and map it into `slot`'s
- * address space where it asks if it can, somewhere else otherwise, relocated -
- * 0 at its own base, 1 moved, or a negated errno. */
+ * as one, or -ENOEXEC; and map it into the address space `v` of the process
+ * `ps` - at `want`, or for 0 where it asks if it can and somewhere else in
+ * [lo, hi] otherwise, relocated - 0 at its own base, 1 moved, or a negated
+ * errno: -EEXIST when something is at `want`, -EINTR when the wait for another
+ * process's address space ended first. */
 /* The image a section's file is - read through the description, by its node,
  * and never by its path again (M-106): a rename after the section was made
  * cannot change what is mapped. */
 struct vibeos_file;
 int ks_pe_probe(const struct vibeos_file *f, uint64_t *image_size);
-int ks_map_pe_image(int slot, const struct vibeos_file *f, uint64_t *base, uint64_t *size);
+int ks_map_pe_image(vibeos_vmspace_t *v, vibeos_procstate_t *ps, const struct vibeos_file *f, uint64_t want,
+                    uint64_t lo, uint64_t hi, uint64_t *base, uint64_t *size);
 uint64_t ks_gs_get(int slot);
 /* 0, or -1 for a base that is neither 0 nor a user address: the kernel's entry
  * decides whose %gs is loaded by whether it points into the kernel. */

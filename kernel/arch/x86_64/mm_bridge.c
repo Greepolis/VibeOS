@@ -2364,13 +2364,15 @@ static int hw_stack_may_reach(uint64_t va);
 static int hw_demand_may_reach(const hw_task_t *t, uint64_t va, int need_write) {
     const vibeos_vma_t *r;
 
-    if (hw_stack_may_reach(va)) {
-        return 1;
-    }
     if (!t->ps) {
-        return 0;
+        return hw_stack_may_reach(va);
     }
     r = vibeos_vma_find(&t->ps->mm->vmas, va);
+    /* A Windows program's is reserved below its guard page, and the fault gives
+     * nothing there (hw_pe_first_stack). */
+    if (hw_stack_may_reach(va) && !(r && (r->state == VIBEOS_VMA_RESERVED || !(r->prot & VIBEOS_PROT_USER)))) {
+        return 1;
+    }
     return r && r->state == VIBEOS_VMA_DEMAND && (r->prot & VIBEOS_PROT_USER) &&
            (!need_write || (r->prot & VIBEOS_PROT_WRITE));
 }

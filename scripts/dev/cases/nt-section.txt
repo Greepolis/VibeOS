@@ -38,12 +38,6 @@
 +++ new
     if (file->ops->nt_type) {
 
-### a view is mapped into a process the caller only named
---- old
-    if (want_base != 0u || m->pin >= 0) {
-+++ new
-    if (want_base != 0u) {
-
 ### a moved image is reported as mapped at its base
 --- old
     return NT_STATUS(rc ? NT_STATUS_IMAGE_NOT_AT_BASE : VIBEOS_STATUS_SUCCESS);

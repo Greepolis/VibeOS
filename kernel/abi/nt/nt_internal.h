@@ -279,6 +279,10 @@ uint32_t nt_io_event(uint64_t h, int set);
 /* Committed read-write memory of the calling process's, `size` bytes, placed
  * by the kernel, and giving it back (memory.c): a thread's TEB and stack (W5). */
 uint32_t nt_alloc_rw(uint64_t size, uint64_t *base);
+/* May a caller name [base, base + len) as the place of something new? What
+ * ks_user_fixed_ok allows, and the arena below four gigabytes that this
+ * personality places things in itself. */
+int nt_fixed_ok(uint64_t base, uint64_t len);
 /* A process a memory call is about, held for the call: its state, its address
  * space - pinned when it is another's, so an exit or exec there cannot free
  * the tables under the call - and the slot and tenancy of a task of it (W7). */

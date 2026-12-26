@@ -360,7 +360,7 @@ int vibeos_nt_build_blocks(uint8_t *const *pages, uint32_t npages, uint64_t base
     put64(&b, teb + VIBEOS_TEB_EXCEPTION_LIST, ~0ull);   /* no handler: -1 */
     put64(&b, teb + VIBEOS_TEB_STACK_BASE, s->stack_base);
     put64(&b, teb + VIBEOS_TEB_STACK_LIMIT, s->stack_limit);
-    put64(&b, teb + VIBEOS_TEB_DEALLOCATION_STACK, s->stack_limit);   /* where the reservation begins */
+    put64(&b, teb + VIBEOS_TEB_DEALLOCATION_STACK, s->stack_low);   /* where the reservation begins */
     put64(&b, teb + VIBEOS_TEB_SELF, base + teb);
     put64(&b, teb + VIBEOS_TEB_CLIENT_PROCESS, s->pid);
     put64(&b, teb + VIBEOS_TEB_CLIENT_THREAD, s->tid);

@@ -16,6 +16,7 @@
 #include "vibeos/tty.h"
 #include "vibeos/frame.h"
 #include "vibeos/rmap.h"
+#include "vibeos/umem.h"
 #include "vibeos/vmspace.h"
 #include "vibeos/vma.h"
 #include "vibeos/mm_stats.h"
@@ -1862,7 +1863,8 @@ int ks_pe_probe(const struct vibeos_file *f, uint64_t *image_size) {
     return 0;
 }
 
-int ks_map_pe_image(int slot, const struct vibeos_file *f, uint64_t *base, uint64_t *size) {
+int ks_map_pe_image(vibeos_vmspace_t *v, vibeos_procstate_t *ps, const struct vibeos_file *f, uint64_t want,
+                    uint64_t lo, uint64_t hi, uint64_t *base, uint64_t *size) {
     vibeos_pe_image_t pe;
     long n = kf_pe_read(f, &pe);
 
@@ -1872,15 +1874,27 @@ int ks_map_pe_image(int slot, const struct vibeos_file *f, uint64_t *base, uint6
     if (n < 0) {
         return (int)n;
     }
+    (void)v;
     *size = pe.layout.image_span;
-    if (pe.preferred_base >= KF_PE_DLL_BASE && pe.preferred_base < g_kf_pe_next - 0x01000000ull) {
+    if (want != 0u) {
+        if (vibeos_umem_region_in(ps, want, *size)) {
+            return -VIBEOS_EEXIST;
+        }
+        *base = want;
+        moved = want != pe.preferred_base;
+    } else if (hi < KF_PE_DLL_BASE) {
+        *base = vibeos_umem_place_in(ps, (*size + 0xFFFu) & ~0xFFFull, 0x10000u, lo, hi);
+        if (*base == 0u) {
+            return -VIBEOS_ENOMEM;
+        }
+    } else if (pe.preferred_base >= KF_PE_DLL_BASE && pe.preferred_base < g_kf_pe_next - 0x01000000ull) {
         *base = pe.preferred_base;
         moved = 0;
     } else {
         *base = g_kf_pe_next;
         g_kf_pe_next += (pe.layout.image_span + 0xFFFFu) & ~0xFFFFull;
     }
-    l = &ks_ps(slot)->mm->vmas;
+    l = &ps->mm->vmas;
     (void)vibeos_vma_insert(l, *base, 0x1000u, VIBEOS_PROT_READ | VIBEOS_PROT_USER,
                             VIBEOS_BACKING_FILE, 1u, 0u);
     (void)vibeos_vma_insert(l, *base + 0x2000u, 0x1000u, VIBEOS_PROT_READ | VIBEOS_PROT_USER,

@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Where an image goes, and what a section asks of its file (WO-077). Host tests:
+# t_sections and t_data_sections in tests/kernel/nt_abi_tests.c.
+# Target source: kernel/abi/nt/section.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/section.c scripts/dev/cases/nt-image-place.txt
+
+### the address an image is asked for is passed over
+--- old
+    rc = ks_map_pe_image(&m->v, m->ps, file, want_base,
++++ new
+    rc = ks_map_pe_image(&m->v, m->ps, file, 0u,
+
+### an image into another process is mapped here
+--- old
+    rc = ks_map_pe_image(&m->v, m->ps, file,
++++ new
+    rc = ks_map_pe_image(&m->v, ks_ps(me), file,
+
+### ZeroBits do not bound an image
+--- old
+want_base, at->lo, at->hi ? at->hi : ~0ull, &base, &size);
++++ new
+want_base, at->lo, ~0ull, &base, &size);
+
+### an image may be asked for between two places an allocation begins
+--- old
+                                 ? VIBEOS_STATUS_MAPPED_ALIGNMENT
++++ new
+                                 ? 0u
+
+### a file nobody may execute backs an executable section
+--- old
+            ((protect & NT_PAGE_ANY_EXECUTE) && !(granted & NT_FILE_EXECUTE)) ||
++++ new
+
+### a buffer is judged by what is written of it
+--- old
+    if (st != VIBEOS_STATUS_INVALID_HANDLE && !nt_user_ok(buf, len, 1)) {
++++ new
+    if (st != VIBEOS_STATUS_INVALID_HANDLE && !nt_user_ok(buf, sizeof(sbi), 1)) {
