@@ -585,7 +585,7 @@ void hw_lock_wait(volatile uint32_t *word, uint64_t since);
 void hw_lock_give(volatile uint32_t *word);
 void hw_disk_lock(volatile uint32_t *word);
 void hw_disk_unlock(volatile uint32_t *word);
-void hw_end_parks(void);   /* end the hlt of every other core a waiting task is on */
+uint32_t hw_end_parks(void);   /* end the hlt of every other core a waiting task is on: how many */
 void hw_mm_share(hw_procstate_t *child, hw_procstate_t *parent);
 long hw_read_file_cached(const char *path, void *buf, uint32_t cap,
                                 uint32_t *out_id);

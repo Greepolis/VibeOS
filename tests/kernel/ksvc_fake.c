@@ -1195,6 +1195,7 @@ int ks_signal_send(int slot, uint32_t sig, const vibeos_siginfo_t *info) {
         for (i = 0; i < KF_SLOTS; i++) {
             if (g_t[i].ps && g_t[i].id.tgid == g_t[slot].id.tgid && g_t[i].id.nt_suspend == 0u) {
                 g_t[i].id.signal_stopped = 0;
+                g_t[i].id.stop_taken = 0;
                 g_t[i].id.sig_pending &= ~((1ull << VIBEOS_SIGSTOP) | (1ull << VIBEOS_SIGTSTP) |
                                            (1ull << VIBEOS_SIGTTIN) | (1ull << VIBEOS_SIGTTOU));
                 if (g_t[i].id.pid == g_t[i].id.tgid && g_t[i].id.stop_sig != 0u) {
@@ -1223,7 +1224,13 @@ int ks_signal_send(int slot, uint32_t sig, const vibeos_siginfo_t *info) {
     }
     return 0;
 }
+/* What happens on another core just after a signal is taken, once. */
+static void (*g_after_take)(int slot);
+void kf_after_take(void (*fn)(int slot)) { g_after_take = fn; }
+
 int ks_signal_take(int slot, uint32_t sig, vibeos_siginfo_t *out) {
+    void (*after)(int) = g_after_take;
+
     if (sig == 0u || sig > VIBEOS_SIG_MAX || (g_t[slot].id.sig_pending & (1ull << sig)) == 0u) {
         return 0;
     }
@@ -1232,6 +1239,13 @@ int ks_signal_take(int slot, uint32_t sig, vibeos_siginfo_t *out) {
     }
     if (!vibeos_sigq_take(slot, sig, &g_t[slot].info[sig])) {
         g_t[slot].id.sig_pending &= ~(1ull << sig);
+    }
+    if (ks_signal_default_stops(sig)) {
+        g_t[slot].id.stop_taken = 1;
+    }
+    g_after_take = 0;
+    if (after) {
+        after(slot);
     }
     return 1;
 }
@@ -1248,6 +1262,10 @@ int ks_signal_default_kills(uint32_t sig) {
 int ks_group_stop(int slot, uint32_t sig) {
     int i;
 
+    if (!g_t[slot].id.stop_taken) {
+        return 0;   /* as the machine: continued since it was taken */
+    }
+    g_t[slot].id.stop_taken = 0;
     for (i = 0; i < KF_SLOTS; i++) {
         if (g_t[i].ps && g_t[i].id.pid == g_t[slot].id.tgid && g_t[i].id.stop_sig == 0u) {
             g_t[i].id.stop_sig = (uint8_t)sig;

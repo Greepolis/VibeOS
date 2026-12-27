@@ -46,6 +46,11 @@ typedef struct vibeos_task {
      * be told by wait - VIBEOS_STOP_REPORT_*, each told once. */
     uint8_t stop_sig;
     uint8_t stop_report;
+    /* This thread took a stop off its pending set and has not stopped yet. A
+     * SIGCONT clears it as it clears a pending one, under the same lock: with
+     * neither to be found, a continue sent in between was lost and the
+     * process stopped for good (M-345). */
+    uint8_t stop_taken;
 
     /* How it ended. A task killed by a signal carries the signal here and leaves
      * the code byte zero, which is what wait() encodes: a parent that cannot tell

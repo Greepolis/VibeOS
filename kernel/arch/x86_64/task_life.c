@@ -1375,9 +1375,9 @@ uint64_t g_core_wakes;
  *
  * A waiter that looked just before the change and parks just after this misses
  * it and looks at its next tick, which is what all of them did before. */
-void hw_end_parks(void) {
+uint32_t hw_end_parks(void) {
     uint64_t rflags;
-    uint32_t i, me;
+    uint32_t i, me, woken = 0;
 
     /* An IPI is two writes to the controller, and no other may come between
      * them; nor may the task change core while it asks which one it is on. */
@@ -1388,13 +1388,14 @@ void hw_end_parks(void) {
 
         if (i != me && g_cpus[i].online && __atomic_load_n(&g_cpus[i].parked, __ATOMIC_ACQUIRE) == 1u &&
             __atomic_compare_exchange_n(&g_cpus[i].parked, &one, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-            __atomic_add_fetch(&g_core_wakes, 1u, __ATOMIC_RELAXED);
+            woken++;
             vibeos_x86_64_lapic_ipi_one(g_cpus[i].lapic_id, 0xFDu);
         }
     }
     if (rflags & 0x200ull) {
         __asm__ __volatile__("sti" ::: "memory");
     }
+    return woken;
 }
 
 volatile uint32_t g_wait_events;
@@ -1434,7 +1435,9 @@ void hw_wake_parked(void) {
     uint32_t i;
 
     hw_wait_note();
-    hw_end_parks();
+    /* Counted here and not in hw_end_parks: signals and packets end parks too,
+     * and with theirs in the number the gate could not see this one stop. */
+    __atomic_add_fetch(&g_core_wakes, hw_end_parks(), __ATOMIC_RELAXED);
     /* A console reader is BLOCKED, not parked. Asked without the lock, which
      * is then taken only when there is one. */
     for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
@@ -2216,6 +2219,18 @@ static void hw_notify_parent_stop(int leader, int32_t code, uint32_t sig) {
     }
 }
 
+/* Taken off the pending set and not continued since: a SIGCONT that came in
+ * between took this back (M-345). */
+static int hw_stop_still_wanted(int slot) {
+    int wanted;
+
+    hw_spin_lock_named(&g_tasks[slot].sig_lock, __func__);
+    wanted = g_tasks[slot].id.stop_taken != 0u;
+    g_tasks[slot].id.stop_taken = 0;
+    hw_spin_unlock(&g_tasks[slot].sig_lock);
+    return wanted;
+}
+
 int hw_group_stop(int slot, uint32_t sig) {
     uint32_t tgid;
     int leader, i;
@@ -2224,6 +2239,10 @@ int hw_group_stop(int slot, uint32_t sig) {
         return 0;
     }
     hw_spin_lock_named(&g_sched_lock, __func__);
+    if (!hw_stop_still_wanted(slot)) {
+        hw_spin_unlock(&g_sched_lock);
+        return 0;
+    }
     tgid = g_tasks[slot].id.tgid;
     /* A job-control stop in a group nobody can continue is dropped, as
      * POSIX says and Linux does: otherwise Ctrl+Z on a job whose shell has
@@ -2441,7 +2460,12 @@ int hw_signal_send(int task_index, uint32_t sig, const vibeos_siginfo_t *info) {
                 __sync_fetch_and_and(&g_tasks[i].id.sig_pending, ~(drop & ~(1ull << VIBEOS_SIGSTOP)));
                 continue;
             }
+            hw_spin_lock_named(&g_tasks[i].sig_lock, __func__);
             __sync_fetch_and_and(&g_tasks[i].id.sig_pending, ~drop);
+            if (sig == VIBEOS_SIGCONT) {
+                g_tasks[i].id.stop_taken = 0;
+            }
+            hw_spin_unlock(&g_tasks[i].sig_lock);
             if (sig == VIBEOS_SIGCONT && g_tasks[i].id.signal_stopped) {
                 g_tasks[i].id.signal_stopped = 0;
                 (void)hw_task_set_state(i, HW_TASK_READY, __func__);
@@ -2570,6 +2594,9 @@ int hw_signal_take(int task_index, uint32_t sig, vibeos_siginfo_t *out) {
         /* The next in line takes its place, and the signal stays pending. */
         if (!vibeos_sigq_take(task_index, sig, &t->sig_info[sig])) {
             __sync_fetch_and_and(&t->id.sig_pending, ~(1ull << sig));
+        }
+        if (hw_signal_default_stops(sig)) {
+            t->id.stop_taken = 1;
         }
     }
     hw_spin_unlock(&t->sig_lock);

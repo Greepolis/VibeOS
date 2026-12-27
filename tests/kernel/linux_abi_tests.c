@@ -4287,11 +4287,6 @@ static void t_sockopt_linux(void) {
     expect(SYS3(42, (uint64_t)u, sa, 16) == -VIBEOS_EACCES &&
                SYS5(54, (uint64_t)u, 1, 6 /* SO_BROADCAST */, val, 4) == 0 && SYS3(42, (uint64_t)u, sa, 16) == 0,
            "connect to the broadcast address asks for SO_BROADCAST (#61)");
-    d = SYS3(41, 1 /* AF_UNIX */, 2, 0);
-    *v = 1;
-    *len = 4;
-    expect(SYS5(54, (uint64_t)u, 0, 11 /* IP_RECVERR */, val, 4) == 0 && (*v = 0) == 0 &&
-               SYS5(55, (uint64_t)u, 0, 11, val, lenp) == 0 && *v == 1 &&
     /* The card full (#121): waited for, or EAGAIN for who may not wait. */
     {
         uint32_t sent = kf_net_udp_sent(0);
@@ -4306,6 +4301,11 @@ static void t_sockopt_linux(void) {
                "or is EAGAIN");
         kf_net_refuse(0);
     }
+    d = SYS3(41, 1 /* AF_UNIX */, 2, 0);
+    *v = 1;
+    *len = 4;
+    expect(SYS5(54, (uint64_t)u, 0, 11 /* IP_RECVERR */, val, 4) == 0 && (*v = 0) == 0 &&
+               SYS5(55, (uint64_t)u, 0, 11, val, lenp) == 0 && *v == 1 &&
                SYS5(54, (uint64_t)d, 0, 11, val, 4) == -VIBEOS_EOPNOTSUPP,
            "IP_RECVERR, which glibc's resolver will not ask a server without (M-331)");
     d = SYS3(41, 2, 2, 0);
@@ -7217,6 +7217,10 @@ static int t_fork_child(long *pid_out) {
  * step 1): SIGTSTP at its default stops the child, wait4(WUNTRACED) reports
  * it as 0x7f | sig << 8, SIGCONT continues it and wait4(WCONTINUED) reports
  * 0xffff, and waitid says the same in a siginfo. */
+static void t_continue_now(int slot) {
+    (void)ks_signal_raise(slot, VIBEOS_SIGCONT);
+}
+
 static void t_job_stop(void) {
     uint64_t st = kf_ualloc(4), info = kf_ualloc(128);
     linux_siginfo_t *si = (linux_siginfo_t *)kf_uptr(info);
@@ -7255,6 +7259,12 @@ static void t_job_stop(void) {
            "and wait4(WCONTINUED) takes it: 0xffff");
 
     kf_set_current(c);
+    (void)ks_signal_raise(c, VIBEOS_SIGTSTP);
+    kf_after_take(t_continue_now);
+    memset(&fr, 0, sizeof(fr));
+    fr.ip = 0x1000;
+    expect(linux_signal_deliver(&fr) == 0 && ks_id(c)->signal_stopped == 0u && ks_id(c)->stop_sig == 0u,
+           "a SIGCONT that comes once the stop is taken still calls it off");
     (void)ks_signal_raise(c, VIBEOS_SIGSTOP);
     memset(&fr, 0, sizeof(fr));
     fr.ip = 0x1000;

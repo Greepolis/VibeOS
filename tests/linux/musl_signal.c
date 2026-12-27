@@ -1404,6 +1404,62 @@ static int stop_holds(int running) {
     return ok;
 }
 
+/* A stop with a SIGCONT close behind leaves the child running, wherever it had
+ * got to when the SIGCONT came: one that fell between the stop being taken off
+ * the pending set and the process being marked stopped was lost, and the child
+ * stopped for good (M-345). The child makes calls all the time, so that it
+ * takes its signals at once, and the gap between the two varies. */
+static long job_now_ms(void) {
+    struct timespec t;
+
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long)t.tv_sec * 1000L + t.tv_nsec / 1000000L;
+}
+
+static int stop_then_continue(void) {
+    volatile unsigned *n = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    long began = job_now_ms();
+    unsigned seed = 12345u;
+    int i, ok = 1, status;
+    pid_t c;
+
+    if (n == MAP_FAILED) {
+        printf("SIG_FAIL: jobs: mmap errno=%d\n", errno);
+        return 0;
+    }
+    c = fork();
+    if (c == 0) {
+        for (;;) {
+            (*n)++;
+            (void)getppid();
+        }
+    }
+    for (i = 0; ok && i < 4000 && job_now_ms() - began < 1500; i++) {
+        volatile unsigned d;
+        unsigned was;
+        long end;
+
+        kill(c, SIGTSTP);
+        seed = seed * 1103515245u + 12345u;
+        for (d = (seed >> 16) % 600u; d; d--) {
+        }
+        kill(c, SIGCONT);
+        was = *n;
+        end = job_now_ms() + 5000;
+        while (*n == was && job_now_ms() < end) {
+        }
+        if (*n == was) {
+            printf("SIG_FAIL: a SIGCONT close behind a SIGTSTP was lost: round %d state=%c\n", i,
+                   proc_state(c) ? proc_state(c) : '-');
+            ok = 0;
+        }
+    }
+    kill(c, SIGKILL);
+    waitpid(c, &status, 0);
+    munmap((void *)n, 4096);
+    return ok;
+}
+
 static int job_checks(void) {
     int ok = 1, status = 0, p[2];
     pid_t c, k = 0;
@@ -1414,6 +1470,7 @@ static int job_checks(void) {
 
     ok &= stop_holds(0);
     ok &= stop_holds(1);
+    ok &= stop_then_continue();
 
     /* A group left orphaned with a stopped member is sent SIGHUP and then
      * SIGCONT, as POSIX requires: the middle process puts itself in a group
