@@ -146,6 +146,7 @@ typedef struct vibeos_task {
 #define VIBEOS_WAIT_HELD 1u
 #define VIBEOS_WAIT_UNHELD 2u    /* waiting, and scheduled at every tick */
 #define VIBEOS_WAIT_ARMED 3u
+#define VIBEOS_WAIT_ASLEEP 4u    /* only for `wait_until` or a signal: no event is for it */
     volatile uint8_t wait_held;
     uint32_t wait_mark;
     uint64_t wait_until;

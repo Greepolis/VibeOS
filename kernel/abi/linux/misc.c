@@ -113,7 +113,10 @@ static long linux_sleep_until(uint64_t clk, uint64_t deadline, uint64_t *left) {
             *left = deadline - now;
             return -VIBEOS_EINTR;
         }
-        ks_wait_tick();
+        /* Off every core until then: it was given one at every tick, to look at
+         * the clock, and sixteen sleepers made a pipe twenty times slower
+         * (M-346). */
+        ks_wait_until(ks_ticks() + (deadline - now + 1000000000ull / ks_hz() - 1u) / (1000000000ull / ks_hz()));
     }
 }
 

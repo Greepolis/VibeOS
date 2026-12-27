@@ -46,6 +46,7 @@ typedef struct vibeos_task_stats {
     uint64_t slice_ended_asleep;
     /* Waits the scheduler held until something happened (#122). */
     uint64_t waits_held;
+    uint64_t sleeps_held;        /* times the scheduler passed over a sleeper (M-346) */
     /* A slice over with nothing else for the core to run: the task goes on
      * rather than losing a tick to the idle task (M-327). */
     uint64_t slice_kept_alone;

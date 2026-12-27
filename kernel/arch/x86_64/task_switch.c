@@ -516,9 +516,16 @@ void hw_task_release(int i) {
  * at (ks_wait_event)? A signal it does not block is something to look at,
  * however it was raised. */
 static int hw_wait_holds(const vibeos_task_t *t) {
-    return __atomic_load_n(&t->wait_held, __ATOMIC_ACQUIRE) == VIBEOS_WAIT_HELD &&
-           __atomic_load_n(&g_wait_events, __ATOMIC_SEQ_CST) == t->wait_mark &&
-           g_timer_ticks < t->wait_until && (t->sig_pending & ~t->sig_blocked) == 0u;
+    uint8_t how = __atomic_load_n(&t->wait_held, __ATOMIC_ACQUIRE);
+
+    if (g_timer_ticks >= t->wait_until || (t->sig_pending & ~t->sig_blocked) != 0u) {
+        return 0;
+    }
+    if (how == VIBEOS_WAIT_ASLEEP) {
+        __atomic_add_fetch(&vibeos_task_stats()->sleeps_held, 1u, __ATOMIC_RELAXED);
+        return 1;
+    }
+    return how == VIBEOS_WAIT_HELD && __atomic_load_n(&g_wait_events, __ATOMIC_SEQ_CST) == t->wait_mark;
 }
 
 int hw_task_runnable(void *ctx, uint32_t slot, uint32_t cpu) {

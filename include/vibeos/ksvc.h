@@ -147,6 +147,9 @@ void ks_wait_tick(void);             /* a task giving up the core to wait: idle 
 uint32_t ks_wait_mark(void);
 void ks_wait_no_later(uint64_t tick);
 void ks_wait_event(uint32_t mark, uint64_t until);
+/* A sleep: nothing but `tick` or a signal ends it. It may come back sooner - a
+ * tenth of a second at most is slept at a time - so the caller looks again. */
+void ks_wait_until(uint64_t tick);
 void ks_wake_waiters(void);            /* data, room or an end of file appeared    */
 int ks_signal_interrupts(int slot);    /* must a wait end, for a signal?           */
 int ks_signal_raise(int slot, uint32_t sig);   /* from the kernel           */

@@ -1,0 +1,11 @@
+# A sleeper is left alone until its time (ks_wait_until, M-346). Expects
+# no_sleep_was_held.
+#
+# Target source: kernel/abi/linux/misc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/abi/linux/misc.c scripts/dev/cases/sched-sleep-held-boot.txt
+
+### a sleeper looks at the clock at every tick, as it did
+--- old
+        ks_wait_until(ks_ticks() + (deadline - now + 1000000000ull / ks_hz() - 1u) / (1000000000ull / ks_hz()));
++++ new
+        ks_wait_tick();

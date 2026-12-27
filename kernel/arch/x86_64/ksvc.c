@@ -166,6 +166,23 @@ void ks_wait_event(uint32_t mark, uint64_t until) {
              !hw_signal_interrupts(cur) && __atomic_load_n(&t->wait_held, __ATOMIC_ACQUIRE) != VIBEOS_WAIT_LET_GO);
     __atomic_store_n(&t->wait_held, (uint8_t)VIBEOS_WAIT_LET_GO, __ATOMIC_RELEASE);
 }
+void ks_wait_until(uint64_t tick) {
+    int cur = hw_current_task();
+    uint64_t end = g_timer_ticks + VIBEOS_HW_TIMER_HZ / 10u;
+    vibeos_task_t *t;
+
+    if (cur < 0 || vibeos_sched_policy_class((uint32_t)cur) != VIBEOS_SCHED_NORMAL) {
+        ks_block_point();   /* as ks_wait_event, and for its reason */
+        return;
+    }
+    t = &g_tasks[cur].id;
+    t->wait_until = tick < end ? tick : end;
+    __atomic_store_n(&t->wait_held, (uint8_t)VIBEOS_WAIT_ASLEEP, __ATOMIC_SEQ_CST);
+    do {
+        ks_block_point();
+    } while (g_timer_ticks < t->wait_until && !hw_signal_interrupts(cur));
+    __atomic_store_n(&t->wait_held, (uint8_t)VIBEOS_WAIT_LET_GO, __ATOMIC_RELEASE);
+}
 void ks_breathe(void) {
     uint64_t rflags;
 

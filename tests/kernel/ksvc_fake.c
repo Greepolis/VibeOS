@@ -1129,6 +1129,13 @@ void ks_wait_event(uint32_t mark, uint64_t until) {
         ks_idle();
     }
 }
+void ks_wait_until(uint64_t tick) {
+    uint64_t end = g_ticks_v + ks_hz() / 10u;
+
+    while (g_ticks_v < tick && g_ticks_v < end && !(g_cur >= 0 && ks_signal_interrupts(g_cur))) {
+        ks_idle();
+    }
+}
 int ks_signal_interrupts(int slot) {
     return (g_t[slot].id.sig_pending & ~g_t[slot].id.sig_blocked) != 0u;
 }
