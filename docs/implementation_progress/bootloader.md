@@ -66,3 +66,7 @@ Last review: 2026-12-20
 
 ## Next checkpoint
 - Start the next kernel/userland milestone on top of the verified boot-to-CLI baseline.
+
+## Boot time (2026-12-27)
+- **The serial line**: the loader asked the UART's status before every byte and ran it at 38400. It fills the sixteen-byte FIFO at each look, at 115200, and the kernel lets the last of it leave before clearing the FIFO (#129).
+- **Starting the cores**: each waited out its own ten milliseconds after INIT and was looked at once a millisecond. One INIT and one wait serve them all, and the look is every 50 us (#128). QEMU does not enforce the wait after INIT, so no case can show it missing.

@@ -235,3 +235,16 @@ The table says where things stand; this is how they got there.
 ### Networking Stack (as of 2026-09-29)
 
 In Progress (IPv4 runtime plus portable route/firewall data-path enforcement verified). **M-005: a TCP RST is believed only when it could have come from the peer** - it closed any connection matching address and ports, and a listening socket too; now RFC 5961 3.2 (exact rcv_nxt resets, in-window gets a challenge ACK, outside is dropped; SYN_SENT needs the RST to acknowledge our SYN; LISTEN ignores it). Red host test first, twelve boots: 11 pass, 1 fail - task_illegal_transition (running->running by hw_task_exit) in THREADS' exit_group stage, a scheduler-exit signature this change does not touch and seen for the first time today; recorded with the exit-window evidence as its likeliest cause, H-007's locked exit_group loop not yet ruled out
+
+### 2026-12-27
+
+**No wait under the network's lock.** Bring-up waited up to four seconds for a
+DHCP answer, on every machine that has no server; it waits a tenth of one, the
+stack goes on asking from the timer, and `NET_OK` is said when the lease comes
+(#125, `net-lease-late-boot.txt`). And a frame sent with all sixteen buffers in
+flight spun for one, up to twenty million pauses, with the network's lock held
+(#121): it is refused now, a datagram's sender waits a tick at a time without the
+lock or is told EAGAIN, and TCP sends on its timer - which a refused first
+segment left unset, so that nothing would ever have sent it. The driver's report
+says `tx_full=`; `net_tx_timeouts`, a must-be-zero, counts a device that took no
+frame in two hundred tries (`net-tx-refused.txt`, `abi-net-tx-refused.txt`).

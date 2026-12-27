@@ -211,3 +211,14 @@ the one the NT personality has and Windows writes to a volume's `$UpCase`, so
 `É` finds `é`; the volume's copy is not read. And a directory's index blocks
 are asked of its `$BITMAP` first: one Windows has freed keeps its entries, and
 files deleted since were listed from it.
+
+2026-12-27. A name in a large NTFS directory is looked up down its B+ tree
+instead of in every index block (#114): eighteen sectors for a name that is not
+there among 1,512 on a volume mkntfs made. Where the tree cannot be believed -
+an order that rests on a character outside ASCII, a block that is not the one
+its parent named - every block is read as before (`fs-ntfs-tree.txt`).
+
+And both drivers list by position (#88): a listing goes on from the byte it
+stopped at, where each entry used to be counted from the directory's start
+(`fs-ntfs-list-from.txt`, `fs-exfat-list-from.txt`). exFAT still follows the
+directory's chain to that byte, a table entry for each cluster.

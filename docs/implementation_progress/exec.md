@@ -264,10 +264,11 @@ Two decisions inside the fix:
   frame, and the frame layer takes `g_mm_lock` to do it, so sharing
   the lock would deadlock on the first miss. Ordering is cache then frame, never
   the reverse; nothing in the frame layer knows the cache exists.
-- **The disk read stays inside the lock.** It serialises the execs that miss.
-  Taking the lock only around the table would leave a window where a slot is
-  claimed and not yet filled, and the comment already in that function says what
-  a hit on such a slot hands out.
+- **The disk read stayed inside the lock**, until 2026-12-27 (#91): it kept every
+  hit of every other file waiting, with the timer off. The read is made with the
+  lock released now and no slot is claimed for it, so there is still nothing half
+  filled to hit; a file dropped meanwhile is read again, and of two cores that
+  read one page the second gives its copy back (`mm-cache.txt`).
 
 **Measured: 22/24 with the mapping on, and the signature is gone.** Zero
 occurrences of the faulting `rip` that appeared in both earlier runs,

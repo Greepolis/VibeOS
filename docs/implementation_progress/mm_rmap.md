@@ -171,3 +171,10 @@ all` green, twelve boots 12/12.
 What this does not explain: the clang Debug CI report described in CLAUDE.md
 came before the quarantine existed. The torn-sample bracket was the response to
 that one; whether anything else was behind it is not known.
+
+## Nodes made ready at first use (2026-12-27, #127)
+
+The pool holds two nodes for every frame, and all of them were linked into the
+free list at boot. A high-water mark says how many ever were; one given back is
+taken before a fresh one, so the pool is touched only as far as the most mappings
+there have been (`mm-rmap-fresh.txt`).

@@ -39,3 +39,17 @@ Last review: 2026-08-28
 
 ## Next checkpoint
 - Define the runqueue locking/atomic contract for concurrent AP scheduling, then add contention and fairness regression coverage.
+
+## A wait is held until something happens (2026-12-27, #122, M-272 in part)
+
+poll, select, epoll, semop, splice, the message queues and a timed futex wait
+looked again at every tick, whether or not anything had happened. A wake moves a
+counter now; a waiter reads it before it looks, and the scheduler does not pick
+the task until it has moved, a signal is there, its time is up, or a tenth of a
+second has gone by for what wakes nobody. A core in `hlt` is told by an
+interrupt. Reading the counter *before* looking is what loses no wake: one that
+comes between the look and the sleep has moved it.
+
+`waits_held=` on the scheduler's line must not be zero (`sched-wait-held-boot.txt`).
+What is left is that the counter is one for the machine: any event makes every
+waiter look once.

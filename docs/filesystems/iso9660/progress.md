@@ -73,3 +73,6 @@ here, so both need a decision about tooling before they can be given a real
 image - and per this phase's own rule, a filesystem that cannot be handed a
 real image in CI should be deleted rather than kept. An unrunnable driver is
 exactly the state this file exists to record.
+
+A listing goes on from the byte it stopped at instead of counting from the
+directory's first record (#88, 2026-12-27, `fs-iso-list-from.txt`).

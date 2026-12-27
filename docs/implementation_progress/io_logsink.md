@@ -153,3 +153,11 @@ and the branches, and is weaker than breaking the code and watching it go red.
 Both facts are recorded as they are in `scripts/dev/cases/io-logsink.txt`.
 
 Worth chasing before I6: asynchrony will fold this into the noise.
+
+## Finding the head (2026-12-27, #104)
+
+Attaching read every slot of the medium to find the newest record. Records fill
+the slots in order, so 64 samples in one batch and a halving between two of them
+find it. A small medium, an empty one, and one whose records are not where their
+numbers put them - it was resized - are read whole, as before
+(`io-logsink-head.txt`).
