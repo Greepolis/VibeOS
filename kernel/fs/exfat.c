@@ -444,13 +444,14 @@ static int exfat_set_decode(const uint8_t *set, uint32_t n, exfat_dirent_t *out)
  * file's bytes become names. The root has no length; it passes UINT64_MAX. */
 static int exfat_dir_scan(vibeos_exfat_t *fs, uint32_t dir_cluster, int dir_contig, uint64_t dir_bytes,
                           const char *want_name, uint32_t want_name_len,
-                          uint32_t want_index, exfat_dirent_t *out) {
+                          uint32_t want_index, uint64_t *at, exfat_dirent_t *out) {
     uint8_t cluster[EXFAT_DIR_CHUNK];
     uint32_t step = fs->cluster_bytes < EXFAT_DIR_CHUNK ? fs->cluster_bytes : EXFAT_DIR_CHUNK;
     uint32_t in_cluster = 0;   /* how much of the cluster has been read */
     uint8_t set[EXFAT_SET_MAX * 32u];
     uint32_t seen = 0, have = 0, need = 0, skip = 0;
     uint64_t pos = 0;
+    uint32_t enter = 0;        /* where in the first chunk to begin */
     exfat_walk_t walk;
     int more = 1;
 
@@ -459,6 +460,19 @@ static int exfat_dir_scan(vibeos_exfat_t *fs, uint32_t dir_cluster, int dir_cont
         return -1;
     }
     exfat_walk_start(&walk, dir_cluster);
+    /* A listing goes on from the byte it stopped at (#88), in place of
+     * want_index: the clusters before are stepped over, not read. */
+    if (at) {
+        if (*at >= dir_bytes) {
+            return 0;
+        }
+        for (; more > 0 && *at - pos >= fs->cluster_bytes; pos += fs->cluster_bytes) {
+            more = exfat_walk_next(fs, &walk, dir_contig);
+        }
+        in_cluster = (uint32_t)(*at - pos) / step * step;
+        enter = (uint32_t)(*at - pos - in_cluster) & ~31u;
+        pos += in_cluster;
+    }
     for (;;) {
         uint32_t c = walk.c;
         uint32_t off;
@@ -469,7 +483,7 @@ static int exfat_dir_scan(vibeos_exfat_t *fs, uint32_t dir_cluster, int dir_cont
             return more < 0 ? -1 : 0;
         }
         pos += step;
-        for (off = 0; off + 32u <= step; off += 32u) {
+        for (off = enter, enter = 0; off + 32u <= step; off += 32u) {
             const uint8_t *e = cluster + off;
             uint32_t i;
 
@@ -521,6 +535,10 @@ static int exfat_dir_scan(vibeos_exfat_t *fs, uint32_t dir_cluster, int dir_cont
                 }
                 continue;
             }
+            if (at) {
+                *at = pos - step + off + 32u;
+                return 1;
+            }
             if (seen == want_index) {
                 return 1;
             }
@@ -560,7 +578,7 @@ static int exfat_resolve(vibeos_exfat_t *fs, const char *path, exfat_dirent_t *o
             if (!is_dir) {
                 return -1;
             }
-            int found = exfat_dir_scan(fs, cluster, contig, bytes, path + start, seg, 0, out);
+            int found = exfat_dir_scan(fs, cluster, contig, bytes, path + start, seg, 0, 0, out);
 
             if (found != 1) {
                 return found < 0 ? -2 : -1;   /* -2: the volume's metadata is bad */
@@ -666,8 +684,8 @@ static long exfat_op_read_at(void *fsv, const vibeos_fs_node_t *node,
     return (long)done;
 }
 
-static int exfat_op_list(void *fsv, const char *path, uint32_t index, char *name,
-                         uint32_t name_cap, uint64_t *out_size, int *out_is_dir) {
+static int exfat_list(void *fsv, const char *path, uint32_t index, uint64_t *at, char *name,
+                      uint32_t name_cap, uint64_t *out_size, int *out_is_dir) {
     vibeos_exfat_t *fs = (vibeos_exfat_t *)fsv;
     exfat_dirent_t dir, ent;
     uint32_t i;
@@ -683,7 +701,7 @@ static int exfat_op_list(void *fsv, const char *path, uint32_t index, char *name
         }
         r = exfat_dir_scan(fs, dir.first_cluster, dir.contiguous,
                            dir.first_cluster == fs->root_cluster && dir.size == 0u ? UINT64_MAX : dir.size,
-                           0, 0, index, &ent);
+                           0, 0, index, at, &ent);
         if (r != 1) {
             return r < 0 ? -VIBEOS_EIO : -1;
         }
@@ -701,11 +719,23 @@ static int exfat_op_list(void *fsv, const char *path, uint32_t index, char *name
     return 0;
 }
 
+static int exfat_op_list(void *fsv, const char *path, uint32_t index, char *name,
+                         uint32_t name_cap, uint64_t *out_size, int *out_is_dir) {
+    return exfat_list(fsv, path, index, 0, name, name_cap, out_size, out_is_dir);
+}
+
+static int exfat_op_list_from(void *fsv, const char *path, uint64_t pos, char *name,
+                              uint32_t name_cap, int *out_is_dir, uint64_t *next) {
+    *next = pos;
+    return exfat_list(fsv, path, 0, next, name, name_cap, 0, out_is_dir);
+}
+
 /* Read-only: every writing operation is absent, and the wrappers say EROFS. */
 static const vibeos_fs_ops_t g_exfat_ops = {
     .lookup = exfat_op_lookup,
     .read_at = exfat_op_read_at,
     .list = exfat_op_list,
+    .list_from = exfat_op_list_from,
 };
 
 const vibeos_fs_ops_t *vibeos_exfat_ops(void) {

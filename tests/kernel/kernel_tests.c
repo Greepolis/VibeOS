@@ -9198,6 +9198,32 @@ static int iso_mount(vibeos_iso9660_t *fs, vibeos_blockcache_t *bc,
 /* M-019: a root length near UINT32_MAX makes the 32-bit sector count
  * (length + 2047) / 2048 wrap to 0, so the directory reads as empty and a file
  * that is really in its first sector vanishes. It must still be found. */
+/* #88: a directory listed by position gives what it gives by index, each entry
+ * once, and the position is a place in the directory: a driver that has none is
+ * handed the index itself, and moves by one every time. */
+static int lists_by_position(vibeos_fsmount_t *mnt, const char *dir) {
+    char want[VIBEOS_FS_NAME_MAX], got[VIBEOS_FS_NAME_MAX];
+    uint64_t pos = 0, next = 0, size;
+    uint32_t i, places = 0;
+    int is_dir = 0, was_dir = 0;
+
+    for (i = 0; vibeos_fs_list(mnt, dir, i, want, sizeof(want), &size, &was_dir) == 0; i++) {
+        if (vibeos_fs_list_at(mnt, dir, pos, got, sizeof(got), &is_dir, &next, 0) != 0 ||
+            strcmp(got, want) != 0 || is_dir != was_dir || next <= pos) {
+            printf("FAIL:list %s entry %u by position is not %s\n", dir, i, want);
+            return -1;
+        }
+        places += next != pos + 1u;
+        pos = next;
+    }
+    if (vibeos_fs_list_at(mnt, dir, pos, got, sizeof(got), &is_dir, &next, 0) == 0 || places != i ||
+        vibeos_fs_list_at(mnt, dir, 0x7FFFFFFFFFFFull, got, sizeof(got), &is_dir, &next, 0) == 0) {
+        printf("FAIL:list %s by position does not end, or counts entries\n", dir);
+        return -1;
+    }
+    return 0;
+}
+
 static int test_iso_dir_length_wrap(void) {
     vibeos_iso9660_t fs;
     vibeos_blockcache_t bc;
@@ -9308,7 +9334,7 @@ static int test_iso_list(void) {
         strcmp(name, "INNER.BIN") != 0) {
         return -1;
     }
-    return 0;
+    return lists_by_position(&mnt, "/") != 0 || lists_by_position(&mnt, "/sub") != 0 ? -1 : 0;
 }
 
 /* M-253: a file of several extents is all of them when they follow one another
@@ -9369,7 +9395,7 @@ static int test_iso_extents_and_names(void) {
         printf("FAIL:iso one entry a file, none with a slash or a name past its record\n");
         return -1;
     }
-    return 0;
+    return lists_by_position(&mnt, "/sub");
 }
 
 static int test_iso_refusals(void) {
@@ -10137,7 +10163,7 @@ static int test_exfat_split_set(void) {
         strcmp(name, "AFTER.TXT") != 0) {
         return -1;
     }
-    return 0;
+    return lists_by_position(&mnt, "/") != 0 || lists_by_position(&mnt, "/sub") != 0 ? -1 : 0;
 }
 
 static int test_exfat_refusals(void) {
@@ -10613,6 +10639,9 @@ static int test_ntfs_list(void) {
     }
     if (vibeos_fs_list(&mnt, "/sub", 0, name, sizeof(name), &size, &is_dir) != 0 ||
         strcmp(name, "INNER.DAT") != 0) {
+        return -1;
+    }
+    if (lists_by_position(&mnt, "/") != 0 || lists_by_position(&mnt, "/sub") != 0) {
         return -1;
     }
     /* The index block is the volume's, so nothing reads it - or anything
@@ -11272,6 +11301,9 @@ static int test_ntfs_index_tree(void) {
     if (vibeos_fs_lookup(&mnt, "/zed\xC3\xBB", &node) != 0) {
         return -5;
     }
+    if (lists_by_position(&mnt, "/") != 0) {
+        return -7;      /* three blocks of several entries each */
+    }
     /* A block that is not the one its parent named: every block is read. */
     nt_w64(nt_sec(120u) + 1024u + 16u, 4u);
     if (nt_again(&fs, &bc, &mnt) != 0 || vibeos_fs_lookup(&mnt, "/ttt", &node) != 0 ||
@@ -11358,7 +11390,7 @@ static int test_ntfs_large_clusters(void) {
          * the directory's. */
         if (vibeos_fs_list(&mnt, "/", 4, name, sizeof(name), 0, 0) != 0 ||
             strcmp(name, "THIRD") != 0 ||
-            vibeos_fs_list(&mnt, "/", 5, name, sizeof(name), 0, 0) == 0) {
+            vibeos_fs_list(&mnt, "/", 5, name, sizeof(name), 0, 0) == 0 || lists_by_position(&mnt, "/") != 0) {
             return -4;
         }
         /* The third block freed: its entries are there still, and the
@@ -13149,6 +13181,7 @@ int main(void) {
     RUN_TEST(test_inet_udp_datagram_queue);
     RUN_TEST(test_inet_tcp_out_of_order);
     RUN_TEST(test_inet_tcp_stale_window);
+    RUN_TEST(test_inet_tcp_refused_segment);
     RUN_TEST(test_inet_tcp_send_window);
     RUN_TEST(test_inet_tcp_unacceptable_segment);
     RUN_TEST(test_inet_tcp_rst_needs_sequence);
@@ -13181,7 +13214,6 @@ int main(void) {
     RUN_TEST(test_driver_host);
     RUN_TEST(test_service_ipc_contract);
     RUN_TEST(test_trap_dispatch);
-    RUN_TEST(test_inet_tcp_refused_segment);
     RUN_TEST(test_trap_fault_decisions);
     RUN_TEST(test_trap_debug_resumable);
     RUN_TEST(test_ipc_handle_transfer);

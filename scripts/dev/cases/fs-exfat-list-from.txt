@@ -1,0 +1,17 @@
+# A directory listed by position (#88). Caught by lists_by_position in
+# tests/kernel/kernel_tests.c.
+#
+# Target source: kernel/fs/exfat.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/exfat.c scripts/dev/cases/fs-exfat-list-from.txt
+
+### the position is one entry past where the entry ended
+--- old
+                *at = pos - step + off + 32u;
++++ new
+                *at = pos - step + off + 32u + 96u;
+
+### a listing goes on in the first cluster
+--- old
+        for (; more > 0 && *at - pos >= fs->cluster_bytes; pos += fs->cluster_bytes) {
++++ new
+        for (; more > 0 && *at - pos >= fs->cluster_bytes * 64u; pos += fs->cluster_bytes) {

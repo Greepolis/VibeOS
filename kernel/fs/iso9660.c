@@ -354,8 +354,11 @@ static long iso_op_read_at(void *fsv, const vibeos_fs_node_t *node,
     return (long)done;
 }
 
-static int iso_op_list(void *fsv, const char *path, uint32_t index, char *name,
-                       uint32_t name_cap, uint64_t *out_size, int *out_is_dir) {
+/* The entry at `index`, or with `pos` the first that ends past that byte of the
+ * directory, and *pos moved to where it ends (#88). The sector is walked from
+ * its start, so a position nobody handed out still falls on a record. */
+static int iso_list(void *fsv, const char *path, uint32_t index, uint64_t *pos, char *name,
+                    uint32_t name_cap, uint64_t *out_size, int *out_is_dir) {
     vibeos_iso9660_t *fs = (vibeos_iso9660_t *)fsv;
     iso_walk_t w;
     iso_ent_t e = {0};
@@ -370,9 +373,20 @@ static int iso_op_list(void *fsv, const char *path, uint32_t index, char *name,
         return -1;
     }
     iso_walk_start(&w, extent, (uint32_t)length);
+    if (pos) {
+        if (*pos / VIBEOS_ISO_SECTOR >= w.sectors) {
+            return -1;
+        }
+        w.next = (uint32_t)(*pos / VIBEOS_ISO_SECTOR);
+    }
     while (iso_next(fs, &w, &e) == 1) {
-        if (seen++ != index) {
+        const uint64_t end = (uint64_t)(w.next - 1u) * VIBEOS_ISO_SECTOR + w.off;
+
+        if (pos ? end <= *pos : seen++ != index) {
             continue;
+        }
+        if (pos) {
+            *pos = end;
         }
         vis = iso_visible_len(e.name, e.name_len);
         for (i = 0; i + 1u < name_cap && i < vis; i++) {
@@ -390,12 +404,24 @@ static int iso_op_list(void *fsv, const char *path, uint32_t index, char *name,
     return -1;
 }
 
+static int iso_op_list(void *fsv, const char *path, uint32_t index, char *name,
+                       uint32_t name_cap, uint64_t *out_size, int *out_is_dir) {
+    return iso_list(fsv, path, index, 0, name, name_cap, out_size, out_is_dir);
+}
+
+static int iso_op_list_from(void *fsv, const char *path, uint64_t pos, char *name,
+                            uint32_t name_cap, int *out_is_dir, uint64_t *next) {
+    *next = pos;
+    return iso_list(fsv, path, 0, next, name, name_cap, 0, out_is_dir);
+}
+
 /* A disc is read-only: every writing operation is absent, and the wrappers
  * say EROFS. */
 static const vibeos_fs_ops_t g_iso_ops = {
     .lookup = iso_op_lookup,
     .read_at = iso_op_read_at,
     .list = iso_op_list,
+    .list_from = iso_op_list_from,
 };
 
 const vibeos_fs_ops_t *vibeos_iso9660_ops(void) {

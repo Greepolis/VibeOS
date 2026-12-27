@@ -791,7 +791,7 @@ static int ntfs_index_walk(const uint8_t *base, uint32_t value_len,
                            const char *want, uint32_t want_len,
                            uint32_t want_index, uint32_t *seen,
                            uint64_t *out_ref, char *out_name, uint32_t name_cap,
-                           uint64_t *out_size, int *out_is_dir) {
+                           uint64_t *out_size, int *out_is_dir, uint32_t *from) {
     uint32_t off;
 
     if (value_len < 16u) {
@@ -868,7 +868,7 @@ static int ntfs_index_walk(const uint8_t *base, uint32_t value_len,
                     *out_ref = ref;
                     return 1;
                 }
-            } else if (*seen == want_index) {
+            } else if (from ? off >= *from : *seen == want_index) {
                 uint32_t i = 0, pos = 0;
 
                 while (i < name_chars) {
@@ -890,6 +890,9 @@ static int ntfs_index_walk(const uint8_t *base, uint32_t value_len,
                     *out_is_dir = is_dir;
                 }
                 *out_ref = ref;
+                if (from) {
+                    *from = off + entry_len;
+                }
                 return 1;
             } else {
                 (*seen)++;
@@ -1147,15 +1150,21 @@ static int ntfs_index_seek(vibeos_ntfs_t *fs, const char *name, uint32_t len, ui
  * Linearly, which is what a listing wants: every entry appears in exactly one
  * node. A lookup goes down the tree first (ntfs_index_seek) and comes here only
  * when that could not answer.
+ *
+ * `pos`, when given, says where a listing goes on from in place of want_index,
+ * and is moved past the entry returned (#88): the node in the high half - 0 the
+ * root, then the blocks from 1 - and the byte in it in the low.
  */
 static int ntfs_index_scan(vibeos_ntfs_t *fs,
                            const char *want, uint32_t want_len,
                            uint32_t want_index,
                            uint64_t *out_ref, char *out_name, uint32_t name_cap,
-                           uint64_t *out_size, int *out_is_dir) {
+                           uint64_t *out_size, int *out_is_dir, uint64_t *pos) {
     ntfs_data_attr_t a;
     uint32_t seen = 0;
     uint32_t block_bytes;
+    uint64_t node = pos ? *pos >> 32 : 0u, first;
+    uint32_t from = pos ? (uint32_t)*pos : 0u;
     uint64_t bytes, at;
     ntfs_cursor_t idx_cur;
     int r, mapped = 0;
@@ -1175,11 +1184,16 @@ static int ntfs_index_scan(vibeos_ntfs_t *fs,
     /* The index block size is in the root value, ahead of the header. */
     block_bytes = rd32(a.value + 8);
 
-    r = ntfs_index_walk(a.value + 16, a.value_len - 16u, want, want_len, want_index,
-                        &seen, out_ref, out_name, name_cap, out_size,
-                        out_is_dir);
-    if (r != 0) {
-        return r;
+    if (node == 0u) {
+        r = ntfs_index_walk(a.value + 16, a.value_len - 16u, want, want_len, want_index,
+                            &seen, out_ref, out_name, name_cap, out_size,
+                            out_is_dir, pos ? &from : 0);
+        if (r != 0) {
+            if (pos) {
+                *pos = from;
+            }
+            return r;
+        }
     }
 
     r = ntfs_attr_at(fs, NTFS_ATTR_INDEX_ALLOCATION, 0, &a);
@@ -1197,14 +1211,15 @@ static int ntfs_index_scan(vibeos_ntfs_t *fs,
      * of it. */
     bytes = a.size;
     idx_cur.have = 0;   /* the blocks are visited in order: one walk */
-    for (at = 0; at < bytes && bytes - at >= block_bytes; at += block_bytes) {
+    first = node != 0u ? (node - 1u) * block_bytes : 0u;
+    for (at = first; at < bytes && bytes - at >= block_bytes; at += block_bytes) {
         const uint64_t block = at / block_bytes;
 
         if (block >= NTFS_MAX_INDEX_BLOCKS) {
             vibeos_mbz_hit(VIBEOS_MBZ_NTFS_BAD_METADATA, at);
             return -1;   /* said, not a directory that ends early (M-249) */
         }
-        if (block % NTFS_BITMAP_BLOCKS == 0u) {
+        if (block % NTFS_BITMAP_BLOCKS == 0u || at == first) {
             mapped = ntfs_index_bitmap(fs, block / NTFS_BITMAP_BLOCKS);
             /* The bitmap may have been read through the record `a` points into. */
             if (mapped < 0 || ntfs_attr_at(fs, NTFS_ATTR_INDEX_ALLOCATION, at / fs->cluster_bytes, &a) != 1 ||
@@ -1230,12 +1245,18 @@ static int ntfs_index_scan(vibeos_ntfs_t *fs,
                               fs->bytes_per_sector) != 0) {
             return -1;
         }
+        if (block + 1u != node) {
+            from = 0;   /* only the node the listing stopped in is entered half-way */
+        }
         /* The header sits at offset 24 of the block, and the walker
          * measures everything from the header. */
         r = ntfs_index_walk(fs->index_block + 24, block_bytes - 24u,
                             want, want_len, want_index, &seen, out_ref,
-                            out_name, name_cap, out_size, out_is_dir);
+                            out_name, name_cap, out_size, out_is_dir, pos ? &from : 0);
         if (r != 0) {
+            if (pos) {
+                *pos = (block + 1u) << 32 | from;
+            }
             return r;
         }
     }
@@ -1267,7 +1288,7 @@ static int ntfs_resolve(vibeos_ntfs_t *fs, const char *path) {
             int r = ntfs_index_seek(fs, path + start, seg, &next);
 
             if (r < 0) {
-                r = ntfs_index_scan(fs, path + start, seg, 0, &next, 0, 0, 0, 0);
+                r = ntfs_index_scan(fs, path + start, seg, 0, &next, 0, 0, 0, 0, 0);
             }
             if (r != 1) {
                 return r < 0 ? -2 : -1;
@@ -1430,8 +1451,8 @@ static long ntfs_op_read_at(void *fsv, const vibeos_fs_node_t *node,
     return (long)done;
 }
 
-static int ntfs_op_list(void *fsv, const char *path, uint32_t index, char *name,
-                        uint32_t name_cap, uint64_t *out_size, int *out_is_dir) {
+static int ntfs_list(void *fsv, const char *path, uint32_t index, uint64_t *pos, char *name,
+                     uint32_t name_cap, uint64_t *out_size, int *out_is_dir) {
     vibeos_ntfs_t *fs = (vibeos_ntfs_t *)fsv;
     uint64_t entry_ref = 0;
     int r;
@@ -1446,11 +1467,22 @@ static int ntfs_op_list(void *fsv, const char *path, uint32_t index, char *name,
         return -1;
     }
     r = ntfs_index_scan(fs, 0, 0, index, &entry_ref, name, name_cap,
-                        out_size, out_is_dir);
+                        out_size, out_is_dir, pos);
     if (r != 1) {
         return r < 0 ? -VIBEOS_EIO : -1;
     }
     return 0;
+}
+
+static int ntfs_op_list(void *fsv, const char *path, uint32_t index, char *name,
+                        uint32_t name_cap, uint64_t *out_size, int *out_is_dir) {
+    return ntfs_list(fsv, path, index, 0, name, name_cap, out_size, out_is_dir);
+}
+
+static int ntfs_op_list_from(void *fsv, const char *path, uint64_t pos, char *name,
+                             uint32_t name_cap, int *out_is_dir, uint64_t *next) {
+    *next = pos;
+    return ntfs_list(fsv, path, 0, next, name, name_cap, 0, out_is_dir);
 }
 
 /* Read-only: every writing operation is absent, and the wrappers say EROFS. */
@@ -1458,6 +1490,7 @@ static const vibeos_fs_ops_t g_ntfs_ops = {
     .lookup = ntfs_op_lookup,
     .read_at = ntfs_op_read_at,
     .list = ntfs_op_list,
+    .list_from = ntfs_op_list_from,
     /* Records and index blocks are read into the volume's own buffers: two
      * lookups at once overwrote it, and one could be answered from the other's
      * directory (M-247). */
