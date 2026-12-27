@@ -98,6 +98,15 @@ typedef struct {
     uint32_t at_dir;
     uint32_t at_gen;
     uint64_t at_pos;
+    /* Directories lately walked through, by their path (M-346): a path is
+     * resolved from the root for each of its components, so the first ones were
+     * searched for over and over. Good while meta_gen is what it was. Serialised
+     * as the cursors above are. ino 0: empty. */
+    uint32_t walked_next;
+    struct {
+        uint32_t ino, gen, len;
+        char path[52];
+    } walked[8];
 
     /* ---- the writer's (docs/filesystems/ext4/design.md step 2) ----
      * Kept here, in the volume's state, so the driver needs no allocator and

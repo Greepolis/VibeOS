@@ -1,0 +1,14 @@
+# The directories a path was lately walked through (M-346): kernel/fs/ext2.c,
+# walked_find.
+#
+#  1. one is kept past a change. Expects ext4_torture=FAILED: a name looked for
+#     under a directory that was renamed or removed.
+#
+# Target source: kernel/fs/ext2.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-ext4-torture.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/ext2.c scripts/dev/cases/ext4-walked.txt build-gcc-Release
+
+### a directory is remembered past a change of the volume
+--- old
+        if (fs->walked[k].ino == 0u || fs->walked[k].gen != fs->meta_gen || len <= best) {
++++ new
+        if (fs->walked[k].ino == 0u || len <= best) {

@@ -1015,17 +1015,48 @@ static int dir_block_ok(vibeos_ext2_t *fs, uint32_t ino, const uint8_t *dir, uin
     return crc == rd32(tail + 8u) ? 0 : ext2_csum_bad(fs, phys);
 }
 
+/* The sector of a directory block a scan is in. Every entry's header and every
+ * name was a call into the block cache and a copy of the whole sector, forty
+ * times over for the same one (M-346). */
+typedef struct {
+    uint64_t lba;                 /* ~0: none yet */
+    uint8_t b[VIBEOS_BLOCK_SIZE];
+} dir_sector_t;
+
+static int dir_read(vibeos_ext2_t *fs, dir_sector_t *s, uint64_t phys, uint32_t off, uint8_t *out, uint32_t n) {
+    uint32_t i;
+
+    if (fs->block_size == 0u || phys >= fs->blocks_count || off >= fs->block_size || n > fs->block_size - off) {
+        (void)ext2_fault(fs, phys);
+        return -1;
+    }
+    for (i = 0; i < n; i++) {
+        uint32_t at = off + i;
+        uint64_t lba = fs->part_lba + phys * (fs->block_size / VIBEOS_BLOCK_SIZE) + at / VIBEOS_BLOCK_SIZE;
+
+        if (s->lba != lba) {
+            s->lba = ~0ull;
+            if (ext2_sec_read(fs, lba, s->b) != 0) {
+                return -1;
+            }
+            s->lba = lba;
+        }
+        out[i] = s->b[at % VIBEOS_BLOCK_SIZE];
+    }
+    return 0;
+}
+
 /* The entry at `off`: its inode, record length and name length, judged as a
  * scan must judge them. 1 for an entry, 0 for the end of the block (a corrupt
  * record ends it, counted), -1 for a read that failed. */
-static int dir_entry_at(vibeos_ext2_t *fs, uint64_t phys, uint32_t off, uint32_t *ino,
+static int dir_entry_at(vibeos_ext2_t *fs, dir_sector_t *s, uint64_t phys, uint32_t off, uint32_t *ino,
                         uint32_t *reclen, uint32_t *nlen) {
     uint8_t h[8];
 
     if (off + 8u > fs->block_size) {
         return 0;
     }
-    if (ext2_read_part(fs, phys, off, h, 8u) != 0) {
+    if (dir_read(fs, s, phys, off, h, 8u) != 0) {
         return -1;
     }
     *ino = rd32(h);
@@ -1075,6 +1106,7 @@ int ext2_name_match(const vibeos_ext2_t *fs, const uint8_t *dir, const uint8_t *
 
 uint32_t ext2_dir_find(vibeos_ext2_t *fs, uint32_t dir_ino, const uint8_t *dir,
                               const char *name, uint32_t name_len) {
+    dir_sector_t sec = {.lba = ~0ull};
     uint8_t got[255];
     uint32_t nblocks = ext2_dir_blocks(fs, dir);
     uint32_t bi, found;
@@ -1103,9 +1135,9 @@ uint32_t ext2_dir_find(vibeos_ext2_t *fs, uint32_t dir_ino, const uint8_t *dir,
         if (dir_block_ok(fs, dir_ino, dir, phys) != 0) {
             return EXT2_DIR_ERROR;
         }
-        while ((r = dir_entry_at(fs, phys, off, &ino, &reclen, &nlen)) == 1) {
+        while ((r = dir_entry_at(fs, &sec, phys, off, &ino, &reclen, &nlen)) == 1) {
             if (ino != 0u && (nlen == name_len || fs->casefold) && nlen <= sizeof(got)) {
-                if (ext2_read_part(fs, phys, off + 8u, got, nlen) != 0) {
+                if (dir_read(fs, &sec, phys, off + 8u, got, nlen) != 0) {
                     return EXT2_DIR_ERROR;
                 }
                 if (ext2_name_match(fs, dir, got, nlen, name, name_len)) {
@@ -1276,6 +1308,7 @@ static uint32_t dx_hash(const vibeos_ext2_t *fs, uint32_t version, const char *n
 /* One leaf: the inode of `name`, 0 if absent, -1 if the block is bad. */
 static int64_t dir_block_find(vibeos_ext2_t *fs, uint32_t dir_ino, const uint8_t *dir, uint64_t phys,
                               const char *name, uint32_t name_len) {
+    dir_sector_t sec = {.lba = ~0ull};
     uint8_t got[255];
     uint32_t off = 0, ino, reclen, nlen;
     int r;
@@ -1283,9 +1316,9 @@ static int64_t dir_block_find(vibeos_ext2_t *fs, uint32_t dir_ino, const uint8_t
     if (dir_block_ok(fs, dir_ino, dir, phys) != 0) {
         return -1;
     }
-    while ((r = dir_entry_at(fs, phys, off, &ino, &reclen, &nlen)) == 1) {
+    while ((r = dir_entry_at(fs, &sec, phys, off, &ino, &reclen, &nlen)) == 1) {
         if (ino != 0u && (nlen == name_len || fs->casefold) && nlen <= sizeof(got)) {
-            if (ext2_read_part(fs, phys, off + 8u, got, nlen) != 0) {
+            if (dir_read(fs, &sec, phys, off + 8u, got, nlen) != 0) {
                 return -1;
             }
             if (ext2_name_match(fs, dir, got, nlen, name, name_len)) {
@@ -1424,10 +1457,53 @@ static int dx_find(vibeos_ext2_t *fs, uint32_t dir_ino, const uint8_t *dir, cons
 }
 
 /* Walk a '/'-separated path from the root. */
+/* How much of `path` a directory walked through before names, and which. */
+static uint32_t walked_find(const vibeos_ext2_t *fs, const char *path, uint32_t *ino) {
+    uint32_t k, n, best = 0;
+
+    for (k = 0; k < sizeof(fs->walked) / sizeof(fs->walked[0]); k++) {
+        uint32_t len = fs->walked[k].len;
+
+        if (fs->walked[k].ino == 0u || fs->walked[k].gen != fs->meta_gen || len <= best) {
+            continue;
+        }
+        for (n = 0; n < len && path[n] == fs->walked[k].path[n]; n++) {
+        }
+        if (n == len && (path[n] == '/' || path[n] == 0)) {
+            best = len;
+            *ino = fs->walked[k].ino;
+        }
+    }
+    if (best != 0u) {
+        __atomic_add_fetch(&g_ext2_hits, 1ull, __ATOMIC_RELAXED);
+    }
+    return best;
+}
+
+static void walked_keep(vibeos_ext2_t *fs, const char *path, uint32_t len, uint32_t ino) {
+    uint32_t k = fs->walked_next % (uint32_t)(sizeof(fs->walked) / sizeof(fs->walked[0])), n;
+
+    if (len > sizeof(fs->walked[0].path)) {
+        return;
+    }
+    for (n = 0; n < len; n++) {
+        fs->walked[k].path[n] = path[n];
+    }
+    fs->walked[k].len = len;
+    fs->walked[k].gen = fs->meta_gen;
+    fs->walked[k].ino = ino;
+    fs->walked_next = k + 1u;
+}
+
 uint32_t ext2_resolve(vibeos_ext2_t *fs, const char *path, uint8_t *inode) {
     uint32_t ino = VIBEOS_EXT2_ROOT_INO;
-    uint32_t i = 0;
+    uint32_t i = 0, base;
 
+    while (path[i] == '/') {
+        i++;
+    }
+    base = i;
+    i += walked_find(fs, path + base, &ino);
     if (ext2_read_inode(fs, ino, inode) != 0) {
         return 0;
     }
@@ -1453,6 +1529,9 @@ uint32_t ext2_resolve(vibeos_ext2_t *fs, const char *path, uint8_t *inode) {
             }
             if (ino == 0u || ext2_read_inode(fs, ino, inode) != 0) {
                 return 0;
+            }
+            if (ext2_inode_is_dir(inode)) {
+                walked_keep(fs, path + base, i - base, ino);
             }
         }
         while (path[i] == '/') {
@@ -1594,14 +1673,14 @@ long ext2_op_read_at(void *fsv, const vibeos_fs_node_t *node,
  * on, "a/b" names a path that is not there and a NUL cuts the name short,
  * so it is left out of the listing - consistently, so indices do not move.
  * 1 for a name to list, 0 for one to skip, -1 when it cannot be read. */
-static int dir_name_listable(vibeos_ext2_t *fs, uint64_t phys, uint32_t off, uint32_t nlen) {
+static int dir_name_listable(vibeos_ext2_t *fs, dir_sector_t *s, uint64_t phys, uint32_t off, uint32_t nlen) {
     uint8_t got[255];
     uint32_t i;
 
     if (nlen > sizeof(got)) {
         return 0;
     }
-    if (ext2_read_part(fs, phys, off + 8u, got, nlen) != 0) {
+    if (dir_read(fs, s, phys, off + 8u, got, nlen) != 0) {
         return -1;
     }
     for (i = 0; i < nlen; i++) {
@@ -1614,6 +1693,7 @@ static int dir_name_listable(vibeos_ext2_t *fs, uint64_t phys, uint32_t off, uin
 
 int ext2_op_list(void *fsv, const char *path, uint32_t index, char *name,
                         uint32_t name_cap, uint64_t *out_size, int *out_is_dir) {
+    dir_sector_t sec = {.lba = ~0ull};
     vibeos_ext2_t *fs = (vibeos_ext2_t *)fsv;
     uint8_t dir[EXT2_MAX_INODE_SIZE];
     uint32_t nblocks, bi, seen = 0, dir_ino, start_off = 0;
@@ -1648,8 +1728,8 @@ int ext2_op_list(void *fsv, const char *path, uint32_t index, char *name,
         if (dir_block_ok(fs, dir_ino, dir, phys) != 0) {
             return -1;
         }
-        while ((r = dir_entry_at(fs, phys, off, &ino, &reclen, &nlen)) == 1) {
-            int listable = ino != 0u && nlen > 0u ? dir_name_listable(fs, phys, off, nlen) : 0;
+        while ((r = dir_entry_at(fs, &sec, phys, off, &ino, &reclen, &nlen)) == 1) {
+            int listable = ino != 0u && nlen > 0u ? dir_name_listable(fs, &sec, phys, off, nlen) : 0;
 
             if (listable < 0) {
                 return -1;
@@ -1660,7 +1740,7 @@ int ext2_op_list(void *fsv, const char *path, uint32_t index, char *name,
 
                     /* The name inside its own record (M-049), and no more of
                      * it than the caller has room for. */
-                    if (ext2_read_part(fs, phys, off + 8u, (uint8_t *)name, take) != 0) {
+                    if (dir_read(fs, &sec, phys, off + 8u, (uint8_t *)name, take) != 0) {
                         return -1;
                     }
                     name[take] = 0;
@@ -1701,6 +1781,7 @@ int ext2_op_list(void *fsv, const char *path, uint32_t index, char *name,
  * or past `pos`, as ext4_readdir does when the directory changed. */
 int ext2_op_list_from(void *fsv, const char *path, uint64_t pos, char *name, uint32_t name_cap, int *out_is_dir,
                       uint64_t *next) {
+    dir_sector_t sec = {.lba = ~0ull};
     vibeos_ext2_t *fs = (vibeos_ext2_t *)fsv;
     uint8_t dir[EXT2_MAX_INODE_SIZE], child[EXT2_MAX_INODE_SIZE];
     uint32_t nblocks, bi, dir_ino, want;
@@ -1733,9 +1814,9 @@ int ext2_op_list_from(void *fsv, const char *path, uint64_t pos, char *name, uin
         if (dir_block_ok(fs, dir_ino, dir, phys) != 0) {
             return -1;
         }
-        for (; (r = dir_entry_at(fs, phys, off, &ino, &reclen, &nlen)) == 1; off += reclen) {
+        for (; (r = dir_entry_at(fs, &sec, phys, off, &ino, &reclen, &nlen)) == 1; off += reclen) {
             uint32_t take = nlen < name_cap - 1u ? nlen : name_cap - 1u;
-            int listable = off >= want && ino != 0u && nlen > 0u ? dir_name_listable(fs, phys, off, nlen) : 0;
+            int listable = off >= want && ino != 0u && nlen > 0u ? dir_name_listable(fs, &sec, phys, off, nlen) : 0;
 
             if (listable < 0) {
                 return -1;
@@ -1743,7 +1824,7 @@ int ext2_op_list_from(void *fsv, const char *path, uint64_t pos, char *name, uin
             if (!listable) {
                 continue;
             }
-            if (ext2_read_part(fs, phys, off + 8u, (uint8_t *)name, take) != 0) {
+            if (dir_read(fs, &sec, phys, off + 8u, (uint8_t *)name, take) != 0) {
                 return -1;
             }
             name[take] = 0;
