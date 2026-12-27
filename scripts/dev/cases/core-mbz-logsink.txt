@@ -5,5 +5,5 @@
 
 ### the log sink stops reporting a record that carried the magic and failed its checksum
 --- old
-                    vibeos_mbz_hit(VIBEOS_MBZ_LOGSINK_BAD_RECORD, i + 1ull + k);   /* the sector */
+                vibeos_mbz_hit(VIBEOS_MBZ_LOGSINK_BAD_RECORD, i + 1ull + k);   /* the sector */
 +++ new

@@ -387,6 +387,107 @@ static int test_logsink_defers(void) {
     return vibeos_logsink_defer("again", 5) == 0;
 }
 
+/* A medium large enough to be searched rather than read whole (#104). */
+#define LT_BIG 20000u
+static uint8_t g_big[LT_BIG][VIBEOS_LOGSINK_SECTOR];
+
+static int lt_big_read(void *ctx, uint64_t lba, void *buf) {
+    (void)ctx;
+    if (lba >= LT_BIG) {
+        return -1;
+    }
+    memcpy(buf, g_big[lba], VIBEOS_LOGSINK_SECTOR);
+    return 0;
+}
+
+static int lt_big_write(void *ctx, uint64_t lba, const void *buf) {
+    (void)ctx;
+    if (lba >= LT_BIG) {
+        return -1;
+    }
+    memcpy(g_big[lba], buf, VIBEOS_LOGSINK_SECTOR);
+    return 0;
+}
+
+static int lt_big_attach(uint64_t sectors) {
+    vibeos_logsink_dev_t d;
+
+    memset(&d, 0, sizeof(d));
+    d.read = lt_big_read;
+    d.write = lt_big_write;
+    d.sectors = sectors;
+    vibeos_logsink_reset();
+    vibeos_logsink_set_cpu_id(lt_cpu);
+    return vibeos_logsink_attach(&d);
+}
+
+/* Write until `n` records have been written in the medium's life. */
+static int lt_big_fill(uint64_t *have, uint64_t n) {
+    char text[24];
+
+    for (; *have < n; (*have)++) {
+        snprintf(text, sizeof(text), "r%llu", (unsigned long long)*have);
+        if (lt_say(text) != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int lt_big_head_is(uint64_t n) {
+    vibeos_logsink_record_t r;
+    char text[24];
+
+    snprintf(text, sizeof(text), "r%llu", (unsigned long long)(n - 1u));
+    return vibeos_logsink_read(0, &r) == 0 && r.seq == n - 1u && lt_is(&r, text);
+}
+
+static int test_logsink_finds_the_head_of_a_large_medium(void) {
+    /* Before the first sample's end, past it, at a boundary of the search, at
+     * the last slot, just wrapped, and well into the second and third laps. */
+    static const uint64_t at[] = { 1, 32, 33, 311, 312, 313, 5000, 12345, 19967, 19998, 19999,
+                                   20000, 20040, 27777, 39998, 39999, 47000 };
+    uint64_t have = 0, i;
+    unsigned k;
+
+    lt_wipe();
+    memset(g_big, 0x5A, sizeof(g_big));
+    if (lt_big_attach(LT_BIG) != 0 || vibeos_logsink_read(0, &(vibeos_logsink_record_t){ 0 }) == 0) {
+        return 0;
+    }
+    for (k = 0; k < sizeof(at) / sizeof(at[0]); k++) {
+        if (!lt_big_fill(&have, at[k]) || lt_big_attach(LT_BIG) != 0) {
+            return 0;
+        }
+        if (!lt_big_head_is(have) || vibeos_logsink_stats()->scanned > LT_BIG / 8u) {
+            printf("  logsink: head after %llu records, scanned %llu\n", (unsigned long long)have,
+                   (unsigned long long)vibeos_logsink_stats()->scanned);
+            return 0;
+        }
+    }
+    /* Records missing in the middle, one in seven and never the last. */
+    for (i = 0; i < LT_BIG - 1u; i += 7u) {
+        if (i != (have - 1u) % (LT_BIG - 1u)) {
+            memset(g_big[i + 1u], 0, VIBEOS_LOGSINK_SECTOR);
+        }
+    }
+    return lt_big_attach(LT_BIG) == 0 && lt_big_head_is(have);
+}
+
+/* A medium that has grown since its records were written: they are not in the
+ * slots their sequences have now, and the newest five are where no sample
+ * looks. Only the pass over everything finds them. */
+static int test_logsink_reads_a_resized_medium_whole(void) {
+    uint64_t have = 0;
+
+    lt_wipe();
+    memset(g_big, 0, sizeof(g_big));
+    return lt_big_attach(12001u) == 0 && lt_big_fill(&have, 25100u) &&
+           lt_big_attach(LT_BIG) == 0 && vibeos_logsink_stats()->highest_seq_seen == have - 1u &&
+           lt_big_fill(&have, 25105u) &&
+           lt_big_attach(LT_BIG) == 0 && lt_big_head_is(have);
+}
+
 int test_logsink(void) {
     struct { const char *name; int (*fn)(void); } cases[] = {
         { "writes and reads back", test_logsink_writes_and_reads_back },
@@ -403,6 +504,8 @@ int test_logsink(void) {
           test_logsink_refuses_an_unusable_medium },
         { "leaves sector zero alone", test_logsink_leaves_sector_zero_alone },
         { "keeps an interrupt's line for later", test_logsink_defers },
+        { "finds the head of a large medium", test_logsink_finds_the_head_of_a_large_medium },
+        { "reads a resized medium whole", test_logsink_reads_a_resized_medium_whole },
     };
     unsigned i;
     int failures = 0;

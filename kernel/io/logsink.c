@@ -16,8 +16,8 @@
  * sector 0 and writes it after each record. That is a second thing to lose at
  * exactly the wrong moment, and it doubles the I/O on the path whose latency
  * matters most. Every record carries its own sequence number instead, and the
- * head is *recovered* by scanning at attach. Scanning costs one pass over the
- * medium once per boot; a lost head pointer costs the log.
+ * head is *recovered* at attach, by looking for it: a small medium is read
+ * whole, a large one where the head can be (log_find_head, #104).
  *
  * **Write-through, never write-back, and never through the block cache.** The
  * last few lines before a crash are the entire point. This is the same
@@ -132,11 +132,102 @@ static int log_valid(const uint8_t *sec, uint64_t *out_seq, uint32_t *out_len) {
  * bring-up does not look slow, it looks stopped. */
 #define LOG_SCAN_BATCH 32u
 
-int vibeos_logsink_attach(const vibeos_logsink_dev_t *dev) {
+/* What looking at a run of slots found. */
+typedef struct {
+    uint64_t highest;
+    uint64_t at;       /* the slot it is in */
+    int any;
+    int misplaced;     /* a record whose slot is not its sequence's */
+} log_seen_t;
+
+/* Look at `n` slots from `i`, at most a batch, and keep the highest record. */
+static void log_look(uint64_t i, uint32_t n, log_seen_t *seen) {
     static uint8_t batch[LOG_SCAN_BATCH][VIBEOS_LOGSINK_SECTOR];
     uint8_t sec[VIBEOS_LOGSINK_SECTOR];
-    uint64_t highest = 0;
-    int found_any = 0;
+    uint32_t k;
+    int got_batch = g_dev.read_many && g_dev.read_many(g_dev.ctx, i + 1ull, batch, n) == 0;
+
+    for (k = 0; k < n; k++) {
+        const uint8_t *p = got_batch ? batch[k] : sec;
+        uint64_t seq = 0;
+
+        if (!got_batch && g_dev.read(g_dev.ctx, i + 1ull + k, sec) != 0) {
+            continue;   /* an unreadable slot is not a reason to have no log */
+        }
+        __atomic_add_fetch(&g_stats.scanned, 1u, __ATOMIC_RELAXED);
+        if (!log_valid(p, &seq, 0)) {
+            if (get32(p) == LOG_MAGIC) {
+                __atomic_add_fetch(&g_stats.bad_records, 1u, __ATOMIC_RELAXED);
+                vibeos_mbz_hit(VIBEOS_MBZ_LOGSINK_BAD_RECORD, i + 1ull + k);   /* the sector */
+            }
+            continue;
+        }
+        if (seq % g_capacity != i + k) {
+            seen->misplaced = 1;
+        }
+        /* `any` rather than `highest != 0`: a medium holding exactly one
+         * record, whose sequence is 0, is indistinguishable from an empty one
+         * otherwise - so an empty medium started at 1 and burned sequence 0
+         * for the life of the disk. Harmless, and found on the first run of
+         * the torture, which is what an independent model is for. */
+        if (!seen->any || seq > seen->highest) {
+            seen->highest = seq;
+            seen->at = i + k;
+        }
+        seen->any = 1;
+    }
+}
+
+/* The head of a large medium, without reading it whole (#104): 0, or -1 when
+ * what is there does not say where it is.
+ *
+ * Records fill the slots in order, round and round, so the highest is the last
+ * of a run that starts at any record of the newest lap. A batch is looked at
+ * in each of LOG_SAMPLES places; the head is at or after the highest seen and
+ * before the next place, and halving finds it there. A record missing in the
+ * middle - its write failed, or was torn - hides nothing: a place is judged by
+ * its whole batch, and a run of them longer than that is a disk failing.
+ *
+ * Refused, for the pass over everything, when nothing is found - a medium
+ * never written - and when a record is not in its sequence's slot, which is
+ * one written when the medium had another size. */
+#define LOG_SAMPLES 64u
+
+static int log_find_head(log_seen_t *seen) {
+    const uint64_t stride = g_capacity / LOG_SAMPLES;
+    uint64_t lo, hi, from, j;
+
+    for (j = 0; j < LOG_SAMPLES; j++) {
+        log_look(j * stride, LOG_SCAN_BATCH, seen);
+    }
+    if (!seen->any || seen->misplaced) {
+        return -1;
+    }
+    /* Slots after `from`; a batch is kept inside the medium by the clamp. */
+    from = seen->at;
+    lo = 0;
+    hi = g_capacity - from < 2u * stride ? g_capacity - from : 2u * stride;
+    while (hi - lo > LOG_SCAN_BATCH) {
+        uint64_t mid = lo + (hi - lo) / 2u, was = seen->highest;
+        uint64_t left = g_capacity - (from + mid);
+
+        log_look(from + mid, left < LOG_SCAN_BATCH ? (uint32_t)left : LOG_SCAN_BATCH, seen);
+        if (seen->highest > was) {
+            lo = seen->at - from;
+        } else {
+            hi = mid;
+        }
+    }
+    if (from + lo < g_capacity) {
+        uint64_t left = g_capacity - (from + lo);
+
+        log_look(from + lo, left < LOG_SCAN_BATCH ? (uint32_t)left : LOG_SCAN_BATCH, seen);
+    }
+    return seen->misplaced ? -1 : 0;
+}
+
+int vibeos_logsink_attach(const vibeos_logsink_dev_t *dev) {
+    log_seen_t seen = { 0, 0, 0, 0 };
     uint64_t i;
 
     g_ready = 0;
@@ -151,59 +242,19 @@ int vibeos_logsink_attach(const vibeos_logsink_dev_t *dev) {
      * partition table on by accident. Records start at 1. */
     g_capacity = dev->sectors - 1ull;
 
-    /* Recover the head by scanning. A boot pays one pass over the medium; the
-     * alternative pays a second write per record and loses everything when
-     * that write is the one that does not land. */
-    i = 0;
-    while (i < g_capacity) {
-        uint32_t n = (uint32_t)((g_capacity - i < (uint64_t)LOG_SCAN_BATCH)
-                              ? (g_capacity - i) : (uint64_t)LOG_SCAN_BATCH);
-        uint32_t k;
-        int got_batch = 0;
-
-        if (g_dev.read_many &&
-            g_dev.read_many(g_dev.ctx, i + 1ull, batch, n) == 0) {
-            got_batch = 1;
+    /* Recover the head by looking. A boot pays some reads; the alternative pays
+     * a second write per record and loses everything when that write is the one
+     * that does not land. */
+    if (g_capacity < 2ull * LOG_SAMPLES * LOG_SCAN_BATCH || log_find_head(&seen) != 0) {
+        for (i = 0; i < g_capacity; i += LOG_SCAN_BATCH) {
+            log_look(i, g_capacity - i < LOG_SCAN_BATCH ? (uint32_t)(g_capacity - i) : LOG_SCAN_BATCH, &seen);
         }
-        for (k = 0; k < n; k++) {
-            const uint8_t *p;
-            uint64_t seq = 0;
-
-            if (got_batch) {
-                p = batch[k];
-            } else {
-                if (g_dev.read(g_dev.ctx, i + 1ull + k, sec) != 0) {
-                    continue;   /* an unreadable slot is not a reason to have
-                                 * no log */
-                }
-                p = sec;
-            }
-            __atomic_add_fetch(&g_stats.scanned, 1u, __ATOMIC_RELAXED);
-            if (!log_valid(p, &seq, 0)) {
-                if (get32(p) == LOG_MAGIC) {
-                    __atomic_add_fetch(&g_stats.bad_records, 1u, __ATOMIC_RELAXED);
-                    vibeos_mbz_hit(VIBEOS_MBZ_LOGSINK_BAD_RECORD, i + 1ull + k);   /* the sector */
-                }
-                continue;
-            }
-            /* `found_any` rather than `highest != 0`: a medium holding
-             * exactly one record, whose sequence is 0, is indistinguishable
-             * from an empty one otherwise - so an empty medium started at 1
-             * and burned sequence 0 for the life of the disk. Harmless, and
-             * found on the first run of the torture, which is what an
-             * independent model is for. */
-            found_any = 1;
-            if (seq > highest) {
-                highest = seq;
-            }
-        }
-        i += n;
     }
-    g_stats.highest_seq_seen = highest;
+    g_stats.highest_seq_seen = seen.highest;
     /* Sequence numbers are never reused, across reboots included. That is what
      * lets a reader order records over a wrap and over a reset, and tell "the
      * machine stopped" from "the log wrapped". */
-    g_next_seq = found_any ? highest + 1ull : 0ull;
+    g_next_seq = seen.any ? seen.highest + 1ull : 0ull;
     g_ready = 1;
     return 0;
 }

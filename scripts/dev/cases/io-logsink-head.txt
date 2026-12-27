@@ -1,0 +1,24 @@
+# Finding the head of a large log medium without reading it whole (#104).
+# Caught by test_logsink_finds_the_head_of_a_large_medium, the third by
+# test_logsink_reads_a_resized_medium_whole.
+#
+# Target source: kernel/io/logsink.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/io/logsink.c scripts/dev/cases/io-logsink-head.txt
+
+### the best sample is taken for the head
+--- old
+    while (hi - lo > LOG_SCAN_BATCH) {
++++ new
+    while (0) {
+
+### every medium is read whole
+--- old
+    if (g_capacity < 2ull * LOG_SAMPLES * LOG_SCAN_BATCH || log_find_head(&seen) != 0) {
++++ new
+    if (1 || log_find_head(&seen) != 0) {
+
+### a record out of its slot is not noticed
+--- old
+            seen->misplaced = 1;
++++ new
+            seen->misplaced = 0;
