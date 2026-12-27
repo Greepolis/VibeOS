@@ -2,26 +2,24 @@
 
 ### a hit is never recorded, so every read goes to the disk
 --- old
-    if (e) {
-        e->used = 1;
-        *out_phys = e->phys;
-        vibeos_mm_stats()->cache_hits++;
-        return 0;
-    }
+        if (e) {
+            vibeos_mm_stats()->cache_hits++;
+            goto found;
+        }
 +++ new
 
 ### the key is placed before the read, so a failed read caches whatever was there
 --- old
-    if (!g_read || g_read(g_read_ctx, file_id, offset, phys) != 0) {
-        (void)vibeos_frame_put(phys);
-        return -1;
-    }
+        if (!g_read || g_read(g_read_ctx, file_id, offset, phys) != 0) {
+            (void)vibeos_frame_put(phys);
+            return -1;
+        }
 +++ new
-    if (!g_read) {
-        (void)vibeos_frame_put(phys);
-        return -1;
-    }
-    (void)g_read(g_read_ctx, file_id, offset, phys);
+        if (!g_read) {
+            (void)vibeos_frame_put(phys);
+            return -1;
+        }
+        (void)g_read(g_read_ctx, file_id, offset, phys);
 
 ### the lookup matches on the file alone, so any offset of it returns one page
 --- old
@@ -50,12 +48,7 @@
 
 ### a page handed out for use carries no reference
 --- old
-    if (r == 0) {
-        /* Under the cache's lock, so no eviction can free the frame between
-         * finding it and holding it. The frame lock nests inside this one, as
-         * it already does for the allocation a miss makes. */
-        vibeos_frame_get(*out_phys);
-    }
+            vibeos_frame_get(*out_phys);
 +++ new
 
 ### reclaim judges an eviction by the entry it emptied
@@ -81,3 +74,30 @@
             return;
         }
         home = cache_slot(e->file_id, e->offset);
+
+### a page read before its file was written is kept (#91)
+--- old
+        if (dropped != g_dropped[file_id % CACHE_DROP_SLOTS]) {
++++ new
+        if (0) {
+
+### one page read by two cores at once is placed twice (#91)
+--- old
+            goto found;   /* read by another core meanwhile */
++++ new
+            (void)e;
+
+### the copy that came second is lost (#91)
+--- old
+        if (phys != 0u) {
+            (void)vibeos_frame_put(phys);
+        }
++++ new
+
+### a page is read with the lock held (#91)
+--- old
+        cache_unlock();
+
+        if (phys == 0u && (phys
++++ new
+        if (phys == 0u && (phys

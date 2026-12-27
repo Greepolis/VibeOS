@@ -35,6 +35,13 @@ static vibeos_cache_entry_t g_cache[ENTRIES];
 
 static uint32_t g_reads;        /* how many times the "disk" was touched */
 static int g_read_fails;
+static int g_locked;            /* the cache's lock, as the layer takes it */
+static int g_read_locked;       /* reads made with it held */
+static uint32_t g_version;      /* what the "file" contains now */
+static void (*g_during)(void);  /* what another core does meanwhile */
+
+static void bk_lock(void) { g_locked++; }
+static void bk_unlock(void) { g_locked--; }
 
 /* The stand-in disk writes a byte pattern derived from the key, so a page that
  * came from the wrong key is recognisable rather than merely different. */
@@ -48,6 +55,14 @@ static int bk_read(void *ctx, uint32_t file_id, uint64_t offset, uint64_t phys) 
     }
     p[0] = (unsigned char)file_id;
     p[1] = (unsigned char)(offset >> 12);
+    p[2] = (unsigned char)g_version;
+    g_read_locked += g_locked != 0;
+    if (g_during) {
+        void (*f)(void) = g_during;
+
+        g_during = 0;
+        f();
+    }
     return 0;
 }
 
@@ -57,14 +72,26 @@ static int holds(uint64_t phys, uint32_t file_id, uint64_t offset) {
            p[1] == (unsigned char)(offset >> 12);
 }
 
+static uint64_t g_other;
+static int g_other_rc;
+static void during_other_hit(void) { g_other_rc = vibeos_cache_get(2u, 0ull, &g_other); }
+static void during_same_miss(void) { g_other_rc = vibeos_cache_get_ref(1u, 0ull, &g_other); }
+static void during_write(void) { g_version++; vibeos_cache_forget(1u); }
+static void during_writes(void) { during_write(); g_during = during_writes; }
+
 static void setup(void) {
     memset(g_ftable, 0, sizeof(g_ftable));
     vibeos_mm_stats_reset();
     (void)vibeos_frame_init(BK_BASE, (uint64_t)BK_FRAMES * 4096ull,
                             g_ftable, BK_FRAMES, bk_map);
     vibeos_cache_init(g_cache, ENTRIES, bk_read, 0);
+    vibeos_cache_set_lock(bk_lock, bk_unlock);
     g_reads = 0;
     g_read_fails = 0;
+    g_locked = 0;
+    g_read_locked = 0;
+    g_version = 0;
+    g_during = 0;
 }
 
 int test_backing(void) {
@@ -260,11 +287,57 @@ int test_backing(void) {
         }
     }
 
+    /* ---- a page is read with the lock released (#91) --------------------- *
+     *
+     * And what another core does meanwhile is noticed. A hit on another file: */
+    setup();
+    if (vibeos_cache_get(2u, 0ull, &b) != 0) { goto fail; }
+    g_during = during_other_hit;
+    if (vibeos_cache_get(1u, 0ull, &a) != 0 || g_other_rc != 0 || g_other != b || g_read_locked != 0 ||
+        g_locked != 0) {
+        printf("FAIL:backing a page was read with the cache's lock held\n");
+        goto fail;
+    }
+    /* The same page, read by both: one entry, one frame, and the other back. */
+    setup();
+    g_during = during_same_miss;
+    c = vibeos_frame_free_count();
+    if (vibeos_cache_get_ref(1u, 0ull, &a) != 0 || g_other_rc != 0 || g_other != a ||
+        vibeos_cache_resident() != 1u || vibeos_frame_owners(a) != 3u || vibeos_frame_free_count() != c - 1u) {
+        printf("FAIL:backing one page read twice at once was kept twice\n");
+        goto fail;
+    }
+    /* The file written and dropped: what was read before that is not kept. */
+    setup();
+    g_during = during_write;
+    if (vibeos_cache_get_ref(1u, 0ull, &a) != 0 || ((unsigned char *)bk_map(a))[2] != 1u || g_reads != 2u ||
+        vibeos_cache_resident() != 1u) {
+        printf("FAIL:backing a page read before its file was written was kept\n");
+        goto fail;
+    }
+    /* And written during every read: the caller's own page, in no table. */
+    setup();
+    c = vibeos_frame_free_count();
+    g_during = during_writes;
+    if (vibeos_cache_get_ref(1u, 0ull, &a) != 0 || !holds(a, 1u, 0ull) || vibeos_cache_resident() != 0u ||
+        vibeos_frame_owners(a) != 1u) {
+        printf("FAIL:backing a file written all the time has no page of its own\n");
+        goto fail;
+    }
+    (void)vibeos_frame_put(a);
+    g_during = during_writes;
+    if (vibeos_cache_get(1u, 0ull, &a) == 0 || vibeos_frame_free_count() != c) {
+        printf("FAIL:backing a page nobody holds was handed out or lost\n");
+        goto fail;
+    }
+
+    vibeos_cache_set_lock(0, 0);
     free(g_ram);
     g_ram = 0;
     return 0;
 
 fail:
+    vibeos_cache_set_lock(0, 0);
     free(g_ram);
     g_ram = 0;
     return -1;

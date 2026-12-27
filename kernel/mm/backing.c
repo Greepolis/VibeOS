@@ -78,6 +78,8 @@ static void cache_unlock(void) {
     }
 }
 static uint32_t g_resident;
+#define CACHE_DROP_SLOTS 64u
+#define CACHE_READ_TRIES 4u
 
 void vibeos_cache_init(vibeos_cache_entry_t *table, uint32_t entries,
                        vibeos_cache_read_fn read, void *ctx) {
@@ -264,83 +266,102 @@ static vibeos_cache_entry_t *cache_place(uint32_t file_id, uint64_t offset) {
     return 0;
 }
 
-static int cache_get_locked(uint32_t file_id, uint64_t offset,
-                            uint64_t *out_phys) {
+/* How often a file's pages were dropped, by its id: a read that began before a
+ * drop may hold what the file used to contain. Two files that share a slot cost
+ * each other a second read, nothing else. Under the cache's lock. */
+static uint32_t g_dropped[CACHE_DROP_SLOTS];
+
+/* The read is made with the lock released (#91): held across it, one slow read
+ * kept every hit of every other file waiting, with the timer off. So nothing of
+ * the key is in the table while it is read - no slot is claimed and not yet
+ * filled - and what may have happened meanwhile is looked at after:
+ *
+ * the file was dropped, and the read is made again; or another core read the
+ * same page and placed it first, and this copy is given back. That second read
+ * is allowed rather than waited out: the waiter could be the fault that keeps
+ * the reader from running, and it costs one read when two cores miss one page
+ * at the same moment. */
+static int cache_get(uint32_t file_id, uint64_t offset, uint64_t *out_phys, int ref) {
     vibeos_cache_entry_t *e;
-    uint64_t phys;
+    uint64_t phys = 0;
+    uint32_t tries, dropped;
+    int unused;
 
     if (!g_table || !out_phys || file_id == 0u) {
         return -1;
     }
+    for (tries = 0; tries < CACHE_READ_TRIES; tries++) {
+        cache_lock();
+        e = cache_lookup(file_id, offset);
+        if (e) {
+            vibeos_mm_stats()->cache_hits++;
+            goto found;
+        }
+        if (tries == 0u) {
+            vibeos_mm_stats()->cache_misses++;
+        }
+        dropped = g_dropped[file_id % CACHE_DROP_SLOTS];
+        cache_unlock();
 
-    e = cache_lookup(file_id, offset);
-    if (e) {
-        e->used = 1;
-        *out_phys = e->phys;
-        vibeos_mm_stats()->cache_hits++;
-        return 0;
-    }
-    vibeos_mm_stats()->cache_misses++;
-
-    phys = vibeos_frame_alloc(VIBEOS_FRAME_CACHE);
-    if (!phys) {
-        return -1;
-    }
-    if (!g_read || g_read(g_read_ctx, file_id, offset, phys) != 0) {
-        (void)vibeos_frame_put(phys);
-        return -1;
-    }
-
-    /* Only now is there anything worth a slot. Placing the entry before the
-     * read means a failed read leaves a key pointing at a frame holding
-     * whatever was there - which the next hit would hand out as the file's
-     * contents. */
-    {
-        int unused;
-        if (!cache_evict(&unused)) {
+        if (phys == 0u && (phys = vibeos_frame_alloc(VIBEOS_FRAME_CACHE)) == 0u) {
+            return -1;
+        }
+        if (!g_read || g_read(g_read_ctx, file_id, offset, phys) != 0) {
             (void)vibeos_frame_put(phys);
             return -1;
         }
+
+        cache_lock();
+        if (dropped != g_dropped[file_id % CACHE_DROP_SLOTS]) {
+            cache_unlock();
+            continue;
+        }
+        e = cache_lookup(file_id, offset);
+        if (e) {
+            goto found;   /* read by another core meanwhile */
+        }
+        /* Only now is there anything worth a slot. Placing the entry before the
+         * read means a failed read leaves a key pointing at a frame holding
+         * whatever was there - which the next hit would hand out as the file's
+         * contents. */
+        if (!cache_evict(&unused) || (e = cache_place(file_id, offset)) == 0) {
+            cache_unlock();
+            (void)vibeos_frame_put(phys);
+            return -1;
+        }
+        e->phys = phys;
+        phys = 0;   /* the table's now */
+        g_resident++;
+found:
+        e->used = 1;
+        *out_phys = e->phys;
+        if (ref) {
+            /* Under the cache's lock, so no eviction can free the frame between
+             * finding it and holding it. The frame lock nests inside this one. */
+            vibeos_frame_get(*out_phys);
+        }
+        cache_unlock();
+        if (phys != 0u) {
+            (void)vibeos_frame_put(phys);
+        }
+        return 0;
     }
-    e = cache_place(file_id, offset);
-    if (!e) {
-        (void)vibeos_frame_put(phys);
-        return -1;
+    /* Written as fast as it is read: this read was as good as any, and it is
+     * the caller's alone - never another's hit. */
+    if (ref) {
+        *out_phys = phys;
+        return 0;
     }
-    e->phys = phys;
-    e->used = 1;
-    g_resident++;
-    *out_phys = phys;
-    return 0;
+    (void)vibeos_frame_put(phys);
+    return -1;
 }
 
-/* The read stays inside the lock, and that is a decision rather than an
- * oversight. It serialises the execs that miss, which is the cost; taking the
- * lock only around the table would leave a window where a slot is claimed and
- * not yet filled, and the comment above says what a hit on such a slot hands
- * out. A slow cache is a slow machine; a cache that guesses is a wrong one. */
 int vibeos_cache_get(uint32_t file_id, uint64_t offset, uint64_t *out_phys) {
-    int r;
-
-    cache_lock();
-    r = cache_get_locked(file_id, offset, out_phys);
-    cache_unlock();
-    return r;
+    return cache_get(file_id, offset, out_phys, 0);
 }
 
 int vibeos_cache_get_ref(uint32_t file_id, uint64_t offset, uint64_t *out_phys) {
-    int r;
-
-    cache_lock();
-    r = cache_get_locked(file_id, offset, out_phys);
-    if (r == 0) {
-        /* Under the cache's lock, so no eviction can free the frame between
-         * finding it and holding it. The frame lock nests inside this one, as
-         * it already does for the allocation a miss makes. */
-        vibeos_frame_get(*out_phys);
-    }
-    cache_unlock();
-    return r;
+    return cache_get(file_id, offset, out_phys, 1);
 }
 
 void vibeos_cache_forget(uint32_t file_id) {
@@ -350,6 +371,7 @@ void vibeos_cache_forget(uint32_t file_id) {
         return;
     }
     cache_lock();
+    g_dropped[file_id % CACHE_DROP_SLOTS]++;
     i = 0;
     while (i < g_entries) {
         vibeos_cache_entry_t *e = &g_table[i];
