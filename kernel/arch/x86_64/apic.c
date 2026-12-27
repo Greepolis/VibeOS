@@ -687,6 +687,21 @@ void vibeos_x86_64_lapic_ipi_one(uint32_t lapic_id, uint8_t vector) {
 
 /* Wake one application processor and wait for it to report in.
  * `stack_top` is the ring-0 stack it starts on, `entry` its C entry point. */
+/* INIT to every core about to be started, and one wait for them all: it was ten
+ * milliseconds a core, each one's own (#128). A core that has had its INIT
+ * does nothing until its startup IPI, so one never started stays as it was. */
+void vibeos_x86_64_smp_init_cpus(const uint32_t *lapic_ids, uint32_t n) {
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        lapic_ipi(lapic_ids[i], 0x00004500u);               /* INIT assert   */
+    }
+    if (n != 0u) {
+        apic_udelay(10000u);
+    }
+}
+
+/* A core that has had its INIT (vibeos_x86_64_smp_init_cpus), started. */
 int vibeos_x86_64_smp_start_cpu(uint32_t lapic_id, uint64_t cr3, uint64_t stack_top,
                                 uint64_t entry) {
     uint32_t spins;
@@ -706,8 +721,6 @@ int vibeos_x86_64_smp_start_cpu(uint32_t lapic_id, uint64_t cr3, uint64_t stack_
     vibeos_x86_64_ap_alive = 0;
     __asm__ __volatile__("sfence" ::: "memory");
 
-    lapic_ipi(lapic_id, 0x00004500u);                       /* INIT assert   */
-    apic_udelay(10000u);
     lapic_ipi(lapic_id, 0x00004600u | (AP_TRAMPOLINE_ADDR >> 12)); /* SIPI    */
     apic_udelay(200u);
     /* The second SIPI only to a core that has not answered the first, as
@@ -716,12 +729,14 @@ int vibeos_x86_64_smp_start_cpu(uint32_t lapic_id, uint64_t cr3, uint64_t stack_
         lapic_ipi(lapic_id, 0x00004600u | (AP_TRAMPOLINE_ADDR >> 12)); /* SIPI #2 */
     }
 
-    for (spins = 0; spins < 200u; spins++) {
+    /* Looked at often: a core answers in well under the millisecond that each
+     * look used to be apart. 200 ms in all, as before. */
+    for (spins = 0; spins < 4000u; spins++) {
         if (vibeos_x86_64_ap_alive) {
             rc = 0;
             break;
         }
-        apic_udelay(1000u);
+        apic_udelay(50u);
     }
     vibeos_x86_64_irq_restore(flags);
     return rc;

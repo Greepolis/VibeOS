@@ -70,6 +70,7 @@ extern void vibeos_x86_64_lapic_enable(uint32_t spurious_vector);
 extern void vibeos_x86_64_lapic_timer_start(uint32_t hz, uint32_t vector);
 extern uint32_t vibeos_x86_64_lapic_id(void);
 extern int vibeos_x86_64_ioapic_route(uint8_t irq, uint8_t vector, uint32_t dest);
+extern void vibeos_x86_64_smp_init_cpus(const uint32_t *lapic_ids, uint32_t n);
 extern int vibeos_x86_64_smp_start_cpu(uint32_t lapic_id, uint64_t cr3, uint64_t stack_top,
                                        uint64_t entry);
 extern void vibeos_x86_64_pic_disable(void);
@@ -209,7 +210,8 @@ void hw_apic_bringup(const vibeos_boot_info_t *boot_info) {
 void hw_smp_bringup(void) {
     uint32_t count = vibeos_x86_64_acpi_cpu_count();
     uint32_t bsp_id = g_cpus[0].lapic_id;
-    uint32_t i;
+    uint32_t i, others = 0;
+    uint32_t ids[VIBEOS_HW_MAX_CPUS];
 
     if (!g_apic_mode || count <= 1u) {
         vibeos_x86_64_serial_puts("[SMP] single processor (cpus=0x1)\n");
@@ -223,6 +225,12 @@ void hw_smp_bringup(void) {
         return;
     }
 
+    for (i = 0; i < count; i++) {
+        if (vibeos_x86_64_acpi_lapic_id(i) != bsp_id) {
+            ids[others++] = vibeos_x86_64_acpi_lapic_id(i);
+        }
+    }
+    vibeos_x86_64_smp_init_cpus(ids, others);
     for (i = 0; i < count; i++) {
         uint32_t id = vibeos_x86_64_acpi_lapic_id(i);
         uint32_t slot = g_cpu_online_count;
