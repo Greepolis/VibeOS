@@ -396,7 +396,8 @@ typedef struct hw_cpu {
     int idle_task;                /* this core's idle task, -1 on the BSP */
     volatile int online;
     /* 1 while the task here waits in a hlt for something to change, and the
-     * next hw_wake_parked is to end it. */
+     * next hw_wake_parked is to end it; 2 while it is the idle task's hlt, which
+     * hw_wait_note ends when a held task has something to look at. */
     uint32_t parked;
     /* 1 while a hardware interrupt's handler runs here: the timer, a device.
      * What it stopped may hold any lock that leaves interrupts on. */
@@ -629,6 +630,9 @@ int hw_task_alloc_for_user(const char *what);
 void hw_task_release(int i);
 void hw_keyboard_wake(void);
 void hw_wake_parked(void);
+/* How many times something a task may be waiting for has happened (#122). */
+extern volatile uint32_t g_wait_events;
+void hw_wait_note(void);   /* one more, and a core for each task held for it */
 extern uint64_t g_core_wakes;
 int hw_console_getc(void);          /* next console byte, or -1 if none yet */
 void hw_console_echo(char c);        /* echo one byte to the screen */

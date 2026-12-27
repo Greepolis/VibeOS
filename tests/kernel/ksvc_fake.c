@@ -1086,6 +1086,43 @@ uint32_t kf_breaths(void) { return g_breaths; }
 static uint32_t g_wakes;
 void ks_wake_waiters(void) { g_wakes++; }
 uint32_t kf_wakes(void) { return g_wakes; }
+/* A wait for an event, held as the machine holds it: nobody looks again before
+ * a wake, a signal, the end, or a tenth of a second. With no end to it and
+ * nothing that time will do, it is a wait to be reported, as ks_block_point's. */
+static uint32_t g_marks;
+uint32_t kf_marks(void) { return g_marks; }
+uint32_t ks_wait_mark(void) {
+    g_marks++;
+    if (g_cur >= 0) {
+        g_t[g_cur].id.wait_no_later = 0;
+        g_t[g_cur].id.wait_held = VIBEOS_WAIT_ARMED;
+    }
+    return g_wakes;
+}
+void ks_wait_no_later(uint64_t tick) {
+    if (g_cur >= 0 && (g_t[g_cur].id.wait_no_later == 0u || tick < g_t[g_cur].id.wait_no_later)) {
+        g_t[g_cur].id.wait_no_later = tick;
+    }
+}
+void ks_wait_event(uint32_t mark, uint64_t until) {
+    uint64_t end = g_ticks_v + ks_hz() / 10u;
+    uint64_t soon = g_cur >= 0 ? g_t[g_cur].id.wait_no_later : 0u;
+
+    if (until == 0u && soon == 0u) {
+        ks_block_point();
+        return;
+    }
+    if (until != 0u && until < end) {
+        end = until;
+    }
+    if (soon != 0u && soon < end) {
+        end = soon;
+    }
+    while (g_wakes == mark && g_ticks_v < end &&
+           !(g_cur >= 0 && (ks_signal_interrupts(g_cur) || g_t[g_cur].id.wait_held == VIBEOS_WAIT_LET_GO))) {
+        ks_idle();
+    }
+}
 int ks_signal_interrupts(int slot) {
     return (g_t[slot].id.sig_pending & ~g_t[slot].id.sig_blocked) != 0u;
 }

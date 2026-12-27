@@ -6,8 +6,9 @@
  * and stop for a signal that needs acting on. What a description can do now is
  * its type's `ready` (vibeos/file.h), so an event loop is a set of descriptors
  * and the events asked of each, looked at until one of them can, the time is
- * up, or a signal comes. There is no wait queue: a second model of waiting for
- * one phase would be one more thing to get right twice. The four calls differ
+ * up, or a signal comes. There is no wait queue; between looks it sleeps until
+ * something has happened that a wait may be for (ks_wait_event, #122) - a look
+ * at every tick read every descriptor of a quiet loop a hundred times a second. The four calls differ
  * only in how they say what they want and what they hand back.
  *
  * poll used to live in fs.c, written ahead of this phase for a shell on a
@@ -55,6 +56,8 @@ long linux_wait_ready(linux_look_t look, void *ctx, int64_t ticks, uint64_t *lef
     long n;
 
     for (;;) {
+        uint32_t mark = ks_wait_mark();
+
         n = look(ctx);
         if (n != 0 || ticks == 0 || (ticks > 0 && ks_ticks() >= deadline)) {
             break;
@@ -63,11 +66,7 @@ long linux_wait_ready(linux_look_t look, void *ctx, int64_t ticks, uint64_t *lef
             n = -VIBEOS_EINTR;
             break;
         }
-        if (ticks > 0) {
-            ks_wait_tick();     /* a wait with an end: the clock has to move (futex.c) */
-        } else {
-            ks_block_point();
-        }
+        ks_wait_event(mark, deadline);
     }
     if (left) {
         uint64_t now = ks_ticks();

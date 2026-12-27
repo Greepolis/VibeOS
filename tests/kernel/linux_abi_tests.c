@@ -3496,6 +3496,31 @@ static void t_event_fds(void) {
     expect(tb >= 0 && SYS4(286, (uint64_t)tb, 0, its, 0) == 0 && SYS3(0, (uint64_t)tb, v8, 8) == 8 && *v == 1 &&
            ks_ticks() - t0 >= 2u * ks_hz() / 100u + 1u,
            "a blocking read waits for the expiry, and never less than asked");
+    /* A wait looks when something has happened, not at every tick (#122). */
+    {
+        uint32_t looks;
+        uint64_t took;
+
+        memset(kf_uptr(its), 0, 32);
+        it[3] = 330000000;   /* 330 ms: not where a bounded look falls */
+        p->fd = (int32_t)tb; p->events = 1; p->revents = 0;
+        (void)SYS4(286, (uint64_t)tb, 0, its, 0);
+        t0 = ks_ticks();
+        looks = kf_marks();
+        expect(SYS3(7, pf, 1, 5000) == 1 && p->revents == 1, "a poll waits for a timer");
+        took = ks_ticks() - t0;
+        looks = kf_marks() - looks;
+        expect(took >= 33u && took <= 35u, "and hears of it when it expires, not at some later look");
+        expect(looks <= 6u, "having looked a few times, not once a tick");
+        (void)SYS3(0, (uint64_t)tb, v8, 8);
+        p->fd = (int32_t)efd; p->revents = 0;
+        t0 = ks_ticks();
+        looks = kf_marks();
+        expect(SYS3(7, pf, 1, 1000) == 0 && ks_ticks() - t0 >= 100u && ks_ticks() - t0 <= 102u,
+               "a poll with nothing to report ends when its time is up");
+        expect(kf_marks() - looks <= 13u, "looking ten times a second at most");
+    }
+    memset(kf_uptr(its), 0, 32);
     it[3] = 1000000000;
     expect(SYS2(283, 99, 0) == -VIBEOS_EINVAL && SYS2(283, 2 /* PROCESS_CPUTIME */, 0) == -VIBEOS_EINVAL &&
            SYS2(283, 1, 4) == -VIBEOS_EINVAL && SYS4(286, (uint64_t)tfd, 0, its, 0) == -VIBEOS_EINVAL &&
@@ -4724,6 +4749,11 @@ static void t_clone3_checks(void) {
 
 /* A futex on a page mapped MAP_SHARED is the same word in every process that
  * maps it, wherever each maps it (L2 step 6): LTP's checkpoints. */
+static uint64_t g_wake_word;
+static void wake_meanwhile(void) {
+    (void)sys(202, g_wake_word, 1 | 128 /* FUTEX_WAKE_PRIVATE */, 64 /* and those left by waits above */, 0, 0, 0, 0);
+}
+
 static void t_futex_shared(void) {
     uint64_t wa, wb, ts;
     kf_outcome_t out = KF_RETURNED;
@@ -4754,6 +4784,17 @@ static void t_futex_shared(void) {
     ((int64_t *)kf_uptr(ts))[0] = 0;
     ((int64_t *)kf_uptr(ts))[1] = 50000000;   /* 50 ms */
     expect(sys(202, wa + 8u, 128, 5, ts, 0, 0, 0) == -VIBEOS_ETIMEDOUT, "a wait with a timeout nobody ends is ETIMEDOUT");
+    {
+        uint64_t t0 = ks_ticks();
+
+        /* Its wake is told to it alone, and ends it there and then: not at the
+         * next event of somebody else's, nor a tenth of a second on (#122). */
+        g_wake_word = wa + 8u;
+        kf_on_wait(wake_meanwhile);
+        expect(sys(202, wa + 8u, 128, 5, ts, 0, 0, 0) == 0 && ks_ticks() - t0 <= 2u,
+               "a wake ends a timed wait at once");
+        kf_on_wait(0);
+    }
     {
         /* 2^62 seconds times the tick rate wrapped in 64 bits to a deadline
          * already passed: the wait ended at once (external review). */

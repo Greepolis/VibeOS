@@ -506,6 +506,15 @@ void hw_task_release(int i) {
  * excluded because it is the fallback, not a candidate; a task already on a
  * CPU is excluded because two cores running one task is a defect this kernel
  * has had. */
+/* Is it waiting for an event that has not happened, with nothing else to look
+ * at (ks_wait_event)? A signal it does not block is something to look at,
+ * however it was raised. */
+static int hw_wait_holds(const vibeos_task_t *t) {
+    return __atomic_load_n(&t->wait_held, __ATOMIC_ACQUIRE) == VIBEOS_WAIT_HELD &&
+           __atomic_load_n(&g_wait_events, __ATOMIC_SEQ_CST) == t->wait_mark &&
+           g_timer_ticks < t->wait_until && (t->sig_pending & ~t->sig_blocked) == 0u;
+}
+
 int hw_task_runnable(void *ctx, uint32_t slot, uint32_t cpu) {
     (void)ctx;
     (void)cpu;
@@ -513,7 +522,7 @@ int hw_task_runnable(void *ctx, uint32_t slot, uint32_t cpu) {
         return 0;
     }
     return vibeos_task_state(slot) == VIBEOS_TASK_READY &&
-           !g_tasks[slot].id.is_idle && !g_tasks[slot].on_cpu;
+           !g_tasks[slot].id.is_idle && !g_tasks[slot].on_cpu && !hw_wait_holds(&g_tasks[slot].id);
 }
 
 /* The run queue's question, which is not only "could it run": the queue is asked

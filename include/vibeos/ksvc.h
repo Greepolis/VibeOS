@@ -134,6 +134,19 @@ int ks_others_runnable(void);
  * (M-317). */
 void ks_breathe(void);
 void ks_wait_tick(void);             /* a task giving up the core to wait: idle  */
+/* A wait for something to happen, not for the next tick (#122). A handler that
+ * waits asks for a mark, looks, and if there is nothing yet hands the mark to
+ * ks_wait_event, which gives up the core until ks_wake_waiters has been called
+ * since the mark was taken, a signal ends waits, `until` ticks have come (0:
+ * no end), or a tenth of a second has gone - the bound for a change nobody
+ * calls ks_wake_waiters for. Then it looks again. The mark comes before the
+ * look: a change between the look and the wait has moved the count.
+ *
+ * A look whose answer time alone changes (a timerfd) says when, each time, with
+ * ks_wait_no_later. */
+uint32_t ks_wait_mark(void);
+void ks_wait_no_later(uint64_t tick);
+void ks_wait_event(uint32_t mark, uint64_t until);
 void ks_wake_waiters(void);            /* data, room or an end of file appeared    */
 int ks_signal_interrupts(int slot);    /* must a wait end, for a signal?           */
 int ks_signal_raise(int slot, uint32_t sig);   /* from the kernel           */

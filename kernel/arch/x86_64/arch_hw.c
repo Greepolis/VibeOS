@@ -1008,9 +1008,15 @@ void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
 
     /* Something a waiting task may be waiting for has happened on another core
      * (hw_wake_parked). Arriving is all of it: the hlt is over, and the task
-     * looks again. */
+     * looks again. An idle core was told because a task that waited off its
+     * core may run again (hw_wait_note): it picks it now, as a tick would. */
     if (frame->vector == 0xFDu) {
         vibeos_x86_64_lapic_eoi();
+        if (hw_this_cpu()->current_task >= 0 && hw_this_cpu()->current_task == hw_this_cpu()->idle_task) {
+            hw_this_cpu()->in_irq = 1u;
+            hw_schedule(frame);
+            hw_this_cpu()->in_irq = 0u;
+        }
         return;
     }
 

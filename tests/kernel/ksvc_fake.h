@@ -99,6 +99,7 @@ void kf_fault(uint64_t uaddr, uint64_t len);        /* this range now faults   *
 void kf_next_sp(uint64_t sp);
 
 /* How many times the kernel has told the waiting cores to look again. */
+uint32_t kf_marks(void);   /* looks taken by waits for an event */
 uint32_t kf_wakes(void);
 
 /* Call `entry` as the current task. `out` receives the outcome. */

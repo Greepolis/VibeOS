@@ -126,6 +126,11 @@ static int futex_wake_entry(uint32_t e) {
         (void)ks_set_state(w->task, VIBEOS_TASK_READY, __func__);
         ks_mark_ready(w->task, "futex_wake");
     }
+    /* One with a timeout is runnable already and held (ks_wait_event): this
+     * wake is for it alone, so it is let go of and nobody else is told. */
+    if (ks_seq(w->task) == w->seq) {
+        __atomic_store_n(&ks_id(w->task)->wait_held, (uint8_t)VIBEOS_WAIT_LET_GO, __ATOMIC_SEQ_CST);
+    }
     ks_unlock(ks_sched_lock());
     return 1;
 }
@@ -437,7 +442,12 @@ static long futex_sleep(uint32_t leader, uint64_t deadline, uint64_t addr) {
      * and makes it runnable, and a signal raised before it is seen by the check
      * on the first pass. Checking before blocking would leave a window in which
      * neither happens. */
-    while (!__atomic_load_n(&g_futex_waiters[leader].woken, __ATOMIC_ACQUIRE)) {
+    for (;;) {
+        uint32_t mark = ks_wait_mark();
+
+        if (__atomic_load_n(&g_futex_waiters[leader].woken, __ATOMIC_ACQUIRE)) {
+            break;
+        }
         if (ks_signal_interrupts(me)) {
             break;
         }
@@ -445,7 +455,7 @@ static long futex_sleep(uint32_t leader, uint64_t deadline, uint64_t addr) {
             if (ks_ticks() >= deadline) {
                 break;
             }
-            ks_wait_tick();   /* a wait with an end: the clock has to move */
+            ks_wait_event(mark, deadline);   /* futex_wake_one lets go of it */
         } else {
             ks_block_point();
         }

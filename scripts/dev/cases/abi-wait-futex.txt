@@ -1,0 +1,11 @@
+# A futex wake lets go of the one timed waiter it is for (#122). Caught by
+# "a wake ends a timed wait at once" in t_futex_shared.
+#
+# Target source: kernel/abi/linux/futex.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/abi/linux/futex.c scripts/dev/cases/abi-wait-futex.txt
+
+### a wake leaves the timed waiter held
+--- old
+        __atomic_store_n(&ks_id(w->task)->wait_held, (uint8_t)VIBEOS_WAIT_LET_GO, __ATOMIC_SEQ_CST);
++++ new
+        ;

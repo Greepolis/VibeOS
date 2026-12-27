@@ -132,6 +132,20 @@ typedef struct vibeos_task {
      * wait here keeps the task runnable, so its state cannot say. */
     volatile uint8_t sleeping;
 
+    /* A wait for an event (ks_wait_event, #122): while it is held, nothing has
+     * happened since the count was `wait_mark` and `wait_until` is not here,
+     * the scheduler leaves the task alone - there is nothing for it to see.
+     * Armed before the look, so that a waker that writes 0 between the look and
+     * the wait is not missed: the wait finds it no longer armed. */
+#define VIBEOS_WAIT_LET_GO 0u    /* by a waker that names this task (futex) */
+#define VIBEOS_WAIT_HELD 1u
+#define VIBEOS_WAIT_UNHELD 2u    /* waiting, and scheduled at every tick */
+#define VIBEOS_WAIT_ARMED 3u
+    volatile uint8_t wait_held;
+    uint32_t wait_mark;
+    uint64_t wait_until;
+    uint64_t wait_no_later;  /* the soonest a look found time itself would change its answer; 0 none */
+
     /* The call it is in and its arguments, for /proc/<tid>/syscall: which
      * wait a parked thread is in, when a wake never comes (fcmd's F7 job). Set
      * by the dispatcher before the handler runs; read only while `sleeping`,

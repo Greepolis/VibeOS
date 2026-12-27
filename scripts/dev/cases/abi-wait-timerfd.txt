@@ -1,0 +1,11 @@
+# A timerfd says when time alone will change its answer (#122). Caught by
+# "and hears of it when it expires" in t_event_fds.
+#
+# Target source: kernel/abi/files/timerfd.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/abi/files/timerfd.c scripts/dev/cases/abi-wait-timerfd.txt
+
+### nothing says when the timer is due
+--- old
+        ks_wait_no_later(f->tfd_next);   /* nothing but the clock will say it */
++++ new
+        ;

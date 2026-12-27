@@ -1349,6 +1349,8 @@ void vibeos_x86_64_console_interrupt(void) {
 
 void hw_keyboard_wake(void) {
     int i;
+
+    hw_wait_note();   /* a poll on the console */
     hw_spin_lock_named(&g_sched_lock, __func__);
     for (i = 0; i < VIBEOS_HW_MAX_TASKS; i++) {
         if (hw_slot_state(i) == HW_TASK_BLOCKED && g_tasks[i].id.wait_input) {
@@ -1382,9 +1384,44 @@ void hw_end_parks(void) {
     __asm__ __volatile__("pushfq; popq %0; cli" : "=r"(rflags)::"memory");
     me = hw_this_cpu()->index;
     for (i = 0; i < VIBEOS_HW_MAX_CPUS; i++) {
-        if (i != me && g_cpus[i].online && __atomic_load_n(&g_cpus[i].parked, __ATOMIC_ACQUIRE) &&
-            __atomic_exchange_n(&g_cpus[i].parked, 0u, __ATOMIC_ACQ_REL)) {
+        uint32_t one = 1u;
+
+        if (i != me && g_cpus[i].online && __atomic_load_n(&g_cpus[i].parked, __ATOMIC_ACQUIRE) == 1u &&
+            __atomic_compare_exchange_n(&g_cpus[i].parked, &one, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
             __atomic_add_fetch(&g_core_wakes, 1u, __ATOMIC_RELAXED);
+            vibeos_x86_64_lapic_ipi_one(g_cpus[i].lapic_id, 0xFDu);
+        }
+    }
+    if (rflags & 0x200ull) {
+        __asm__ __volatile__("sti" ::: "memory");
+    }
+}
+
+volatile uint32_t g_wait_events;
+
+/* Something happened that a held wait may be for (ks_wait_event). The tasks
+ * whose core is still theirs are hw_end_parks' to wake; one that was taken off
+ * its core is runnable again from here, and for each an idle core is told, or
+ * it would wait for that core's next tick. */
+void hw_wait_note(void) {
+    uint64_t rflags;
+    uint32_t i, me, held = 0;
+
+    __atomic_add_fetch(&g_wait_events, 1u, __ATOMIC_SEQ_CST);
+    for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
+        held += (__atomic_load_n(&g_tasks[i].id.wait_held, __ATOMIC_ACQUIRE) == VIBEOS_WAIT_HELD && !g_tasks[i].on_cpu) ? 1u : 0u;
+    }
+    if (held == 0u) {
+        return;
+    }
+    __asm__ __volatile__("pushfq; popq %0; cli" : "=r"(rflags)::"memory");
+    me = hw_this_cpu()->index;
+    for (i = 0; i < VIBEOS_HW_MAX_CPUS && held != 0u; i++) {
+        uint32_t two = 2u;
+
+        if (i != me && g_cpus[i].online && __atomic_load_n(&g_cpus[i].parked, __ATOMIC_ACQUIRE) == 2u &&
+            __atomic_compare_exchange_n(&g_cpus[i].parked, &two, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            held--;
             vibeos_x86_64_lapic_ipi_one(g_cpus[i].lapic_id, 0xFDu);
         }
     }
@@ -1396,6 +1433,7 @@ void hw_end_parks(void) {
 void hw_wake_parked(void) {
     uint32_t i;
 
+    hw_wait_note();
     hw_end_parks();
     /* A console reader is BLOCKED, not parked. Asked without the lock, which
      * is then taken only when there is one. */
@@ -1470,6 +1508,8 @@ static void hw_idle_loop(void) {
             }
         }
         hw_sched_point("block");
+        __asm__ __volatile__("cli" ::: "memory");
+        __atomic_store_n(&hw_this_cpu()->parked, 2u, __ATOMIC_RELEASE);   /* hw_wait_note */
         __asm__ __volatile__("sti; hlt" ::: "memory");
     }
 }
@@ -2104,6 +2144,7 @@ void hw_task_exit(uint64_t code) {
         }
         }
         hw_spin_unlock(&g_sched_lock);
+        hw_wait_note();   /* a poll on its pidfd */
     }
     hw_ctx_check(next, "schedule");
     vibeos_x86_64_task_enter(&g_tasks[next].ctx); /* does not return */
@@ -2464,6 +2505,7 @@ int hw_signal_send(int task_index, uint32_t sig, const vibeos_siginfo_t *info) {
     }
     /* And one waiting in a call, on another core, looks now rather than at its
      * next tick (M-271). One running its program hears of it at the tick. */
+    hw_wait_note();   /* a signalfd's, or a call the signal does not end */
     if (task_index != hw_current_task()) {
         hw_end_parks();
     }

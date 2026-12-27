@@ -90,20 +90,27 @@ static uint8_t g_net_rxframe[VIBEOS_INET_MTU];
 void hw_net_pump(void) {
     int n;
     int budget = 16;
+    int came;
 
     if (!g_net_up) {
         return;
     }
     hw_spin_lock_named(&g_net_lock, __func__);
+    came = g_net.loop_count != 0u;
     while (budget-- > 0) {
         n = g_netdev->recv(g_net_rxframe, (uint32_t)sizeof(g_net_rxframe));
         if (n <= 0) {
             break;
         }
         (void)vibeos_inet_input(&g_net, g_net_rxframe, (uint32_t)n);
+        came = 1;
     }
     vibeos_inet_poll(&g_net, hw_net_now_ms());
     hw_spin_unlock(&g_net_lock);
+    if (came) {
+        hw_wait_note();   /* a socket may be ready (#122) */
+        hw_end_parks();
+    }
 }
 
 static void hw_net_print_ip(uint32_t ip) {

@@ -67,6 +67,9 @@ static uint32_t tfd_ready(vibeos_file_t *f) {
     ks_lock(&g_tfd_lock, __func__);
     tfd_catch_up(f, ks_ticks());
     r = f->tfd_count != 0u ? VIBEOS_READY_IN : 0u;
+    if (r == 0u && f->tfd_next != 0u) {
+        ks_wait_no_later(f->tfd_next);   /* nothing but the clock will say it */
+    }
     ks_unlock(&g_tfd_lock);
     return r;
 }

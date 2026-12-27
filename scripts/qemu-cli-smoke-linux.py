@@ -2704,6 +2704,11 @@ def main():
             msa = re.search(r"slice_ended_asleep=0x([0-9a-f]{16})", text)
             if msa is None or int(msa.group(1), 16) == 0:
                 problems.append("sched_slice_never_ended_asleep")
+            # A poll or a timed futex wait is held until something happens
+            # (#122); at zero every one of them looks at each tick again.
+            mwh = re.search(r"waits_held=0x([0-9a-f]{16})", text)
+            if mwh is None or int(mwh.group(1), 16) == 0:
+                problems.append("no_wait_was_held")
             # kept_for_mount_lock (M-146's guard) is reported and not asserted.
             # It was, for a day: five to twelve on each of six local boots run
             # three at a time, and zero on every single boot CI ran - a tick

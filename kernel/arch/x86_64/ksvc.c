@@ -109,6 +109,63 @@ void ks_block_point(void) {
     __atomic_store_n(&hw_this_cpu()->parked, 0u, __ATOMIC_RELEASE);
 }
 void ks_wait_tick(void) { ks_block_point(); }
+
+uint32_t ks_wait_mark(void) {
+    int cur = hw_current_task();
+
+    if (cur >= 0) {
+        g_tasks[cur].id.wait_no_later = 0;
+        __atomic_store_n(&g_tasks[cur].id.wait_held, (uint8_t)VIBEOS_WAIT_ARMED, __ATOMIC_SEQ_CST);
+    }
+    return __atomic_load_n(&g_wait_events, __ATOMIC_SEQ_CST);
+}
+void ks_wait_no_later(uint64_t tick) {
+    int cur = hw_current_task();
+
+    if (cur >= 0 && (g_tasks[cur].id.wait_no_later == 0u || tick < g_tasks[cur].id.wait_no_later)) {
+        g_tasks[cur].id.wait_no_later = tick;
+    }
+}
+void ks_wait_event(uint32_t mark, uint64_t until) {
+    int cur = hw_current_task();
+    uint64_t end = g_timer_ticks + VIBEOS_HW_TIMER_HZ / 10u;
+    uint8_t armed = (uint8_t)VIBEOS_WAIT_ARMED, how;
+    vibeos_task_t *t;
+
+    if (cur < 0) {
+        ks_block_point();
+        return;
+    }
+    t = &g_tasks[cur].id;
+    if (until != 0u && until < end) {
+        end = until;
+    }
+    if (t->wait_no_later != 0u && t->wait_no_later < end) {
+        end = t->wait_no_later;
+    }
+    if (__atomic_load_n(&g_wait_events, __ATOMIC_SEQ_CST) != mark) {
+        ks_breathe();   /* something has happened already; a tick may still get in */
+        return;
+    }
+    t->wait_mark = mark;
+    t->wait_until = end;
+    /* Only the ordinary class. "Nothing of a higher class is runnable" is an
+     * answer a core keeps until a task changes state (hc_task_gen), and the end
+     * of a hold is not one: a real-time waiter would wait out a slice. */
+    how = vibeos_sched_policy_class((uint32_t)cur) == VIBEOS_SCHED_NORMAL ? (uint8_t)VIBEOS_WAIT_HELD
+                                                                         : (uint8_t)VIBEOS_WAIT_UNHELD;
+    if (!__atomic_compare_exchange_n(&t->wait_held, &armed, how, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+        return;   /* let go of since the mark */
+    }
+    if (how == VIBEOS_WAIT_HELD) {
+        __atomic_add_fetch(&vibeos_task_stats()->waits_held, 1u, __ATOMIC_RELAXED);
+    }
+    do {
+        ks_block_point();
+    } while (__atomic_load_n(&g_wait_events, __ATOMIC_SEQ_CST) == mark && g_timer_ticks < end &&
+             !hw_signal_interrupts(cur) && __atomic_load_n(&t->wait_held, __ATOMIC_ACQUIRE) != VIBEOS_WAIT_LET_GO);
+    __atomic_store_n(&t->wait_held, (uint8_t)VIBEOS_WAIT_LET_GO, __ATOMIC_RELEASE);
+}
 void ks_breathe(void) {
     uint64_t rflags;
 

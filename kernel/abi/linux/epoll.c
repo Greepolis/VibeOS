@@ -473,6 +473,9 @@ static long linux_sys_epoll_ctl(uint64_t epfd, uint64_t op, uint64_t fd, uint64_
         ks_lock(&g_ep_lock, __func__);
         r = ep_ctl_locked(ep, op, f, VIBEOS_ARG_INT(fd), &ev);
         ks_unlock(&g_ep_lock);
+        if (r == 0) {
+            ks_wake_waiters();   /* what was added may be ready, for a thread waiting already */
+        }
     }
     vibeos_file_put(f);
     vibeos_file_put(ep);

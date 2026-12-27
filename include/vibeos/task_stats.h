@@ -44,6 +44,8 @@ typedef struct vibeos_task_stats {
      * a mount lock's holder kept its core (M-146). Not must-be-zero: each says
      * its mechanism ran, and the gate asserts the first moved. */
     uint64_t slice_ended_asleep;
+    /* Waits the scheduler held until something happened (#122). */
+    uint64_t waits_held;
     /* A slice over with nothing else for the core to run: the task goes on
      * rather than losing a tick to the idle task (M-327). */
     uint64_t slice_kept_alone;
