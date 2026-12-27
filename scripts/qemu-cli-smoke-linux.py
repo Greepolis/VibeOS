@@ -1103,12 +1103,22 @@ def stage_corpus(efi_root, build_dir):
 
 
 def corpus_answers(text):
-    """{workload: [lines]} from "C:<workload>: <line>" lines, in order."""
+    """{workload: [lines]} from "C:<workload>: <line>" lines, in order.
+
+    A line begins where a write does, which is not always where the log's does:
+    a C library writes a long line's text and its newline apart, and another
+    program's whole line may land between the two (one boot in sixteen,
+    2026-12-27, with every answer right)."""
     out = {}
-    for name, line in re.findall(r"^(?:\[HW\]\[SYS\] write\(ring3\): )?C:([a-z0-9-]+): ?([^\r\n]*)\r?$",
+    for name, line in re.findall(r"(?:^|\[HW\]\[SYS\] write\(ring3\): )C:([a-z0-9-]+): ?([^\r\n]*)\r?$",
                                  text, re.M):
         out.setdefault(name, []).append(line.rstrip())
     return out
+
+
+assert corpus_answers("C:a: 1\n[HW][SYS] write(ring3): open[HW][SYS] write(ring3): C:a: rc=0\n") \
+    == {"a": ["1", "rc=0"]}, "misses an answer behind another program's open line"
+assert corpus_answers("[HW][SYS] write(ring3): said C:a: 1\n") == {}, "takes any C: for an answer"
 
 
 def vsh_script_differs(serial_text):
@@ -1117,7 +1127,7 @@ def vsh_script_differs(serial_text):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with open(os.path.join(root, "tests", "vsh", "exec-expected.txt"), encoding="utf-8") as f:
         want = [ln.rstrip() for ln in f if ln.strip()]
-    got = [m.rstrip() for m in re.findall(r"^\[HW\]\[SYS\] write\(ring3\): (V:[^\r\n]*)\r?$",
+    got = [m.rstrip() for m in re.findall(r"\[HW\]\[SYS\] write\(ring3\): (V:[^\r\n]*)\r?$",
                                           serial_text, re.M)]
     for i, line in enumerate(want):
         if i >= len(got):
@@ -3192,6 +3202,10 @@ def main():
             cw = re.search(r" core_wakes=0x([0-9a-f]{16})", text)
             if cw is None or int(cw.group(1), 16) == 0:
                 problems.append("no_core_was_woken")
+            # And a task made ready told to an idle core, not left for its tick.
+            rw = re.search(r" ready_wakes=0x([0-9a-f]{16})", text)
+            if rw is None or int(rw.group(1), 16) == 0:
+                problems.append("no_idle_core_was_told")
 
             # What the disk did.
             #
@@ -3432,7 +3446,8 @@ def main():
                            r"exit_switch_irq_on=0x([0-9a-f]{16}) "
                            r"procstate_double_put=0x([0-9a-f]{16}) "
                            r"files_double_leave=0x([0-9a-f]{16}) "
-                           r"exit_park_lost=0x([0-9a-f]{16})", text)
+                           r"exit_park_lost=0x([0-9a-f]{16}) "
+                           r"tables_in_use=0x([0-9a-f]{16})", text)
             if mt is None:
                 problems.append("tasks_counters_missing")
 
@@ -3459,7 +3474,10 @@ def main():
                                     ("files_double_leave", 7),
                                     # an exit parking its kernel stack over
                                     # one still waiting to be freed (M-337)
-                                    ("exit_park_lost", 8)):
+                                    ("exit_park_lost", 8),
+                                    # page tables freed under another core
+                                    # that was still on them (H-054)
+                                    ("tables_in_use", 9)):
                     value = int(mt.group(group), 16)
                     if value != 0:
                         problems.append(f"task_{name}={value}")
