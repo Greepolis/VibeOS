@@ -1,0 +1,17 @@
+# Reverse-map nodes made ready at their first use (#127). Caught by
+# test_nodes_returned and test_exhaustion_is_reported in tests/kernel/rmap_tests.c.
+#
+# Target source: kernel/mm/rmap.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/mm/rmap.c scripts/dev/cases/mm-rmap-fresh.txt
+
+### a node given back is never used again
+--- old
+    if (g_free_head != RMAP_NONE) {
++++ new
+    if (0) {
+
+### one fresh node is handed out for ever
+--- old
+        n = g_fresh++;
++++ new
+        n = g_fresh;

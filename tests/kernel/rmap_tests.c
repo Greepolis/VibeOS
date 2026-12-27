@@ -50,7 +50,9 @@ static int g_fail;
     } while (0)
 
 static void rm_reset(void) {
-    memset(g_pool, 0, sizeof(g_pool));
+    /* Not zeros: the layer is handed whatever the memory held, and it writes
+     * nothing to a node before its first use (#127). */
+    memset(g_pool, 0xA5, sizeof(g_pool));
     vibeos_rmap_set_base(RM_BASE);
     if (vibeos_rmap_init(g_pool, (uint64_t)sizeof(g_pool), RM_FRAMES) != 0) {
         printf("  rmap: FAIL init\n");
@@ -264,6 +266,15 @@ static void test_nodes_returned(void) {
     vibeos_rmap_forget_frame(FRAME(11));
     CHECK(vibeos_rmap_count(FRAME(11)) == 0u, "list empty");
     CHECK(vibeos_rmap_stats()->nodes_used == 0u, "nodes returned to the pool");
+    /* And taken from there again: more holders than the pool has nodes, one at
+     * a time. */
+    for (i = 0; i < RM_POOL_BYTES; i++) {
+        if (vibeos_rmap_add(FRAME(11), 0x1000ull, 0x8000ull) != 0) {
+            break;
+        }
+        vibeos_rmap_forget_frame(FRAME(11));
+    }
+    CHECK(i == RM_POOL_BYTES, "a node given back is used again");
 }
 
 /* An exhausted pool reports itself and keeps working for everything already

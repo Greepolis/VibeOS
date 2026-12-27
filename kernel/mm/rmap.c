@@ -52,6 +52,10 @@ static uint32_t g_unindexed;   /* holders recorded with no root slot */
 static rmap_node_t *g_nodes;
 static uint32_t     g_node_count;
 static uint32_t     g_free_head = RMAP_NONE;
+/* Nodes from here on have never been used, and nothing has been written to
+ * them: two for every frame of the machine, made ready at boot, were most of
+ * what this layer cost there (#127). */
+static uint32_t     g_fresh;
 
 /* One list head per frame. Indexed by frame index, so lookup is direct rather
  * than hashed: the table is one 32-bit word per frame, which is a quarter of
@@ -152,16 +156,8 @@ int vibeos_rmap_init(void *pool, uint64_t bytes, uint32_t frames) {
     for (i = 0; i < g_frames; i++) {
         g_head[i] = RMAP_NONE;
     }
-    for (i = 0; i < g_node_count; i++) {
-        g_nodes[i].next = (i + 1u < g_node_count) ? (i + 1u) : RMAP_NONE;
-        g_nodes[i].rslot = RMAP_NONE;
-        g_nodes[i].rnext = RMAP_NONE;
-        g_nodes[i].rprev = RMAP_NONE;
-        g_nodes[i].frame = RMAP_NONE;
-        g_nodes[i].root_phys = 0;
-        g_nodes[i].va = 0;
-    }
-    g_free_head = (g_node_count != 0u) ? 0u : RMAP_NONE;
+    g_free_head = RMAP_NONE;
+    g_fresh = 0;
     for (i = 0; i < RMAP_ROOTS; i++) {
         g_roots[i].root = 0;
         g_roots[i].head = RMAP_NONE;
@@ -277,12 +273,17 @@ static int add_locked(uint32_t idx, uint64_t root_phys, uint64_t va) {
         }
     }
 
-    if (g_free_head == RMAP_NONE) {
+    /* One given back first, so the pool grows only to the most ever in use.
+     * Every field of a node is written below, whichever it is. */
+    if (g_free_head != RMAP_NONE) {
+        n = g_free_head;
+        g_free_head = g_nodes[n].next;
+    } else if (g_fresh < g_node_count) {
+        n = g_fresh++;
+    } else {
         g_stats.exhausted++;
         return -1;
     }
-    n = g_free_head;
-    g_free_head = g_nodes[n].next;
 
     g_nodes[n].root_phys = root_phys;
     g_nodes[n].va = va;
