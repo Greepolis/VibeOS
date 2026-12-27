@@ -11140,6 +11140,107 @@ static int test_ntfs_not_contents(void) {
     return 0;
 }
 
+/* An entry with a node below it: the child's number is its last eight bytes. */
+static uint32_t nt_index_node(uint8_t *at, uint64_t ref, const char *name, uint64_t child) {
+    uint32_t len = 16u;
+
+    if (name) {
+        len = nt_index_entry(at, ref, name, 5u, 0, 0);
+    } else {
+        memset(at, 0, 24);
+    }
+    nt_w16(at + 8, (uint16_t)(len + 8u));
+    nt_w32(at + 12, name ? 1u : 3u);
+    nt_w64(at + len, child);
+    return len + 8u;
+}
+
+/* #114: a lookup goes down the directory's tree. Three blocks of two clusters:
+ * before MMM, after it, and one the tree does not name - a lookup that finds
+ * what is in that one has read every block. */
+static int test_ntfs_index_tree(void) {
+    static const char *const in[3][3] = {
+        { "BBB", "FIRST", 0 }, { "TTT", "ZED\xC3\x9A", "ZZZ" }, { "QUIET", "ZED\xC3\x9B", 0 } };
+    vibeos_ntfs_t fs;
+    vibeos_blockcache_t bc;
+    vibeos_blockdev_t dev;
+    vibeos_fsmount_t mnt;
+    vibeos_fs_node_t node;
+    uint8_t *a, *blk;
+    uint32_t i, k, off;
+
+    if (nt_mount(&fs, &bc, &dev) != 0) {
+        return -1;
+    }
+    a = nt_record(5) + 64;
+    nt_w32(a + 32 + 8, 1024u);
+    nt_w32(a + 32 + 16, 16u);
+    a[32 + 16 + 12] = 1u;        /* there are nodes below the root */
+    off = 32u;
+    off += nt_index_node(a + 32 + off, 9u, "MMM", 0u);
+    off += nt_index_node(a + 32 + off, 0u, 0, 2u);
+    nt_w32(a + 32 + 20, off - 16u);
+    nt_w32(a + 0x10, off);
+    off = (32u + off + 7u) & ~7u;
+    nt_w32(a + 4, off);
+    a += off;
+    memset(a, 0, 80);
+    nt_w32(a, 0xA0u);
+    a[8] = 1u;
+    nt_w16(a + 0x20, 64u);
+    nt_w64(a + 0x30, 3072u);
+    nt_w64(a + 0x38, 3072u);
+    a[64] = 0x11u; a[65] = 6u; a[66] = 120u; a[67] = 0u;   /* clusters 120 to 125 */
+    nt_w32(a + 4, 72u);
+    nt_w32(a + 72, 0xFFFFFFFFu);
+    for (i = 0; i < 3u; i++) {
+        blk = nt_sec(120u) + i * 1024u;
+        memset(blk, 0, 1024);
+        memcpy(blk, "INDX", 4);
+        nt_w64(blk + 16, 2u * i);
+        nt_w32(blk + 24, 40u);
+        off = 40u;
+        for (k = 0; k < 3u && in[i][k]; k++) {
+            uint32_t at = off;
+
+            off += nt_index_entry(blk + 24 + off, 9u, i == 0u && k == 0u ? "BBB" : in[i][k], 5u, 0, 0);
+            if (strncmp(in[i][k], "ZED", 3) == 0) {
+                /* nt_name writes a unit a byte: the last character by hand. */
+                nt_w16(blk + 24 + at + 82 + 6, i == 1u ? 0x00DAu : 0x00DBu);
+                blk[24 + at + 80] = 4u;
+            }
+        }
+        nt_w16(blk + 24 + off + 8, 16u);
+        nt_w32(blk + 24 + off + 12, 2u);
+        nt_w32(blk + 28, off + 16u);
+        nt_fixup_at(blk, 40u);
+    }
+    if (nt_again(&fs, &bc, &mnt) != 0) {
+        return -2;
+    }
+    if (vibeos_fs_lookup(&mnt, "/mmm", &node) != 0 || vibeos_fs_lookup(&mnt, "/bbb", &node) != 0 ||
+        vibeos_fs_lookup(&mnt, "/First", &node) != 0 || vibeos_fs_lookup(&mnt, "/ttt", &node) != 0 ||
+        vibeos_fs_lookup(&mnt, "/zzz", &node) != 0 || vibeos_fs_lookup(&mnt, "/zed\xC3\xBA", &node) != 0) {
+        return -3;
+    }
+    if (vibeos_fs_lookup(&mnt, "/quiet", &node) == 0 || vibeos_fs_lookup(&mnt, "/aaa", &node) == 0 ||
+        vibeos_fs_lookup(&mnt, "/firs", &node) == 0 || vibeos_fs_lookup(&mnt, "/zzzz", &node) == 0) {
+        return -4;      /* every block was read, or a name not there was found */
+    }
+    /* Where the order rests on a character past ASCII the volume may order
+     * otherwise, so its "not there" is not believed. */
+    if (vibeos_fs_lookup(&mnt, "/zed\xC3\xBB", &node) != 0) {
+        return -5;
+    }
+    /* A block that is not the one its parent named: every block is read. */
+    nt_w64(nt_sec(120u) + 1024u + 16u, 4u);
+    if (nt_again(&fs, &bc, &mnt) != 0 || vibeos_fs_lookup(&mnt, "/ttt", &node) != 0 ||
+        vibeos_fs_lookup(&mnt, "/quiet", &node) != 0) {
+        return -6;
+    }
+    return 0;
+}
+
 /* M-246: 16 KiB clusters, said both ways the boot sector can say it. The
  * table is cluster 1, BIG.BIN clusters 2 and 3, and the root's index blocks -
  * 1 KiB each - share cluster 4, sixteen to it. */
@@ -12928,6 +13029,7 @@ int main(void) {
     RUN_TEST(test_ntfs_attribute_list);
     RUN_TEST(test_ntfs_not_contents);
     RUN_TEST(test_ntfs_large_clusters);
+    RUN_TEST(test_ntfs_index_tree);
     RUN_TEST(test_ntfs_attr_length_wrap);
     RUN_TEST(test_ntfs_index_root_wrap);
     RUN_TEST(test_ntfs_read_bounded_by_volume);

@@ -984,6 +984,155 @@ static int ntfs_index_bitmap(vibeos_ntfs_t *fs, uint64_t piece) {
     return 1;
 }
 
+/* `want` against an entry's name in the order a directory is kept in: UTF-16
+ * units, each folded. Below, at or above zero.
+ *
+ * The order is that of the volume's own case table, and this driver folds by
+ * Windows' (ntfs_folded). They agree on ASCII; a volume another tool made may
+ * carry another table for the rest, so an order that rests on a character past
+ * ASCII sets *doubt. */
+static int ntfs_collate(const uint16_t *want, uint32_t want_chars, const uint8_t *name, uint32_t chars,
+                        int *doubt) {
+    uint32_t i;
+
+    for (i = 0; i < want_chars && i < chars; i++) {
+        uint16_t n = rd16(name + i * 2u);
+        uint16_t a = vibeos_nt_upcase(want[i]), b = vibeos_nt_upcase(n);
+
+        if (want[i] != n && (want[i] >= 0x80u || n >= 0x80u)) {
+            *doubt = 1;
+        }
+        if (a != b) {
+            return a < b ? -1 : 1;
+        }
+    }
+    return want_chars == chars ? 0 : want_chars < chars ? -1 : 1;
+}
+
+/* One node of a lookup: 1 and *out_ref when the name is in it, 2 and *child when
+ * it can only be below, 0 when it is nowhere, -1 when this cannot say. The
+ * bounds are ntfs_index_walk's, which says what each is for; a node that breaks
+ * one is left to it, to be counted. */
+static int ntfs_index_step(const uint8_t *base, uint32_t value_len, const uint16_t *want, uint32_t want_chars,
+                           uint64_t *out_ref, uint64_t *child) {
+    uint32_t off = rd32(base), used = rd32(base + 4);
+    int doubt = 0;
+
+    if (used >= 16u && used <= value_len) {
+        value_len = used;
+    }
+    while (off <= value_len && value_len - off >= 16u) {
+        const uint8_t *entry = base + off;
+        uint32_t entry_len = rd16(entry + 8), flags = rd32(entry + 12);
+        int order = -1;
+
+        if (entry_len < 16u || entry_len > value_len - off) {
+            return -1;
+        }
+        if (!(flags & 0x02u)) {
+            if (entry_len < 82u || (uint32_t)entry[80] * 2u > entry_len - 82u) {
+                return -1;
+            }
+            order = ntfs_collate(want, want_chars, entry + 82, entry[80], &doubt);
+        }
+        if (order == 0) {
+            if (entry[81] == 2u) {
+                return -1;      /* a short name, which is not looked up by */
+            }
+            *out_ref = rd64(entry);
+            return 1;
+        }
+        if (order < 0) {
+            if (doubt) {
+                return -1;
+            }
+            if (!(flags & 0x01u)) {
+                return 0;
+            }
+            if (entry_len < 24u) {
+                return -1;
+            }
+            *child = rd64(entry + entry_len - 8u);
+            return 2;
+        }
+        off += entry_len;
+    }
+    return -1;      /* no end entry */
+}
+
+/* Look a name up by the directory's tree: 1 and *out_ref, 0 when it is not there,
+ * -1 when the tree does not say - it is small, or odd, or the order is in doubt -
+ * and every block has to be read (#114). */
+#define NTFS_INDEX_DEPTH 16u
+
+static int ntfs_index_seek(vibeos_ntfs_t *fs, const char *name, uint32_t len, uint64_t *out_ref) {
+    uint16_t want[255];
+    uint32_t chars = 0, at = 0, block_bytes, vcn_bytes, depth;
+    uint64_t child = 0;
+    ntfs_data_attr_t a;
+    int r;
+
+    while (at < len) {
+        uint32_t c = (uint8_t)name[at++], more = c >= 0xF0u ? 3u : c >= 0xE0u ? 2u : c >= 0xC0u ? 1u : 0u;
+
+        if (c >= 0x80u && more == 0u) {
+            return -1;
+        }
+        if (more != 0u) {
+            c &= 0x3Fu >> more;
+            while (more-- != 0u) {
+                if (at >= len || ((uint8_t)name[at] & 0xC0u) != 0x80u) {
+                    return -1;
+                }
+                c = (c << 6) | ((uint8_t)name[at++] & 0x3Fu);
+            }
+        }
+        if (chars + 2u > 255u) {
+            return -1;
+        }
+        if (c >= 0x10000u) {
+            c -= 0x10000u;
+            want[chars++] = (uint16_t)(0xD800u | (c >> 10 & 0x3FFu));
+            c = 0xDC00u | (c & 0x3FFu);
+        }
+        want[chars++] = (uint16_t)c;
+    }
+    /* Only an index whose root says it has nodes below it. */
+    if (ntfs_attr_at(fs, NTFS_ATTR_INDEX_ROOT, 0, &a) != 1 || !a.resident || a.value_len < 32u ||
+        !(a.value[16 + 12] & 1u)) {
+        return -1;
+    }
+    block_bytes = rd32(a.value + 8);
+    if (block_bytes == 0u || block_bytes > VIBEOS_NTFS_INDEX_BLOCK_MAX || block_bytes % fs->bytes_per_sector != 0u) {
+        return -1;
+    }
+    r = ntfs_index_step(a.value + 16, a.value_len - 16u, want, chars, out_ref, &child);
+    /* A child is numbered in clusters, or in 512 bytes when a block is smaller
+     * than a cluster. */
+    vcn_bytes = block_bytes < fs->cluster_bytes ? 512u : fs->cluster_bytes;
+    for (depth = 0; r == 2 && depth < NTFS_INDEX_DEPTH; depth++) {
+        ntfs_cursor_t cur;
+        uint64_t pos;
+
+        if (child > (uint64_t)NTFS_MAX_INDEX_BLOCKS * block_bytes / vcn_bytes) {
+            return -1;
+        }
+        pos = child * vcn_bytes;
+        if (ntfs_attr_at(fs, NTFS_ATTR_INDEX_ALLOCATION, pos / fs->cluster_bytes, &a) != 1 || a.resident) {
+            return -1;
+        }
+        cur.have = 0;
+        if (ntfs_attr_bytes(fs, NTFS_ATTR_INDEX_ALLOCATION, &a, &cur, pos, fs->index_block, block_bytes) != 0 ||
+            rd32(fs->index_block) != 0x58444E49u /* "INDX" */ ||
+            ntfs_apply_fixups(fs->index_block, block_bytes, fs->bytes_per_sector) != 0 ||
+            rd64(fs->index_block + 16) != child) {
+            return -1;      /* not the block the parent named */
+        }
+        r = ntfs_index_step(fs->index_block + 24, block_bytes - 24u, want, chars, out_ref, &child);
+    }
+    return r == 2 ? -1 : r;
+}
+
 /* Walk a directory index: the root first, then its allocation.
  *
  * The allocation half is why this driver could not read a single real NTFS
@@ -995,10 +1144,9 @@ static int ntfs_index_bitmap(vibeos_ntfs_t *fs, uint64_t piece) {
  * read. Fifth time this phase has found code that worked only in the one
  * arrangement it was written against.
  *
- * The allocation is scanned linearly rather than descended as the B-tree it
- * is. That is correct - every entry appears in exactly one node - and costs a
- * read per block on a directory this driver opens once. Descending needs the
- * collation rules, which is a lot of code to make a bounded scan faster.
+ * Linearly, which is what a listing wants: every entry appears in exactly one
+ * node. A lookup goes down the tree first (ntfs_index_seek) and comes here only
+ * when that could not answer.
  */
 static int ntfs_index_scan(vibeos_ntfs_t *fs,
                            const char *want, uint32_t want_len,
@@ -1116,8 +1264,11 @@ static int ntfs_resolve(vibeos_ntfs_t *fs, const char *path) {
         }
         seg = i - start;
         if (seg > 0u) {
-            int r = ntfs_index_scan(fs, path + start, seg, 0, &next, 0, 0, 0, 0);
+            int r = ntfs_index_seek(fs, path + start, seg, &next);
 
+            if (r < 0) {
+                r = ntfs_index_scan(fs, path + start, seg, 0, &next, 0, 0, 0, 0);
+            }
             if (r != 1) {
                 return r < 0 ? -2 : -1;
             }

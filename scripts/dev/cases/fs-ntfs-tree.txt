@@ -1,0 +1,30 @@
+# A name looked up by the NTFS directory's tree (#114). Caught by
+# test_ntfs_index_tree in tests/kernel/kernel_tests.c.
+#
+# Target source: kernel/fs/ntfs.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/ntfs.c scripts/dev/cases/fs-ntfs-tree.txt
+
+### every lookup reads every block
+--- old
+            int r = ntfs_index_seek(fs, path + start, seg, &next);
++++ new
+            int r = -1;
+
+### an order that rests on another case table is believed
+--- old
+            if (doubt) {
+                return -1;
+            }
++++ new
+
+### a block that is not the one named is believed
+--- old
+            rd64(fs->index_block + 16) != child) {
++++ new
+            0) {
+
+### the order is not folded
+--- old
+        uint16_t a = vibeos_nt_upcase(want[i]), b = vibeos_nt_upcase(n);
++++ new
+        uint16_t a = want[i], b = n;
