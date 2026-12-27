@@ -14,9 +14,16 @@
 #define UEFI_UART_MCR 0x04u
 #define UEFI_UART_LSR 0x05u
 #define UEFI_UART_LSR_THRE 0x20u
+#define UEFI_UART_IIR 0x02u
+#define UEFI_UART_IIR_FIFO 0xC0u
+#define UEFI_UART_FIFO_BYTES 16u
 
 static EFI_SERIAL_IO_PROTOCOL *g_serial_protocol = NULL;
 static int g_direct_serial_ready = 0;
+/* Bytes an empty transmitter takes - sixteen with a FIFO, one without - and
+ * how many of them are left since it was last seen empty (#129). */
+static uint32_t g_direct_serial_depth = 1u;
+static uint32_t g_direct_serial_room = 0u;
 
 static inline void uefi_outb(uint16_t port, uint8_t value) {
 #if defined(__x86_64__) || defined(__i386__)
@@ -41,11 +48,19 @@ static inline uint8_t uefi_inb(uint16_t port) {
 static void uefi_direct_serial_init(void) {
     uefi_outb((uint16_t)(UEFI_COM1_BASE + UEFI_UART_IER), 0x00u);
     uefi_outb((uint16_t)(UEFI_COM1_BASE + UEFI_UART_LCR), 0x80u);
-    uefi_outb((uint16_t)(UEFI_COM1_BASE + UEFI_UART_THR), 0x03u);
+    /* Divisor 1, 115200 baud, what a terminal is set to today. At 3, the 38400
+     * this was, a boot's worth of messages held the loader three times as
+     * long on a real line (#129). */
+    uefi_outb((uint16_t)(UEFI_COM1_BASE + UEFI_UART_THR), 0x01u);
     uefi_outb((uint16_t)(UEFI_COM1_BASE + UEFI_UART_IER), 0x00u);
     uefi_outb((uint16_t)(UEFI_COM1_BASE + UEFI_UART_LCR), 0x03u);
     uefi_outb((uint16_t)(UEFI_COM1_BASE + UEFI_UART_FCR), 0xC7u);
     uefi_outb((uint16_t)(UEFI_COM1_BASE + UEFI_UART_MCR), 0x0Bu);
+    /* An 8250 has no FIFO and reads back zeros here. */
+    g_direct_serial_depth = (uefi_inb((uint16_t)(UEFI_COM1_BASE + UEFI_UART_IIR)) & UEFI_UART_IIR_FIFO) ==
+                                    UEFI_UART_IIR_FIFO
+                                ? UEFI_UART_FIFO_BYTES : 1u;
+    g_direct_serial_room = 0u;
     g_direct_serial_ready = 1;
 }
 
@@ -53,7 +68,7 @@ static void uefi_direct_serial_putc(uint8_t ch) {
     if (!g_direct_serial_ready) {
         return;
     }
-    {
+    if (g_direct_serial_room == 0u) {
         /* Bounded, as the kernel's is (M-196): a UART that never says ready
          * hung the loader at its first print. Past the bound the port is
          * written off and the boot goes on without serial output. */
@@ -65,7 +80,9 @@ static void uefi_direct_serial_putc(uint8_t ch) {
                 return;
             }
         }
+        g_direct_serial_room = g_direct_serial_depth;
     }
+    g_direct_serial_room--;
     uefi_outb((uint16_t)(UEFI_COM1_BASE + UEFI_UART_THR), ch);
 }
 

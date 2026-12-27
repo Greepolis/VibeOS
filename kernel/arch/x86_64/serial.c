@@ -16,6 +16,7 @@
 #define UART_LSR 0x05  /* Line Status Register */
 #define UART_LSR_DR 0x01  /* Data Ready */
 #define UART_LSR_THRE 0x20  /* Transmitter Holding Register Empty */
+#define UART_LSR_TEMT 0x40  /* and the last byte gone out on the line */
 
 static int g_serial_io_available = -1;
 /* Bytes an empty transmitter takes: 1 until serial_init finds a FIFO (#131). */
@@ -72,7 +73,16 @@ int vibeos_x86_64_serial_init(void) {
          * transmitter holds one byte, so every byte cost a read of the line
          * status before its write; with them on, an empty transmitter takes
          * sixteen. Kept only if the UART says it has them - an 8250 reads
-         * back zeros in IIR's top bits and stays at one byte a poll. */
+         * back zeros in IIR's top bits and stays at one byte a poll.
+         *
+         * Not before the loader's last bytes have gone out: it fills the FIFO
+         * too (#129), and clearing it would drop the end of its last line.
+         * Sixteen bytes are a millisecond and a half; bounded all the same. */
+        uint32_t polls = 0;
+
+        while ((vibeos_x86_64_inb(VIBEOS_X86_64_COM1_BASE + UART_LSR) & UART_LSR_TEMT) == 0u && ++polls < 100000u) {
+            __asm__ __volatile__("pause" ::: "memory");
+        }
         vibeos_x86_64_outb(VIBEOS_X86_64_COM1_BASE + UART_FCR, 0x07u);
         if ((vibeos_x86_64_inb(VIBEOS_X86_64_COM1_BASE + UART_IIR) & 0xC0u) == 0xC0u) {
             __atomic_store_n(&g_tx_depth, 16, __ATOMIC_RELEASE);
