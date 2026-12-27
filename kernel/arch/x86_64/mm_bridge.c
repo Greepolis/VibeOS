@@ -2166,6 +2166,20 @@ void hw_aspace_destroy_why(vibeos_hw_aspace_t *as, const char *why) {
      * have been wrong, and the guard in the context switch is what turned a
      * machine that stopped silently into a machine that says why. */
     g_aspace_being_destroyed = as->pml4;
+    /* And no other core may be on them, or going there: it would run on what
+     * its TLB remembers and stop at the first page it does not (H-054). */
+    {
+        uint64_t root = (uint64_t)(uintptr_t)as->pml4;
+        uint32_t i, me = hw_this_cpu()->index;
+
+        for (i = 0; i < VIBEOS_HW_MAX_CPUS; i++) {
+            if (i != me && g_cpus[i].online &&
+                (__atomic_load_n(&g_cpus[i].loaded_cr3, __ATOMIC_ACQUIRE) == root ||
+                 __atomic_load_n(&g_cpus[i].loading_cr3, __ATOMIC_ACQUIRE) == root)) {
+                __sync_fetch_and_add(&vibeos_task_stats()->tables_in_use, 1ull);
+            }
+        }
+    }
 
     /* Everything below this line used to be four nested loops deciding, at each
      * level, whether an entry was the process's to free - by asking whether it

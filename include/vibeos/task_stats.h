@@ -100,6 +100,7 @@ typedef struct vibeos_task_stats {
     uint64_t files_double_leave; /* a thread leaving a descriptor table it was
                                   * never counted in                         */
     uint64_t exit_park_lost;     /* a parked stack or tables written over    */
+    uint64_t tables_in_use;      /* page tables freed with another core on them (H-054) */
 } vibeos_task_stats_t;
 
 vibeos_task_stats_t *vibeos_task_stats(void);

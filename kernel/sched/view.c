@@ -220,6 +220,8 @@ void vibeos_task_print_stats(void) {
     view_hex(s->files_double_leave);
     vibeos_x86_64_serial_puts(" exit_park_lost=0x");
     view_hex(s->exit_park_lost);
+    vibeos_x86_64_serial_puts(" tables_in_use=0x");
+    view_hex(s->tables_in_use);
     vibeos_x86_64_serial_puts("\n");
     vibeos_x86_64_serial_unlock();
 }
