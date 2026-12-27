@@ -254,3 +254,39 @@ guest out of its 64 task slots (`can't fork`, the corpus never finished, and
 
 What remains on the path, per boot: the BusyBox session 22-27 s (the corpus
 about 10 of it), SVC_RECL 14-16 s, the group 10-11 s, cmdcheck 3-4, THREADS 3.
+
+## Repeatable benchmarks (issue #85, 2026-12-27)
+
+`tests/bench/bench.c` is an ordinary static Linux program, so the same binary
+measures this kernel and Linux. Seven suites: `sched`, `vm`, `tmpfs`, `root`,
+`fat`, `net`, `event`. Each measurement warms up, takes up to 400 samples, checks
+the result of every operation and prints the median, p95 and p99. It times with
+the processor's counter, since the clock here moves ten milliseconds at a time.
+
+`scripts/dev/bench.sh <build> [boots] [suite ...]` runs it in the guest, one boot
+at a time, and `--host` on the host's Linux. A series is one file whose first
+line says what it was measured on. `bench-compare.py <before> <after>` refuses
+two series made on different things, and calls a difference one only from three
+runs of each. No time fails anything, and no gate runs it.
+
+What the first run found, on one boot under TCG with four cores:
+
+- A futex handed from one thread to another took 13.4 ms, and a pipe 0.15. A
+  task made ready was told to nobody: it waited for an idle core's next tick.
+  `hw_task_set_state` tells one now (`hw_ready_note`), and the futex takes 6 us.
+  The gate asks that it happens (`no_idle_core_was_told`,
+  `sched-ready-wake-boot.txt`).
+- That wake turned a wedge seen once in weeks into one boot in three, and so
+  found its cause: a core let go of a task before leaving its page tables
+  (H-054, fixed).
+- A packet to this machine itself waited for the next tick: 11 ms a datagram,
+  20 ms a TCP round trip. The call that sends it delivers it now: 14 and 29 us.
+- Looking a name up on the ext4 root took 1.3 ms, and listing 300 names with
+  their inodes 577, against 0.02 and 1.8 on tmpfs: every entry passed read a
+  whole sector again, and a path was searched from the root for each component.
+  Now 0.2 to 0.4 ms, and 245 ms.
+- Left, as M-346: every event lets every held poll look again, so a pipe's round
+  trip goes from 0.1 ms to 2 or 3 with sixteen processes waiting.
+
+Not covered: lock wait and hold times, the block cache's hits against its
+misses, shootdowns by number of cores, the boot and the log's own cost.

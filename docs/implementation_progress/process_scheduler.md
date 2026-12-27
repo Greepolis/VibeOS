@@ -53,3 +53,7 @@ comes between the look and the sleep has moved it.
 `waits_held=` on the scheduler's line must not be zero (`sched-wait-held-boot.txt`).
 What is left is that the counter is one for the machine: any event makes every
 waiter look once.
+
+A task made ready is told to a core (M-346, 2026-12-27): `hw_task_set_state` ends
+the hlt of the core that still has the task, or of one idle core that may run it.
+Until then a futex wake, a child ended or a process made waited for a tick.
