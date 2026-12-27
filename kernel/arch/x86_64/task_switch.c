@@ -332,9 +332,12 @@ uint32_t hw_task_slots(void) {
  * `why` is kept and printed by `tasks`. Three fields in this struct exist
  * because somebody once needed exactly that and did not have it. */
 int hw_task_set_state(int slot, vibeos_task_state_t to, const char *why) {
+    int from;
+
     if (slot < 0 || slot >= (int)VIBEOS_HW_MAX_TASKS) {
         return -1;
     }
+    from = hw_slot_state(slot);
     if (vibeos_task_transition((uint32_t)slot, to, why) != 0) {
         vibeos_x86_64_serial_lock();
         vibeos_x86_64_serial_puts("[TASKS] ILLEGAL slot=0x");
@@ -349,6 +352,9 @@ int hw_task_set_state(int slot, vibeos_task_state_t to, const char *why) {
         vibeos_x86_64_serial_puts("\n");
         vibeos_x86_64_serial_unlock();
         return -1;
+    }
+    if (to == HW_TASK_READY && (from == HW_TASK_BLOCKED || from == (int)VIBEOS_TASK_SETUP)) {
+        hw_ready_note(slot);
     }
     return 0;
 }
@@ -693,7 +699,7 @@ void hw_fpu_init_area(unsigned char *area) {
     area[28] = 0xFFu; area[29] = 0xFFu;  /* MXCSR_MASK = 0xFFFF */
 }
 
-void hw_task_load_cpu_state(int idx) {
+void hw_task_load_cpu_state(int idx, int on_tables) {
     /* Counted, not timed. This function *is* the switch - it ends by installing
      * cr3 and returning into the next task - so there is no second point at
      * which to stop a clock: the cycles after the cr3 write belong to whoever
@@ -783,7 +789,9 @@ void hw_task_load_cpu_state(int idx) {
         hw_log(VIBEOS_LOG_DEBUG, 24u, (uint64_t)g_tasks[idx].id.pid,
                g_tasks[idx].ctx.rip, "thread scheduled for the first time");
     }
-    hw_write_cr3(g_tasks[idx].cr3);
+    if (!on_tables) {
+        hw_write_cr3(g_tasks[idx].cr3);
+    }
     hw_set_kernel_stack(g_tasks[idx].kstack_top);
     if (g_tasks[idx].id.is_user) {
         hw_wrmsr(MSR_FS_BASE, g_tasks[idx].fs_base);
@@ -943,7 +951,7 @@ void hw_ctx_check(int slot, const char *where) {
 void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
     hw_cpu_t *cpu = hw_this_cpu();
     int cur, next;
-    int asleep;
+    int asleep, on_tables = 0;
 
     if (!g_sched_running) {
         return;
@@ -1045,8 +1053,19 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
             (void)hw_task_set_state(cur, HW_TASK_READY, __func__);
             HW_TASK_MARK(cur, ready_by, "preempted");
         }
+        /* Off its page tables before anybody else may have it (H-054). They
+         * were left after the lock was, and a task woken in between could run
+         * on another core, end there and free them: this core went on by what
+         * its TLB remembered, and the first page it did not stopped the whole
+         * machine with nothing said. A `next` with no kernel in its tables is
+         * left to the guard in hw_task_load_cpu_state, which can say so. */
+        if ((g_tasks[next].cr3 & ~0xFFFull) != 0u &&
+            (*(const uint64_t *)(uintptr_t)(g_tasks[next].cr3 & ~0xFFFull) & PTE_PRESENT) != 0u) {
+            on_tables = 1;
+            hw_write_cr3(g_tasks[next].cr3);
+        }
         /* Only now is it safe for another core to take it: its context is
-         * saved and this core is about to stop touching it. */
+         * saved and this core has stopped touching it. */
         g_tasks[cur].on_cpu = 0;
         /* A waiter, taken off its core in hlt: back among the runnable no
          * further ahead than one slice (vibeos_sched_policy_rejoin, WO-116). */
@@ -1082,7 +1101,7 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
      * core can be writing the context being read. */
     hw_ctx_check(next, "preempt");
 
-    hw_task_load_cpu_state(next);
+    hw_task_load_cpu_state(next, on_tables);
 }
 
 /* Does anyone else still hold this address space?

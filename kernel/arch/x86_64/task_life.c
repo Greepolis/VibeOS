@@ -1431,6 +1431,48 @@ void hw_wait_note(void) {
     }
 }
 
+uint64_t g_ready_wakes;
+
+/* A task that was blocked, or has just been made, may run. Nobody said so: the
+ * task sat READY beside idle cores until one of them took its next tick, so a
+ * futex handed from one thread to another took more than ten milliseconds
+ * where a pipe took a tenth of one (issue #85's first measurements).
+ *
+ * If a core still has it - it blocked there and that core has not ticked since
+ * - that core's hlt is ended, and the wait looks again. Otherwise one idle core
+ * that may run it is told, and picks. None idle: the next tick anywhere, as
+ * before. The caller usually holds the scheduler's lock, which the core told
+ * then waits for; it is let go a few lines later. */
+void hw_ready_note(int slot) {
+    uint64_t rflags;
+    uint32_t i, me, want;
+
+    if (g_tasks[slot].id.is_idle) {
+        return;
+    }
+    __asm__ __volatile__("pushfq; popq %0; cli" : "=r"(rflags)::"memory");
+    me = hw_this_cpu()->index;
+    want = g_tasks[slot].on_cpu ? 1u : 2u;
+    for (i = 0; i < VIBEOS_HW_MAX_CPUS; i++) {
+        uint32_t seen = want;
+
+        if (i == me || !g_cpus[i].online ||
+            (want == 1u ? g_cpus[i].current_task != slot
+                        : (vibeos_sched_policy_affinity((uint32_t)slot) & (1u << i)) == 0u)) {
+            continue;
+        }
+        if (__atomic_load_n(&g_cpus[i].parked, __ATOMIC_ACQUIRE) == want &&
+            __atomic_compare_exchange_n(&g_cpus[i].parked, &seen, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            __atomic_add_fetch(&g_ready_wakes, 1u, __ATOMIC_RELAXED);
+            vibeos_x86_64_lapic_ipi_one(g_cpus[i].lapic_id, 0xFDu);
+            break;
+        }
+    }
+    if (rflags & 0x200ull) {
+        __asm__ __volatile__("sti" ::: "memory");
+    }
+}
+
 void hw_wake_parked(void) {
     uint32_t i;
 
@@ -1990,7 +2032,7 @@ void hw_task_exit(uint64_t code) {
      * whatever the dying one left, which is the defect this whole mechanism
      * exists to stop, arriving by a different door. */
     hw_fpu_restore(g_tasks[next].fpu);
-    hw_task_load_cpu_state(next);
+    hw_task_load_cpu_state(next, 0);
     /* Now on the next task's CR3; the dying user address space is still
      * reachable through the shared kernel identity map, so free it. */
     if (dying >= 0 && g_tasks[dying].id.is_user) {

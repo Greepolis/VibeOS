@@ -632,6 +632,8 @@ int hw_task_alloc_for_user(const char *what);
 void hw_task_release(int i);
 void hw_keyboard_wake(void);
 void hw_wake_parked(void);
+void hw_ready_note(int slot);   /* a task may run again: the core that can take it is told */
+extern uint64_t g_ready_wakes;
 /* How many times something a task may be waiting for has happened (#122). */
 extern volatile uint32_t g_wait_events;
 void hw_wait_note(void);   /* one more, and a core for each task held for it */
@@ -963,7 +965,7 @@ extern vibeos_runq_t g_runq;
 uint32_t hw_slice_for(int slot);
 int hw_pick_next(hw_cpu_t *cpu);
 void hw_fpu_restore(const unsigned char *area);
-void hw_task_load_cpu_state(int idx);
+void hw_task_load_cpu_state(int idx, int on_tables);   /* on_tables: its cr3 is loaded already */
 void hw_ctx_check(int slot, const char *where);
 int hw_on_task_stack(int slot, uint64_t rsp);
 int hw_may_switch_here(void);
