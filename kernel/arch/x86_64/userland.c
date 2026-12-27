@@ -561,6 +561,7 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
                 alive = 1;
             }
         }
+        (void)hw_net_report_lease();   /* one that came after bring-up stopped waiting (#125) */
         if (!alive) {
             break;
         }

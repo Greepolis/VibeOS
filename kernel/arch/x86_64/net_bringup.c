@@ -123,6 +123,39 @@ static void hw_net_print_ip(uint32_t ip) {
     }
 }
 
+int hw_net_report_lease(void) {
+    static int said;   /* the boot task's alone: bring-up, then its wait for the programs */
+    int bound;
+    uint32_t ip, gw, dns;
+
+    if (said || !g_net_up) {
+        return said;
+    }
+    /* Snapshot under the lock: the timer is pumping the stack concurrently, and
+     * a DHCP retry blanks the address for the duration of the send. Reading the
+     * live fields here could catch that window and report 0.0.0.0. */
+    hw_spin_lock_named(&g_net_lock, __func__);
+    bound = vibeos_inet_dhcp_bound(&g_net);
+    ip = g_net.ip;
+    gw = g_net.gateway;
+    dns = g_net.dns;
+    hw_spin_unlock(&g_net_lock);
+    if (!bound) {
+        return 0;
+    }
+    vibeos_x86_64_serial_lock();
+    vibeos_x86_64_serial_puts("[NET] NET_OK dhcp lease ip=");
+    hw_net_print_ip(ip);
+    vibeos_x86_64_serial_puts(" gw=");
+    hw_net_print_ip(gw);
+    vibeos_x86_64_serial_puts(" dns=");
+    hw_net_print_ip(dns);
+    vibeos_x86_64_serial_puts("\n");
+    vibeos_x86_64_serial_unlock();
+    said = 1;
+    return 1;
+}
+
 /* Bring the interface up and take a DHCP lease. Runs before the scheduler is
  * armed, so it pumps the device itself while it waits. */
 void hw_net_bringup(void) {
@@ -194,9 +227,12 @@ void hw_net_bringup(void) {
     (void)vibeos_inet_dhcp_start(&g_net);
     hw_spin_unlock(&g_net_lock);
 
-    /* The timer is already live but the scheduler is not, so pump inline.
-     * Bounded: a network that does not answer must not hold up the boot. */
-    for (spins = 0; spins < 400u; spins++) {
+    /* The timer is already live but the scheduler is not, so pump inline. A
+     * tenth of a second and no more: a server on the same wire has answered by
+     * then, and one that has not is not worth the four seconds every boot
+     * without a network used to stand here (#125). The stack goes on asking
+     * from the timer, and the lease is said when it comes. */
+    for (spins = 0; spins < VIBEOS_HW_TIMER_HZ / 10u; spins++) {
         /* Go through the same locked path the timer uses: the interrupt is
          * already live and would otherwise reuse the staging buffer under us. */
         hw_net_pump();
@@ -212,7 +248,7 @@ void hw_net_bringup(void) {
         {
             /* Until the next tick, not for a count of pauses: an answer can
              * only come in an interrupt, and the stack's timers run on ticks,
-             * so 400 turns are 4 seconds however fast the core is (#109). The
+             * so a turn is a tick however fast the core is (#109). The
              * count stays as the bound if no tick ever came. */
             uint64_t t = g_timer_ticks;
             uint32_t d;
@@ -222,33 +258,8 @@ void hw_net_bringup(void) {
         }
     }
 
-    /* Snapshot under the lock: the timer is pumping the stack concurrently, and
-     * a DHCP retry blanks the address for the duration of the send. Reading the
-     * live fields here could catch that window and report 0.0.0.0. */
-    {
-        int bound;
-        uint32_t ip, gw, dns;
-
-        hw_spin_lock_named(&g_net_lock, __func__);
-        bound = vibeos_inet_dhcp_bound(&g_net);
-        ip = g_net.ip;
-        gw = g_net.gateway;
-        dns = g_net.dns;
-        hw_spin_unlock(&g_net_lock);
-
-        vibeos_x86_64_serial_lock();
-        if (bound) {
-            vibeos_x86_64_serial_puts("[NET] NET_OK dhcp lease ip=");
-            hw_net_print_ip(ip);
-            vibeos_x86_64_serial_puts(" gw=");
-            hw_net_print_ip(gw);
-            vibeos_x86_64_serial_puts(" dns=");
-            hw_net_print_ip(dns);
-            vibeos_x86_64_serial_puts("\n");
-            vibeos_x86_64_serial_unlock();
-            return;
-        }
-        vibeos_x86_64_serial_unlock();
+    if (hw_net_report_lease()) {
+        return;
     }
     /* No DHCP server answered yet. The machine used to give itself QEMU's
      * 10.0.2.16 then, which on a real network is somebody else's address, with

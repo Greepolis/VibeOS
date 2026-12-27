@@ -1106,5 +1106,8 @@ void hw_panic_cpu_summary(void);
  * What crosses between it and arch_hw.c. */
 void hw_net_bringup(void);
 void hw_net_pump(void);
+/* Say the lease, once there is one: 1 when it has been said, now or before. Not
+ * from an interrupt. */
+int hw_net_report_lease(void);
 
 #endif
