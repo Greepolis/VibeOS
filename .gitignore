@@ -95,3 +95,6 @@ qemu-cli-esp*.img.root.2
 qemu-cli-esp*.img.3
 qemu-cli-esp*.img.root.3
 qemu-cli-*.prev.*
+
+# scripts/dev/bench.sh --host
+/bench-host/
