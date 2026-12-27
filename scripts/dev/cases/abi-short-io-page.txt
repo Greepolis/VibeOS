@@ -1,0 +1,15 @@
+# A short read or write takes no page (M-262). Caught by "a short read or write
+# takes no page" in tests/kernel/linux_abi_tests.c.
+#
+# Target source: kernel/abi/files/regular.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/abi/files/regular.c scripts/dev/cases/abi-short-io-page.txt
+
+### every write takes a page
+--- old
+        f->dirty = 1;
+    }
+    bounce = len > sizeof(small) ? (uint8_t *)ks_page_alloc() : 0;
++++ new
+        f->dirty = 1;
+    }
+    bounce = (uint8_t *)ks_page_alloc();

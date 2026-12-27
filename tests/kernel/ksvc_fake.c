@@ -1646,7 +1646,9 @@ void ks_pageinfo(int slot, uint64_t va, vibeos_pageinfo_t *out) {
         }
     }
 }
-void *ks_page_alloc(void) { return malloc(4096); }
+static uint32_t g_page_allocs;
+uint32_t kf_page_allocs(void) { return g_page_allocs; }
+void *ks_page_alloc(void) { g_page_allocs++; return malloc(4096); }
 void ks_page_free(void *page, const char *why) { (void)why; free(page); }
 uint64_t ks_heap_base(void) { return 0x10000000ull; }
 uint64_t ks_mmap_base(void) { return 0x20000000ull; }

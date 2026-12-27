@@ -781,7 +781,12 @@ static void t_positional(void) {
     fds = kf_ualloc(8);
     fd = tmp_open("/tmp/p", 0x42 /* O_CREAT|O_RDWR */, 0644);
     memcpy(kf_uptr(buf), "0123456789", 10);
-    expect(SYS3(1, (uint64_t)fd, buf, 10) == 10, "ten bytes");
+    {
+        uint32_t pages = kf_page_allocs();
+
+        expect(SYS3(1, (uint64_t)fd, buf, 10) == 10, "ten bytes");
+        expect(kf_page_allocs() == pages, "a short read or write takes no page (M-262)");
+    }
     memcpy(kf_uptr(buf), "XY", 2);
     expect(SYS4(18, (uint64_t)fd, buf, 2, 3) == 2 && SYS3(8, (uint64_t)fd, 0, 1) == 10,
            "pwrite64 writes at its offset and leaves the position alone");

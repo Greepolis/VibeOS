@@ -77,7 +77,9 @@ static long regular_pread(vibeos_file_t *f, uint64_t buf, uint64_t len, uint64_t
     if (len == 0u) {
         return 0;
     }
-    bounce = (uint8_t *)ks_page_alloc();
+    /* What fits on the stack takes no page: most reads and writes a program
+     * makes are a line or a header, and a page is cleared before it is given. */
+    bounce = len > sizeof(small) ? (uint8_t *)ks_page_alloc() : 0;
     chunk = bounce ? 4096u : (uint32_t)sizeof(small);
     if (!bounce) {
         bounce = small;
@@ -275,7 +277,7 @@ static long regular_pwrite_direct(vibeos_file_t *f, uint64_t buf, uint64_t len, 
         }
         f->dirty = 1;
     }
-    bounce = (uint8_t *)ks_page_alloc();
+    bounce = len > sizeof(small) ? (uint8_t *)ks_page_alloc() : 0;
     chunk = bounce ? 4096u : (uint32_t)sizeof(small);
     if (!bounce) {
         bounce = small;
