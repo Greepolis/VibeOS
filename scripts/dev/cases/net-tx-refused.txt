@@ -1,0 +1,11 @@
+# A segment the card had no room for (#121). Caught by
+# test_inet_tcp_refused_segment.
+#
+# Target source: kernel/net/inet.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/net/inet.c scripts/dev/cases/net-tx-refused.txt
+
+### nothing sends a refused segment again
+--- old
+            break;    /* refused below: the timer, armed here, will try again */
++++ new
+            return;

@@ -507,9 +507,15 @@ static uint32_t g_tx, g_udp_tx, g_udp_last_len;
 static const uint8_t g_mac[6] = {0x52, 0x54, 0, 0x12, 0x34, 0x56};
 static const uint8_t g_peer_mac[6] = {0x52, 0x54, 0, 0xAA, 0xBB, 0xCC};
 
+static uint32_t g_tx_refuse;
+void kf_net_refuse(uint32_t frames) { g_tx_refuse = frames; }
 static int kf_tx(void *ctx, const void *frame, uint32_t len) {
     const uint8_t *f = (const uint8_t *)frame;
     (void)ctx;
+    if (g_tx_refuse != 0u) {
+        g_tx_refuse--;
+        return -1;
+    }
     g_tx++;
     if (len >= 14u + 20u + 8u && f[12] == 0x08 && f[13] == 0x00 && f[14 + 9] == 17u) {
         uint32_t ihl = (uint32_t)(f[14] & 0x0Fu) * 4u;

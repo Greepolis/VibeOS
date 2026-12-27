@@ -120,6 +120,8 @@ void kf_fs_race_create(const char *path);
 void kf_net_up(uint32_t ip, uint32_t peer_ip);
 void kf_net_deliver_udp(uint32_t src_ip, uint16_t sport, uint16_t dport,
                         const void *payload, uint32_t len);
+void kf_after_take(void (*fn)(int slot));   /* run once, when a signal has just been taken */
+void kf_net_refuse(uint32_t frames);   /* the card is full for so many */
 uint32_t kf_net_tx_count(void);
 uint32_t kf_net_udp_sent(uint32_t *last_payload_len);
 

@@ -5015,6 +5015,46 @@ static int test_inet_tcp_out_of_order(void) {
     return 0;
 }
 
+/* #121: a card with no room refuses a segment. With nothing in flight, nothing
+ * would ever come to send it again but the timer, which was left unset. */
+static int g_inet_refuse;
+static int inet_refusing_tx(void *ctx, const void *frame, uint32_t len) {
+    return g_inet_refuse ? -1 : inet_capture_tx(ctx, frame, len);
+}
+
+static int test_inet_tcp_refused_segment(void) {
+    static vibeos_inet_t net;
+    static inet_capture_t cap;
+    uint32_t our_isn, was;
+    uint16_t our_port;
+    int s;
+
+    memset(&cap, 0, sizeof(cap));
+    g_inet_refuse = 0;
+    if (vibeos_inet_init(&net, inet_test_local_mac, inet_refusing_tx, &cap) != 0) {
+        return -1;
+    }
+    vibeos_inet_set_addr(&net, 0x0A00020Fu, 0xFFFFFF00u, 0x0A000202u, 0x0A000203u);
+    inet_seed_arp(&net);
+    s = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_TCP);
+    cap.count = 0;
+    if (s < 0 || vibeos_inet_connect(&net, s, 0x0A000202u, 80) != 0) {
+        return -1;
+    }
+    our_isn = inet_rd32(cap.frame[0] + 14 + 20 + 4);
+    our_port = inet_rd16(cap.frame[0] + 14 + 20 + 0);
+    inet_deliver_tcp(&net, 0x0A000202u, 80, our_port, 0x50000000u, our_isn + 1, 0x12, 0, 0);
+    cap.count = 0;
+    g_inet_refuse = 1;
+    was = net.sockets[s].snd_nxt;
+    if (vibeos_inet_send(&net, s, "xyz", 3) != 3 || cap.count != 0u || net.sockets[s].snd_nxt != was) {
+        return -2;
+    }
+    g_inet_refuse = 0;
+    vibeos_inet_poll(&net, net.now_ms + 5000u);
+    return cap.count == 1u && net.sockets[s].snd_nxt == was + 3u ? 0 : -3;
+}
+
 /* #244: a window advertisement is taken only from a segment no older than
  * the last one it was taken from. Every segment used to overwrite it, so a
  * reordered old segment undid a newer advertisement. */
@@ -13141,6 +13181,7 @@ int main(void) {
     RUN_TEST(test_driver_host);
     RUN_TEST(test_service_ipc_contract);
     RUN_TEST(test_trap_dispatch);
+    RUN_TEST(test_inet_tcp_refused_segment);
     RUN_TEST(test_trap_fault_decisions);
     RUN_TEST(test_trap_debug_resumable);
     RUN_TEST(test_ipc_handle_transfer);

@@ -1837,7 +1837,7 @@ static void tcp_flush(vibeos_inet_t *net, vibeos_inet_socket_t *s) {
         }
         off = s->snd_nxt - s->snd_una;
         if (tcp_send_seg(net, s, TCP_ACK | TCP_PSH, s->snd_nxt, s->tx + s->tx_head + off, n) != 0) {
-            return;   /* refused below: the retransmit timer will try again */
+            break;    /* refused below: the timer, armed here, will try again */
         }
         s->snd_nxt += n;
         unsent -= n;

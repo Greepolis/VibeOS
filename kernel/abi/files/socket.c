@@ -367,6 +367,7 @@ static long in_sendmsg(vibeos_file_t *f, vibeos_msg_t *m) {
         } else if (m->addr && m->addr->family != VIBEOS_SA_NONE) {
             return -VIBEOS_EAFNOSUPPORT;
         }
+    again:
         if ((sock = vibeos_sockfile_stable(f)) < 0) {
             return -VIBEOS_EBADF;
         }
@@ -386,6 +387,14 @@ static long in_sendmsg(vibeos_file_t *f, vibeos_msg_t *m) {
         }
         n = vibeos_inet_sendto(ks_net(), sock, g_bounce, (uint32_t)total, ip, port);
         ks_unlock(ks_net_lock());
+        if (n == -VIBEOS_INET_EAGAIN) {
+            /* The card has no buffer free: waited for here, where the network's
+             * lock is not held (#121). */
+            if ((n = socket_wait(f, m->flags, -VIBEOS_RESTART_CALL, deadline)) == 0) {
+                goto again;
+            }
+            return n;
+        }
         return n < 0 ? inet_errno(n) : n;
     }
     while (sent < total || total == 0u) {

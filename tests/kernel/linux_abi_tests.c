@@ -4287,6 +4287,20 @@ static void t_sockopt_linux(void) {
     *len = 4;
     expect(SYS5(54, (uint64_t)u, 0, 11 /* IP_RECVERR */, val, 4) == 0 && (*v = 0) == 0 &&
                SYS5(55, (uint64_t)u, 0, 11, val, lenp) == 0 && *v == 1 &&
+    /* The card full (#121): waited for, or EAGAIN for who may not wait. */
+    {
+        uint32_t sent = kf_net_udp_sent(0);
+        uint64_t t0 = ks_ticks();
+
+        kf_net_refuse(3);
+        expect(SYS3(1, (uint64_t)u, val, 4) == 4 && kf_net_udp_sent(0) == sent + 1u && ks_ticks() - t0 >= 3u,
+               "a datagram waits for the card to have room, and goes once");
+        kf_net_refuse(1);
+        expect(SYS6(44, (uint64_t)u, val, 4, 0x40 /* MSG_DONTWAIT */, 0, 0) == -VIBEOS_EAGAIN &&
+                   kf_net_udp_sent(0) == sent + 1u,
+               "or is EAGAIN");
+        kf_net_refuse(0);
+    }
                SYS5(54, (uint64_t)d, 0, 11, val, 4) == -VIBEOS_EOPNOTSUPP,
            "IP_RECVERR, which glibc's resolver will not ask a server without (M-331)");
     d = SYS3(41, 2, 2, 0);

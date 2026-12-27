@@ -297,6 +297,8 @@ static volatile int g_tx_lock;
  * read. Transmit is reachable from a syscall (a socket write), so the bound
  * being asserted is exactly what the property asks for. */
 static uint64_t g_tx_timeouts;
+static uint64_t g_tx_full;       /* frames refused with every buffer in flight */
+static uint32_t g_tx_refused;    /* of those, since the last one taken */
 
 static void tx_lock(void) {
     while (__sync_lock_test_and_set(&g_tx_lock, 1)) {
@@ -358,36 +360,38 @@ static int tx_free_buf(void) {
 
 /* Hand one Ethernet frame to the device, and do not wait for it (M-281).
  *
- * Every frame used to be waited for, under this lock and the network's: up to
- * twenty million pauses with the timer off, for each frame, and every core that
- * wanted the network behind it. Now the wait is only for a buffer, when all
- * sixteen are the device's, and with the same bound: two million was below what
- * the device needs under TCG (forty-two timeouts in one boot), and fifty held
- * the lock past the boot gate's patience. A frame refused is a frame lost, as
- * on any wire. */
+ * Nor for a buffer, when all sixteen are the device's (#121): the caller holds
+ * the network's lock, and a wait here of up to twenty million pauses was a wait
+ * for every core that wanted the network. The frame is refused with -1, which is
+ * the stack's EAGAIN: a datagram's sender waits without the lock and asks again,
+ * and TCP sends when an acknowledgement or its timer comes. */
 static int vnet_send(const void *frame, uint32_t len) {
     uint16_t slot;
     uint32_t i;
-    uint64_t spins = 0;
     int b, bad;
 
     if (!g_net_ready || !frame || len == 0u || len + VNET_HDR > VNET_BUF) {
-        return -1;
+        return -2;   /* the stack's EINVAL: asking again would not help */
     }
     tx_lock();
     bad = tx_reap();
-    while ((b = tx_free_buf()) < 0) {
-        if (++spins > 20000000ull) {
+    b = tx_free_buf();
+    if (b < 0) {
+        /* A blocked sender asks once a tick: two hundred refusals with not one
+         * buffer given back between them is a device that has stopped. */
+        int stuck = ++g_tx_refused == 200u;
+
+        g_tx_full++;
+        if (stuck) {
             g_tx_timeouts++;
-            /* The lock back before anything else: held here, one stuck device
-             * would be a dead network. */
-            tx_unlock();
-            vibeos_x86_64_serial_puts("[VNET] transmit timeout\n");
-            return -1;
         }
-        __asm__ __volatile__("pause" ::: "memory");
-        bad |= tx_reap();
+        tx_unlock();
+        if (stuck) {
+            vibeos_x86_64_serial_puts("[VNET] transmit timeout\n");
+        }
+        return -1;
     }
+    g_tx_refused = 0;
     for (i = 0; i < VNET_HDR; i++) {
         g_tx_buf[b][i] = 0;                 /* no offload flags, no GSO */
     }
@@ -489,6 +493,8 @@ static void vnet_report(vibeos_dev_write_fn out, void *ctx) {
     vibeos_devline_hex(&l, g_rx_frames);
     vibeos_devline_str(&l, " net_tx_timeouts=");
     vibeos_devline_hex(&l, g_tx_timeouts);
+    vibeos_devline_str(&l, " tx_full=");
+    vibeos_devline_hex(&l, g_tx_full);
     vibeos_devline_end(&l, out, ctx);
 }
 
