@@ -469,7 +469,7 @@ static uint32_t src_for(const vibeos_inet_t *net, uint32_t dst) {
     return (dst >> 24) == 127u ? 0x7F000001u : net->ip;
 }
 
-/* A loopback packet waits for the next poll (see vibeos_inet_t's ring). */
+/* A loopback packet waits for vibeos_inet_loop (see vibeos_inet_t's ring). */
 static int loop_queue(vibeos_inet_t *net, const uint8_t *ip, uint32_t len) {
     uint32_t slot;
 
@@ -2825,6 +2825,24 @@ int vibeos_inet_input(vibeos_inet_t *net, const void *frame, uint32_t len) {
 
 /* ---- timers -------------------------------------------------------------- */
 
+/* Loopback: what was sent to this machine since it was last delivered, and what
+ * that provokes, up to a bound - each packet copied out of its slot first,
+ * because the answer it provokes takes a slot of its own. */
+uint32_t vibeos_inet_loop(vibeos_inet_t *net) {
+    uint32_t budget = 4u * VIBEOS_INET_LOOP_SLOTS, done = 0;
+
+    while (net && net->loop_count != 0u && done < budget) {
+        uint32_t len = net->loop[net->loop_head].len;
+
+        bcopy_n(net->loop_rx, net->loop[net->loop_head].pkt, len);
+        net->loop_head = (net->loop_head + 1u) % VIBEOS_INET_LOOP_SLOTS;
+        net->loop_count--;
+        ip_input(net, net->loop_rx, len, 1);
+        done++;
+    }
+    return done;
+}
+
 void vibeos_inet_poll(vibeos_inet_t *net, uint64_t now_ms) {
     uint32_t i;
 
@@ -2833,21 +2851,7 @@ void vibeos_inet_poll(vibeos_inet_t *net, uint64_t now_ms) {
     }
     net->now_ms = now_ms;
 
-    /* Loopback: what was sent to this machine since the last poll, and what
-     * that provokes, up to a bound - each packet copied out of its slot first,
-     * because the answer it provokes takes a slot of its own. */
-    {
-        uint32_t budget = 4u * VIBEOS_INET_LOOP_SLOTS;
-
-        while (net->loop_count != 0u && budget-- != 0u) {
-            uint32_t len = net->loop[net->loop_head].len;
-
-            bcopy_n(net->loop_rx, net->loop[net->loop_head].pkt, len);
-            net->loop_head = (net->loop_head + 1u) % VIBEOS_INET_LOOP_SLOTS;
-            net->loop_count--;
-            ip_input(net, net->loop_rx, len, 1);
-        }
-    }
+    (void)vibeos_inet_loop(net);
 
     if (net->policy) {
         (void)vibeos_net_policy_expire_flows(net->policy, now_ms, 60000ull);

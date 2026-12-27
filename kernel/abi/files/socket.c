@@ -40,6 +40,18 @@ static void socket_wait_tick(void) {
     ks_idle();
 }
 
+/* Done with the stack. What the call sent to this machine itself is delivered on
+ * the way out, now that the sender has finished with its socket: it waited for
+ * the next tick, ten milliseconds a datagram (M-346). */
+static void net_unlock(void) {
+    uint32_t came = vibeos_inet_loop(ks_net());
+
+    ks_unlock(ks_net_lock());
+    if (came != 0u) {
+        ks_wake_waiters();
+    }
+}
+
 /* One more look later, or a reason not to wait: a socket that may not block -
  * O_NONBLOCK, or MSG_DONTWAIT for this call - says EAGAIN, as does a wait past
  * the program's SO_RCVTIMEO or SO_SNDTIMEO (`deadline`, 0 for none), and a
@@ -78,7 +90,7 @@ int vibeos_sockfile_stable(const vibeos_file_t *f) {
     if (!ok) {
         net->sock_fd_aba++;
     }
-    ks_unlock(ks_net_lock());
+    net_unlock();
     return ok ? f->sock : -1;
 }
 
@@ -184,7 +196,7 @@ static long in_bind(vibeos_file_t *f, const vibeos_sockaddr_t *a) {
     ks_lock(ks_net_lock(), __func__);
     (void)vibeos_inet_set_reuse(ks_net(), sock, in_reuse(f), in_uid());
     r = vibeos_inet_bind_addr(ks_net(), sock, a->ip, a->port);
-    ks_unlock(ks_net_lock());
+    net_unlock();
     return r == 0 ? 0 : inet_errno(r);
 }
 
@@ -204,7 +216,7 @@ static long in_listen(vibeos_file_t *f, int backlog) {
     if (r == 0) {
         r = vibeos_inet_set_backlog(ks_net(), sock, backlog);
     }
-    ks_unlock(ks_net_lock());
+    net_unlock();
     return r == 0 ? 0 : inet_errno(r);
 }
 
@@ -220,7 +232,7 @@ static long in_connect(vibeos_file_t *f, const vibeos_sockaddr_t *a) {
     if (a->family == VIBEOS_SA_NONE && f->sk_type == VIBEOS_SOCK_DGRAM) {
         ks_lock(ks_net_lock(), __func__);
         ks_net()->sockets[sock].udp_peer = 0;   /* AF_UNSPEC: forget the peer */
-        ks_unlock(ks_net_lock());
+        net_unlock();
         return 0;
     }
     if (a->family != VIBEOS_SA_INET) {
@@ -238,14 +250,14 @@ static long in_connect(vibeos_file_t *f, const vibeos_sockaddr_t *a) {
      * (#68). */
     if ((__atomic_load_n(&f->sk_flags, __ATOMIC_ACQUIRE) & VIBEOS_SKF_DONTROUTE) &&
         !vibeos_inet_on_link(ks_net(), a->ip)) {
-        ks_unlock(ks_net_lock());
+        net_unlock();
         return -VIBEOS_ENETUNREACH;
     }
     st = vibeos_inet_socket_state(ks_net(), sock);
     r = (f->sk_type == VIBEOS_SOCK_STREAM && st == VIBEOS_TCP_SYN_SENT)
             ? -VIBEOS_INET_EAGAIN   /* one under way already */
             : vibeos_inet_connect(ks_net(), sock, a->ip, a->port);
-    ks_unlock(ks_net_lock());
+    net_unlock();
     if (r == -VIBEOS_INET_EAGAIN) {
         return -VIBEOS_EALREADY;
     }
@@ -266,7 +278,7 @@ static long in_connect(vibeos_file_t *f, const vibeos_sockaddr_t *a) {
         }
         ks_lock(ks_net_lock(), __func__);
         st = vibeos_inet_socket_state(ks_net(), sock);
-        ks_unlock(ks_net_lock());
+        net_unlock();
         if (st == VIBEOS_TCP_ESTABLISHED || st == VIBEOS_TCP_CLOSE_WAIT) {
             return 0;
         }
@@ -298,7 +310,7 @@ static long in_accept(vibeos_file_t *f, uint32_t owner, vibeos_file_t **child_ou
         }
         ks_lock(ks_net_lock(), __func__);
         child = vibeos_inet_accept(ks_net(), sock);
-        ks_unlock(ks_net_lock());
+        net_unlock();
         if (child >= 0) {
             break;
         }
@@ -321,12 +333,12 @@ static long in_accept(vibeos_file_t *f, uint32_t owner, vibeos_file_t **child_ou
     /* The child was made by the stack and is owned by nobody; without an owner,
      * process exit never releases it (M-031). */
     (void)vibeos_inet_socket_set_owner(ks_net(), child, owner);
-    ks_unlock(ks_net_lock());
+    net_unlock();
     c = vibeos_open_socket(child);
     if (!c) {
         ks_lock(ks_net_lock(), __func__);
         (void)vibeos_inet_close(ks_net(), child);
-        ks_unlock(ks_net_lock());
+        net_unlock();
         return -VIBEOS_ENFILE;
     }
     vibeos_sockopt_init(c, VIBEOS_SOCK_STREAM, VIBEOS_SA_INET);
@@ -373,20 +385,20 @@ static long in_sendmsg(vibeos_file_t *f, vibeos_msg_t *m) {
         }
         ks_lock(ks_net_lock(), __func__);
         if ((ip == 0u && port == 0u) && !ks_net()->sockets[sock].udp_peer) {
-            ks_unlock(ks_net_lock());
+            net_unlock();
             return -VIBEOS_EDESTADDRREQ;
         }
         if (ip != 0u && (__atomic_load_n(&f->sk_flags, __ATOMIC_ACQUIRE) & VIBEOS_SKF_DONTROUTE) &&
             !vibeos_inet_on_link(ks_net(), ip)) {
-            ks_unlock(ks_net_lock());
+            net_unlock();
             return -VIBEOS_ENETUNREACH;   /* SO_DONTROUTE, as at connect (#68) */
         }
         if (iov_copy(m, 0, g_bounce, total, 0) != 0) {
-            ks_unlock(ks_net_lock());
+            net_unlock();
             return -VIBEOS_EFAULT;
         }
         n = vibeos_inet_sendto(ks_net(), sock, g_bounce, (uint32_t)total, ip, port);
-        ks_unlock(ks_net_lock());
+        net_unlock();
         if (n == -VIBEOS_INET_EAGAIN) {
             /* The card has no buffer free: waited for here, where the network's
              * lock is not held (#121). */
@@ -412,17 +424,17 @@ static long in_sendmsg(vibeos_file_t *f, vibeos_msg_t *m) {
 
             if (st != VIBEOS_TCP_ESTABLISHED && st != VIBEOS_TCP_CLOSE_WAIT &&
                 !ks_net()->sockets[sock].fin_queued && !ks_net()->sockets[sock].reset) {
-                ks_unlock(ks_net_lock());
+                net_unlock();
                 /* Never connected, or not yet: Linux's tcp_sendmsg says EPIPE. */
                 return sent ? (long)sent : socket_epipe(m->flags);
             }
         }
         if (iov_copy(m, sent, g_bounce, chunk, 0) != 0) {
-            ks_unlock(ks_net_lock());
+            net_unlock();
             return sent ? (long)sent : -VIBEOS_EFAULT;
         }
         n = total == 0u ? 0 : vibeos_inet_send(ks_net(), sock, g_bounce, (uint32_t)chunk);
-        ks_unlock(ks_net_lock());
+        net_unlock();
         if (n == -VIBEOS_INET_EPIPE || n == -VIBEOS_INET_ECONNRESET) {
             return sent ? (long)sent : (n == -VIBEOS_INET_EPIPE ? socket_epipe(m->flags) : -VIBEOS_ECONNRESET);
         }
@@ -495,7 +507,7 @@ static long in_recvmsg(vibeos_file_t *f, vibeos_msg_t *m) {
 
             if (st == VIBEOS_TCP_LISTEN || (st == VIBEOS_TCP_CLOSED && !ks_net()->sockets[sock].reset &&
                                             !ks_net()->sockets[sock].fin_received)) {
-                ks_unlock(ks_net_lock());
+                net_unlock();
                 return got ? (long)got : -VIBEOS_ENOTCONN;
             }
             n = vibeos_inet_recv_ex(ks_net(), sock, g_bounce, (uint32_t)want, 1);
@@ -505,7 +517,7 @@ static long in_recvmsg(vibeos_file_t *f, vibeos_msg_t *m) {
                 (void)vibeos_inet_recv_ex(ks_net(), sock, g_bounce, (uint32_t)n, 0);
             }
         }
-        ks_unlock(ks_net_lock());
+        net_unlock();
         if (faulted) {
             return got ? (long)got : -VIBEOS_EFAULT;
         }
@@ -545,7 +557,7 @@ static long in_shutdown(vibeos_file_t *f, int how) {
     }
     ks_lock(ks_net_lock(), __func__);
     r = vibeos_inet_shutdown(ks_net(), sock, bits);
-    ks_unlock(ks_net_lock());
+    net_unlock();
     return r == 0 ? 0 : inet_errno(r);
 }
 
@@ -559,7 +571,7 @@ static long in_name(vibeos_file_t *f, int peer, vibeos_sockaddr_t *out) {
     }
     ks_lock(ks_net_lock(), __func__);
     has = vibeos_inet_names(ks_net(), sock, &lip, &lport, &rip, &rport);
-    ks_unlock(ks_net_lock());
+    net_unlock();
     if (has < 0) {
         return -VIBEOS_EBADF;
     }
@@ -581,13 +593,13 @@ static long in_setopt(vibeos_file_t *f, int opt, const void *val, uint32_t len) 
         (sock = vibeos_sockfile_stable(f)) >= 0) {
         ks_lock(ks_net_lock(), __func__);
         (void)vibeos_inet_set_reuse(ks_net(), sock, in_reuse(f), in_uid());
-        ks_unlock(ks_net_lock());
+        net_unlock();
     }
     if (r == 0 && opt == VIBEOS_SO_KEEPALIVE && (sock = vibeos_sockfile_stable(f)) >= 0) {
         ks_lock(ks_net_lock(), __func__);
         vibeos_inet_set_keepalive(ks_net(), sock,
                                   (__atomic_load_n(&f->sk_flags, __ATOMIC_ACQUIRE) & VIBEOS_SKF_KEEPALIVE) != 0u);
-        ks_unlock(ks_net_lock());
+        net_unlock();
     }
     return r;
 }
@@ -626,7 +638,7 @@ static long in_getopt(vibeos_file_t *f, int opt, void *val, uint32_t *len) {
             f->sk_err = 0;
         }
     }
-    ks_unlock(ks_net_lock());
+    net_unlock();
     *(int32_t *)val = v;
     *len = sizeof(v);
     return 0;
@@ -700,7 +712,7 @@ static uint32_t socket_ready(vibeos_file_t *f) {
     }
     ks_lock(ks_net_lock(), __func__);
     in = vibeos_inet_ready(ks_net(), sock);
-    ks_unlock(ks_net_lock());
+    net_unlock();
     r |= (in & VIBEOS_INET_READY_IN) ? VIBEOS_READY_IN : 0u;
     r |= (in & VIBEOS_INET_READY_OUT) ? VIBEOS_READY_OUT : 0u;
     r |= (in & VIBEOS_INET_READY_HUP) ? VIBEOS_READY_HUP : 0u;
@@ -717,7 +729,7 @@ static void socket_release(vibeos_file_t *f) {
     if (vibeos_sockfile_stable(f) >= 0) {
         ks_lock(ks_net_lock(), __func__);
         (void)vibeos_inet_close(ks_net(), f->sock);
-        ks_unlock(ks_net_lock());
+        net_unlock();
     }
     f->sock = -1;
 }
@@ -746,7 +758,7 @@ vibeos_file_t *vibeos_open_socket(int sock) {
     f->sock = sock;
     f->sock_gen = ks_net()->sockets[sock].gen;
     f->sk_type = ks_net()->sockets[sock].type == VIBEOS_INET_SOCK_TCP ? VIBEOS_SOCK_STREAM : VIBEOS_SOCK_DGRAM;
-    ks_unlock(ks_net_lock());
+    net_unlock();
     vibeos_sockopt_init(f, f->sk_type, VIBEOS_SA_INET);
     return f;
 }
@@ -765,7 +777,7 @@ vibeos_file_t *vibeos_sockfile_create(int kind, uint32_t owner, long *err) {
         (void)vibeos_inet_close(ks_net(), s);
         s = -1;
     }
-    ks_unlock(ks_net_lock());
+    net_unlock();
     if (s < 0) {
         *err = -VIBEOS_ENOBUFS;
         return 0;
@@ -774,7 +786,7 @@ vibeos_file_t *vibeos_sockfile_create(int kind, uint32_t owner, long *err) {
     if (!f) {
         ks_lock(ks_net_lock(), __func__);
         (void)vibeos_inet_close(ks_net(), s);
-        ks_unlock(ks_net_lock());
+        net_unlock();
         *err = -VIBEOS_ENFILE;
         return 0;
     }

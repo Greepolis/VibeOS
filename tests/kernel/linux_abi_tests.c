@@ -4368,17 +4368,20 @@ static void t_sockopt_linux(void) {
 /* ---- L5: loopback -------------------------------------------------------------------- */
 
 /* A process talking to itself over TCP and UDP through 127.0.0.1, as every
- * LTP socket test does. The packets wait for the stack's poll, which the fake's
- * wait runs as the machine's tick does. */
+ * LTP socket test does. The packets are delivered as each call lets go of the
+ * stack. */
 static void t_loopback(void) {
     int me = fresh(90);   /* first: it empties the user arena the allocations below come from */
     uint64_t sa = kf_ualloc(16), out = kf_ualloc(16), lenp = kf_ualloc(4), buf = kf_ualloc(64);
     int32_t *len = (int32_t *)kf_uptr(lenp);
     const uint8_t *o = (const uint8_t *)kf_uptr(out);
     long l, c, a, u1, u2;
+    uint64_t began;
+    uint32_t wakes;
 
     (void)me;
     kf_net_up(0x0A00020Fu, 0x0A000202u);
+    began = ks_ticks();
     l = SYS3(41, 2, 1, 0);
     put_sin(sa, 0x7F000001u, 6000);
     expect(SYS3(49, (uint64_t)l, sa, 16) == 0 && SYS2(50, (uint64_t)l, 4) == 0, "a listener on 127.0.0.1");
@@ -4390,6 +4393,7 @@ static void t_loopback(void) {
            "accept takes it, from 127.0.0.1");
     expect(SYS3(1, (uint64_t)c, ustr("loop"), 4) == 4 && SYS3(0, (uint64_t)a, buf, 64) == 4 &&
            memcmp(kf_uptr(buf), "loop", 4) == 0, "bytes cross a loopback connection");
+    expect(ks_ticks() == began, "connected, accepted and read without waiting for a tick (M-346)");
     *len = 16;
     expect(SYS3(51, (uint64_t)c, out, lenp) == 0 && o[4] == 127 && o[7] == 1,
            "the client's own name is 127.0.0.1, where its packets leave from");
@@ -4424,8 +4428,7 @@ static void t_loopback(void) {
                 if (r > 0) {
                     got += (uint32_t)r;
                 } else {
-                    /* A loopback packet waits for the timer's poll: let the
-                     * clock move, as a blocking read would. */
+                    /* Let the clock move, as a blocking read would. */
                     uint64_t ts = kf_ualloc(16);
 
                     ((int64_t *)kf_uptr(ts))[0] = 0;
@@ -4451,8 +4454,10 @@ static void t_loopback(void) {
     u1 = SYS3(41, 2, 2, 0);
     u2 = SYS3(41, 2, 2, 0);
     put_sin(sa, 0x7F000001u, 6002);
+    wakes = kf_wakes();
     expect(SYS3(49, (uint64_t)u1, sa, 16) == 0 && SYS6(44, (uint64_t)u2, ustr("dgram"), 5, 0, sa, 16) == 5,
            "a datagram to 127.0.0.1");
+    expect(kf_wakes() != wakes, "whoever waits for it is woken (M-346)");
     *len = 16;
     expect(SYS6(45, (uint64_t)u1, buf, 64, 0, out, lenp) == 5 && o[4] == 127 && o[7] == 1,
            "arrives, from 127.0.0.1");

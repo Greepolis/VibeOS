@@ -297,7 +297,7 @@ typedef struct vibeos_inet {
 
     /* Loopback (docs/abi/ L5): a packet for 127.0.0.0/8 or for this machine's
      * own address never reaches the device. It waits here, whole, and the
-     * next vibeos_inet_poll feeds it to the input path - not at once, because
+     * next vibeos_inet_loop feeds it to the input path - not at once, because
      * the sender is in the middle of changing the very socket a reply would be
      * matched against (connect sends its SYN before it is SYN_SENT's to
      * answer). A full ring drops, as a wire would, and TCP sends again. */
@@ -324,6 +324,10 @@ void vibeos_inet_set_policy(vibeos_inet_t *net, vibeos_net_policy_t *policy);
 
 /* Feed one received Ethernet frame. Returns 0 if it was consumed. */
 int vibeos_inet_input(vibeos_inet_t *net, const void *frame, uint32_t len);
+
+/* Deliver what this machine sent to itself. For a caller that has finished with
+ * the stack and still holds its lock; the poll does it too. How many packets. */
+uint32_t vibeos_inet_loop(vibeos_inet_t *net);
 
 /* Advance time: ARP expiry, TCP retransmission, DHCP retries. */
 void vibeos_inet_poll(vibeos_inet_t *net, uint64_t now_ms);
