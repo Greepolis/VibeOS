@@ -2100,6 +2100,7 @@ void vibeos_x86_64_hw_early_init(const vibeos_boot_info_t *boot_info) {
         __asm__ __volatile__("movq %0, %%cr4" :: "r"(cr4));
     }
     hw_cr0_setup();
+    hw_cr4_harden();
     vibeos_x86_64_serial_puts("[HW] early init: loading GDT\n");
     hw_load_gdt(0);
     vibeos_x86_64_serial_puts("[HW] GDT loaded (CS=0x08 DS=0x10)\n");

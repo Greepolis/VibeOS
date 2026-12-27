@@ -302,6 +302,63 @@ void hw_sched_point(const char *where) {
      * missing is the check that would notice if something started. */
 }
 
+/* ---- what a memory defect finds in its way (M-176, M-306) ---------------- */
+
+/* Set by entry.s. */
+uint64_t __stack_chk_guard;
+static uint32_t g_smep_cpus, g_umip_cpus;
+
+/* Called by a function that finds its canary changed on the way out: something
+ * in it, or that it called, wrote past an array. Its return address is not to
+ * be used, so the machine stops, naming the function. */
+__attribute__((noreturn)) void __stack_chk_fail(void);
+void __stack_chk_fail(void) {
+    vibeos_x86_64_serial_lock();
+    vibeos_x86_64_serial_puts("[HW] stack canary changed, found by rip=0x");
+    vibeos_x86_64_serial_print_hex((uint64_t)(uintptr_t)__builtin_return_address(0));
+    vibeos_x86_64_serial_puts("\n");
+    vibeos_x86_64_serial_unlock();
+    hw_panic("a kernel function wrote past the end of an array on its stack");
+    for (;;) {
+        __asm__ __volatile__("cli; hlt");
+    }
+}
+
+/* SMEP: ring 0 executes no page a program can write its code in. UMIP: ring 3
+ * cannot read where the descriptor tables are. Where the processor has them. */
+void hw_cr4_harden(void) {
+    uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
+    uint64_t cr4;
+
+    __asm__ __volatile__("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+    if (eax < 7u) {
+        return;
+    }
+    eax = 7u;
+    ecx = 0;
+    __asm__ __volatile__("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+    __asm__ __volatile__("movq %%cr4, %0" : "=r"(cr4));
+    cr4 |= (ebx & (1u << 7)) ? 1ull << 20 : 0u;
+    cr4 |= (ecx & (1u << 2)) ? 1ull << 11 : 0u;
+    __asm__ __volatile__("movq %0, %%cr4" :: "r"(cr4));
+    /* Counted from the register, not from what was asked. */
+    __asm__ __volatile__("movq %%cr4, %0" : "=r"(cr4));
+    __atomic_add_fetch(&g_smep_cpus, (uint32_t)(cr4 >> 20) & 1u, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_umip_cpus, (uint32_t)(cr4 >> 11) & 1u, __ATOMIC_RELAXED);
+}
+
+void hw_hardening_report(void) {
+    vibeos_x86_64_serial_lock();
+    vibeos_x86_64_serial_puts("[HW] HARDENING canary=0x");
+    vibeos_x86_64_serial_print_hex(__stack_chk_guard != 0u ? 1u : 0u);   /* not its value */
+    vibeos_x86_64_serial_puts(" smep_cpus=0x");
+    vibeos_x86_64_serial_print_hex(__atomic_load_n(&g_smep_cpus, __ATOMIC_RELAXED));
+    vibeos_x86_64_serial_puts(" umip_cpus=0x");
+    vibeos_x86_64_serial_print_hex(__atomic_load_n(&g_umip_cpus, __ATOMIC_RELAXED));
+    vibeos_x86_64_serial_puts("\n");
+    vibeos_x86_64_serial_unlock();
+}
+
 void hw_panic(const char *why) {
     /* The medium first, before anything else this function does.
      *

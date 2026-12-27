@@ -62,6 +62,27 @@ _start:
     # RDX is unused (set to 0 by bootloader)
     
 .call_kmain:
+    # The stack canary, before any C function reads it (M-306): the counter
+    # and RDRAND where there is one, spread over the word, with a zero byte
+    # where a string that ran over would have to write one. One for the machine,
+    # because a task leaves a function on another core than it entered it on.
+    mov $1, %eax
+    xor %ecx, %ecx
+    cpuid
+    xor %r8d, %r8d
+    bt $30, %ecx
+    jnc 1f
+    rdrand %r8
+1:
+    rdtsc
+    shl $32, %rdx
+    or %rdx, %rax
+    xor %r8, %rax
+    movabs $0x9E3779B97F4A7C15, %rcx
+    imul %rcx, %rax
+    xor %al, %al
+    mov %rax, __stack_chk_guard(%rip)
+
     xor %rdx, %rdx
 
     # Bring up real GDT/IDT/paging/scheduler before entering the C kernel.

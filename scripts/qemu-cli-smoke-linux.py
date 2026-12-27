@@ -1714,6 +1714,9 @@ def main():
                 # running the same thing. Verification has to be at least as
                 # harsh as the gate it is meant to predict.
                 "-accel", "tcg",
+                # QEMU's default processor, and the two protections the kernel
+                # turns on where it finds them (M-176).
+                "-cpu", "qemu64,+smep,+umip",
                 "-machine", "q35",
                 "-m", "512M",
                 # Four cores: the kernel is SMP, so the smoke must exercise it.
@@ -2709,6 +2712,11 @@ def main():
             mwh = re.search(r"waits_held=0x([0-9a-f]{16})", text)
             if mwh is None or int(mwh.group(1), 16) == 0:
                 problems.append("no_wait_was_held")
+            mhd = re.search(r"\[HW\] HARDENING canary=0x([0-9a-f]{16}) smep_cpus=0x([0-9a-f]{16}) "
+                            r"umip_cpus=0x([0-9a-f]{16})", text)
+            if mhd is None or int(mhd.group(1), 16) != 1 or \
+                    int(mhd.group(2), 16) != EXPECTED_CPUS or int(mhd.group(3), 16) != EXPECTED_CPUS:
+                problems.append("cpu_hardening_off")
             # kept_for_mount_lock (M-146's guard) is reported and not asserted.
             # It was, for a day: five to twelve on each of six local boots run
             # three at a time, and zero on every single boot CI ran - a tick

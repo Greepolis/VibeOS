@@ -570,6 +570,8 @@ void hw_spin_lock_named(hw_lock_t *lock, const char *fn);
 extern hw_cow_rec_t g_cow_ring[HW_COW_RING];
 void hw_sched_point(const char *where);
 void hw_panic(const char *why);
+void hw_cr4_harden(void);        /* this core's */
+void hw_hardening_report(void);  /* one line, once every core is up */
 int hw_page_put(uint64_t phys);
 uint64_t hw_read_cr3(void);
 void hw_write_cr3(uint64_t pml4_phys);

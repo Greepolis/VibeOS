@@ -77,11 +77,26 @@ target_compile_options(vibeos_kernel_core PRIVATE
 # around the flags - and both are on in every real build, so it would have
 # compiled to nothing while looking like a fix. That is this project's most
 # repeated defect and it very nearly went in.
+# What the machine's code is built with against its own defects (M-306): a canary
+# under every frame that has an array or gives a local's address away, in one
+# word entry.s fills - a task may leave a function on another core than it entered
+# it on, and gs is not the kernel's everywhere - and large frames touched page by
+# page, so that none steps over a stack's guard. And a warning is an error: gcc
+# only warns of what clang refuses.
+option(VIBEOS_WERROR "Warnings in the kernel image are errors" ON)
+set(VIBEOS_IMAGE_HARDENING -fstack-protector-strong -mstack-protector-guard=global -fstack-clash-protection)
+if(VIBEOS_WERROR)
+    list(APPEND VIBEOS_IMAGE_HARDENING -Werror)
+endif()
+# C only: clang says of an assembly file that these were not used, and under
+# -Werror that is a failed build.
+set(VIBEOS_IMAGE_HARDENING "$<$<COMPILE_LANGUAGE:C>:${VIBEOS_IMAGE_HARDENING}>")
+
 add_library(vibeos_kernel_core_image STATIC ${VIBEOS_KERNEL_CORE_SOURCES})
 target_include_directories(vibeos_kernel_core_image PUBLIC
     $<TARGET_PROPERTY:vibeos_kernel_core,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_options(vibeos_kernel_core_image PRIVATE
-    -Wall -Wextra -Wpedantic -ffreestanding -fno-stack-protector -mno-red-zone
+    -Wall -Wextra -Wpedantic -ffreestanding -mno-red-zone "${VIBEOS_IMAGE_HARDENING}"
     -ftrivial-auto-var-init=zero   # see vibeos_kernel's
     -mno-sse -mno-sse2 -mno-mmx -mno-80387)
 
@@ -640,7 +655,7 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
     # Real hardware bring-up sources (image-only, never linked into host tests).
     target_compile_options(vibeos_kernel PRIVATE
         -ffreestanding
-        -fno-stack-protector
+        "${VIBEOS_IMAGE_HARDENING}"
         -mno-red-zone
         # No vector registers in the kernel, which is what Linux does and for
         # the same reason. The kernel shares the register file with whatever

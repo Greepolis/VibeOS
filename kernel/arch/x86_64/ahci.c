@@ -27,15 +27,6 @@
 /* ---- PCI config space ---------------------------------------------------- */
 
 
-static inline void ah_outl(uint16_t p, uint32_t v) {
-    __asm__ __volatile__("outl %0,%1" :: "a"(v), "Nd"(p));
-}
-static inline uint32_t ah_inl(uint16_t p) {
-    uint32_t v;
-    __asm__ __volatile__("inl %1,%0" : "=a"(v) : "Nd"(p));
-    return v;
-}
-
 static uint32_t pci_read32(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off) {
     return hw_pci_cfg_read(bus, dev, fn, off);   /* one lock for 0xCF8 (M-205) */
 }

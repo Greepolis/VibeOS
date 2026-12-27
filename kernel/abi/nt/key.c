@@ -666,7 +666,7 @@ static int same_key(vibeos_reg_key_t a, vibeos_reg_key_t b) {
  * subtree. `what` 0: it is gone, which every watch on it is told. */
 static void watch_changed(vibeos_reg_key_t k, uint32_t what) {
     vibeos_reg_key_t at;
-    uint32_t i, up;
+    uint32_t i;
 
     for (i = 0; i < WATCHES; i++) {
         const vibeos_file_t *f = g_watch[i].f;
@@ -675,7 +675,7 @@ static void watch_changed(vibeos_reg_key_t k, uint32_t what) {
             continue;
         }
         at = k;
-        for (up = 0; !same_key(at, key_of(f)); up++) {
+        while (!same_key(at, key_of(f))) {
             if (what == 0u || !(f->nt_watch & WATCH_SUBTREE) || vibeos_reg_parent(at, &at) != VIBEOS_STATUS_SUCCESS) {
                 break;
             }

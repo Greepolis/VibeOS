@@ -116,6 +116,7 @@ void vibeos_x86_64_ap_main(void) {
     hw_load_gdt(idx);
     hw_load_idt_only();
     hw_cr0_setup();
+    hw_cr4_harden();
     hw_enable_syscall();
     vibeos_x86_64_lapic_enable(0xFFu);
     cpu->lapic_id = vibeos_x86_64_lapic_id();
@@ -262,6 +263,7 @@ void hw_smp_bringup(void) {
     }
 
     vibeos_x86_64_serial_lock();
+    hw_hardening_report();
     vibeos_x86_64_serial_puts("[SMP] SMP_OK: cpus online=0x");
     vibeos_x86_64_serial_print_hex(g_cpu_online_count);
     vibeos_x86_64_serial_puts("\n");
