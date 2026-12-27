@@ -10,7 +10,5 @@
 
 ### a renamed working directory is left behind
 --- old
-    if (r == 0 && a.node.is_dir) {
-        linux_paths_moved(a.path, b.path);
-    }
+        vibeos_paths_moved(a.path, b.path);
 +++ new

@@ -327,37 +327,27 @@ uint32_t vibeos_file_change_flags(vibeos_file_t *f, uint32_t clear, uint32_t set
     return old;
 }
 
+int vibeos_file_paths_fit(const char *from, const char *to) {
+    int fit = 1;
+    uint32_t i;
+
+    lock();
+    for (i = 0; fit && i < VIBEOS_FILE_MAX; i++) {
+        if (g_files[i].ops != 0) {
+            fit = vibeos_path_follow(g_files[i].path, sizeof(g_files[i].path), from, to, 0) >= 0;
+        }
+    }
+    unlock();
+    return fit;
+}
+
 void vibeos_file_paths_moved(const char *from, const char *to) {
     uint32_t i;
 
     lock();
     for (i = 0; i < VIBEOS_FILE_MAX; i++) {
-        vibeos_file_t *f = &g_files[i];
-        char out[VIBEOS_FILE_PATH];
-        uint32_t n = 0, k = 0;
-
-        if (f->ops == 0 || f->path[0] == 0) {
-            continue;
-        }
-        while (from[n] && from[n] == f->path[n]) {
-            n++;
-        }
-        if (from[n] != 0 || (f->path[n] != 0 && f->path[n] != '/')) {
-            continue;
-        }
-        while (to[k] && k + 1u < sizeof(out)) {
-            out[k] = to[k];
-            k++;
-        }
-        while (f->path[n] && k + 1u < sizeof(out)) {
-            out[k++] = f->path[n++];
-        }
-        if (f->path[n] != 0) {
-            continue;   /* would not fit: left as it was */
-        }
-        out[k] = 0;
-        for (n = 0; n <= k; n++) {
-            f->path[n] = out[n];
+        if (g_files[i].ops != 0) {
+            (void)vibeos_path_follow(g_files[i].path, sizeof(g_files[i].path), from, to, 1);
         }
     }
     unlock();

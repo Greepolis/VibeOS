@@ -232,4 +232,13 @@ typedef struct vibeos_procstate {
 void vibeos_mm_files_clear(vibeos_mm_t *m);
 void vibeos_mm_files_copy(vibeos_mm_t *dst, const vibeos_mm_t *src);
 
+/* kernel/abi/files/moved.c. A slot's state held (0: none, or being let go);
+ * under the scheduler's lock, given back with ks_procstate_put. */
+vibeos_procstate_t *vibeos_ps_hold(int slot);
+
+/* Before a rename: does every working directory, root and open description
+ * inside `from` still fit under `to`? And after it: they follow. */
+int vibeos_paths_fit(const char *from, const char *to);
+void vibeos_paths_moved(const char *from, const char *to);
+
 #endif

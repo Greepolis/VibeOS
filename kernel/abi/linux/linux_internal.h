@@ -199,7 +199,6 @@ long linux_rmdir_at(uint64_t dirfd, uint64_t path_uptr);
         } \
     } while (0)
 long linux_cwd(vibeos_procstate_t *ps, char *out);
-void linux_paths_moved(const char *from, const char *to);
 
 /* The release uname reports and /proc/version repeats: one string, so the two
  * cannot disagree. */
@@ -301,9 +300,9 @@ long linux_shm_unmap(uint64_t addr);
 uint32_t linux_shm_attached(uint32_t tag);
 
 /* A process's state, held for reading after the scheduler's lock is let go
- * (procsrc.c): 0 if the slot has none or it is being let go. Under the
+ * (abi/files/moved.c): 0 if the slot has none or it is being let go. Under the
  * scheduler's lock; given back with ks_procstate_put. */
-vibeos_procstate_t *linux_ps_hold(int slot);
+#define linux_ps_hold vibeos_ps_hold
 
 /* A file on /tmp that is gone with its last reference, under a name that
  * starts with `stem` (fs.c): what memfd_create and shmget make. */

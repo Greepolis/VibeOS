@@ -2592,6 +2592,23 @@ static void t_names_swapped(void) {
         (void)nt(VIBEOS_NT_NR_NtClose, h2, 0, 0, 0, 0);
     }
 
+    /* A directory renamed from here takes along who stands in it. */
+    {
+        uint64_t hd = 0;
+
+        expect(lsys(83, lstr("/tmp/stood"), 0755, 0) == 0 && lsys(80, lstr("/tmp/stood"), 0, 0) == 0 &&
+                   create_file(&hd, &info, VIBEOS_DELETE | VIBEOS_SYNCHRONIZE, "\\??\\C:\\tmp\\stood", 1, 0x21) ==
+                       ST(VIBEOS_STATUS_SUCCESS),
+               "a directory a process stands in, opened to be renamed");
+        len = rename_info(buf, "\\??\\C:\\tmp\\moved", 0);
+        expect(file_info(1, hd, buf, len, 10, &got) == ST(VIBEOS_STATUS_SUCCESS) &&
+                   strcmp(ks_ps(me)->cwd, "/tmp/moved") == 0,
+               "renamed, and the process stands in it still");
+        (void)nt(VIBEOS_NT_NR_NtClose, hd, 0, 0, 0, 0);
+        (void)lsys(80, lstr("/"), 0, 0);
+        (void)lsys(84, lstr("/tmp/moved"), 0, 0);
+    }
+
     /* Where a rename goes is where its path leads, a link in it included. */
     expect(lsys(83, lstr("/tmp/real"), 0755, 0) == 0 &&
                lsys(88 /* symlink */, lstr("/tmp/real"), lstr("/tmp/via"), 0) == 0 &&

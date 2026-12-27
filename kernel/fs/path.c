@@ -405,3 +405,38 @@ int vibeos_path_walk_as(const char *root, const char *base, const char *path, ui
     }
     return 0;
 }
+
+int vibeos_path_follow(char *p, uint32_t cap, const char *from, const char *to, int apply) {
+    uint32_t n = 0, head = 0, rest = 0, i;
+
+    if (p[0] == 0) {
+        return 0;
+    }
+    while (from[n] && from[n] == p[n]) {
+        n++;
+    }
+    if (from[n] != 0 || (p[n] != 0 && p[n] != '/')) {
+        return 0;
+    }
+    while (to[head]) {
+        head++;
+    }
+    while (p[n + rest]) {
+        rest++;
+    }
+    if (head + rest + 1u > cap) {
+        return -1;
+    }
+    if (apply) {
+        /* The rest first, from the end that is not written over. */
+        for (i = 0; i <= rest; i++) {
+            uint32_t k = head > n ? rest - i : i;
+
+            p[head + k] = p[n + k];
+        }
+        for (i = 0; i < head; i++) {
+            p[i] = to[i];
+        }
+    }
+    return 1;
+}

@@ -438,9 +438,9 @@ VIBEOS_FLK_OWNER_NT(f), 0u * nt_tgid(), key,
 
 ### a rename through a handle leaves the other descriptions behind (#181)
 --- old
-        vibeos_file_paths_moved(was, tw.path);
+        vibeos_paths_moved(was, tw.path);
 +++ new
-        vibeos_file_paths_moved(f->path, tw.path);
+        vibeos_paths_moved(f->path, tw.path);
 
 ### a missing directory is only a missing name
 --- old

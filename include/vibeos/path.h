@@ -72,6 +72,10 @@ typedef struct {
     int name_stale;
 } vibeos_path_t;
 
+/* `p`, if it is `from` or inside it, under `to`: 1 if it was - rewritten when
+ * `apply` - 0 if it is elsewhere, -1 if the new path does not fit in `cap`. */
+int vibeos_path_follow(char *p, uint32_t cap, const char *from, const char *to, int apply);
+
 #define VIBEOS_PATH_NOFOLLOW 0x1u /* a last component that is a link is the answer */
 #define VIBEOS_PATH_CREATE   0x2u /* a missing last component is an answer: exists = 0 */
 #define VIBEOS_PATH_SYMLINK_MAX 40u   /* Linux's MAXSYMLINKS */

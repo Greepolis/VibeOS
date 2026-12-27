@@ -1308,13 +1308,16 @@ static uint32_t nt_rename(vibeos_file_t *f, const char *to, int replace) {
             return VIBEOS_STATUS_NOT_SAME_DEVICE;
         }
         (void)vibeos_file_path_copy(f, was);
+        if (!vibeos_paths_fit(was, tw.path)) {
+            return VIBEOS_STATUS_NAME_TOO_LONG;
+        }
         r = vibeos_fs_rename_at(f->mnt, was + f->tail, &from, tw.tail, &tw.guard,
                                 replace ? 0u : VIBEOS_RENAME_NOREPLACE);
     }
     if (r == 0) {
         /* Not f->path: rewriting it in the middle, the descriptions after it
          * in the table were compared with the new name and left behind. */
-        vibeos_file_paths_moved(was, tw.path);
+        vibeos_paths_moved(was, tw.path);
         return VIBEOS_STATUS_SUCCESS;
     }
     return r == -VIBEOS_EEXIST ? VIBEOS_STATUS_OBJECT_NAME_COLLISION

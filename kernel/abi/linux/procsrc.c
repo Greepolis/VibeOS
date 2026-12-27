@@ -79,26 +79,6 @@ static int src_owner(uint32_t id) {
     return s < 0 ? -1 : src_leader(ks_id(s)->tgid);
 }
 
-/* A reference to a slot's process state, if it still has one with a reference
- * left to share; under the scheduler's lock. Given back with
- * ks_procstate_put. Shared with shm.c, which counts attachments the same way. */
-vibeos_procstate_t *linux_ps_hold(int slot) {
-    vibeos_procstate_t *ps = ks_ps(slot);
-    uint32_t r;
-
-    if (!ps) {
-        return 0;
-    }
-    r = __atomic_load_n(&ps->refs, __ATOMIC_ACQUIRE);
-    do {
-        if (r == 0u) {
-            return 0;   /* being let go: as if it had none */
-        }
-    } while (!__atomic_compare_exchange_n(&ps->refs, &r, r + 1u, 0, __ATOMIC_ACQ_REL,
-                                          __ATOMIC_ACQUIRE));
-    return ps;
-}
-
 /* Linux numbers a set's bits from signal 1; this kernel by signal. */
 static uint64_t src_sigset(uint64_t kernel_set) {
     return kernel_set >> 1;

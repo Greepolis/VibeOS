@@ -3915,6 +3915,33 @@ static void t_inotify(void) {
     expect(kf_lock_imbalance() == 0, "inotify released every lock it took");
 }
 
+/* A place a rename would make too long to keep (M-262). */
+static void t_rename_too_deep(void) {
+    char deep[256], longer[80];
+    uint64_t cwd;
+
+    (void)fresh(88);
+    cwd = kf_ualloc(256);
+    memset(deep, 0, sizeof(deep));
+    strcpy(deep, "/tmp/w/");
+    memset(deep + 7, 'a', 200);
+    memset(longer, 0, sizeof(longer));
+    strcpy(longer, "/tmp/");
+    memset(longer + 5, 'b', 60);
+    expect(SYS2(83, ustr("/tmp/w"), 0755) == 0 && SYS2(83, ustr(deep), 0755) == 0 && SYS1(80, ustr(deep)) == 0,
+           "a process stands deep in a directory");
+    expect(SYS2(82, ustr("/tmp/w"), ustr(longer)) == -VIBEOS_ENAMETOOLONG && SYS2(79, cwd, 256) > 0 &&
+               strcmp((const char *)kf_uptr(cwd), deep) == 0,
+           "a rename after which its place would not fit is refused, and it stands where it stood");
+    expect(SYS2(82, ustr("/tmp/w"), ustr("/tmp/v")) == 0 && SYS2(79, cwd, 256) > 0 &&
+               strncmp((const char *)kf_uptr(cwd), "/tmp/v/aaa", 10) == 0,
+           "one that fits is made, and it follows");
+    (void)SYS1(80, ustr("/"));
+    deep[5] = 'v';
+    (void)SYS1(84, ustr(deep));
+    (void)SYS1(84, ustr("/tmp/v"));
+}
+
 /* What L4 step 6's LTP run found. A process whose working directory is renamed
  * stands in it still (inotify02); a directory's own DELETE_SELF and MOVE_SELF
  * carry no IN_ISDIR, its other events do (inotify02, 04); /proc says inotify's
@@ -9968,6 +9995,7 @@ static void (*const g_handler_groups[])(void) = {
     t_loopback,
     t_unix,
     t_pool_shares,
+    t_rename_too_deep,
     t_inotify_ltp,
     t_futex_shared,
     t_pageinfo_kernel,

@@ -371,6 +371,7 @@ int vibeos_file_try_get(vibeos_file_t *f);
  * again (fchdir, the *at calls, fstat). Both absolute; the mount is the same, so
  * where the path inside the mount starts does not move. */
 void vibeos_file_paths_moved(const char *from, const char *to);
+int vibeos_file_paths_fit(const char *from, const char *to);   /* 0: one would be too long */
 
 /* Called with every description whose last reference has gone, before its type's
  * release and before the slot can be handed out again: whoever keeps pointers

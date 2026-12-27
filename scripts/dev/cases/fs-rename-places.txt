@@ -1,0 +1,22 @@
+# Who stands in a directory that is renamed (M-262). Caught by t_rename_too_deep
+# and t_inotify_ltp (linux_abi_tests.c) and nt_abi_tests.c's rename.
+#
+# Target source: kernel/abi/files/moved.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/abi/files/moved.c scripts/dev/cases/fs-rename-places.txt
+
+### a place that would not fit does not stop the rename
+--- old
+            fit = 0;
++++ new
+            fit = 1;
+
+### nobody follows
+--- old
+    (void)places_follow(from, to, 1);
++++ new
+    (void)places_follow(from, to, 0);
+
+### a renamed file's descriptions keep the old path (v7 review)
+--- old
+    vibeos_file_paths_moved(from, to);
++++ new

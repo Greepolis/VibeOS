@@ -55,12 +55,3 @@
     /* A link is made by name. A descriptor whose name now reaches something
 +++ new
     /* A link is made by name. A descriptor whose name now reaches something
-
-### a renamed file's descriptions keep the old path (v7 review)
---- old
-        vibeos_file_paths_moved(a.path, b.path);
-    }
-    return r;
-+++ new
-    }
-    return r;

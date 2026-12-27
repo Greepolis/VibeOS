@@ -220,14 +220,15 @@ static long linux_rename_at_once(uint64_t olddir, uint64_t old_uptr, uint64_t ne
     if ((r = linux_may_remove(&a)) != 0 || (r = b.exists ? linux_may_remove(&b) : linux_may_add(&b)) != 0) {
         return r;
     }
+    if (!vibeos_paths_fit(a.path, b.path)) {
+        return -VIBEOS_ENAMETOOLONG;
+    }
     r = vibeos_fs_rename_at(a.mnt, a.tail, &a.guard, b.tail, &b.guard,
                          (flags & LINUX_RENAME_NOREPLACE) ? VIBEOS_RENAME_NOREPLACE : 0u);
-    if (r == 0 && a.node.is_dir) {
-        linux_paths_moved(a.path, b.path);
-    } else if (r == 0) {
+    if (r == 0) {
         /* A file's descriptions follow it too: one left naming the old path
          * removed whatever came to be there on a delete-on-close (v7 review). */
-        vibeos_file_paths_moved(a.path, b.path);
+        vibeos_paths_moved(a.path, b.path);
     }
     return r;
 }
@@ -238,66 +239,6 @@ static long linux_rename_at(uint64_t olddir, uint64_t old_uptr, uint64_t newdir,
 
     LINUX_WALK_AGAIN(r, linux_rename_at_once(olddir, old_uptr, newdir, new_uptr, flags));
     return r;
-}
-
-/* A path that named something inside `from` names it inside `to` now; 0 if it
- * did not, or the new one would not fit. */
-static int linux_path_moved(char *p, uint32_t cap, const char *from, const char *to) {
-    char out[VIBEOS_PATH_MAX];
-    uint32_t n = 0, k = 0;
-
-    while (from[n] && from[n] == p[n]) {
-        n++;
-    }
-    if (from[n] != 0 || (p[n] != 0 && p[n] != '/')) {
-        return 0;
-    }
-    while (to[k] && k + 1u < sizeof(out)) {
-        out[k] = to[k];
-        k++;
-    }
-    while (p[n] && k + 1u < sizeof(out)) {
-        out[k++] = p[n++];
-    }
-    if (p[n] != 0 || k + 1u > cap) {
-        return 0;
-    }
-    out[k] = 0;
-    for (n = 0; n <= k; n++) {
-        p[n] = out[n];
-    }
-    return 1;
-}
-
-/* A directory renamed: the working directories and roots inside it, and the
- * paths of descriptions open under it, follow it. This kernel keeps where a
- * process stands as a path, and Linux as the directory itself - so until this,
- * a process that renamed its own working directory had every relative name
- * fail (LTP's inotify02, whose own cleanup then failed the same way). */
-void linux_paths_moved(const char *from, const char *to) {
-    uint32_t s;
-
-    for (s = 0; s < ks_slots(); s++) {
-        vibeos_procstate_t *ps;
-
-        /* A reference taken where the slot cannot change hands, as every
-         * other reader of another task's state does: a bare ks_ps() could be
-         * a state whose last thread has since gone and whose slot a new
-         * process now holds - and this would rewrite that process's cwd
-         * under a lock its creation was initialising (issue #196). */
-        ks_lock(ks_sched_lock(), __func__);
-        ps = linux_ps_hold((int)s);
-        ks_unlock(ks_sched_lock());
-        if (!ps) {
-            continue;
-        }
-        ks_lock(&ps->files_lock, __func__);
-        (void)linux_path_moved(ps->cwd, sizeof(ps->cwd), from, to);
-        (void)linux_path_moved(ps->root, sizeof(ps->root), from, to);
-        ks_unlock(&ps->files_lock);
-        ks_procstate_put(ps);
-    }
-    vibeos_file_paths_moved(from, to);
 }
 
 /* ---- rmdir --------------------------------------------------------------------------- */
