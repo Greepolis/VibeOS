@@ -21,6 +21,7 @@ static long event_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         return -VIBEOS_EINVAL;
     }
     for (;;) {
+        uint32_t mark = ks_wait_mark();
         uint64_t v = __atomic_load_n(&f->event_count, __ATOMIC_ACQUIRE), take;
 
         if (v != 0u) {
@@ -52,7 +53,7 @@ static long event_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
             return -VIBEOS_RESTART_CALL;
         }
-        ks_block_point();
+        ks_wait_event(mark, 0);
     }
 }
 
@@ -69,6 +70,7 @@ static long event_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         return -VIBEOS_EINVAL;
     }
     for (;;) {
+        uint32_t mark = ks_wait_mark();
         uint64_t v = __atomic_load_n(&f->event_count, __ATOMIC_ACQUIRE);
 
         if (add <= EVENT_MAX - v) {
@@ -86,7 +88,7 @@ static long event_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
             return -VIBEOS_RESTART_CALL;
         }
-        ks_block_point();
+        ks_wait_event(mark, 0);
     }
 }
 

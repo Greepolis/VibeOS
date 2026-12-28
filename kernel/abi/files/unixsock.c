@@ -346,14 +346,15 @@ static long ux_node(const vibeos_sockaddr_t *a, vibeos_fsmount_t **mnt, uint64_t
     return 0;
 }
 
-static long ux_wait(const vibeos_file_t *f, uint32_t msg_flags, long cut) {
+/* `mark` is from before the look that found nothing (ks_wait_event). */
+static long ux_wait(const vibeos_file_t *f, uint32_t msg_flags, long cut, uint32_t mark) {
     if ((__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) || (msg_flags & VIBEOS_MSG_DONTWAIT)) {
         return -VIBEOS_EAGAIN;
     }
     if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
         return cut;
     }
-    ks_block_point();   /* parked: the other end's ks_wake_waiters ends it (M-219) */
+    ks_wait_event(mark, 0);   /* the other end's ks_wake_waiters ends it (M-219) */
     return 0;
 }
 
@@ -443,6 +444,7 @@ static long ux_connect(vibeos_file_t *f, const vibeos_sockaddr_t *a) {
         return r;
     }
     for (;;) {
+        uint32_t mark = ks_wait_mark();
         ux_t *u, *l;
         int li, si;
 
@@ -505,7 +507,7 @@ static long ux_connect(vibeos_file_t *f, const vibeos_sockaddr_t *a) {
             return -VIBEOS_ENOBUFS;
         }
         ks_unlock(&g_ux_lock);
-        if ((r = ux_wait(f, 0, -VIBEOS_EINTR)) != 0) {
+        if ((r = ux_wait(f, 0, -VIBEOS_EINTR, mark)) != 0) {
             return r;   /* a full backlog: EAGAIN for a socket that may not wait */
         }
     }
@@ -517,6 +519,7 @@ static long ux_accept(vibeos_file_t *f, uint32_t owner, vibeos_file_t **child, v
     (void)owner;
     *child = 0;
     for (;;) {
+        uint32_t mark = ks_wait_mark();
         ux_t *u;
 
         ks_lock(&g_ux_lock, __func__);
@@ -551,17 +554,19 @@ static long ux_accept(vibeos_file_t *f, uint32_t owner, vibeos_file_t **child, v
             if (!nf) {
                 ks_unlock(&g_ux_lock);
                 ux_dismiss(si);   /* out of the backlog: nobody else's */
+                ks_wake_waiters();
                 return -VIBEOS_ENFILE;
             }
             nf->ux = si;
             nf->sock_gen = s->gen;
             ks_unlock(&g_ux_lock);
             vibeos_sockopt_init(nf, VIBEOS_SOCK_STREAM, VIBEOS_SA_UNIX);
+            ks_wake_waiters();   /* a connect may be waiting for the place */
             *child = nf;
             return 0;
         }
         ks_unlock(&g_ux_lock);
-        if ((r = ux_wait(f, 0, -VIBEOS_RESTART_CALL)) != 0) {
+        if ((r = ux_wait(f, 0, -VIBEOS_RESTART_CALL, mark)) != 0) {
             return r;
         }
     }
@@ -644,6 +649,7 @@ static long ux_sendmsg(vibeos_file_t *f, vibeos_msg_t *m) {
             return r;
         }
         for (;;) {
+            uint32_t mark = ks_wait_mark();
             ux_t *u, *t;
             int ti;
             uint8_t hdr[UX_DGRAM_HDR];
@@ -701,7 +707,7 @@ static long ux_sendmsg(vibeos_file_t *f, vibeos_msg_t *m) {
             }
             ks_unlock(&g_ux_lock);
             ks_unlock(&g_ux_stage_lock);
-            if ((r = ux_wait(f, m->flags, -VIBEOS_RESTART_CALL)) != 0) {
+            if ((r = ux_wait(f, m->flags, -VIBEOS_RESTART_CALL, mark)) != 0) {
                 return r;
             }
             continue;
@@ -715,6 +721,7 @@ dgram_out:
         }
     }
     for (;;) {
+        uint32_t mark = ks_wait_mark();
         ux_t *u, *p;
         uint64_t chunk = total - sent;
 
@@ -779,7 +786,7 @@ dgram_out:
         if (sent != 0u) {
             return (long)sent;   /* a short send, which a stream allows */
         }
-        if ((r = ux_wait(f, m->flags, -VIBEOS_RESTART_CALL)) != 0) {
+        if ((r = ux_wait(f, m->flags, -VIBEOS_RESTART_CALL, mark)) != 0) {
             return r;
         }
     }
@@ -794,6 +801,7 @@ static long ux_recvmsg(vibeos_file_t *f, vibeos_msg_t *m) {
     m->flags = 0;
     m->nrights = 0;
     for (;;) {
+        uint32_t mark = ks_wait_mark();
         ux_t *u;
 
         ks_lock(&g_ux_stage_lock, __func__);
@@ -906,7 +914,7 @@ static long ux_recvmsg(vibeos_file_t *f, vibeos_msg_t *m) {
         if (got != 0u) {
             return (long)got;
         }
-        if ((r = ux_wait(f, asked, -VIBEOS_RESTART_CALL)) != 0) {
+        if ((r = ux_wait(f, asked, -VIBEOS_RESTART_CALL, mark)) != 0) {
             return r;
         }
         continue;

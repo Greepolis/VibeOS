@@ -1110,10 +1110,16 @@ void ks_wait_no_later(uint64_t tick) {
         g_t[g_cur].id.wait_no_later = tick;
     }
 }
+static uint32_t g_cut;
+uint32_t kf_waits_cut(void) { return g_cut; }
 void ks_wait_event(uint32_t mark, uint64_t until) {
     uint64_t end = g_ticks_v + ks_hz() / 10u;
     uint64_t soon = g_cur >= 0 ? g_t[g_cur].id.wait_no_later : 0u;
 
+    if (g_wakes != mark) {
+        g_cut++;
+        return;   /* something has happened already, as the machine says it */
+    }
     if (until == 0u && soon == 0u) {
         ks_block_point();
         return;
@@ -1136,7 +1142,13 @@ void ks_wait_until(uint64_t tick) {
         ks_idle();
     }
 }
+static int g_wake_between;
+void kf_wake_after_look(void) { g_wake_between = 1; }
 int ks_signal_interrupts(int slot) {
+    if (g_wake_between) {
+        g_wake_between = 0;
+        ks_wake_waiters();
+    }
     return (g_t[slot].id.sig_pending & ~g_t[slot].id.sig_blocked) != 0u;
 }
 int ks_signal_raise(int slot, uint32_t sig) {

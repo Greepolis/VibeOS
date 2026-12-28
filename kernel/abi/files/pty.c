@@ -168,14 +168,14 @@ static void slave_release(vibeos_file_t *f) {
 /* ---- the master ------------------------------------------------------------ */
 
 /* Nothing to read: 1 to look again, or an answer. */
-static long pty_wait(int nonblock) {
+static long pty_wait(int nonblock, uint32_t mark) {
     if (nonblock) {
         return -VIBEOS_EAGAIN;
     }
     if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
         return -VIBEOS_RESTART_CALL;
     }
-    ks_block_point();
+    ks_wait_event(mark, 0);
     return 1;
 }
 
@@ -187,7 +187,7 @@ static long master_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         return 0;
     }
     for (;;) {
-        uint32_t n = 0;
+        uint32_t mark = ks_wait_mark(), n = 0;
         int hung;
         long w;
 
@@ -220,7 +220,7 @@ static long master_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         if (hung) {
             return -VIBEOS_EIO;
         }
-        w = pty_wait((__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u);
+        w = pty_wait((__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u, mark);
         if (w != 1) {
             return w;
         }
@@ -239,6 +239,7 @@ static long master_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
             return done > 0u ? (long)done : -VIBEOS_EFAULT;
         }
         while (i < n) {
+            uint32_t mark = ks_wait_mark();
             int put;
 
             /* A signal character acts now: the program it is for may be
@@ -260,7 +261,7 @@ static long master_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
                 return (long)(done + i);
             }
             {
-                long w = pty_wait((__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u);
+                long w = pty_wait((__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u, mark);
                 if (w != 1) {
                     return w;
                 }
@@ -352,7 +353,12 @@ const vibeos_file_ops_t vibeos_fops_ptmx = {
 /* ---- the slave ------------------------------------------------------------- */
 
 static long slave_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
-    return vibeos_term_read(&pty_of(f)->term, buf, len, (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u);
+    long r = vibeos_term_read(&pty_of(f)->term, buf, len, (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u);
+
+    if (r > 0) {
+        ks_wake_waiters();   /* room for a master that filled it */
+    }
+    return r;
 }
 
 static long slave_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
@@ -380,6 +386,7 @@ static long slave_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
             return done > 0u ? (long)done : -VIBEOS_EFAULT;
         }
         while (i < n) {
+            uint32_t mark = ks_wait_mark();
             int put;
 
             ks_lock(&p->lock, "pty");
@@ -407,7 +414,7 @@ static long slave_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
                 return (long)(done + i);
             }
             {
-                long w = pty_wait((__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u);
+                long w = pty_wait((__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) != 0u, mark);
                 if (w != 1) {
                     return w;
                 }

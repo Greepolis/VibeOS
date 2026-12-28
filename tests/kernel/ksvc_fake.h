@@ -101,6 +101,9 @@ void kf_next_sp(uint64_t sp);
 /* How many times the kernel has told the waiting cores to look again. */
 uint32_t kf_marks(void);   /* looks taken by waits for an event */
 uint32_t kf_wakes(void);
+/* Once: something changes after a wait's look, as it asks about signals. */
+void kf_wake_after_look(void);
+uint32_t kf_waits_cut(void);   /* waits that ended before they began, for a change since the mark */
 
 /* Call `entry` as the current task. `out` receives the outcome. */
 long kf_call(kf_entry_t entry, uint64_t nr, uint64_t a0, uint64_t a1, uint64_t a2,

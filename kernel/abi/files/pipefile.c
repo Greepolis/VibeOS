@@ -24,6 +24,7 @@ static long pipe_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         return -VIBEOS_EBADF;
     }
     for (;;) {
+        uint32_t mark = ks_wait_mark();
         vibeos_pipe_status_t st;
         long n = vibeos_pipe_read(f->pipe, (void *)(uintptr_t)(buf + got), pipe_step(len - got),
                                   vibeos_uaccess_copy, &st);
@@ -49,12 +50,12 @@ static long pipe_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         }
         /* Nothing yet, and somebody could still write. Park instead of
          * spinning, so the writer actually gets a chance to run - unless a
-         * signal needs acting on. This wait never marks the task BLOCKED, so
-         * the timer returns it here each tick and the check cannot be missed. */
+         * signal needs acting on. The mark was taken before the look, so what
+         * a writer did in between ends the wait at once (M-346). */
         if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
             return -VIBEOS_RESTART_CALL;
         }
-        ks_block_point();
+        ks_wait_event(mark, 0);
     }
 }
 
@@ -65,6 +66,7 @@ static long pipe_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         return -VIBEOS_EBADF;
     }
     while (written < len) {
+        uint32_t mark = ks_wait_mark();
         vibeos_pipe_status_t st;
         long n = vibeos_pipe_write(f->pipe, (const void *)(uintptr_t)(buf + written), pipe_step(len - written),
                                    vibeos_uaccess_copy, &st);
@@ -95,7 +97,7 @@ static long pipe_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
             return written > 0u ? (long)written : -VIBEOS_RESTART_CALL;
         }
-        ks_block_point();
+        ks_wait_event(mark, 0);
     }
     return (long)written;
 }

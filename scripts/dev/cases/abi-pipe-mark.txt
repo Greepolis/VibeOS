@@ -1,0 +1,19 @@
+# A pipe's wait and the change it is for (M-346, t_wait_for_change).
+#
+# Target source: kernel/abi/files/pipefile.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/abi/files/pipefile.c scripts/dev/cases/abi-pipe-mark.txt
+
+### a reader marks after it has looked
+--- old
+        ks_wait_event(mark, 0);
+    }
+}
+
+static long pipe_write
++++ new
+        (void)mark;
+        ks_wait_event(ks_wait_mark(), 0);
+    }
+}
+
+static long pipe_write

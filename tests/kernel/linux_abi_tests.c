@@ -4494,6 +4494,50 @@ static void put_sun(uint64_t u, const char *path, uint32_t n) {
     memcpy(s + 2, path, n);
 }
 
+/* A read with nothing there, and a change that comes between its look and its
+ * wait: it looks again at once, and only then waits (M-346). A mark taken
+ * after the look would have slept through the change. */
+static int looks_twice(long fd, uint64_t buf) {
+    kf_outcome_t how = KF_RETURNED;
+    uint32_t cut = kf_waits_cut();
+
+    kf_wake_after_look();
+    (void)sys(0, (uint64_t)fd, buf, 8, 0, 0, 0, &how);
+    return how == KF_BLOCKED && kf_waits_cut() - cut == 1u;
+}
+
+static void t_wait_for_change(void) {
+    uint64_t fds, buf, sa;
+    int32_t *p;
+    kf_outcome_t how = KF_RETURNED;
+    long srv, c1, c2, m;
+    uint32_t wakes;
+
+    (void)fresh(88);
+    fds = kf_ualloc(8);
+    buf = kf_ualloc(64);
+    sa = kf_ualloc(110);
+    p = (int32_t *)kf_uptr(fds);
+
+    expect(SYS2(293, fds, 0) == 0 && looks_twice(p[0], buf), "a pipe's reader does not sleep through a write");
+    expect(looks_twice(SYS2(290, 0, 0), buf), "nor an eventfd's");
+    expect(SYS4(53, 1, 1, 0, fds) == 0 && looks_twice(p[1], buf), "nor a local stream's");
+    expect(SYS4(53, 1, 2, 0, fds) == 0 && looks_twice(p[1], buf), "nor a local datagram's");
+    m = SYS2(2, ustr("/dev/ptmx"), 2);
+    expect(m >= 0 && looks_twice(m, buf), "nor a terminal's master");
+    srv = SYS3(41, 1, 1, 0);
+    c1 = SYS3(41, 1, 1, 0);
+    c2 = SYS3(41, 1, 1, 0);
+    put_sun(sa, "\0wait", 5);
+    expect(SYS3(49, (uint64_t)srv, sa, 7) == 0 && SYS2(50, (uint64_t)srv, 1) == 0 &&
+           SYS3(42, (uint64_t)c1, sa, 7) == 0, "a backlog of one, and one in it");
+    (void)sys(42, (uint64_t)c2, sa, 7, 0, 0, 0, &how);
+    wakes = kf_wakes();
+    expect(how == KF_BLOCKED && SYS3(43, (uint64_t)srv, 0, 0) >= 0 && kf_wakes() != wakes,
+           "a connect waits for a place, and accept says there is one");
+    expect(SYS3(436, 3, ~0ull, 0) == 0 && kf_lock_imbalance() == 0, "all closed, and every lock released");
+}
+
 static void t_unix(void) {
     int me = fresh(89);   /* first: it empties the user arena the allocations below come from */
     uint64_t sv = kf_ualloc(8), buf = kf_ualloc(64), sa = kf_ualloc(110), out = kf_ualloc(110), lenp = kf_ualloc(4);
@@ -9998,6 +10042,7 @@ static void (*const g_handler_groups[])(void) = {
     t_sock_bsd,
     t_sockopt_linux,
     t_loopback,
+    t_wait_for_change,
     t_unix,
     t_pool_shares,
     t_rename_too_deep,

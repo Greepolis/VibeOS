@@ -42,7 +42,7 @@
         if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
             return -VIBEOS_RESTART_CALL;
         }
-        ks_block_point();
+        ks_wait_event(mark, 0);
     }
 }
 
