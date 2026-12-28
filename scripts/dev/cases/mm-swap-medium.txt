@@ -10,9 +10,25 @@
 #     would. Expect swap_roundtrip:swap_round_trip_FAILED:_slots_do_not_hold_what_was_written,
 #     and reclaim_never_evicted_an_anonymous_page because the tier is not
 #     registered.
+#  2. the self-test tries as few slots as an installed system does (#123).
+#     Expect the_full_swap_proof_did_not_run.
+#  3. an installed system runs the whole proof. Expect
+#     an_installed_system_ran_the_full_swap_proof.
 
 ### the eight-slot check expects the wrong pattern
 --- old
-                        r[0] != (0xC0DE000000000000ull | ((uint64_t)s8[k] << 16)) ||
+r[0] != (0xC0DE000000000000ull | ((uint64_t)slot[k] << 16)) ||
 +++ new
-                        r[0] != (0xC0DE000000000001ull | ((uint64_t)s8[k] << 16)) ||
+r[0] != (0xC0DE000000000001ull | ((uint64_t)slot[k] << 16)) ||
+
+### the self-test tries as few slots as an installed system
+--- old
+? HW_SWAP_TRY_SHORT : HW_SWAP_TRY_FULL;
++++ new
+? HW_SWAP_TRY_SHORT : HW_SWAP_TRY_SHORT;
+
+### an installed system runs the whole proof
+--- old
+? HW_SWAP_TRY_SHORT : HW_SWAP_TRY_FULL;
++++ new
+? HW_SWAP_TRY_FULL : HW_SWAP_TRY_FULL;

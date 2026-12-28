@@ -1474,6 +1474,9 @@ def second_boot_problems(text):
         # A production root whose init ended handed out the kernel's console,
         # which asks no password (M-226).
         return ["production_root_gave_a_kernel_console"]
+    # What proves a disk is the self-test's, not every start's (#123).
+    if "swap round trip OK slots_tried=0x0000000000000003" not in text or "[IO] WRITE_PROOF" in text:
+        return ["an_installed_system_ran_the_full_swap_proof"]
     return []
 
 
@@ -2516,6 +2519,8 @@ def main():
                 problems.append("swap_roundtrip:" +
                                 (mr.group(1).strip().replace(" ", "_")
                                  if mr else "line_missing"))
+            elif "swap round trip OK slots_tried=0x0000000000000008" not in text:
+                problems.append("the_full_swap_proof_did_not_run")
 
             # Every page-in compared with the hash of what was written to its
             # slot. vvfat failed this on nearly every slot, silently, for as

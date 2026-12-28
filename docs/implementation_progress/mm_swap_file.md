@@ -77,6 +77,11 @@ reason=invariant_failed:swap_roundtrip:swap_round_trip_FAILED:_area_is_not_the_f
 
 The first half passed. Only the second half caught it.
 
+The self-test also writes eight slots before reading any back. An installed
+system does that with three, and never writes the write proof's file (#123,
+2026-12-28): the line says `slots_tried=` and how long the whole check took in
+`us=`. Swap is reclaim's only once it has passed, in both.
+
 ## What was actually missing from the machine
 
 Nothing in `kernel/mm/` needed changing. What was absent was every connection

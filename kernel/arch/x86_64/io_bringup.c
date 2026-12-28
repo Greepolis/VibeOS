@@ -1720,6 +1720,50 @@ void hw_volumes_bringup(void) {
     }
 }
 
+/* Do several slots each hold their own page? All are written before any is read
+ * back.
+ *
+ * One slot proved nothing about the others, and on QEMU's vvfat - the gate's
+ * boot disk until then - it passed every boot while every slot past the second
+ * read back as slot 0 or slot 1. The first load to force reclaim paid for that
+ * with processes killed by each other's data. A medium that cannot hold distinct
+ * pages in distinct places is refused rather than written to.
+ *
+ * The self-test tries eight. An installed system tries three at each start
+ * (#123): enough for a disk that takes a slot for the one beside it or, as that
+ * one did, for the one two before; and every page it brings back later is
+ * compared with the hash of what went out. */
+#define HW_SWAP_TRY_FULL  8u
+#define HW_SWAP_TRY_SHORT 3u
+static int hw_swap_slots_hold(void *out, void *back, uint32_t n) {
+    uint32_t slot[HW_SWAP_TRY_FULL], k, j, got = 0;
+    uint64_t *w = (uint64_t *)out;
+    const uint64_t *r = (const uint64_t *)back;
+    int bad = 0;
+
+    while (got < n && vibeos_swap_alloc(&slot[got]) == 0) {
+        got++;
+    }
+    bad = got < n;
+    for (k = 0; k < got && !bad; k++) {
+        for (j = 0; j < 512u; j++) {
+            w[j] = 0xC0DE000000000000ull | ((uint64_t)slot[k] << 16) | j;
+        }
+        bad = vibeos_swap_write(slot[k], out) != 0;
+    }
+    for (k = 0; k < got && !bad; k++) {
+        for (j = 0; j < 512u; j++) {
+            ((uint64_t *)back)[j] = 0;
+        }
+        bad = vibeos_swap_read(slot[k], back) != 0 || r[0] != (0xC0DE000000000000ull | ((uint64_t)slot[k] << 16)) ||
+              r[511] != (0xC0DE000000000000ull | ((uint64_t)slot[k] << 16) | 511u);
+    }
+    for (k = 0; k < got; k++) {
+        (void)vibeos_swap_free(slot[k]);
+    }
+    return bad ? -1 : 0;
+}
+
 /* Give swap somewhere to write, if this medium has anywhere.
  *
  * Called after the volume is mounted, because until then there is no device
@@ -1817,6 +1861,8 @@ void hw_swap_bringup(void) {
         void *back = hw_alloc_page();
         uint32_t slot = 0;
         const char *verdict = "swap round trip not attempted";
+        uint32_t tried = vibeos_x86_64_production_root() ? HW_SWAP_TRY_SHORT : HW_SWAP_TRY_FULL;
+        uint64_t began = hw_rdtsc();
 
         if (out && back && vibeos_swap_alloc(&slot) == 0) {
             uint64_t *w = (uint64_t *)out;
@@ -1880,49 +1926,8 @@ void hw_swap_bringup(void) {
                 }
             }
             (void)vibeos_swap_free(slot);
-            /* And eight slots at once, each with its own pattern, all written
-             * before any is read back.
-             *
-             * One slot proved nothing about the others, and on QEMU's vvfat -
-             * the gate's boot disk until then - it passed every boot while
-             * every slot past the second read back as slot 0 or slot 1. The
-             * first load to force reclaim paid for that with processes killed
-             * by each other's data. A medium that cannot hold eight distinct
-             * pages in eight places is refused rather than written to. */
-            if (bad < 0) {
-                uint32_t s8[8], k, j;
-                uint32_t got = 0;
-
-                for (k = 0; k < 8u; k++) {
-                    if (vibeos_swap_alloc(&s8[k]) != 0) {
-                        break;
-                    }
-                    got++;
-                }
-                for (k = 0; k < got; k++) {
-                    for (j = 0; j < 512u; j++) {
-                        w[j] = 0xC0DE000000000000ull | ((uint64_t)s8[k] << 16) | j;
-                    }
-                    if (vibeos_swap_write(s8[k], out) != 0) {
-                        bad = 0;
-                    }
-                }
-                for (k = 0; k < got && bad < 0; k++) {
-                    for (j = 0; j < 512u; j++) {
-                        ((uint64_t *)back)[j] = 0;
-                    }
-                    if (vibeos_swap_read(s8[k], back) != 0 ||
-                        r[0] != (0xC0DE000000000000ull | ((uint64_t)s8[k] << 16)) ||
-                        r[511] != (0xC0DE000000000000ull | ((uint64_t)s8[k] << 16) | 511u)) {
-                        bad = (int)k;
-                    }
-                }
-                for (k = 0; k < got; k++) {
-                    (void)vibeos_swap_free(s8[k]);
-                }
-                if (got < 8u || bad >= 0) {
-                    verdict = "swap round trip FAILED: slots do not hold what was written";
-                }
+            if (bad < 0 && hw_swap_slots_hold(out, back, tried) != 0) {
+                verdict = "swap round trip FAILED: slots do not hold what was written";
             }
         }
         if (out) {
@@ -1934,6 +1939,10 @@ void hw_swap_bringup(void) {
         vibeos_x86_64_serial_lock();
         vibeos_x86_64_serial_puts("[MM] SWAP_ROUNDTRIP ");
         vibeos_x86_64_serial_puts(verdict);
+        vibeos_x86_64_serial_puts(" slots_tried=0x");
+        vibeos_x86_64_serial_print_hex(tried);
+        vibeos_x86_64_serial_puts(" us=0x");
+        vibeos_x86_64_serial_print_hex((hw_rdtsc() - began) / (g_tsc_hz / 1000000u));
         vibeos_x86_64_serial_puts("\n");
         vibeos_x86_64_serial_unlock();
 
