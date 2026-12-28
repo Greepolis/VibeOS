@@ -1,0 +1,11 @@
+# The log's and the boot's own times are fed (issue #85).
+#
+# Target source: kernel/arch/x86_64/io_bringup.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/io_bringup.c scripts/dev/cases/latency-log-boot.txt
+
+### a line kept on disk is timed by nobody
+--- old
+    vibeos_lat_add(VIBEOS_LAT_LOG_DISK, hw_ns_since(since));
++++ new
+    (void)since;
+

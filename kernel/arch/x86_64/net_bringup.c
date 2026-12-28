@@ -167,6 +167,7 @@ int hw_net_report_lease(void) {
  * armed, so it pumps the device itself while it waits. */
 void hw_net_bringup(void) {
     uint32_t spins;
+    uint64_t since;
 
     /* The driver was brought up by the device registry's probe; this asks
      * for the result rather than naming the driver. */
@@ -233,6 +234,7 @@ void hw_net_bringup(void) {
     hw_spin_lock_named(&g_net_lock, __func__);
     (void)vibeos_inet_dhcp_start(&g_net);
     hw_spin_unlock(&g_net_lock);
+    since = hw_tsc();
 
     /* The timer is already live but the scheduler is not, so pump inline. A
      * tenth of a second and no more: a server on the same wire has answered by
@@ -265,6 +267,7 @@ void hw_net_bringup(void) {
         }
     }
 
+    vibeos_lat_add(VIBEOS_LAT_BOOT_LEASE, hw_ns_since(since));
     if (hw_net_report_lease()) {
         return;
     }

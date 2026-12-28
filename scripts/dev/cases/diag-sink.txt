@@ -48,6 +48,7 @@
     (void)ctx;
     (void)len;
     vibeos_x86_64_serial_puts(line);
+    vibeos_lat_add(VIBEOS_LAT_LOG_SERIAL, hw_ns_since(since));
     return 0;
 +++ new
     static uint32_t drop;
@@ -56,6 +57,7 @@
     if (++drop != 5u) {
         vibeos_x86_64_serial_puts(line);
     }
+    vibeos_lat_add(VIBEOS_LAT_LOG_SERIAL, hw_ns_since(since));
     return 0;
 
 ### the serial sink is given the reentrancy guard back, and logs from inside
@@ -63,6 +65,7 @@
     (void)ctx;
     (void)len;
     vibeos_x86_64_serial_puts(line);
+    vibeos_lat_add(VIBEOS_LAT_LOG_SERIAL, hw_ns_since(since));
     return 0;
 }
 
@@ -87,6 +90,7 @@ static const vibeos_klog_sink_t g_serial_sink = {
         once = 1;
         hw_log(VIBEOS_LOG_INFO, 0, 0, 0, "logged from inside the serial sink");
     }
+    vibeos_lat_add(VIBEOS_LAT_LOG_SERIAL, hw_ns_since(since));
     return 0;
 }
 
@@ -103,6 +107,7 @@ static const vibeos_klog_sink_t g_serial_sink = {
     (void)ctx;
     (void)len;
     vibeos_x86_64_serial_puts(line);
+    vibeos_lat_add(VIBEOS_LAT_LOG_SERIAL, hw_ns_since(since));
     return 0;
 +++ new
     static const char victim[] = "[CRASH] rip=";
@@ -115,6 +120,7 @@ static const vibeos_klog_sink_t g_serial_sink = {
     if (victim[k] != 0) {
         vibeos_x86_64_serial_puts(line);
     }
+    vibeos_lat_add(VIBEOS_LAT_LOG_SERIAL, hw_ns_since(since));
     return 0;
 
 ### the serial sink is offered nothing

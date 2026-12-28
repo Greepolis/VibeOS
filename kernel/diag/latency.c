@@ -15,7 +15,10 @@ static const char *const g_lat_names[VIBEOS_LAT_COUNT] = {
     [VIBEOS_LAT_WAIT_LONG] = "wait_long",     [VIBEOS_LAT_HOLD_NET] = "hold_net",
     [VIBEOS_LAT_HOLD_DISK] = "hold_disk",     [VIBEOS_LAT_SHOOTDOWN_1] = "shootdown_1",
     [VIBEOS_LAT_SHOOTDOWN_2] = "shootdown_2", [VIBEOS_LAT_SHOOTDOWN_3] = "shootdown_3",
-    [VIBEOS_LAT_SHOOTDOWN_4] = "shootdown_4",
+    [VIBEOS_LAT_SHOOTDOWN_4] = "shootdown_4", [VIBEOS_LAT_LOG_SERIAL] = "log_serial",
+    [VIBEOS_LAT_LOG_DISK] = "log_disk",       [VIBEOS_LAT_LOG_ATTACH] = "log_attach",
+    [VIBEOS_LAT_SCREEN_SCROLL] = "screen_scroll",
+    [VIBEOS_LAT_BOOT_LEASE] = "boot_lease",   [VIBEOS_LAT_BOOT_KEYBOARD] = "boot_keyboard",
 };
 
 void vibeos_lat_add(vibeos_lat_kind_t kind, uint64_t ns) {

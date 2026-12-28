@@ -320,12 +320,17 @@ static int hw_logsink_write(void *ctx, uint64_t lba, const void *buf) {
  * log that survives the machine is for. DEBUG stays in the ring in memory,
  * where the console's `log` reads it. */
 static int hw_disk_sink_write(void *ctx, const char *line, uint32_t len) {
+    uint64_t since = hw_tsc();
+    int rc;
+
     (void)ctx;
     if (hw_in_irq()) {
         return vibeos_logsink_defer(line, len);   /* M-300: written by the next line, or the idle loop */
     }
     vibeos_logsink_drain();
-    return vibeos_logsink_write(line, len);
+    rc = vibeos_logsink_write(line, len);
+    vibeos_lat_add(VIBEOS_LAT_LOG_DISK, hw_ns_since(since));
+    return rc;
 }
 
 static const vibeos_klog_sink_t g_disk_sink = {
@@ -371,8 +376,9 @@ void hw_logsink_bringup(void) {
     vibeos_logsink_dev_t dev;
     vibeos_logsink_record_t prev;
     vibeos_blk_driver_t info;
+    uint64_t since;
     int have_prev = 0;
-    int dev_no;
+    int dev_no, rc;
 
     /* The first disk that is not the boot disk. A log on the medium the machine
      * is running from is the arrangement this phase exists to stop.
@@ -406,7 +412,10 @@ void hw_logsink_bringup(void) {
         dev.sectors = info.sectors;
 
         verdict = "FAILED: attach";
-        if (vibeos_logsink_attach(&dev) == 0) {
+        since = hw_tsc();
+        rc = vibeos_logsink_attach(&dev);
+        vibeos_lat_add(VIBEOS_LAT_LOG_ATTACH, hw_ns_since(since));
+        if (rc == 0) {
             /* What the previous machine left, read *before* this boot writes
              * anything - otherwise the newest record is this boot own and the
              * check proves only that a write followed by a read works. */

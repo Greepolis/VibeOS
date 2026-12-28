@@ -12,6 +12,7 @@
 #include "vibeos/arch_x86_64.h"
 #include "vibeos/font8x8.h"
 #include "vibeos/vt.h"
+#include "arch_hw_internal.h"   /* hw_tsc */
 
 #define FB_FONT_W VIBEOS_FONT8X8_WIDTH
 #define FB_FONT_H VIBEOS_FONT8X8_HEIGHT
@@ -56,12 +57,14 @@ static void fb_scroll(void) {
     uint32_t lines = g_rows > 1u ? g_rows / 2u : 1u;
     uint32_t shift = g_w * FB_FONT_H * lines;
     uint32_t i, last = g_w * g_h - shift;
+    uint64_t since = hw_tsc();
 
     __builtin_memmove(g_fb, g_fb + shift, (uint64_t)last * sizeof(*g_fb));
     for (i = last; i < g_w * g_h; i++) {
         g_fb[i] = FB_BG;
     }
     g_cy = g_rows - lines;
+    vibeos_lat_add(VIBEOS_LAT_SCREEN_SCROLL, hw_ns_since(since));
 }
 
 static void fb_draw_glyph(char c, uint32_t cx, uint32_t cy) {

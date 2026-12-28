@@ -199,6 +199,7 @@ static int kbd_probe(const vibeos_dev_env_t *env) {
     uint32_t before = g_irqs;
     uint32_t spins;
     uint64_t t0 = g_timer_ticks;
+    uint64_t since = hw_tsc();
 
     (void)env;
     if (kbd_wait_writable() == 0) {
@@ -215,6 +216,7 @@ static int kbd_probe(const vibeos_dev_env_t *env) {
          spins++) {
         __asm__ __volatile__("pause" ::: "memory");
     }
+    vibeos_lat_add(VIBEOS_LAT_BOOT_KEYBOARD, hw_ns_since(since));
     g_irq_proved = (g_irqs != before) ? 1u : 0u;
     if (!g_irq_proved && (kbd_inb(KBD_STATUS) & KBD_STATUS_OUTPUT_FULL) != 0u) {
         (void)kbd_inb(KBD_DATA);

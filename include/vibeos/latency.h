@@ -29,6 +29,12 @@ typedef enum {
     VIBEOS_LAT_SHOOTDOWN_2,
     VIBEOS_LAT_SHOOTDOWN_3,
     VIBEOS_LAT_SHOOTDOWN_4,    /* four or more */
+    VIBEOS_LAT_LOG_SERIAL,     /* one log line to the serial port and the screen */
+    VIBEOS_LAT_LOG_DISK,       /* one to the log kept on disk */
+    VIBEOS_LAT_LOG_ATTACH,     /* finding that log's end, at boot */
+    VIBEOS_LAT_SCREEN_SCROLL,  /* the text console's */
+    VIBEOS_LAT_BOOT_LEASE,     /* what the boot stood waiting for an address */
+    VIBEOS_LAT_BOOT_KEYBOARD,  /* and for the keyboard's interrupt */
     VIBEOS_LAT_COUNT
 } vibeos_lat_kind_t;
 

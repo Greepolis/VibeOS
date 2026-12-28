@@ -95,9 +95,12 @@ static void hw_klog_unlock(void) {
  * guard (below) and its `reentered` count is zero by construction; the gate
  * asserts it anyway, so turning the guard back on for it would be seen. */
 static int hw_serial_sink_write(void *ctx, const char *line, uint32_t len) {
+    uint64_t since = hw_tsc();
+
     (void)ctx;
     (void)len;
     vibeos_x86_64_serial_puts(line);
+    vibeos_lat_add(VIBEOS_LAT_LOG_SERIAL, hw_ns_since(since));
     return 0;
 }
 

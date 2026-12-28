@@ -2246,7 +2246,8 @@ def main():
                 f = {k: [int(x, 16) for x in v.split("/")]
                      for k, v in re.findall(r" (\w+)=(0x[0-9a-f]+(?:/0x[0-9a-f]+)?)", lat.group(1))}
                 told = sum(f.get(f"shootdown_{n}", [0])[0] for n in (1, 2, 3, 4))
-                idle = [k for k in ("hold_net", "hold_disk") if 0 in f.get(k, [0])]
+                idle = [k for k in ("hold_net", "hold_disk", "log_serial", "log_disk", "log_attach",
+                                    "boot_lease", "boot_keyboard") if 0 in f.get(k, [0])]
                 idle += [k for k in ("block_hits", "block_misses") if 0 in f.get(k, [0])]
                 if stats is not None and int(stats.group(1), 16) != 0 and told == 0:
                     idle.append("shootdown")
