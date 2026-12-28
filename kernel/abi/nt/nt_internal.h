@@ -83,7 +83,10 @@ uint32_t nt_status_of_errno(long err);
  * 64, which is one wait's worth of events: a program that made that many beside
  * anything else was refused the last ones. */
 #define NT_OB_PER_PROCESS (NT_OB_MAX / 4u)
-#define NT_NAME_MAX 128u   /* characters of a whole path; more is refused */
+#define NT_NAME_MAX 128u   /* characters of an object's name; more is refused */
+/* And of a path to a file, which any name a program gives may be: Windows' own
+ * MAX_PATH is 260, and it was refused past 128 until M-262. */
+#define NT_PATH_CHARS 512u
 
 struct nt_ob;
 
@@ -206,7 +209,7 @@ typedef struct nt_ob {
 } nt_ob_t;
 
 typedef struct {
-    uint16_t chars[NT_NAME_MAX];
+    uint16_t chars[NT_PATH_CHARS];
     uint32_t len;
     int insensitive;
     int null;          /* no string at all, which is not an empty one          */

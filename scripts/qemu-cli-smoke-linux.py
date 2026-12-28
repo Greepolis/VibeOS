@@ -2470,10 +2470,11 @@ def main():
                 # defect - something released twice - and is never acceptable.
                 if lost < 0:
                     problems.append(f"userland_frames_gained={-lost}")
-                # A core keeps the last kernel stack it left, four pages: at
-                # twelve cores exactly thirty-two more than at four (M-201).
-                elif lost > 48 + 4 * EXPECTED_CPUS:
-                    problems.append(f"userland_frames_lost={lost}_ceiling={48 + 4 * EXPECTED_CPUS}")
+                # A core keeps the last kernel stack it left, eight pages: four
+                # until M-262, when at twelve cores exactly thirty-two more
+                # were kept than at four (M-201).
+                elif lost > 48 + 8 * EXPECTED_CPUS:
+                    problems.append(f"userland_frames_lost={lost}_ceiling={48 + 8 * EXPECTED_CPUS}")
 
             # Swap, on a machine that now has some.
             #
@@ -2716,13 +2717,13 @@ def main():
                 problems.append("dead_kstack_counter_missing")
             elif int(mks.group(1), 16) == 0:
                 problems.append("dead_kstacks_never_freed")
-            # The deepest of those stacks (M-178). Sixteen kilobytes with a
+            # The deepest of those stacks (M-178). Thirty-two kilobytes with a
             # guard page below: past three quarters the next frame somebody
             # adds is a panic some program can reach, so it is said here first.
             mkd = re.search(r"kstack_deepest=0x([0-9a-f]{16})", text)
             if mkd is None or int(mkd.group(1), 16) == 0:
                 problems.append("kstack_depth_not_measured")
-            elif int(mkd.group(1), 16) > 12288:
+            elif int(mkd.group(1), 16) > 24576:
                 problems.append("kstack_too_deep:%d" % int(mkd.group(1), 16))
             # The scheduling policy is charged, which is what it picks by. It
             # was neither initialised nor charged for a month and nothing said

@@ -893,7 +893,7 @@ static uint32_t spawn_extra(uint32_t pflags, uint32_t tflags, uint64_t info, uin
         }
         switch ((uint32_t)a.attribute & VIBEOS_PS_ATTRIBUTE_NUMBER) {
             case VIBEOS_PS_ATTR_IMAGE_NAME:
-                if (a.size == 0u || (a.size & 1u) != 0u || a.size > 2u * NT_NAME_MAX) {
+                if (a.size == 0u || (a.size & 1u) != 0u || a.size > 2u * NT_PATH_CHARS) {
                     return VIBEOS_STATUS_INVALID_PARAMETER;
                 }
                 x->name = a.value;
@@ -999,7 +999,7 @@ static long nt_create_user_process(ks_regs_t *frame, uint64_t ph, uint64_t th, u
             }
         }
     }
-    if (name.len + chars > NT_NAME_MAX) {
+    if (chars > NT_PATH_CHARS - name.len) {
         return NT_STATUS(VIBEOS_STATUS_OBJECT_NAME_INVALID);
     }
     if (nt_copy_in(&name.chars[name.len], buf, 2u * chars) != 0) {

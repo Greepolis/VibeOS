@@ -115,7 +115,7 @@ _start:
 vibeos_boot_stack_guard:
     .space 4096
 stack_base:
-    .space 16384
+    .space 32768
 stack_top:
 
 # Mark stack as non-executable to silence the linker warning.

@@ -228,7 +228,7 @@ static uint32_t follow(nt_name_t *n, uint32_t end, const uint16_t *to, uint32_t 
     if (len != 0u && rest != 0u && to[len - 1u] == '\\') {
         len--;   /* "\" and "\x" are "\x" */
     }
-    if (len + rest > NT_NAME_MAX) {
+    if (len + rest > NT_PATH_CHARS) {
         return VIBEOS_STATUS_OBJECT_NAME_INVALID;
     }
     if (len > end) {
@@ -412,7 +412,7 @@ static uint32_t read_attributes(uint64_t oa, nt_name_t *out, uint32_t *attribute
     if (length == 0u) {
         return VIBEOS_STATUS_SUCCESS;   /* an empty name is no name */
     }
-    if (length / 2u > NT_NAME_MAX) {
+    if (length / 2u > NT_PATH_CHARS) {
         return VIBEOS_STATUS_OBJECT_NAME_INVALID;
     }
     if (!nt_user_ok(buf, length, 0) ||
@@ -458,7 +458,7 @@ uint32_t nt_read_object_attributes(uint64_t oa, nt_name_t *out, uint32_t *attrib
     o = nt_ob_of(f);
     /* "\" already ends in the separator a name in it needs. */
     sep = o && o->name_len == 1u ? 0u : 1u;
-    if (!o || o->name_len + sep + out->len > NT_NAME_MAX) {
+    if (!o || o->name_len + sep + out->len > NT_PATH_CHARS) {
         nt_ob_unlock();
         vibeos_file_put(f);
         return VIBEOS_STATUS_OBJECT_NAME_INVALID;
@@ -551,8 +551,10 @@ uint32_t nt_ob_create(const vibeos_file_ops_t *ops, nt_name_t *name, uint32_t at
             *existed = 1;
             return VIBEOS_STATUS_OBJECT_NAME_EXISTS;
         }
-        if (st == VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND && !may_add(name)) {
-            st = VIBEOS_STATUS_ACCESS_DENIED;
+        if (st == VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND) {
+            /* Longer than an object keeps, once every link in it is followed. */
+            st = !may_add(name) ? VIBEOS_STATUS_ACCESS_DENIED
+                 : name->len > NT_NAME_MAX ? VIBEOS_STATUS_OBJECT_NAME_INVALID : st;
         }
         if (st != VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND) {
             nt_ob_unlock();

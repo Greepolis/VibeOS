@@ -432,9 +432,9 @@ VIBEOS_FLK_OWNER_NT(f), 0u * nt_tgid(), key,
 
 ### times go to whatever has the handle's name (#195)
 --- old
-            if (a.valid != 0u && nt_node_stable(f)) {
+    if (a.valid != 0u && nt_node_stable(f)) {
 +++ new
-            if (0) {
+    if (0) {
 
 ### a rename through a handle leaves the other descriptions behind (#181)
 --- old

@@ -26,7 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 TOP = os.path.join(ROOT, "kernel")
 SKIP = {os.path.join("kernel", "fs", "path.c")}
 WALK = re.compile(r"\bvibeos_path_walk\s*\(")
-FUNC = re.compile(r"^(?:static\s+)?[A-Za-z_][A-Za-z0-9_ \*]*?\b([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$")
+FUNC = re.compile(r"^(?:__attribute__\(\(\w+\)\)\s+)?(?:static\s+)?[A-Za-z_][A-Za-z0-9_ \*]*?\b([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$")
 
 ALLOWED = {
     ("kernel/abi/files/regular.c", "dir_readdir"):

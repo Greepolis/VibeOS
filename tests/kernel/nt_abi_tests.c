@@ -2049,7 +2049,7 @@ static void t_query_directory(void) {
         mask[62] = 'b';
         mask[63] = 0;
         memcpy(name, "\\??\\C:\\tmp\\ls\\", 14);
-        for (i = 14; i < 114u; i++) {   /* an NT path is at most 128 characters here */
+        for (i = 14; i < 114u; i++) {
             name[i] = 'a';
         }
         name[114] = 0;
@@ -6946,6 +6946,66 @@ static long slot_make(uint64_t *h, const char *name, uint32_t max, int64_t wait)
     return st;
 }
 
+/* A file's path may be longer than Windows' MAX_PATH; an object keeps 128
+ * characters of its name, a pipe and a mailslot too, and refuses more (M-262). */
+static void t_long_names(void) {
+    char dir[360] = "/tmp", path[420], to[420], event[180] = "\\", pipe[180] = "\\??\\pipe\\", slot[180] = "\\??\\mailslot\\";
+    uint64_t h = 0, info, buf = kf_ualloc(2048);
+    uint32_t i, len;
+    long got;
+
+    fresh(178);
+    for (i = 0; i < 3u; i++) {
+        size_t n = strlen(dir);
+
+        dir[n] = '/';
+        memset(dir + n + 1u, 'a' + (int)i, 100);
+        dir[n + 101u] = 0;
+        expect(lsys(83, lstr(dir), 0755, 0) == 0, "a directory at the end of a long path");
+    }
+    snprintf(path, sizeof(path), "\\??\\C:%s/one", dir);
+    for (i = 4; path[i]; i++) {
+        path[i] = path[i] == '/' ? '\\' : path[i];
+    }
+    snprintf(to, sizeof(to), "%s", path);
+    strcpy(to + strlen(to) - 3u, "other");
+    expect(create_file(&h, &info, VIBEOS_GENERIC_WRITE | VIBEOS_DELETE | VIBEOS_SYNCHRONIZE, path, 2, 0x60) ==
+               ST(VIBEOS_STATUS_SUCCESS),
+           "a file is made at a path of 317 characters");
+    memset(kf_uptr(buf), 0, 2048);
+    len = rename_info(buf, to, 0);
+    expect(file_info(1, h, buf, len, 10, &got) == ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               create_file(&h, &info, VIBEOS_GENERIC_READ, to, 1, 0x40) == ST(VIBEOS_STATUS_SUCCESS),
+           "renamed to one as long, and opened there");
+    (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
+    for (i = 0; i < 129u; i++) {
+        strcat(event, "e");
+        strcat(pipe, "p");
+        strcat(slot, "s");
+    }
+    expect(create_event(&h, 0x1F0003u, oattr(event, 0), 0, 0) == ST(VIBEOS_STATUS_OBJECT_NAME_INVALID) &&
+               pipe_make(&h, pipe, 2, 0, 1, 3) == ST(VIBEOS_STATUS_OBJECT_NAME_INVALID) &&
+               slot_make(&h, slot, 0, 0) == ST(VIBEOS_STATUS_OBJECT_NAME_INVALID),
+           "a name longer than an object, a pipe or a mailslot keeps is refused");
+    event[strlen(event) - 2u] = 0;
+    pipe[strlen(pipe) - 1u] = 0;
+    slot[strlen(slot) - 1u] = 0;
+    expect(create_event(&h, 0x1F0003u, oattr(event, 0), 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               pipe_make(&h, pipe, 2, 0, 1, 3) == ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               slot_make(&h, slot, 0, 0) == ST(VIBEOS_STATUS_SUCCESS) &&
+               nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0) == ST(VIBEOS_STATUS_SUCCESS),
+           "and one of 128 characters is theirs");
+    strcat(dir, "/other");
+    (void)lsys(87, lstr(dir), 0, 0);
+    for (i = 0; i < 3u; i++) {
+        *strrchr(dir, '/') = 0;
+        expect(lsys(84, lstr(dir), 0, 0) == 0, "and the directories go");
+    }
+}
+
 static uint64_t g_slot_client;
 static void slot_told(void) {
     kf_on_wait(0);
@@ -7566,6 +7626,7 @@ int test_nt_abi(void) {
     t_absolute_wait();
     t_pipes();
     t_mailslots();
+    t_long_names();
     t_pipes_not_waited_for();
     t_file_port();
     t_blocks();

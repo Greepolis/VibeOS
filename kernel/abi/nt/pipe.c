@@ -609,7 +609,7 @@ static long nt_create_named_pipe(const vibeos_call_t *c) {
     }
     st = nt_read_attributes(c->a[2], &name, &attributes);
     at = st == VIBEOS_STATUS_SUCCESS ? nt_pipe_name(&name) : 0u;
-    if (st != VIBEOS_STATUS_SUCCESS || at == 0u || at == name.len) {
+    if (st != VIBEOS_STATUS_SUCCESS || at == 0u || at == name.len || name.len - at > NT_NAME_MAX) {
         return NT_STATUS(st != VIBEOS_STATUS_SUCCESS ? st : VIBEOS_STATUS_OBJECT_NAME_INVALID);
     }
     for (i = at; i < name.len; i++) {

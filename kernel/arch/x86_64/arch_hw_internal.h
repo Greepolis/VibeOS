@@ -779,13 +779,14 @@ void hw_file_id_init(void);       /* M-209: register the VFS write hook */
  * at 256 GiB - PML4 slot 0, PDPT entry 256, above the identity map and below
  * the high user window - whose page directory and tables are built with the
  * kernel's and shared by every address space. Each stack is a window: four
- * pages unmapped, then sixteen kilobytes mapped a page at a time. Running off
+ * pages unmapped, then thirty-two kilobytes mapped a page at a time (sixteen
+ * until paths of 1,024 bytes, M-262: a system call holds four of them). Running off
  * the bottom of a stack is a fault on a page nobody maps, not a write into the
  * frame the allocator put below it. One window per task slot and one per core
  * for the dead stack each may have parked. */
 #define VIBEOS_HW_KSTACK_REGION  0x0000004000000000ull
 #define VIBEOS_HW_KSTACK_GIB     256u
-#define VIBEOS_HW_KSTACK_PAGES   4u
+#define VIBEOS_HW_KSTACK_PAGES   8u
 #define VIBEOS_HW_KSTACK_GUARD   4u
 #define VIBEOS_HW_KSTACK_STRIDE  ((uint64_t)(VIBEOS_HW_KSTACK_PAGES + VIBEOS_HW_KSTACK_GUARD) * 4096ull)
 #define VIBEOS_HW_KSTACK_WINDOWS (VIBEOS_HW_MAX_TASKS + VIBEOS_HW_MAX_CPUS)

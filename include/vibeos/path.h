@@ -32,8 +32,9 @@
 
 /* Longest path, NUL included, and longest component. Linux's PATH_MAX is 4096;
  * this is smaller because paths live on kernel stacks here, and a path longer
- * than it is ENAMETOOLONG, as a longer-than-4096 one is on Linux. */
-#define VIBEOS_PATH_MAX 256u
+ * than it is ENAMETOOLONG, as a longer-than-4096 one is on Linux. It was 256
+ * until M-262, too short for a Windows path of 260 characters. */
+#define VIBEOS_PATH_MAX 1024u
 #define VIBEOS_NAME_MAX 255u
 
 /* `path` made absolute and normal: against `cwd` if it is relative, against

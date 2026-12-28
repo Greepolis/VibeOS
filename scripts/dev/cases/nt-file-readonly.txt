@@ -18,15 +18,15 @@
 
 ### the read-only attribute is read and dropped
 --- old
-                a.valid |= VIBEOS_ATTR_MODE;
+        a.valid |= VIBEOS_ATTR_MODE;
 +++ new
-                a.valid |= 0u;
+        a.valid |= 0u;
 
 ### attributes of zero take read-only off
 --- old
-            if (attrs != 0u && !f->isdir && f->ops->stat
+    if (attrs != 0u && !f->isdir && f->ops->stat
 +++ new
-            if (!f->isdir && f->ops->stat
+    if (!f->isdir && f->ops->stat
 
 ### a link to a name that is taken is some other refusal
 --- old
@@ -60,15 +60,15 @@
 
 ### attributes set to what they were are not told (WO-118)
 --- old
-            } else if (a.valid == 0u && attrs != 0u && f->mnt) {
+    } else if (a.valid == 0u && attrs != 0u && f->mnt) {
 +++ new
-            } else if (0) {
+    } else if (0) {
 
 ### the hidden and the system attribute are dropped (WO-005)
 --- old
-                if ((st = nt_dos_set(f->mnt, &held, attrs)) != VIBEOS_STATUS_SUCCESS) {
+        if ((st = nt_dos_set(f->mnt, &held, attrs)) != VIBEOS_STATUS_SUCCESS) {
 +++ new
-                if ((st = nt_dos_set(f->mnt, &held, 0u)) != VIBEOS_STATUS_SUCCESS) {
+        if ((st = nt_dos_set(f->mnt, &held, 0u)) != VIBEOS_STATUS_SUCCESS) {
 
 ### a hidden file is written over by anybody (WO-005)
 --- old

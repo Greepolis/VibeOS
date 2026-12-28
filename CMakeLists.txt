@@ -698,11 +698,12 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
         -g
         # A kernel stack is a few pages with a guard below it, so a
         # frame that grows unseen is a panic somebody can reach (M-178). The
-        # largest today is exFAT's directory scan, 2880 bytes with gcc and 3400
-        # with clang; the limit sits just above it, so a new one larger than any
-        # there is now is a warning, and the warning count is read like rc. The
-        # five that held a page or more on the stack have it elsewhere.
-        -Wframe-larger-than=3456
+        # largest are the calls that hold several paths, of 1,024 bytes each
+        # since M-262 doubled the stacks for them; the limit sits just above, so
+        # a new one larger than any there is now is a warning, and the warning
+        # count is read like rc. Five that held a page or more on the stack for
+        # something else have it elsewhere.
+        -Wframe-larger-than=5120
         -Wall
         -Wextra
         -Wpedantic

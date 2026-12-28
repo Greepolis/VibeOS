@@ -663,7 +663,7 @@ static void t_working_directory(void) {
 
 /* The errors a walk reports, as Linux reports them. */
 static void t_path_errors(void) {
-    char longname[300];
+    char longname[1100];
     uint32_t i;
 
     fresh(91);
@@ -674,8 +674,37 @@ static void t_path_errors(void) {
     for (i = 0; i < sizeof(longname) - 1u; i++) {
         longname[i] = 'a';
     }
+    longname[299] = 0;
+    expect(SYS2(2, ustr(longname), 0) == -VIBEOS_ENAMETOOLONG, "a name over NAME_MAX is ENAMETOOLONG");
+    longname[299] = 'a';
+    for (i = 0; i < sizeof(longname) - 1u; i += 100u) {
+        longname[i] = '/';
+    }
     longname[sizeof(longname) - 1u] = 0;
     expect(SYS2(2, ustr(longname), 0) == -VIBEOS_ENAMETOOLONG, "a path over PATH_MAX is ENAMETOOLONG");
+    /* One that fits is made, stood in and told, whole (M-262). */
+    {
+        char at[1000];
+        uint64_t cwd = kf_ualloc(1024);
+
+        strcpy(at, "/tmp");
+        for (i = 0; i < 9u; i++) {
+            uint32_t n = (uint32_t)strlen(at);
+
+            memset(at + n, 'a' + (int)i, 101);
+            at[n] = '/';
+            at[n + 101u] = 0;
+            expect(SYS2(83, ustr(at), 0755) == 0, "a directory at the end of a long path");
+        }
+        expect(SYS1(80, ustr(at)) == 0 && SYS2(79, cwd, 1024) == (long)strlen(at) + 1 &&
+                   strcmp((const char *)kf_uptr(cwd), at) == 0,
+               "a path of 913 bytes is a working directory like any other");
+        (void)SYS1(80, ustr("/"));
+        for (i = 0; i < 9u; i++) {
+            expect(SYS1(84, ustr(at)) == 0, "and its directories go");
+            *strrchr(at, '/') = 0;
+        }
+    }
 }
 
 /* The *at calls resolve against a directory descriptor, and fchdir moves there. */
@@ -3992,29 +4021,38 @@ static void t_inotify(void) {
 
 /* A place a rename would make too long to keep (M-262). */
 static void t_rename_too_deep(void) {
-    char deep[256], longer[80];
+    char deep[1024], longer[80];
     uint64_t cwd;
+    uint32_t i;
+    int made;
 
     (void)fresh(88);
-    cwd = kf_ualloc(256);
+    cwd = kf_ualloc(1024);
     memset(deep, 0, sizeof(deep));
-    strcpy(deep, "/tmp/w/");
-    memset(deep + 7, 'a', 200);
+    strcpy(deep, "/tmp/w");
+    made = SYS2(83, ustr(deep), 0755) == 0;
+    for (i = 0; i < 5u; i++) {
+        deep[6u + i * 200u] = '/';
+        memset(deep + 7u + i * 200u, 'a', 199);
+        made &= SYS2(83, ustr(deep), 0755) == 0;
+    }
     memset(longer, 0, sizeof(longer));
     strcpy(longer, "/tmp/");
     memset(longer + 5, 'b', 60);
-    expect(SYS2(83, ustr("/tmp/w"), 0755) == 0 && SYS2(83, ustr(deep), 0755) == 0 && SYS1(80, ustr(deep)) == 0,
+    expect(made && SYS1(80, ustr(deep)) == 0,
            "a process stands deep in a directory");
-    expect(SYS2(82, ustr("/tmp/w"), ustr(longer)) == -VIBEOS_ENAMETOOLONG && SYS2(79, cwd, 256) > 0 &&
+    expect(SYS2(82, ustr("/tmp/w"), ustr(longer)) == -VIBEOS_ENAMETOOLONG && SYS2(79, cwd, 1024) > 0 &&
                strcmp((const char *)kf_uptr(cwd), deep) == 0,
            "a rename after which its place would not fit is refused, and it stands where it stood");
-    expect(SYS2(82, ustr("/tmp/w"), ustr("/tmp/v")) == 0 && SYS2(79, cwd, 256) > 0 &&
+    expect(SYS2(82, ustr("/tmp/w"), ustr("/tmp/v")) == 0 && SYS2(79, cwd, 1024) > 0 &&
                strncmp((const char *)kf_uptr(cwd), "/tmp/v/aaa", 10) == 0,
            "one that fits is made, and it follows");
     (void)SYS1(80, ustr("/"));
     deep[5] = 'v';
-    (void)SYS1(84, ustr(deep));
-    (void)SYS1(84, ustr("/tmp/v"));
+    for (i = 0; i < 6u; i++) {
+        (void)SYS1(84, ustr(deep));
+        *strrchr(deep, '/') = 0;
+    }
 }
 
 /* What L4 step 6's LTP run found. A process whose working directory is renamed

@@ -282,7 +282,7 @@ its interpreter by path.
   stopping at the root - and then looked up through the mount table, so a path
   under a mount point reaches that filesystem rather than the boot volume. Every
   component before the last must be a directory (ENOTDIR otherwise), a component
-  over 255 bytes or a result over 256 is ENAMETOOLONG rather than cut short.
+  over 255 bytes or a result over 1,024 is ENAMETOOLONG rather than cut short.
   `vibeos_path_parent` answers for a name about to be created: its parent must
   exist, the name need not.
 - **A working directory and a root per process**, in the process state beside

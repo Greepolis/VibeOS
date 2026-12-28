@@ -389,7 +389,7 @@ static long nt_create_mailslot(uint64_t out, uint32_t access, uint64_t oa, uint6
         return NT_STATUS(st);
     }
     at = nt_slot_name(&name);
-    if (at == 0u || at == name.len) {
+    if (at == 0u || at == name.len || name.len - at > NT_NAME_MAX) {
         return NT_STATUS(VIBEOS_STATUS_OBJECT_NAME_INVALID);
     }
     for (i = at; i < name.len; i++) {

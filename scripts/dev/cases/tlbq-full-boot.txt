@@ -6,7 +6,7 @@
 # to leak it, fourteen hundred frames a boot.
 #
 #  1. a full quarantine leaks the frame again. Expect
-#     userland_frames_lost=..._ceiling=64.
+#     userland_frames_lost=..._ceiling=80.
 #
 # The mm lock's half is mm-lock-flush-boot.txt.
 #

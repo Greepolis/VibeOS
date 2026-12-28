@@ -1,0 +1,11 @@
+# A path of up to 1,023 bytes (M-262). Caught by t_path_errors and
+# t_rename_too_deep (linux_abi_tests.c).
+#
+# Target source: include/vibeos/path.h
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py include/vibeos/path.h scripts/dev/cases/fs-long-paths.txt
+
+### paths are 256 bytes again
+--- old
+\#define VIBEOS_PATH_MAX 1024u
++++ new
+\#define VIBEOS_PATH_MAX 256u

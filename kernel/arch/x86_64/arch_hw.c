@@ -112,7 +112,7 @@ volatile uint32_t g_tlb_flush_live;
 
 /* Ring-0 stacks: one per CPU for the syscall/interrupt entry paths, plus a
  * separate boot stack each application processor starts on. */
-static uint8_t g_kernel_syscall_stack[VIBEOS_HW_MAX_CPUS][16384] __attribute__((aligned(16)));
+static uint8_t g_kernel_syscall_stack[VIBEOS_HW_MAX_CPUS][VIBEOS_HW_KSTACK_PAGES * 4096u] __attribute__((aligned(16)));
 uint8_t g_ap_boot_stack[VIBEOS_HW_MAX_CPUS][16384] __attribute__((aligned(16)));
 
 /* Dedicated per-CPU stack for the timer interrupt, installed as IST slot 1.
