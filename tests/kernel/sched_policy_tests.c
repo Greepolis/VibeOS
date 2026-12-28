@@ -374,6 +374,33 @@ int test_sched_policy(void) {
     expect(runs[1] >= 5u,
            "a task back from a long block does not own the class until it catches up");
 
+    /* M-352: three tasks held to core 1 while core 0's one runs alone. Core 0
+     * moves the floor on faster than three can share a core, so each pick finds
+     * all of them a slice behind it and brings them level: the lowest slot won
+     * every time, and the others never ran. */
+    if (!expect(vibeos_sched_policy_init(SLOTS) == 0, "re-init for the shared core")) { return -1; }
+    {
+        uint32_t i, round, got[3] = {0, 0, 0};
+
+        for (i = 0; i < 3u; i++) {
+            (void)vibeos_sched_policy_admit(i, VIBEOS_SCHED_NORMAL, 0, 0x2u);
+        }
+        (void)vibeos_sched_policy_admit(3, VIBEOS_SCHED_NORMAL, 0, 0x1u);
+        vibeos_sched_policy_charge(3, 100u);
+        for (round = 0; round < 60u; round++) {
+            int who = vibeos_sched_policy_pick(1, 0xFull);
+
+            vibeos_sched_policy_charge(3, 5u);
+            (void)vibeos_sched_policy_pick(0, 0xFull);
+            if (who >= 0 && who < 3) {
+                got[who]++;
+                vibeos_sched_policy_charge((uint32_t)who, 5u);
+            }
+        }
+        expect(got[0] >= 15u && got[1] >= 15u && got[2] >= 15u,
+               "tasks sharing a core behind the floor do not take turns");
+    }
+
     /* A slot past the sixty-fourth is one like any other (M-201). */
     if (!expect(vibeos_sched_policy_init(VIBEOS_SCHED_MAX_SLOTS) == 0, "every slot there is")) { return -1; }
     (void)vibeos_sched_policy_admit(3, VIBEOS_SCHED_NORMAL, 0, 0);

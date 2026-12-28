@@ -12,6 +12,7 @@
 
 typedef struct {
     uint64_t vruntime;
+    uint64_t picked;        /* g_picks when it was last picked, 0 for never */
     uint32_t cpu_mask;      /* 0 means anywhere */
     uint16_t weight;
     uint8_t cls;
@@ -23,6 +24,7 @@ typedef struct {
 /* quota: none - one entry per task slot, which the task table bounds. */
 static policy_task_t g_task[VIBEOS_SCHED_MAX_SLOTS];
 static uint64_t g_charged;
+static uint64_t g_picks;
 static uint32_t g_slots;
 
 /* Each class's floor: the virtual time of the last task picked in it, never
@@ -121,6 +123,7 @@ int vibeos_sched_policy_init(uint32_t slots) {
     }
     for (i = 0; i < VIBEOS_SCHED_MAX_SLOTS; i++) {
         g_task[i].vruntime = 0;
+        g_task[i].picked = 0;
         g_task[i].cpu_mask = 0;
         g_task[i].weight = WEIGHT_BASE;
         g_task[i].cls = (uint8_t)VIBEOS_SCHED_NORMAL;
@@ -189,6 +192,7 @@ int vibeos_sched_policy_admit(uint32_t slot, vibeos_sched_class_t cls, int nice,
     g_task[slot].weight = g_weight[nice - VIBEOS_NICE_MIN];
     g_task[slot].cpu_mask = cpu_mask;
     g_task[slot].vruntime = floor;
+    g_task[slot].picked = 0;
     g_task[slot].rt_prio = 0;
     g_task[slot].present = 1;
     return 0;
@@ -409,9 +413,17 @@ int vibeos_sched_policy_pick(uint32_t cpu, vibeos_slot_set_t runnable) {
             }
             continue;
         }
-        if (g_task[i].vruntime < g_task[best].vruntime) {
+        /* Of two that are level, the one that has waited longer. Level is not
+         * rare: tasks that share a core while the others move the floor on are
+         * all brought up to it above, at every pick, and the lowest slot then
+         * won each time - the others never ran (M-352). */
+        if (g_task[i].vruntime < g_task[best].vruntime ||
+            (g_task[i].vruntime == g_task[best].vruntime && g_task[i].picked < g_task[best].picked)) {
             best = (int)i;
         }
+    }
+    if (best >= 0) {
+        g_task[best].picked = ++g_picks;
     }
     if (best >= 0 && g_task[best].cls < (uint8_t)VIBEOS_SCHED_CLASS_COUNT &&
         g_task[best].vruntime > g_floor[g_task[best].cls]) {

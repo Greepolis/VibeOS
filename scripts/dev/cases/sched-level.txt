@@ -1,0 +1,16 @@
+# Tasks level behind the floor take turns (M-352), in tests/kernel/sched_policy_tests.c.
+#
+# Target source: kernel/sched/sched_policy.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/sched/sched_policy.c scripts/dev/cases/sched-level.txt
+
+### of two that are level the lowest slot wins
+--- old
+(g_task[i].vruntime == g_task[best].vruntime && g_task[i].picked < g_task[best].picked)
++++ new
+0
+
+### nobody writes down who was picked
+--- old
+        g_task[best].picked = ++g_picks;
++++ new
+        (void)g_picks;
