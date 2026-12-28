@@ -3529,7 +3529,7 @@ static void t_timers(void) {
  * context and NtContinue puts it back (v8 review, M-139): an APC routine that
  * used an XMM register handed the interrupted code back one it never wrote.
  * The fake's CPU state is g_kf_fpu. */
-extern unsigned char g_kf_fpu[512];
+extern unsigned char g_kf_fpu[832];
 
 static void t_apc_fpu(void) {
     uint64_t routine = kf_ualloc(16), interval = kf_ualloc(8), stack = kf_ualloc(16384);

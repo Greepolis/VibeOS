@@ -153,6 +153,94 @@ static void on_clobber(int sig) {
     g_got = sig;
 }
 
+static void on_clobber_ymm(int sig) {
+    __asm__ __volatile__("vzeroall" ::: "xmm8");
+    g_got = sig;
+}
+
+/* `n` system calls with a pattern in the upper half of ymm9, on the one core
+ * all who call this share: 1 if it is there after them. */
+static int ymm_kept(unsigned long long pattern, long n) {
+    unsigned long long in[4] = {1, 2, pattern, ~pattern}, out[4] = {0};
+
+    __asm__ __volatile__(
+        "vmovdqu (%[in]), %%ymm9\n"
+        "1: movl $39, %%eax\n\t"
+        "syscall\n\t"
+        "decq %[n]\n\t"
+        "jnz 1b\n\t"
+        "vmovdqu %%ymm9, (%[out])\n\t"
+        "vzeroupper\n\t"
+        : [n] "+r"(n)
+        : [in] "r"(in), [out] "r"(out)
+        : "rax", "rcx", "r11", "xmm9", "memory", "cc");
+    return memcmp(in, out, sizeof(in)) == 0;
+}
+
+/* What the kernel keeps of the vector registers besides xmm (M-203), and that a
+ * child begins with its parent's as they are (M-358). */
+static int vector_checks(void) {
+    unsigned int was = 0, now = 0, want = 0x3F80;   /* round down */
+    int ok = 1, st = -1, i;
+    pid_t p[2];
+
+    __asm__ __volatile__("stmxcsr %0\n\tldmxcsr %1" : "=m"(was) : "m"(want));
+    p[0] = fork();
+    __asm__ __volatile__("stmxcsr %0\n\tldmxcsr %1" : "=m"(now) : "m"(was));
+    if (p[0] == 0) {
+        _exit((now & 0xFFC0u) == want ? 0 : 1);
+    }
+    if (waitpid(p[0], &st, 0) != p[0] || st != 0) {
+        printf("SIG_FAIL: a child does not begin with its parent's rounding mode\n");
+        ok = 0;
+    }
+    if (!__builtin_cpu_supports("avx")) {
+        printf("SIG_AVX: absent\n");
+        return ok;
+    }
+    {
+        unsigned long long in[4] = {1, 2, 3, 0x0123456789abcdefull}, out[4] = {0};
+        long tid = syscall(SYS_gettid);
+
+        signal(SIGUSR1, on_clobber_ymm);
+        g_got = 0;
+        __asm__ __volatile__(
+            "vmovdqu (%[in]), %%ymm8\n\t"
+            "movl %[nr], %%eax\n\t"
+            "movq %[tid], %%rdi\n\t"
+            "movl %[sig], %%esi\n\t"
+            "syscall\n\t"
+            "vmovdqu %%ymm8, (%[out])\n\t"
+            "vzeroupper\n\t"
+            :
+            : [in] "r"(in), [out] "r"(out), [nr] "i"(SYS_tkill), [tid] "r"(tid), [sig] "i"(SIGUSR1)
+            : "rax", "rdi", "rsi", "rcx", "r11", "xmm8", "memory");
+        if (g_got != SIGUSR1 || memcmp(in, out, sizeof(in)) != 0) {
+            printf("SIG_FAIL: ymm8 after a handler: %llx\n", out[3]);
+            ok = 0;
+        }
+    }
+    for (i = 0; i < 2; i++) {
+        p[i] = fork();
+        if (p[i] == 0) {
+            cpu_set_t one;
+
+            CPU_ZERO(&one);
+            CPU_SET(0, &one);
+            (void)sched_setaffinity(0, sizeof(one), &one);
+            _exit(ymm_kept(0x1111111111111111ull * (unsigned)(i + 1), 150000) ? 0 : 1);
+        }
+    }
+    for (i = 0; i < 2; i++) {
+        if (waitpid(p[i], &st, 0) != p[i] || st != 0) {
+            printf("SIG_FAIL: the upper half of a ymm register is another program's\n");
+            ok = 0;
+        }
+    }
+    printf("SIG_AVX: %s\n", ok ? "kept" : "lost");
+    return ok;
+}
+
 static int l2_checks(void) {
     struct sigaction sa;
     sigset_t set, old, pend;
@@ -1889,6 +1977,7 @@ int main(int argc, char **argv) {
 
     /* ---- L2 step 2: what a handler is told, and the calls that wait ---------- */
     ok &= l2_checks();
+    ok &= vector_checks();
     /* ---- L2 step 3: timers ---------------------------------------------------- */
     ok &= timer_checks();
     /* ---- L2 step 4: limits ---------------------------------------------------- */

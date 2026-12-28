@@ -6586,8 +6586,18 @@ static void t_signals_l2(void) {
     expect(uc->uc_sigmask == (1ull << 11) && uc->uc_stack.ss_flags == LINUX_SS_DISABLE,
            "and the mask to return to - Linux's numbering - and no alternate stack");
     expect(uc->uc_mcontext.fpstate != 0u && (uc->uc_mcontext.fpstate & 63u) == 0u &&
-           memcmp(kf_uptr(uc->uc_mcontext.fpstate), g_kf_fpu, 512) == 0,
+           memcmp(kf_uptr(uc->uc_mcontext.fpstate), g_kf_fpu, LINUX_FPX_SW_OFFSET) == 0 &&
+               memcmp(kf_uptr(uc->uc_mcontext.fpstate + 512u), g_kf_fpu + 512, 320) == 0,
            "and the vector registers, 64-aligned, where fpstate says");
+    {
+        const linux_fpx_sw_bytes_t *sw =
+            (const linux_fpx_sw_bytes_t *)kf_uptr(uc->uc_mcontext.fpstate + LINUX_FPX_SW_OFFSET);
+
+        expect((uc->uc_flags & LINUX_UC_FP_XSTATE) && sw->magic1 == LINUX_FP_XSTATE_MAGIC1 &&
+                   sw->xstate_size == 832u && sw->extended_size == 836u && sw->xfeatures == 7u &&
+                   *(const uint32_t *)kf_uptr(uc->uc_mcontext.fpstate + 832u) == LINUX_FP_XSTATE_MAGIC2,
+               "AVX's halves with them, and the frame says so");
+    }
     expect(ks_id(me)->sig_blocked == ((1ull << 12) | (1ull << 10)),
            "the signal itself is blocked while its handler runs");
 
@@ -6600,12 +6610,17 @@ static void t_signals_l2(void) {
         w->uc_mcontext.rax = 0x55;
         w->uc_sigmask = 1ull << 1;         /* SIGINT, in Linux's numbering */
         ((unsigned char *)kf_uptr(w->uc_mcontext.fpstate))[100] = 0xEE;
+        ((unsigned char *)kf_uptr(w->uc_mcontext.fpstate))[600] = 0xDD;
         kf_next_sp(base);
         expect(sys(15, 0, 0, 0, 0, 0, 0, &how) == 0x55 && how == 0 &&
                kf_last_frame()->ip == 0x1300 && kf_last_frame()->other[9] == 0xB0B0,
                "rt_sigreturn resumes where the ucontext now says, with its registers");
-        expect(ks_id(me)->sig_blocked == (1ull << 2) && g_kf_fpu[100] == 0xEE,
+        expect(ks_id(me)->sig_blocked == (1ull << 2) && g_kf_fpu[100] == 0xEE && g_kf_fpu[600] == 0xDD,
                "and puts back its mask and its vector registers");
+        *(uint32_t *)kf_uptr(w->uc_mcontext.fpstate + 832u) = 0;
+        kf_next_sp(base);
+        expect(sys(15, 0, 0, 0, 0, 0, 0, &how) == 0x55 && how == 0 && g_kf_fpu[100] == 0xEE && g_kf_fpu[600] == 0,
+               "a frame without the second mark has FXSAVE's part alone");
         w->uc_mcontext.rip = 0xdead000000000000ull;
         kf_next_sp(base);
         (void)sys(15, 0, 0, 0, 0, 0, 0, &how);

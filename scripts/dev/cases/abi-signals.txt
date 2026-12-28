@@ -46,9 +46,21 @@
 
 ### the vector registers are not saved
 --- old
-        if (ks_fpu_save(fp) != 0 ||
+        if (linux_xframe_save(fp) != 0 ||
 +++ new
-        if ((0 && ks_fpu_save(fp) != 0) ||
+        if ((0 && linux_xframe_save(fp) != 0) ||
+
+### a frame does not say that AVX's halves are in it (M-203)
+--- old
+    sw.magic1 = LINUX_FP_XSTATE_MAGIC1;
++++ new
+    sw.magic1 = 0;
+
+### a frame that says nothing of AVX is read past its end (M-203)
+--- old
+        end != LINUX_FP_XSTATE_MAGIC2) {
++++ new
+        0) {
 
 ### SA_ONSTACK is ignored
 --- old

@@ -513,8 +513,7 @@ static long linux_sys_rt_sigreturn(ks_regs_t *frame) {
      * anything else has to be an aligned area the program can read. */
     if (uc.uc_mcontext.fpstate != 0u &&
         ((uc.uc_mcontext.fpstate & 15u) != 0u ||
-         !linux_user_ok(uc.uc_mcontext.fpstate, ks_fpu_size(), 0) ||
-         ks_fpu_restore(uc.uc_mcontext.fpstate) != 0)) {
+         linux_xframe_restore(uc.uc_mcontext.fpstate) != 0)) {
         goto bad;
     }
     if (ks_regs_set(frame, &r) != 0) {

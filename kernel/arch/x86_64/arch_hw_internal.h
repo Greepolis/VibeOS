@@ -118,6 +118,12 @@ static inline uint64_t hw_ns_since(uint64_t then) {
 }
 #define VIBEOS_HW_NET_TIMEOUT_TICKS (VIBEOS_HW_TIMER_HZ * 10u)   /* 10 seconds */
 
+/* A task's vector registers in XSAVE's standard format: FXSAVE's 512 bytes, a
+ * header of 64, and the upper halves of ymm0 to ymm15 (task_switch.c). */
+#define HW_FPU_LEGACY 512u
+#define HW_FPU_YMM    576u
+#define HW_FPU_AREA   832u
+
 #define VIBEOS_HW_MAX_CPUS 32u   /* a bit each in an affinity mask, which is 32 wide */
 
 /* The kernel task and the programs', 64 since docs/abi/ L6 step 3, and one idle
@@ -225,11 +231,11 @@ typedef struct {
      * stores 16-byte stack buffers with movdqa, which is why a corrupted user
      * buffer in this system lost exactly sixteen bytes, one register wide.
      *
-     * 512 bytes and 16-byte aligned because fxsave requires both; fxsave faults
-     * on a misaligned destination rather than fixing it up. Per task, never
+     * 64-byte aligned because xsave requires it, and it and fxsave fault on a
+     * misaligned destination rather than fixing it up. Per task, never
      * shared: a single global area would restore the previous task's registers
      * into this one, which is worse than not saving at all and quieter. */
-    unsigned char fpu[512] __attribute__((aligned(16)));
+    unsigned char fpu[HW_FPU_AREA] __attribute__((aligned(64)));
     /* Why each pending signal was raised (docs/abi/ L2), and the lock that
      * makes raising and taking one each a single step: a sender on another core
      * and the delivery on this one would otherwise meet in the middle of a
@@ -660,6 +666,9 @@ extern uint64_t g_core_wakes;
 int hw_console_getc(void);          /* next console byte, or -1 if none yet */
 void hw_console_echo(char c);        /* echo one byte to the screen */
 void hw_fpu_init_area(unsigned char *area);
+void hw_fpu_enable(int first);
+void hw_fpu_save(unsigned char *area);
+uint32_t hw_fpu_bytes(void);   /* 512, or HW_FPU_AREA with AVX */
 int hw_aspace_shared_by_other(const uint64_t *pml4, int except);
 
 /* A personality other than Linux, as the architecture reaches it (W8 step 1,

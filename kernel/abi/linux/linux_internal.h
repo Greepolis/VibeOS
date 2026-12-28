@@ -40,6 +40,10 @@
 /* A Linux sigset_t numbers its bits from zero, this kernel by signal; the two
  * meet only through these (see sig.c). */
 static inline uint64_t linux_sigset_from_user(uint64_t user_set) { return user_set << 1; }
+/* The vector registers of a signal's frame (signal.c). */
+uint64_t linux_xframe_size(void);
+int linux_xframe_save(uint64_t fp);
+int linux_xframe_restore(uint64_t fp);
 static inline uint64_t linux_sigset_to_user(uint64_t kernel_set) { return kernel_set >> 1; }
 
 /* Is this stack pointer on the thread's alternate signal stack (signal.c)? */

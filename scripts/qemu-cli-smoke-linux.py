@@ -41,6 +41,7 @@ SKIP_ECHO = SMOKE_ID != 0
 # QEMU forwards these host ports to the guest's 8080 (BusyBox httpd) and 8081
 # (nc listening). hostfwd, unlike guestfwd, takes any host port, so every run
 # has its own pair and parallel boots need not skip this as they skip the echo.
+GATE_CPU = "qemu64,+smep,+umip"
 KEEP_DISK = os.environ.get("VIBEOS_SMOKE_KEEP_DISK", "")   # a file: the boot disk as made, before any boot
 STAMPS_PATH = os.environ.get("VIBEOS_SMOKE_STAMPS", "")   # a file: every serial line, timed
 PROG_HTTP_PORT = 18080 + 10 * SMOKE_ID
@@ -1725,9 +1726,15 @@ def main():
                 # running the same thing. Verification has to be at least as
                 # harsh as the gate it is meant to predict.
                 "-accel", "tcg",
-                # QEMU's default processor, and the two protections the kernel
-                # turns on where it finds them (M-176).
-                "-cpu", "qemu64,+smep,+umip",
+                # QEMU's default processor, the two protections the kernel turns
+                # on where it finds them (M-176), and AVX, which programs use
+                # where the kernel says it keeps it (M-203). The boot after this
+                # one is without it. XSAVEOPT is not used: without it QEMU 8.2
+                # takes CR4.OSXSAVE for a reserved bit and runs the one
+                # instruction that sets it for ever. And what every processor
+                # with AVX2 has besides: a C library that finds the one uses the
+                # others unasked (BusyBox died of a BMI2 shift).
+                "-cpu", GATE_CPU + ",+xsave,+xsaveopt,+avx,+avx2,+bmi1,+bmi2,+fma,+movbe,+abm",
                 "-machine", "q35",
                 "-m", "512M",
                 # Four cores: the kernel is SMP, so the smoke must exercise it.
@@ -4150,6 +4157,8 @@ def main():
                     # Each check says what it found: a CI run whose log nobody
                     # kept said only that something in this program had failed.
                     problems.append("signal_delivery_broken")
+                if "SIG_AVX: kept" not in text:
+                    problems.append("avx_state_not_kept")
                     for said in re.findall(r"SIG_FAIL: ([^\r\n]*)", text)[:4]:
                         print(f"[QEMU-CLI] signal: {said[:200]}")
                 # A pseudo-terminal (docs/shell/s1.md step 4), read off the
@@ -4620,9 +4629,11 @@ def main():
                     if "PERSIST_WRITTEN_2" not in text:
                         problems.append("persist_not_written")
                     elif not problems:
-                        text2 = second_boot(cmd, sock_path,
+                        text2 = second_boot([GATE_CPU if a.startswith("qemu64") else a for a in cmd], sock_path,
                                             serial_log_path.replace("qemu-cli-serial", "qemu-cli-serial-second"))
                         problems += second_boot_problems(text2)
+                        if not problems and "vector_state=0x0000000000000200" not in text2:
+                            problems.append("the_boot_without_avx_had_it")
                         # The second boot ends in a power cut under load
                         # (F3 step 5): what the disk holds then must replay
                         # to a clean volume, on the host and at the next boot.

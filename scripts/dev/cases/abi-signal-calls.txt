@@ -29,7 +29,7 @@
 
 ### rt_sigreturn does not put the vector registers back
 --- old
-         ks_fpu_restore(uc.uc_mcontext.fpstate) != 0)) {
+         linux_xframe_restore(uc.uc_mcontext.fpstate) != 0)) {
 +++ new
          0)) {
 

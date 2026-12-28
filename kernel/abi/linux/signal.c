@@ -185,6 +185,55 @@ static void linux_signal_unsave(vibeos_task_t *t) {
  * EINTR, and the call is issued again. This did not exist: every interrupted
  * wait was EINTR, and a parent whose child reports through a signal - LTP's
  * harness, every shell with a SIGCHLD handler - saw waitpid fail. */
+/* The vector registers of a signal's frame, as Linux lays them: FXSAVE's 512
+ * bytes and, where the processor has AVX, the rest of XSAVE's state after them,
+ * said in the last 48 and closed by a mark. A handler uses AVX without knowing
+ * - memcpy does - so the upper halves are saved as the lower ones are (M-203). */
+uint64_t linux_xframe_size(void) {
+    uint64_t n = ks_xstate_size();
+
+    return n > 512u ? n + 4u : n;
+}
+
+int linux_xframe_save(uint64_t fp) {
+    linux_fpx_sw_bytes_t sw = {0};
+    uint64_t n = ks_xstate_size();
+    uint32_t end = LINUX_FP_XSTATE_MAGIC2;
+
+    if (ks_xstate_save(fp) != 0) {
+        return -1;
+    }
+    if (n <= 512u) {
+        return 0;
+    }
+    sw.magic1 = LINUX_FP_XSTATE_MAGIC1;
+    sw.extended_size = (uint32_t)n + 4u;
+    sw.xfeatures = 7u;   /* x87, SSE, AVX */
+    sw.xstate_size = (uint32_t)n;
+    return vibeos_uaccess_copy((void *)(uintptr_t)(fp + LINUX_FPX_SW_OFFSET), &sw, sizeof(sw)) != 0 ||
+           vibeos_uaccess_copy((void *)(uintptr_t)(fp + n), &end, sizeof(end)) != 0 ? -1 : 0;
+}
+
+/* A frame that does not say it goes on - a program may build its own - has
+ * FXSAVE's part alone, and what is past it starts anew, as on Linux. */
+int linux_xframe_restore(uint64_t fp) {
+    linux_fpx_sw_bytes_t sw;
+    uint64_t n = ks_xstate_size();
+    uint32_t end = 0;
+
+    if (!linux_user_ok(fp, 512u, 0) ||
+        vibeos_uaccess_copy(&sw, (const void *)(uintptr_t)(fp + LINUX_FPX_SW_OFFSET), sizeof(sw)) != 0) {
+        return -1;
+    }
+    if (n <= 512u || sw.magic1 != LINUX_FP_XSTATE_MAGIC1 || sw.xstate_size != n || sw.extended_size != n + 4u ||
+        !linux_user_ok(fp, n + 4u, 0) ||
+        vibeos_uaccess_copy(&end, (const void *)(uintptr_t)(fp + n), sizeof(end)) != 0 ||
+        end != LINUX_FP_XSTATE_MAGIC2) {
+        n = 512u;
+    }
+    return ks_xstate_restore(fp, n);
+}
+
 int linux_signal_deliver(ks_regs_t *frame) {
     vibeos_task_t *t;
     vibeos_procstate_t *ps;
@@ -328,12 +377,12 @@ int linux_signal_deliver(ks_regs_t *frame) {
     } else {
         sp -= 128ull;
     }
-    fp = (sp - ks_fpu_size()) & ~63ull;
+    fp = (sp - linux_xframe_size()) & ~63ull;
     base = ((fp - (8ull + sizeof(uc) + sizeof(info))) & ~15ull) - 8ull;
 
     /* No usable stack to deliver on: a program cannot be asked to handle that,
      * so it takes SIGSEGV, as Linux does. */
-    if (!linux_user_ok(base, (fp + ks_fpu_size()) - base, 1)) {
+    if (!linux_user_ok(base, (fp + linux_xframe_size()) - base, 1)) {
         ks_task_kill_group(VIBEOS_SIGSEGV);   /* the process, as every fatal end (L6) */
         return 0;
     }
@@ -344,7 +393,8 @@ int linux_signal_deliver(ks_regs_t *frame) {
             ((unsigned char *)&uc)[i] = 0;
         }
     }
-    uc.uc_flags = LINUX_UC_SIGCONTEXT_SS | LINUX_UC_STRICT_RESTORE_SS;
+    uc.uc_flags = LINUX_UC_SIGCONTEXT_SS | LINUX_UC_STRICT_RESTORE_SS |
+                  (linux_xframe_size() != 512u ? LINUX_UC_FP_XSTATE : 0u);
     uc.uc_stack.ss_sp = t->sas_sp;
     uc.uc_stack.ss_size = t->sas_size;
     uc.uc_stack.ss_flags = (int32_t)(t->sas_size == 0u ? LINUX_SS_DISABLE
@@ -378,7 +428,7 @@ int linux_signal_deliver(ks_regs_t *frame) {
     {
         uint64_t ret = restorer;
 
-        if (ks_fpu_save(fp) != 0 ||
+        if (linux_xframe_save(fp) != 0 ||
             vibeos_uaccess_copy((void *)(uintptr_t)base, &ret, sizeof(ret)) != 0 ||
             vibeos_uaccess_copy((void *)(uintptr_t)(base + 8ull), &uc, sizeof(uc)) != 0 ||
             vibeos_uaccess_copy((void *)(uintptr_t)(base + 8ull + sizeof(uc)), &info, sizeof(info)) != 0) {

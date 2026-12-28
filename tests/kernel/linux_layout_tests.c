@@ -659,6 +659,12 @@ int test_linux_layout(void) {
     FIELD(linux_sigcontext_t, struct sigcontext, cr2);
     FIELD(linux_sigcontext_t, struct sigcontext, fpstate);
     FIELD(linux_sigcontext_t, struct sigcontext, reserved1);
+    SIZE(linux_fpx_sw_bytes_t, struct _fpx_sw_bytes);
+    FIELD(linux_fpx_sw_bytes_t, struct _fpx_sw_bytes, magic1);
+    FIELD(linux_fpx_sw_bytes_t, struct _fpx_sw_bytes, extended_size);
+    FIELD(linux_fpx_sw_bytes_t, struct _fpx_sw_bytes, xfeatures);
+    FIELD(linux_fpx_sw_bytes_t, struct _fpx_sw_bytes, xstate_size);
+    FIELD(linux_fpx_sw_bytes_t, struct _fpx_sw_bytes, padding);
     SIZE(linux_ucontext_t, struct ucontext);
     FIELD(linux_ucontext_t, struct ucontext, uc_flags);
     FIELD(linux_ucontext_t, struct ucontext, uc_link);
@@ -714,7 +720,11 @@ int test_linux_layout(void) {
     CONST(VIBEOS_SIGTSTP, SIGTSTP);
     CONST(VIBEOS_SIGTTIN, SIGTTIN);
     CONST(VIBEOS_SIGTTOU, SIGTTOU);
+    CONST(LINUX_UC_FP_XSTATE, UC_FP_XSTATE);
     CONST(LINUX_UC_SIGCONTEXT_SS, UC_SIGCONTEXT_SS);
+    CONST(LINUX_FP_XSTATE_MAGIC1, FP_XSTATE_MAGIC1);
+    CONST(LINUX_FP_XSTATE_MAGIC2, FP_XSTATE_MAGIC2);
+    CONST(LINUX_FPX_SW_OFFSET, offsetof(struct _fpstate_64, sw_reserved));
     CONST(LINUX_UC_STRICT_RESTORE_SS, UC_STRICT_RESTORE_SS);
 
     LIBC_FIELD(linux_dirent64_t, d_ino);

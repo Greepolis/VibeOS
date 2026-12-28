@@ -358,7 +358,6 @@ int hw_task_set_state(int slot, vibeos_task_state_t to, const char *why) {
     }
     return 0;
 }
-static void hw_fpu_save(unsigned char *area);
 
 int hw_task_alloc_guarded(int guarded, int privileged, uint32_t parent_pid,
                                  vibeos_fork_verdict_t *out_verdict) {
@@ -716,13 +715,58 @@ void hw_tell_self(void) {
  * migrates - three mechanisms, on the path this kernel has the most defects in.
  * fxsave and fxrstor are about a hundred cycles each on a switch that already
  * costs far more, and C0's histogram is there to say if that is wrong.
+ *
+ * With AVX too where the processor has it (M-203): the same 512 bytes, XSAVE's
+ * header after them, and the upper halves of the ymm registers after that. A
+ * program may use AVX only once the kernel has said it keeps it (CR4.OSXSAVE,
+ * XCR0), so before this none did, and AVX-512's registers are not said yet.
  */
-static void hw_fpu_save(unsigned char *area) {
-    __asm__ __volatile__("fxsave (%0)" :: "r"(area) : "memory");
+#define HW_XCR0 7u   /* x87, SSE, AVX */
+static uint32_t g_fpu_bytes = 512u;
+
+uint32_t hw_fpu_bytes(void) {
+    return g_fpu_bytes;
+}
+
+/* This core's, before any program runs on it. The first core decides. */
+void hw_fpu_enable(int first) {
+    uint32_t a = 1u, b = 0, c = 0, d = 0;
+    uint64_t cr4;
+
+    if (first) {
+        __asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+        if ((c & (1u << 26)) == 0u || (c & (1u << 28)) == 0u) {
+            return;
+        }
+        a = 0xDu;
+        c = 2u;
+        __asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+        if (a != HW_FPU_AREA - HW_FPU_YMM || b != HW_FPU_YMM) {
+            return;   /* not where every processor has had them */
+        }
+        g_fpu_bytes = HW_FPU_AREA;
+    } else if (g_fpu_bytes == 512u) {
+        return;
+    }
+    __asm__ __volatile__("movq %%cr4, %0" : "=r"(cr4));
+    __asm__ __volatile__("movq %0, %%cr4" :: "r"(cr4 | (1ull << 18)));   /* OSXSAVE */
+    __asm__ __volatile__("xsetbv" :: "a"(HW_XCR0), "d"(0u), "c"(0u));
+}
+
+void hw_fpu_save(unsigned char *area) {
+    if (g_fpu_bytes != 512u) {
+        __asm__ __volatile__("xsave (%0)" :: "r"(area), "a"(HW_XCR0), "d"(0u) : "memory");
+    } else {
+        __asm__ __volatile__("fxsave (%0)" :: "r"(area) : "memory");
+    }
 }
 
 void hw_fpu_restore(const unsigned char *area) {
-    __asm__ __volatile__("fxrstor (%0)" :: "r"(area) : "memory");
+    if (g_fpu_bytes != 512u) {
+        __asm__ __volatile__("xrstor (%0)" :: "r"(area), "a"(HW_XCR0), "d"(0u) : "memory");
+    } else {
+        __asm__ __volatile__("fxrstor (%0)" :: "r"(area) : "memory");
+    }
 }
 
 /* The state a task starts with, built by hand rather than by fxsave.
@@ -738,9 +782,10 @@ void hw_fpu_restore(const unsigned char *area) {
 void hw_fpu_init_area(unsigned char *area) {
     uint32_t i;
 
-    for (i = 0; i < 512u; i++) {
+    for (i = 0; i < HW_FPU_AREA; i++) {
         area[i] = 0u;
     }
+    area[HW_FPU_LEGACY] = 3u;   /* XSTATE_BV: x87 and SSE are here, AVX is as at reset */
     area[0] = 0x7Fu;  area[1] = 0x03u;   /* FCW  = 0x037F */
     area[24] = 0x80u; area[25] = 0x1Fu;  /* MXCSR = 0x1F80 */
     area[28] = 0xFFu; area[29] = 0xFFu;  /* MXCSR_MASK = 0xFFFF */

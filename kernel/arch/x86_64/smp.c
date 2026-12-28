@@ -117,6 +117,7 @@ void vibeos_x86_64_ap_main(void) {
     hw_load_idt_only();
     hw_cr0_setup();
     hw_cr4_harden();
+    hw_fpu_enable(0);
     hw_enable_syscall();
     vibeos_x86_64_lapic_enable(0xFFu);
     cpu->lapic_id = vibeos_x86_64_lapic_id();

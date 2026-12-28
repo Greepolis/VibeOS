@@ -880,7 +880,7 @@ void ks_free_kstack(int slot) {
 
 void ks_fork_regs(int child, int parent, const ks_regs_t *frame) {
     hw_task_t *c = &g_tasks[child];
-    const hw_task_t *p = &g_tasks[parent];
+    hw_task_t *p = &g_tasks[parent];
     uint32_t fi;
 
     /* The parent's image, whole, on the child's own address space. Only the
@@ -903,7 +903,12 @@ void ks_fork_regs(int child, int parent, const ks_regs_t *frame) {
     /* Including the vector registers. "Exactly where the parent is" was only
      * ever true of the integer ones, and a child that resumes mid-expression
      * with somebody else's xmm is the same defect as not saving them at all. */
-    for (fi = 0; fi < 512u; fi++) {
+    if (parent == hw_current_task()) {
+        /* As they are now, and not as the last switch left them: a rounding
+         * mode set since was not the child's (M-358). */
+        hw_fpu_save(p->fpu);
+    }
+    for (fi = 0; fi < HW_FPU_AREA; fi++) {
         c->fpu[fi] = p->fpu[fi];
     }
     c->ctx.rax = 0;               /* ... but fork() returns 0 in the child */
@@ -1069,7 +1074,7 @@ void ks_exec_switch(int slot, const vibeos_image_t *img) {
 }
 
 void ks_exec_regs(int slot, ks_regs_t *regs, uint64_t entry, uint64_t sp) {
-    unsigned char fresh[512] __attribute__((aligned(16)));
+    unsigned char fresh[HW_FPU_AREA] __attribute__((aligned(64)));
     vibeos_x86_64_isr_frame_t *frame = hw_regs(regs);
     uint32_t k;
 
@@ -1197,6 +1202,9 @@ int ks_suspended_regs(int slot, uint32_t seq, int set, vibeos_uregs_t *r, uint8_
                     fpu[k] = t->fpu[k];
                 }
             }
+            if (set && out == 1) {
+                t->fpu[HW_FPU_LEGACY] |= 3u;   /* the x87 and SSE state are what was written */
+            }
         }
     }
     hw_spin_unlock(&g_sched_lock);
@@ -1222,6 +1230,43 @@ int ks_fpu_save(uint64_t uaddr) {
     }
     __asm__ __volatile__("fxsave (%0)" :: "r"(area) : "memory");
     return vibeos_uaccess_copy((void *)(uintptr_t)uaddr, area, sizeof(area)) == 0 ? 0 : -1;
+}
+
+uint64_t ks_xstate_size(void) { return hw_fpu_bytes(); }
+
+int ks_xstate_save(uint64_t uaddr) {
+    unsigned char area[HW_FPU_AREA] __attribute__((aligned(64)));
+    uint32_t k;
+
+    for (k = 0; k < sizeof(area); k++) {   /* as in ks_fpu_save */
+        ((volatile unsigned char *)area)[k] = 0;
+    }
+    hw_fpu_save(area);
+    return vibeos_uaccess_copy((void *)(uintptr_t)uaddr, area, hw_fpu_bytes()) == 0 ? 0 : -1;
+}
+
+int ks_xstate_restore(uint64_t uaddr, uint64_t bytes) {
+    unsigned char area[HW_FPU_AREA] __attribute__((aligned(64)));
+    uint32_t k;
+
+    hw_fpu_init_area(area);
+    if (bytes != HW_FPU_LEGACY && bytes != hw_fpu_bytes()) {
+        return -1;
+    }
+    if (vibeos_uaccess_copy(area, (const void *)(uintptr_t)uaddr, bytes) != 0) {
+        return -1;
+    }
+    /* The program wrote this, and xrstor faults - in ring 0 - on a component
+     * it was not told to keep, on any other bit of the header, and on
+     * MXCSR's reserved half. */
+    area[26] = 0;
+    area[27] = 0;
+    area[HW_FPU_LEGACY] &= 7u;
+    for (k = HW_FPU_LEGACY + 1u; k < HW_FPU_YMM; k++) {
+        area[k] = 0;
+    }
+    hw_fpu_restore(area);
+    return 0;
 }
 
 /* The word is the caller's to have judged, through linux_user_ok, as for the

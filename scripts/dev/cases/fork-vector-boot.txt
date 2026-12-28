@@ -1,0 +1,13 @@
+# A child begins with its parent's vector state as it is (M-358).
+#
+#  1. it is the last context switch's. Expect signal_delivery_broken, and "a
+#     child does not begin with its parent's rounding mode" in the log.
+#
+# Target source: kernel/arch/x86_64/ksvc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/ksvc.c scripts/dev/cases/fork-vector-boot.txt
+
+### a child begins with what the last switch left of its parent
+--- old
+    if (parent == hw_current_task()) {
++++ new
+    if (0) {

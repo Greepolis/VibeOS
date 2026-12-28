@@ -2097,7 +2097,8 @@ int ks_regs_set(ks_regs_t *frame, const vibeos_uregs_t *in) {
     frame->rcx = in->rcx;
     return 0;
 }
-unsigned char g_kf_fpu[512];
+uint64_t g_kf_xstate = 832u;
+unsigned char g_kf_fpu[832];
 struct ks_regs *kf_task_regs(int slot) { return &g_t[slot].regs; }
 int ks_suspended_regs(int slot, uint32_t seq, int set, vibeos_uregs_t *r, uint8_t *fpu) {
     if (g_t[slot].seq != seq || vibeos_task_state((uint32_t)slot) == VIBEOS_TASK_FREE ||
@@ -2121,7 +2122,23 @@ int ks_suspended_regs(int slot, uint32_t seq, int set, vibeos_uregs_t *r, uint8_
 }
 uint64_t ks_fpu_size(void) { return 512u; }
 int ks_fpu_save(uint64_t uaddr) {
-    return vibeos_uaccess_copy((void *)(uintptr_t)uaddr, g_kf_fpu, sizeof(g_kf_fpu)) == 0 ? 0 : -1;
+    return vibeos_uaccess_copy((void *)(uintptr_t)uaddr, g_kf_fpu, 512u) == 0 ? 0 : -1;
+}
+uint64_t ks_xstate_size(void) { return g_kf_xstate; }
+int ks_xstate_save(uint64_t uaddr) {
+    return vibeos_uaccess_copy((void *)(uintptr_t)uaddr, g_kf_fpu, g_kf_xstate) == 0 ? 0 : -1;
+}
+int ks_xstate_restore(uint64_t uaddr, uint64_t bytes) {
+    unsigned char area[832] = {0};
+
+    if ((bytes != 512u && bytes != g_kf_xstate) ||
+        vibeos_uaccess_copy(area, (const void *)(uintptr_t)uaddr, bytes) != 0) {
+        return -1;
+    }
+    area[26] = 0;
+    area[27] = 0;
+    memcpy(g_kf_fpu, area, sizeof(area));
+    return 0;
 }
 /* One thread runs at a time here, so a read and a write are the exchange. */
 int ks_user_cmpxchg32(uint64_t uaddr, uint32_t *expected, uint32_t desired) {

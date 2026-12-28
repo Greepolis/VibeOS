@@ -1024,6 +1024,19 @@ typedef struct {
     uint64_t reserved1[8];
 } linux_sigcontext_t;
 
+/* struct _fpx_sw_bytes (asm/sigcontext.h): the last 48 of FXSAVE's 512 bytes,
+ * which say that XSAVE's state goes on after them; a second mark ends it. */
+typedef struct {
+    uint32_t magic1;
+    uint32_t extended_size;   /* with the second mark */
+    uint64_t xfeatures;
+    uint32_t xstate_size;     /* without it */
+    uint32_t padding[7];
+} linux_fpx_sw_bytes_t;
+#define LINUX_FPX_SW_OFFSET 464u
+#define LINUX_FP_XSTATE_MAGIC1 0x46505853u
+#define LINUX_FP_XSTATE_MAGIC2 0x46505845u
+
 /* struct ucontext (asm/ucontext.h): the kernel's, which ends at uc_sigmask -
  * the C library's ucontext_t goes on, and nothing past here is the kernel's. */
 typedef struct {
@@ -1095,6 +1108,7 @@ static inline void linux_si_set_status(linux_siginfo_t *o, int32_t status) {
 
 /* uc_flags (asm/ucontext.h): the frame carries ss, and sigreturn is to put it
  * back exactly. */
+#define LINUX_UC_FP_XSTATE        0x1u   /* the vector state goes past FXSAVE's 512 bytes */
 #define LINUX_UC_SIGCONTEXT_SS    0x2u
 #define LINUX_UC_STRICT_RESTORE_SS 0x4u
 

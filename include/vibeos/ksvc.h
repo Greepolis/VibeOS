@@ -406,6 +406,12 @@ int ks_user_cmpxchg32(uint64_t uaddr, uint32_t *expected, uint32_t desired);
 uint64_t ks_fpu_size(void);
 int ks_fpu_save(uint64_t uaddr);
 int ks_fpu_restore(uint64_t uaddr);
+/* All of it, in XSAVE's standard format where the processor has more than
+ * FXSAVE's 512 bytes: how many bytes that is, and to and from `uaddr`. Restored
+ * from 512 alone, the rest is as a program starts with. */
+uint64_t ks_xstate_size(void);
+int ks_xstate_save(uint64_t uaddr);
+int ks_xstate_restore(uint64_t uaddr, uint64_t bytes);
 /* Resume in a handler: at `handler`, on `sp`, with its three arguments - the
  * signal, and two pointers the personality chose. */
 void ks_regs_enter_handler(ks_regs_t *frame, uint64_t handler, uint64_t sp,
