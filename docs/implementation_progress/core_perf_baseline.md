@@ -304,6 +304,9 @@ longest, in nanoseconds since the boot.
 | `hold_net`, `hold_disk` | how long the network's is held, and a task's block-cache locks from its first to its last |
 | `shootdown_1` to `shootdown_4` | telling that many other cores (four or more) to forget a translation, until all have |
 | `block_hits`, `block_misses`, `page_hits`, `page_misses` | the block caches', and the page cache's |
+| `log_serial`, `log_disk`, `log_attach` | one log line to the serial port and the screen, one to the log disk, and finding that log's end at boot |
+| `screen_scroll` | moving the text console up |
+| `boot_lease`, `boot_keyboard` | what the boot stood waiting for an address, and for the keyboard's interrupt |
 
 A wait is counted only when the lock was taken. The benchmarks print what moved
 during each measurement on a `BENCH_COUNT` line, and `bench-compare.py` shows it
@@ -332,3 +335,26 @@ What the first run with them says, one boot under TCG with four cores:
 
 Not covered: the boot and the log's own cost, exFAT and NTFS, swap nearly full
 and frames in pieces.
+
+### The layers by themselves (2026-12-28)
+
+`scripts/dev/bench-layers.sh <build>` measures on the host, in seconds, what a
+boot cannot be put in on purpose (`tests/bench/bench_layers.c`). Its times are
+the host's and not TCG's; the commands the device is given are the same anywhere.
+What it said:
+
+- The last free slot of 1 GiB of swap took 1.2 ms to find, now 4 us (M-355).
+- Two contiguous frames of 128 MiB took 58 us, and 46 with every other frame
+  taken; now 0.4, and 24 when the search has to pass all of it (M-356).
+- A released frame costs 0.1 us more to hand out than one never used: the probes
+  for the free-page poison.
+- Finding the end of the disk log takes 64 commands a MiB. A line is one.
+- exFAT and NTFS read 64 KiB in order as sixteen commands, one a cluster of
+  4 KiB, in one run or in 64. A random 4 KiB in exFAT walks the chain from the
+  file's start: 11 us in the middle of 4 MiB, against 0.5 in order.
+- A name in an NTFS directory of 200 costs what one of two does: 0.7 us.
+
+And from the counters of one boot of the gate, under TCG: a log line costs 4 ms
+on the serial port (64 of them, a quarter of a second) and 1 ms on the log disk,
+whose end took 21 ms to find; the address came in 4.6 ms and the keyboard's
+interrupt in 0.4. The text console did not scroll: the desktop was up by then.
