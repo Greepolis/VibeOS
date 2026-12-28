@@ -71,6 +71,20 @@ zero, so an init reading only the code byte reported a segfault as a clean
 stop. `svc-crash` came back `STOPPED` until `SVC_KILLED` existed.
 
 
+### Turning the machine off
+
+`poweroff`, `reboot` and `halt` are BusyBox's and ask init, by SIGUSR2, SIGTERM
+and SIGUSR1. Init sends SIGTERM to every process, waits two seconds for them,
+sends SIGKILL to what is left, syncs and calls reboot(2). The kernel lets go of
+every volume, so that the next mount finds it clean, and then writes the
+registers ACPI's tables named at boot (`kernel/arch/x86_64/power.c`). With `-f`
+the call is made without init. Only the superuser may, as on Linux.
+
+`scripts/dev/verify-first-boot.py` types both commands at a production image
+and wants every volume clean and the machine gone. The power button of a
+machine or a hypervisor is not heard: that is an ACPI event, and reading one
+takes the interpreter this kernel does not have.
+
 ### Ctrl-C and process groups
 
 The foreground-process-group machinery (`g_console_foreground_pgid`,

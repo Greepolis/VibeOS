@@ -107,6 +107,12 @@ void ks_task_exit_group(uint64_t code);        /* does not return              *
 /* The whole process killed by `sig`: every thread ends, and each leaves the
  * signal as its wait status. Does not return. */
 void ks_task_kill_group(uint32_t sig);
+/* The machine turned off, restarted or stopped, its volumes let go of first.
+ * Does not return. */
+#define KS_POWER_OFF     0
+#define KS_POWER_RESTART 1
+#define KS_POWER_HALT    2
+void ks_power(int how);
 
 /* ---- locks and waiting --------------------------------------------------------
  *

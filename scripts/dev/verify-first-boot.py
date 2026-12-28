@@ -7,12 +7,14 @@
 A shipped image has one account, root, and no password. The first boot must
 ask for one before anybody can log in, and for no other; the password must then work; and after the
 power is cut - no shutdown, the machine simply stops - the second boot must not
-ask again and must take the same password. Works on a copy: the image is left
+ask again and must take the same password. That boot ends with `poweroff` and a
+third with `reboot`: the machine must do it, with every volume let go of clean. Works on a copy: the image is left
 as it was. Keys go in through QEMU's monitor, because a console's input is the
 keyboard's. Prints first_boot=ok, or first_boot=FAILED and where.
 """
 
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -103,6 +105,20 @@ class Machine:
             time.sleep(0.12)
             self.pump()
 
+    def ends(self, how):
+        """The machine ends itself: QEMU goes, a reset included (-no-reboot)."""
+        self.type({"off": "poweroff", "restart": "reboot"}[how] + "\n")
+        self.expect("[FS] SHUTDOWN volumes=0x")
+        self.expect("[POWER] %s\n" % how)
+        said = self.text[self.text.rfind("[FS] SHUTDOWN"):]
+        r = re.match(r"\[FS\] SHUTDOWN volumes=0x([0-9a-f]+) clean=0x([0-9a-f]+)", said)
+        if not r or r.group(1) != r.group(2):
+            raise RuntimeError("a volume was not let go of clean: %r" % said[:120])
+        try:
+            self.qemu.wait(30)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("the machine did not end itself: " + how) from None
+
     def cut_power(self):
         self.qemu.kill()
         self.qemu.wait()
@@ -161,19 +177,22 @@ def run(image, tmp):
     finally:
         m.cut_power()     # no shutdown: what fsync promised is what survives
 
-    m = Machine(disk, tmp)
-    try:
-        m.expect("vibeos login: ")
-        if "New password" in m.text:
-            raise RuntimeError("the second boot asked for a password again")
-        m.type("root\n")
-        m.expect("Password: ")
-        m.type(PASSWORD + "\n")
-        m.expect("# ")
-        m.type("id -u\n")
-        m.expect("ring3): 0\n")
-    finally:
-        m.cut_power()
+    for how in ("off", "restart"):
+        m = Machine(disk, tmp)
+        try:
+            m.expect("vibeos login: ")
+            if "New password" in m.text:
+                raise RuntimeError("a later boot asked for a password again")
+            m.type("root\n")
+            m.expect("Password: ")
+            m.type(PASSWORD + "\n")
+            m.expect("# ")
+            m.type("id -u\n")
+            m.expect("ring3): 0\n")
+            m.expect("# ")
+            m.ends(how)
+        finally:
+            m.cut_power()
 
 
 def main():

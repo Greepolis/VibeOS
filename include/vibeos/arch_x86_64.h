@@ -82,6 +82,18 @@ void vibeos_x86_64_hw_start_userland(void);
 /* Is this somebody's system rather than the self-test's root? One whose init
  * has ended is given no kernel console: it asks no password (M-226). */
 int vibeos_x86_64_production_root(void);
+/* The end of the machine (power.c): every volume let go of, then off, restarted
+ * or stopped where it stands. Does not return. machine_end is the last part
+ * alone, for a caller that has seen to the volumes. */
+#define VIBEOS_POWER_OFF     0
+#define VIBEOS_POWER_RESTART 1
+#define VIBEOS_POWER_HALT    2
+void vibeos_x86_64_power(int how);
+void vibeos_x86_64_machine_end(int how);
+/* What firmware's FADT says of both, read at boot; `table` gives the length of
+ * the DSDT at an address, 0 when there is no such table. */
+void vibeos_x86_64_power_tables(const uint8_t *fadt, uint32_t len, uint64_t (*table)(uint64_t addr));
+
 /* Asleep until the next interrupt, while the kernel console waits for a key. */
 void vibeos_x86_64_console_wait(void);
 

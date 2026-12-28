@@ -159,6 +159,9 @@ __attribute__((weak)) void vibeos_x86_64_console_interrupt(void) { }
 __attribute__((weak)) void vibeos_x86_64_hw_start_userland(void) { }
 __attribute__((weak)) int vibeos_x86_64_production_root(void) { return 0; }
 __attribute__((weak)) void vibeos_x86_64_console_wait(void) { }
+__attribute__((weak)) void vibeos_x86_64_machine_end(int how) { (void)how; }
+/* The kernel console was asked to restart rather than stop. */
+static int g_cli_restart;
 
 __attribute__((weak)) void vibeos_x86_64_log_dump_recent(uint32_t want) { (void)want; }
 /* Beside its caller, like every other stub here: a weak definition in a
@@ -522,7 +525,8 @@ static void kernel_cli_run(vibeos_kernel_t *kernel) {
             break;
         }
         if (kernel_str_eq(line, "reboot")) {
-            vibeos_x86_64_serial_puts("[CLI] Reboot requested (not implemented)\n");
+            vibeos_x86_64_serial_puts("[CLI] Reboot requested\n");
+            g_cli_restart = 1;
             break;
         }
         if (kernel_str_starts_with(line, "echo ")) {
@@ -1035,6 +1039,9 @@ int vibeos_kmain(vibeos_kernel_t *kernel, const vibeos_boot_info_t *boot_info) {
         kernel_log_u64_hex(clean);
         vibeos_x86_64_serial_puts("\n");
         vibeos_x86_64_serial_unlock();
+    }
+    if (g_cli_restart) {
+        vibeos_x86_64_machine_end(VIBEOS_POWER_RESTART);
     }
     return 0;
 }

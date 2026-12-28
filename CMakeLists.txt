@@ -261,6 +261,7 @@ if(VIBEOS_BUILD_TESTS)
         tests/kernel/mounttab_tests.c
         tests/kernel/parttab_tests.c
         tests/kernel/madt_tests.c
+        tests/kernel/acpi_power_tests.c
         tests/kernel/mcfg_tests.c
         tests/kernel/oom_tests.c
         tests/kernel/logsink_tests.c

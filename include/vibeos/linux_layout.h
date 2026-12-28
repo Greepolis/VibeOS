@@ -349,6 +349,19 @@ typedef struct {
 #define LINUX_GRND_NONBLOCK 0x0001u
 #define LINUX_GRND_RANDOM   0x0002u
 #define LINUX_GRND_INSECURE 0x0004u
+/* reboot's two magic numbers, the second in its four spellings, and its
+ * commands (linux/reboot.h's LINUX_REBOOT_*). */
+#define LINUX_RB_MAGIC1    0xFEE1DEADu
+#define LINUX_RB_MAGIC2    0x28121969u
+#define LINUX_RB_MAGIC2A   0x05121996u
+#define LINUX_RB_MAGIC2B   0x16041998u
+#define LINUX_RB_MAGIC2C   0x20112000u
+#define LINUX_RB_RESTART   0x01234567u
+#define LINUX_RB_HALT      0xCDEF0123u
+#define LINUX_RB_CAD_ON    0x89ABCDEFu
+#define LINUX_RB_CAD_OFF   0x00000000u
+#define LINUX_RB_POWER_OFF 0x4321FEDCu
+#define LINUX_RB_RESTART2  0xA1B2C3D4u
 /* eventfd2's, timerfd's and signalfd4's flags (linux/eventfd.h, timerfd.h,
  * signalfd.h): their own and O_NONBLOCK and O_CLOEXEC under other names. */
 #define LINUX_EFD_SEMAPHORE        0x00000001u

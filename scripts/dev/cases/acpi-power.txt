@@ -1,0 +1,22 @@
+# The FADT's power registers and S5 (M-350): test_acpi_power.
+#
+# Target source: kernel/arch/x86_64/acpi_power.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/acpi_power.c scripts/dev/cases/acpi-power.txt
+
+### a mention of _S5_ is taken for its definition
+--- old
+        if (dsdt[i - 1u] != 0x08u && !(dsdt[i - 1u] == '\\' && dsdt[i - 2u] == 0x08u)) {
++++ new
+        if (0) {
+
+### the package's length is taken for one byte
+--- old
+        at += 1u + (dsdt[at] >> 6);
++++ new
+        at += 1u;
+
+### a register in memory is taken for a port
+--- old
+t[ext] == 1u && 
++++ new
+

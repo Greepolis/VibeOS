@@ -289,6 +289,10 @@ uint64_t ks_ticks(void) { return g_timer_ticks; }
 uint32_t ks_hz(void) { return VIBEOS_HW_TIMER_HZ; }
 uint64_t ks_wall_base_ticks(void) { return g_wall_base_ticks; }
 
+_Static_assert(KS_POWER_OFF == VIBEOS_POWER_OFF && KS_POWER_RESTART == VIBEOS_POWER_RESTART &&
+               KS_POWER_HALT == VIBEOS_POWER_HALT, "one numbering for the machine's end");
+void ks_power(int how) { vibeos_x86_64_power(how); }
+
 /* ---- user memory -------------------------------------------------------------------- */
 
 int ks_user_ok(uint64_t base, uint64_t len, int write) { return hw_user_range_ok(base, len, write); }

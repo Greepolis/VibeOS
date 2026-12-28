@@ -9,9 +9,9 @@ the registry, not this page; `check.sh` fails while the two differ.
 
 | State | Count | What the kernel answers |
 | --- | --- | --- |
-| done | 242 | through its row |
+| done | 243 | through its row |
 | partial | 32 | through its row, with the gap named |
-| missing | 15 | ENOSYS, and the boot gate fails naming the number |
+| missing | 14 | ENOSYS, and the boot gate fails naming the number |
 | deferred | 50 | ENOSYS, and the boot gate fails naming the number |
 | refused | 34 | its errno, counted as refused - expected, never a failure |
 
@@ -26,7 +26,7 @@ Without a row, by phase:
 | L5 - sockets | 0 |
 | L6 - threads and scheduling | 0 |
 | L7 - IPC | 0 |
-| L8 - system administration | 9 |
+| L8 - system administration | 8 |
 | L9 - security | 6 |
 | D - deferred | 50 |
 | R - refused | 34 |
@@ -205,7 +205,7 @@ calls, outside the Linux number space, are listed last.
 | 166 | `umount2` | partial | - | - | `fs.c` | F2 step 6: EBUSY while busy; MNT_FORCE, MNT_DETACH and MNT_EXPIRE refused |
 | 167 | `swapon` | missing | L8 | ENOSYS |  |  |
 | 168 | `swapoff` | missing | L8 | ENOSYS |  |  |
-| 169 | `reboot` | missing | L8 | ENOSYS |  |  |
+| 169 | `reboot` | done | - | - | `misc.c` |  |
 | 170 | `sethostname` | missing | L8 | ENOSYS |  |  |
 | 171 | `setdomainname` | missing | L8 | ENOSYS |  |  |
 | 172 | `iopl` | refused | R | EPERM |  | no raw I/O port access from user space |

@@ -51,6 +51,7 @@ struct ks_regs {
 /* The fake's vector registers: what ks_fpu_save writes out and ks_fpu_restore
  * reads back. */
 extern unsigned char g_kf_fpu[512];
+extern int g_kf_power;   /* what ks_power was last asked, -1 for nothing */
 struct ks_regs *kf_task_regs(int slot);   /* a suspended task's user registers */
 /* Why a pending signal was raised, as the fake keeps it. */
 const vibeos_siginfo_t *kf_siginfo(int slot, uint32_t sig);

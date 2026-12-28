@@ -1,0 +1,19 @@
+# reboot() (M-350), in tests/kernel/linux_abi_tests.c. That the machine ends is
+# scripts/dev/verify-first-boot.py's to say.
+#
+# Target source: kernel/abi/linux/misc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/abi/linux/misc.c scripts/dev/cases/abi-reboot.txt
+
+### any user turns the machine off
+--- old
+    if (c.euid != 0u) {
+        return -VIBEOS_EPERM;
++++ new
+    if (0) {
+        return -VIBEOS_EPERM;
+
+### the magic numbers are not asked for
+--- old
+    if ((uint32_t)magic1 != LINUX_RB_MAGIC1 ||
++++ new
+    if (0 && (uint32_t)magic1 != LINUX_RB_MAGIC1 ||

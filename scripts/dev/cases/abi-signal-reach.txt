@@ -31,9 +31,9 @@
 
 ### a group nobody may be sent to answers ESRCH
 --- old
-        return delivered != 0 ? 0 : members != 0 ? -VIBEOS_EPERM : -VIBEOS_ESRCH;
+        return delivered != 0 || (all && members != 0) ? 0 : members != 0 ? -VIBEOS_EPERM : -VIBEOS_ESRCH;
 +++ new
-        return delivered != 0 ? 0 : -VIBEOS_ESRCH;
+        return delivered != 0 || (all && members != 0) ? 0 : -VIBEOS_ESRCH;
 
 ### an open /proc/<pid> is not a pidfd
 --- old

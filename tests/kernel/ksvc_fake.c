@@ -1330,6 +1330,10 @@ uint32_t ks_hz(void) { return 100u; }
 /* A wall clock well past zero, so a realtime reading that forgot it, or an
  * absolute deadline that forgot to take it off again, is off by years rather
  * than by nothing: 2026-11-10T00:00:00Z at tick 0. */
+/* It returns, which the machine's does not: the test looks at what was asked. */
+int g_kf_power = -1;
+void ks_power(int how) { g_kf_power = how; }
+
 uint64_t ks_wall_base_ticks(void) { return 1762732800ull * 100u; }
 
 static int kf_in_user(uint64_t base, uint64_t len) {

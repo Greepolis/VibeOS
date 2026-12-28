@@ -336,12 +336,50 @@ static long linux_sys_getrandom(uint64_t ubuf, uint64_t len, uint64_t flags) {
     return done > 0u ? (long)done : r;
 }
 
+/* reboot(): the superuser's, as on Linux without CAP_SYS_BOOT for anybody
+ * else. It writes nothing out for a caller that did not sync - on Linux - but
+ * here every volume is let go of cleanly first (ks_power). There is no
+ * Ctrl-Alt-Del to turn on or off, so both are accepted and change nothing;
+ * RESTART2's string, a hint to the firmware, is not read. */
+static long linux_sys_reboot(uint64_t magic1, uint64_t magic2, uint64_t cmd) {
+    const uint32_t second = (uint32_t)magic2;
+    vibeos_cred_t c;
+
+    linux_cred(&c);
+    if (c.euid != 0u) {
+        return -VIBEOS_EPERM;
+    }
+    if ((uint32_t)magic1 != LINUX_RB_MAGIC1 ||
+        (second != LINUX_RB_MAGIC2 && second != LINUX_RB_MAGIC2A && second != LINUX_RB_MAGIC2B &&
+         second != LINUX_RB_MAGIC2C)) {
+        return -VIBEOS_EINVAL;
+    }
+    switch ((uint32_t)cmd) {
+        case LINUX_RB_POWER_OFF:
+            ks_power(KS_POWER_OFF);
+            return 0;
+        case LINUX_RB_RESTART:
+        case LINUX_RB_RESTART2:
+            ks_power(KS_POWER_RESTART);
+            return 0;
+        case LINUX_RB_HALT:
+            ks_power(KS_POWER_HALT);
+            return 0;
+        case LINUX_RB_CAD_ON:
+        case LINUX_RB_CAD_OFF:
+            return 0;
+        default:
+            return -VIBEOS_EINVAL;
+    }
+}
+
 /* ---- the syscalls this file implements --------------------------------------- */
 #define LINUX_MISC_SYSCALLS(X) \
     X(63,  uname,         UNAME,         PTRS(OUT(0, 6u * 65u)), linux_sys_uname(ARG(0))) \
     X(99,  sysinfo,       SYSINFO,       PTRS(OUT(0, 112)), linux_sys_sysinfo(ARG(0))) \
     X(201, time,          TIME,          PTRS(OUT_OPT(0, 8)), linux_sys_time(ARG(0))) \
     X(318, getrandom,     GETRANDOM,     PTRS(OUT_BUF(0, 1)), linux_sys_getrandom(ARG(0), ARG(1), ARG(2))) \
+    X(169, reboot,        REBOOT,        NOPTR, linux_sys_reboot(ARG(0), ARG(1), ARG(2))) \
     X(35,  nanosleep,     NANOSLEEP,     PTRS(IN(0, 16), OUT_OPT(1, 16)), linux_sys_nanosleep(ARG(0), ARG(1))) \
     X(228, clock_gettime, CLOCK_GETTIME, PTRS(OUT(1, 16)), linux_sys_clock_gettime(ARG(0), ARG(1))) \
     X(230, clock_nanosleep, CLOCK_NANOSLEEP, PTRS(IN(2, 16), OUT_OPT(3, 16)), linux_sys_clock_nanosleep(ARG(0), ARG(1), ARG(2), ARG(3)))

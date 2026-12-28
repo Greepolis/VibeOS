@@ -65,6 +65,7 @@ set(VIBEOS_KERNEL_CORE_SOURCES
     kernel/fs/storage.c
     kernel/fs/mounttab.c
     kernel/arch/x86_64/madt.c
+    kernel/arch/x86_64/acpi_power.c
     kernel/arch/x86_64/mcfg.c
     kernel/mm/pmm.c
     kernel/net/inet.c
@@ -244,6 +245,7 @@ set(VIBEOS_ARCH_X86_64_SOURCES
     kernel/arch/x86_64/personality.c
     ${VIBEOS_LINUX_ABI_SOURCES}
     kernel/arch/x86_64/apic.c
+    kernel/arch/x86_64/power.c
     kernel/arch/x86_64/rtc.c
     kernel/arch/x86_64/blk.c
     kernel/arch/x86_64/ahci.c

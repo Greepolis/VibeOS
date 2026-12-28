@@ -195,7 +195,9 @@ static long linux_sys_kill(uint64_t target_pid, uint64_t sig) {
         return r;
     }
     if (signed_pid < 0 || signed_pid == 0) {
-        uint32_t group = signed_pid < 0 ? (uint32_t)(-signed_pid) : ks_id(ks_current())->pgid;
+        /* -1 is every process but init and the caller, not group 1 (M-350). */
+        const int all = signed_pid == -1;
+        const uint32_t asked = signed_pid < 0 ? (uint32_t)(-signed_pid) : ks_id(ks_current())->pgid;
         int i, members = 0;
         ks_lock(ks_sched_lock(), __func__);
         /* Every member the sender may signal, each judged as a single kill
@@ -203,6 +205,11 @@ static long linux_sys_kill(uint64_t target_pid, uint64_t sig) {
          * was this kernel's rule and not Linux's. A group with members none of
          * whom may be signalled is EPERM, as Linux answers; none at all ESRCH. */
         for (i = 0; i < (int)ks_slots(); i++) {
+            const uint32_t group = all ? ks_id(i)->pgid : asked;
+
+            if (all && (ks_id(i)->tgid == 1u || ks_id(i)->tgid == ks_id(ks_current())->tgid)) {
+                continue;
+            }
             if (linux_live_user(i) && ks_id(i)->pgid == group &&
                 linux_first_of_process(i, group)) {
                 members++;
@@ -218,7 +225,8 @@ static long linux_sys_kill(uint64_t target_pid, uint64_t sig) {
             }
         }
         ks_unlock(ks_sched_lock());
-        return delivered != 0 ? 0 : members != 0 ? -VIBEOS_EPERM : -VIBEOS_ESRCH;
+        /* Linux leaves those it may not signal out of the answer to -1. */
+        return delivered != 0 || (all && members != 0) ? 0 : members != 0 ? -VIBEOS_EPERM : -VIBEOS_ESRCH;
     }
     ks_lock(ks_sched_lock(), __func__);
     target = linux_task_by_any_id((uint32_t)signed_pid);

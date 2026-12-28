@@ -36,6 +36,10 @@
 #define SYS_exit   60
 #define SYS_wait4  61
 #define SYS_nanosleep 35
+#define SYS_sigaction 13
+#define SYS_kill   62
+#define SYS_sync   162
+#define SYS_reboot 169
 
 static int64_t sys3(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3) {
     int64_t ret;
@@ -399,6 +403,79 @@ static service_t *service_by_pid(int64_t pid) {
     return 0;
 }
 
+/* ---- the machine's end -------------------------------------------------------- */
+
+/* BusyBox's poweroff, reboot and halt ask init, by the signals its own init
+ * takes: USR2, TERM and USR1. The work is done in the handler, which does not
+ * come back: a flag for the loop below to find would be lost by a signal that
+ * lands between looking at it and waiting. */
+#define SIG_HALT 10
+#define SIG_KILL 9
+#define SIG_OFF  12
+#define SIG_TERM 15
+
+/* Reaps what has ended for at most `tenths` of a second: 1 once nobody is left. */
+static int wait_for_all(int tenths) {
+    struct {
+        int64_t sec;
+        int64_t nsec;
+    } t = {0, 100000000};
+
+    for (;;) {
+        int64_t gone = sys3(SYS_wait4, (uint64_t)-1, 0, 1 /* WNOHANG */);
+
+        if (gone < 0) {
+            return 1;
+        }
+        if (gone == 0) {
+            if (tenths-- <= 0) {
+                return 0;
+            }
+            sys3(SYS_nanosleep, (uint64_t)(uintptr_t)&t, 0, 0);
+        }
+    }
+}
+
+static void end_machine(int sig) {
+    const uint64_t cmd = sig == SIG_OFF ? 0x4321FEDCu : sig == SIG_TERM ? 0x01234567u : 0xCDEF0123u;
+
+    say("NATIVE_INIT_SHUTDOWN", sig == SIG_OFF ? "poweroff" : sig == SIG_TERM ? "reboot" : "halt", -1, -1);
+    /* Everybody is asked to end, and given two seconds; then made to. */
+    sys3(SYS_kill, (uint64_t)-1, SIG_TERM, 0);
+    if (!wait_for_all(20)) {
+        sys3(SYS_kill, (uint64_t)-1, SIG_KILL, 0);
+        (void)wait_for_all(20);
+    }
+    sys3(SYS_sync, 0, 0, 0);
+    say("NATIVE_INIT_SHUTDOWN_FAILED", 0, -sys3(SYS_reboot, 0xFEE1DEADu, 0x28121969u, cmd), -1);
+}
+
+__asm__(".text\nend_restorer:\n    movl $15, %eax\n    syscall\n");
+extern void end_restorer(void);
+
+static void take_end_signals(void) {
+    struct {
+        uint64_t handler, flags, restorer, mask;
+    } act;
+    static const int sigs[] = {SIG_HALT, SIG_OFF, SIG_TERM};
+    unsigned i;
+
+    act.handler = (uint64_t)(uintptr_t)end_machine;
+    act.flags = 0x04000000u;   /* SA_RESTORER */
+    act.restorer = (uint64_t)(uintptr_t)end_restorer;
+    act.mask = ~0ul;           /* one end at a time */
+    for (i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
+        register uint64_t r10 __asm__("r10") = 8;
+        int64_t ret;
+
+        __asm__ __volatile__("syscall" : "=a"(ret) : "a"(SYS_sigaction), "D"((uint64_t)sigs[i]), "S"(&act), "d"(0ul),
+                             "r"(r10) : "rcx", "r11", "memory");
+        if (ret != 0) {
+            say("NATIVE_INIT_SIGACTION_FAILED", 0, sigs[i], -ret);
+        }
+    }
+}
+
 int vibeos_main(int argc, char **argv, char **envp) {
     int i;
     int live;
@@ -409,6 +486,7 @@ int vibeos_main(int argc, char **argv, char **envp) {
 
     say("NATIVE_INIT_READY", 0, -1, -1);
     load_manifest();
+    take_end_signals();
 
     for (i = 0; i < SERVICE_COUNT; i++) {
         (void)start_service(&svcs[i]);
@@ -427,6 +505,9 @@ int vibeos_main(int argc, char **argv, char **envp) {
         int code;
         int killed;
 
+        if (gone == -4) {
+            continue;   /* EINTR: a signal, and an end that failed */
+        }
         if (gone < 0) {
             break;   /* nothing left to wait for */
         }

@@ -222,6 +222,7 @@
     X(UNAME,           "uname",           VIBEOS_CHECK_USER_MEMORY) \
     X(SYSINFO,         "sysinfo",         VIBEOS_CHECK_USER_MEMORY) \
     X(GETRANDOM,       "getrandom",       VIBEOS_CHECK_USER_MEMORY) \
+    X(REBOOT,          "reboot",          VIBEOS_CHECK_NONE) \
     /* network */ \
     X(SOCKET,          "socket",          VIBEOS_CHECK_NONE) \
     X(CONNECT,         "connect",         VIBEOS_CHECK_USER_MEMORY) \

@@ -195,7 +195,7 @@ SYSCALL(165, mount,                   PARTIAL,  NONE,  NONE,   "F2 step 6: the s
 SYSCALL(166, umount2,                 PARTIAL,  NONE,  NONE,   "F2 step 6: EBUSY while busy; MNT_FORCE, MNT_DETACH and MNT_EXPIRE refused")
 SYSCALL(167, swapon,                  MISSING,  L8,    ENOSYS, "")
 SYSCALL(168, swapoff,                 MISSING,  L8,    ENOSYS, "")
-SYSCALL(169, reboot,                  MISSING,  L8,    ENOSYS, "")
+SYSCALL(169, reboot,                  DONE,     NONE,  NONE,   "")
 SYSCALL(170, sethostname,             MISSING,  L8,    ENOSYS, "")
 SYSCALL(171, setdomainname,           MISSING,  L8,    ENOSYS, "")
 SYSCALL(172, iopl,                    REFUSED,  R,     EPERM,  "no raw I/O port access from user space")

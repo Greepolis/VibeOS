@@ -25,6 +25,7 @@
 #include <time.h>
 
 #include "ksvc_fake.h"
+#include "vibeos/account.h"
 #include "vibeos/parttab.h"
 #include "vibeos/devfs.h"
 #include "vibeos/fileops.h"
@@ -261,8 +262,27 @@ static void t_kill_permission(void) {
                SYS2(62, 0x80000000ull, 0) == -VIBEOS_ESRCH &&
                SYS2(62, 0x8000000000000000ull, 0) == 0,
            "kill(0, 0), a group nobody is in, INT_MIN, and INT64_MIN read as an int");
+    ks_id(b)->sig_pending = ks_id(a)->sig_pending = 0;
+    expect(SYS2(62, (uint64_t)-1, 15) == 0 && (ks_id(b)->sig_pending & (1ull << 15)) != 0 &&
+               ks_id(a)->sig_pending == 0,
+           "kill(-1) is every process but the caller, not group 1");
+    ks_id(b)->tgid = 1;
+    ks_id(b)->sig_pending = 0;
+    expect(SYS2(62, (uint64_t)-1, 15) == -VIBEOS_ESRCH && ks_id(b)->sig_pending == 0, "nor is init one of them");
+    ks_id(b)->tgid = 30;
+    /* The machine's end. */
+    g_kf_power = -1;
+    expect(SYS3(169, 0xFEE1DEADu, 1, 0x4321FEDCu) == -VIBEOS_EINVAL && SYS3(169, 0xFEE1DEADu, 0x28121969u, 7) == -VIBEOS_EINVAL &&
+               SYS3(169, 0xFEE1DEAEu, 0x28121969u, 0x4321FEDCu) == -VIBEOS_EINVAL &&
+               g_kf_power == -1, "reboot wants its magic numbers and a command it knows");
+    expect(SYS3(169, 0xFFFFFFFFFEE1DEADull, 0x28121969u, 0x4321FEDCu) == 0 && g_kf_power == KS_POWER_OFF, "power off");
+    expect(SYS3(169, 0xFEE1DEADu, 0x20112000u, 0x01234567u) == 0 && g_kf_power == KS_POWER_RESTART, "restart");
+    expect(SYS3(169, 0xFEE1DEADu, 0x28121969u, 0xCDEF0123u) == 0 && g_kf_power == KS_POWER_HALT, "halt");
+    g_kf_power = -1;
     ks_id(b)->sig_pending = 0;
     expect(SYS1(105, 1000) == 0, "the sender gives up root");
+    expect(SYS3(169, 0xFEE1DEADu, 0x28121969u, 0x4321FEDCu) == -VIBEOS_EPERM && g_kf_power == -1,
+           "and the machine is not a user's to turn off");
     expect(SYS2(62, 30, 15) == -VIBEOS_EPERM && SYS2(62, 30, 18) == -VIBEOS_EPERM &&
            ks_id(b)->sig_pending == 0, "a user's signal to root's process in another session is refused, SIGCONT too");
     expect(SYS2(62, -30, 15) == -VIBEOS_EPERM && SYS2(62, -999, 15) == -VIBEOS_ESRCH,
@@ -2975,19 +2995,19 @@ static void t_procdev(void) {
            "/proc/cpuinfo describes the processor in Linux's layout");
     {
         /* The machine's time, split as the ticks were, and Linux's columns. */
-        unsigned long long a[10], b[10], sw = 0, made = 0, run = 0;
+        unsigned long long was[10], now[10], sw = 0, made = 0, run = 0;
         const char *fmt = "cpu  %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\ncpu0 ";
 
         kf_cpu(1, 1);   /* the first of a run clears the accounts */
         n = read_whole("/proc/stat", text, sizeof(text));
-        expect(n > 0 && sscanf(text, fmt, &a[0], &a[1], &a[2], &a[3], &a[4], &a[5], &a[6], &a[7], &a[8], &a[9]) == 10,
+        expect(n > 0 && sscanf(text, fmt, &was[0], &was[1], &was[2], &was[3], &was[4], &was[5], &was[6], &was[7], &was[8], &was[9]) == 10,
                "/proc/stat gives the ten columns, then a line a core");
         kf_cpu(4, 1);
         kf_cpu(2, 0);
         vibeos_task_stats()->forks += 3;
         n = read_whole("/proc/stat", text, sizeof(text));
-        expect(n > 0 && sscanf(text, fmt, &b[0], &b[1], &b[2], &b[3], &b[4], &b[5], &b[6], &b[7], &b[8], &b[9]) == 10 &&
-                   b[0] - a[0] == 4 && b[2] - a[2] == 2 && b[3] == a[3],
+        expect(n > 0 && sscanf(text, fmt, &now[0], &now[1], &now[2], &now[3], &now[4], &now[5], &now[6], &now[7], &now[8], &now[9]) == 10 &&
+                   now[0] - was[0] == 4 && now[2] - was[2] == 2 && now[3] == was[3],
                "a program's time and the kernel's are apart in it");
         expect(strstr(text, "\nprocesses ") && sscanf(strstr(text, "\nctxt "), "\nctxt %llu", &sw) == 1 &&
                    sscanf(strstr(text, "\nprocesses "), "\nprocesses %llu", &made) == 1 &&
@@ -2995,6 +3015,15 @@ static void t_procdev(void) {
                    sscanf(strstr(text, "\nprocs_running "), "\nprocs_running %llu", &run) == 1 && run >= 1,
                "with the switches, the processes made and those running");
         vibeos_task_stats()->forks -= 3;
+        {
+            uint32_t s;
+
+            for (s = 0; s < 12u; s++) {
+                vibeos_account_load_sample(2);
+            }
+            n = read_whole("/proc/loadavg", text, sizeof(text));
+            expect(n > 0 && strncmp(text, "1.27 0.37 0.13 ", 15) == 0, "/proc/loadavg says the averages in hundredths");
+        }
     }
     n = read_whole("/proc/version", text, sizeof(text));
     expect(n > 0 && strncmp(text, "Linux version 6.1.0-vibeos ", 27) == 0, "/proc/version agrees with uname");

@@ -149,6 +149,10 @@ static uint32_t acpi_table_len(uint64_t addr, const char *sig) {
     return len;
 }
 
+static uint64_t acpi_dsdt_len(uint64_t addr) {
+    return acpi_table_len(addr, "DSDT");
+}
+
 /* Walk RSDP -> XSDT/RSDT -> MADT. Firmware tables live in ACPI-reclaimable
  * memory below 4 GiB, which the kernel identity-maps, so they can be read
  * directly. */
@@ -214,6 +218,7 @@ int vibeos_x86_64_acpi_init(uint64_t rsdp_addr) {
             vibeos_madt_parse(tbl, tlen, &g_madt);
         } else if (sig_eq(tbl, "FACP", 4)) {
             acpi_parse_fadt(tbl, tlen);
+            vibeos_x86_64_power_tables(tbl, tlen, acpi_dsdt_len);
         } else if (sig_eq(tbl, "MCFG", 4)) {
             vibeos_x86_64_pci_mcfg(tbl, tlen);
         }
