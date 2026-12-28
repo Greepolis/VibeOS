@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-30 open in 2 registers.
+29 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 20
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 19
 
 | ID | What | Status |
 |---|---|---|
@@ -31,7 +31,6 @@ is [next-steps.md](next-steps.md).
 | M-321 | One gate boot of six (2026-12-11, the #259-#261 run, which changes only which close paths drop POSIX record locks and mq_notify) failed ... | open (one occurrence) |
 | M-322 | One gate boot of six (2026-12-11, the M-208 run, which only rate-limits a fault line) failed `nc_in_not_received`: the guest's `nc -l` printed ... | open (three occurrences; host side: reset by the guest) |
 | M-325 | (addendum eb360894) exFAT (5038661f): a file whose ValidDataLength is below its DataLength is reported as VDL long, where the specification says the bytes past ... | open, deferred to exFAT write support (2026-12-18): read_at sees only the node, ... |
-| M-346 | (internal, 2026-12-27, the first figures of the benchmarks of issue #85, one boot under TCG) Four things far slower than they need be. (1) A task made ready ... | open, in part (2026-12-27): (1) `hw_ready_note` tells an idle core, 6 us ... |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 10
 

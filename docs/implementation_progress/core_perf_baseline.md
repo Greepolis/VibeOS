@@ -285,8 +285,11 @@ What the first run found, on one boot under TCG with four cores:
   their inodes 577, against 0.02 and 1.8 on tmpfs: every entry passed read a
   whole sector again, and a path was searched from the root for each component.
   Now 0.2 to 0.4 ms, and 245 ms.
-- Left, as M-346: every event lets every held poll look again, so a pipe's round
-  trip goes from 0.1 ms to 2 or 3 with sixteen processes waiting.
+- A pipe's round trip beside sixteen sleeping processes took over 4.6 ms one
+  time in twenty, and beside sixteen polls over 11.9. A core stood in hlt for a
+  waiter to the end of the tick with the task the event was for ready beside it;
+  it runs that one now (M-346): 0.25 and 2.6 ms. Every event still lets every
+  held poll look once (M-272).
 
 Not covered: lock wait and hold times, the block cache's hits against its
 misses, shootdowns by number of cores, the boot and the log's own cost.
