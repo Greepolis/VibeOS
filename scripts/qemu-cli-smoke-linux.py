@@ -41,6 +41,7 @@ SKIP_ECHO = SMOKE_ID != 0
 # QEMU forwards these host ports to the guest's 8080 (BusyBox httpd) and 8081
 # (nc listening). hostfwd, unlike guestfwd, takes any host port, so every run
 # has its own pair and parallel boots need not skip this as they skip the echo.
+KEEP_DISK = os.environ.get("VIBEOS_SMOKE_KEEP_DISK", "")   # a file: the boot disk as made, before any boot
 STAMPS_PATH = os.environ.get("VIBEOS_SMOKE_STAMPS", "")   # a file: every serial line, timed
 PROG_HTTP_PORT = 18080 + 10 * SMOKE_ID
 PROG_NC_PORT = 18081 + 10 * SMOKE_ID
@@ -1636,6 +1637,8 @@ def main():
         shutil.rmtree(root_tree, ignore_errors=True)
         if r.returncode == 0:
             add_data_partition(disk_img)
+            if KEEP_DISK:
+                shutil.copyfile(disk_img, KEEP_DISK)
             esp_drive = f"if=none,id=esp,format=raw,file={disk_img}"
         else:
             raise SystemExit("make-boot-disk.py: " + (r.stdout + r.stderr).strip())

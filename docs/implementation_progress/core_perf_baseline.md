@@ -333,8 +333,8 @@ What the first run with them says, one boot under TCG with four cores:
   (M-272).
 - Over a whole boot the mounts' locks cost the most, 2.7 s in 6,161 waits.
 
-Not covered: the boot and the log's own cost, exFAT and NTFS, swap nearly full
-and frames in pieces.
+Not covered here: the boot and the log's own cost, exFAT and NTFS, swap nearly
+full and frames in pieces - the next section has them.
 
 ### The layers by themselves (2026-12-28)
 
@@ -363,3 +363,22 @@ whose end took 21 ms to find; the address came in 4.6 ms and the keyboard's
 interrupt in 0.4. The text console did not scroll: the desktop was up by then.
 On a network where nobody answers, the boot waits a tenth of a second for an
 address and goes on; the keyboard's wait has the same bound (`kbd_probe`).
+
+### In VirtualBox (2026-12-28)
+
+`scripts/dev/bench-vbox.sh <build> [suite ...]` boots the disk of a benchmark
+boot in a VirtualBox machine of its own. It was written to have times from the
+processor and not from an emulator, and it does not give them where WSL is: with
+Hyper-V on, VirtualBox runs on Hyper-V's interface, and whatever leaves the
+guest costs tens of microseconds. A system call takes 21 us there and 1.4 under
+TCG, a page made on first touch 438 us against 21, a fork and its end 43 ms
+against 3. So these numbers compare VirtualBox with itself, and TCG's stay the
+baseline.
+
+VirtualBox there also stops firing every timer while one processor spins in a
+program that makes no call: its virtual clock stood 45 seconds behind and the
+guest with it, until something read a processor's registers. Three boots of
+three stopped that way in the signal tests, which looked like a wedge of ours;
+the local timers were armed and overdue in VirtualBox's own list
+(`debugvm <vm> info activetimers`). The script reads a register when the serial
+log falls silent.
