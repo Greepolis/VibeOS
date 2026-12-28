@@ -20,6 +20,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/futex.h>
+#include <mqueue.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -292,6 +293,23 @@ static int w_msg(uint32_t ops) {
     return 0;
 }
 
+static mqd_t g_mq = (mqd_t)-1;
+
+/* The same through a POSIX queue. What is in it already has a lower priority,
+ * so the one just sent goes before it and is the one that comes back. */
+static int w_mq(uint32_t ops) {
+    char text[64] = {0};
+    unsigned prio = 0;
+
+    while (ops--) {
+        if (mq_send(g_mq, text, sizeof(text), 2) != 0 ||
+            mq_receive(g_mq, text, sizeof(text), &prio) != (ssize_t)sizeof(text) || prio != 2u) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 /* `n` processes that wait: in poll, for a pipe nobody writes to, or asleep. */
 static void waiters(pid_t *p, int n, int polling) {
     int i;
@@ -359,6 +377,18 @@ static void suite_sched(void) {
     }
     measure("msg_receive_behind", (uint32_t)i, 100, 0, w_msg);
     msgctl(g_q, IPC_RMID, 0);
+    {
+        struct mq_attr a = {.mq_maxmsg = 10, .mq_msgsize = 64};
+        char text[64] = {0};
+
+        g_mq = mq_open("/bench", O_CREAT | O_EXCL | O_RDWR | O_NONBLOCK, 0600, &a);
+        (void)mq_unlink("/bench");
+        measure("mq_send_receive", 0, 100, 0, w_mq);
+        for (i = 0; i < 9 && mq_send(g_mq, text, sizeof(text), 1) == 0; i++) {
+        }
+        measure("mq_send_receive", (uint32_t)i, 100, 0, w_mq);
+        mq_close(g_mq);
+    }
 }
 
 /* ---- memory --------------------------------------------------------------- */
@@ -403,9 +433,9 @@ static int w_fork(uint32_t ops) {
         pid_t p = fork();
 
         if (p == 0) {
-            _exit(7);
+            _exit(0);   /* the kernel writes a failed one on the serial port */
         }
-        if (p < 0 || waitpid(p, &st, 0) != p || !WIFEXITED(st) || WEXITSTATUS(st) != 7) {
+        if (p < 0 || waitpid(p, &st, 0) != p || st != 0) {
             return -1;
         }
     }

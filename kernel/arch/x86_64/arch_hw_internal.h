@@ -645,6 +645,7 @@ hw_procstate_t *hw_procstate_new(void);
 void hw_procstate_put(hw_procstate_t *ps);
 extern uint32_t g_next_pid;
 extern uint32_t g_init_pid;
+extern uint32_t g_userland_retired;   /* every user task had ended (hw_task_exit) */
 extern uint32_t g_console_foreground_pgid;
 int hw_task_alloc_for_user(const char *what);
 void hw_task_release(int i);

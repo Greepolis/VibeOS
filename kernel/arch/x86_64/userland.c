@@ -578,6 +578,7 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
         __asm__ __volatile__("hlt" ::: "memory");
     }
     hw_task_set_asleep(hw_current_task(), 0);
+    __atomic_store_n(&g_userland_retired, 1u, __ATOMIC_RELEASE);
     vibeos_x86_64_serial_puts("[SCHED] all user tasks retired; kernel task continues\n");
     /* Every user slot that is not free, and its state, in one line (M-068). A
      * boot announced this while svc-reclaim was still running; the wait counts

@@ -1820,6 +1820,9 @@ static void hw_notify_parent(int leader) {
     }
 }
 
+/* Set as the kernel task finds no user task left. */
+uint32_t g_userland_retired;
+
 /* exit(): retire the calling task and switch to another runnable one. Called
  * from the syscall path, so it enters the next task directly and never returns
  * to the caller. */
@@ -1910,15 +1913,22 @@ void hw_task_exit(uint64_t code) {
             linux_cpu_leave(dying);
         }
         hw_spin_unlock(&g_sched_lock);
-        vibeos_x86_64_serial_lock();
         hw_log(VIBEOS_LOG_DEBUG, 40u, (uint64_t)g_tasks[dying].id.pid, code,
                "task exited (a0 = pid, a1 = code)");
-        vibeos_x86_64_serial_puts("[SCHED] task pid=0x");
-        vibeos_x86_64_serial_print_hex(g_tasks[dying].id.pid);
-        vibeos_x86_64_serial_puts(" exited code=0x");
-        vibeos_x86_64_serial_print_hex(code);
-        vibeos_x86_64_serial_puts("\n");
-        vibeos_x86_64_serial_unlock();
+        /* On the serial port only what went wrong, as an exit with a code; the
+         * log has every one. The port takes milliseconds for a line, thirty in
+         * one exit of twenty, a thousand lines a boot, and the parent waited
+         * them out (M-357). And every one once userland was said to be over:
+         * that it was not is what the gate reads there. */
+        if (code != 0u || __atomic_load_n(&g_userland_retired, __ATOMIC_ACQUIRE)) {
+            vibeos_x86_64_serial_lock();
+            vibeos_x86_64_serial_puts("[SCHED] task pid=0x");
+            vibeos_x86_64_serial_print_hex(g_tasks[dying].id.pid);
+            vibeos_x86_64_serial_puts(" exited code=0x");
+            vibeos_x86_64_serial_print_hex(code);
+            vibeos_x86_64_serial_puts("\n");
+            vibeos_x86_64_serial_unlock();
+        }
     }
     /* Tell a joiner this thread is gone.
      *

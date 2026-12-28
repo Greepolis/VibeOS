@@ -891,8 +891,6 @@ def detect_guest_phase(text):
             phase = "busybox_cat"
         elif "BUSYBOX.ELF ls" in line:
             phase = "busybox_ls_started"
-        elif phase == "busybox_ls_started" and "[SCHED] task pid=" in line:
-            phase = "busybox_ls"
         elif "BUSYBOX.ELF sh -c" in line:
             phase = "busybox_shell_started"
         elif "BUSYBOX_SH_OK" in line:
@@ -2444,6 +2442,12 @@ def main():
             # boot is a check people route around.
             if frame_accounting_premise_broken(text):
                 problems.append("frame_accounting_sampled_before_userland_finished")
+            # A program that ends well says nothing here: its parent waited for
+            # the serial port to take the line (M-357).
+            quiet = len(re.findall(r"\[SCHED\] task pid=0x[0-9a-f]{16} exited code=0x0{16}",
+                                   text.split("all user tasks retired")[0]))
+            if quiet:
+                problems.append("successful_exits_on_the_serial_port=%d" % quiet)
 
             # The map the loader hands over must describe memory after the
             # loader's own allocations, the kernel image among them (M-060).
