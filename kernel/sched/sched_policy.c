@@ -367,9 +367,10 @@ int vibeos_sched_policy_pick(uint32_t cpu, vibeos_slot_set_t runnable) {
     uint32_t i;
     int best = -1;
 
-    for (i = 0; i < g_slots; i++) {
-        if ((runnable & VIBEOS_SLOT_BIT(i)) == 0u) {
-            continue;
+    for (; runnable != 0u; runnable &= runnable - 1u) {
+        i = vibeos_slot_first(runnable);
+        if (i >= g_slots) {
+            break;
         }
         /* A slot the policy has never been told about is skipped even though
          * the caller says it is runnable. Scheduling something it knows nothing

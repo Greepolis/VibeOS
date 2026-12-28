@@ -20,6 +20,7 @@ static volatile uint8_t g_ran[VIBEOS_TASK_MAX_SLOTS];
 static uint32_t g_generation[VIBEOS_TASK_MAX_SLOTS];
 static const char *g_why[VIBEOS_TASK_MAX_SLOTS];
 static uint32_t g_slots;
+static uint64_t g_ready[VIBEOS_TASK_MAX_SLOTS / 64u];
 
 /* Legal transitions, written as a table rather than as nine functions each
  * knowing part of it.
@@ -83,6 +84,9 @@ int vibeos_task_table_init(uint32_t slots) {
         return -1;
     }
     g_slots = slots;
+    for (i = 0; i < VIBEOS_TASK_MAX_SLOTS / 64u; i++) {
+        g_ready[i] = 0;
+    }
     for (i = 0; i < slots; i++) {
         g_state[i] = (uint8_t)VIBEOS_TASK_FREE;
         g_ready_at[i] = 0;
@@ -98,6 +102,11 @@ vibeos_task_state_t vibeos_task_state(uint32_t slot) {
         return VIBEOS_TASK_FREE;
     }
     return (vibeos_task_state_t)g_state[slot];
+}
+
+vibeos_slot_set_t vibeos_task_ready_set(void) {
+    return ((vibeos_slot_set_t)__atomic_load_n(&g_ready[1], __ATOMIC_ACQUIRE) << 64) |
+           __atomic_load_n(&g_ready[0], __ATOMIC_ACQUIRE);
 }
 
 uint64_t vibeos_task_ready_at(uint32_t slot) {
@@ -165,6 +174,11 @@ int vibeos_task_transition(uint32_t slot, vibeos_task_state_t to,
     }
 
     __atomic_store_n(&g_state[slot], (uint8_t)to, __ATOMIC_RELEASE);
+    if (to == VIBEOS_TASK_READY) {
+        __atomic_or_fetch(&g_ready[slot / 64u], 1ull << (slot % 64u), __ATOMIC_ACQ_REL);
+    } else if (from == VIBEOS_TASK_READY) {
+        __atomic_and_fetch(&g_ready[slot / 64u], ~(1ull << (slot % 64u)), __ATOMIC_ACQ_REL);
+    }
     g_why[slot] = why;
     /* After the state, never before: a core that reads the moved generation
      * and then the old state caches "nothing higher is runnable" under the

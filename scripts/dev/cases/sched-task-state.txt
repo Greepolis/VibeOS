@@ -29,3 +29,15 @@
     return __sync_lock_test_and_set(&g_ran[slot], 1u) == 0u;
 +++ new
     return 1;
+
+### a task that runs is still among the ready (M-203)
+--- old
+    } else if (from == VIBEOS_TASK_READY) {
++++ new
+    } else if (0) {
+
+### a task made ready is not among them (M-203)
+--- old
+        __atomic_or_fetch(&g_ready[slot / 64u], 1ull << (slot % 64u), __ATOMIC_ACQ_REL);
++++ new
+        __atomic_or_fetch(&g_ready[slot / 64u], 0ull, __ATOMIC_ACQ_REL);

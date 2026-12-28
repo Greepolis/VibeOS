@@ -136,11 +136,22 @@ int test_task(void) {
     vibeos_account_tick(0, 0, 1, 0);   /* three ticks have been seen */
     if (vibeos_task_transition(1, VIBEOS_TASK_SETUP, "alloc") != 0) { goto fail; }
     if (!expect(vibeos_task_ready_at(1) == 0u, "a slot still being set up has no ready time")) { goto fail; }
+    if (!expect(vibeos_task_ready_set() == 0u, "and is not among the ready")) { goto fail; }
     if (vibeos_task_transition(1, VIBEOS_TASK_READY, "spawn") != 0) { goto fail; }
     if (!expect(vibeos_task_ready_at(1) == 3u,
                 "becoming READY stamps the tick (a path that forgot to would read as no wait)")) { goto fail; }
+    /* The set the scheduler picks from is the states', at every transition. */
+    if (vibeos_task_transition(SLOTS - 1u, VIBEOS_TASK_SETUP, "alloc") != 0 ||
+        vibeos_task_transition(SLOTS - 1u, VIBEOS_TASK_READY, "spawn") != 0) { goto fail; }
+    if (!expect(vibeos_task_ready_set() == (VIBEOS_SLOT_BIT(1) | VIBEOS_SLOT_BIT(SLOTS - 1u)) &&
+                    vibeos_slot_first(vibeos_task_ready_set()) == 1u,
+                "the ready are the set, and no other slot")) { goto fail; }
+    if (!expect(vibeos_slot_first(VIBEOS_SLOT_BIT(64) | VIBEOS_SLOT_BIT(127)) == 64u,
+                "a slot past the sixty-fourth is found")) { goto fail; }
+    if (vibeos_task_transition(SLOTS - 1u, VIBEOS_TASK_BLOCKED, "wait") != 0) { goto fail; }
     vibeos_account_tick(0, 0, 1, 0);
     if (vibeos_task_transition(1, VIBEOS_TASK_RUNNING, "sched") != 0) { goto fail; }
+    if (!expect(vibeos_task_ready_set() == 0u, "one that runs or waits is not in it")) { goto fail; }
     if (!expect(vibeos_task_ready_at(1) == 3u, "running does not restamp it: the wait is measured to the pick")) { goto fail; }
     if (vibeos_task_transition(1, VIBEOS_TASK_READY, "preempt") != 0) { goto fail; }
     if (!expect(vibeos_task_ready_at(1) == 4u, "each return to READY stamps again")) { goto fail; }

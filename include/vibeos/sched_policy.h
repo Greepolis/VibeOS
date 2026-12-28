@@ -30,6 +30,12 @@
  * left with half (M-201). */
 __extension__ typedef unsigned __int128 vibeos_slot_set_t;
 #define VIBEOS_SLOT_BIT(slot) ((vibeos_slot_set_t)1u << (slot))
+/* The lowest slot of a set that is not empty. */
+static inline uint32_t vibeos_slot_first(vibeos_slot_set_t set) {
+    uint64_t low = (uint64_t)set;
+
+    return low != 0u ? (uint32_t)__builtin_ctzll(low) : 64u + (uint32_t)__builtin_ctzll((uint64_t)(set >> 64));
+}
 _Static_assert(sizeof(vibeos_slot_set_t) * 8u >= VIBEOS_SCHED_MAX_SLOTS, "a bit for every slot");
 
 /* Classes, highest first. A runnable task in a higher class always runs before

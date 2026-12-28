@@ -575,6 +575,22 @@ uint32_t hw_slice_for(int slot) {
     return vibeos_sched_policy_quantum(cls);
 }
 
+/* The slots hw_task_runnable says yes to, but for `except`. Only the READY are
+ * asked: every slot was, ninety-six of them, at each switch and by each core
+ * with nothing to do (M-203). */
+static vibeos_slot_set_t hw_runnable_set(int except, uint32_t cpu) {
+    vibeos_slot_set_t ready = vibeos_task_ready_set(), out = 0;
+
+    for (; ready != 0u; ready &= ready - 1u) {
+        uint32_t i = vibeos_slot_first(ready);
+
+        if ((int)i != except && hw_task_runnable(0, i, cpu)) {
+            out |= VIBEOS_SLOT_BIT(i);
+        }
+    }
+    return out;
+}
+
 /* Is anything runnable that outranks what this core is running?
  *
  * Only a class comparison, deliberately. Preempting for a *better-weighted*
@@ -584,8 +600,6 @@ uint32_t hw_slice_for(int slot) {
  * that higher work runs first, and a promise that waits for a slice boundary is
  * a promise with an asterisk. */
 static int hw_higher_class_runnable(hw_cpu_t *cpu, int current) {
-    uint32_t i;
-    vibeos_slot_set_t runnable = 0;
     /* Read before the walk: a change during it moves them, and the next tick
      * then walks again. */
     uint64_t tg = vibeos_task_runnable_gen(), pg = vibeos_sched_policy_generation();
@@ -597,15 +611,11 @@ static int hw_higher_class_runnable(hw_cpu_t *cpu, int current) {
     if (cpu->hc_current == current && cpu->hc_task_gen == tg && cpu->hc_policy_gen == pg) {
         return 0;
     }
-    for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
-        if ((int)i != current && hw_task_runnable(0, i, (uint32_t)cpu->index)) {
-            runnable |= VIBEOS_SLOT_BIT(i);
-        }
-    }
     /* The rule itself lives with the policy, so this cannot half-implement it:
      * this function tested only "current is IDLE", and a KERNEL task waited
      * behind a NORMAL one for the rest of its slice (M-035). */
-    r = vibeos_sched_policy_should_preempt((uint32_t)cpu->index, current, runnable);
+    r = vibeos_sched_policy_should_preempt((uint32_t)cpu->index, current,
+                                           hw_runnable_set(current, (uint32_t)cpu->index));
     cpu->hc_current = r ? -1 : current;
     cpu->hc_task_gen = tg;
     cpu->hc_policy_gen = pg;
@@ -613,8 +623,6 @@ static int hw_higher_class_runnable(hw_cpu_t *cpu, int current) {
 }
 
 int hw_pick_next(hw_cpu_t *cpu) {
-    vibeos_slot_set_t runnable = 0;
-    uint32_t i;
     int chosen;
 
     /* The run queue decides *who may run*; the policy decides *which of them*.
@@ -632,13 +640,7 @@ int hw_pick_next(hw_cpu_t *cpu) {
      * static assertion cannot be true-by-accident. */
     _Static_assert((uint32_t)VIBEOS_HW_MAX_TASKS <= VIBEOS_SCHED_MAX_SLOTS,
                    "the runnable set has a bit for every slot");
-    for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
-        if (hw_task_runnable(0, i, (uint32_t)cpu->index)) {
-            runnable |= VIBEOS_SLOT_BIT(i);
-        }
-    }
-
-    chosen = vibeos_sched_policy_pick((uint32_t)cpu->index, runnable);
+    chosen = vibeos_sched_policy_pick((uint32_t)cpu->index, hw_runnable_set(-1, (uint32_t)cpu->index));
     if (chosen >= 0) {
         return chosen;
     }
@@ -654,10 +656,10 @@ int hw_pick_next(hw_cpu_t *cpu) {
 
 /* Is there a task that core could run now? */
 int hw_work_for(uint32_t cpu) {
-    uint32_t i;
+    vibeos_slot_set_t runnable = hw_runnable_set(-1, cpu);
 
-    for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
-        if (hw_task_runnable(0, i, cpu) && vibeos_sched_policy_allows(i, cpu)) {
+    for (; runnable != 0u; runnable &= runnable - 1u) {
+        if (vibeos_sched_policy_allows(vibeos_slot_first(runnable), cpu)) {
             return 1;
         }
     }
@@ -1117,15 +1119,7 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
         /* A waiter, taken off its core in hlt: back among the runnable no
          * further ahead than one slice (vibeos_sched_policy_rejoin, WO-116). */
         if (asleep) {
-            vibeos_slot_set_t runnable = 0;
-            uint32_t i;
-
-            for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
-                if (hw_task_runnable(0, i, 0)) {
-                    runnable |= VIBEOS_SLOT_BIT(i);
-                }
-            }
-            vibeos_sched_policy_rejoin((uint32_t)cur, runnable, hw_slice_for(cur));
+            vibeos_sched_policy_rejoin((uint32_t)cur, hw_runnable_set(-1, 0), hw_slice_for(cur));
         }
         vibeos_task_touch();
     }

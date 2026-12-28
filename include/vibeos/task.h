@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 
+#include "vibeos/sched_policy.h"
 #include "vibeos/task_stats.h"
 
 /* S0: the task table's state machine and its tenancy. Phase S-P1 of
@@ -68,6 +69,9 @@ uint32_t vibeos_task_generation(uint32_t slot);
  * go). A scheduler that asked a question of the runnable set can ask this
  * whether the answer may have changed (#90). */
 uint64_t vibeos_task_runnable_gen(void);
+/* The slots that are READY, a bit each, so that who looks for one does not ask
+ * every slot (M-203). As old as vibeos_task_state would be. */
+vibeos_slot_set_t vibeos_task_ready_set(void);
 void vibeos_task_touch(void);
 int vibeos_task_transition(uint32_t slot, vibeos_task_state_t to,
                            const char *why);
