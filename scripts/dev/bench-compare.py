@@ -48,6 +48,13 @@ def collect(out, meta, suites, logs):
                     continue
                 row[k] = v if k in ("suite", "name") else float(v)
             rows.append(row)
+        # What the kernel counted meanwhile, beside the times it goes with.
+        for line in re.findall(r"BENCH_COUNT (suite=[^\r\n]*)", text):
+            rec = dict(p.split("=", 1) for p in line.split() if "=" in p)
+            for row in rows:
+                if row["run"] == run and all(str(rec.get(k)) == str(row[k]) for k in ("suite", "name")) and \
+                        float(rec.get("param", -1)) == row["param"]:
+                    row["counted"] = {k: int(v) for k, v in rec.items() if k not in ("suite", "name", "param")}
         for s in suites.split():
             if "BENCH_DONE suite=%s ok=1" % s not in text:
                 bad.append("run_%d:%s_did_not_finish" % (run, s))
@@ -95,6 +102,28 @@ def one(path):
             ns(statistics.median(r["p99"] for r in rows)),
             100.0 * (max(medians(rows)) - min(medians(rows))) / m if m else 0.0,
             "%.1f" % rate if rate else ""))
+        said = counted(rows)
+        if said:
+            print("    " + said)
+
+
+def counted(rows):
+    """What the kernel counted during a measurement, a run on average."""
+    seen = [r["counted"] for r in rows if r.get("counted")]
+    total = {}
+    for c in seen:
+        for k, v in c.items():
+            total[k] = total.get(k, 0) + v
+    out = []
+    for k, v in total.items():
+        if k.endswith("_ns"):
+            continue
+        n = v / len(seen)
+        if k.endswith("_n") and v:
+            out.append("%s %.0f x %s" % (k[:-2], n, ns(total.get(k + "s", 0) / v)))
+        else:
+            out.append("%s %.0f" % (k, n))
+    return ", ".join(out)
 
 
 def verdict(before, after):

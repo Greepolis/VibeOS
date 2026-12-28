@@ -31,12 +31,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/inotify.h>
 #include <sys/ipc.h>
 #include <sys/mman.h>
 #include <sys/msg.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -93,11 +95,33 @@ static int by_time(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
+/* This kernel's own counters (/proc/vibeos/counters): what it waited for while
+ * a measurement ran. Another kernel has none, and then nothing is said. */
+#define COUNTERS 64
+typedef struct {
+    char name[32];
+    unsigned long long v;
+} counter_t;
+
+static int counters(counter_t *c) {
+    FILE *f = fopen("/proc/vibeos/counters", "r");
+    int n = 0;
+
+    while (f && n < COUNTERS && fscanf(f, "%31s %llu", c[n].name, &c[n].v) == 2) {
+        n += strstr(c[n].name, "_max_ns") == NULL;   /* since the boot: not of this measurement */
+    }
+    if (f) {
+        fclose(f);
+    }
+    return n;
+}
+
 /* `bytes`: moved by one operation, for a rate; 0 for none. */
 static void measure(const char *name, uint32_t param, uint32_t ops, uint32_t bytes, work_t work) {
+    static counter_t c0[COUNTERS], c1[COUNTERS];
     struct rusage r0, r1;
     uint64_t began = 0;
-    int n = 0, warm = 0, ok = 1;
+    int n = 0, warm = 0, ok = 1, i, had, have;
 
     /* An eighth of a second of warming, one second and a half of samples; at
      * least ten however slow they are. */
@@ -107,6 +131,7 @@ static void measure(const char *name, uint32_t param, uint32_t ops, uint32_t byt
         warm++;
     } while (ok && (double)(ticks() - began) * g_ns_per_tick < 125e6 && warm < 50);
     getrusage(RUSAGE_SELF, &r0);
+    had = counters(c0);
     began = ticks();
     while (ok && n < SAMPLES && (n < 10 || (double)(ticks() - began) * g_ns_per_tick < 1500e6)) {
         uint64_t t = ticks();
@@ -115,6 +140,7 @@ static void measure(const char *name, uint32_t param, uint32_t ops, uint32_t byt
         g_t[n++] = (double)(ticks() - t) * g_ns_per_tick / ops;
     }
     getrusage(RUSAGE_SELF, &r1);
+    have = counters(c1);
     if (!ok || n == 0) {
         g_bad = 1;
         printf("BENCH suite=%s name=%s param=%u ok=0 errno=%d\n", g_suite, name, param, errno);
@@ -127,6 +153,15 @@ static void measure(const char *name, uint32_t param, uint32_t ops, uint32_t byt
            g_suite, name, param, warm, n, ops, g_t[0], g_t[n / 2], g_t[n * 95 / 100], g_t[n * 99 / 100],
            bytes ? (double)bytes * 1000.0 / g_t[n / 2] : 0.0, r1.ru_minflt - r0.ru_minflt,
            (r1.ru_nvcsw - r0.ru_nvcsw) + (r1.ru_nivcsw - r0.ru_nivcsw));
+    if (have > 0 && have == had) {
+        printf("BENCH_COUNT suite=%s name=%s param=%u", g_suite, name, param);
+        for (i = 0; i < have; i++) {
+            if (c1[i].v != c0[i].v) {
+                printf(" %s=%llu", c1[i].name, c1[i].v - c0[i].v);
+            }
+        }
+        printf("\n");
+    }
     fflush(stdout);
 }
 
@@ -554,6 +589,134 @@ static int w_list(uint32_t ops) {
     return 0;
 }
 
+static int w_statfs(uint32_t ops) {
+    struct statfs s;
+
+    while (ops--) {
+        if (statfs(g_dir, &s) != 0 || s.f_bsize == 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* Two files grown a block at a time in turn, so that neither is in one piece
+ * where the filesystem allocates as it is asked. */
+#define PIECES 128u
+static int w_read_pieces(uint32_t ops) {
+    while (ops--) {
+        uint32_t i;
+
+        if (pread(g_fd, g_buf, PIECES * PAGE, 0) != (ssize_t)(PIECES * PAGE)) {
+            return -1;
+        }
+        for (i = 0; i < PIECES; i++) {
+            if (g_buf[i * PAGE] != (uint8_t)i) {
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int make_pieces(void) {
+    uint32_t i;
+    int other = open(in_dir("other"), O_CREAT | O_RDWR, 0600), ok;
+
+    g_fd = open(in_dir("pieces"), O_CREAT | O_RDWR, 0600);
+    ok = g_fd >= 0 && other >= 0;
+    for (i = 0; ok && i < PIECES; i++) {
+        memset(g_buf, (int)i, PAGE);
+        ok = write(g_fd, g_buf, PAGE) == (ssize_t)PAGE && write(other, g_buf, PAGE) == (ssize_t)PAGE &&
+             fsync(g_fd) == 0;
+    }
+    if (other >= 0) {
+        close(other);
+    }
+    return ok ? 0 : -1;
+}
+
+/* A write that nobody watches, that somebody watches elsewhere, and that is
+ * watched itself; what was told is read away, so that the queue never fills. */
+static int g_watch = -1;
+static int w_watched_write(uint32_t ops) {
+    static char told[8192];
+    uint32_t i;
+
+    for (i = 0; i < ops; i++) {
+        if (pwrite(g_fd, g_buf, 64, 0) != 64) {
+            return -1;
+        }
+    }
+    while (g_watch >= 0 && read(g_watch, told, sizeof(told)) > 0) {
+    }
+    errno = 0;
+    return 0;
+}
+
+#define ASIDE 16   /* a process may watch 32 things here */
+static void watched_writes(void) {
+    char name[32];
+    int i, wd;
+
+    g_fd = open(in_dir("watched"), O_CREAT | O_RDWR, 0600);
+    measure("write_64_unwatched", 0, 100, 64, w_watched_write);
+    g_watch = inotify_init1(IN_NONBLOCK);
+    for (i = 0; i < ASIDE; i++) {
+        snprintf(name, sizeof(name), "aside%d", i);
+        close(open(in_dir(name), O_CREAT | O_RDWR, 0600));
+        if (inotify_add_watch(g_watch, in_dir(name), IN_MODIFY) < 0) {
+            g_bad = 1;
+        }
+    }
+    measure("write_64_others_watched", ASIDE, 100, 64, w_watched_write);
+    wd = inotify_add_watch(g_watch, in_dir("watched"), IN_MODIFY);
+    /* It is told, or the figure is of something else. */
+    if (wd < 0 || pwrite(g_fd, g_buf, 64, 0) != 64 || read(g_watch, name, sizeof(name)) <= 0) {
+        g_bad = 1;
+        printf("BENCH suite=%s name=write_64_watched param=%d ok=0 errno=%d\n", g_suite, ASIDE + 1, errno);
+    } else {
+        measure("write_64_watched", ASIDE + 1, 100, 64, w_watched_write);
+    }
+    close(g_watch);
+    g_watch = -1;
+    close(g_fd);
+    unlink(in_dir("watched"));
+    for (i = 0; i < ASIDE; i++) {
+        snprintf(name, sizeof(name), "aside%d", i);
+        unlink(in_dir(name));
+    }
+}
+
+/* A descriptor's price, with few and with many already open. */
+static int w_open_close(uint32_t ops) {
+    while (ops--) {
+        int fd = open(in_dir("data"), O_RDONLY);
+
+        if (fd < 0 || close(fd) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+#define HELD 200
+static void descriptors(void) {
+    static int held[HELD];
+    int i, n = 0;
+
+    close(open(in_dir("data"), O_CREAT | O_RDWR, 0600));
+    measure("open_close", 0, 50, 0, w_open_close);
+    while (n < HELD && (held[n] = open(in_dir("data"), O_RDONLY)) >= 0) {
+        n++;
+    }
+    measure("open_close", (uint32_t)n, 50, 0, w_open_close);
+    for (i = 0; i < n; i++) {
+        close(held[i]);
+    }
+    unlink(in_dir("data"));
+}
+
 static void files_in(const char *kind, const char *where) {
     char name[48], label[64];
     uint32_t i, upto;
@@ -579,6 +742,20 @@ static void files_in(const char *kind, const char *where) {
     }
     close(g_fd);
     unlink(in_dir("data"));
+    if (make_pieces() != 0) {
+        g_bad = 1;
+        printf("BENCH suite=%s name=%s_read_in_pieces param=0 ok=0 errno=%d\n", g_suite, kind, errno);
+    } else {
+        measure(NAME("read_in_pieces"), PIECES, 1, PIECES * PAGE, w_read_pieces);
+    }
+    close(g_fd);
+    unlink(in_dir("pieces"));
+    unlink(in_dir("other"));
+    measure(NAME("statfs"), 0, 50, 0, w_statfs);
+    if (strcmp(kind, "tmpfs") == 0) {
+        watched_writes();
+        descriptors();
+    }
     g_entries = 0;
     for (k = 0, upto = 10; k < 2; k++, upto = 300) {
         for (; g_entries < upto; g_entries++) {
@@ -778,6 +955,19 @@ static void suite_event(void) {
     g_n = FDS;
     measure("poll_one_ready_of", FDS, 50, 0, w_poll);
     measure("epoll_one_ready_of", FDS, 50, 0, w_epoll);
+    {
+        /* The same, watched through another. */
+        struct epoll_event e = {.events = EPOLLIN};
+        const int inner = g_ep;
+
+        g_ep = epoll_create1(0);
+        if (epoll_ctl(g_ep, EPOLL_CTL_ADD, inner, &e) != 0) {
+            g_bad = 1;
+        }
+        measure("epoll_nested_one_ready_of", FDS, 50, 0, w_epoll);
+        close(g_ep);
+        g_ep = inner;
+    }
     for (i = 1; i < FDS; i++) {
         if (write(g_out[i], "x", 1) != 1) {
             g_bad = 1;
