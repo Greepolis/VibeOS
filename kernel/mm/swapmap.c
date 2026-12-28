@@ -97,7 +97,7 @@ uint32_t vibeos_swap_free_slots(void) {
 }
 
 int vibeos_swap_alloc(uint32_t *out_slot) {
-    uint32_t i;
+    uint32_t i, step;
     int rc = -1;
 
     if (!out_slot) {
@@ -117,17 +117,18 @@ int vibeos_swap_alloc(uint32_t *out_slot) {
      * taken, answered without the round: page-out asks exactly when memory
      * is short, and a full map asked again and again was a full scan each
      * time (#120). */
-    for (i = 0; g_stats.allocated < g_slots && i < g_slots; i++) {
+    for (i = 0; g_stats.allocated < g_slots && i < g_slots; i += step) {
         uint32_t s = g_cursor;
         uint64_t held;
 
+        step = 1u;
         /* Sixty-four taken slots in one look: with one slot left of a
          * gigabyte's the walk took a millisecond, on every page-out (M-355). */
         if ((s & 63u) == 0u && g_slots - s > 64u) {
             __builtin_memcpy(&held, &g_bitmap[s >> 3], sizeof(held));
             if (held == ~0ull) {
-                g_cursor = s + 64u;
-                i += 63u;
+                step = 64u;
+                g_cursor = s + step;
                 continue;
             }
         }

@@ -9,9 +9,11 @@
 +++ new
             if (held != 0ull) {
 
-### a group passed counts for one more than it has
+### a group passed counts for ten
 --- old
-                i += 63u;
+                step = 64u;
+                g_cursor = s + step;
 +++ new
-                i += 640u;
+                step = 640u;
+                g_cursor = s + 64u;
 
