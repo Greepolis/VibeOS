@@ -19,7 +19,7 @@ is [next-steps.md](next-steps.md).
 | M-184 | (review v12 2.3) TCP sends no options: fixed MSS 1024, no window scale (64 KiB window), no SACK, no congestion control (`cwnd`/`ssthresh`). First throughput ... | open (to the network roadmap, with the firewall M-280 left: rules exist and ... |
 | M-187 | (review v12 2.6/2.7, structure) Seven functions over 300 lines (`hw_sched_bringup` 583, `linux_sys_execve` 578 - its loading half is a function of its own ... | open |
 | M-198 | BootServices memory stays reserved; Unaccepted/Persistent memory become RESERVED (confidential VMs never get their RAM) (R-007) | open |
-| M-203 | CR3 reloaded on every switch without PCID; picker scans every slot under one lock; FXSAVE only (no AVX for programs) (R-015) | open |
+| M-203 | CR3 reloaded on every switch without PCID; picker scans every slot under one lock; FXSAVE only (no AVX for programs) (R-015) | open, in part (2026-12-28): programs may use AVX (XSAVE at each switch, fork, ... |
 | M-251 | One lock for every FAT volume (busy-wait), a flush after every sector outside batches, FAT_MAX_VOLUMES = 4, FAT16 reads the high cluster word (EA handle on ... | open, in part (2026-12-24): on FAT16 bytes 20 and 21 of an entry are neither ... |
 | M-272 | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open, in part (2026-12-27, #122): a wait is held by the scheduler until ... |
 | M-305 | vibeos-install auto overwrites the first free whole disk without confirmation; a failure after the GPT leaves a half-installed disk, dd not verified; ... | open, in part: normalise_modes gives /etc/shadow 0600 itself ... |
