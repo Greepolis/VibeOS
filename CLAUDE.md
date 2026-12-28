@@ -258,6 +258,14 @@ report could *not* read: QEMU prints EIP and not RIP for a core outside 64-bit
 code, and the report showed zeros; `VM status: paused (shutdown)` says it in
 one line now.
 
+**An interrupt that may switch tasks needs a stack of its own.** The look-again
+IPI switched only away from idle tasks, on the interrupted stack, and an idle
+task's stack is one core's. The day it could take any waiter off a core, another
+core resumed that waiter while the first was still leaving its stack, and the
+machine stopped - after three clean boots with the same defect in (M-346). And a
+counter gated on "not zero" passed for a day with its path all but dead: it also
+counted the case beside it. Count the path the gate asks about, alone.
+
 ## Sharp edges in the code
 
 **A syscall handler reaches the kernel through `vibeos/ksvc.h` and nothing
