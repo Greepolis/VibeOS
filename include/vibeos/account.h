@@ -55,6 +55,10 @@ void vibeos_account_switch(uint32_t cpu, int slot, uint64_t ready_since);
 
 const vibeos_task_account_t *vibeos_account_task(uint32_t slot);
 uint64_t vibeos_account_idle(uint32_t cpu);
+/* One core's ticks: in programs' own code, in the kernel for a task, idle. */
+void vibeos_account_cpu(uint32_t cpu, uint64_t *user, uint64_t *system, uint64_t *idle);
+/* Times any task was picked to run, on every core. */
+uint64_t vibeos_account_switches(void);
 
 /* The identity this layer exists to keep.
  *

@@ -148,5 +148,23 @@ int test_account(void) {
     vibeos_account_tick(1, 4, 0, 1);
     expect(a && a->ticks == 2ull && a->user == 1ull, "a tick in user code was not told apart");
 
+    /* ---- and a core's, which is what /proc/stat gives --------------------- */
+    {
+        uint64_t user, system, idle, u0, s0, i0, before = vibeos_account_switches();
+
+        vibeos_account_cpu(1, &u0, &s0, &i0);
+        vibeos_account_tick(1, 4, 0, 1);
+        vibeos_account_tick(1, 4, 0, 1);
+        vibeos_account_tick(1, 4, 0, 0);
+        vibeos_account_tick(1, 5, 1, 0);
+        vibeos_account_tick(0, 4, 0, 1);       /* another core's */
+        vibeos_account_cpu(1, &user, &system, &idle);
+        expect(user - u0 == 2ull && system - s0 == 1ull && idle - i0 == 1ull, "a core's time is not split as its ticks were");
+        vibeos_account_cpu(CPUS + 1u, &user, &system, &idle);
+        expect(user + system + idle == 0ull, "a core nobody counts has a time");
+        vibeos_account_switch(1, 4, 0);
+        expect(vibeos_account_switches() == before + 1ull, "a switch is not in the machine's count");
+    }
+
     return g_fail ? -1 : 0;
 }

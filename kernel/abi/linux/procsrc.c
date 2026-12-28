@@ -19,6 +19,8 @@
 #include "vibeos/devfs.h"
 #include "vibeos/vma.h"
 #include "vibeos/random.h"
+#include "vibeos/account.h"
+#include "vibeos/task_stats.h"
 
 #define SRC_USER_HZ 100u
 
@@ -516,6 +518,29 @@ static uint64_t src_uptime_ms(void) {
     return ks_ticks() * 1000u / ks_hz();
 }
 
+static void src_cpu_time(uint32_t cpu, uint64_t *user, uint64_t *system, uint64_t *idle) {
+    vibeos_account_cpu(cpu, user, system, idle);
+    *user = src_user_hz(*user);
+    *system = src_user_hz(*system);
+    *idle = src_user_hz(*idle);
+}
+
+static void src_stat(vibeos_procfs_stat_t *out) {
+    uint32_t i;
+
+    out->switches = vibeos_account_switches();
+    out->boot_time = ks_wall_base_ticks() / ks_hz();
+    out->created = vibeos_task_stats()->forks + vibeos_task_stats()->threads;
+    out->running = 0;
+    for (i = 0; i < ks_slots(); i++) {
+        vibeos_task_state_t st = vibeos_task_state(i);
+
+        if ((st == VIBEOS_TASK_RUNNING || st == VIBEOS_TASK_READY) && !ks_id((int)i)->is_idle) {
+            out->running++;
+        }
+    }
+}
+
 /* May the caller look inside process `pid` - its maps, where its links point?
  * Linux's ptrace_may_access with the filesystem credentials, as procfs asks
  * it: the superuser may; anybody else only if their filesystem ids are each of
@@ -570,6 +595,8 @@ void linux_procfs_bind(vibeos_procfs_t *pf) {
     pf->next_fd = src_next_fd;
     pf->maps = src_maps;
     pf->uptime_ms = src_uptime_ms;
+    pf->cpu_time = src_cpu_time;
+    pf->stat = src_stat;
     pf->nameserver = src_nameserver;
     pf->entropy_avail = linux_entropy_avail;
     linux_inotify_limits(&pf->inotify_queued, &pf->inotify_instances, &pf->inotify_watches);

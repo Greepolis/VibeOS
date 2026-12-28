@@ -11,6 +11,9 @@
 /* quota: none - one entry per task slot, which the task table bounds. */
 static vibeos_task_account_t g_task[VIBEOS_ACCOUNT_MAX_SLOTS];
 static uint64_t g_idle[VIBEOS_ACCOUNT_MAX_CPUS];
+static uint64_t g_cpu_user[VIBEOS_ACCOUNT_MAX_CPUS];
+static uint64_t g_cpu_system[VIBEOS_ACCOUNT_MAX_CPUS];
+static uint64_t g_switches;      /* every core's, so atomic */
 static uint64_t g_seen;          /* ticks this layer was told about */
 static uint64_t g_charged;       /* of those, charged to a task     */
 static uint64_t g_idle_total;    /* of those, charged to idleness   */
@@ -52,7 +55,10 @@ int vibeos_account_init(uint32_t slots, uint32_t cpus) {
     }
     for (i = 0; i < VIBEOS_ACCOUNT_MAX_CPUS; i++) {
         g_idle[i] = 0;
+        g_cpu_user[i] = 0;
+        g_cpu_system[i] = 0;
     }
+    g_switches = 0;
     g_seen = 0;
     g_dropped = 0;
     g_charged = 0;
@@ -90,6 +96,9 @@ void vibeos_account_tick(uint32_t cpu, int slot, int slot_is_idle, int user) {
     g_task[slot].ticks++;   /* one core runs one task */
     if (user) {
         g_task[slot].user++;
+        g_cpu_user[cpu]++;
+    } else {
+        g_cpu_system[cpu]++;
     }
     bump(&g_charged);
 }
@@ -100,6 +109,7 @@ void vibeos_account_switch(uint32_t cpu, int slot, uint64_t ready_since) {
         return;
     }
     g_task[slot].switches++;
+    bump(&g_switches);
     g_task[slot].last_ran = g_seen;
 
     /* The longest a task waited between being runnable and running is the one
@@ -126,6 +136,18 @@ const vibeos_task_account_t *vibeos_account_task(uint32_t slot) {
 
 uint64_t vibeos_account_idle(uint32_t cpu) {
     return (cpu < g_cpus) ? g_idle[cpu] : 0ull;
+}
+
+void vibeos_account_cpu(uint32_t cpu, uint64_t *user, uint64_t *system, uint64_t *idle) {
+    const int known = cpu < g_cpus;
+
+    *user = known ? __atomic_load_n(&g_cpu_user[cpu], __ATOMIC_RELAXED) : 0ull;
+    *system = known ? __atomic_load_n(&g_cpu_system[cpu], __ATOMIC_RELAXED) : 0ull;
+    *idle = known ? __atomic_load_n(&g_idle[cpu], __ATOMIC_RELAXED) : 0ull;
+}
+
+uint64_t vibeos_account_switches(void) {
+    return __atomic_load_n(&g_switches, __ATOMIC_RELAXED);
 }
 
 uint64_t vibeos_account_ticks(void) {

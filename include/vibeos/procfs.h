@@ -44,6 +44,14 @@ typedef struct {
     uint64_t swap_free_kb;
 } vibeos_procfs_mem_t;
 
+/* The machine's part of /proc/stat. */
+typedef struct {
+    uint64_t switches;       /* tasks picked to run, since boot */
+    uint64_t boot_time;      /* seconds since 1970, 0 when no clock was read */
+    uint64_t created;        /* processes and threads made, since boot */
+    uint32_t running;        /* tasks running or ready to */
+} vibeos_procfs_stat_t;
+
 /* One process, as /proc/<pid> shows it - or one thread of it, as <tid>/ and
  * task/<tid>/ do: then `pid` is the thread's id, `tgid` its process's, and the
  * state, name and signals are the thread's own. Times are in clock ticks of
@@ -132,6 +140,10 @@ typedef struct {
     uint32_t (*cpu_khz)(void);         /* 0 when not yet measured */
     uint32_t (*cpus)(void);            /* online now: the others start after /proc */
     uint64_t (*uptime_ms)(void);
+    /* One core's time in programs, in the kernel and idle, in ticks of 100 a
+     * second; and the rest of /proc/stat. */
+    void (*cpu_time)(uint32_t cpu, uint64_t *user, uint64_t *system, uint64_t *idle);
+    void (*stat)(vibeos_procfs_stat_t *out);
     uint32_t (*entropy_avail)(void);   /* bits, as sys/kernel/random/entropy_avail */
     /* inotify's limits, as sys/fs/inotify/max_* say them: the events a queue
      * holds before its overflow record, the instances and the watches there may

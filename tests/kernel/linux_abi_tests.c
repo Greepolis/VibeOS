@@ -2973,6 +2973,29 @@ static void t_procdev(void) {
     expect(n > 0 && strstr(text, "processor\t: 0\n") && strstr(text, "vendor_id\t: FakeIntel\n") &&
            strstr(text, "flags\t\t: fpu tsc lm\n") && strstr(text, "model name\t: Fake CPU\n"),
            "/proc/cpuinfo describes the processor in Linux's layout");
+    {
+        /* The machine's time, split as the ticks were, and Linux's columns. */
+        unsigned long long a[10], b[10], sw = 0, made = 0, run = 0;
+        const char *fmt = "cpu  %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\ncpu0 ";
+
+        kf_cpu(1, 1);   /* the first of a run clears the accounts */
+        n = read_whole("/proc/stat", text, sizeof(text));
+        expect(n > 0 && sscanf(text, fmt, &a[0], &a[1], &a[2], &a[3], &a[4], &a[5], &a[6], &a[7], &a[8], &a[9]) == 10,
+               "/proc/stat gives the ten columns, then a line a core");
+        kf_cpu(4, 1);
+        kf_cpu(2, 0);
+        vibeos_task_stats()->forks += 3;
+        n = read_whole("/proc/stat", text, sizeof(text));
+        expect(n > 0 && sscanf(text, fmt, &b[0], &b[1], &b[2], &b[3], &b[4], &b[5], &b[6], &b[7], &b[8], &b[9]) == 10 &&
+                   b[0] - a[0] == 4 && b[2] - a[2] == 2 && b[3] == a[3],
+               "a program's time and the kernel's are apart in it");
+        expect(strstr(text, "\nprocesses ") && sscanf(strstr(text, "\nctxt "), "\nctxt %llu", &sw) == 1 &&
+                   sscanf(strstr(text, "\nprocesses "), "\nprocesses %llu", &made) == 1 &&
+                   made == vibeos_task_stats()->forks + vibeos_task_stats()->threads &&
+                   sscanf(strstr(text, "\nprocs_running "), "\nprocs_running %llu", &run) == 1 && run >= 1,
+               "with the switches, the processes made and those running");
+        vibeos_task_stats()->forks -= 3;
+    }
     n = read_whole("/proc/version", text, sizeof(text));
     expect(n > 0 && strncmp(text, "Linux version 6.1.0-vibeos ", 27) == 0, "/proc/version agrees with uname");
 

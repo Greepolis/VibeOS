@@ -386,6 +386,11 @@ w_proc() {
     test -L /proc/self && echo "self is a link"
     awk '{ print ($1 > 0 ? "up" : "not up"), NF }' /proc/uptime
     awk '{ print NF }' /proc/loadavg
+    awk '$1 == "cpu" { print NF, ($2 + $4 + $5 > 0 ? "time spent" : "no time") }
+         $1 == "ctxt" || $1 == "btime" || $1 == "processes" || $1 == "procs_running" { print $1, ($2 > 0 ? "some" : "none") }
+         /^cpu[0-9]/ { n++; f += NF == 11 }
+         END { print (n > 0 && f == n ? "a line a core" : "no cores") }' /proc/stat
+    top -b -n 1 | awk '$1 == "CPU:" { print $1, $3, $5 }'
     # Not how many descriptors there are: that is whatever the caller of the
     # script left open. Standard error is run()'s output file.
     readlink /proc/self/fd/2 | sed "s|^$W/||"

@@ -205,6 +205,13 @@ C:bb-proc: the script has a directory
 C:bb-proc: self is a link
 C:bb-proc: up 2
 C:bb-proc: 5
+C:bb-proc: 11 time spent
+C:bb-proc: ctxt some
+C:bb-proc: btime some
+C:bb-proc: processes some
+C:bb-proc: procs_running some
+C:bb-proc: a line a core
+C:bb-proc: CPU: usr sys
 C:bb-proc: bb-proc.out
 C:bb-proc: rc=0
 C:bb-dev: crw-rw-rw- 1, 7 /dev/full

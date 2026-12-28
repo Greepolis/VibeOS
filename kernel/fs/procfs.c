@@ -214,13 +214,77 @@ static void pf_version(const vibeos_procfs_t *pf, pf_out_t *o) {
 
 /* Seconds since boot to the hundredth, then the time every core spent idle -
  * which nothing here counts, so it says none. */
+/* The cores whose time is known. */
+static uint32_t pf_cpus(const vibeos_procfs_t *pf) {
+    return !pf->cpu_time ? 0u : pf->cpus ? pf->cpus() : 1u;
+}
+
 static void pf_uptime(const vibeos_procfs_t *pf, pf_out_t *o) {
     uint64_t ms = pf->uptime_ms ? pf->uptime_ms() : 0u;
+    uint64_t user, system, one, idle = 0;
+    uint32_t i;
 
     pf_u(o, ms / 1000u);
     pf_char(o, '.');
     pf_num(o, (ms % 1000u) / 10u, 2, '0');
-    pf_str(o, " 0.00\n");
+    /* The cores' idle time together, as Linux adds it. */
+    for (i = 0; i < pf_cpus(pf); i++) {
+        pf->cpu_time(i, &user, &system, &one);
+        idle += one;
+    }
+    pf_char(o, ' ');
+    pf_u(o, idle / 100u);
+    pf_char(o, '.');
+    pf_num(o, idle % 100u, 2, '0');
+    pf_char(o, '\n');
+}
+
+/* Linux's ten columns: user, nice, system, idle, iowait, irq, softirq, steal,
+ * guest, guest_nice. The time of niced programs is in user's, and an
+ * interrupt's in that of whoever it interrupted: neither is told apart. */
+static void pf_stat_cpu(pf_out_t *o, uint64_t user, uint64_t system, uint64_t idle) {
+    pf_char(o, ' ');
+    pf_u(o, user);
+    pf_str(o, " 0 ");
+    pf_u(o, system);
+    pf_char(o, ' ');
+    pf_u(o, idle);
+    pf_str(o, " 0 0 0 0 0 0\n");
+}
+
+/* The machine's totals. No intr and softirq lines: interrupts are not counted,
+ * and a line of zeros would say there were none. */
+static void pf_stat(const vibeos_procfs_t *pf, pf_out_t *o) {
+    vibeos_procfs_stat_t st = {0, 0, 0, 0};
+    uint64_t t[3], all[3] = {0, 0, 0};
+    uint32_t i, k, cpus = pf_cpus(pf);
+
+    for (i = 0; i < cpus; i++) {
+        pf->cpu_time(i, &t[0], &t[1], &t[2]);
+        for (k = 0; k < 3u; k++) {
+            all[k] += t[k];
+        }
+    }
+    pf_str(o, "cpu ");
+    pf_stat_cpu(o, all[0], all[1], all[2]);
+    for (i = 0; i < cpus; i++) {
+        pf->cpu_time(i, &t[0], &t[1], &t[2]);
+        pf_str(o, "cpu");
+        pf_u(o, i);
+        pf_stat_cpu(o, t[0], t[1], t[2]);
+    }
+    if (pf->stat) {
+        pf->stat(&st);
+    }
+    pf_str(o, "ctxt ");
+    pf_u(o, st.switches);
+    pf_str(o, "\nbtime ");
+    pf_u(o, st.boot_time);
+    pf_str(o, "\nprocesses ");
+    pf_u(o, st.created);
+    pf_str(o, "\nprocs_running ");
+    pf_u(o, st.running);
+    pf_str(o, "\nprocs_blocked 0\n");   /* nobody is ever shown in state D */
 }
 
 /* Linux's net/pnp: what the network's own configuration said of names, in the
@@ -331,6 +395,7 @@ static const pf_file_t g_files[] = {
     {"loadavg", pf_loadavg},
     {"meminfo", pf_meminfo},
     {"net/pnp", pf_pnp},
+    {"stat", pf_stat},
     {"uptime", pf_uptime},
     {"version", pf_version},
     {"sys/kernel/pid_max", pf_pid_max},
