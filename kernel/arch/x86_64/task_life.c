@@ -1076,6 +1076,12 @@ hw_procstate_t *hw_procstate_new(void) {
         vibeos_cred_root(&ps->cred);
         ps->cpu_children = 0;
         ps->ucpu_children = 0;
+        {
+            uint32_t k;
+            for (k = 0; k < VIBEOS_EV_COUNT; k++) {
+                ps->ev_children[k] = 0;
+            }
+        }
         ps->files_lock.locked = 0;
         ps->files_lock.owner_cpu = -1;
         ps->files_lock.owner_fn = 0;
@@ -1438,6 +1444,13 @@ int hw_core_waits(uint32_t cpu) {
 
     return c >= 0 && c < VIBEOS_HW_MAX_TASKS && !g_tasks[c].id.is_idle &&
            (hw_slot_state(c) == HW_TASK_BLOCKED || hw_wait_holds(&g_tasks[c].id));
+}
+
+/* Only the core a task is on counts for it, so there is nobody to race. */
+void hw_task_count(int slot, uint32_t event) {
+    uint64_t *n = &g_tasks[slot].id.ev[event];
+
+    __atomic_store_n(n, *n + 1u, __ATOMIC_RELAXED);
 }
 
 uint64_t g_ready_wakes;

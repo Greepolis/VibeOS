@@ -7039,14 +7039,22 @@ static void t_timers(void) {
             kf_set_current(cslot);
             kf_cpu(4, 1);
             kf_cpu(6, 0);
+            ks_id(cslot)->ev[VIBEOS_EV_MINFLT] = 11;
+            ks_id(cslot)->ev[VIBEOS_EV_MAJFLT] = 12;
+            ks_id(cslot)->ev[VIBEOS_EV_NVCSW] = 13;
+            ks_id(cslot)->ev[VIBEOS_EV_NIVCSW] = 14;
             (void)vibeos_task_transition((uint32_t)cslot, VIBEOS_TASK_ZOMBIE, "test");
             kf_set_current(me);
             expect(SYS4(61, cpid, 0, 0, ru) == cpid && u->ru_utime.tv_usec == 40000 && u->ru_stime.tv_usec == 60000,
                    "wait4: a child's usage, split");
+            expect(u->ru_minflt == 11 && u->ru_majflt == 12 && u->ru_nvcsw == 13 && u->ru_nivcsw == 14,
+                   "with its page faults and its switches");
             expect(SYS1(100, tms) >= 0 && t->tms_cutime == 4 && t->tms_cstime == 6 && t->tms_stime == 3,
                    "times: the reaped child's, split too");
             expect(SYS2(98, LINUX_RUSAGE_CHILDREN, ru) == 0 && u->ru_utime.tv_usec == 40000 && u->ru_stime.tv_usec == 60000,
                    "and getrusage's children");
+            expect(u->ru_minflt == 11 && u->ru_majflt == 12 && u->ru_nvcsw == 13 && u->ru_nivcsw == 14,
+                   "and what happened to them");
         }
         /* A child that had waited for children of its own passes theirs on. */
         cpid = SYS0(57);
@@ -7054,20 +7062,26 @@ static void t_timers(void) {
         if (cpid > 0 && cslot >= 0) {
             ks_ps(cslot)->cpu_children = 50;
             ks_ps(cslot)->ucpu_children = 20;
+            ks_ps(cslot)->ev_children[VIBEOS_EV_MINFLT] = 5;
+            ks_id(cslot)->ev[VIBEOS_EV_MINFLT] = 2;
             linux_cpu_children_leave(cslot, ks_ps(cslot));
             (void)vibeos_task_transition((uint32_t)cslot, VIBEOS_TASK_ZOMBIE, "test");
             expect(SYS4(61, cpid, 0, 0, ru) == cpid && u->ru_utime.tv_usec == 200000 && u->ru_stime.tv_usec == 300000 &&
                        SYS1(100, tms) >= 0 && t->tms_cutime == 24 && t->tms_cstime == 36,
                    "wait4 and times: a grandchild's time, waited for by the child");
+            expect(u->ru_minflt == 7, "and its page faults");
         }
         /* A thread that ends leaves its time with the process, once. */
         cslot = kf_spawn(499, 1);
         ks_id(cslot)->tgid = ks_id(me)->tgid;
         ks_id(cslot)->is_thread = 1;
+        ks_id(cslot)->ev[VIBEOS_EV_MINFLT] = 9;   /* the slot's last tenant's */
         linux_cpu_begin(cslot);
         kf_set_current(cslot);
         kf_cpu(2, 1);
         kf_cpu(1, 0);
+        ks_id(cslot)->ev[VIBEOS_EV_MINFLT] += 4;
+        ks_id(me)->ev[VIBEOS_EV_MINFLT] = 3;
         kf_set_current(me);
         expect(SYS1(100, tms) >= 0 && t->tms_utime == 9 && t->tms_stime == 4, "times: every thread's time");
         linux_cpu_leave(cslot);
@@ -7076,7 +7090,8 @@ static void t_timers(void) {
         (void)vibeos_task_transition((uint32_t)cslot, VIBEOS_TASK_FREE, "test");
         expect(SYS1(100, tms) >= 0 && t->tms_utime == 9 && t->tms_stime == 4,
                "nor lost once it has ended");
-        expect(SYS2(98, LINUX_RUSAGE_THREAD, ru) == 0 && u->ru_utime.tv_usec == 70000,
+        expect(SYS2(98, 0, ru) == 0 && u->ru_minflt == 7, "nor are its page faults");
+        expect(SYS2(98, LINUX_RUSAGE_THREAD, ru) == 0 && u->ru_utime.tv_usec == 70000 && u->ru_minflt == 3,
                "and it is the process's, not the leader's own");
     }
     expect(SYS2(227, LINUX_CLOCK_REALTIME, ts) == -VIBEOS_EPERM, "setting the clock is refused");

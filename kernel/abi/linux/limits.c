@@ -279,11 +279,12 @@ static void linux_tv_of_ticks(uint64_t ticks, linux_timeval_t *tv) {
     tv->tv_usec = (int64_t)((ticks % ks_hz()) * (1000000ull / ks_hz()));
 }
 
-/* The CPU time, in user code and in the kernel; nothing else is counted. */
+/* The CPU time, in user code and in the kernel, page faults and switches; the
+ * rest is not counted. */
 static long linux_sys_getrusage(uint64_t who, uint64_t uptr) {
     linux_rusage_t ru;
     const vibeos_procstate_t *ps;
-    uint64_t ticks, user;
+    uint64_t ticks, user, ev[VIBEOS_EV_COUNT];
     uint32_t i;
 
     if (ks_current() < 0) {
@@ -293,14 +294,17 @@ static long linux_sys_getrusage(uint64_t who, uint64_t uptr) {
         case LINUX_RUSAGE_SELF:
             ticks = linux_cpu_of_process(ks_id(ks_current())->tgid);
             user = linux_ucpu_of_process(ks_id(ks_current())->tgid, ticks);
+            linux_events_of_process(ks_id(ks_current())->tgid, ev);
             break;
         case LINUX_RUSAGE_THREAD:
             ticks = linux_cpu_of_thread(ks_current());
             user = linux_ucpu_of_thread(ks_current(), ticks);
+            linux_events_of_thread(ks_current(), ev);
             break;
         case LINUX_RUSAGE_CHILDREN:
             ps = ks_ps(ks_current());
             ticks = linux_cpu_of_children(ps, &user);
+            linux_events_of_children(ps, ev);
             break;
         default:
             return -VIBEOS_EINVAL;
@@ -310,6 +314,7 @@ static long linux_sys_getrusage(uint64_t who, uint64_t uptr) {
     }
     linux_tv_of_ticks(user, &ru.ru_utime);
     linux_tv_of_ticks(ticks - user, &ru.ru_stime);
+    linux_rusage_events(&ru, ev);
     return vibeos_uaccess_copy((void *)(uintptr_t)uptr, &ru, sizeof(ru)) == 0 ? 0 : -VIBEOS_EFAULT;
 }
 

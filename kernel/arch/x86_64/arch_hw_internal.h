@@ -265,6 +265,7 @@ int hw_wait_holds(const vibeos_task_t *t);        /* task_switch.c */
 int hw_work_for(uint32_t cpu);
 void hw_tell_self(void);
 extern uint64_t g_cores_lent;
+void hw_task_count(int slot, uint32_t event);     /* VIBEOS_EV_*, task_life.c */
 void hw_task_set_asleep(int slot, int asleep);   /* WO-116, task_life.c */
 
 void hw_spin_lock(hw_lock_t *l);
@@ -1014,7 +1015,7 @@ extern uint32_t g_cpu_online_count;
 extern volatile uint32_t g_tlb_flush_live;
 extern uint64_t g_cow_copy_changed;
 extern uint64_t g_cow_resolved;
-int hw_handle_cow_fault(uint64_t fault_va, uint64_t error_code, uint64_t rip);
+int hw_handle_cow_fault(uint64_t fault_va, uint64_t error_code, uint64_t rip, int *major);
 int hw_demand_file_fill(const vibeos_abi_t *abi, const vibeos_mm_t *mm, vibeos_hw_aspace_t *as,
                         const vibeos_vma_t *region, uint64_t page_va);
 /* The page at `va` back from swap: 0, or -1 with the entry as it was. */

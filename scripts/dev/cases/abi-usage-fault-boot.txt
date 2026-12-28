@@ -1,0 +1,10 @@
+# The machine counts a fault it resolved (M-347): SIGNAL.ELF's SIG_FAIL.
+#
+# Target source: kernel/arch/x86_64/arch_hw.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/arch_hw.c scripts/dev/cases/abi-usage-fault-boot.txt
+
+### a fault is resolved and not counted
+--- old
+            hw_task_count(hw_current_task(), major ? VIBEOS_EV_MAJFLT : VIBEOS_EV_MINFLT);
++++ new
+            (void)major;

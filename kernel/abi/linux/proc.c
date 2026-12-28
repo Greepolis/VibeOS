@@ -579,6 +579,7 @@ typedef struct {
     uint32_t code;        /* the exit code, when it exited                      */
     uint64_t cpu;         /* the ticks it ran, for rusage and times()           */
     uint64_t ucpu;        /* of those, in user code                             */
+    uint64_t ev[VIBEOS_EV_COUNT];   /* and its faults and switches              */
     uint32_t event;       /* VIBEOS_STOP_REPORT_*: NONE for an end               */
 } linux_waited_t;
 
@@ -642,6 +643,7 @@ static long linux_wait_child(uint32_t kind, uint32_t id, uint64_t options, int r
                 out->signal = out->event == VIBEOS_STOP_REPORT_STOPPED ? t->stop_sig : VIBEOS_SIGCONT;
                 out->code = 0;
                 out->cpu = out->ucpu = 0;
+                linux_events_of_children(0, out->ev);
                 out->status = out->event == VIBEOS_STOP_REPORT_STOPPED ? (int)(0x7fu | ((uint32_t)t->stop_sig << 8))
                                                                        : 0xffff;
                 if (reap) {
@@ -671,6 +673,14 @@ static long linux_wait_child(uint32_t kind, uint32_t id, uint64_t options, int r
                  * every descendant that was waited for (M-333). */
                 out->cpu += t->kids_cpu;
                 out->ucpu += t->kids_ucpu;
+                {
+                    uint32_t k;
+
+                    linux_events_of_process(t->tgid, out->ev);
+                    for (k = 0; k < VIBEOS_EV_COUNT; k++) {
+                        out->ev[k] += t->kids_ev[k];
+                    }
+                }
             }
             if (reap) {
                 /* Publishing the slot as FREE is the last thing done to it, and
@@ -690,7 +700,12 @@ static long linux_wait_child(uint32_t kind, uint32_t id, uint64_t options, int r
                 vibeos_procstate_t *mps = ks_ps(ks_current());
                 if (mps) {
                     __atomic_add_fetch(&mps->cpu_children, out->cpu, __ATOMIC_RELAXED);
+                    uint32_t k;
+
                     __atomic_add_fetch(&mps->ucpu_children, out->ucpu, __ATOMIC_RELAXED);
+                    for (k = 0; k < VIBEOS_EV_COUNT; k++) {
+                        __atomic_add_fetch(&mps->ev_children[k], out->ev[k], __ATOMIC_RELAXED);
+                    }
                 }
             }
             return 1;
@@ -736,6 +751,7 @@ static long linux_rusage_of(const linux_waited_t *w, uint64_t uptr) {
     ru.ru_utime.tv_usec = (int64_t)((w->ucpu % ks_hz()) * per);
     ru.ru_stime.tv_sec = (int64_t)(sys / ks_hz());
     ru.ru_stime.tv_usec = (int64_t)((sys % ks_hz()) * per);
+    linux_rusage_events(&ru, w->ev);
     if (!linux_user_ok(uptr, sizeof(ru), 1) ||
         vibeos_uaccess_copy((void *)(uintptr_t)uptr, &ru, sizeof(ru)) != 0) {
         return -VIBEOS_EFAULT;
@@ -1754,6 +1770,7 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
             /* Who runs it was settled before the image was built. */
             nps->cpu_children = ops->cpu_children;   /* times() survives exec too */
             nps->ucpu_children = ops->ucpu_children;
+            linux_events_of_children(ops, nps->ev_children);
             {
                 uint32_t lim;   /* limits and personality too (L2 step 4) */
                 for (lim = 0; lim < VIBEOS_RLIM_COUNT; lim++) {

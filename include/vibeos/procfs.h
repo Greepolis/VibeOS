@@ -61,6 +61,7 @@ typedef struct {
     uint32_t tty;                 /* the terminal's device number, 0 for none */
     uint32_t tty_pgid;            /* its foreground group */
     uint64_t utime, stime, cutime, cstime;
+    uint64_t ev[4], ev_children[4];   /* minor and major faults, switches waiting and not */
     uint64_t start;               /* ticks after boot */
     uint64_t vsize;               /* bytes */
     uint64_t rss;                 /* pages */

@@ -394,7 +394,15 @@ static void pf_p_stat(const vibeos_procfs_t *pf, const vibeos_procfs_proc_t *p, 
     pf_u(o, p->tty);
     pf_char(o, ' ');
     pf_i(o, p->tty ? (int64_t)p->tty_pgid : -1);
-    pf_str(o, " 0 0 0 0 0 ");          /* flags, the four fault counts */
+    pf_str(o, " 0 ");                  /* flags */
+    pf_u(o, p->ev[0]);
+    pf_char(o, ' ');
+    pf_u(o, p->ev_children[0]);
+    pf_char(o, ' ');
+    pf_u(o, p->ev[1]);
+    pf_char(o, ' ');
+    pf_u(o, p->ev_children[1]);
+    pf_char(o, ' ');
     pf_u(o, p->utime);
     pf_char(o, ' ');
     pf_u(o, p->stime);
@@ -523,6 +531,8 @@ static void pf_p_status(const vibeos_procfs_t *pf, const vibeos_procfs_proc_t *p
     pf_str(o, "\nCapEff:\t");
     pf_str(o, root ? "000001ffffffffff" : "0000000000000000");
     pf_str(o, "\nCapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\nNoNewPrivs:\t0\nSeccomp:\t0\n");
+    pf_tag_u(o, "voluntary_ctxt_switches", p->ev[2]);
+    pf_tag_u(o, "nonvoluntary_ctxt_switches", p->ev[3]);
 }
 
 static void pf_p_cmdline(const vibeos_procfs_t *pf, const vibeos_procfs_proc_t *p, pf_out_t *o) {

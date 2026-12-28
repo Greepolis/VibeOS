@@ -3028,7 +3028,7 @@ static int hw_stack_grow(hw_task_t *t, uint64_t fault_va) {
 }
 
 int hw_handle_cow_fault(uint64_t fault_va, uint64_t error_code,
-                               uint64_t rip) {
+                               uint64_t rip, int *major) {
     hw_task_t *t;
     vibeos_vmspace_t v;
     int handled;
@@ -3052,6 +3052,7 @@ int hw_handle_cow_fault(uint64_t fault_va, uint64_t error_code,
 
         if (vibeos_vmspace_swap_slot(&sv, fault_va) >= 0 &&
             hw_swap_bring_in(&sv, fault_va) == 0) {
+            *major = 1;
             return 1;
         }
         /* Falls through on failure rather than retrying: a retry on the same

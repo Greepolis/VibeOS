@@ -1,0 +1,30 @@
+# Faults and switches in getrusage and wait4 (M-347), proved by t_timers in
+# tests/kernel/linux_abi_tests.c.
+#
+# Target source: kernel/abi/linux/timer.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/abi/linux/timer.c scripts/dev/cases/abi-usage-events.txt
+
+### a thread takes its faults with it
+--- old
+        ks_id(to)->gone_ev[k] += t->ev[k] + t->gone_ev[k];
++++ new
+        ks_id(to)->gone_ev[k] += 0u;
+
+### a new task is born with its slot's faults
+--- old
+        ks_id(slot)->ev[k] = ks_id(slot)->gone_ev[k] = 0u;
++++ new
+        ks_id(slot)->gone_ev[k] = 0u;
+
+### a grandchild's are lost
+--- old
+            linux_events_of_children(ps, ks_id(i)->kids_ev);
+
++++ new
+
+
+### major faults are given as minor ones
+--- old
+    ru->ru_minflt = (int64_t)ev[VIBEOS_EV_MINFLT];
++++ new
+    ru->ru_minflt = (int64_t)(ev[VIBEOS_EV_MINFLT] + ev[VIBEOS_EV_MAJFLT]);

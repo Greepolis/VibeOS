@@ -61,6 +61,11 @@ uint64_t linux_cpu_slot(int slot);
  * read separately while the task may be running. The rest is stime. */
 uint64_t linux_ucpu_of_thread(int slot, uint64_t total);
 uint64_t linux_cpu_of_children(const vibeos_procstate_t *ps, uint64_t *user);
+/* The counters beside those times (VIBEOS_EV_*), of the same three. */
+void linux_events_of_thread(int slot, uint64_t ev[4]);
+void linux_events_of_process(uint32_t tgid, uint64_t ev[4]);
+void linux_events_of_children(const vibeos_procstate_t *ps, uint64_t ev[4]);
+void linux_rusage_events(linux_rusage_t *ru, const uint64_t ev[4]);
 
 /* What a description can do now, in Linux's poll bits, for `events` - with the
  * hangup and the error whether asked or not (poll.c, docs/abi/ L4). */

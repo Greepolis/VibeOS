@@ -766,6 +766,25 @@ static int limit_checks(void) {
         printf("SIG_FAIL: getrusage reports no CPU time\n");
         ok = 0;
     }
+    {
+        /* Sixty-four pages touched for the first time, and a sleep of some
+         * ticks: faults and a switch, which were always 0. */
+        volatile char *m = mmap(0, 64 * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        struct rusage after;
+        int i;
+
+        for (i = 0; m != MAP_FAILED && i < 64; i++) {
+            m[i * 4096] = 1;
+        }
+        usleep(50000);
+        if (m == MAP_FAILED || getrusage(RUSAGE_SELF, &after) != 0 || after.ru_minflt - ru.ru_minflt < 64 ||
+            after.ru_nvcsw <= ru.ru_nvcsw) {
+            printf("SIG_FAIL: getrusage: faults %ld then %ld, waits %ld then %ld\n", ru.ru_minflt, after.ru_minflt,
+                   ru.ru_nvcsw, after.ru_nvcsw);
+            ok = 0;
+        }
+        munmap((void *)m, 64 * 4096);
+    }
     if (personality(0xffffffff) != 0 || personality(0x0008) != 0 || personality(0xffffffff) != 0x0008) {
         printf("SIG_FAIL: personality is not kept\n");
         ok = 0;

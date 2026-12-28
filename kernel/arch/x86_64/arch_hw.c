@@ -1185,9 +1185,13 @@ void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
          * those into the same number would make the mean drift with how often
          * the machine crashed rather than with how fast it faults. */
         uint64_t t0 = hw_tsc();
+        /* Major for a page read back from swap. A file's page may come from
+         * the disk too, and the cache does not say which it did: minor. */
+        int major = 0;
         int resolved = hw_handle_cow_fault(fault_address, frame->error_code,
-                                           frame->rip);
+                                           frame->rip, &major);
         if (resolved) {
+            hw_task_count(hw_current_task(), major ? VIBEOS_EV_MAJFLT : VIBEOS_EV_MINFLT);
             hw_perf_add(&g_perf_fault, t0);
             return;
         }

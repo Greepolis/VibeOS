@@ -173,6 +173,11 @@ static int src_proc(uint32_t pid, vibeos_procfs_proc_t *out) {
     user = pid != t->tgid ? linux_ucpu_of_thread(ts, cpu) : linux_ucpu_of_process(t->tgid, cpu);
     out->utime = src_user_hz(user);
     out->stime = src_user_hz(cpu - user);
+    if (pid != t->tgid) {
+        linux_events_of_thread(ts, out->ev);
+    } else {
+        linux_events_of_process(t->tgid, out->ev);
+    }
     ks_unlock(ks_sched_lock());
 
     out->tty = VIBEOS_DEV_CONSOLE;   /* the one terminal, every process's */
@@ -184,6 +189,7 @@ static int src_proc(uint32_t pid, vibeos_procfs_proc_t *out) {
     cpu = linux_cpu_of_children(ps, &user);
     out->cutime = src_user_hz(user);
     out->cstime = src_user_hz(cpu - user);
+    linux_events_of_children(ps, out->ev_children);
     /* Limits and dispositions are written under files_lock (setrlimit,
      * rt_sigaction): read them under it too (#248). */
     ks_lock(&ps->files_lock, __func__);

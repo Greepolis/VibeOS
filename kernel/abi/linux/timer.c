@@ -107,13 +107,55 @@ uint64_t linux_cpu_of_children(const vibeos_procstate_t *ps, uint64_t *user) {
     return cpu;
 }
 
+void linux_events_of_thread(int slot, uint64_t ev[4]) {
+    uint32_t k;
+
+    for (k = 0; k < VIBEOS_EV_COUNT; k++) {
+        ev[k] = __atomic_load_n(&ks_id(slot)->ev[k], __ATOMIC_RELAXED);
+    }
+}
+
+void linux_events_of_process(uint32_t tgid, uint64_t ev[4]) {
+    uint32_t i, k;
+
+    for (k = 0; k < VIBEOS_EV_COUNT; k++) {
+        ev[k] = 0;
+    }
+    for (i = 0; i < ks_slots(); i++) {
+        if (vibeos_task_state(i) != VIBEOS_TASK_FREE && ks_id((int)i)->is_user && ks_id((int)i)->tgid == tgid) {
+            for (k = 0; k < VIBEOS_EV_COUNT; k++) {
+                ev[k] += __atomic_load_n(&ks_id((int)i)->ev[k], __ATOMIC_RELAXED) + ks_id((int)i)->gone_ev[k];
+            }
+        }
+    }
+}
+
+void linux_events_of_children(const vibeos_procstate_t *ps, uint64_t ev[4]) {
+    uint32_t k;
+
+    for (k = 0; k < VIBEOS_EV_COUNT; k++) {
+        ev[k] = ps ? __atomic_load_n(&ps->ev_children[k], __ATOMIC_RELAXED) : 0u;
+    }
+}
+
+void linux_rusage_events(linux_rusage_t *ru, const uint64_t ev[4]) {
+    ru->ru_minflt = (int64_t)ev[VIBEOS_EV_MINFLT];
+    ru->ru_majflt = (int64_t)ev[VIBEOS_EV_MAJFLT];
+    ru->ru_nvcsw = (int64_t)ev[VIBEOS_EV_NVCSW];
+    ru->ru_nivcsw = (int64_t)ev[VIBEOS_EV_NIVCSW];
+}
+
 /* A new task's own CPU time starts now. */
 void linux_cpu_begin(int slot) {
     const vibeos_task_account_t *a = vibeos_account_task((uint32_t)slot);
+    uint32_t k;
 
     ks_id(slot)->cpu_base = linux_cpu_slot(slot);
     ks_id(slot)->ucpu_base = a ? a->user : 0u;
     ks_id(slot)->gone_cpu = ks_id(slot)->gone_ucpu = 0u;
+    for (k = 0; k < VIBEOS_EV_COUNT; k++) {
+        ks_id(slot)->ev[k] = ks_id(slot)->gone_ev[k] = 0u;
+    }
 }
 
 /* A thread's time used to leave with its slot, and a process whose workers had
@@ -124,6 +166,7 @@ void linux_cpu_begin(int slot) {
 void linux_cpu_leave(int slot) {
     vibeos_task_t *t = ks_id(slot);
     uint64_t cpu, user;
+    uint32_t k;
     int i, to = -1;
 
     if (!t->is_thread) {
@@ -151,6 +194,9 @@ void linux_cpu_leave(int slot) {
     user = linux_ucpu_of_thread(slot, cpu);
     ks_id(to)->gone_cpu += cpu + t->gone_cpu;
     ks_id(to)->gone_ucpu += user + t->gone_ucpu;
+    for (k = 0; k < VIBEOS_EV_COUNT; k++) {
+        ks_id(to)->gone_ev[k] += t->ev[k] + t->gone_ev[k];
+    }
     linux_cpu_begin(slot);   /* and it is not counted twice while it goes */
 }
 
@@ -165,6 +211,7 @@ void linux_cpu_children_leave(int slot, const vibeos_procstate_t *ps) {
             vibeos_task_state((uint32_t)i) != VIBEOS_TASK_FREE) {
             ks_id(i)->kids_cpu = cpu;
             ks_id(i)->kids_ucpu = user;
+            linux_events_of_children(ps, ks_id(i)->kids_ev);
             return;
         }
     }

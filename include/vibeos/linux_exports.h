@@ -50,6 +50,14 @@ uint64_t linux_ucpu_of_process(uint32_t tgid, uint64_t total);
 /* Slot `slot` has a new task: its CPU time counts from here, not from its last
  * tenant's. */
 void linux_cpu_begin(int slot);
+/* What a task counts beside its time, for getrusage, wait4 and /proc: page
+ * faults resolved - with a page read back from swap, or without - and times it
+ * left its core, waiting or not. */
+#define VIBEOS_EV_MINFLT 0u
+#define VIBEOS_EV_MAJFLT 1u
+#define VIBEOS_EV_NVCSW  2u
+#define VIBEOS_EV_NIVCSW 3u
+#define VIBEOS_EV_COUNT  4u
 /* The task in `slot` is ending: what it ran stays with its process. Under the
  * scheduler's lock, and before anybody joining it is woken. */
 void linux_cpu_leave(int slot);

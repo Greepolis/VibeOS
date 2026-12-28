@@ -214,6 +214,7 @@ typedef struct vibeos_procstate {
      * (docs/abi/ L2 step 3). Kept across exec, as Linux keeps it. */
     uint64_t cpu_children;
     uint64_t ucpu_children;   /* of those, in user code: cstime is the rest */
+    uint64_t ev_children[4];  /* and what happened to them, by VIBEOS_EV_* */
     /* Limits, soft and hard (VIBEOS_RLIM_*), and the execution domain a
      * program asked for with personality(). A child has its parent's; exec
      * keeps them. Under files_lock. */

@@ -1094,6 +1094,7 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
          * on_cpu is cleared another core may take this task, and it must find
          * every register it left behind. */
         hw_fpu_save(g_tasks[cur].fpu);
+        hw_task_count(cur, asleep || hw_slot_state(cur) != HW_TASK_RUNNING ? VIBEOS_EV_NVCSW : VIBEOS_EV_NIVCSW);
         if (hw_slot_state(cur) == HW_TASK_RUNNING) {
             (void)hw_task_set_state(cur, HW_TASK_READY, __func__);
             HW_TASK_MARK(cur, ready_by, "preempted");
