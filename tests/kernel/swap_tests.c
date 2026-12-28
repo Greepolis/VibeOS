@@ -222,6 +222,24 @@ static void test_sealed(void) {
     CHECK(memcmp(back, page, 64) != 0, "and another boot's key opens nothing");
 }
 
+/* The search passes sixty-four taken slots in one look (M-355): the one that is
+ * free is found wherever it is, the odd slots at the end included. */
+static void test_the_last_slot_is_found(void) {
+    static uint8_t bits[1000 / 8];
+    uint32_t i, slot;
+
+    CHECK(vibeos_swapmap_init(bits, 1000u, fake_io, 0) == 0, "a map of 1,000 slots");
+    for (i = 0; i < 1000u; i++) {
+        CHECK(vibeos_swap_alloc(&slot) == 0 && slot == i, "taken in order");
+    }
+    for (i = 0; i < 1000u; i++) {
+        uint32_t at = (i * 617u) % 1000u;
+
+        slot = 0xFFFFFFFFu;
+        CHECK(vibeos_swap_free(at) == 0 && vibeos_swap_alloc(&slot) == 0 && slot == at, "the only free slot");
+    }
+}
+
 int test_swap(void) {
     g_fail = 0;
 
@@ -233,9 +251,10 @@ int test_swap(void) {
     test_out_of_range();
     test_failed_write_keeps_the_slot();
     test_sealed();
+    test_the_last_slot_is_found();
 
     if (g_fail == 0) {
-        printf("  swap: 8 groups ok\n");
+        printf("  swap: 9 groups ok\n");
     }
     return g_fail == 0 ? 0 : 1;
 }

@@ -119,8 +119,19 @@ int vibeos_swap_alloc(uint32_t *out_slot) {
      * time (#120). */
     for (i = 0; g_stats.allocated < g_slots && i < g_slots; i++) {
         uint32_t s = g_cursor;
+        uint64_t held;
 
-        g_cursor = (g_cursor + 1u) % g_slots;
+        /* Sixty-four taken slots in one look: with one slot left of a
+         * gigabyte's the walk took a millisecond, on every page-out (M-355). */
+        if ((s & 63u) == 0u && g_slots - s > 64u) {
+            __builtin_memcpy(&held, &g_bitmap[s >> 3], sizeof(held));
+            if (held == ~0ull) {
+                g_cursor = s + 64u;
+                i += 63u;
+                continue;
+            }
+        }
+        g_cursor = s + 1u < g_slots ? s + 1u : 0u;
         if (!bit_test(s)) {
             bit_set(s);
             g_stats.allocated++;
