@@ -320,6 +320,10 @@ What the first run with them says, one boot under TCG with four cores:
   70 us beside threads and 9 without.
 - Listing 300 names on ext4 takes 99 ms and 11,000 blocks found in the cache:
   it is lookups in memory, not the disk. On FAT, 20 ms and 9,700.
+  Three causes, fixed (M-353): the block's checksum was computed a bit at a
+  time at each lookup, entries were read a byte at a time, and the boot disk's
+  cache held 64 sectors. Now 51 ms on ext4, and a `stat` among 300 takes 0.14 ms
+  where it took 0.28.
 - The network's lock is hardly waited for: 34 times in a TCP bulk run.
 - Beside sixteen polls a pipe's round trip is 2.0 ms, and the scheduler's lock
   was waited for 14,149 times, 77 us each: every event lets every held poll look
