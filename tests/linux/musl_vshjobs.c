@@ -266,13 +266,28 @@ static void loop_interrupted(void) {
 }
 
 static void background_reader(void) {
+    int tries, stopped = 0;
+
     send_text("cat &\n");
     expect("[1] ", "& did not announce the reader");
     prompt("no prompt after the reader");
-    send_text("sleep 1; jobs; echo e-$((3+3))\n");
-    expect("Stopped", "a background reader was not stopped by the terminal");
-    expect("e-6", "jobs did not finish after the reader");
-    prompt("no prompt after the reader's jobs");
+    /* Asked again until it is so. The reader has to be started before it can
+     * read, and a boot that was loading FinalCommander's 24 MiB took nine
+     * seconds to: one look after a second found it running (2026-12-28). */
+    for (tries = 0; !stopped; tries++) {
+        size_t from = g_at;
+        const char *said;
+
+        if (tries == 30) {
+            fail("a background reader was not stopped by the terminal");
+        }
+        send_text("sleep 1; jobs; echo e-$((3+3))\n");
+        expect("e-6", "jobs did not finish after the reader");
+        /* until() may have moved what it had read to the buffer's start. */
+        said = strstr(g_buf + (from < g_at ? from : 0u), "Stopped");
+        stopped = said != 0 && said < g_buf + g_at;
+        prompt("no prompt after the reader's jobs");
+    }
     send_text("kill %1; wait %1; echo k=$?\n");
     expect("k=143", "SIGTERM did not end a stopped job");
     prompt("no prompt after killing the reader");
