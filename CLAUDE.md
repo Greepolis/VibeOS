@@ -568,14 +568,22 @@ field added to the process state has three writers to visit - new, fork, exec -
 and the fake's memset is why no host test will say which was missed.
 
 **A signal frame is a program's to change.** Since docs/abi/ L2 the frame on
-the user stack is Linux's (`siginfo_t`, `ucontext`, an FXSAVE area), and
+the user stack is Linux's (`siginfo_t`, `ucontext`, an FXSAVE area
+and, with AVX, the rest of XSAVE's behind it), and
 `rt_sigreturn` resumes from whatever the handler left in it - which is the
 point: a handler that recovers from a fault moves the saved rip, musl's thread
 cancellation does too. So everything read back is untrusted, and what decides
 privilege is forced by `ks_regs_set`, not checked by the Linux layer. The
-vector registers are saved with `fxsave` straight from the CPU because the
+vector registers are saved with `xsave` straight from the CPU because the
 kernel is built without SSE: while it runs on a task's behalf the registers
 are still the task's. A kernel built with SSE would make that a lie.
+
+**A processor nobody sells finds defects nobody has.** The gate's machine was
+given AVX by adding `+avx,+avx2` to `qemu64`, and stopped twice for reasons that
+were not the kernel's: QEMU 8.2 without XSAVEOPT takes CR4.OSXSAVE for a
+reserved bit and runs the `mov` to CR4 for ever, with no exception logged, and
+glibc uses BMI2 where it finds AVX2 without asking, so BusyBox died of SIGILL.
+Give an emulated processor what the real one with that feature has.
 
 **A timer fires from an interrupt, and raising its signal takes the
 scheduler's lock.** So the process-timer table (`kernel/sched/ptimer.c`)

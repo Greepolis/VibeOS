@@ -170,3 +170,17 @@ The stronger gate is the one this finding suggests: a user program that fills
 XMM with a known pattern, does syscalls and lets itself be preempted, and checks
 the registers still hold it. That is a test the machine can fail deterministically
 instead of three times in ten.
+
+## AVX (2026-12-28, M-203, M-358)
+
+Where the processor has AVX the area is XSAVE's standard format, 832 bytes: the
+512 above, a header, the upper halves of ymm0 to ymm15. Each core sets
+CR4.OSXSAVE and XCR0 = 7 (`hw_fpu_enable`), which is what tells a program that
+it may; the `HARDENING` line says `vector_state=0x340`, or `0x200` without. A
+signal's frame carries all of it as Linux lays it out, an NT CONTEXT the lower
+halves. AVX-512 is not said to programs. The gate's first boot has AVX and
+checks the upper halves across switches and a handler (`avx_state_not_kept`),
+and its second has none.
+
+A forked child used to begin with what the last switch had saved of its parent;
+it is saved at the fork now.
