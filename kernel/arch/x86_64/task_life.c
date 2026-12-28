@@ -1431,7 +1431,43 @@ void hw_wait_note(void) {
     }
 }
 
+/* Is that core standing in hlt for a task with nothing to look at? Then it can
+ * run another one meanwhile. Asked without the lock: hw_schedule decides. */
+int hw_core_waits(uint32_t cpu) {
+    int c = g_cpus[cpu].current_task;
+
+    return c >= 0 && c < VIBEOS_HW_MAX_TASKS && !g_tasks[c].id.is_idle &&
+           (hw_slot_state(c) == HW_TASK_BLOCKED || hw_wait_holds(&g_tasks[c].id));
+}
+
 uint64_t g_ready_wakes;
+/* One core whose mark is `want` told to look, and 1; or 0. The core that has
+ * `slot`, for want 1; any it may run on otherwise; with `lend`, one of those
+ * that stands in hlt for a task with nothing to look at. */
+static int hw_tell_core(int slot, uint32_t me, uint32_t want, int lend) {
+    uint32_t i;
+
+    for (i = 0; i < VIBEOS_HW_MAX_CPUS; i++) {
+        uint32_t seen = want;
+
+        if (i == me || !g_cpus[i].online ||
+            (want == 1u && !lend ? g_cpus[i].current_task != slot : !vibeos_sched_policy_allows((uint32_t)slot, i)) ||
+            (lend && !hw_core_waits(i))) {
+            continue;
+        }
+        if (__atomic_load_n(&g_cpus[i].parked, __ATOMIC_ACQUIRE) == want &&
+            __atomic_compare_exchange_n(&g_cpus[i].parked, &seen, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            if (want == 2u || lend) {   /* the gate asks for these: see sched-ready-any-core-boot.txt */
+                __atomic_add_fetch(&g_ready_wakes, 1u, __ATOMIC_RELAXED);
+            }
+            vibeos_x86_64_lapic_ipi_one(g_cpus[i].lapic_id, 0xFDu);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+uint64_t g_cores_lent;
 
 /* A task that was blocked, or has just been made, may run. Nobody said so: the
  * task sat READY beside idle cores until one of them took its next tick, so a
@@ -1440,33 +1476,23 @@ uint64_t g_ready_wakes;
  *
  * If a core still has it - it blocked there and that core has not ticked since
  * - that core's hlt is ended, and the wait looks again. Otherwise one idle core
- * that may run it is told, and picks. None idle: the next tick anywhere, as
- * before. The caller usually holds the scheduler's lock, which the core told
+ * that may run it is told, and picks. None idle: one that stands in hlt for a
+ * task with nothing to look at. None of those either: the next tick anywhere,
+ * as before. The caller usually holds the scheduler's lock, which the core told
  * then waits for; it is let go a few lines later. */
 void hw_ready_note(int slot) {
     uint64_t rflags;
-    uint32_t i, me, want;
+    uint32_t me;
 
     if (g_tasks[slot].id.is_idle) {
         return;
     }
     __asm__ __volatile__("pushfq; popq %0; cli" : "=r"(rflags)::"memory");
     me = hw_this_cpu()->index;
-    want = g_tasks[slot].on_cpu ? 1u : 2u;
-    for (i = 0; i < VIBEOS_HW_MAX_CPUS; i++) {
-        uint32_t seen = want;
-
-        if (i == me || !g_cpus[i].online ||
-            (want == 1u ? g_cpus[i].current_task != slot
-                        : (vibeos_sched_policy_affinity((uint32_t)slot) & (1u << i)) == 0u)) {
-            continue;
-        }
-        if (__atomic_load_n(&g_cpus[i].parked, __ATOMIC_ACQUIRE) == want &&
-            __atomic_compare_exchange_n(&g_cpus[i].parked, &seen, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-            __atomic_add_fetch(&g_ready_wakes, 1u, __ATOMIC_RELAXED);
-            vibeos_x86_64_lapic_ipi_one(g_cpus[i].lapic_id, 0xFDu);
-            break;
-        }
+    if (g_tasks[slot].on_cpu) {
+        (void)hw_tell_core(slot, me, 1u, 0);
+    } else if (!hw_tell_core(slot, me, 2u, 0)) {
+        (void)hw_tell_core(slot, me, 1u, 1);
     }
     if (rflags & 0x200ull) {
         __asm__ __volatile__("sti" ::: "memory");
@@ -1554,7 +1580,8 @@ static void hw_idle_loop(void) {
         }
         hw_sched_point("block");
         __asm__ __volatile__("cli" ::: "memory");
-        __atomic_store_n(&hw_this_cpu()->parked, 2u, __ATOMIC_RELEASE);   /* hw_wait_note */
+        __atomic_store_n(&hw_this_cpu()->parked, 2u, __ATOMIC_SEQ_CST);   /* hw_wait_note */
+        hw_tell_self();
         __asm__ __volatile__("sti; hlt" ::: "memory");
     }
 }

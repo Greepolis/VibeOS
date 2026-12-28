@@ -1,0 +1,11 @@
+# A task with no affinity may run on every core: its mask is 0, which the first
+# version took for none. Expects no_idle_core_was_told.
+#
+# Target source: kernel/arch/x86_64/task_life.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/task_life.c scripts/dev/cases/sched-ready-any-core-boot.txt
+
+### a mask of 0 means no core
+--- old
+!vibeos_sched_policy_allows((uint32_t)slot, i)
++++ new
+(vibeos_sched_policy_affinity((uint32_t)slot) & (1u << i)) == 0u

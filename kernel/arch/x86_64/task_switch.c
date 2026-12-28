@@ -515,7 +515,7 @@ void hw_task_release(int i) {
 /* Is it waiting for an event that has not happened, with nothing else to look
  * at (ks_wait_event)? A signal it does not block is something to look at,
  * however it was raised. */
-static int hw_wait_holds(const vibeos_task_t *t) {
+int hw_wait_holds(const vibeos_task_t *t) {
     uint8_t how = __atomic_load_n(&t->wait_held, __ATOMIC_ACQUIRE);
 
     if (g_timer_ticks >= t->wait_until || (t->sig_pending & ~t->sig_blocked) != 0u) {
@@ -651,6 +651,44 @@ int hw_pick_next(hw_cpu_t *cpu) {
     return vibeos_runq_pick(&g_runq, (uint32_t)cpu->index, cpu->current_task);
 }
 
+
+/* Is there a task that core could run now? */
+int hw_work_for(uint32_t cpu) {
+    uint32_t i;
+
+    for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
+        if (hw_task_runnable(0, i, cpu) && vibeos_sched_policy_allows(i, cpu)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* With interrupts off, just before a hlt. The cores that could have run a task
+ * made ready are told when it is, and this one was not among them if it was
+ * the one that made it: a writer woke a reader that had lost its core, found
+ * nobody to tell, waited for the answer itself, and its core stood in hlt to
+ * the end of the tick with the reader ready (M-346). The interrupt asked for
+ * here ends the hlt as it begins, and its handler picks.
+ *
+ * So often a tick at most: a scheduler that will not switch - the task here
+ * holds a mount's lock - would be asked for ever. */
+void hw_tell_self(void) {
+    hw_cpu_t *cpu = hw_this_cpu();
+
+    if (!g_apic_mode || cpu->current_task < 0 ||
+        (cpu->current_task != cpu->idle_task && !hw_core_waits(cpu->index)) || !hw_work_for(cpu->index)) {
+        return;
+    }
+    if (cpu->told_tick != g_timer_ticks) {
+        cpu->told_tick = g_timer_ticks;
+        cpu->told = 0;
+    }
+    if (cpu->told < 32u) {
+        cpu->told++;
+        vibeos_x86_64_lapic_ipi_one(cpu->lapic_id, 0xFDu);
+    }
+}
 
 /* Load the CPU state that belongs to a task rather than to the CPU: its page
  * tables, its kernel stack, and its thread-local storage base.

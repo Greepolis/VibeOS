@@ -713,6 +713,8 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
         vibeos_x86_64_serial_print_hex(__atomic_load_n(&g_core_wakes, __ATOMIC_RELAXED));
         vibeos_x86_64_serial_puts(" ready_wakes=0x");
         vibeos_x86_64_serial_print_hex(__atomic_load_n(&g_ready_wakes, __ATOMIC_RELAXED));
+        vibeos_x86_64_serial_puts(" cores_lent=0x");
+        vibeos_x86_64_serial_print_hex(__atomic_load_n(&g_cores_lent, __ATOMIC_RELAXED));
         /* The registry the parsers, the journal, the log sink and the scheduler
          * report through (kernel/core/mbz.c): total, and which one and what it
          * saw first. One line so the witness cannot be separated from the count. */

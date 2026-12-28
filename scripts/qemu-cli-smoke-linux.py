@@ -3210,6 +3210,10 @@ def main():
             rw = re.search(r" ready_wakes=0x([0-9a-f]{16})", text)
             if rw is None or int(rw.group(1), 16) == 0:
                 problems.append("no_idle_core_was_told")
+            # And one that stood in hlt for a sleeper ran somebody else (M-346).
+            cl = re.search(r" cores_lent=0x([0-9a-f]{16})", text)
+            if cl is None or int(cl.group(1), 16) == 0:
+                problems.append("no_core_was_lent")
 
             # What the disk did.
             #

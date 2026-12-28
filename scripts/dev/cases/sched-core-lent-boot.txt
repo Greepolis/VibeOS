@@ -1,0 +1,20 @@
+# A core whose task has nothing to look at runs another (M-346). Expects
+# no_core_was_lent, then a machine that stops: guest_wedged or guest_panicked.
+#
+# Target source: kernel/arch/x86_64/arch_hw.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/arch_hw.c scripts/dev/cases/sched-core-lent-boot.txt
+
+### a core stands in hlt for its sleeper
+--- old
+        if (lend) {
+
++++ new
+        lend = 0;
+        if (lend) {
+
+
+### the switch stands on the stack of the task it takes off
+--- old
+    g_idt[0xFD].ist = 3;
++++ new
+    g_idt[0xFD].ist = 0;

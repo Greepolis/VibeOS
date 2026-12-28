@@ -104,7 +104,8 @@ void ks_block_point(void) {
      * (hw_wake_parked). The task may come back on another core, and then the
      * mark is left on this one: it costs one needless wake. */
     __asm__ __volatile__("cli" ::: "memory");
-    __atomic_store_n(&hw_this_cpu()->parked, 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&hw_this_cpu()->parked, 1u, __ATOMIC_SEQ_CST);
+    hw_tell_self();
     __asm__ __volatile__("sti; hlt" ::: "memory");
     __atomic_store_n(&hw_this_cpu()->parked, 0u, __ATOMIC_RELEASE);
 }

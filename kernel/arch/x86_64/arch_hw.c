@@ -133,6 +133,12 @@ static uint8_t g_timer_ist_stack[VIBEOS_HW_MAX_CPUS][16384] __attribute__((align
  * its handler can wait and be switched away from, and a second fault on the
  * same core would land on the stack the first is still using. */
 static uint8_t g_df_ist_stack[VIBEOS_HW_MAX_CPUS][8192] __attribute__((aligned(16)));
+/* The look-again IPI's (0xFD), which switches tasks as the timer does and so
+ * may not stand on the stack of the one it takes off the core: another core
+ * could be running on it before this one had left (the first boots that lent a
+ * core stopped dead, 2026-12-27). Not the timer's either: a task the timer's
+ * signal ended may be waiting there. */
+static uint8_t g_wake_ist_stack[VIBEOS_HW_MAX_CPUS][16384] __attribute__((aligned(16)));
 
 hw_cpu_t *hw_this_cpu(void) {
     hw_cpu_t *p;
@@ -562,6 +568,8 @@ void hw_load_gdt(uint32_t cpu_index) {
     /* IST slot 2: the double fault's (see above). */
     cpu->tss.ist[1] =
         (uint64_t)(uintptr_t)&g_df_ist_stack[cpu_index][sizeof(g_df_ist_stack[0])];
+    cpu->tss.ist[2] =
+        (uint64_t)(uintptr_t)&g_wake_ist_stack[cpu_index][sizeof(g_wake_ist_stack[0])];
     cpu->tss.iomap_base = (uint16_t)sizeof(cpu->tss);
     cpu->syscall_kstack_top = kstack_top;
     cpu->self = cpu;
@@ -729,6 +737,7 @@ static void hw_load_idt(void) {
      * the CPU rather than by whichever task happened to be interrupted. */
     g_idt[VIBEOS_HW_IRQ_TIMER].ist = 1;
     g_idt[8].ist = 2;   /* the double fault, on a stack that cannot have overflowed */
+    g_idt[0xFD].ist = 3;   /* switches tasks too (g_wake_ist_stack) */
     idtr.limit = (uint16_t)(sizeof(g_idt) - 1u);
     idtr.base = (uint64_t)(uintptr_t)&g_idt[0];
     __asm__ __volatile__("lidt %0" : : "m"(idtr) : "memory");
@@ -1009,10 +1018,20 @@ void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
     /* Something a waiting task may be waiting for has happened on another core
      * (hw_wake_parked). Arriving is all of it: the hlt is over, and the task
      * looks again. An idle core was told because a task that waited off its
-     * core may run again (hw_wait_note): it picks it now, as a tick would. */
+     * core may run again (hw_wait_note): it picks it now, as a tick would. So
+     * does a core whose task still has nothing to look at, when another could
+     * run: it stood in hlt for a sleeper to the end of the tick while the task
+     * the event was for waited for a core (M-346). */
     if (frame->vector == 0xFDu) {
+        int lend = hw_core_waits(hw_this_cpu()->index) && hw_work_for(hw_this_cpu()->index) &&
+                   hw_on_task_stack(hw_this_cpu()->current_task, frame->rsp);
+
         vibeos_x86_64_lapic_eoi();
-        if (hw_this_cpu()->current_task >= 0 && hw_this_cpu()->current_task == hw_this_cpu()->idle_task) {
+        if (lend) {
+            __atomic_add_fetch(&g_cores_lent, 1u, __ATOMIC_RELAXED);
+        }
+        if (lend ||
+            (hw_this_cpu()->current_task >= 0 && hw_this_cpu()->current_task == hw_this_cpu()->idle_task)) {
             hw_this_cpu()->in_irq = 1u;
             hw_schedule(frame);
             hw_this_cpu()->in_irq = 0u;

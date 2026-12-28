@@ -260,6 +260,11 @@ int hw_current_task(void);
 int hw_task_holds_mount_lock(int slot);
 void hw_sched_starvation_check(uint64_t now);   /* WO-116, task_life.c */
 int hw_task_asleep(int slot);                     /* WO-116, task_life.c */
+int hw_core_waits(uint32_t cpu);                  /* M-346, task_life.c */
+int hw_wait_holds(const vibeos_task_t *t);        /* task_switch.c */
+int hw_work_for(uint32_t cpu);
+void hw_tell_self(void);
+extern uint64_t g_cores_lent;
 void hw_task_set_asleep(int slot, int asleep);   /* WO-116, task_life.c */
 
 void hw_spin_lock(hw_lock_t *l);
@@ -399,6 +404,10 @@ typedef struct hw_cpu {
      * next hw_wake_parked is to end it; 2 while it is the idle task's hlt, which
      * hw_wait_note ends when a held task has something to look at. */
     uint32_t parked;
+    /* How often this core has told itself to look in the tick told_tick
+     * (hw_tell_self). */
+    uint32_t told;
+    uint64_t told_tick;
     /* 1 while a hardware interrupt's handler runs here: the timer, a device.
      * What it stopped may hold any lock that leaves interrupts on. */
     uint32_t in_irq;
