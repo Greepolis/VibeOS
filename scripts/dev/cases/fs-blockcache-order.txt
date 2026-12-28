@@ -24,3 +24,12 @@
         low = bc->slots[a - 1u].lba < bc->slots[b - 1u].lba ? &a : &b;
 +++ new
         low = a != 0u ? &a : &b;
+
+### a write is not counted among what a flush has to look for
+--- old
+    bc->dirty_n += s->dirty ? 0u : 1u;
++++ new
+
+# No case for a count left too high ("a block that left on its own is still
+# counted" went NOT RED, 2026-12-28): the flush then looks at every slot, as it
+# used to, and writes the same blocks.

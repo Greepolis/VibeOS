@@ -78,6 +78,7 @@ typedef struct {
     const vibeos_blockdev_t *dev;
     vibeos_block_slot_t *slots;
     uint32_t slot_count;
+    uint32_t dirty_n;        /* slots holding what the device has not: a flush stops at the last */
     uint32_t newest, oldest; /* the ends of the slots in order of use: a slot to reuse is the
                               * oldest, not the smallest of all their use counts (M-230) */
     /* Counters, so a caller can show that the cache is doing something rather

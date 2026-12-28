@@ -106,6 +106,7 @@ int vibeos_blockcache_init(vibeos_blockcache_t *bc, const vibeos_blockdev_t *dev
     }
     bc->dev = dev;
     bc->slots = slots;
+    bc->dirty_n = 0;
     bc->slot_count = slot_count;
     lru_reset(bc);
     bc->hits = 0;
@@ -174,6 +175,7 @@ static int writeback(vibeos_blockcache_t *bc, vibeos_block_slot_t *s) {
         return -1;
     }
     s->dirty = 0;
+    bc->dirty_n--;
     bc->writebacks++;
     return 0;
 }
@@ -368,6 +370,7 @@ int vibeos_blockcache_write(vibeos_blockcache_t *bc, uint64_t lba, const void *b
         return -1;
     }
     block_copy(s->data, (const uint8_t *)buf);
+    bc->dirty_n += s->dirty ? 0u : 1u;
     s->dirty = 1;
     bc_unlock(bc);
     return 0;
@@ -404,15 +407,19 @@ static uint32_t dirty_merge(vibeos_blockcache_t *bc, uint32_t a, uint32_t b) {
 /* The dirty slots in ascending order of sector: a merge sort whose lists are
  * the slots' own, bin k holding 2^k of them. */
 static uint32_t dirty_in_order(vibeos_blockcache_t *bc) {
-    uint32_t bin[32] = { 0 }, i, k, list = 0;
+    uint32_t bin[32] = { 0 }, at, k, list = 0, left = bc->dirty_n;
 
-    for (i = 0; i < bc->slot_count; i++) {
-        uint32_t one = i + 1u;
+    /* From the last used, where what was just written is: a flush follows
+     * nearly every write, and looking at every slot for one or two of them is
+     * what kept this cache small. */
+    for (at = bc->newest; at != 0u && left != 0u; at = bc->slots[at - 1u].older) {
+        uint32_t one = at;
 
-        if (!bc->slots[i].valid || !bc->slots[i].dirty) {
+        if (!bc->slots[at - 1u].valid || !bc->slots[at - 1u].dirty) {
             continue;
         }
-        bc->slots[i].flush_next = 0;
+        left--;
+        bc->slots[at - 1u].flush_next = 0;
         for (k = 0; k < 31u && bin[k] != 0u; k++) {
             one = dirty_merge(bc, bin[k], one);
             bin[k] = 0;
@@ -469,6 +476,7 @@ int vibeos_blockcache_flush(vibeos_blockcache_t *bc) {
                 } else {
                     for (k = 0; k < n; k++) {
                         run[k]->dirty = 0;
+                        bc->dirty_n--;
                         bc->writebacks++;
                     }
                 }
@@ -498,6 +506,7 @@ void vibeos_blockcache_invalidate(vibeos_blockcache_t *bc) {
     for (i = 0; i < bc->slot_count; i++) {
         bc->slots[i].valid = 0;
         bc->slots[i].dirty = 0;
+        bc->dirty_n = 0;
         bc->slots[i].next = 0;
     }
     lru_reset(bc);

@@ -20,6 +20,7 @@
 ### a run's sectors stay dirty after the command
 --- old
                         run[k]->dirty = 0;
+                        bc->dirty_n--;
                         bc->writebacks++;
 +++ new
                         bc->writebacks++;

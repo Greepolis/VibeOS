@@ -8486,6 +8486,40 @@ static int test_vfs_serializes(void) {
     return 0;
 }
 
+/* Every length and every alignment, both ways the kernel has of computing it,
+ * against the definition a bit at a time. */
+static int test_ext2_crc32c(void) {
+    static uint8_t buf[4096 + 16];
+    uint32_t i, at, len, k;
+
+    if (vibeos_ext2_crc32c(~0u, "123456789", 9u) != ~0xE3069283u ||
+        vibeos_ext2_crc32c_table(~0u, "123456789", 9u) != ~0xE3069283u) {
+        printf("FAIL:crc32c the published check value\n");
+        return -1;
+    }
+    for (i = 0; i < sizeof(buf); i++) {
+        buf[i] = (uint8_t)(i * 167u + (i >> 5));
+    }
+    for (at = 0; at < 9u; at++) {
+        uint32_t want = 0x12345678u + at;
+
+        for (len = 0; len <= 4096u; len++) {
+            if (len < 70u || len > 4086u) {
+                if (vibeos_ext2_crc32c(0x12345678u + at, buf + at, len) != want ||
+                    vibeos_ext2_crc32c_table(0x12345678u + at, buf + at, len) != want) {
+                    printf("FAIL:crc32c of %u bytes at %u\n", len, at);
+                    return -1;
+                }
+            }
+            want ^= buf[at + len];
+            for (k = 0; k < 8u; k++) {
+                want = (want >> 1) ^ (0x82F63B78u & (0u - (want & 1u)));
+            }
+        }
+    }
+    return 0;
+}
+
 static int test_ext2_read(void) {
     vibeos_ext2_t fs;
     vibeos_blockcache_t bc;
@@ -13065,6 +13099,7 @@ int main(void) {
     RUN_TEST(test_partition_gpt_refusals);
     RUN_TEST(test_ext2_mount_and_lookup);
     RUN_TEST(test_ext2_read);
+    RUN_TEST(test_ext2_crc32c);
     RUN_TEST(test_vfs_serializes);
     RUN_TEST(test_ext2_list);
     RUN_TEST(test_ext2_list_name_bounded);

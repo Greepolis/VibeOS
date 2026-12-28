@@ -1,0 +1,19 @@
+# The checksum of ext4's metadata, both ways of computing it (#85).
+#
+# Target source: kernel/fs/ext2.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/ext2.c scripts/dev/cases/fs-crc32c.txt
+
+### the bytes past the last eight are left out
+--- old
+    for (; len > 0u; len--, p++) {
+        __asm__(
++++ new
+    for (; len > 4u; len--, p++) {
+        __asm__(
+
+### the table's index forgets the checksum so far
+--- old
+g_crc32c[(crc ^ *p++) & 0xFFu]
++++ new
+g_crc32c[*p++ & 0xFFu]
+

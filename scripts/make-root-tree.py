@@ -85,9 +85,10 @@ TEST_DIR = "usr/lib/vibeos/test"
 # lives by - a rename over a file, a symbolic link, a removal, a directory -
 # in each place that is meant to persist.
 # How far into the cut workload's writes the cut may fall (F3 step 5): about
-# the root disk writes the workload makes, with its sync: 1925 measured on
-# 2026-12-09, so every cut falls inside it.
-CUT_RANGE = 1800
+# the root disk writes the workload makes, with its syncs: 290 measured on
+# 2026-12-28, so every cut falls inside it. It was 1925 with a cache of 64
+# sectors, most of them blocks put out to make room and dirtied again (M-353).
+CUT_RANGE = 250
 
 PERSIST_SCRIPT = """# Written by make-root-tree.py: F3 step 1, docs/filesystems/hierarchy/f3.md
 P=/var/lib/persist
@@ -153,6 +154,7 @@ if [ ! -e $P/cut ] && [ -x $C ]; then
         mv $P/load/f$i $P/load/d$i/g
         ln -s d$i/g $P/load/l$i
         i=$((i+1))
+        [ $((i % 2)) = 0 ] && sync
     done
     rm -r $P/load/d1 $P/load/l1
     sync

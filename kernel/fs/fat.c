@@ -205,15 +205,16 @@ static uint32_t ent_cluster(const uint8_t *d) {
  * writes get read back and proved; turning it on here would be trading a
  * verified property for an unverified one.
  *
- * ## Sixty-four slots
+ * ## Five hundred and twelve slots
  *
- * 32 KiB. The access pattern that matters is a chain walk, which reads the
- * same handful of table sectors over and over - the single-sector cache this
- * replaces was worth about a thousand round trips on a two-megabyte file all
- * by itself. Sixty-four holds a directory and its table sectors together,
- * which is the case a single sector could not.
+ * 256 KiB. The access pattern that mattered first is a chain walk, which reads
+ * the same handful of table sectors over and over, and sixty-four held those
+ * and a directory. But this is the boot disk's cache, and so ext4's root's:
+ * three hundred files' inodes are a hundred and fifty sectors, and every
+ * listing of them read the lot from the disk again (#85's counters). A flush
+ * looks only as far as the last dirty slot, so a larger cache costs it nothing.
  */
-#define FAT_CACHE_SLOTS 64u
+#define FAT_CACHE_SLOTS 512u
 
 static uint8_t g_bc_data[FAT_CACHE_SLOTS][VIBEOS_BLOCK_SIZE];
 /* quota: none - a cache: a slot is reused, never held for a program. */

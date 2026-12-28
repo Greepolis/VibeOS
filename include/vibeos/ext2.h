@@ -289,6 +289,8 @@ const char *vibeos_ext4_feature_name(uint32_t word, uint32_t bit);
  * crc32c(~0, ...) is what the kernel's ext4_chksum computes. Exposed for the
  * host test that checks it against a known value. */
 uint32_t vibeos_ext2_crc32c(uint32_t crc, const void *data, uint32_t len);
+/* The same without the processor's instruction for it. */
+uint32_t vibeos_ext2_crc32c_table(uint32_t crc, const void *data, uint32_t len);
 
 /* Read the superblock and remember the geometry. Returns 0 on success.
  * Refuses anything it does not fully understand rather than guessing: a
