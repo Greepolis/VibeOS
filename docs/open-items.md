@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-29 open in 2 registers.
+28 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 19
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 18
 
 | ID | What | Status |
 |---|---|---|
@@ -21,7 +21,6 @@ is [next-steps.md](next-steps.md).
 | M-198 | BootServices memory stays reserved; Unaccepted/Persistent memory become RESERVED (confidential VMs never get their RAM) (R-007) | open |
 | M-203 | CR3 reloaded on every switch without PCID; picker scans every slot under one lock; FXSAVE only (no AVX for programs) (R-015) | open |
 | M-251 | One lock for every FAT volume (busy-wait), a flush after every sector outside batches, FAT_MAX_VOLUMES = 4, FAT16 reads the high cluster word (EA handle on ... | open, in part (2026-12-24): on FAT16 bytes 20 and 21 of an entry are neither ... |
-| M-262 | VIBEOS_PATH_MAX 256 for cwd/root and the rename rewriter (silently stale over 255), st_blksize 512, setuid/setgid ignored by exec, a bounce page allocated per ... | open, in part (2026-12-20): st_blksize and stx_blksize are 4096, so a C library ... |
 | M-272 | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open, in part (2026-12-27, #122): a wait is held by the scheduler until ... |
 | M-305 | vibeos-install auto overwrites the first free whole disk without confirmation; a failure after the GPT leaves a half-installed disk, dd not verified; ... | open, in part: normalise_modes gives /etc/shadow 0600 itself ... |
 | M-306 | Kernel built -fno-stack-protector, -no-pie at a fixed 0x4000000, no -fcf-protection/-fstack-clash-protection, no -Werror on the core: every gadget's address is ... | open, in part (2026-12-27): the image has stack canaries, stack-clash probes ... |
