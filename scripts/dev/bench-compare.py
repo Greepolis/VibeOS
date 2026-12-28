@@ -130,6 +130,9 @@ def two(a, b):
     for key in fb:
         if key not in fa:
             print("%-44s only after" % ("%s %s %d" % key))
+    for p, f in ((a, fa), (b, fb)):
+        if not any(f.values()):
+            sys.exit("bench-compare=FAIL reason=no_measurements_in:%s" % p)
     runs = min(max(r["run"] for rows in f.values() for r in rows) for f in (fa, fb))
     if runs < ENOUGH:
         print("no_verdict=too_few_runs:%d_of_%d" % (runs, ENOUGH))
