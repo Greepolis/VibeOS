@@ -1061,6 +1061,7 @@ void hw_schedule(vibeos_x86_64_isr_frame_t *frame) {
 
         if (keep && !asleep) {
             cpu->slice_left--;
+            __atomic_add_fetch(&vibeos_task_stats()->slice_went_on, 1u, __ATOMIC_RELAXED);
             return;
         }
         /* Counted only where being asleep is the whole reason, so the gate's

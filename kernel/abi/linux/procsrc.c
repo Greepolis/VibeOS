@@ -531,11 +531,16 @@ static void src_stat(vibeos_procfs_stat_t *out) {
     out->switches = vibeos_account_switches();
     out->boot_time = ks_wall_base_ticks() / ks_hz();
     out->created = vibeos_task_stats()->forks + vibeos_task_stats()->threads;
+    for (i = 0; i < 3u; i++) {
+        out->load[i] = vibeos_account_load(i);
+    }
     out->running = 0;
     for (i = 0; i < ks_slots(); i++) {
         vibeos_task_state_t st = vibeos_task_state(i);
 
-        if ((st == VIBEOS_TASK_RUNNING || st == VIBEOS_TASK_READY) && !ks_id((int)i)->is_idle) {
+        /* One in a system call's wait is still RUNNING or READY, and asleep. */
+        if ((st == VIBEOS_TASK_RUNNING || st == VIBEOS_TASK_READY) && !ks_id((int)i)->is_idle &&
+            !ks_id((int)i)->sleeping) {
             out->running++;
         }
     }

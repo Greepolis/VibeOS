@@ -1,0 +1,16 @@
+# The load average (M-351), in tests/kernel/account_tests.c.
+#
+# Target source: kernel/sched/account.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/sched/account.c scripts/dev/cases/sched-loadavg.txt
+
+### the three averages are one
+--- old
+(uint64_t)g_load[i] * keep[i] + now * (VIBEOS_LOAD_ONE - keep[i])
++++ new
+(uint64_t)g_load[i] * keep[0] + now * (VIBEOS_LOAD_ONE - keep[0])
+
+### a rising load is rounded down
+--- old
+            v += VIBEOS_LOAD_ONE - 1u;
++++ new
+            v += 0u;

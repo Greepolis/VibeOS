@@ -148,9 +148,32 @@ int test_account(void) {
     vibeos_account_tick(1, 4, 0, 1);
     expect(a && a->ticks == 2ull && a->user == 1ull, "a tick in user code was not told apart");
 
+    /* ---- the load average ------------------------------------------------- */
+    {
+        uint32_t one;
+
+        for (i = 0; i < 12u; i++) {
+            vibeos_account_load_sample(2);
+        }
+        one = vibeos_account_load(0);
+        /* a minute of two: 2 * (1 - 1/e) = 1.264 */
+        expect(one > 2560u && one < 2620u, "a minute of two tasks is not a load of 1.26");
+        expect(vibeos_account_load(1) < one && vibeos_account_load(2) < vibeos_account_load(1),
+               "the longer averages do not move more slowly");
+        for (i = 0; i < 400u; i++) {
+            vibeos_account_load_sample(2);
+        }
+        expect(vibeos_account_load(0) == 2u * VIBEOS_LOAD_ONE, "the load does not reach what it tends to");
+        for (i = 0; i < 2000u; i++) {
+            vibeos_account_load_sample(0);
+        }
+        expect(vibeos_account_load(0) == 0u && vibeos_account_load(2) == 0u && vibeos_account_load(3) == 0u,
+               "an idle machine's load does not go back to nothing");
+    }
+
     /* ---- and a core's, which is what /proc/stat gives --------------------- */
     {
-        uint64_t user, system, idle, u0, s0, i0, before = vibeos_account_switches();
+        uint64_t user, system, rest, u0, s0, i0, before = vibeos_account_switches();
 
         vibeos_account_cpu(1, &u0, &s0, &i0);
         vibeos_account_tick(1, 4, 0, 1);
@@ -158,10 +181,10 @@ int test_account(void) {
         vibeos_account_tick(1, 4, 0, 0);
         vibeos_account_tick(1, 5, 1, 0);
         vibeos_account_tick(0, 4, 0, 1);       /* another core's */
-        vibeos_account_cpu(1, &user, &system, &idle);
-        expect(user - u0 == 2ull && system - s0 == 1ull && idle - i0 == 1ull, "a core's time is not split as its ticks were");
-        vibeos_account_cpu(CPUS + 1u, &user, &system, &idle);
-        expect(user + system + idle == 0ull, "a core nobody counts has a time");
+        vibeos_account_cpu(1, &user, &system, &rest);
+        expect(user - u0 == 2ull && system - s0 == 1ull && rest - i0 == 1ull, "a core's time is not split as its ticks were");
+        vibeos_account_cpu(CPUS + 1u, &user, &system, &rest);
+        expect(user + system + rest == 0ull, "a core nobody counts has a time");
         vibeos_account_switch(1, 4, 0);
         expect(vibeos_account_switches() == before + 1ull, "a switch is not in the machine's count");
     }

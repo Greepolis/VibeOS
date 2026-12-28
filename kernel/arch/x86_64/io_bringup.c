@@ -1080,7 +1080,7 @@ static void hw_procfs_mem(vibeos_procfs_mem_t *out) {
     out->total_kb = vibeos_frame_total() * 4ull;
     out->free_kb = vibeos_frame_free_count() * 4ull;
     out->available_kb = out->free_kb;
-    out->cached_kb = 0;
+    out->cached_kb = (uint64_t)vibeos_cache_resident() * 4ull;   /* files' pages, the page cache's */
     for (s = 0; s < slots; s++) {
         used += vibeos_swap_is_allocated(s) ? 1u : 0u;
     }

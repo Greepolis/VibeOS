@@ -255,7 +255,7 @@ static void pf_stat_cpu(pf_out_t *o, uint64_t user, uint64_t system, uint64_t id
 /* The machine's totals. No intr and softirq lines: interrupts are not counted,
  * and a line of zeros would say there were none. */
 static void pf_stat(const vibeos_procfs_t *pf, pf_out_t *o) {
-    vibeos_procfs_stat_t st = {0, 0, 0, 0};
+    vibeos_procfs_stat_t st = {0, 0, 0, 0, {0, 0, 0}};
     uint64_t t[3], all[3] = {0, 0, 0};
     uint32_t i, k, cpus = pf_cpus(pf);
 
@@ -302,10 +302,10 @@ static void pf_pnp(const vibeos_procfs_t *pf, pf_out_t *o) {
     }
 }
 
-/* The load averages are not computed here, so they are zero; the rest of the
- * line is true: processes running, processes in all, the newest pid. */
+/* The load averages with two decimals, then processes running, processes in all, the newest pid. */
 static void pf_loadavg(const vibeos_procfs_t *pf, pf_out_t *o) {
-    uint32_t pid = 0, all = 0, running = 0, last = 0;
+    uint32_t pid = 0, all = 0, running = 0, last = 0, i;
+    vibeos_procfs_stat_t st = {0, 0, 0, 0, {0, 0, 0}};
     vibeos_procfs_proc_t p;
 
     while (pf->next_pid && (pid = pf->next_pid(pid)) != 0u) {
@@ -315,7 +315,18 @@ static void pf_loadavg(const vibeos_procfs_t *pf, pf_out_t *o) {
             last = pid;
         }
     }
-    pf_str(o, "0.00 0.00 0.00 ");
+    if (pf->stat) {
+        pf->stat(&st);
+    }
+    for (i = 0; i < 3u; i++) {
+        const uint32_t v = st.load[i] + 2048u / 200u;   /* rounded, as Linux does */
+
+        pf_u(o, v / 2048u);
+        pf_char(o, '.');
+        pf_u(o, v % 2048u * 10u / 2048u);
+        pf_u(o, v % 2048u * 100u / 2048u % 10u);
+        pf_char(o, ' ');
+    }
     pf_u(o, running);
     pf_char(o, '/');
     pf_u(o, all);

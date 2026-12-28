@@ -20,6 +20,7 @@ static uint64_t g_idle_total;    /* of those, charged to idleness   */
 static uint64_t g_dropped;
 static uint32_t g_slots;
 static uint32_t g_cpus;
+static uint32_t g_load[3];
 
 /* No lock, and the reason is a property of the caller rather than of the data.
  *
@@ -58,6 +59,7 @@ int vibeos_account_init(uint32_t slots, uint32_t cpus) {
         g_cpu_user[i] = 0;
         g_cpu_system[i] = 0;
     }
+    g_load[0] = g_load[1] = g_load[2] = 0;
     g_switches = 0;
     g_seen = 0;
     g_dropped = 0;
@@ -144,6 +146,27 @@ void vibeos_account_cpu(uint32_t cpu, uint64_t *user, uint64_t *system, uint64_t
     *user = known ? __atomic_load_n(&g_cpu_user[cpu], __ATOMIC_RELAXED) : 0ull;
     *system = known ? __atomic_load_n(&g_cpu_system[cpu], __ATOMIC_RELAXED) : 0ull;
     *idle = known ? __atomic_load_n(&g_idle[cpu], __ATOMIC_RELAXED) : 0ull;
+}
+
+void vibeos_account_load_sample(uint32_t active) {
+    /* exp(-5 s / 1, 5 and 15 min) in 2048ths, Linux's own three numbers. */
+    static const uint32_t keep[3] = {1884u, 2014u, 2037u};
+    const uint64_t now = (uint64_t)active * VIBEOS_LOAD_ONE;
+    uint32_t i;
+
+    for (i = 0; i < 3u; i++) {
+        uint64_t v = (uint64_t)g_load[i] * keep[i] + now * (VIBEOS_LOAD_ONE - keep[i]);
+
+        /* Rounded up while it rises, or it never reaches what it tends to. */
+        if (now >= g_load[i]) {
+            v += VIBEOS_LOAD_ONE - 1u;
+        }
+        __atomic_store_n(&g_load[i], (uint32_t)(v / VIBEOS_LOAD_ONE), __ATOMIC_RELAXED);
+    }
+}
+
+uint32_t vibeos_account_load(uint32_t which) {
+    return which < 3u ? __atomic_load_n(&g_load[which], __ATOMIC_RELAXED) : 0u;
 }
 
 uint64_t vibeos_account_switches(void) {

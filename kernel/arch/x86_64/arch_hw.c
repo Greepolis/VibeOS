@@ -969,6 +969,14 @@ static int hw_tick_was_user(hw_cpu_t *cpu, const vibeos_x86_64_isr_frame_t *fram
     return (frame->cs & 3u) == 3u && frame->rip != back;
 }
 
+/* Whether the tick found the core stopped: hlt is one byte, and the interrupt
+ * returns to the one after it. Whoever's hlt it was - a call that waits, a lock,
+ * the kernel task until userland ends - the core did nothing, and charging the
+ * task had /proc/stat show a quarter of an idle machine busy (M-349). */
+static int hw_tick_was_hlt(const vibeos_x86_64_isr_frame_t *frame) {
+    return (frame->cs & 3u) == 0u && ((const uint8_t *)frame->rip)[-1] == 0xF4u;
+}
+
 /* Asked with interrupts off: a task moved to another core between finding its
  * block and reading it would answer for the core it left. */
 int hw_in_irq(void) {
@@ -1105,7 +1113,7 @@ void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
                 } else {
                     idle = g_tasks[cur].id.is_idle;
                 }
-                vibeos_account_tick(acpu->index, cur, idle, user);
+                vibeos_account_tick(acpu->index, cur, idle || hw_tick_was_hlt(frame), user);
                 /* And the policy's virtual time, which is what it picks by.
                  * Never charged before L2 step 4 either: with every task at
                  * the same virtual time, the policy would pick the lowest slot

@@ -36,8 +36,8 @@ int vibeos_account_init(uint32_t slots, uint32_t cpus);
 
 /* One timer tick on `cpu`, with `slot` the task it interrupted.
  *
- * `slot_is_idle` is what separates "this core had nothing to do" from "this
- * core was running the idle task", which are the same event and must not be the
+ * `slot_is_idle` - the idle task, or any task stopped in a hlt - is what
+ * separates "this core had nothing to do" from "this core was running the idle task", which are the same event and must not be the
  * same number: a machine reported as fully busy because its idle task is a task
  * is a machine nobody can size.
  *
@@ -57,6 +57,14 @@ const vibeos_task_account_t *vibeos_account_task(uint32_t slot);
 uint64_t vibeos_account_idle(uint32_t cpu);
 /* One core's ticks: in programs' own code, in the kernel for a task, idle. */
 void vibeos_account_cpu(uint32_t cpu, uint64_t *user, uint64_t *system, uint64_t *idle);
+/* The load average, as Linux computes it: how many tasks ran or were ready to,
+ * sampled every five seconds and decayed over 1, 5 and 15 minutes (`which` 0,
+ * 1, 2). In 2048ths. One caller samples, the clock's owner. */
+#define VIBEOS_LOAD_ONE 2048u
+#define VIBEOS_LOAD_SECONDS 5u
+void vibeos_account_load_sample(uint32_t active);
+uint32_t vibeos_account_load(uint32_t which);
+
 /* Times any task was picked to run, on every core. */
 uint64_t vibeos_account_switches(void);
 

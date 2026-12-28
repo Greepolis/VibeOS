@@ -44,6 +44,9 @@ typedef struct vibeos_task_stats {
      * a mount lock's holder kept its core (M-146). Not must-be-zero: each says
      * its mechanism ran, and the gate asserts the first moved. */
     uint64_t slice_ended_asleep;
+    /* Ticks a task kept its core because its slice was not over: what the
+     * quantum is for, and 0 if nothing reads it (S-P6). */
+    uint64_t slice_went_on;
     /* Waits the scheduler held until something happened (#122). */
     uint64_t waits_held;
     uint64_t sleeps_held;        /* times the scheduler passed over a sleeper (M-346) */

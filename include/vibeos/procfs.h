@@ -50,6 +50,7 @@ typedef struct {
     uint64_t boot_time;      /* seconds since 1970, 0 when no clock was read */
     uint64_t created;        /* processes and threads made, since boot */
     uint32_t running;        /* tasks running or ready to */
+    uint32_t load[3];        /* the averages over 1, 5 and 15 minutes, in 2048ths */
 } vibeos_procfs_stat_t;
 
 /* One process, as /proc/<pid> shows it - or one thread of it, as <tid>/ and

@@ -3507,6 +3507,14 @@ def main():
                 problems.append("cputime_accounting_missing")
             else:
                 ch, idl, sn = (int(cp.group(i), 16) for i in (1, 2, 3))
+                # The kernel task waits in hlt from the moment userland starts,
+                # and a wait is not work (M-349): it was charged a fifth of the
+                # machine.
+                kt = re.search(r"\[TASKS\] [^\r\n]* cr3_by=adopt_kernel [^\r\n]* ticks=0x([0-9a-f]+)", text)
+                if kt is None:
+                    problems.append("kernel_task_not_listed")
+                elif int(kt.group(1), 16) * 20 > sn:
+                    problems.append(f"waiting_charged_as_work ticks={int(kt.group(1), 16)}_seen={sn}")
                 # Within the number of cores - what can be in flight while
                 # the three counters are read - and not an exact match. A
                 # tick increments the total and then one of the parts, so a
@@ -3555,24 +3563,19 @@ def main():
             # line of the task view. With a quantum they are not, and the ratio
             # is the whole visible effect of the phase.
             #
-            # Asserted on the busiest task, because a task that ran twice tells
-            # you nothing, and asserted as "more than one tick per turn" rather
-            # than as the quantum itself - a task blocks, is preempted by a
-            # higher class, or exits mid-slice, and pinning the exact number
-            # would fail on a boot that simply did different work.
+            # Counted where the scheduler decides it. This asked for more ticks
+            # than runs on the busiest line of the view, and the busiest was the
+            # kernel task, standing in a wait's hlt that was charged to it: the
+            # check was about a wait, and failed the day the charge was right
+            # (M-349). The other lines add up a slot's tenants, dozens of them.
             #
             # This exists because the quantum was defined and consulted by
             # nothing for a whole phase, and every boot stayed green.
-            busiest = None
-            for tm in re.finditer(r"ticks=0x([0-9a-f]+) runs=0x([0-9a-f]+)", text):
-                t, r = int(tm.group(1), 16), int(tm.group(2), 16)
-                if r > 0 and (busiest is None or t > busiest[0]):
-                    busiest = (t, r)
-            if busiest is None:
-                problems.append("no_task_cpu_times_reported")
-            elif busiest[0] <= busiest[1]:
-                problems.append(
-                    f"quantum_not_spent ticks={busiest[0]}_runs={busiest[1]}")
+            qs = re.findall(r" slice_went_on=0x([0-9a-f]+)", text)
+            if not qs:
+                problems.append("slice_went_on_not_reported")
+            elif int(qs[-1], 16) == 0:
+                problems.append("quantum_not_spent")
 
             # The fork storm. Phase S-P6 of docs/sched/.
             #
@@ -4115,7 +4118,11 @@ def main():
             signal_elf = os.path.join(efi_root, "EFI", "BOOT", "SIGNAL.ELF")
             if os.path.exists(signal_elf):
                 if "SIG_OK" not in text:
+                    # Each check says what it found: a CI run whose log nobody
+                    # kept said only that something in this program had failed.
                     problems.append("signal_delivery_broken")
+                    for said in re.findall(r"SIG_FAIL: ([^\r\n]*)", text)[:4]:
+                        print(f"[QEMU-CLI] signal: {said[:200]}")
                 # A pseudo-terminal (docs/shell/s1.md step 4), read off the
                 # program's own line, which it prints if each check held.
                 if not re.search(r"write\(ring3\): PTY_OK: ", text):

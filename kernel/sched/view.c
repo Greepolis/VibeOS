@@ -128,6 +128,8 @@ void vibeos_task_print_stats(void) {
     view_hex(s->kstack_deepest);
     vibeos_x86_64_serial_puts(" slice_ended_asleep=0x");
     view_hex(s->slice_ended_asleep);
+    vibeos_x86_64_serial_puts(" slice_went_on=0x");
+    view_hex(s->slice_went_on);
     vibeos_x86_64_serial_puts(" waits_held=0x");
     view_hex(s->waits_held);
     vibeos_x86_64_serial_puts(" sleeps_held=0x");

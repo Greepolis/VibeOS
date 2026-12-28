@@ -1,0 +1,10 @@
+# The quantum is spent (S-P6, M-349). Boot test: quantum_not_spent.
+#
+# Target source: kernel/arch/x86_64/task_switch.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/task_switch.c scripts/dev/cases/sched-quantum-boot.txt
+
+### nobody reads the quantum
+--- old
+    if (cpu->slice_left > 0u) {
++++ new
+    if (0) {

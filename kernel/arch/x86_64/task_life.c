@@ -3201,12 +3201,16 @@ void hw_sched_starvation_check(uint64_t now) {
     static uint64_t said_at[VIBEOS_HW_MAX_TASKS];
     static uint64_t ready_since[VIBEOS_HW_MAX_TASKS];
     static uint32_t ready_gen[VIBEOS_HW_MAX_TASKS];
+    static uint32_t second;
     int victim = -1;
-    uint32_t i;
+    uint32_t i, active = 0;
 
     for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
         uint64_t at = vibeos_task_ready_at(i);
+        const vibeos_task_state_t st = vibeos_task_state(i);
 
+        active += (st == VIBEOS_TASK_RUNNING || st == VIBEOS_TASK_READY) && !g_tasks[i].id.is_idle &&
+                  !g_tasks[i].id.sleeping;
         if (!hw_task_runnable(0, i, 0)) {
             ready_since[i] = 0;
             continue;
@@ -3222,6 +3226,9 @@ void hw_sched_starvation_check(uint64_t now) {
             said_at[i] = ready_since[i];
             victim = (int)i;
         }
+    }
+    if (++second % VIBEOS_LOAD_SECONDS == 0u) {
+        vibeos_account_load_sample(active);
     }
     if (victim < 0) {
         return;

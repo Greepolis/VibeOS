@@ -1,0 +1,11 @@
+# A core stopped in a wait's hlt is idle, whoever waits (M-349). Boot test:
+# waiting_charged_as_work.
+#
+# Target source: kernel/arch/x86_64/arch_hw.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/arch_hw.c scripts/dev/cases/sched-hlt-idle-boot.txt
+
+### a wait's hlt is charged to who waits
+--- old
+    return (frame->cs & 3u) == 0u && ((const uint8_t *)frame->rip)[-1] == 0xF4u;
++++ new
+    return (frame->cs & 3u) == 0u && 0;
