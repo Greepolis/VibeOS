@@ -13,11 +13,13 @@
 #include <string.h>
 #include <time.h>
 
+#include "vibeos/backing.h"
 #include "vibeos/blockdev.h"
 #include "vibeos/exfat.h"
 #include "vibeos/frame.h"
 #include "vibeos/logsink.h"
 #include "vibeos/ntfs.h"
+#include "vibeos/ptimer.h"
 #include "vibeos/swapmap.h"
 #include "vibeos/vfs.h"
 
@@ -245,6 +247,94 @@ static void frames(void) {
     free(table);
     free(all);
     free(g_ram);
+}
+
+/* ---- the page cache, by how full it is ---- */
+#define PAGES 8192u
+static uint32_t g_resident;
+
+static int page_from_nowhere(void *ctx, uint32_t file, uint64_t off, uint64_t phys) {
+    (void)ctx, (void)file, (void)off, (void)phys;
+    g_cmds++;
+    return 0;
+}
+
+static int page_found(uint32_t ops) {
+    static uint32_t at;
+
+    while (ops--) {
+        uint64_t phys;
+
+        at = (at + 7919u) % g_resident;
+        if (vibeos_cache_get_ref(1u + at % 16u, (uint64_t)(at / 16u) * 4096u, &phys) != 0) {
+            return -1;
+        }
+        (void)vibeos_frame_put(phys);
+    }
+    return 0;
+}
+
+static void pages(void) {
+    vibeos_frame_t *table = calloc(FRAMES, sizeof(*table));
+    vibeos_cache_entry_t *cache = calloc(PAGES, sizeof(*cache));
+
+    g_ram = calloc(FRAMES, 4096u);
+    if (!table || !cache || !g_ram ||
+        vibeos_frame_init(FRAME_BASE, (uint64_t)FRAMES * 4096u, table, FRAMES, ram_at) != 0) {
+        g_bad = 1;
+        return;
+    }
+    vibeos_cache_init(cache, PAGES, page_from_nowhere, 0);
+    for (g_resident = PAGES / 8u; g_resident < PAGES; g_resident *= 7u) {
+        uint32_t i;
+
+        for (i = 0; i < g_resident; i++) {
+            uint64_t phys;
+
+            (void)vibeos_cache_get(1u + i % 16u, (uint64_t)(i / 16u) * 4096u, &phys);
+        }
+        measure("page_found_of_8192_held", vibeos_cache_resident(), 1000, page_found);
+    }
+    vibeos_cache_init(cache, PAGES, page_from_nowhere, 0);
+    free(table);
+    free(cache);
+    free(g_ram);
+}
+
+/* ---- the timers' part of a tick ---- */
+static uint64_t g_now;
+
+static int fired(const vibeos_ptimer_fire_t *f) {
+    (void)f;
+    return 0;
+}
+
+static int tick(uint32_t ops) {
+    while (ops--) {
+        vibeos_ptimer_tick(++g_now, fired);
+    }
+    return 0;
+}
+
+static void timers(void) {
+    uint64_t left, every;
+    uint32_t i;
+    int32_t id;
+
+    vibeos_ptimer_reset();
+    measure("tick_timers_armed", 0, 1000, tick);
+    for (i = 0; i < VIBEOS_PTIMER_MAX; i++) {
+        if (vibeos_ptimer_create(1u + i / 16u, VIBEOS_PCLOCK_REAL, VIBEOS_PTIMER_SIGNAL, 0, 0, 14u, 0, &id) != 0 ||
+            vibeos_ptimer_set(1u + i / 16u, id, 1ull << 40, 0, 0, g_now, &left, &every) != 0) {
+            g_bad = 1;
+            return;
+        }
+        if (i == 0u) {
+            measure("tick_timers_armed", 1, 1000, tick);
+        }
+    }
+    measure("tick_timers_armed", i, 1000, tick);
+    vibeos_ptimer_reset();
 }
 
 /* ---- the log kept on disk ---- */
@@ -529,6 +619,8 @@ int main(int argc, char **argv) {
     printf("%-28s %10s %12s %12s %10s\n", "what", "of", "median ns", "p95 ns", "commands");
     swap();
     frames();
+    pages();
+    timers();
     logs();
 
     if (load(argv[1]) != 0 || exfat_put("whole", 100, 1) != 0 || exfat_put("pieces", 3001, 2) != 0 ||

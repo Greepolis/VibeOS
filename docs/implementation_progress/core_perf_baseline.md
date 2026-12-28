@@ -348,6 +348,9 @@ What it said:
   taken; now 0.4, and 24 when the search has to pass all of it (M-356).
 - A released frame costs 0.1 us more to hand out than one never used: the probes
   for the free-page poison.
+- A page found in the page cache takes 16 ns with an eighth of the table held
+  and 33 with four fifths. The timers' part of a tick is 2 ns with none armed
+  and 0.1 us with one or 128.
 - Finding the end of the disk log takes 64 commands a MiB. A line is one.
 - exFAT and NTFS read 64 KiB in order as sixteen commands, one a cluster of
   4 KiB, in one run or in 64. A random 4 KiB in exFAT walks the chain from the
@@ -358,3 +361,5 @@ And from the counters of one boot of the gate, under TCG: a log line costs 4 ms
 on the serial port (64 of them, a quarter of a second) and 1 ms on the log disk,
 whose end took 21 ms to find; the address came in 4.6 ms and the keyboard's
 interrupt in 0.4. The text console did not scroll: the desktop was up by then.
+On a network where nobody answers, the boot waits a tenth of a second for an
+address and goes on; the keyboard's wait has the same bound (`kbd_probe`).
