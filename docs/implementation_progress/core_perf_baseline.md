@@ -291,5 +291,40 @@ What the first run found, on one boot under TCG with four cores:
   it runs that one now (M-346): 0.25 and 2.6 ms. Every event still lets every
   held poll look once (M-272).
 
-Not covered: lock wait and hold times, the block cache's hits against its
-misses, shootdowns by number of cores, the boot and the log's own cost.
+### What the kernel waits for (2026-12-28)
+
+`/proc/vibeos/counters` (`kernel/diag/latency.c`) is a `name value` a line, for
+root and everybody. A time is three lines: how many, how long together and the
+longest, in nanoseconds since the boot.
+
+| Lines | What is timed |
+|---|---|
+| `wait_sched`, `wait_mm`, `wait_net`, `wait_spin` | the scheduler's, the frames', the network's lock, and every other spin lock |
+| `wait_disk`, `wait_mount`, `wait_long` | a block cache's lock, a mount's, and exec's |
+| `hold_net`, `hold_disk` | how long the network's is held, and a task's block-cache locks from its first to its last |
+| `shootdown_1` to `shootdown_4` | telling that many other cores (four or more) to forget a translation, until all have |
+| `block_hits`, `block_misses`, `page_hits`, `page_misses` | the block caches', and the page cache's |
+
+A wait is counted only when the lock was taken. The benchmarks print what moved
+during each measurement on a `BENCH_COUNT` line, and `bench-compare.py` shows it
+under the times. The boot prints the lot on its `[LAT]` line, and the gate fails
+if nothing feeds them (`latency_not_counted`, `latency-boot.txt`).
+
+The suites also measure now: a file grown in pieces beside another, `statfs`, a
+write beside inotify's watches, a descriptor's price with 200 open, and an epoll
+watched through another.
+
+What the first run with them says, one boot under TCG with four cores:
+
+- Telling two other cores costs 35 us, and three 51: an `mprotect` pair takes
+  70 us beside threads and 9 without.
+- Listing 300 names on ext4 takes 99 ms and 11,000 blocks found in the cache:
+  it is lookups in memory, not the disk. On FAT, 20 ms and 9,700.
+- The network's lock is hardly waited for: 34 times in a TCP bulk run.
+- Beside sixteen polls a pipe's round trip is 2.0 ms, and the scheduler's lock
+  was waited for 14,149 times, 77 us each: every event lets every held poll look
+  (M-272).
+- Over a whole boot the mounts' locks cost the most, 2.7 s in 6,161 waits.
+
+Not covered: the boot and the log's own cost, exFAT and NTFS, swap nearly full
+and frames in pieces.
