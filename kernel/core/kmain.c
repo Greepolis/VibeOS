@@ -3,6 +3,7 @@
 #include "vibeos/arch_x86_64.h"
 #include "vibeos/fat.h"
 #include "vibeos/klog.h"
+#include "vibeos/latency.h"
 #include "vibeos/device.h"
 #include "vibeos/mm_model.h"
 #include "vibeos/task_stats.h"
@@ -323,6 +324,23 @@ static void kernel_cli_print_meminfo(void) {
         vibeos_x86_64_serial_puts("\n");
     }
 
+    {
+        vibeos_lat_line_t l;
+        uint32_t i;
+
+        vibeos_x86_64_serial_puts("[LAT]");
+        for (i = 0; vibeos_lat_line(i, &l) == 0; i++) {
+            vibeos_x86_64_serial_puts(" ");
+            vibeos_x86_64_serial_puts(l.name);
+            vibeos_x86_64_serial_puts("=0x");
+            kernel_log_u64_hex(l.timed ? l.time.n : l.value);
+            if (l.timed) {
+                vibeos_x86_64_serial_puts("/0x");
+                kernel_log_u64_hex(l.time.ns);
+            }
+        }
+        vibeos_x86_64_serial_puts("\n");
+    }
     vibeos_x86_64_serial_puts("[MEM] cache_hits=0x");
     kernel_log_u64_hex(st->cache_hits);
     vibeos_x86_64_serial_puts(" cache_misses=0x");

@@ -6,11 +6,11 @@
 
 ### a hit does not make a block newer
 --- old
-        bc->hits++;
+        note(bc, 1);
         lru_place(bc, s, 1);
         return s;
 +++ new
-        bc->hits++;
+        note(bc, 1);
         return s;
 
 ### the newest is reused

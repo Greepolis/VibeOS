@@ -2575,6 +2575,7 @@ static void hw_tlb_shootdown(uint64_t cr3) {
     uint32_t me;
     uint32_t mask = 0;
     uint64_t snap[VIBEOS_HW_MAX_CPUS];
+    uint64_t began;
 
     if (!g_apic_mode || g_cpu_online_count <= 1u) {
         return;   /* nobody else can be holding a stale entry */
@@ -2628,6 +2629,7 @@ static void hw_tlb_shootdown(uint64_t cr3) {
     if (targets == 0) {
         return;
     }
+    began = hw_tsc();
     __atomic_fetch_add(&g_tlb_shootdowns, 1ull, __ATOMIC_RELAXED);
     __atomic_fetch_add(&vibeos_mm_stats()->tlb_targets, (uint64_t)targets,
                        __ATOMIC_RELAXED);
@@ -2668,6 +2670,7 @@ static void hw_tlb_shootdown(uint64_t cr3) {
             }
         }
         if (pending == 0u) {
+            vibeos_lat_shootdown((uint32_t)targets, hw_ns_since(began));
             break;
         }
         hw_tlb_service_flush();

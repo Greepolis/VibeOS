@@ -396,6 +396,31 @@ static void pf_mounts(pf_out_t *o) {
     }
 }
 
+/* This kernel's own, and so in a directory of its own: `name value` a line, a
+ * time as how many, how long together and the longest. */
+static void pf_counter(pf_out_t *o, const char *name, const char *what, uint64_t v) {
+    pf_str(o, name);
+    pf_str(o, what);
+    pf_char(o, ' ');
+    pf_u(o, v);
+    pf_char(o, '\n');
+}
+
+static void pf_counters(const vibeos_procfs_t *pf, pf_out_t *o) {
+    vibeos_lat_line_t l;
+    uint32_t i;
+
+    for (i = 0; pf->counter && pf->counter(i, &l) == 0; i++) {
+        if (l.timed) {
+            pf_counter(o, l.name, "_n", l.time.n);
+            pf_counter(o, l.name, "_ns", l.time.ns);
+            pf_counter(o, l.name, "_max_ns", l.time.max_ns);
+        } else {
+            pf_counter(o, l.name, "", l.value);
+        }
+    }
+}
+
 typedef struct {
     const char *path;                         /* under /proc, no leading slash */
     void (*text)(const vibeos_procfs_t *pf, pf_out_t *o);
@@ -415,6 +440,7 @@ static const pf_file_t g_files[] = {
     {"sys/fs/inotify/max_queued_events", pf_inotify_queued},
     {"sys/fs/inotify/max_user_instances", pf_inotify_instances},
     {"sys/fs/inotify/max_user_watches", pf_inotify_watches},
+    {"vibeos/counters", pf_counters},
 };
 #define PF_FILES ((uint32_t)(sizeof(g_files) / sizeof(g_files[0])))
 

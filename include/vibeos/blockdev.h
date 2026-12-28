@@ -160,4 +160,7 @@ int vibeos_blockcache_flush(vibeos_blockcache_t *bc);
  * a flush, or one that has gone away. */
 void vibeos_blockcache_invalidate(vibeos_blockcache_t *bc);
 
+/* Blocks found and fetched, by every cache since the boot. */
+void vibeos_blockcache_totals(uint64_t *hits, uint64_t *misses);
+
 #endif

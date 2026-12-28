@@ -202,15 +202,33 @@ static vibeos_block_slot_t *evict(vibeos_blockcache_t *bc) {
     return oldest;
 }
 
+/* Every cache's together, for /proc/vibeos/counters: atomic, since two caches
+ * are two locks. */
+static uint64_t g_hits, g_misses;
+
+static void note(vibeos_blockcache_t *bc, int hit) {
+    if (hit) {
+        bc->hits++;
+    } else {
+        bc->misses++;
+    }
+    __atomic_add_fetch(hit ? &g_hits : &g_misses, 1u, __ATOMIC_RELAXED);
+}
+
+void vibeos_blockcache_totals(uint64_t *hits, uint64_t *misses) {
+    *hits = __atomic_load_n(&g_hits, __ATOMIC_RELAXED);
+    *misses = __atomic_load_n(&g_misses, __ATOMIC_RELAXED);
+}
+
 static vibeos_block_slot_t *fetch(vibeos_blockcache_t *bc, uint64_t lba, int for_write) {
     vibeos_block_slot_t *s = find(bc, lba);
 
     if (s) {
-        bc->hits++;
+        note(bc, 1);
         lru_place(bc, s, 1);
         return s;
     }
-    bc->misses++;
+    note(bc, 0);
     s = evict(bc);
     if (!s) {
         return 0;
@@ -280,7 +298,7 @@ int vibeos_blockcache_read_many(vibeos_blockcache_t *bc, uint64_t lba, void *buf
         uint32_t run = 0, k;
 
         if (s) {
-            bc->hits++;
+            note(bc, 1);
             lru_place(bc, s, 1);
             block_copy(out + (uint64_t)i * VIBEOS_BLOCK_SIZE, s->data);
             i++;
@@ -309,7 +327,7 @@ int vibeos_blockcache_read_many(vibeos_blockcache_t *bc, uint64_t lba, void *buf
          * cannot be had (evict_failed, counted there) leaves the block
          * uncached: the caller's copy is already right. */
         for (k = 0; k < run; k++) {
-            bc->misses++;
+            note(bc, 0);
             s = evict(bc);
             if (!s) {
                 continue;

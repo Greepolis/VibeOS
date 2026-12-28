@@ -1,0 +1,16 @@
+# The counters of what the kernel waits for (issue #85).
+# Target source: kernel/diag/latency.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/diag/latency.c scripts/dev/cases/latency.txt
+
+### the longest is the latest
+--- old
+    while (ns > max && 
++++ new
+    while (ns != max && 
+
+### more cores than four are not counted
+--- old
+    if (cores != 0u) {
++++ new
+    if (cores != 0u && cores <= 4u) {
+

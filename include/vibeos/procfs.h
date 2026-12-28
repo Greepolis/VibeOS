@@ -4,6 +4,8 @@
 
 #include <stdint.h>
 
+#include "vibeos/latency.h"
+
 #include "vibeos/vfs.h"
 
 /* /proc (docs/abi/ L3 step 3, L2 step 6).
@@ -145,6 +147,8 @@ typedef struct {
      * second; and the rest of /proc/stat. */
     void (*cpu_time)(uint32_t cpu, uint64_t *user, uint64_t *system, uint64_t *idle);
     void (*stat)(vibeos_procfs_stat_t *out);
+    /* /proc/vibeos/counters, a line at a time: -1 past the last. */
+    int (*counter)(uint32_t i, vibeos_lat_line_t *out);
     uint32_t (*entropy_avail)(void);   /* bits, as sys/kernel/random/entropy_avail */
     /* inotify's limits, as sys/fs/inotify/max_* say them: the events a queue
      * holds before its overflow record, the instances and the watches there may

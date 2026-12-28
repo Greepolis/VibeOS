@@ -32,6 +32,7 @@
 #include "vibeos/siginfo.h"
 #include "vibeos/ptimer.h"
 #include "vibeos/account.h"
+#include "vibeos/latency.h"
 #include "vibeos/forkguard.h"
 #include "vibeos/sched_policy.h"
 #include "vibeos/pageinfo.h"
@@ -109,6 +110,12 @@ static inline uint64_t hw_tsc(void) {
  * (M-171). */
 extern volatile uint64_t g_tsc_hz;
 void hw_tsc_calibrate(uint64_t ticks);
+/* From a reading of the counter to now. */
+static inline uint64_t hw_ns_since(uint64_t then) {
+    const uint64_t mhz = g_tsc_hz / 1000000u;
+
+    return mhz != 0u ? (hw_tsc() - then) * 1000u / mhz : 0u;
+}
 #define VIBEOS_HW_NET_TIMEOUT_TICKS (VIBEOS_HW_TIMER_HZ * 10u)   /* 10 seconds */
 
 #define VIBEOS_HW_MAX_CPUS 32u   /* a bit each in an affinity mask, which is 32 wide */
@@ -194,6 +201,7 @@ typedef struct {
      * it waits for none (hw_oom_wait). */
     uint64_t oom_until;
     uint32_t disk_locks;   /* block caches' locks it holds (hw_disk_lock) */
+    uint64_t disk_since;   /* and since when, in the TSC's cycles */
     /* The handlers, flags, restorers and per-signal masks are the process's and
      * live in hw_procstate_t. Pending and blocked stay here because they are the
      * thread's, which is the Linux model. */

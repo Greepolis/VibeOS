@@ -80,6 +80,7 @@ set(VIBEOS_KERNEL_CORE_SOURCES
     kernel/core/log.c
     kernel/diag/klog.c
     kernel/diag/crash.c
+    kernel/diag/latency.c
     kernel/core/mbz.c
     kernel/core/random.c
     kernel/abi/abi.c

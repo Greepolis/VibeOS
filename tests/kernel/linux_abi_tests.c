@@ -3025,6 +3025,29 @@ static void t_procdev(void) {
             expect(n > 0 && strncmp(text, "1.27 0.37 0.13 ", 15) == 0, "/proc/loadavg says the averages in hundredths");
         }
     }
+    {
+        static char big[4096];
+        const char *at;
+        unsigned long long v[3];
+
+        n = read_whole("/proc/vibeos/counters", big, sizeof(big));
+        at = n > 0 ? strstr(big, "shootdown_4_n ") : 0;
+        expect(at && sscanf(at, "shootdown_4_n %llu\nshootdown_4_ns %llu\nshootdown_4_max_ns %llu\n", &v[0], &v[1], &v[2]) == 3,
+               "/proc/vibeos/counters gives a time as three numbers");
+        vibeos_lat_shootdown(9, 70);
+        vibeos_lat_shootdown(4, 50);
+        n = read_whole("/proc/vibeos/counters", big, sizeof(big));
+        at = n > 0 ? strstr(big, "shootdown_4_n ") : 0;
+        if (at) {
+            unsigned long long w[3];
+
+            expect(sscanf(at, "shootdown_4_n %llu\nshootdown_4_ns %llu\nshootdown_4_max_ns %llu\n", &w[0], &w[1], &w[2]) == 3 &&
+                       w[0] == v[0] + 2 && w[1] == v[1] + 120 && w[2] == (v[2] > 70 ? v[2] : 70),
+                   "how many, how long together and the longest");
+        }
+        expect(n > 0 && strstr(big, "\nblock_hits ") && strstr(big, "\npage_misses "),
+               "and the caches' hits and misses");
+    }
     n = read_whole("/proc/version", text, sizeof(text));
     expect(n > 0 && strncmp(text, "Linux version 6.1.0-vibeos ", 27) == 0, "/proc/version agrees with uname");
 

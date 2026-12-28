@@ -213,6 +213,7 @@ hw_lock_t g_mm_lock;
  * the socket syscalls appear before the network bring-up code below. */
 vibeos_inet_t g_net;
 hw_lock_t g_net_lock;
+static uint64_t g_net_since;   /* when its holder took it, for the counters */
 int g_net_up;
 
 /* Acquire a lock without masking interrupts.
@@ -235,10 +236,16 @@ int g_net_up;
 void hw_spin_lock_preemptible(hw_lock_t *lock) {
     const uint64_t since = hw_tsc();
 
+    int waited = 0;
+
     while (!hw_lock_try((volatile uint32_t *)&lock->locked, since)) {
+        waited = 1;
         hw_lock_wait((volatile uint32_t *)&lock->locked, since);
     }
     lock->flags = 0;
+    if (waited) {
+        vibeos_lat_add(VIBEOS_LAT_WAIT_LONG, hw_ns_since(since));
+    }
 }
 
 /* Not a wait: whoever has been waiting for it goes first. */
@@ -406,17 +413,22 @@ void hw_lock_give(volatile uint32_t *word) {
  * which is a table to search and too much for every block read. */
 void hw_disk_lock(volatile uint32_t *word) {
     const uint64_t since = hw_tsc();
+    int waited = 0;
 
     for (;;) {
         uint64_t flags = vibeos_x86_64_irq_save();
 
         if (hw_lock_try(word, since)) {
-            if (hw_current_task() >= 0) {
-                g_tasks[hw_current_task()].disk_locks++;
+            if (hw_current_task() >= 0 && g_tasks[hw_current_task()].disk_locks++ == 0u) {
+                g_tasks[hw_current_task()].disk_since = hw_tsc();
             }
             vibeos_x86_64_irq_restore(flags);
+            if (waited) {
+                vibeos_lat_add(VIBEOS_LAT_WAIT_DISK, hw_ns_since(since));
+            }
             return;
         }
+        waited = 1;
         vibeos_x86_64_irq_restore(flags);
         hw_lock_wait(word, since);
     }
@@ -426,7 +438,9 @@ void hw_disk_unlock(volatile uint32_t *word) {
     uint64_t flags = vibeos_x86_64_irq_save();
 
     if (hw_current_task() >= 0 && g_tasks[hw_current_task()].disk_locks != 0u) {
-        g_tasks[hw_current_task()].disk_locks--;
+        if (--g_tasks[hw_current_task()].disk_locks == 0u) {
+            vibeos_lat_add(VIBEOS_LAT_HOLD_DISK, hw_ns_since(g_tasks[hw_current_task()].disk_since));
+        }
     }
     hw_lock_give(word);
     vibeos_x86_64_irq_restore(flags);
@@ -435,9 +449,11 @@ void hw_disk_unlock(volatile uint32_t *word) {
 void hw_spin_lock_named(hw_lock_t *lock, const char *fn) {
     uint64_t flags;
     uint64_t spins = 0;
+    uint64_t since = 0;   /* when it was found taken */
 
     __asm__ __volatile__("pushfq\n\tpopq %0\n\tcli" : "=r"(flags) : : "memory");
     while (__sync_lock_test_and_set(&lock->locked, 1)) {
+        since = since != 0u ? since : hw_tsc();
         while (lock->locked) {
             if (++spins > VIBEOS_HW_LOCK_SPIN_LIMIT) {
                 /* Read before panicking: hw_panic parks the other cores, and
@@ -459,6 +475,16 @@ void hw_spin_lock_named(hw_lock_t *lock, const char *fn) {
     if ((uint32_t)lock->owner_cpu < VIBEOS_HW_MAX_CPUS) {
         g_spin_depth[lock->owner_cpu]++;
     }
+    if (since != 0u) {
+        vibeos_lat_add(lock == &g_sched_lock ? VIBEOS_LAT_WAIT_SCHED
+                       : lock == &g_mm_lock  ? VIBEOS_LAT_WAIT_MM
+                       : lock == &g_net_lock ? VIBEOS_LAT_WAIT_NET
+                                             : VIBEOS_LAT_WAIT_SPIN,
+                       hw_ns_since(since));
+    }
+    if (lock == &g_net_lock) {
+        g_net_since = hw_tsc();
+    }
 }
 
 void hw_spin_lock(hw_lock_t *lock) {
@@ -467,6 +493,10 @@ void hw_spin_lock(hw_lock_t *lock) {
 
 void hw_spin_unlock(hw_lock_t *lock) {
     uint64_t flags = lock->flags;
+
+    if (lock == &g_net_lock) {
+        vibeos_lat_add(VIBEOS_LAT_HOLD_NET, hw_ns_since(g_net_since));
+    }
     /* Cleared before the release, not after: a core that takes the lock the
      * instant it is freed would otherwise have its owner overwritten by the
      * previous holder's tidying, and the deadlock report would name the wrong
@@ -2004,7 +2034,7 @@ static hw_mnt_holder_t *hw_mnt_holder(volatile uint32_t *word, int take) {
 
 void hw_vfs_mount_lock(volatile uint32_t *word) {
     uint64_t start = hw_tsc();
-    int said = 0;
+    int said = 0, waited = 0;
     hw_mnt_holder_t *h;
 
     /* Taken and named in one step with interrupts off, and waited for with
@@ -2021,9 +2051,13 @@ void hw_vfs_mount_lock(volatile uint32_t *word) {
                 h->since = g_timer_ticks;
             }
             vibeos_x86_64_irq_restore(flags);
+            if (waited) {
+                vibeos_lat_add(VIBEOS_LAT_WAIT_MOUNT, hw_ns_since(start));
+            }
             return;
         }
         vibeos_x86_64_irq_restore(flags);
+        waited = 1;
         hw_lock_wait(word, start);
         if (!said && hw_tsc() - start > HW_MNT_WAIT_TSC) {
             const hw_mnt_holder_t *o = hw_mnt_holder(word, 0);

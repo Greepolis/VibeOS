@@ -602,6 +602,7 @@ void linux_procfs_bind(vibeos_procfs_t *pf) {
     pf->uptime_ms = src_uptime_ms;
     pf->cpu_time = src_cpu_time;
     pf->stat = src_stat;
+    pf->counter = vibeos_lat_line;
     pf->nameserver = src_nameserver;
     pf->entropy_avail = linux_entropy_avail;
     linux_inotify_limits(&pf->inotify_queued, &pf->inotify_instances, &pf->inotify_watches);
