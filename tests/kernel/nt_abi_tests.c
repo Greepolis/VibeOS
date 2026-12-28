@@ -6952,7 +6952,7 @@ static void t_long_names(void) {
     char dir[360] = "/tmp", path[420], to[420], event[180] = "\\", pipe[180] = "\\??\\pipe\\", slot[180] = "\\??\\mailslot\\";
     uint64_t h = 0, info, buf = kf_ualloc(2048);
     uint32_t i, len;
-    long got;
+    uint64_t got;
 
     fresh(178);
     for (i = 0; i < 3u; i++) {

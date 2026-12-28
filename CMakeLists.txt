@@ -308,6 +308,10 @@ if(VIBEOS_BUILD_TESTS)
     )
     target_link_libraries(vibeos_kernel_tests PRIVATE vibeos_kernel_core vibeos_user_core vibeos_tls)
     target_include_directories(vibeos_kernel_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    # What a newer gcc refuses of itself: a long passed for a uint64_t is a
+    # warning to one compiler and half a variable on Windows.
+    target_compile_options(vibeos_kernel_tests PRIVATE
+        $<$<NOT:$<C_COMPILER_ID:MSVC>>:-Werror=incompatible-pointer-types>)
 
     # A PE32+ image mingw-w64 linked, and what mingw's objdump says of it, for the
     # PE parser's test (docs/abi/windows.md W1): the artefact and the description
