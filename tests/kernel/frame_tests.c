@@ -290,6 +290,43 @@ int test_frame(void) {
         }
     }
 
+    /* ---- a run is taken out of the middle of the free list (M-356) -------
+     * The list is put in an order that is not the addresses', runs are taken
+     * from it, and what is left is handed out once each and all of it. */
+    if (setup() != 0) { goto fail; }
+    {
+        static uint8_t seen[TEST_FRAMES];
+        uint32_t n, taken = 0;
+
+        memset(seen, 0, sizeof(seen));
+        while (vibeos_frame_alloc(VIBEOS_FRAME_ALLOCATED) != 0ull) {
+        }
+        for (n = 0; n < TEST_FRAMES; n++) {
+            uint64_t at = TEST_BASE + 4096ull * ((n * 5u + 3u) % TEST_FRAMES);
+
+            if (vibeos_frame_owners(at) == 1u && vibeos_frame_put(at) != 1) { goto fail; }
+        }
+        for (n = 2; n <= 4u; n++) {
+            uint64_t r = vibeos_frame_alloc_contig(n, VIBEOS_FRAME_ALLOCATED);
+            uint32_t k;
+
+            for (k = 0; r != 0ull && k < n; k++) {
+                seen[(r - TEST_BASE) / 4096u + k]++;
+                taken++;
+            }
+        }
+        while (taken <= TEST_FRAMES && (c = vibeos_frame_alloc(VIBEOS_FRAME_ALLOCATED)) != 0ull) {
+            seen[(c - TEST_BASE) / 4096u]++;
+            taken++;
+        }
+        for (n = 0; n < TEST_FRAMES && seen[n] == 1u; n++) {
+        }
+        if (n != TEST_FRAMES || vibeos_frame_free_count() != 0ull) {
+            printf("FAIL:a run out of the free list's middle lost or repeated a frame\n");
+            goto fail;
+        }
+    }
+
     /* ---- try_get: a reference only to a frame somebody already owns (M-038) -
      * pageinfo found a frame through a page-table entry it did not own and read
      * it after a sibling had unmapped it. Pinning has to refuse a frame nobody

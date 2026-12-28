@@ -60,7 +60,8 @@ typedef struct vibeos_frame {
     /* Address spaces mapping it; 0 means free. Sixteen bits until M-213: a
      * page mapped 65,535 times stopped being counted and was never freed. */
     uint32_t owners;
-    uint32_t backing;          /* backing-store handle, or 0 (P4/P5)          */
+    uint32_t backing;          /* backing-store handle, or 0 (P4/P5); while
+                                * free, the free list's link back             */
     uint32_t lru_next;         /* the free list's link while free             */
     /* How many times this frame has been handed out, wrapping. Read twice, it
      * tells a frame's new tenant from a holder that should have let go: the

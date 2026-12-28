@@ -162,10 +162,35 @@ static void frame_push_free(uint32_t index) {
     /* Everything except the was-freed mark, which is the one fact about a frame
      * that must outlive its contents. */
     g_table[index].flags &= (uint8_t)VIBEOS_FRAME_WAS_FREED;
+    /* On the free list `backing` is the other link: the frame before this one,
+     * plus one, and 0 for the first. */
     g_table[index].backing = 0;
     g_table[index].lru_next = g_free_head;
+    if (g_free_head != FRAME_NONE) {
+        g_table[g_free_head].backing = index + 1u;
+    }
     g_free_head = index;
     g_free_count++;
+}
+
+/* Off the free list, wherever in it. A run was unlinked by walking the whole
+ * list, under the frames' lock: on 512 MiB, 131,072 steps for the two pages of
+ * a kernel stack (M-356). */
+static void frame_unlink_free(uint32_t index) {
+    uint32_t next = g_table[index].lru_next;
+    uint32_t before = g_table[index].backing;
+
+    if (before != 0u) {
+        g_table[before - 1u].lru_next = next;
+    } else {
+        g_free_head = next;
+    }
+    if (next != FRAME_NONE) {
+        g_table[next].backing = before;
+    }
+    g_table[index].lru_next = FRAME_NONE;
+    g_table[index].backing = 0;
+    g_free_count--;
 }
 
 /* How many descriptors arrived from the caller already claiming to have been
@@ -245,7 +270,6 @@ int vibeos_frame_init(uint64_t base, uint64_t len,
 
 int vibeos_frame_reserve(uint64_t base, uint64_t len) {
     uint64_t addr;
-    uint32_t prev, cur;
 
     if (!g_table || g_allocated_yet) {
         return -1;   /* reserving after the first allocation is a bug, not a hint */
@@ -259,30 +283,11 @@ int vibeos_frame_reserve(uint64_t base, uint64_t len) {
             return -1;
         }
     }
-    /* Marked first, then unlinked in one walk of the free list: a frame on
-     * the list is free, so the reserved ones are exactly those it now holds
-     * marked otherwise. One walk per frame was quadratic in the size of the
-     * range - 4 GiB and up of a high region at boot (#134). */
     for (addr = base & ~0xFFFull; addr < base + len; addr += 4096ull) {
-        g_table[frame_index(addr)].state = (uint8_t)VIBEOS_FRAME_RESERVED;
-    }
-    prev = FRAME_NONE;
-    cur = g_free_head;
-    while (cur != FRAME_NONE) {
-        uint32_t next = g_table[cur].lru_next;
+        uint32_t index = frame_index(addr);
 
-        if (g_table[cur].state == (uint8_t)VIBEOS_FRAME_RESERVED) {
-            if (prev == FRAME_NONE) {
-                g_free_head = next;
-            } else {
-                g_table[prev].lru_next = next;
-            }
-            g_table[cur].lru_next = FRAME_NONE;
-            g_free_count--;
-        } else {
-            prev = cur;
-        }
-        cur = next;
+        g_table[index].state = (uint8_t)VIBEOS_FRAME_RESERVED;
+        frame_unlink_free(index);
     }
     vibeos_mm_stats()->frames_free = g_free_count;
     return 0;
@@ -363,8 +368,7 @@ uint64_t vibeos_frame_alloc_locked(vibeos_frame_state_t state) {
         return 0;   /* nothing changed (I5) */
     }
     index = g_free_head;
-    g_free_head = g_table[index].lru_next;
-    g_free_count--;
+    frame_unlink_free(index);
 
     frame_take(index, state);
 
@@ -375,7 +379,6 @@ uint64_t vibeos_frame_alloc_locked(vibeos_frame_state_t state) {
 
 uint64_t vibeos_frame_alloc_contig_locked(uint32_t count, vibeos_frame_state_t state) {
     uint32_t i, run = 0u, first = 0u;
-    uint32_t prev, cur;
 
     if (!g_table || count == 0u || count > g_entries) {
         return 0;
@@ -400,27 +403,8 @@ uint64_t vibeos_frame_alloc_contig_locked(uint32_t count, vibeos_frame_state_t s
         return 0;   /* nothing changed (I5) */
     }
 
-    /* Unlink the whole run in one walk of the free list rather than one walk
-     * per frame. The frames are contiguous by address, not by position in the
-     * list, so there is no shortcut past this. */
-    prev = FRAME_NONE;
-    cur = g_free_head;
-    while (cur != FRAME_NONE) {
-        uint32_t next = g_table[cur].lru_next;
-        if (cur >= first && cur < first + count) {
-            if (prev == FRAME_NONE) {
-                g_free_head = next;
-            } else {
-                g_table[prev].lru_next = next;
-            }
-            g_free_count--;
-        } else {
-            prev = cur;
-        }
-        cur = next;
-    }
-
     for (i = 0; i < count; i++) {
+        frame_unlink_free(first + i);
         frame_take(first + i, state);
     }
     vibeos_mm_stats()->frames_free = g_free_count;
