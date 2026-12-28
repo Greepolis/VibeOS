@@ -33,6 +33,11 @@ void vibeos_fat_set_boot_device(int (*read)(uint64_t lba, void *buf),
 /* And a run of sectors out in one command, where the device can (E4-017). */
 void vibeos_fat_set_boot_write_many(int (*write_many)(uint64_t lba, const void *buf, uint32_t sectors));
 
+/* And the disk's own cache emptied onto the medium (M-354): what a sync and
+ * the root's journal order their writes by. `flushes` says how often it was. */
+void vibeos_fat_set_boot_flush(int (*flush)(void));
+uint64_t vibeos_fat_boot_flushes(void);
+
 /* The driver's lock, taken for the whole of every operation. With none
  * registered - the host tests - operations run unlocked. */
 void vibeos_fat_set_lock(void (*lock)(void), void (*unlock)(void));

@@ -432,7 +432,7 @@ static uint32_t dirty_in_order(vibeos_blockcache_t *bc) {
     return list;
 }
 
-int vibeos_blockcache_flush(vibeos_blockcache_t *bc) {
+static int put_out(vibeos_blockcache_t *bc, int barrier) {
     int rc = 0;
 
     if (!bc || !bc->dev) {
@@ -489,11 +489,19 @@ int vibeos_blockcache_flush(vibeos_blockcache_t *bc) {
     /* Handing the blocks to the device is not the same as the device having
      * kept them. Skipping this when a write failed would report a barrier the
      * caller did not get. */
-    if (bc->dev->flush != 0 && bc->dev->flush(bc->dev->ctx) != 0) {
+    if (barrier && bc->dev->flush != 0 && bc->dev->flush(bc->dev->ctx) != 0) {
         rc = -1;
     }
     bc_unlock(bc);
     return rc;
+}
+
+int vibeos_blockcache_flush(vibeos_blockcache_t *bc) {
+    return put_out(bc, 1);
+}
+
+int vibeos_blockcache_writeout(vibeos_blockcache_t *bc) {
+    return put_out(bc, 0);
 }
 
 void vibeos_blockcache_invalidate(vibeos_blockcache_t *bc) {

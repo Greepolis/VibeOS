@@ -2893,6 +2893,11 @@ def main():
                 problems.append("barrier_counter_missing")
             elif int(mba.group(1), 16) == 0:
                 problems.append("barrier_never_asked_for")
+            # The drive's exercise asks one by itself, and that hid for weeks
+            # that the root's journal and fsync asked for none (M-354).
+            mbv = re.search(r"by_the_volumes=0x([0-9a-f]{16})", text)
+            if mbv is None or int(mbv.group(1), 16) == 0:
+                problems.append("volumes_never_flushed_the_disk")
 
             # Writes that are proved (I4 step 2).
             #

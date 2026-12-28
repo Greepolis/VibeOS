@@ -55,6 +55,22 @@ static int img_write(void *ctx, uint64_t lba, const void *buf) {
     return 0;
 }
 
+/* The same image as the boot disk, with a cache of its own to empty. */
+static uint32_t g_disk_flushes;
+
+static int boot_img_read(uint64_t lba, void *buf) {
+    return img_read(0, lba, buf);
+}
+
+static int boot_img_write(uint64_t lba, const void *buf) {
+    return img_write(0, lba, buf);
+}
+
+static int boot_img_flush(void) {
+    g_disk_flushes++;
+    return 0;
+}
+
 static uint64_t t_now(void) {
     return g_clock;
 }
@@ -646,6 +662,30 @@ int test_fat(void) {
                    free_clusters() == kept,
                "the free count kept across writes is the count the table gives");
     }
+
+    /* ---- the disk's own cache is emptied by a sync, and only by one (M-354) ---- */
+    vibeos_fat_forget_volumes();
+    vibeos_fat_set_boot_device(boot_img_read, boot_img_write, 0);
+    vibeos_fat_set_boot_flush(boot_img_flush);
+    /* The boot disk is found by its partition table. */
+    g_img[446 + 4] = 0x06u;
+    for (i = 0; i < 4u; i++) {
+        g_img[446 + 8 + i] = (uint8_t)(FIRST >> (8u * i));
+        g_img[446 + 12 + i] = (uint8_t)((uint32_t)(g_img_sectors - FIRST) >> (8u * i));
+    }
+    g_img[510] = 0x55u;
+    g_img[511] = 0xAAu;
+    expect(vibeos_fat_fs_driver()->mount(&g_m, 0, 0, (uint32_t)g_img_sectors, 0) == 0 &&
+               vibeos_fs_unlink(&g_m, "r1") == 0 && mk("synced") == 0 && wr("synced", 0, "x", 1) == 1,
+           "the image mounts as the boot disk and takes a write");
+    expect(g_disk_flushes == 0u, "a FAT write does not wait for the medium");
+    expect(vibeos_fs_sync(&g_m) == 0 && g_disk_flushes == 1u && vibeos_fat_boot_flushes() == 1u,
+           "a sync tells the disk to empty its own cache");
+    expect(vibeos_fat_cache() && vibeos_blockcache_flush(vibeos_fat_cache()) == 0 && g_disk_flushes == 2u,
+           "and so does a flush of its cache, which is what ext4's journal orders by");
+    vibeos_fat_forget_volumes();
+    vibeos_fat_set_boot_device(0, 0, 0);
+    vibeos_fat_set_boot_flush(0);
 
     free(g_img);
     g_img = 0;

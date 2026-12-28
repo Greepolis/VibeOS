@@ -157,6 +157,11 @@ int vibeos_blockcache_write(vibeos_blockcache_t *bc, uint64_t lba, const void *b
  * table. */
 int vibeos_blockcache_flush(vibeos_blockcache_t *bc);
 
+/* The first half of that alone: every dirty block given to the device, which
+ * may still hold them in a cache of its own. For a filesystem that promises
+ * the medium only to fsync, as FAT does. */
+int vibeos_blockcache_writeout(vibeos_blockcache_t *bc);
+
 /* Forget everything, dirty blocks included. For a volume being unmounted after
  * a flush, or one that has gone away. */
 void vibeos_blockcache_invalidate(vibeos_blockcache_t *bc);

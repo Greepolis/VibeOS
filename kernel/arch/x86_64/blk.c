@@ -369,6 +369,12 @@ int vibeos_x86_64_blk_write_many(uint64_t lba, const void *buf, uint32_t sectors
     return vibeos_blk_write((uint32_t)dev, lba, sectors, buf);
 }
 
+int vibeos_x86_64_blk_flush(void) {
+    int dev = vibeos_x86_64_blk_device();
+
+    return dev < 0 ? -1 : vibeos_blk_barrier((uint32_t)dev);
+}
+
 int vibeos_x86_64_blk_write(uint64_t lba, const void *buf) {
     int dev = vibeos_x86_64_blk_device();
 

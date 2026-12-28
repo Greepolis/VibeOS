@@ -26,6 +26,8 @@ static int (*g_boot_read)(uint64_t lba, void *buf);
 static int (*g_boot_write)(uint64_t lba, const void *buf);
 static int (*g_boot_read_many)(uint64_t lba, void *buf, uint32_t sectors);
 static int (*g_boot_write_many)(uint64_t lba, const void *buf, uint32_t sectors);
+static int (*g_boot_flush)(void);
+static uint64_t g_boot_flushes;
 static void (*g_mount_hook)(int is_fat32, uint32_t part_lba, uint32_t data_lba);
 
 void vibeos_fat_set_boot_device(int (*read)(uint64_t lba, void *buf),
@@ -38,6 +40,14 @@ void vibeos_fat_set_boot_device(int (*read)(uint64_t lba, void *buf),
 
 void vibeos_fat_set_boot_write_many(int (*write_many)(uint64_t lba, const void *buf, uint32_t sectors)) {
     g_boot_write_many = write_many;
+}
+
+void vibeos_fat_set_boot_flush(int (*flush)(void)) {
+    g_boot_flush = flush;
+}
+
+uint64_t vibeos_fat_boot_flushes(void) {
+    return __atomic_load_n(&g_boot_flushes, __ATOMIC_RELAXED);
 }
 
 void vibeos_fat_set_mount_hook(void (*hook)(int is_fat32, uint32_t part_lba, uint32_t data_lba)) {
@@ -243,6 +253,12 @@ static int bc_dev_read_many(void *ctx, uint64_t lba, void *buf, uint32_t sectors
     return g_boot_read_many ? g_boot_read_many(lba, buf, sectors) : -1;
 }
 
+static int bc_dev_flush(void *ctx) {
+    (void)ctx;
+    __atomic_add_fetch(&g_boot_flushes, 1u, __ATOMIC_RELAXED);
+    return g_boot_flush();
+}
+
 /* Brought up on mount, and torn down the same way: a cache that outlived a
  * mount would answer for a volume that is no longer there. */
 static void fat_cache_bringup(void) {
@@ -257,7 +273,9 @@ static void fat_cache_bringup(void) {
     }
     g_bc_dev.read = bc_dev_read;
     g_bc_dev.write = bc_dev_write;
-    g_bc_dev.flush = 0;
+    /* Null here until M-354, so the root's journal and every fsync stopped at
+     * the disk's own cache, which a power cut empties. */
+    g_bc_dev.flush = g_boot_flush ? bc_dev_flush : 0;
     /* A run of sectors in one command where the architecture can (E4-017):
      * the boot volume is ext4's root too, and its superblock is two. */
     g_bc_dev.write_many = g_boot_write_many ? bc_dev_write_many : 0;
@@ -364,19 +382,20 @@ static int fat_sector_write(uint64_t lba, const void *buf) {
         g_fat_batch_sectors++;
         return 0;
     }
-    return vibeos_blockcache_flush(bc);
+    return vibeos_blockcache_writeout(bc);
 }
 
 /* One flush for an operation, not one a sector (#111).
  *
- * A write of a file was a cache write, a scan of every slot and a device
- * barrier for each 512 bytes of data and for each of the two FAT copies of
- * every cluster it chained - a 64 KiB write some three hundred barriers. Inside
+ * A write of a file was a cache write, a scan of every slot and a flush
+ * for each 512 bytes of data and for each of the two FAT copies of
+ * every cluster it chained - a 64 KiB write some three hundred flushes. Inside
  * a batch a sector goes to the cache only, and the batch's end flushes them
- * all, with one barrier, before the operation returns and before fs_unlock.
+ * all to the device before the operation returns and before fs_unlock.
  * So what the write-through note above needs still holds whenever the lock is
  * free - the bulk read runs under it, and finds the device authoritative - and
- * a write is still on the medium when write returns (fsync contract, E4-011).
+ * a write has reached the device when write returns; that the device has put
+ * it on the medium is what fsync asks (fat_op_sync), as on Linux (M-354).
  * What is given up is the order of sectors inside one operation, which a
  * volume with no journal never had: a crash between two of them was as
  * inconsistent before as after. */
@@ -388,7 +407,7 @@ static long fat_batch_end(long r) {
     vibeos_blockcache_t *bc = fat_cache();
 
     g_fat_batch = 0;
-    if (bc && vibeos_blockcache_flush(bc) != 0 && r >= 0) {
+    if (bc && vibeos_blockcache_writeout(bc) != 0 && r >= 0) {
         r = -VIBEOS_EIO;
     }
     return r;
@@ -3530,8 +3549,8 @@ static int fat_op_statfs(void *fs, vibeos_fs_statfs_t *out) {
     return 0;
 }
 
-/* Writes go through the cache and straight out already; this is for a caller
- * that wants to hear it said. */
+/* Writes go through the cache and straight out already; this asks the disk to
+ * empty its own. */
 static int fat_op_sync(void *fs) {
     vibeos_blockcache_t *bc;
     int r = 0;

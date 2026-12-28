@@ -326,10 +326,10 @@ static void kernel_cli_print_meminfo(void) {
 
     {
         vibeos_lat_line_t l;
-        uint32_t i;
+        uint32_t line;
 
         vibeos_x86_64_serial_puts("[LAT]");
-        for (i = 0; vibeos_lat_line(i, &l) == 0; i++) {
+        for (line = 0; vibeos_lat_line(line, &l) == 0; line++) {
             vibeos_x86_64_serial_puts(" ");
             vibeos_x86_64_serial_puts(l.name);
             vibeos_x86_64_serial_puts("=0x");
@@ -1013,6 +1013,8 @@ int vibeos_kmain(vibeos_kernel_t *kernel, const vibeos_boot_info_t *boot_info) {
 
         vibeos_x86_64_serial_puts("[IO] BARRIERS asked=0x");
         kernel_log_u64_hex(io->barriers);
+        vibeos_x86_64_serial_puts(" by_the_volumes=0x");
+        kernel_log_u64_hex(vibeos_fat_boot_flushes());
         vibeos_x86_64_serial_puts("\n");
 
         vibeos_x86_64_serial_puts("[IO] BLK reads=0x");

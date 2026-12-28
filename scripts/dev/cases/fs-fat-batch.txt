@@ -11,9 +11,9 @@
 
 ### the batch's end does not flush
 --- old
-    if (bc && vibeos_blockcache_flush(bc) != 0 && r >= 0) {
+    if (bc && vibeos_blockcache_writeout(bc) != 0 && r >= 0) {
 +++ new
-    if (0 && bc && vibeos_blockcache_flush(bc) != 0 && r >= 0) {
+    if (0 && bc && vibeos_blockcache_writeout(bc) != 0 && r >= 0) {
 
 ### a write is never batched
 --- old
