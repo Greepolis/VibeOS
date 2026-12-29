@@ -1,7 +1,12 @@
-# Working on VibeOS
+# Working on Giano OS
 
 Notes for whoever picks this up next, including me. Facts that were expensive
 to learn and are not visible from the code.
+
+The system was called VibeOS until 2026-12-29. What a user sees says Giano OS:
+messages, `/etc/giano`, `/usr/lib/giano`, the `giano-*` volume labels,
+`GIANOKR.ELF` and `GIANO.SIG`, the images. The `vibeos_` identifiers, the
+`include/vibeos/` headers and the build targets keep the old name on purpose.
 
 ## Build and verify
 
@@ -626,7 +631,7 @@ kernel without it, and `check.sh` builds that kernel every run and asks `nm`
 that it holds no NT symbol. A new hook a personality needs goes into
 `hw_personality_t`, not into an `if (abi == vibeos_abi_nt())` in the core.
 
-**Two user windows exist.** VibeOS programs link at `0x8000000000`; Linux
+**Two user windows exist.** Giano OS programs link at `0x8000000000`; Linux
 programs link at `0x400000`, inside the kernel's identity map. The low window's
 physical range is reserved out of the allocator so nothing of the kernel's can
 live where a process shadows it. Address policy lives in `hw_user_addr_ok`.
