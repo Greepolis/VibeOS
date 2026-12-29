@@ -198,7 +198,18 @@ and move, with the same two buffers read back from the screen. It is
 `scripts/dev/de0-on-linux.py`, run by hand on an unpacked kernel package when the
 program changes; WSL's own kernel has no display driver.
 
-**Next**: DE1, from the `/sys` a compositor finds its devices in.
+### DE1, as it stands
+
+**`/sys` is there** (2026-12-29), read-only, mounted by the manifest: the keyboard,
+the mouse and the card with its connector, under `/sys/class`, `/sys/dev/char` and
+`/sys/devices`, with the links, `uevent` files and capability bitmaps libudev-zero
+and libdrm read, in the shape a Linux 6.8 machine with an i8042 gives them
+(`kernel/fs/sysfs.c`, one table). A node is there while its device is, and what the
+kernel does not know is not a node. Host test `t_sysfs`, which follows every link in
+the tree; the gate reads two files through BusyBox (`sysfs_devices_not_found`);
+sabotage `fs-sysfs.txt` and `fs-sysfs-boot.txt`.
+
+**Next**: libudev-zero, libseat and the compositor, from pinned sources.
 
 **Stopping at DE5 is a legitimate outcome.** GNOME is the most tightly bound to
 systemd of the three. If it needs an init system Giano OS does not intend to be,
