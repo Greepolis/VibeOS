@@ -128,6 +128,9 @@ static int blk_opened(const vibeos_file_t *f, blk_target_t *out) {
     }
     out->first = f->blk_first;
     out->sectors = f->blk_sectors;
+    if (out->busy && (f->rdev & 15u) != 0u) {
+        out->busy = ks_disk_range_busy(out->disk, out->first, out->sectors);
+    }
     return 0;
 }
 
@@ -166,6 +169,9 @@ static int blk_resolve(uint32_t rdev, blk_target_t *out) {
                 }
                 out->first = t.entry[k].first_lba;
                 out->sectors = t.entry[k].sector_count;
+                if (out->busy) {
+                    out->busy = ks_disk_range_busy(i, out->first, out->sectors);
+                }
             }
             return 0;
         }
@@ -462,6 +468,10 @@ vibeos_file_t *vibeos_open_blkdev(uint32_t rdev, uint32_t flags, long *err) {
      * Linux, which refuses only O_EXCL there, because a program here that
      * writes under a mounted filesystem has no cache to share with it and
      * would simply corrupt it. */
+    if (d.busy && acc != VIBEOS_O_RDONLY && (rdev & 15u) != 0u &&
+        ks_disk_range_take(d.disk, d.first, d.sectors) == 0) {
+        d.busy = 0;      /* a volume the boot found and nobody mounted */
+    }
     if (d.busy && acc != VIBEOS_O_RDONLY) {
         *err = -VIBEOS_EBUSY;
         return 0;

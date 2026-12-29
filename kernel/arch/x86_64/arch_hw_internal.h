@@ -367,6 +367,8 @@ void hw_volumes_bringup(void);
 #include "vibeos/mounttab.h"
 int hw_mount_one(const vibeos_mounttab_entry_t *e);
 int hw_umount_one(const char *path);
+int hw_boot_range_busy(uint64_t first, uint64_t sectors);
+int hw_boot_range_take(uint64_t first, uint64_t sectors);
 void hw_mount_report(void);
 int hw_task_set_state(int slot, vibeos_task_state_t to, const char *why);
 int hw_signal_default_kills(uint32_t sig);

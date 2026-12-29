@@ -364,6 +364,26 @@ int ks_disk_get(uint32_t i, ks_disk_t *out) {
     return 0;
 }
 
+int ks_disk_range_busy(uint32_t i, uint64_t first, uint64_t sectors) {
+    ks_disk_t d;
+
+    if (ks_disk_get(i, &d) != 0) {
+        return 1;
+    }
+    if (!d.busy) {
+        return 0;
+    }
+    return i != vibeos_x86_64_blk_boot_adapter() ||
+           vibeos_x86_64_blk_adapter_device(i) == hw_logsink_device() || hw_boot_range_busy(first, sectors);
+}
+
+int ks_disk_range_take(uint32_t i, uint64_t first, uint64_t sectors) {
+    if (i != vibeos_x86_64_blk_boot_adapter() || vibeos_x86_64_blk_adapter_device(i) == hw_logsink_device()) {
+        return -1;
+    }
+    return hw_boot_range_take(first, sectors);
+}
+
 uint32_t ks_disk_count(void) { return vibeos_x86_64_blk_adapter_count(); }
 
 int ks_disk_rw(uint32_t i, uint64_t lba, uint32_t n, void *buf, int write) {

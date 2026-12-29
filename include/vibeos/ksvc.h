@@ -470,6 +470,13 @@ typedef struct {
 } ks_disk_t;
 uint32_t ks_disk_count(void);
 int ks_disk_get(uint32_t i, ks_disk_t *out);            /* 0, or -1 past the end */
+/* Whether the kernel uses any of a range of disk i: on a busy disk, what is
+ * nobody's may be written - the system an update replaces (hierarchy F4 step 6). */
+int ks_disk_range_busy(uint32_t i, uint64_t first, uint64_t sectors);
+/* Lets go of the volume that is exactly that range and mounted nowhere: from
+ * then on, until the next boot, it is a range of sectors and cannot be mounted.
+ * 0, or -1 when something in it is in use. */
+int ks_disk_range_take(uint32_t i, uint64_t first, uint64_t sectors);
 /* `n` sectors from `lba`, into or out of kernel memory. 0 or -EIO. */
 int ks_disk_rw(uint32_t i, uint64_t lba, uint32_t n, void *buf, int write);
 int ks_disk_flush(uint32_t i);                          /* 0 or -EIO */

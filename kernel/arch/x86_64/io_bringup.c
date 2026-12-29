@@ -2019,6 +2019,45 @@ int hw_mount_one(const vibeos_mounttab_entry_t *e) {
     return -VIBEOS_EBUSY;        /* attach, is_the_root, already mounted */
 }
 
+/* The volumes of the boot disk that overlap a range. A volume the scan found is
+ * the kernel's until it has been let go of, mounted or not. */
+int hw_boot_range_busy(uint64_t first, uint64_t sectors) {
+    uint32_t i;
+
+    for (i = 0; i < g_storage.volume_count && i < VIBEOS_STORAGE_MAX_VOLUMES; i++) {
+        const vibeos_volume_t *v = &g_storage.volume[i];
+
+        if (v->fs_name && first < v->first_lba + v->sector_count && v->first_lba < first + sectors) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The scan only looked at a volume nobody mounted, and an unmounted one was let
+ * go of then (M-233, M-261): there is nothing of it left to write, and once it
+ * has no name no mount finds it again. The boot's own two are never given:
+ * the ESP is mounted through a mount object that is not the volume's. */
+int hw_boot_range_take(uint64_t first, uint64_t sectors) {
+    uint32_t i;
+    int r = -1;
+
+    hw_vfs_mount_lock(&g_mount_op_word);
+    for (i = 0; i < g_storage.volume_count && i < VIBEOS_STORAGE_MAX_VOLUMES; i++) {
+        vibeos_volume_t *v = &g_storage.volume[i];
+
+        if (v->fs_name && v->first_lba == first && v->sector_count == sectors && (int)i != g_mnt_root &&
+            (int)i != g_mnt_boot && vibeos_fs_attached(&v->mount) == 0u) {
+            vibeos_fs_unmount(&v->mount);
+            v->fs_name = 0;
+            r = hw_boot_range_busy(first, sectors) ? -1 : 0;
+            break;
+        }
+    }
+    hw_vfs_mount_unlock(&g_mount_op_word);
+    return r;
+}
+
 int hw_umount_one(const char *path) {
     vibeos_fsmount_t *mnt = 0;
     const char *tail = 0;

@@ -1,0 +1,31 @@
+# A partition of the boot disk that nobody uses may be written (hierarchy F4
+# step 6), and no other.
+#
+# Target source: kernel/abi/files/blkdev.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/files/blkdev.c scripts/dev/cases/abi-blkdev-range.txt build-gcc-Release
+
+### a partition in use takes a writer
+--- old
+        ks_disk_range_take(d.disk, d.first, d.sectors) == 0) {
++++ new
+        ks_disk_range_take(d.disk, d.first, d.sectors) <= 0) {
+
+### the whole disk takes a writer
+--- old
+    if (d.busy && acc != VIBEOS_O_RDONLY && (rdev & 15u) != 0u &&
+        ks_disk_range_take(d.disk, d.first, d.sectors) == 0) {
++++ new
+    if (d.busy && acc != VIBEOS_O_RDONLY && ((rdev & 15u) == 0u ||
+        ks_disk_range_take(d.disk, d.first, d.sectors) == 0)) {
+
+### a reader takes the partition from the kernel
+--- old
+    if (d.busy && acc != VIBEOS_O_RDONLY && (rdev & 15u) != 0u &&
++++ new
+    if (d.busy && (rdev & 15u) != 0u &&
+
+### a writer is not asked about again
+--- old
+        out->busy = ks_disk_range_busy(out->disk, out->first, out->sectors);
++++ new
+        out->busy = 0;

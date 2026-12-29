@@ -3292,6 +3292,28 @@ static void t_procdev(void) {
             expect(SYS3(89, ustr("/dev/disk/by-partuuid/04030203-0605-0807-090a-0b0c0d0e0f11"), b, 64) == -VIBEOS_ENOENT,
                    "a PARTUUID nobody has is ENOENT (M-297)");
         }
+        /* A disk in use, one of whose partitions is nobody's: the system an
+         * update replaces (hierarchy F4 step 6). */
+        {
+            long spare, reader;
+
+            kf_disk_range_reset();
+            kf_disk_set_busy(1);
+            memcpy(kf_uptr(b), "SPARE", 5);
+            reader = SYS2(2, ustr("/dev/vdb2"), 0);
+            expect(reader >= 0 && ks_disk_range_busy(1u, 70u, 30u) == 1, "a reader does not take a partition from the kernel");
+            (void)SYS1(3, (uint64_t)reader);
+            spare = SYS2(2, ustr("/dev/vdb2"), 2);
+            expect(spare >= 0 && SYS4(18, (uint64_t)spare, b, 5, 0) == 5 && memcmp(disk + 70 * 512, "SPARE", 5) == 0,
+                   "on a disk in use, a partition nobody mounted takes a writer");
+            expect(SYS2(2, ustr("/dev/vdb1"), 2) == -VIBEOS_EBUSY && SYS2(2, ustr("/dev/vdb"), 2) == -VIBEOS_EBUSY,
+                   "and the one in use does not, nor the whole disk");
+            kf_disk_range_reset();
+            expect(SYS4(18, (uint64_t)spare, b, 5, 0) == -VIBEOS_EBUSY,
+                   "a partition the kernel takes into use refuses the writer it had");
+            (void)SYS1(3, (uint64_t)spare);
+            kf_disk_set_busy(0);
+        }
         fd = SYS2(2, ustr("/dev/vdb2"), 2 /* O_RDWR */);
         memcpy(kf_uptr(b), "PART2", 5);
         expect(fd >= 0 && SYS3(8, (uint64_t)fd, 0, 2 /* SEEK_END */) == 30 * 512 &&

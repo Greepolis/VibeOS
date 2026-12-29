@@ -2351,6 +2351,26 @@ int ks_disk_get(uint32_t i, ks_disk_t *out) {
     return 0;
 }
 
+/* On a busy disk the kernel uses everything below sector 70; what starts there
+ * is a volume the boot found and nobody mounted, until it is taken. */
+static int g_kf_range_taken;
+
+void kf_disk_range_reset(void) { g_kf_range_taken = 0; }
+int ks_disk_range_busy(uint32_t i, uint64_t first, uint64_t sectors) {
+    (void)i;
+    (void)sectors;
+    return first < 70u || !g_kf_range_taken;
+}
+int ks_disk_range_take(uint32_t i, uint64_t first, uint64_t sectors) {
+    (void)i;
+    (void)sectors;
+    if (first < 70u) {
+        return -1;
+    }
+    g_kf_range_taken = 1;
+    return 0;
+}
+
 int ks_disk_rw(uint32_t i, uint64_t lba, uint32_t n, void *buf, int write) {
     uint64_t k;
 
