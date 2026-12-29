@@ -113,6 +113,9 @@ void ks_task_kill_group(uint32_t sig);
 #define KS_POWER_RESTART 1
 #define KS_POWER_HALT    2
 void ks_power(int how);
+/* The screen's sixteen colours, 48 bytes, red first: read, then replaced; either
+ * may be null. -1 on a machine without a screen. */
+int ks_console_palette(const uint8_t *set, uint8_t *get);
 
 /* ---- locks and waiting --------------------------------------------------------
  *

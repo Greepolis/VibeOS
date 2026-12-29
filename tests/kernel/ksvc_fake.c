@@ -1360,6 +1360,21 @@ uint32_t ks_hz(void) { return 100u; }
 int g_kf_power = -1;
 void ks_power(int how) { g_kf_power = how; }
 
+uint8_t g_kf_palette[48];
+int g_kf_no_screen;
+int ks_console_palette(const uint8_t *set, uint8_t *get) {
+    if (g_kf_no_screen) {
+        return -1;
+    }
+    if (get) {
+        memcpy(get, g_kf_palette, sizeof(g_kf_palette));
+    }
+    if (set) {
+        memcpy(g_kf_palette, set, sizeof(g_kf_palette));
+    }
+    return 0;
+}
+
 uint64_t ks_wall_base_ticks(void) { return 1762732800ull * 100u; }
 
 static int kf_in_user(uint64_t base, uint64_t len) {

@@ -40,6 +40,7 @@ int test_linux_layout(void) {
 #include <asm/ucontext.h>
 #include <asm/siginfo.h>
 #include <linux/posix_acl.h>
+#include <linux/kd.h>
 #include <linux/posix_acl_xattr.h>
 #include <linux/signal.h>
 #include <linux/times.h>
@@ -576,6 +577,8 @@ int test_linux_layout(void) {
     CONST(LINUX_TIOCGWINSZ, TIOCGWINSZ);
     CONST(LINUX_TIOCSWINSZ, TIOCSWINSZ);
     CONST(LINUX_FIONREAD, FIONREAD);
+    CONST(LINUX_GIO_CMAP, GIO_CMAP);
+    CONST(LINUX_PIO_CMAP, PIO_CMAP);
     CONST(LINUX_SIOCGIFNAME, SIOCGIFNAME);
     CONST(LINUX_SIOCGIFCONF, SIOCGIFCONF);
     CONST(LINUX_SIOCGIFFLAGS, SIOCGIFFLAGS);

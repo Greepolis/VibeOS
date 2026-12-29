@@ -2573,6 +2573,32 @@ static long linux_sys_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {
             r = !linux_ioctl_arg(arg, sizeof(v), 1) ||
                 vibeos_uaccess_copy((void *)(uintptr_t)arg, &v, sizeof(v)) != 0 ? -VIBEOS_EFAULT : 0;
             break;
+        case LINUX_GIO_CMAP:
+        case LINUX_PIO_CMAP: {
+            /* The screen's palette, of its console alone. It is everybody's who
+             * reads the screen, so changing it is the superuser's: Linux also
+             * lets the owner of the terminal, whose session it outlives. */
+            vibeos_cred_t c;
+            uint8_t map[48];
+
+            r = -VIBEOS_ENOTTY;
+            if (f->ops != &vibeos_fops_console) {
+                break;
+            }
+            linux_cred(&c);
+            if (r32 == LINUX_PIO_CMAP && c.euid != 0u) {
+                r = -VIBEOS_EPERM;
+            } else if (!linux_ioctl_arg(arg, sizeof(map), r32 == LINUX_GIO_CMAP) ||
+                       (r32 == LINUX_PIO_CMAP &&
+                        vibeos_uaccess_copy(map, (const void *)(uintptr_t)arg, sizeof(map)) != 0)) {
+                r = -VIBEOS_EFAULT;
+            } else if (r32 == LINUX_PIO_CMAP) {
+                r = ks_console_palette(map, 0) == 0 ? 0 : -VIBEOS_ENOTTY;
+            } else if (ks_console_palette(0, map) == 0) {
+                r = vibeos_uaccess_copy((void *)(uintptr_t)arg, map, sizeof(map)) != 0 ? -VIBEOS_EFAULT : 0;
+            }
+            break;
+        }
         case LINUX_FS_IOC_GETFLAGS:
         case LINUX_FS_IOC32_GETFLAGS:
         case LINUX_FS_IOC_SETFLAGS:

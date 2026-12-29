@@ -355,6 +355,15 @@ def make(efi_root, out, marker, production):
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "banner.txt"), newline=None) as src:
         with open(os.path.join(out, "etc", "giano", "banner"), "w", newline="\n") as f:
             f.write(src.read())
+    # The screen's colours, and the theme in use (docs/shell/s2.md).
+    themes = os.path.join(out, "etc", "giano", "themes")
+    os.makedirs(themes, exist_ok=True)
+    for name in ("neon", "plain"):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "themes", name), newline=None) as src:
+            with open(os.path.join(themes, name), "w", newline="\n") as f:
+                f.write(src.read())
+    with open(os.path.join(out, "etc", "giano", "theme"), "w", newline="\n") as f:
+        f.write("neon\n")
     # The font is in the kernel's image, and its licence asks to travel with it.
     licences = os.path.join(out, "usr", "share", "licenses", "spleen")
     os.makedirs(licences, exist_ok=True)

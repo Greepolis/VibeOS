@@ -11,6 +11,7 @@
  *
  * docs/abi/phases.md, A2. */
 
+#include "vibeos/device.h"
 #include "vibeos/sched_policy.h"
 #include "arch_hw_internal.h"
 
@@ -310,6 +311,7 @@ uint64_t ks_wall_base_ticks(void) { return g_wall_base_ticks; }
 _Static_assert(KS_POWER_OFF == VIBEOS_POWER_OFF && KS_POWER_RESTART == VIBEOS_POWER_RESTART &&
                KS_POWER_HALT == VIBEOS_POWER_HALT, "one numbering for the machine's end");
 void ks_power(int how) { vibeos_x86_64_power(how); }
+int ks_console_palette(const uint8_t *set, uint8_t *get) { return vibeos_display_palette(set, get); }
 
 /* ---- user memory -------------------------------------------------------------------- */
 

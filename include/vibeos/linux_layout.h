@@ -578,6 +578,9 @@ typedef struct {
 #define LINUX_TIOCGWINSZ 0x5413u
 #define LINUX_TIOCSWINSZ 0x5414u
 #define LINUX_FIONREAD   0x541Bu
+/* The console's sixteen colours, 48 bytes (linux/kd.h). */
+#define LINUX_GIO_CMAP   0x4B70u
+#define LINUX_PIO_CMAP   0x4B71u
 /* A socket's, about the machine's interfaces (linux/sockios.h, linux/if.h). */
 #define LINUX_SIOCGIFNAME    0x8910u
 #define LINUX_SIOCGIFCONF    0x8912u

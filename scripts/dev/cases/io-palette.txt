@@ -1,0 +1,21 @@
+# A palette replaced while text is on the screen (vibeos_gui_palette).
+# Target source: kernel/io/gui.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/io/gui.c scripts/dev/cases/io-palette.txt
+
+### what is on the screen keeps the old colours
+--- old
+                g_term[r][c].fg = recolour(g_term[r][c].fg, was);
++++ new
+                (void)recolour(g_term[r][c].fg, was);
+
+### the pen keeps the old colours
+--- old
+            pens[c]->fg = recolour(pens[c]->fg, was);
++++ new
+            (void)recolour(pens[c]->fg, was);
+
+### only the rows are drawn again, not the window around them
+--- old
+                all = 1;
++++ new
+                all = 0;

@@ -69,13 +69,19 @@ static uint32_t g_cols = 2u, g_rows = 2u;
  * 32-bit XRGB, which is what UEFI hands over in practice. */
 #define COL_DESKTOP  0x00070912u
 #define COL_PANEL    0x0012172Au
-#define COL_WINDOW   0x000B0E1Au
 #define COL_TITLE    0x001A2140u
-#define COL_TEXT     0x00D5DCF0u
-#define COL_JANUS_1  0x0000E5FFu   /* Giano's two faces: Linux's, */
-#define COL_JANUS_2  0x00FF4FB0u   /* and Windows' */
 #define COL_CURSOR   0x00FFFFFFu
 #define COL_CURSOR_E 0x00000000u
+
+/* The sixteen a program names by number, in Giano's own tones: every one but
+ * black reads on the window (4:1 at least), and white and yellow on the blue,
+ * which full-screen programs use as a background. The first is also the
+ * window's ground and the eighth its text, as on Linux's console, so a palette
+ * a program sets (PIO_CMAP) is a whole theme. */
+static const uint32_t g_default_palette[16] = {
+    0x0B0E1Au, 0xFF5C72u, 0x2BD98Bu, 0xE6D23Au, 0x3D63F0u, 0xFF4FB0u, 0x00C8E0u, 0xD5DCF0u,
+    0x7783A8u, 0xFF8595u, 0x3DFFA2u, 0xF9E94Eu, 0x7DA0FFu, 0xFF7CC8u, 0x00E5FFu, 0xFFFFFFu,
+};
 
 /* ---- the lock ------------------------------------------------------------------ */
 
@@ -117,8 +123,10 @@ typedef struct {
 static term_cell_t g_term[TERM_MAX_ROWS][TERM_MAX_COLS];   /* quota: none - the screen, not a pool */
 static uint32_t g_term_col, g_term_row;
 static vibeos_vt_t g_vt;
-#define PEN_DEFAULT ((term_pen_t){ COL_TEXT, COL_WINDOW, -1, 0, 0, 0 })
-static term_pen_t g_pen = { COL_TEXT, COL_WINDOW, -1, 0, 0, 0 };
+static uint32_t g_palette[16];   /* set by init and vibeos_gui_palette */
+static int g_repaint_all;        /* the palette changed: more than rows did */
+#define PEN_DEFAULT ((term_pen_t){ g_palette[7], g_palette[0], -1, 0, 0, 0 })
+static term_pen_t g_pen;
 static uint32_t g_top, g_bottom = 1u;   /* the scroll region, rows inclusive */
 static term_saved_t g_saved;
 static int g_cursor_on = 1;
@@ -146,6 +154,7 @@ static uint32_t g_snap_col, g_snap_row;
 static int g_snap_cursor_on = 1;
 /* Rows of the copy the next compose draws; all of them when 0 is passed. */
 static uint8_t g_snap_rows[TERM_MAX_ROWS];   /* quota: none - the screen, not a pool */
+static uint32_t g_snap_palette[16];
 static int32_t g_last_cx = -1, g_last_cy = -1;
 
 /* ---- set once by init, before g_active; read-only after ------------------------ */
@@ -281,7 +290,7 @@ static void compose_terminal(term_cell_t grid[TERM_MAX_ROWS][TERM_MAX_COLS], con
 
     if (!rows) {
         fill_rect(g_back, g_win_x + 4u, g_win_y + 22u,
-                  g_win_w - 8u, g_win_h - 26u, COL_WINDOW);
+                  g_win_w - 8u, g_win_h - 26u, g_snap_palette[0]);
     }
     for (row = 0; row < TERM_ROWS; row++) {
         uint32_t col;
@@ -293,7 +302,7 @@ static void compose_terminal(term_cell_t grid[TERM_MAX_ROWS][TERM_MAX_COLS], con
             continue;
         }
         if (rows) {
-            fill_rect(g_back, g_win_x + 4u, y, g_win_w - 8u, CELL_H, COL_WINDOW);
+            fill_rect(g_back, g_win_x + 4u, y, g_win_w - 8u, CELL_H, g_snap_palette[0]);
         }
         for (col = 0; col < TERM_COLS; col++) {
             const term_cell_t *c = &grid[row][col];
@@ -302,7 +311,7 @@ static void compose_terminal(term_cell_t grid[TERM_MAX_ROWS][TERM_MAX_COLS], con
             if (x + CELL_W > right) {
                 break;
             }
-            if (c->bg != COL_WINDOW) {
+            if (c->bg != g_snap_palette[0]) {
                 fill_rect(g_back, x, y, CELL_W, CELL_H, c->bg);
             }
             /* A control character is stored and never drawn, as before. */
@@ -346,14 +355,14 @@ static void compose_desktop(void) {
 
     fill_rect(g_back, 0, 0, g_w, g_h, COL_DESKTOP);
     fill_rect(g_back, 0, 0, g_w, 24u, COL_PANEL);
-    draw_text(g_back, 8u, 4u, "Giano", COL_JANUS_1);
-    draw_text(g_back, 8u + 6u * CELL_W, 4u, "OS", COL_JANUS_2);
-    fill_rect(g_back, 0, 23u, g_w / 2u, 1u, COL_JANUS_1);
-    fill_rect(g_back, g_w / 2u, 23u, g_w - g_w / 2u, 1u, COL_JANUS_2);
+    draw_text(g_back, 8u, 4u, "Giano", g_snap_palette[14]);
+    draw_text(g_back, 8u + 6u * CELL_W, 4u, "OS", g_snap_palette[5]);
+    fill_rect(g_back, 0, 23u, g_w / 2u, 1u, g_snap_palette[14]);
+    fill_rect(g_back, g_w / 2u, 23u, g_w - g_w / 2u, 1u, g_snap_palette[5]);
 
-    fill_rect(g_back, g_win_x, g_win_y, g_win_w, g_win_h, COL_WINDOW);
+    fill_rect(g_back, g_win_x, g_win_y, g_win_w, g_win_h, g_snap_palette[0]);
     fill_rect(g_back, g_win_x, g_win_y, g_win_w, 20u, COL_TITLE);
-    draw_text(g_back, g_win_x + 6u, g_win_y + 2u, "console", COL_TEXT);
+    draw_text(g_back, g_win_x + 6u, g_win_y + 2u, "console", g_snap_palette[7]);
     compose_terminal(g_snap, 0);
 }
 
@@ -374,20 +383,12 @@ static uint64_t guard_count_broken(void) {
 
 /* ---- the terminal (under the lock) -------------------------------------------- */
 
-/* The sixteen a program names by number, in Giano's own tones: every one but
- * black reads on the window (4:1 at least), and white and yellow on the blue,
- * which full-screen programs use as a background. */
-static const uint32_t g_ansi[16] = {
-    0x0B0E1Au, 0xFF5C72u, 0x2BD98Bu, 0xE6D23Au, 0x3D63F0u, 0xFF4FB0u, 0x00C8E0u, 0xD5DCF0u,
-    0x7783A8u, 0xFF8595u, 0x3DFFA2u, 0xF9E94Eu, 0x7DA0FFu, 0xFF7CC8u, 0x00E5FFu, 0xFFFFFFu,
-};
-
 /* One of the 256: the sixteen, a six-by-six-by-six cube, and 24 greys. */
 static uint32_t colour_256(uint32_t i) {
     static const uint8_t level[6] = { 0, 95, 135, 175, 215, 255 };
 
     if (i < 16u) {
-        return g_ansi[i];
+        return g_palette[i];
     }
     if (i < 232u) {
         i -= 16u;
@@ -397,7 +398,7 @@ static uint32_t colour_256(uint32_t i) {
         uint32_t g = 8u + 10u * (i - 232u);
         return (g << 16) | (g << 8) | g;
     }
-    return COL_TEXT;
+    return g_palette[7];
 }
 
 /* A cell as the pen writes it now. */
@@ -406,7 +407,7 @@ static term_cell_t pen_cell(uint32_t cp) {
     uint32_t fg = g_pen.fg, bg = g_pen.bg, t;
 
     if (g_pen.bold && g_pen.fg_index >= 0 && g_pen.fg_index < 8) {
-        fg = g_ansi[g_pen.fg_index + 8];
+        fg = g_palette[g_pen.fg_index + 8];
     }
     if (g_pen.reverse) {
         t = fg;
@@ -552,20 +553,20 @@ static void term_sgr(const vibeos_vt_t *vt) {
         } else if (p == 27u) {
             g_pen.reverse = 0;
         } else if (p >= 30u && p <= 37u) {
-            g_pen.fg = g_ansi[p - 30u];
+            g_pen.fg = g_palette[p - 30u];
             g_pen.fg_index = (int32_t)(p - 30u);
         } else if (p == 39u) {
-            g_pen.fg = COL_TEXT;
+            g_pen.fg = g_palette[7];
             g_pen.fg_index = -1;
         } else if (p >= 40u && p <= 47u) {
-            g_pen.bg = g_ansi[p - 40u];
+            g_pen.bg = g_palette[p - 40u];
         } else if (p == 49u) {
-            g_pen.bg = COL_WINDOW;
+            g_pen.bg = g_palette[0];
         } else if (p >= 90u && p <= 97u) {
-            g_pen.fg = g_ansi[p - 90u + 8u];
+            g_pen.fg = g_palette[p - 90u + 8u];
             g_pen.fg_index = -1;
         } else if (p >= 100u && p <= 107u) {
-            g_pen.bg = g_ansi[p - 100u + 8u];
+            g_pen.bg = g_palette[p - 100u + 8u];
         } else if (p == 38u || p == 48u) {
             uint32_t colour;
 
@@ -907,6 +908,11 @@ int vibeos_gui_init(uint64_t fb_base, uint32_t width, uint32_t height,
     g_top = 0;
     g_bottom = g_rows - 1u;
 
+    for (i = 0; i < 16u; i++) {
+        g_palette[i] = g_snap_palette[i] = g_default_palette[i];
+    }
+    g_pen = PEN_DEFAULT;
+    g_saved.pen = g_main_cursor.pen = g_pen;
     /* A cell of zeros is black on black now that a cell has colours: the grid
      * starts as empty cells in the window's own, which is what it showed. */
     {
@@ -914,7 +920,7 @@ int vibeos_gui_init(uint64_t fb_base, uint32_t width, uint32_t height,
 
         for (r = 0; r < TERM_ROWS; r++) {
             for (c = 0; c < TERM_COLS; c++) {
-                g_term[r][c] = (term_cell_t){ 0, COL_TEXT, COL_WINDOW };
+                g_term[r][c] = (term_cell_t){ 0, g_palette[7], g_palette[0] };
                 g_snap[r][c] = g_term[r][c];
             }
         }
@@ -946,7 +952,7 @@ int vibeos_gui_active(void) {
 void vibeos_gui_tick(void) {
     int32_t cx = 0, cy = 0;
     uint32_t buttons = 0;
-    int took = 0, moved = 0;
+    int took = 0, moved = 0, all = 0;
     uint64_t broken;
 
     if (!vibeos_gui_active()) {
@@ -990,6 +996,13 @@ void vibeos_gui_tick(void) {
             g_snap_cursor_on = g_cursor_on;
             g_term_dirty = 0;
             took = 1;
+            if (g_repaint_all) {
+                g_repaint_all = 0;
+                all = 1;
+                for (c = 0; c < 16u; c++) {
+                    g_snap_palette[c] = g_palette[c];
+                }
+            }
         }
         gui_unlock();
     }
@@ -1000,12 +1013,17 @@ void vibeos_gui_tick(void) {
     if (took) {
         uint32_t r;
 
-        compose_terminal(g_snap, g_snap_rows);
+        if (all) {
+            compose_desktop();
+            blit_rect(0, 0, g_w, g_h);
+        } else {
+            compose_terminal(g_snap, g_snap_rows);
+        }
         for (r = 0; r < TERM_ROWS; r++) {
-            if (g_snap_rows[r]) {
+            if (g_snap_rows[r] && !all) {
                 blit_rect(g_win_x, g_win_y + 24u + r * CELL_H, g_win_w, CELL_H);
-                g_snap_rows[r] = 0;
             }
+            g_snap_rows[r] = 0;
         }
     }
 
@@ -1161,12 +1179,70 @@ void vibeos_gui_term_modes(int *cursor_on, int *alt) {
     gui_unlock();
 }
 
+/* A colour of the old palette is the same one of the new: what is on the screen
+ * changes with it, as on a display whose palette is a table in the hardware. A
+ * colour given as red, green and blue stays. */
+static uint32_t recolour(uint32_t rgb, const uint32_t *was) {
+    uint32_t i;
+
+    for (i = 0; i < 16u; i++) {
+        if ((rgb & CELL_RGB) == was[i]) {
+            return (rgb & ~CELL_RGB) | g_palette[i];
+        }
+    }
+    return rgb;
+}
+
+int vibeos_gui_palette(const uint8_t *set, uint8_t *get) {
+    uint32_t was[16], r, c;
+
+    if (!gui_lock()) {
+        return -1;
+    }
+    for (c = 0; c < 16u; c++) {
+        was[c] = g_palette[c];
+        if (get) {
+            get[3u * c] = (uint8_t)(was[c] >> 16);
+            get[3u * c + 1u] = (uint8_t)(was[c] >> 8);
+            get[3u * c + 2u] = (uint8_t)was[c];
+        }
+        if (set) {
+            g_palette[c] = ((uint32_t)set[3u * c] << 16) | ((uint32_t)set[3u * c + 1u] << 8) | set[3u * c + 2u];
+        }
+    }
+    if (set) {
+        term_pen_t *pens[3] = { &g_pen, &g_saved.pen, &g_main_cursor.pen };
+
+        for (c = 0; c < 3u; c++) {
+            pens[c]->fg = recolour(pens[c]->fg, was);
+            pens[c]->bg = recolour(pens[c]->bg, was);
+        }
+        for (r = 0; r < TERM_ROWS; r++) {
+            for (c = 0; c < TERM_COLS; c++) {
+                g_term[r][c].fg = recolour(g_term[r][c].fg, was);
+                g_term[r][c].bg = recolour(g_term[r][c].bg, was);
+                g_main[r][c].fg = recolour(g_main[r][c].fg, was);
+                g_main[r][c].bg = recolour(g_main[r][c].bg, was);
+            }
+            g_row_dirty[r] = 1;
+        }
+        g_term_dirty = 1;
+        g_repaint_all = 1;
+    }
+    gui_unlock();
+    return 0;
+}
+
 void vibeos_gui_reset(void) {
     uint32_t r, c;
 
+    for (c = 0; c < 16u; c++) {
+        g_palette[c] = g_snap_palette[c] = g_default_palette[c];
+    }
+    g_repaint_all = 0;
     for (r = 0; r < TERM_MAX_ROWS; r++) {
         for (c = 0; c < TERM_MAX_COLS; c++) {
-            g_term[r][c] = (term_cell_t){ 0, COL_TEXT, COL_WINDOW };
+            g_term[r][c] = (term_cell_t){ 0, g_palette[7], g_palette[0] };
             g_snap[r][c] = g_term[r][c];
             g_main[r][c] = g_term[r][c];
         }
@@ -1260,6 +1336,7 @@ static void gui_size(uint32_t *rows, uint32_t *cols) {
 static const vibeos_display_ops_t g_gui_ops = {
     .putc = vibeos_gui_putc,
     .size = gui_size,
+    .palette = vibeos_gui_palette,
     .tick = vibeos_gui_tick,
 };
 

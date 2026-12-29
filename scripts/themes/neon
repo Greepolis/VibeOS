@@ -1,0 +1,17 @@
+; Giano's own: the colours the screen starts with.
+0B0E1A  ground, and black
+FF5C72  red
+2BD98B  green
+E6D23A  yellow
+3D63F0  blue
+FF4FB0  magenta
+00C8E0  cyan
+D5DCF0  text, and white
+7783A8  grey
+FF8595  bright red
+3DFFA2  bright green
+F9E94E  bright yellow
+7DA0FF  bright blue
+FF7CC8  bright magenta
+00E5FF  bright cyan
+FFFFFF  bright white

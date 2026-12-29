@@ -39,6 +39,9 @@
 #define OS_RELEASE "/etc/os-release"
 #define BANNER_FILE "/etc/giano/banner"
 #define BANNER_COLUMNS 56u
+#define THEME_FILE "/etc/giano/theme"
+#define THEMES "/etc/giano/themes/"
+#define PIO_CMAP 0x4B71          /* linux/kd.h: the console's sixteen colours */
 #define SHADOW_NEW "/etc/shadow.new"
 #define FIRSTBOOT "!firstboot"
 #define SHADOW_MAX 8192
@@ -524,6 +527,45 @@ static void banner(void) {
     say(out);
 }
 
+/* The screen's colours, from the theme named in /etc/giano/theme: sixteen lines
+ * that begin with RRGGBB, any other being a comment. A file that is not there or
+ * does not hold sixteen changes nothing, and neither does a terminal that is
+ * not the screen's. */
+static void theme(void) {
+    char name[64], path[sizeof(THEMES) + sizeof(name)], line[128];
+    unsigned char map[48];
+    unsigned int n = 0, r, g, b;
+    FILE *f = fopen(THEME_FILE, "r");
+
+    if (!f) {
+        return;
+    }
+    name[0] = 0;
+    (void)!fgets(name, sizeof(name), f);
+    fclose(f);
+    name[strcspn(name, " \t\r\n")] = 0;
+    if (!name[0] || strchr(name, '/')) {
+        return;
+    }
+    snprintf(path, sizeof(path), "%s%s", THEMES, name);
+    f = fopen(path, "r");
+    if (!f) {
+        return;
+    }
+    while (n < 16u && fgets(line, sizeof(line), f)) {
+        if (strspn(line, "0123456789abcdefABCDEF") == 6u && sscanf(line, "%2x%2x%2x", &r, &g, &b) == 3) {
+            map[3u * n] = (unsigned char)r;
+            map[3u * n + 1u] = (unsigned char)g;
+            map[3u * n + 2u] = (unsigned char)b;
+            n++;
+        }
+    }
+    fclose(f);
+    if (n == 16u) {
+        (void)ioctl(0, PIO_CMAP, map);
+    }
+}
+
 /* Never returns. Any step that fails ends the attempt: a shell started with
  * the wrong ids would be worse than none. */
 static void become(const account_t *a) {
@@ -700,6 +742,7 @@ int main(void) {
         if (g_have_sane) {
             (void)tcsetattr(0, TCSAFLUSH, &g_sane);
         }
+        theme();
         say("giano login: ");
         /* End of file ends login, as on Linux: a closed terminal is the end
          * of it. Ctrl+D at the prompt is end of file too, and init starts

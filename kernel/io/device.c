@@ -263,6 +263,12 @@ int vibeos_display_size(uint32_t *rows, uint32_t *cols) {
     return 0;
 }
 
+int vibeos_display_palette(const uint8_t *set, uint8_t *get) {
+    const vibeos_display_ops_t *op = display_ops();
+
+    return op && op->palette ? op->palette(set, get) : -1;
+}
+
 void vibeos_display_tick(void) {
     const vibeos_display_ops_t *op = display_ops();
     if (op) {

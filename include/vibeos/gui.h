@@ -127,6 +127,12 @@ void vibeos_gui_term_modes(int *cursor_on, int *alt);
 /* The grid in use, as init sized it from the screen. */
 void vibeos_gui_term_size(uint32_t *rows, uint32_t *cols);
 
+/* The sixteen colours, three bytes each, red first: read into `get`, then
+ * replaced from `set`; either may be null. The first is the window's ground, the
+ * eighth its text, and what is on the screen in one of them changes with it.
+ * -1 from inside the console's own lock. */
+int vibeos_gui_palette(const uint8_t *set, uint8_t *get);
+
 /* Forget everything. For tests. */
 void vibeos_gui_reset(void);
 

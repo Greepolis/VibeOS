@@ -91,6 +91,7 @@ typedef struct {
     void (*putc)(char c);
     void (*tick)(void);
     void (*size)(uint32_t *rows, uint32_t *cols);   /* optional */
+    int (*palette)(const uint8_t *set, uint8_t *get);   /* optional: vibeos_gui_palette */
 } vibeos_display_ops_t;
 
 /* Disks: sectors of 512 bytes. What vibeos_x86_64_blk_bind takes, gathered so
@@ -222,6 +223,8 @@ const vibeos_net_ops_t *vibeos_net_device(void);
 int vibeos_display_present(void);
 /* Its text grid as a program may use it; -1 if it does not say. */
 int vibeos_display_size(uint32_t *rows, uint32_t *cols);
+/* Its sixteen colours, 48 bytes; -1 when it has none to give or set. */
+int vibeos_display_palette(const uint8_t *set, uint8_t *get);
 void vibeos_display_putc(char c);
 void vibeos_display_tick(void);
 

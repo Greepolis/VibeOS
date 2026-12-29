@@ -418,6 +418,31 @@ static int test_screen_full(void) {
     put("\x1b[2J\x1b[H\x1b]2;/tmp/x - fcmd\x07ok");
     NEED(row_is(0, "ok"), "a title is not text");
 
+    /* A new palette changes what is on the screen in one of the old one's
+     * colours, the ground included, and leaves a colour given by value. */
+    {
+        uint8_t was[48], now[48];
+        uint32_t k, win_h = term_rows() * 16u + 32u;
+        /* Between the title and the first row of text, where no cell is. */
+        uint32_t gap = ((480u > 24u + win_h ? 24u + (480u - 24u - win_h) / 2u : 24u) + 22u) * 640u + 320u;
+
+        put("\x1b[0m\x1b[2J\x1b[H\x1b[31mr\x1b[38;2;1;2;3mv\x1b[0m");
+        NEED(vibeos_gui_palette(0, was) == 0 && was[3] == 0xFFu && was[4] == 0x5Cu && was[5] == 0x72u,
+             "the palette is read, red first");
+        for (k = 0; k < 48u; k++) {
+            now[k] = (uint8_t)(0x40u + k);
+        }
+        NEED(vibeos_gui_palette(now, 0) == 0 && cell_is(0, 0, 'r', 0x434445u, 0x404142u) &&
+                 cell_is(0, 1, 'v', 0x010203u, 0x404142u), "a palette set changes the cells it coloured");
+        put("n");
+        NEED(cell_is(0, 2, 'n', 0x555657u, 0x404142u), "and what is written next");
+        vibeos_gui_tick();
+        NEED(fb[gap] == 0x404142u, "and the window's ground, beyond the cells");
+        (void)vibeos_gui_palette(was, 0);
+        vibeos_gui_tick();
+        NEED(cell_is(0, 2, 'n', dfg, dbg) && fb[gap] == dbg, "and back");
+    }
+
     /* Save and restore carry the pen. */
     put("\x1b[2J\x1b[H\x1b[31m\x1b" "7\x1b[0m\x1b[5;5H\x1b" "8z");
     NEED(cell_is(0, 0, 'z', 0xFF5C72u, dbg), "restore puts the cursor and the pen back");

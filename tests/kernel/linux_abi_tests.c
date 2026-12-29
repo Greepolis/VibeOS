@@ -2216,6 +2216,27 @@ static void t_terminal_modes(void) {
     ws->ws_row = 50; ws->ws_col = 132;
     expect(SYS3(16, 0, 0x5414 /* TIOCSWINSZ */, u) == 0 && (ws->ws_row = 0, SYS3(16, 0, 0x5413, u) == 0) &&
            ws->ws_row == 50 && ws->ws_col == 132, "and TIOCSWINSZ changes it");
+    {
+        uint8_t *map = kf_uptr(u);
+        vibeos_procstate_t *ps = ks_ps(ks_current());
+
+        memset(g_kf_palette, 7, sizeof(g_kf_palette));
+        expect(SYS3(16, 0, LINUX_GIO_CMAP, u) == 0 && map[0] == 7u && map[47] == 7u, "GIO_CMAP: the screen's colours");
+        memset(map, 9, 48);
+        expect(SYS3(16, 0, LINUX_PIO_CMAP, u) == 0 && g_kf_palette[0] == 9u && g_kf_palette[47] == 9u,
+               "PIO_CMAP sets them");
+        ps->cred.euid = 1000u;
+        memset(map, 3, 48);
+        expect(SYS3(16, 0, LINUX_PIO_CMAP, u) == -VIBEOS_EPERM && g_kf_palette[0] == 9u, "for root alone");
+        ps->cred.euid = 0u;
+        expect(SYS3(16, 0, LINUX_PIO_CMAP, 0x1000) == -VIBEOS_EFAULT &&
+               SYS3(16, 0, LINUX_GIO_CMAP, 0x1000) == -VIBEOS_EFAULT && g_kf_palette[0] == 9u,
+               "a map outside user memory is EFAULT");
+        g_kf_no_screen = 1;
+        expect(SYS3(16, 0, LINUX_GIO_CMAP, u) == -VIBEOS_ENOTTY && SYS3(16, 0, LINUX_PIO_CMAP, u) == -VIBEOS_ENOTTY,
+               "and ENOTTY without a screen");
+        g_kf_no_screen = 0;
+    }
     expect(SYS3(16, 0, 0x5401, 0x1000) == -VIBEOS_EFAULT && SYS3(16, 0, 0x5402, 0x1000) == -VIBEOS_EFAULT &&
            SYS3(16, 0, 0x5413, 0x1000) == -VIBEOS_EFAULT, "a structure outside user memory is EFAULT");
     tmp_put("/tmp/f", "abcdef");
