@@ -176,7 +176,7 @@ instead of three times in ten.
 Where the processor has AVX the area is XSAVE's standard format, 832 bytes: the
 512 above, a header, the upper halves of ymm0 to ymm15. Each core sets
 CR4.OSXSAVE and XCR0 = 7 (`hw_fpu_enable`), which is what tells a program that
-it may; the `HARDENING` line says `vector_state=0x340`, or `0x200` without. A
+it may; the `[HW] FPU` line says `vector_state=0x340`, or `0x200` without. A
 signal's frame carries all of it as Linux lays it out, an NT CONTEXT the lower
 halves. AVX-512 is not said to programs. The gate's first boot has AVX and
 checks the upper halves across switches and a handler (`avx_state_not_kept`),

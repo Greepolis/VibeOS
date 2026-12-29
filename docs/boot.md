@@ -55,6 +55,13 @@ Recommended staging:
 - bump allocator for pre-paging early boot
 - early page allocator for initial mappings
 - handoff to full physical frame allocator once memory regions are classified
+- the frame allocator starts with the largest free region. The other free
+  regions, and what the firmware's boot services lived in, join it once every
+  processor has left the firmware's page tables (`hw_firmware_memory_give`,
+  2026-12-29, M-198): 115 MiB of the gate's 512, 354 before and 469 after.
+  Loader, runtime and ACPI memory stay reserved, persistent memory because it is
+  storage, and unaccepted memory (a confidential guest's) because nothing here
+  can accept it
 
 ### Address space model
 

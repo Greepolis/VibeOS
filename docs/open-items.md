@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-28 open in 2 registers.
+26 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 18
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 16
 
 | ID | What | Status |
 |---|---|---|
@@ -18,10 +18,8 @@ is [next-steps.md](next-steps.md).
 | M-176 | (review v13 2.2) No CPU or image hardening: CR4 gets only OSFXSR/OSXMMEXCPT (no SMEP, SMAP, UMIP), the kernel builds `-fno-stack-protector`, no ASLR (stack, ... | open (to the security roadmap), in part (2026-12-27): SMEP and UMIP on every ... |
 | M-184 | (review v12 2.3) TCP sends no options: fixed MSS 1024, no window scale (64 KiB window), no SACK, no congestion control (`cwnd`/`ssthresh`). First throughput ... | open (to the network roadmap, with the firewall M-280 left: rules exist and ... |
 | M-187 | (review v12 2.6/2.7, structure) Seven functions over 300 lines (`hw_sched_bringup` 583, `linux_sys_execve` 578 - its loading half is a function of its own ... | open |
-| M-198 | BootServices memory stays reserved; Unaccepted/Persistent memory become RESERVED (confidential VMs never get their RAM) (R-007) | open |
 | M-203 | CR3 reloaded on every switch without PCID; picker scans every slot under one lock; FXSAVE only (no AVX for programs) (R-015) | open, in part (2026-12-28): programs may use AVX (XSAVE at each switch, fork, ... |
 | M-251 | One lock for every FAT volume (busy-wait), a flush after every sector outside batches, FAT_MAX_VOLUMES = 4, FAT16 reads the high cluster word (EA handle on ... | open, in part (2026-12-24): on FAT16 bytes 20 and 21 of an entry are neither ... |
-| M-272 | Every wait (poll, select, epoll, semop, splice, futex timeouts) re-evaluates on every global wake and tick: O(waiters x look) per event (R-088) | open, in part (2026-12-27, #122): a wait is held by the scheduler until ... |
 | M-305 | vibeos-install auto overwrites the first free whole disk without confirmation; a failure after the GPT leaves a half-installed disk, dd not verified; ... | open, in part: normalise_modes gives /etc/shadow 0600 itself ... |
 | M-306 | Kernel built -fno-stack-protector, -no-pie at a fixed 0x4000000, no -fcf-protection/-fstack-clash-protection, no -Werror on the core: every gadget's address is ... | open, in part (2026-12-27): the image has stack canaries, stack-clash probes ... |
 | M-313 | One gate boot of six (2026-12-10, three TCG guests at once, TSC calibrated at 4.2 GHz) had a virtio-blk write time out during the boot volume's mount, before ... | open |
@@ -44,4 +42,4 @@ is [next-steps.md](next-steps.md).
 | WO-103 | SystemParametersInfo and EnumDisplayDevices are missing (user32:sysparams, monitor) | open (with the UI) |
 | WO-104 | GDI regions, mapping modes, graphics modes and paths are missing (gdi32:gdiobj, clipping, dc, mapping stop at CreateRectRgn, SetMapMode, SetGraphicsMode) | open |
 | WO-105 | Pattern and DIB brushes, ExtCreatePen, DIBs and DIB sections, palettes, fonts and ICM are missing, and nothing is drawn (gdi32:brush, pen, bitmap, path, ... | open |
-| WO-114 | S7: The console's input records are keys only: no mouse, focus, menu or window-size events; a cursor position GetConsoleScreenBufferInfo does not know; ... | open |
+| WO-125 | No debug API: DebugActiveProcess, WaitForDebugEvent, ContinueDebugEvent and CREATE with DEBUG_PROCESS are missing, which is what `kernel32:debugger` is about ... | open: it needs NT's debug objects in the kernel, as job objects were |
