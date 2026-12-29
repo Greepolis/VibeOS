@@ -424,6 +424,12 @@ if(EXISTS "${BCTL_ELF}")
     file(COPY_FILE "${BCTL_ELF}" "${EFI_BOOT_DIR}/BCTL.ELF" ONLY_IF_DIFFERENT)
 endif()
 
+set(DE0_ELF "${CMAKE_BINARY_DIR}/drm_de0")
+if(EXISTS "${DE0_ELF}")
+    file(COPY_FILE "${DE0_ELF}" "${EFI_BOOT_DIR}/DE0.ELF" ONLY_IF_DIFFERENT)
+    message(STATUS "EFI media includes the screen and input test: EFI/BOOT/DE0.ELF")
+endif()
+
 set(EVENTS_ELF "${CMAKE_BINARY_DIR}/musl_events")
 if(EXISTS "${EVENTS_ELF}")
     file(COPY_FILE "${EVENTS_ELF}" "${EFI_BOOT_DIR}/EVENTS.ELF" ONLY_IF_DIFFERENT)

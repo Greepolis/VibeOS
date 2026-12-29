@@ -410,6 +410,43 @@ def start_http_server(stop_event, state):
     return t
 
 
+def monitor_command(path, command):
+    """One command to QEMU's monitor, done when its prompt is back."""
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(10)
+        s.connect(path)
+        for line in (None, command):
+            if line is not None:
+                s.sendall(line.encode() + b"\n")
+            got = b""
+            while not got.endswith(b"(qemu) "):
+                part = s.recv(4096)
+                if not part:
+                    raise OSError("the monitor closed")
+                got += part
+
+
+def screen_quarters(path):
+    """The colour of each quarter of a screen dump, as RRGGBB, or "mixed" for one
+    that is not of one colour throughout: its corners and its middle are looked at."""
+    with open(path, "rb") as f:
+        data = f.read()
+    head = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", data)
+    if not head:
+        raise ValueError("not a screen dump")
+    w, h = int(head.group(1)), int(head.group(2))
+    out = []
+    for top in (0, h // 2):
+        for left in (0, w // 2):
+            seen = set()
+            for y in (top, top + h // 4, top + h // 2 - 1):
+                for x in (left, left + w // 4, left + w // 2 - 1):
+                    at = head.end() + (y * w + x) * 3
+                    seen.add(data[at:at + 3].hex())
+            out.append(seen.pop() if len(seen) == 1 else "mixed")
+    return out
+
+
 def drive_guest_programs(text, state):
     """The host's half of the event loops' programs (docs/abi/ L4 step 7):
     once the guest says its httpd is up, fetch the page; once its nc listens,
@@ -462,6 +499,25 @@ def drive_guest_programs(text, state):
                 return
         state["nc"] = last
 
+    # DE0: the program shows a buffer and says so; what is on the screen is read
+    # from QEMU, not from the guest, and the answer is a key it is waiting for.
+    def screen(n, answer):
+        try:
+            path = state["monitor"] + ".ppm"
+            monitor_command(state["monitor"], "screendump " + path)
+            state["screen"][n] = screen_quarters(path)
+            for command in answer:
+                monitor_command(state["monitor"], command)
+        except (OSError, ValueError) as exc:
+            state["screen"][n] = "error: %s" % exc
+
+    for n, marker, answer in (
+            (1, "DE0_SHOWN 1", ("sendkey a",)),
+            (2, "DE0_SHOWN 2", ("mouse_move 7 5", "mouse_button 1", "mouse_button 0")),
+            (3, "DE0_OK: ", ())):
+        if n not in state["screen"] and marker in text:
+            state["screen"][n] = "asked"
+            threading.Thread(target=screen, args=(n, answer), daemon=True).start()
     if not state["http_started"] and "L4P_HTTPD_2_READY" in text:
         state["http_started"] = True
         threading.Thread(target=fetch, daemon=True).start()
@@ -1655,10 +1711,6 @@ def main():
 
     monitor_path = os.path.join(tempfile.gettempdir(),
                                 f"vibeos-monitor{suffix}.sock")
-    try:
-        os.unlink(monitor_path)
-    except OSError:
-        pass
 
     serial_text = ""
     serial_extra = []
@@ -1688,7 +1740,7 @@ def main():
                                                                 echo_state)
         wget_state = {"requests": [], "token": "L5P_PAGE_%d" % random.randrange(10**8, 10**9)}
         wget_thread = None if SKIP_ECHO else start_http_server(echo_stop, wget_state)
-        progs_state = {"http_started": False, "nc_started": False, "http": None, "nc": None,
+        progs_state = {"monitor": monitor_path, "screen": {}, "http_started": False, "nc_started": False, "http": None, "nc": None,
                        "nc_token": "L4P_NCIN_%d" % random.randrange(10**8, 10**9)}
         # QEMU refuses a forward to a port somebody holds and exits with one
         # line in its error log, which read as "QEMU exited before serial
@@ -1709,6 +1761,13 @@ def main():
                     "another smoke run, or a server left on the host, holds it") from exc
             finally:
                 probe.close()
+        # Only now that the ports say no other run has this number: a second one
+        # started by mistake took the first one's monitor away, and its guest
+        # waited for a key nobody could send any more (2026-12-29).
+        try:
+            os.unlink(monitor_path)
+        except OSError:
+            pass
         if not os.path.exists(bootloader) or not os.path.exists(kernel):
             raise RuntimeError("EFI bootloader or kernel payload missing")
         if shutil.which("qemu-system-x86_64") is None:
@@ -4210,6 +4269,21 @@ def main():
                 if not re.search(r"write\(ring3\): JOBS_OK: ", text):
                     problems.append("job_control_broken")
 
+            # DE0: the program held its checks, and each buffer was on the
+            # screen as it drew it when it said so - read off QEMU's screen,
+            # which is also where a console that never came back would show.
+            if os.path.exists(os.path.join(efi_root, "EFI", "BOOT", "DE0.ELF")):
+                red, green, blue, yellow = "ff0000", "00ff00", "0000ff", "ffff00"
+                seen = progs_state["screen"]
+                if not re.search(r"write\(ring3\): DE0_OK: ", text):
+                    m = re.search(r"DE0_FAIL: ([^\r\n]*)", text)
+                    problems.append("de0_program_failed" + (":" + m.group(1).replace(" ", "_") if m else ""))
+                elif seen.get(1) != [red, green, blue, yellow] or seen.get(2) != [green, blue, yellow, red]:
+                    problems.append("de0_screen_not_shown")
+                elif not isinstance(seen.get(3), list) or seen[3] == seen[2]:
+                    problems.append("de0_console_not_back")
+                print("[QEMU-CLI] DE0 screens: %s" % seen)
+
             # docs/abi/ L4: the event loops, read off EVENTS.ELF's own line,
             # which it prints only if every one of its checks held.
             events_elf = os.path.join(efi_root, "EFI", "BOOT", "EVENTS.ELF")
@@ -4749,6 +4823,7 @@ def main():
             "wedge_report=" + " || ".join(serial_extra),
             # M-322: what the host side of the L4 programs saw, kept where a
             # failed boot is read; it used to reach only the gate's stdout.
+            "de0_screens=" + (str(progs_state["screen"]) if "progs_state" in dir() else "n/a"),
             "progs_host=" + ("http=%r nc=%s" % (((progs_state.get("http") or "never asked")[:160]), progs_state.get("nc")) if "progs_state" in dir() else "n/a"),
             f"qemu_exit_code={qemu.returncode if qemu is not None else 'unknown'}",
             f"build_dir={build_dir}",

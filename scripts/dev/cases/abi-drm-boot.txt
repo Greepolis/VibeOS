@@ -1,0 +1,25 @@
+# The screen at the boot gate (DE0): DE0.ELF (tests/linux/drm_de0.c) draws, and the
+# gate reads QEMU's screen.
+#
+# Target source: kernel/abi/files/drm.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/abi/files/drm.c scripts/dev/cases/abi-drm-boot.txt build-gcc-Release
+#   1. expect reason=invariant_failed:de0_screen_not_shown
+#   2. expect reason=invariant_failed:de0_console_not_back
+#   3. expect reason=invariant_failed:de0_program_failed
+
+### a row is a pixel shorter than its pitch
+--- old
+            const uint64_t at = f->offset + (uint64_t)y * f->pitch + x * 4ull;
++++ new
+            const uint64_t at = f->offset + (uint64_t)y * (f->pitch - 4u) + x * 4ull;
+
+### the console never gets the screen back
+--- old
+            ks_screen_lend(0);
++++ new
+
+### a flip's event does not say whose it was
+--- old
+        r = event_queue(me, a.user_data, (a.flags & LINUX_DRM_MODE_PAGE_FLIP_EVENT) != 0u);
++++ new
+        r = event_queue(me, 0, (a.flags & LINUX_DRM_MODE_PAGE_FLIP_EVENT) != 0u);

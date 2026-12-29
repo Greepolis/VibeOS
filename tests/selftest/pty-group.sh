@@ -16,6 +16,9 @@ T=/usr/lib/giano/test
 # their own lines. Not THREADS: its race rounds took 3 s alone and 15 s here,
 # and the group waits for the slowest.
 $T/SIGNAL.ELF &
+# The screen and the input devices (DE0): it mostly waits for the gate to look at
+# the screen and press a key. Where nobody does, it gives up after 30 s.
+[ -x $T/DE0.ELF ] && $T/DE0.ELF &
 $T/LOGINT.ELF &
 $T/VSHJOBS.ELF /usr/bin/vsh &
 $T/FCMDT.ELF /usr/bin/fcmd &

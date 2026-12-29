@@ -960,6 +960,20 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
         )
         add_custom_target(vibeos_musl_events ALL DEPENDS "${VIBEOS_EVENTS_BIN}")
 
+        # The screen and the input devices (DE0). Linux's own headers, after
+        # musl's: musl-gcc looks at no others.
+        set(VIBEOS_DE0_SRC "${CMAKE_CURRENT_SOURCE_DIR}/tests/linux/drm_de0.c")
+        set(VIBEOS_DE0_BIN "${CMAKE_BINARY_DIR}/drm_de0")
+        add_custom_command(
+            OUTPUT "${VIBEOS_DE0_BIN}"
+            COMMAND "${VIBEOS_MUSL_GCC}" -static -O2 -idirafter /usr/include -idirafter /usr/include/x86_64-linux-gnu
+                    -o "${VIBEOS_DE0_BIN}" "${VIBEOS_DE0_SRC}"
+            DEPENDS "${VIBEOS_DE0_SRC}"
+            COMMENT "Building the screen and input test as a static Linux binary"
+            VERBATIM
+        )
+        add_custom_target(vibeos_drm_de0 ALL DEPENDS "${VIBEOS_DE0_BIN}")
+
         # The sockets (docs/abi/ L5): local and IP, run by /corpus/progs5.sh.
         set(VIBEOS_SOCKETS_SRC "${CMAKE_CURRENT_SOURCE_DIR}/tests/linux/musl_sockets.c")
         set(VIBEOS_SOCKETS_BIN "${CMAKE_BINARY_DIR}/musl_sockets")
