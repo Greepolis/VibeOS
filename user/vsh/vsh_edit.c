@@ -100,6 +100,50 @@ static size_t width(const char *s, size_t n) {
     return w;
 }
 
+/* A prompt's columns: its colours take none. */
+static size_t prompt_width(const char *s) {
+    size_t w = 0;
+
+    while (*s) {
+        if (s[0] == '\x1b' && s[1] == '[') {
+            s += 2;
+            while (*s && *s != 'm') {
+                s++;
+            }
+            s += *s != 0;
+            continue;
+        }
+        w += !is_cont(*s++);
+    }
+    return w;
+}
+
+void vsh_prompt(char *out, size_t cap, const char *cwd, size_t cols, int root, int failed, int colour) {
+    char dir[128];
+    size_t n = strlen(cwd), room = cols / 2u, w = width(cwd, n), k = 0;
+    const char *cut = "";
+
+    room = room > 100u ? 100u : room < 8u ? 8u : room;
+    if (w > room || n >= sizeof(dir)) {
+        cut = "...";
+        while (w > room - 3u || n >= sizeof(dir)) {     /* whole characters, from the front */
+            do {
+                cwd++;
+                n--;
+            } while (is_cont(*cwd));
+            w = width(cwd, n);
+        }
+    }
+    /* A directory's name is anybody's to choose, and one with an escape in it
+     * would be a command to the terminal of whoever walks in. */
+    for (; *cwd; cwd++) {
+        dir[k++] = (unsigned char)*cwd < 0x20u || *cwd == 0x7f ? '?' : *cwd;
+    }
+    dir[k] = 0;
+    snprintf(out, cap, "%s%s%s%s %s%c%s ", colour ? "\x1b[1;36m" : "", cut, dir, colour ? "\x1b[0m" : "",
+             !colour ? "" : failed ? "\x1b[1;31m" : "\x1b[1;33m", root ? '#' : '>', colour ? "\x1b[0m" : "");
+}
+
 static void reserve(vsh_edit_t *e, size_t more) {
     if (e->len + more + 1u > e->cap) {
         size_t cap = (e->len + more + 1u) * 2u;
@@ -207,7 +251,7 @@ static void draw_prompt(vsh_edit_t *e, char *out, size_t cap) {
 }
 
 static void refresh(vsh_edit_t *e) {
-    char p[192];
+    char p[VSH_PROMPT_MAX];
     size_t total, at, end_row, row;
 
     draw_prompt(e, p, sizeof(p));
@@ -215,8 +259,8 @@ static void refresh(vsh_edit_t *e) {
     vsh_sb_puts(&e->out, "\r\x1b[J");
     vsh_sb_puts(&e->out, p);
     vsh_sb_putn(&e->out, e->b, e->len);
-    total = width(p, strlen(p)) + width(e->b, e->len);
-    at = width(p, strlen(p)) + width(e->b, e->pos);
+    total = prompt_width(p) + width(e->b, e->len);
+    at = prompt_width(p) + width(e->b, e->pos);
     /* Exactly at the margin a terminal holds the cursor on the last column
      * until the next character: make the wrap happen, so a row count is true. */
     if (total > 0u && total % e->cols == 0u) {
@@ -232,11 +276,11 @@ static void refresh(vsh_edit_t *e) {
 
 /* Below the whole line, wherever the cursor is in it. */
 static void leave_line(vsh_edit_t *e) {
-    char p[192];
+    char p[VSH_PROMPT_MAX];
     size_t total;
 
     draw_prompt(e, p, sizeof(p));
-    total = width(p, strlen(p)) + width(e->b, e->len);
+    total = prompt_width(p) + width(e->b, e->len);
     csi(e, total / e->cols - e->cursor_row, 'B');
     vsh_sb_puts(&e->out, "\r\n");
     e->cursor_row = 0;
@@ -606,8 +650,8 @@ void vsh_edit_begin(vsh_edit_t *e, const char *prompt, vsh_hist_t *hist, size_t 
     /* Printed and not redrawn: a redraw starts by clearing the row, and a
      * program's last line without a newline is on it. */
     vsh_sb_puts(&e->out, prompt);
-    e->cursor_row = width(prompt, strlen(prompt)) / e->cols;
-    if (width(prompt, strlen(prompt)) % e->cols == 0u) {
+    e->cursor_row = prompt_width(prompt) / e->cols;
+    if (prompt_width(prompt) % e->cols == 0u) {
         vsh_sb_puts(&e->out, "\r\n");
     }
 }
@@ -706,7 +750,7 @@ vsh_ed_result_t vsh_edit_feed(vsh_edit_t *e, unsigned char c) {
                 size_t total;
 
                 insert(e, &one, 1u);
-                total = width(e->prompt, strlen(e->prompt)) + width(e->b, e->len);
+                total = prompt_width(e->prompt) + width(e->b, e->len);
                 if (at_end && total % e->cols != 0u) {
                     vsh_sb_putc(&e->out, one);
                     e->cursor_row = total / e->cols;

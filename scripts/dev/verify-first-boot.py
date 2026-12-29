@@ -171,7 +171,7 @@ def run(image, tmp):
         m.type("root\n")
         m.expect("Password: ")
         m.type(PASSWORD + "\n")
-        m.expect("# ")
+        m.expect("#\x1b[0m ")
         m.type("id -u\n")
         m.expect("ring3): 0\n")   # the output, whole: the typed echo goes a byte at a time
     finally:
@@ -186,10 +186,10 @@ def run(image, tmp):
             m.type("root\n")
             m.expect("Password: ")
             m.type(PASSWORD + "\n")
-            m.expect("# ")
+            m.expect("#\x1b[0m ")
             m.type("id -u\n")
             m.expect("ring3): 0\n")
-            m.expect("# ")
+            m.expect("#\x1b[0m ")
             m.ends(how)
         finally:
             m.cut_power()

@@ -21,8 +21,8 @@ Order decided 2026-11-19, with the hierarchy's F0-F2 done ([filesystems/hierarch
    using the system sees, and the repository's name, which every link depends
    on. The trademark registers are still to be checked.
 2. **The command line restyled** (decided 2026-12-23) - a modern look, and a
-   prompt that always says the directory you are in. The native shell `vsh`
-   first; bash and the rest follow what is designed for it
+   prompt that always says the directory you are in. `vsh` has
+   its prompt since 2026-12-29 ([s4.md](shell/s4.md)); bash and the rest follow what is designed for it
    ([shell/](shell/README.md)).
 3. **F4, install, verified boot and rollback** - planned 2026-12-09 in [f4.md](filesystems/hierarchy/f4.md), decisions approved the same day: A/B system slots and a data volume on GPT, the installer inside Giano OS, signed images and Secure Boot now. Steps 1-2 done; the loader verifies the kernel and INIT.ELF against GIANO.SIG and refuses them under Secure Boot (#168, 2026-12-20). The installer itself resumes after every other open tracker row (decided 2026-12-19) and after items 1 and 2. F3, the production root, was done 2026-12-09 ([f3.md](filesystems/hierarchy/f3.md)).
 

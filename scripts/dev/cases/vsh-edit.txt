@@ -87,3 +87,29 @@
     *first = !cmd_seen;
 +++ new
     *first = 1;
+
+### a prompt's colours are counted as columns
+--- old
+            s += *s != 0;
+            continue;
++++ new
+            w += 4u;
+            continue;
+
+### a directory's name reaches the terminal as it is
+--- old
+        dir[k++] = (unsigned char)*cwd < 0x20u || *cwd == 0x7f ? '?' : *cwd;
++++ new
+        dir[k++] = *cwd;
+
+### a long directory is cut inside a character
+--- old
+            } while (is_cont(*cwd));
++++ new
+            } while (0);
+
+### a failed command leaves the mark as it was
+--- old
+failed ? "\x1b[1;31m" : "\x1b[1;33m"
++++ new
+failed ? "\x1b[1;33m" : "\x1b[1;33m"

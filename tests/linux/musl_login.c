@@ -152,7 +152,7 @@ int main(void) {
     NEED(strstr(g_seen, "\\____|___/_/"), "the banner's drawing is not there");
     NEED(until(m, " MB\r\n") && strstr(g_seen, "x86_64, ") && !strstr(g_seen, "${") && g_seen[0] != '?',
          "the banner does not say what the machine is");
-    NEED(until(m, "$ "), "the user's shell did not start");
+    NEED(until(m, "m>\x1b[0m "), "the user's shell did not start");
     type(m, "echo U_$(id -u)_G_$(id -g)_P_$(pwd)_H_${HOME}_L_%LEAK%; cat /etc/shadow 2>/dev/null; echo SHADOW_RC_$?; echo DONE_$((3*3))\n");
     NEED(until(m, "DONE_9"), "the session did not run the command");
     NEED(strstr(g_seen, "U_1000_G_1000_P_/home/vibe"), "the wrong ids or directory");
@@ -172,7 +172,7 @@ int main(void) {
     NEED(until(m, "Password: "), "no password prompt for root");
     type(m, "vibeos\n");
     NEED(until(m, ":: Giano OS ::\r\n") && !strstr(g_seen, "____"), "a narrow terminal was given the drawing");
-    NEED(until(m, "# "), "root's shell did not start");
+    NEED(until(m, "m#\x1b[0m "), "root's shell did not start");
     type(m, "echo R_$(id -u)_P_$(pwd); echo DONE_$((2+2))\n");
     NEED(until(m, "DONE_4"), "root's session did not run the command");
     NEED(strstr(g_seen, "R_0_P_/root"), "root has the wrong ids or directory");
