@@ -186,3 +186,23 @@ keep it as the host-tested model it currently is with a comment saying so. What
 must not happen is that it becomes reachable before the three defects above are
 fixed.
 
+## The rebrand (2026-12-29)
+
+VibeOS became **Giano OS**, decided 2026-12-23, named 2026-12-24 and done before
+the installer so that no disk is installed under the old name. Giano is Janus,
+the god with two faces and of doors: one system, Linux's programs and Windows'.
+No operating system of that name was found; the trademark registers have not
+been checked.
+
+- **Changed**: everything printed, `uname` and `/etc/os-release`, `/etc/giano`,
+  `/usr/lib/giano`, `/proc/giano`, the volume labels, the boot files
+  (`GIANOKR.ELF`, `GIANO.SIG`), the images, the documentation, and the
+  repository, `Greepolis/GianoOS` since the same day. GitHub redirects the old
+  address; the documentation site's old one is gone.
+- **Kept**: the `vibeos_` identifiers, `include/vibeos/` and the build targets,
+  which nobody using the system sees.
+- **Not compatible**: a disk or an image made under the old name.
+
+With it the command line's new look began: a banner at login
+([s2.md](shell/s2.md)) and a prompt that says the directory
+([s4.md](shell/s4.md)).

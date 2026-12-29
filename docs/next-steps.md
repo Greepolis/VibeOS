@@ -9,43 +9,50 @@ was decided. What is still open in every register is gathered, generated, in
 
 ## Now
 
-Order decided 2026-11-19, with the hierarchy's F0-F2 done ([filesystems/hierarchy/](filesystems/hierarchy/README.md); F2 on 2026-11-19, [f2.md](filesystems/hierarchy/f2.md): volumes by UUID, the root's `/etc/giano/mounts`, mount options, EBUSY, mount(2) and umount2(2)): the shell, then F3, then the installer. The shell is done (S1-S7, 2026-11-28; [shell/](shell/README.md), which keeps the decisions it was designed from).
+The rebrand is done (2026-12-29; [roadmap.md](roadmap.md)). The command line
+comes next, then the installer.
 
-1. **The rebrand** - done 2026-12-29: the operating system is **Giano OS**
-   (the name chosen 2026-12-24). Giano is Janus, the god with two faces and of
-   doors: one system, Linux's programs and Windows'. Changed: everything
-   printed, `uname` and `/etc/os-release`, `/etc/giano` and `/usr/lib/giano`,
-   the volume labels, the boot files (`GIANOKR.ELF`, `GIANO.SIG`), the images
-   and the documentation. A disk made under the old name is not read by the new
-   system. The
-   repository is `Greepolis/GianoOS` since the same day. Kept: the `vibeos_`
-   identifiers and build targets, which nobody using the system sees. The trademark registers are still to be checked.
-2. **The command line restyled** (decided 2026-12-23) - a modern look, and a
-   prompt that always says the directory you are in. `vsh` has
-   its prompt since 2026-12-29 ([s4.md](shell/s4.md)); bash and the rest follow what is designed for it
-   ([shell/](shell/README.md)).
-3. **F4, install, verified boot and rollback** - planned 2026-12-09 in [f4.md](filesystems/hierarchy/f4.md), decisions approved the same day: A/B system slots and a data volume on GPT, the installer inside Giano OS, signed images and Secure Boot now. Steps 1-2 done; the loader verifies the kernel and INIT.ELF against GIANO.SIG and refuses them under Secure Boot (#168, 2026-12-20). The installer itself resumes after every other open tracker row (decided 2026-12-19) and after items 1 and 2. F3, the production root, was done 2026-12-09 ([f3.md](filesystems/hierarchy/f3.md)).
+1. **The command line modernised** (decided 2026-12-23) - begun 2026-12-29 with
+   the banner at login ([s2.md](shell/s2.md)) and the prompt that says the
+   directory, in `vsh` and bash ([s4.md](shell/s4.md)). Proposed for the rest,
+   to be agreed before it is written:
+   - colours while typing: a command that exists, one that does not, strings;
+   - the rest of the line suggested from the history, taken with the right arrow;
+   - the list Tab shows in columns and colours, chosen with the arrows;
+   - `ls`, `grep` and the shells' own messages in the same colours.
+2. **F4, install, verified boot and rollback** - the plan is
+   [f4.md](filesystems/hierarchy/f4.md), its decisions approved 2026-12-09: A/B
+   system slots and a data volume on GPT, the installer inside Giano OS, signed
+   images and Secure Boot. Done: steps 1 and 2 (the layout, the unsigned
+   installer), the loader's half of step 4, and step 5 with test keys. In
+   order from here:
+   - **step 3, boot control**: which slot is active and how many tries a new
+     one has left, so that a slot that does not start gives way to the other;
+   - the rest of **step 4**: a signed manifest of every file in a slot, checked
+     by the installer; with it what is left of M-305 (`auto` asks nothing, and a
+     failed install leaves half a disk);
+   - **steps 6 and 7**: `giano-update`, rollback and recovery.
 
 ## Next
 
-4. **The GUI** - decided 2026-11-03: an existing Wayland compositor on a
+3. **The GUI** - decided 2026-11-03: an existing Wayland compositor on a
    minimal DRM/KMS (dumb buffers, one output) and evdev, as the README's "a
    desktop from Linux" said; extended later. The desktop and the shell stay
    ours. [ui-design/](ui-design/README.md)'s own `displayd` is set aside, its
    requirements (safe failure, observability) kept as the bar.
-5. **Windows' window system** - user32 as a client of that compositor, as
+4. **Windows' window system** - user32 as a client of that compositor, as
    Wine's Wayland driver is, and gdi32 drawing into shared buffers. Open items
    WO-101 to WO-105.
 
 ## Later
 
-6. Security, all of it (isolation, privilege, sandboxing; L9's capabilities,
+5. Security, all of it (isolation, privilege, sandboxing; L9's capabilities,
    seccomp and Landlock), and POSIX ACLs acted on: ext4 stores them since
    2026-11-16 (E4-011), and nothing yet decides a permission by one or gives
    a new file its directory's default list.
-7. The applications that manage the system.
-8. The rest of networking.
-9. System administration (L8).
+6. The applications that manage the system.
+7. The rest of networking.
+8. System administration (L8).
 
 ## Proposed by the community, to be placed
 
@@ -54,7 +61,7 @@ the order above when its prerequisites are close.
 
 - **Selectable desktop environments** (GNOME, KDE Plasma, Xfce) -
   [#153](https://github.com/Greepolis/GianoOS/discussions/153). Follows the GUI
-  (item 4): the same DRM/KMS and evdev, plus epoll, eventfd, timerfd, inotify,
+  (item 3): the same DRM/KMS and evdev, plus epoll, eventfd, timerfd, inotify,
   `SCM_RIGHTS` and memfd at the Linux ABI. Proposed plan:
   [desktop-environments.md](ui-design/desktop-environments.md).
 - **ARM64 (AArch64)** - [#154](https://github.com/Greepolis/GianoOS/discussions/154).
@@ -69,4 +76,6 @@ the order above when its prerequisites are close.
 
 ## Decisions waiting
 
-- Which Wayland compositor (item 4), chosen when that step is planned.
+- Which Wayland compositor (item 3), chosen when that step is planned.
+- The name Giano OS against the trademark registers: to be checked before the
+  name is used beyond this project.

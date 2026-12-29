@@ -123,10 +123,8 @@ than asserted.
 The live order is [docs/next-steps.md](docs/next-steps.md); everything still
 open is gathered in [docs/open-items.md](docs/open-items.md).
 
-- **Clearing the open review findings**: every row still open in the
-  tracker, before the installer ([open-items.md](docs/open-items.md))
-- **A new name and a restyled command line**: the system is renamed, and the
-  shell gets a modern look with the current directory in its prompt, both
+- **A modern command line**: a banner at login and a prompt that says the
+  directory are there; colours, suggestions and a better completion follow,
   before the installer
 - **The installer and verified boot (F4)**: the system put on a disk with A/B
   slots and a data volume on GPT; the loader already verifies the kernel and
@@ -246,8 +244,9 @@ questions rather than to build: [docs/development_tools.md](docs/development_too
 
 GNU General Public License, version 3 or (at your option) any later version -
 see [LICENSE](LICENSE). Releases before this change were published under MIT
-and stay so for whoever took them. The vendored dependency under
-`third_party/` keeps its own license (mbedTLS, Apache-2.0, which GPLv3 accepts).
+and stay so for whoever took them. What is under `third_party/` keeps its own
+license: mbedTLS, Apache-2.0, which GPLv3 accepts, and the console's font,
+[Spleen](https://github.com/fcambus/spleen) by Frederic Cambus, BSD-2-Clause.
 
 ## Progress Tracking
 

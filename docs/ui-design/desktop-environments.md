@@ -2,7 +2,7 @@
 
 **Status:** proposed, for the maintainer's review. Nothing here is implemented.
 **Origin:** [discussion #153](https://github.com/Greepolis/GianoOS/discussions/153).
-**Place in the order:** after the GUI, item 4 of
+**Place in the order:** after the GUI, in
 [next-steps.md](../next-steps.md). This document does not move it earlier.
 
 ## The proposal in short
@@ -10,7 +10,7 @@
 - **Wayland first.** X11 programs arrive through Xwayland. Giano OS does not ship
   a bare X server as a first target.
 - **One display path for every session.** Minimal DRM/KMS with dumb buffers and
-  evdev, the interface item 4 already decided. No desktop gets a private route
+  evdev, the interface the GUI step already decided. No desktop gets a private route
   to the hardware.
 - **The order follows the cost.** A wlroots compositor first, then Xfce, then
   KDE Plasma, then GNOME. Each step has its own exit criteria and can be the
@@ -40,7 +40,7 @@ source for each system call's state.
 | `/sys` | **absent** | a directory with nothing mounted ([inventory](../filesystems/hierarchy/inventory.md)) |
 | `AF_NETLINK` | **absent** | `socket` accepts only `AF_UNIX` and `AF_INET` |
 | Capabilities, namespaces, `seccomp` | **absent** | `capget`, `capset`, `seccomp` MISSING (L9); `unshare`, `setns` DEFERRED |
-| A persistent root with a real `/usr` | **absent** | item 2 (F3) and item 3 (the installer) |
+| A persistent root with a real `/usr` | **absent** | F3 (done) and the installer |
 
 The list in #153 was close, and most of its system calls are already there. The
 larger gaps are the ones it did not name: `/sys`, device discovery, VT
@@ -68,7 +68,7 @@ the interfaces below that line, each one used by more than one desktop.
 
 ### Wayland or X11
 
-**Wayland first.** Item 4 has already chosen it, Windows' window system (item 5)
+**Wayland first.** The GUI step has already chosen it, Windows' window system
 is planned as a client of the same compositor, and KDE and GNOME both treat it
 as their main path. Xwayland covers X11 applications without a second display
 stack in the system.
@@ -77,7 +77,7 @@ The cost falls on Xfce, whose Wayland support is the youngest of the three. If
 it proves insufficient, its fallback is an X11 session hosted by Xwayland, not
 a native X server on KMS.
 
-### The compositor for item 4
+### The compositor for the GUI step
 
 This remains the maintainer's decision, listed under "Decisions waiting" in
 [next-steps.md](../next-steps.md). The recommendation is **labwc on wlroots**.
@@ -90,7 +90,7 @@ This remains the maintainer's decision, listed under "Decisions waiting" in
 | cage (wlroots) | very small, one full-screen client | not a desktop; useful as the first bring-up test |
 
 The dependencies, their versions and the calls they really make must be
-measured when item 4 is planned. The table is a starting position, not a
+measured when the GUI is planned. The table is a starting position, not a
 result.
 
 ### Device discovery
@@ -120,7 +120,7 @@ A drawn console is still needed for a machine with no serial port.
 - Installed sessions are the `.desktop` files in
   `/usr/share/wayland-sessions`. A desktop's normal packaging already provides
   them.
-- The Giano OS desktop is item 4's compositor with our panel and shell as its
+- The Giano OS desktop is the GUI step's compositor with our panel and shell as its
   clients. That compositor alone is a session for bring-up and tests, not one
   offered to users.
 - The system default is in `/etc/giano/session`; a user's choice is in
@@ -150,7 +150,7 @@ Whether users get them through a package manager is not decided here.
 ## Phases
 
 Each phase depends on the one before it. DE0 and DE1 are also the delivery of
-item 4, and belong to its plan once that is written.
+the GUI step, and belong to its plan once that is written.
 
 | Phase | What | Exit criteria |
 |---|---|---|
@@ -200,12 +200,12 @@ trusted: swap the pixel format, drop an input event, make the session crash.
 - Display managers and graphical login.
 - A native X server on KMS.
 - systemd as Giano OS's init.
-- Applications' own sandboxes (Flatpak and similar), which wait for item 6.
+- Applications' own sandboxes (Flatpak and similar), which wait for the security step.
 
 ## Decisions for the maintainer
 
 1. Accept Wayland first, with X11 only through Xwayland?
-2. Accept labwc on wlroots as item 4's compositor?
+2. Accept labwc on wlroots as the GUI step's compositor?
 3. Accept libudev-zero and seatd, so no netlink or logind for the first phases?
 4. Should the kernel desktop shrink to a console after DE2, as proposed?
 5. Is it acceptable that GNOME may end in a decision not to support it?
