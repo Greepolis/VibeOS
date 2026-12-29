@@ -209,6 +209,16 @@ kernel does not know is not a node. Host test `t_sysfs`, which follows every lin
 the tree; the gate reads two files through BusyBox (`sysfs_devices_not_found`);
 sabotage `fs-sysfs.txt` and `fs-sysfs-boot.txt`.
 
+**A buffer goes from one open of the card to another, and the screen sleeps**
+(2026-12-29), the two things wlroots asks of a card that DE0's program did not:
+PRIME, a buffer as a descriptor that maps and holds it, taken back as a handle by
+any client that is given it; and the connector's `DPMS` property, where asleep is
+black, a mode set wakes it and so does the program's end. Host test `t_drm_prime`,
+sabotage `abi-drm-prime.txt`. In the boot, `drm_de0.c` makes its second buffer at
+another open of the card, draws in it through the descriptor and hands it over, and
+the gate sees it on the screen (`abi-drm-boot.txt`). With this change the program
+has not been run again on Linux.
+
 **Next**: libudev-zero, libseat and the compositor, from pinned sources.
 
 **Stopping at DE5 is a legitimate outcome.** GNOME is the most tightly bound to
