@@ -1,14 +1,16 @@
-# VibeOS — Experimental x86-64 Operating System
+# Giano OS — Experimental x86-64 Operating System
 
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18426/badge)](https://www.bestpractices.dev/projects/18426)
-[![VibeOS CI](https://github.com/Greepolis/VibeOS/actions/workflows/cmake-multi-platform.yml/badge.svg?branch=main)](https://github.com/Greepolis/VibeOS/actions/workflows/cmake-multi-platform.yml)
+[![Giano OS CI](https://github.com/Greepolis/VibeOS/actions/workflows/cmake-multi-platform.yml/badge.svg?branch=main)](https://github.com/Greepolis/VibeOS/actions/workflows/cmake-multi-platform.yml)
 [![CodeQL](https://github.com/Greepolis/VibeOS/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Greepolis/VibeOS/actions/workflows/codeql.yml)
 [![Static Analysis](https://github.com/Greepolis/VibeOS/actions/workflows/static-analysis.yml/badge.svg?branch=main)](https://github.com/Greepolis/VibeOS/actions/workflows/static-analysis.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 [![REUSE status](https://api.reuse.software/badge/github.com/Greepolis/VibeOS)](https://api.reuse.software/info/github.com/Greepolis/VibeOS)
 [![SLSA 3](https://slsa.dev/images/gh-badge-level3.svg)](https://github.com/Greepolis/VibeOS/releases)
 
-VibeOS is an open-source operating system built from scratch for **x86-64 PCs**.
+Giano OS is an open-source operating system built from scratch for **x86-64 PCs**.
+It was called VibeOS until December 2026, and the repository and the names
+inside the code still are.
 It boots through **UEFI**, brings up multiple CPU cores (**SMP**), and runs
 ELF64 programs in **ring 3** through a Linux-compatible system-call ABI.
 
@@ -62,7 +64,7 @@ copy-on-write fork · filesystems · TCP/IP · QEMU
 - **Storage, with a native root**: the system's root is an ext4 volume on its
   own partition - every program runs from `/usr/bin`, the ESP is mounted at
   `/boot/efi`, `/run` and `/tmp` are tmpfs, and volumes are named by UUID in
-  `/etc/vibeos/mounts`. ext4 is read with every checksum checked and written
+  `/etc/giano/mounts`. ext4 is read with every checksum checked and written
   through its own journal (group commit, `fsync` durable, replay at mount),
   proved by a power cut at every write and a nightly torture against the
   host's Linux; the host's `e2fsck` must call the volume clean after every
@@ -90,7 +92,7 @@ copy-on-write fork · filesystems · TCP/IP · QEMU
   prints on Linux.
 - **A Windows personality**: an NT system-call layer with our own `ntdll`,
   `kernel32`, `msvcrt` and `advapi32`; Wine's own conformance tests run on
-  VibeOS for every implemented area (W1-W8: objects and handles,
+  Giano OS for every implemented area (W1-W8: objects and handles,
   synchronisation, virtual memory and sections, files, threads and APCs and
   exceptions, processes, another process's memory, the registry with hives on
   the volume). user32 and gdi32 have their objects but no window system yet.
@@ -102,7 +104,7 @@ copy-on-write fork · filesystems · TCP/IP · QEMU
 - **Storage drivers**: virtio-blk and AHCI (SATA), so the importable
   VirtualBox and VMware images read their disk too.
 - **Shells and a terminal**: pseudo-terminals and job control, a login, and
-  three shells - `vsh`, VibeOS's own with its line editor, bash built against
+  three shells - `vsh`, Giano OS's own with its line editor, bash built against
   musl, and Wine's `cmd` through the NT personality - with scripts run by their
   type. FinalCommander, a two-panel file manager, is driven at a
   pseudo-terminal at every boot in both its Linux and its Windows build.
@@ -184,24 +186,24 @@ This produces, in `build/artifacts/`:
 | File | Use |
 | --- | --- |
 | `vibeos_esp.img` | Raw FAT16 UEFI EFI System Partition (boots directly in QEMU+OVMF) |
-| `vibeos.vdi` | VirtualBox disk |
-| `vibeos.vmdk` | VMware disk |
-| `vibeos.iso` | UEFI El Torito CD image (needs `xorriso`; the most portable option) |
+| `giano.vdi` | VirtualBox disk |
+| `giano.vmdk` | VMware disk |
+| `giano.iso` | UEFI El Torito CD image (needs `xorriso`; the most portable option) |
 
-`vibeos.ova` is the one to reach for: **VirtualBox** File -> Import Appliance,
+`giano.ova` is the one to reach for: **VirtualBox** File -> Import Appliance,
 **VMware** Workstation/Player File -> Open. It carries its own configuration,
-including the setting that matters - VibeOS boots through UEFI and has no
+including the setting that matters - Giano OS boots through UEFI and has no
 legacy path, so a VM left on default BIOS firmware does not report an error, it
-shows a blank window. `vibeos.vmx` is the same machine for people who prefer to
+shows a blank window. `giano.vmx` is the same machine for people who prefer to
 open a VMware config directly, and the plain `.vdi`/`.vmdk`/`.iso` remain for
 anyone wiring up a VM by hand (enable EFI when you do).
 
 The ESP image is built by a self-contained FAT16 writer (`scripts/make_esp_image.py`, no `mtools` required); `.vdi`/`.vmdk` are produced with `qemu-img`. The images are boot-tested under QEMU+OVMF by `scripts/qemu-boot-image-linux.py`, and CI boot-tests the generated `.iso`.
 
-**Importing (UEFI is required — VibeOS has no legacy BIOS boot):**
-- **VirtualBox**: New VM → Type *Other/Unknown (64-bit)* → in *Settings → System → Motherboard* tick **Enable EFI**. Then either attach `vibeos.vdi` as the hard disk, or attach `vibeos.iso` to the optical drive.
-- **VMware**: create a VM with firmware type **UEFI**, then attach `vibeos.vmdk` as the disk (or `vibeos.iso` as a CD/DVD).
-- Output is on the **first serial port** (COM1). Enable a serial port in the VM to see the `[BOOT]`/`[CLI]` console; the VibeOS CLI is serial-only for now.
+**Importing (UEFI is required — Giano OS has no legacy BIOS boot):**
+- **VirtualBox**: New VM → Type *Other/Unknown (64-bit)* → in *Settings → System → Motherboard* tick **Enable EFI**. Then either attach `giano.vdi` as the hard disk, or attach `giano.iso` to the optical drive.
+- **VMware**: create a VM with firmware type **UEFI**, then attach `giano.vmdk` as the disk (or `giano.iso` as a CD/DVD).
+- Output is on the **first serial port** (COM1). Enable a serial port in the VM to see the `[BOOT]`/`[CLI]` console; the Giano OS CLI is serial-only for now.
 
 ## Project Structure
 
@@ -210,7 +212,7 @@ The ESP image is built by a self-contained FAT16 writer (`scripts/make_esp_image
   (`mm`), tasks (`sched`), filesystems (`fs`), block devices and the terminal
   (`io`), the network (`net`), and the Linux and NT personalities (`abi`)
 - [`user/`](user/README.md): the native programs (`prog`), the login, the
-  VibeOS shell (`vsh`) and the Windows DLLs (`win`)
+  Giano OS shell (`vsh`) and the Windows DLLs (`win`)
 - `include/`: public/internal subsystem headers
 - [`tests/`](tests/README.md): the host suite, fuzzers, guest programs and the
   corpus compared with Linux

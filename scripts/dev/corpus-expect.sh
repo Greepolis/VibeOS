@@ -7,7 +7,7 @@
 #
 # tests/corpus/run-l1.sh is run here under the host's BusyBox - the binary the
 # boot image stages - in a scratch directory, and what it prints is kept. The
-# boot gate compares what the same script prints on VibeOS with that file, line
+# boot gate compares what the same script prints on Giano OS with that file, line
 # for line (docs/abi/ L1 step 8). The expectation is therefore Linux's own
 # answer and nobody's opinion of it; this script is how it is refreshed when a
 # workload changes, and --check is how the nightly says the file checked in is

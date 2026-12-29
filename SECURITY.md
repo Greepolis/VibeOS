@@ -1,6 +1,6 @@
 # Security policy
 
-VibeOS is a research kernel. It is not hardened for production use, and it has
+Giano OS is a research kernel. It is not hardened for production use, and it has
 no supported releases: only the current `main` branch is maintained, and a fix
 lands there.
 

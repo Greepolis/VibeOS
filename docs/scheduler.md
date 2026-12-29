@@ -13,7 +13,7 @@
 
 ## Scheduling model
 
-VibeOS uses a preemptive priority-based scheduler with fair scheduling within priority bands.
+Giano OS uses a preemptive priority-based scheduler with fair scheduling within priority bands.
 
 ## Thread classes
 

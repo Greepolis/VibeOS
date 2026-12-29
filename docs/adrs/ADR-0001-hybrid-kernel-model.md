@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-VibeOS requires:
+Giano OS requires:
 
 - strong isolation for risky components
 - low overhead on kernel hot paths
@@ -16,7 +16,7 @@ A pure monolithic kernel conflicts with the security and compatibility goals. A 
 
 ## Decision
 
-VibeOS adopts a hybrid microkernel-inspired modular architecture:
+Giano OS adopts a hybrid microkernel-inspired modular architecture:
 
 - kernel core remains small and primitive-oriented
 - user-space services host drivers, filesystems, policy engines, and compatibility runtimes by default

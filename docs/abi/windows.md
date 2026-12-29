@@ -1,4 +1,4 @@
-# The NT personality: Windows programs on VibeOS
+# The NT personality: Windows programs on Giano OS
 
 The second ABI after Linux's. Decided on 2026-10-13, after the Linux plan's L7,
 and first of the six things [../roadmap.md](../roadmap.md) puts before L8.
@@ -34,7 +34,7 @@ registry, and later the window system.
 executables. Each is run first under Wine on the build host, which is what the
 answers are compared with - the corpus's rule, "compare with what the reference
 printed, not with what you expect". They are LGPL and used only as an oracle:
-nothing of Wine goes into VibeOS, which is GPLv3, and our `ntdll` and `kernel32`
+nothing of Wine goes into Giano OS, which is GPLv3, and our `ntdll` and `kernel32`
 are written without its code in front of us.
 
 Unlike LTP, the tests cannot be the measure from the first day: they need a PE
@@ -98,7 +98,7 @@ asks for it.
   import libraries. Host needs: mingw-w64, flex, bison, and `wine64` for the
   answers.
 - The executables import `user32` and `advapi32` besides `kernel32`, `ntdll` and
-  `msvcrt`, though nothing W1-W6 measures calls into the first two. VibeOS will
+  `msvcrt`, though nothing W1-W6 measures calls into the first two. Giano OS will
   need stubs of both that load and answer nothing, before W2 runs a single test.
 - Run under Wine on the host by `scripts/dev/winetest-run-host.sh`, which keeps
   every test's output and Wine's own summary line; a test's exit code is its
@@ -111,12 +111,12 @@ asks for it.
 ### What Wine answered (Wine 9.0 on WSL2, 2026-10-13)
 
 58 tests: 25 of `ntdll`, 33 of `kernel32`. 52 end with no failure. Six do not,
-and VibeOS is compared with the answer, not with a pass:
+and Giano OS is compared with the answer, not with a pass:
 
 | Test | Wine's answer | What it means for the plan |
 |---|---|---|
 | `ntdll:exception` | stops at the 38th case of its fault table, no summary | W5 cannot take this file whole as its measure; its cases before the stop can |
-| `kernel32:virtual` | stops; 679 failures printed, the process that printed them never summarised | On VibeOS since W3: no failure, then CreateProcessA (W6) |
+| `kernel32:virtual` | stops; 679 failures printed, the process that printed them never summarised | On Giano OS since W3: no failure, then CreateProcessA (W6) |
 | `kernel32:loader` | 48 failures, all one check of section protections (`got 0x4, expected 0x8`) | W1's loader is compared per check, not per file |
 | `kernel32:process` | 44 failures: console modes, a standard handle of a GUI program, one error code | W6 |
 | `ntdll:wow64` | 4 failures | 32-bit programs: not planned |
@@ -244,7 +244,7 @@ cases red; no Windows program uses them at boot yet.
 
 ### Done: msvcrt.dll
 
-Wine's test executables import their C runtime from `msvcrt.dll`, so VibeOS
+Wine's test executables import their C runtime from `msvcrt.dll`, so Giano OS
 ships one, written from the C standard and Microsoft's documentation and never
 from another implementation: `user/win/msvcrt`, a freestanding x64 DLL
 exporting exactly the 74 names the tests import (`msvcrt.def`), importing only
@@ -318,7 +318,7 @@ before its service, never instead of it.
 `scripts/dev/winetest-run.sh build-gcc-Release ntdll:om ntdll:sync kernel32:sync`
 (2026-10-17):
 
-| Test | Wine on Linux | VibeOS | Where it ends |
+| Test | Wine on Linux | Giano OS | Where it ends |
 |---|---|---|---|
 | `ntdll:om` | 7,347 tests, 0 failures | at least 38 failures | `CreateWaitableTimerA` (a timer object: W5's) |
 | `ntdll:sync` | 250 tests, 0 failures | at least 39 failures | a segmentation fault after the keyed-event tests (keyed events: W5's) |
@@ -696,7 +696,7 @@ What is left open, each said where it applies:
 `scripts/dev/winetest-run.sh build-gcc-Release ntdll:thread kernel32:thread
 ntdll:exception ntdll:sync kernel32:sync ntdll:om` (2026-10-28):
 
-| Test | Wine on Linux | VibeOS | Where it ends |
+| Test | Wine on Linux | Giano OS | Where it ends |
 |---|---|---|---|
 | `ntdll:thread` | 23 tests, 0 failures | no failure printed | `RtlCreateProcessParametersEx` (a child process: W6) |
 | `kernel32:thread` | 907 tests, 0 failures | 3 failures | `CreateProcessA` (W6); NtQueryInformationThread classes 0, 1 and 12 on another process's thread answer ACCESS_DENIED |
@@ -770,7 +770,7 @@ Still open, and why:
 `scripts/dev/winetest-run.sh build-gcc-Release ntdll:thread kernel32:thread
 kernel32:process ntdll:exception` (2026-10-29):
 
-| Test | Wine on Linux | VibeOS | Where it ends |
+| Test | Wine on Linux | Giano OS | Where it ends |
 |---|---|---|---|
 | `ntdll:thread` | 23 tests, 0 failures | **20 tests, 3 failures, to its end** | - (two NOT_IMPLEMENTED, one INVALID_HANDLE from creating a thread in another process) |
 | `kernel32:thread` | 907 tests, 0 failures | 15 failures, no summary | CreateRemoteThread and DuplicateHandle (error 6) |
@@ -892,7 +892,7 @@ Three boots of `scripts/dev/winetest-run.sh build-gcc-Release kernel32:<test>
 ...`, because two tests hang and each took the rest of its boot with it. Every
 other test ends at once, at the first function nobody has written:
 
-| Test | Wine on Linux | VibeOS | Where it ends |
+| Test | Wine on Linux | Giano OS | Where it ends |
 |---|---|---|---|
 | `kernel32:actctx` | 3,195 tests | 0 tests, 1 skipped | skips itself: activation contexts are absent |
 | `kernel32:atom` | 1,049,715 tests | stops | `user32.dll.GetDesktopWindow` |
@@ -991,7 +991,7 @@ stopped them is not identified - left open, not closed.
 
 ### What the oracle says at the end of W7 (2026-10-31)
 
-| Test | Wine on Linux | VibeOS | Where it ends |
+| Test | Wine on Linux | Giano OS | Where it ends |
 |---|---|---|---|
 | `ntdll:thread` | 23 tests, 0 failures | **20 tests, 0 failures** | - |
 | `kernel32:thread` | 907 tests, 0 failures | **954 tests, 0 failures** | closed (WO-020) |

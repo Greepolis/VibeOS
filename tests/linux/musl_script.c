@@ -174,7 +174,7 @@ int main(int argc, char **argv) {
     refused("loop", ELOOP);
 
     /* The table, where there is one: no `#!`, run by its extension. */
-    if (access("/etc/vibeos/binfmt", R_OK) == 0) {
+    if (access("/etc/giano/binfmt", R_OK) == 0) {
         put("t.vsh", "echo \"vsh-ran-${args[0]}\"\n", 0755);
         prints("t.vsh", "vsh-ran-x\n");
         put("U.VSH", "echo \"upper-${args[0]}\"\n", 0755);

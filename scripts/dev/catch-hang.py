@@ -57,7 +57,7 @@ def main():
     attempts = int(sys.argv[2]) if len(sys.argv) > 2 else 10
 
     efi_root = os.path.join(build, "artifacts", "efi_root")
-    kernel_elf = os.path.join(efi_root, "EFI", "BOOT", "VIBEOSKR.ELF")
+    kernel_elf = os.path.join(efi_root, "EFI", "BOOT", "GIANOKR.ELF")
     ovmf = "/usr/share/OVMF/OVMF_CODE_4M.fd"
     if not os.path.exists(ovmf):
         ovmf = "/usr/share/ovmf/OVMF.fd"

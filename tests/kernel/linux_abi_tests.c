@@ -3059,13 +3059,13 @@ static void t_procdev(void) {
         const char *at;
         unsigned long long v[3];
 
-        n = read_whole("/proc/vibeos/counters", big, sizeof(big));
+        n = read_whole("/proc/giano/counters", big, sizeof(big));
         at = n > 0 ? strstr(big, "shootdown_4_n ") : 0;
         expect(at && sscanf(at, "shootdown_4_n %llu\nshootdown_4_ns %llu\nshootdown_4_max_ns %llu\n", &v[0], &v[1], &v[2]) == 3,
-               "/proc/vibeos/counters gives a time as three numbers");
+               "/proc/giano/counters gives a time as three numbers");
         vibeos_lat_shootdown(9, 70);
         vibeos_lat_shootdown(4, 50);
-        n = read_whole("/proc/vibeos/counters", big, sizeof(big));
+        n = read_whole("/proc/giano/counters", big, sizeof(big));
         at = n > 0 ? strstr(big, "shootdown_4_n ") : 0;
         if (at) {
             unsigned long long w[3];
@@ -3078,7 +3078,7 @@ static void t_procdev(void) {
                "and the caches' hits and misses");
     }
     n = read_whole("/proc/version", text, sizeof(text));
-    expect(n > 0 && strncmp(text, "Linux version 6.1.0-vibeos ", 27) == 0, "/proc/version agrees with uname");
+    expect(n > 0 && strncmp(text, "Linux version 6.1.0-giano ", 26) == 0, "/proc/version agrees with uname");
 
     /* /dev. */
     fd = SYS2(2, ustr("/dev/null"), 2 /* O_RDWR */);

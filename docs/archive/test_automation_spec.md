@@ -2,7 +2,7 @@
 
 ## 1. Purpose
 
-This document specifies the automated test system for VibeOS with a special requirement: test outputs must be useful both to human engineers and to an implementation agent working directly in the repository.
+This document specifies the automated test system for Giano OS with a special requirement: test outputs must be useful both to human engineers and to an implementation agent working directly in the repository.
 
 The automation must therefore provide:
 

@@ -540,7 +540,7 @@ static void compose_desktop(void) {
 
     fill_rect(g_back, 0, 0, g_w, g_h, COL_DESKTOP);
     fill_rect(g_back, 0, 0, g_w, 24u, COL_PANEL);
-    draw_text(g_back, 8u, 8u, "VibeOS", COL_TITLETXT);
+    draw_text(g_back, 8u, 8u, "Giano OS", COL_TITLETXT);
 
     fill_rect(g_back, g_win_x, g_win_y, g_win_w, g_win_h, COL_WINDOW);
     fill_rect(g_back, g_win_x, g_win_y, g_win_w, 20u, COL_TITLE);

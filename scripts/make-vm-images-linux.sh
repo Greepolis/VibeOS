@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Produce importable VibeOS VM images from a completed build tree.
+# Produce importable Giano OS VM images from a completed build tree.
 #
 #   esp.img   raw FAT16 UEFI EFI System Partition (boots in QEMU+OVMF)
 #   disk.img  raw boot disk: MBR, the ESP and the ext4 root (the .vdi/.vmdk/.ova)
@@ -86,8 +86,8 @@ fi
 
 if command -v qemu-img >/dev/null 2>&1; then
   echo "[VM-IMG] converting to VirtualBox (.vdi) and VMware (.vmdk)..."
-  qemu-img convert -f raw -O vdi  "$DISK" "$ART/vibeos.vdi"
-  qemu-img convert -f raw -O vmdk "$DISK" "$ART/vibeos.vmdk"
+  qemu-img convert -f raw -O vdi  "$DISK" "$ART/giano.vdi"
+  qemu-img convert -f raw -O vmdk "$DISK" "$ART/giano.vmdk"
 else
   echo "[VM-IMG] NOTE: qemu-img not found; skipping .vdi/.vmdk conversion"
 fi
@@ -104,9 +104,9 @@ if command -v xorriso >/dev/null 2>&1; then
   [ -f "$EFI_ROOT/startup.nsh" ] && cp "$EFI_ROOT/startup.nsh" "$ISO_ROOT/"
   cp "$ESP" "$ISO_ROOT/vibeos_esp.img"
   xorriso -as mkisofs \
-    -V VIBEOS -R -J -f \
+    -V GIANO_OS -R -J -f \
     -e vibeos_esp.img -no-emul-boot \
-    -o "$ART/vibeos.iso" "$ISO_ROOT" || exit 1
+    -o "$ART/giano.iso" "$ISO_ROOT" || exit 1
   rm -rf "$ISO_ROOT"
 else
   echo "[VM-IMG] NOTE: xorriso not found; skipping .iso (install xorriso to enable)"
@@ -122,4 +122,4 @@ if command -v qemu-img >/dev/null 2>&1; then
 fi
 
 echo "[VM-IMG] done. Artifacts in $ART:"
-ls -1 "$ART" | grep -E '^vibeos(\.(vdi|vmdk|iso|ova|vmx)|-disk1\.vmdk|_(esp|disk)\.img)$' || true
+ls -1 "$ART" | grep -E '^(giano\.(vdi|vmdk|iso|ova|vmx)|giano-disk1\.vmdk|vibeos_(esp|disk)\.img)$' || true

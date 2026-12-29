@@ -607,5 +607,5 @@ void linux_procfs_bind(vibeos_procfs_t *pf) {
     pf->entropy_avail = linux_entropy_avail;
     linux_inotify_limits(&pf->inotify_queued, &pf->inotify_instances, &pf->inotify_watches);
     pf->extra = linux_ipc_proc_files(&pf->extras);
-    pf->version = "Linux version " VIBEOS_LINUX_RELEASE " (vibeos@vibeos) (gcc) #1 SMP PREEMPT";
+    pf->version = "Linux version " VIBEOS_LINUX_RELEASE " (giano@giano) (gcc) #1 SMP PREEMPT";
 }

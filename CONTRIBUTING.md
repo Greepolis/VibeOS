@@ -2,7 +2,7 @@
 
 ## Current project phase
 
-VibeOS boots, runs on every core, and executes ring-3 programs through the Linux
+Giano OS boots, runs on every core, and executes ring-3 programs through the Linux
 system-call ABI. The architecture documents still lead, but code now decides
 whether they were right, so a change that contradicts a design document should
 correct the document rather than quietly diverge from it.

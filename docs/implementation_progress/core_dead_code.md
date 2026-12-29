@@ -100,7 +100,7 @@ were dead. But `vibeos_kmain` *calls* them. The question "who does the arch
 layer name" answers reachability only for the first hop.
 
 A transitive closure seeded from `vibeos_kmain` alone reaches **16 of the 18**.
-`kmain.c` holds the kernel CLI - the `vibeos>` prompt, `status`, `meminfo`,
+`kmain.c` holds the kernel CLI - the `giano>` prompt, `status`, `meminfo`,
 `log` - the boot log, and the boot-failure path. All of it runs.
 
 Acting on the earlier claim would have deleted the CLI.
@@ -153,7 +153,7 @@ So the measurement came first, and it went against integrating:
 
 | | |
 |---|---|
-| `kernel/core/syscall.c` | a `switch`, dispatching on VibeOS syscall numbers |
+| `kernel/core/syscall.c` | a `switch`, dispatching on Giano OS syscall numbers |
 | `arch_hw.c`'s Linux table | a `switch`, dispatching on Linux syscall numbers |
 
 Two switches. C4 wants a **table** - a syscall id mapped to the checks that

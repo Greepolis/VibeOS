@@ -30,8 +30,8 @@ python3 - "$got" <<'PY' || exit 1
 import json, sys
 t = json.loads(sys.argv[1])['partitiontable']
 want = [('esp', 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B', 64),
-        ('vibeos-a', '4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709', 768),
-        ('vibeos-b', '4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709', 768),
+        ('giano-a', '4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709', 768),
+        ('giano-b', '4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709', 768),
         ('data', '0FC63DAF-8483-4772-8E79-3D69D8477DE4', None)]
 def bad(r):
     print('reason=' + r); sys.exit(1)

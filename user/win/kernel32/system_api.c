@@ -289,7 +289,7 @@ BOOL32 GetComputerNameA(char *buf, uint32_t *size) {
  * none - and the two together; the last four ask the same of the machine
  * rather than of a cluster. */
 BOOL32 GetComputerNameExW(uint32_t format, uint16_t *buf, uint32_t *size) {
-    static const char host[] = "vibeos";
+    static const char host[] = "giano";
     const char *s = format > 7u ? 0 : (format & 3u) == 0u ? g_computer : (format & 3u) == 2u ? "" : host;
     uint32_t n = 0, i;
 

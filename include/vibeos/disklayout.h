@@ -4,14 +4,14 @@
 
 /* An installed disk's layout (docs/filesystems/hierarchy/f4.md step 1).
  *
- * One text file says it - /usr/lib/vibeos/disk-layout on the system,
+ * One text file says it - /usr/lib/giano/disk-layout on the system,
  * scripts/disk-layout.txt in the tree - and the installer, the build and the
  * boot gate all read that file, so there is no second copy to disagree with:
  *
  *     # name     type     size
  *     esp        esp      64M
- *     vibeos-a   system   768M
- *     vibeos-b   system   768M
+ *     giano-a   system   768M
+ *     giano-b   system   768M
  *     data       data     rest
  *
  * Sizes are K, M or G of 1024, or `rest` for the last entry. Every partition

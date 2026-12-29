@@ -1,6 +1,6 @@
 # The machine's half of M-261: hw_umount_one shuts the volume down, and
 # hw_mount_entry reopens it. The boot's self-test mounts the gate disk's
-# vibeos-data volume, writes, unmounts, mounts again and writes again.
+# giano-data volume, writes, unmounts, mounts again and writes again.
 #
 #  1. the unmount does not shut the volume down. Expect
 #     umount_did_not_shut_the_volume.

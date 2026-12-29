@@ -1,6 +1,6 @@
 # Case on the machine (hierarchy.md "Case", E4-030), broken in the reader. The
 # self-test writes /home/MixedCase.txt and reads it back as
-# /home/mIXEDcASE.TXT, and looks for /etc/vibeos/ROOT beside root; the gate
+# /home/mIXEDcASE.TXT, and looks for /etc/giano/ROOT beside root; the gate
 # reads both answers, which are the shell's arithmetic, off the program's
 # output lines.
 #

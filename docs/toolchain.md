@@ -131,7 +131,7 @@ powershell ./scripts/run-qemu.ps1 -BuildDir build -ImagePath build/artifacts/vib
 **Artifacts Generated**
 - `build/artifacts/vibeos_kernel.elf` kernel ELF image (loadable by bootloader)
 - `build/artifacts/efi_root/` bootable EFI media, including the ring-3 programs staged as `EFI/BOOT/*.ELF`
-- `build/artifacts/vibeos_esp.img`, `vibeos.iso`, `vibeos.vdi`, `vibeos.vmdk` importable images (see the README)
+- `build/artifacts/vibeos_esp.img`, `giano.iso`, `giano.vdi`, `giano.vmdk` importable images (see the README)
 - `build/artifacts/boot_manifest.txt` manifest of boot artifacts
 - `build/vibeos_kernel_tests.exe` host-side unit test executable
 - `artifacts/test-summary.json` structured test results for CI/agents

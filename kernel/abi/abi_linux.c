@@ -57,7 +57,7 @@ const vibeos_sys_entry_t *vibeos_linux_syscall_at(uint32_t index) {
 }
 
 #define LINUX_LOW_NUMBERS 512u    /* every Linux number implemented is below this */
-#define LINUX_HIGH_MAX 8u         /* VibeOS's own calls, outside the Linux number space */
+#define LINUX_HIGH_MAX 8u         /* Giano OS's own calls, outside the Linux number space */
 /* One a file of rows. 16 until L7 brought the count to 20: the refusal is a
  * panic at boot, and in the host tests a panic outside any call. */
 #define LINUX_TABLES_MAX 32u

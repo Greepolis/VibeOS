@@ -17,7 +17,7 @@
  *                   counted apart - the gate reports one being reached.
  *         REFUSED   no row, by decision; "errno" is the answer and "why" the
  *                   reason. Expected, counted, never a failure.
- * phase   NONE (done), NATIVE (VibeOS's own, 1000 and up), L1-L9, D, R
+ * phase   NONE (done), NATIVE (Giano OS's own, 1000 and up), L1-L9, D, R
  * errno   the Linux errno a row-less number returns: ENOSYS or EPERM; NONE when
  *         a row answers
  *
@@ -399,5 +399,5 @@ SYSCALL(458, listmount,               DEFERRED, D,     ENOSYS, "the new mount AP
 SYSCALL(459, lsm_get_self_attr,       DEFERRED, D,     ENOSYS, "no program in the corpus asks; revisit when one does")
 SYSCALL(460, lsm_set_self_attr,       DEFERRED, D,     ENOSYS, "no program in the corpus asks; revisit when one does")
 SYSCALL(461, lsm_list_modules,        DEFERRED, D,     ENOSYS, "no program in the corpus asks; revisit when one does")
-SYSCALL(1000, netctl,                  DONE,     NATIVE, NONE,   "VibeOS's own, outside the Linux number space")
-SYSCALL(1001, pageinfo,                DONE,     NATIVE, NONE,   "VibeOS's own, outside the Linux number space")
+SYSCALL(1000, netctl,                  DONE,     NATIVE, NONE,   "Giano OS's own, outside the Linux number space")
+SYSCALL(1001, pageinfo,                DONE,     NATIVE, NONE,   "Giano OS's own, outside the Linux number space")

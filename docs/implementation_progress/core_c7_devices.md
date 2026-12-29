@@ -189,7 +189,7 @@ and so did the other two ways of losing the boot volume (case 1, an empty
 device table; `io-device-fs.txt` case 1, a FAT driver that does not declare
 itself). The serial log says otherwise. With only AHCI bound the kernel printed
 `[BLK] boot volume on none`, ran the built-in init, finished userland at once and
-sat at `vibeos>`. Nothing was hung. The gate was waiting for a self-test that
+sat at `giano>`. Nothing was hung. The gate was waiting for a self-test that
 lives on the disk that was not there, and after 45 seconds of an idle prompt it
 called the quiet a wedge and sent `wedge_report` to look for a hung core.
 

@@ -30,7 +30,7 @@ Primary source documents already available in the repository:
 
 ### 1.1 System mission
 
-VibeOS is a new operating system built from scratch in C and C++. It targets modern x86_64 systems first, with a planned ARM64 path, and is designed to combine:
+Giano OS is a new operating system built from scratch in C and C++. It targets modern x86_64 systems first, with a planned ARM64 path, and is designed to combine:
 
 - a security-first execution model
 - low-overhead multicore performance
@@ -73,7 +73,7 @@ The system shall use a hybrid microkernel-inspired modular kernel with the follo
 
 ```text
 Applications
-  -> Native VibeOS apps
+  -> Native Giano OS apps
   -> Linux compatibility domain
   -> Windows compatibility domain
   -> Darwin/macOS-adjacent runtime domain
@@ -546,7 +546,7 @@ The native API is the only stable first-party contract. POSIX-like, Win32-like, 
 
 Supported runtime categories:
 
-- native VibeOS runtime
+- native Giano OS runtime
 - Linux compatibility runtime
 - Windows subsystem runtime
 - Darwin-oriented compatibility or guest-assist runtime
@@ -668,7 +668,7 @@ Subsystem boundaries are defined by:
 
 ### 14.2 Plugin and module policy
 
-VibeOS is extensible, but unrestricted in-kernel plugin models are not a design goal.
+Giano OS is extensible, but unrestricted in-kernel plugin models are not a design goal.
 
 Preferred extension mechanisms:
 

@@ -1,5 +1,5 @@
 /* SPDX-FileCopyrightText: 1999 Alexandre Julliard
- * SPDX-FileCopyrightText: 2026 The VibeOS contributors
+ * SPDX-FileCopyrightText: 2026 The Giano OS contributors
  * SPDX-License-Identifier: GPL-3.0-or-later AND LGPL-2.1-or-later */
 /* The exception runtime of our ntdll (docs/abi/windows.md W5 step 5).
  *

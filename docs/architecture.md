@@ -62,7 +62,7 @@ Disadvantages:
 
 ## Final decision
 
-VibeOS adopts a hybrid microkernel-inspired modular architecture.
+Giano OS adopts a hybrid microkernel-inspired modular architecture.
 
 ### Rationale
 
@@ -158,7 +158,7 @@ Planned next target:
 
 ## Compatibility architecture placement
 
-Compatibility is not implemented inside the core kernel ABI. Instead, VibeOS exposes kernel primitives that allow:
+Compatibility is not implemented inside the core kernel ABI. Instead, Giano OS exposes kernel primitives that allow:
 
 - Linux personality runtimes
 - Windows subsystem servers

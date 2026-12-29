@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Package a built VibeOS disk as a VM you can import by double-clicking.
+"""Package a built Giano OS disk as a VM you can import by double-clicking.
 
-    python3 scripts/make_ova.py <esp.img> <out-dir> [--name VibeOS]
+    python3 scripts/make_ova.py <esp.img> <out-dir> [--name "Giano OS"]
 
-Produces `vibeos.ova` (VirtualBox: File -> Import Appliance; VMware
-Workstation/Player: File -> Open) and `vibeos.vmx` alongside a plain VMDK for
+Produces `giano.ova` (VirtualBox: File -> Import Appliance; VMware
+Workstation/Player: File -> Open) and `giano.vmx` alongside a plain VMDK for
 people who would rather wire the VM up themselves.
 
 A .vdi or .vmdk on its own is a *disk*, not a machine: importing one still
 leaves you creating a VM, choosing a chipset, and - the step everybody misses -
-turning on EFI. VibeOS boots through UEFI and nothing else, so a VM left on the
+turning on EFI. Giano OS boots through UEFI and nothing else, so a VM left on the
 default BIOS firmware does not fail loudly, it sits at a blank screen. Carrying
 the firmware setting inside the appliance is the whole reason this file exists.
 
@@ -129,7 +129,7 @@ OVF_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
         </Boot>
         <!-- VirtualBox takes the adapter from here too. With none here it
              ignored the virtio Item above and gave the machine an Am79C973,
-             which VibeOS has no driver for. This is what the .vbox holds after
+             which Giano OS has no driver for. This is what the .vbox holds after
              "modifyvm nictype1 virtio". -->
         <Network>
           <Adapter slot="0" enabled="true" type="virtio">
@@ -172,7 +172,7 @@ config.version = "8"
 virtualHW.version = "14"
 displayName = "{name}"
 guestOS = "other-64"
-# UEFI, not BIOS. VibeOS has no legacy boot path, and on BIOS this VM shows a
+# UEFI, not BIOS. Giano OS has no legacy boot path, and on BIOS this VM shows a
 # blank screen rather than saying anything.
 firmware = "efi"
 numvcpus = "{cpus}"
@@ -186,7 +186,7 @@ ethernet0.connectionType = "nat"
 ethernet0.virtualDev = "vmxnet3"
 serial0.present = "TRUE"
 serial0.fileType = "file"
-serial0.fileName = "vibeos-serial.log"
+serial0.fileName = "giano-serial.log"
 # The serial line is where this system says what it is doing; without it a
 # failed boot is a blank window and nothing else.
 """
@@ -206,9 +206,15 @@ def sha256(path):
     return h.hexdigest()
 
 
+def slug(name):
+    """The files' name: the machine's first word, since "Giano OS" would put a
+    space in every one of them."""
+    return name.split()[0].lower()
+
+
 def build(esp, out_dir, name, cpus, memory):
     os.makedirs(out_dir, exist_ok=True)
-    disk_name = f"{name.lower()}-disk1.vmdk"
+    disk_name = f"{slug(name)}-disk1.vmdk"
     disk_path = os.path.join(out_dir, disk_name)
 
     # streamOptimized is the subformat OVF expects; a plain vmdk imports in
@@ -244,12 +250,12 @@ def build(esp, out_dir, name, cpus, memory):
                               disk_size=os.path.getsize(disk_path),
                               capacity=capacity, name=name,
                               cpus=cpus, memory=memory)
-    ovf_name = f"{name.lower()}.ovf"
+    ovf_name = f"{slug(name)}.ovf"
     ovf_path = os.path.join(out_dir, ovf_name)
     with open(ovf_path, "w", encoding="utf-8", newline="\n") as fp:
         fp.write(ovf)
 
-    mf_name = f"{name.lower()}.mf"
+    mf_name = f"{slug(name)}.mf"
     mf_path = os.path.join(out_dir, mf_name)
     with open(mf_path, "w", encoding="utf-8", newline="\n") as fp:
         fp.write(f"SHA256({ovf_name})= {sha256(ovf_path)}\n")
@@ -257,13 +263,13 @@ def build(esp, out_dir, name, cpus, memory):
 
     # Order matters: the descriptor must come first in the archive, because an
     # importer reads it to find out what the rest of the tar contains.
-    ova_path = os.path.join(out_dir, f"{name.lower()}.ova")
+    ova_path = os.path.join(out_dir, f"{slug(name)}.ova")
     with tarfile.open(ova_path, "w", format=tarfile.USTAR_FORMAT) as tar:
         for member, path in ((ovf_name, ovf_path), (mf_name, mf_path),
                              (disk_name, disk_path)):
             tar.add(path, arcname=member)
 
-    vmx_path = os.path.join(out_dir, f"{name.lower()}.vmx")
+    vmx_path = os.path.join(out_dir, f"{slug(name)}.vmx")
     with open(vmx_path, "w", encoding="utf-8", newline="\n") as fp:
         fp.write(VMX_TEMPLATE.format(name=name, cpus=cpus, memory=memory,
                                      disk_name=disk_name))
@@ -275,7 +281,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("esp")
     ap.add_argument("out_dir")
-    ap.add_argument("--name", default="VibeOS")
+    ap.add_argument("--name", default="Giano OS")
     ap.add_argument("--cpus", type=int, default=4)
     ap.add_argument("--memory", type=int, default=1024)
     args = ap.parse_args()

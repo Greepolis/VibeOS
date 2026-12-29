@@ -3,7 +3,7 @@
 See [visual-mockups.md](visual-mockups.md) for drawn screen compositions and
 component states. This document defines the intended user-visible desktop. It
 is a specification for the implementing agent and design review, not a
-screenshot of a finished product. Preserve the existing VibeOS blue/graphite
+screenshot of a finished product. Preserve the existing Giano OS blue/graphite
 identity while replacing the one-window bring-up layout with a cohesive
 workspace.
 
@@ -49,7 +49,7 @@ transparent glass effects on the software framebuffer path.
 
 - Height: 40 logical pixels at 1x; content is vertically centered and never
   overlaps notches/edge constraints if those appear on future hardware.
-- Left: VibeOS identity and active application/workspace context. The launcher
+- Left: Giano OS identity and active application/workspace context. The launcher
   is available from the bottom taskbar and the `Super` shortcut.
 - Center: workspace switcher; application launch/running state belongs to the
   taskbar, not this panel.

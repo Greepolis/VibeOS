@@ -134,7 +134,7 @@ const vibeos_boot_info_t *g_saved_boot_info;
  * that until M-198 did (M-361). entry.s passes this one. */
 vibeos_kernel_t vibeos_kernel_object;
 
-/* A native root with /etc/vibeos/services: init runs that manifest rather
+/* A native root with /etc/giano/services: init runs that manifest rather
  * than the boot gate's self-test, and the kernel feeds it nothing. So is one
  * that lost the manifest and does not carry the self-test: init runs login
  * there (M-303), and the script typed into it would be names and passwords. */
@@ -145,10 +145,10 @@ static int hw_root_is_production(void) {
      * (M-214). It was taken for a self-test before being asked, so an installed
      * machine whose root would not mount had a script that writes, moves and
      * removes files typed at it, on the one volume it still had. */
-    if (vibeos_fs_lookup(g_rootfs, "/etc/vibeos/services", &node) == 0 && !node.is_dir) {
+    if (vibeos_fs_lookup(g_rootfs, "/etc/giano/services", &node) == 0 && !node.is_dir) {
         return 1;
     }
-    return vibeos_fs_lookup(g_rootfs, "/usr/lib/vibeos/test/SELFTEST.ELF", &node) != 0;
+    return vibeos_fs_lookup(g_rootfs, "/usr/lib/giano/test/SELFTEST.ELF", &node) != 0;
 }
 
 /* Asked once, before anything runs: the self-test writes the manifest its next
@@ -196,7 +196,7 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
      * path is exercised on the non-interactive CI console; real keystrokes fill
      * the same ring on hardware. */
     /* Only on a self-test boot. A root that says what init runs
-     * (/etc/vibeos/services, the rule init itself uses) is a system for
+     * (/etc/giano/services, the rule init itself uses) is a system for
      * people, and typing the self-test's script into its shell ran the test
      * commands in front of whoever booted it (E4-023). */
     if (hw_production_root()) {
@@ -210,28 +210,28 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
                                   "ls DOCS\n"
                                   "write TMP.TXT scratch\b\b\bch\n"  /* backspace editing */
                                   "rm TMP.TXT\n"
-                                  "/usr/lib/vibeos/test/TASK.ELF\n"
+                                  "/usr/lib/giano/test/TASK.ELF\n"
                                   "net\n"
                                   "ping 10.0.2.2\n"
-                                  "/usr/lib/vibeos/test/NET.ELF\n"
-                                  "/usr/lib/vibeos/test/MUSL.ELF\n"
-                                  "/usr/lib/vibeos/test/PIE.ELF\n"
-                                  "/usr/lib/vibeos/test/DYN.ELF\n"
-                                  "/usr/lib/vibeos/test/THREADS.ELF\n"
-                                  "/usr/lib/vibeos/test/TFORK.ELF\n"
-                                  "/usr/lib/vibeos/test/EVENTS.ELF\n"
+                                  "/usr/lib/giano/test/NET.ELF\n"
+                                  "/usr/lib/giano/test/MUSL.ELF\n"
+                                  "/usr/lib/giano/test/PIE.ELF\n"
+                                  "/usr/lib/giano/test/DYN.ELF\n"
+                                  "/usr/lib/giano/test/THREADS.ELF\n"
+                                  "/usr/lib/giano/test/TFORK.ELF\n"
+                                  "/usr/lib/giano/test/EVENTS.ELF\n"
                                   /* SIGNAL, login, vsh's job control
                                    * and both builds of FinalCommander, side by
                                    * side (2026-12-06): see
                                    * tests/selftest/pty-group.sh. */
-                                  "/usr/bin/busybox sh /usr/lib/vibeos/test/PTYGRP.SH\n"
+                                  "/usr/bin/busybox sh /usr/lib/giano/test/PTYGRP.SH\n"
                                   /* vsh running a script whose every answer
                                    * the gate compares (docs/shell/s4.md). */
-                                  "/usr/bin/vsh /usr/lib/vibeos/test/EXEC.VSH /usr/bin/vsh\n"
+                                  "/usr/bin/vsh /usr/lib/giano/test/EXEC.VSH /usr/bin/vsh\n"
                                   /* A script's interpreter (docs/shell/s5.md). */
-                                  "/usr/lib/vibeos/test/SCRIPTT.ELF\n"
+                                  "/usr/lib/giano/test/SCRIPTT.ELF\n"
                                   /* bash, if this image was built with it. */
-                                  "/usr/bin/bash /usr/lib/vibeos/test/BASHT.SH\n"
+                                  "/usr/bin/bash /usr/lib/giano/test/BASHT.SH\n"
                                   /* The NT personality's first program
                                    * (docs/abi/windows.md W1): a PE image,
                                    * exec'd by this Linux-ABI shell like any
@@ -256,7 +256,7 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
                                    * empties the page cache, and the BusyBox
                                    * commands after it are what give the exec
                                    * cache audit something to compare. */
-                                  "/usr/lib/vibeos/test/SVC_RECL.ELF\n"
+                                  "/usr/lib/giano/test/SVC_RECL.ELF\n"
                                   "/usr/bin/busybox echo BUSYBOX_ECHO_OK\n"
                                   "/usr/bin/busybox cat DOCS/NOTES.TXT\n"
                                   "/usr/bin/busybox ls /usr/bin\n"
@@ -271,19 +271,19 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
                                    * build's mkfs.ext4 put there, and leave a
                                    * file the gate reads back with debugfs after
                                    * e2fsck has judged the volume. */
-                                  "cat /etc/vibeos/root\n"
+                                  "cat /etc/giano/root\n"
                                   "echo ROOT_WRITE_OK > /var/tmp/written-by-the-guest\n"
                                   /* F3 step 1: what the gate's second boot
                                    * on this disk reads back - and the
                                    * manifest that makes it a short one. */
-                                  "/bin/sh /usr/lib/vibeos/test/persist.sh\n"
+                                  "/bin/sh /usr/lib/giano/test/persist.sh\n"
                                   /* Case (hierarchy.md, E4-030): /home is
                                    * casefolded, so a file written under one
                                    * spelling reads back under another; /etc is
                                    * not, so ROOT is not root. Both answers are
                                    * the shell's arithmetic, not the typed text. */
                                   "echo CASEFOLD_$((3+4)) > /home/MixedCase.txt && cat /home/mIXEDcASE.TXT\n"
-                                  "cat /etc/vibeos/ROOT 2>/dev/null || echo CASE_SENSITIVE_$((5+6))\n"
+                                  "cat /etc/giano/ROOT 2>/dev/null || echo CASE_SENSITIVE_$((5+6))\n"
                                   /* /run and /dev/shm are tmpfs (hierarchy
                                    * F1): a file written to each and read
                                    * back, and the gate checks afterwards
@@ -325,8 +325,8 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
                                    * second write is the check - an unmounted
                                    * volume was shut down, and takes writes
                                    * again only if the mount reopened it. */
-                                  "mount -t ext4 LABEL=vibeos-data /mnt && echo one > /mnt/a && umount /mnt && "
-                                  "mount -t ext4 LABEL=vibeos-data /mnt && echo two >> /mnt/a && "
+                                  "mount -t ext4 LABEL=giano-data /mnt && echo one > /mnt/a && umount /mnt && "
+                                  "mount -t ext4 LABEL=giano-data /mnt && echo two >> /mnt/a && "
                                   "echo DATA_$((4*4))_$(cat /mnt/a | tr '\\n' _) && umount /mnt\n"
                                   /* Job control (docs/shell/s1.md step 1): a
                                    * background job stopped by SIGTSTP, which

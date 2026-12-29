@@ -8,7 +8,7 @@ set(LEGACY_BOOT_IMAGE "${ARTIFACTS_DIR}/vibeos_boot.img")
 set(EFI_ROOT_DIR "${ARTIFACTS_DIR}/efi_root")
 set(EFI_BOOT_DIR "${EFI_ROOT_DIR}/EFI/BOOT")
 set(EFI_BOOTX64 "${EFI_BOOT_DIR}/BOOTX64.EFI")
-set(EFI_KERNEL "${EFI_BOOT_DIR}/VIBEOSKR.ELF")
+set(EFI_KERNEL "${EFI_BOOT_DIR}/GIANOKR.ELF")
 set(EFI_STARTUP_NSH "${EFI_ROOT_DIR}/startup.nsh")
 set(EFI_ARCHIVE "${ARTIFACTS_DIR}/vibeos_efi_root.tar")
 
@@ -184,7 +184,7 @@ if(EXISTS "${USER_TASK_ELF}")
 endif()
 
 # An unmodified static Linux binary, if the build produced one. Nothing in it
-# was written for VibeOS: it is a normal Linux program compiled by musl-gcc,
+# was written for Giano OS: it is a normal Linux program compiled by musl-gcc,
 # and running it is the point of the whole Linux-ABI effort.
 set(MUSL_ELF "${CMAKE_BINARY_DIR}/musl_hello")
 if(EXISTS "${MUSL_ELF}")
@@ -194,7 +194,7 @@ endif()
 
 # The same program built position-independent. An ET_DYN executable is placed
 # by the loader rather than by the file, so this is the one that says whether
-# VibeOS can do the placing.
+# Giano OS can do the placing.
 set(PIE_ELF "${CMAKE_BINARY_DIR}/musl_pie")
 if(EXISTS "${PIE_ELF}")
     file(COPY_FILE "${PIE_ELF}" "${EFI_BOOT_DIR}/PIE.ELF" ONLY_IF_DIFFERENT)
@@ -289,11 +289,11 @@ nobody:x:65534:
 # /etc/hosts and /etc/resolv.conf (docs/abi/ L5 step 4): what a C library's
 # getaddrinfo reads before it asks anybody. Without resolv.conf musl asks
 # 127.0.0.1, where nothing answers; 10.0.2.3 is QEMU's user network's resolver,
-# which asks the host's. "vibeos-host" is the host as the guest sees it, so a
+# which asks the host's. "giano-host" is the host as the guest sees it, so a
 # program can name it without a DNS server.
 file(WRITE "${EFI_ROOT_DIR}/etc/hosts"
 "127.0.0.1 localhost
-10.0.2.2 vibeos-host
+10.0.2.2 giano-host
 ")
 file(WRITE "${EFI_ROOT_DIR}/etc/resolv.conf"
 "nameserver 10.0.2.3
@@ -448,7 +448,7 @@ file(SIZE "${EFI_KERNEL}" KERNEL_SIZE)
 file(SIZE "${EFI_STARTUP_NSH}" STARTUP_NSH_SIZE)
 file(SIZE "${EFI_ARCHIVE}" ARCHIVE_SIZE)
 file(WRITE "${BOOT_MANIFEST}"
-    "VibeOS Boot Artifacts Manifest\n"
+    "Giano OS Boot Artifacts Manifest\n"
     "Generated (UTC): ${BOOT_ARTIFACTS_GENERATED_UTC}\n"
     "\n"
     "[legacy]\n"

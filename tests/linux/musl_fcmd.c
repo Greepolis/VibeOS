@@ -84,7 +84,7 @@ static void fail(const char *what) {
                 }
             }
             vis[n] = 0;
-            printf("FCMD_TEXT has_vibeos=%d text=[%s]\n", strstr(vis, "vibeos") != 0,
+            printf("FCMD_TEXT has_name=%d text=[%s]\n", strstr(vis, "giano") != 0,
                    n > 600u ? vis + n - 600u : vis);
         }
         /* Each of its threads, as /proc has it: one parked for good beside

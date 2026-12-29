@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Signals, from a real Linux program built against a real C library.
  *
- * Written against Linux, not against VibeOS: it uses sigaction and raise the
+ * Written against Linux, not against Giano OS: it uses sigaction and raise the
  * way any program would, and the C library supplies the return trampoline the
  * kernel has to jump back through. That is the point - a signal implementation
  * that only satisfies a hand-written test proves very little, because the hard

@@ -58,7 +58,7 @@ crash record says so outright: `exe=/EFI/BOOT/SVC_CRSH.ELF`.
 
 CLAUDE.md names this exact mistake - "check which program the task was running
 before believing an address" - and it was made anyway, on a project where every
-VibeOS-native program links at the same base. The crash recorder existed the
+Giano OS-native program links at the same base. The crash recorder existed the
 whole time and answers it in one line.
 
 So the honest state of the `svc-press` wedge is that four explanations are now

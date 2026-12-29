@@ -31,7 +31,7 @@ Without a row, by phase:
 | D - deferred | 50 |
 | R - refused | 34 |
 
-A `partial` row names its gap and the phase that closes it. VibeOS's own two
+A `partial` row names its gap and the phase that closes it. Giano OS's own two
 calls, outside the Linux number space, are listed last.
 
 | Nr | Syscall | State | Phase | Errno | Row | Note |
@@ -409,5 +409,5 @@ calls, outside the Linux number space, are listed last.
 | 459 | `lsm_get_self_attr` | deferred | D | ENOSYS |  | no program in the corpus asks; revisit when one does |
 | 460 | `lsm_set_self_attr` | deferred | D | ENOSYS |  | no program in the corpus asks; revisit when one does |
 | 461 | `lsm_list_modules` | deferred | D | ENOSYS |  | no program in the corpus asks; revisit when one does |
-| 1000 | `netctl` | done | NATIVE | - | `net.c` | VibeOS's own, outside the Linux number space |
-| 1001 | `pageinfo` | done | NATIVE | - | `mm.c` | VibeOS's own, outside the Linux number space |
+| 1000 | `netctl` | done | NATIVE | - | `net.c` | Giano OS's own, outside the Linux number space |
+| 1001 | `pageinfo` | done | NATIVE | - | `mm.c` | Giano OS's own, outside the Linux number space |

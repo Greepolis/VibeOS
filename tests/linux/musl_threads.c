@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Threads, through a real C library.
  *
- * Written against POSIX, not against VibeOS: pthread_create becomes clone()
+ * Written against POSIX, not against Giano OS: pthread_create becomes clone()
  * with CLONE_VM|CLONE_THREAD and the rest, and pthread_join sleeps on a futex
  * until the exiting thread's kernel-side clear_child_tid write wakes it.
  *
@@ -291,7 +291,7 @@ static volatile int xproc_word;
  * with an argument that makes it answer one question and exit. */
 static void *exec_worker(void *arg)
 {
-    char *const args[] = { (char *)"/usr/lib/vibeos/test/THREADS.ELF",
+    char *const args[] = { (char *)"/usr/lib/giano/test/THREADS.ELF",
                            (char *)"exec-probe", 0 };
 
     (void)arg;
@@ -1151,7 +1151,7 @@ int main(int argc, char **argv)
             pthread_mutex_init(robust, &ma);
             pid = fork();
             if (pid == 0) {
-                char *const args[] = { (char *)"/usr/lib/vibeos/test/THREADS.ELF", (char *)"exec-probe", 0 };
+                char *const args[] = { (char *)"/usr/lib/giano/test/THREADS.ELF", (char *)"exec-probe", 0 };
 
                 pthread_mutex_lock(robust);
                 execv(args[0], args);
@@ -1257,7 +1257,7 @@ int main(int argc, char **argv)
      * probe, whose answer is 23. */
     {
         static char vfork_stack[16384] __attribute__((aligned(16)));
-        char *const args[] = { (char *)"/usr/lib/vibeos/test/THREADS.ELF", (char *)"exec-probe", 0 };
+        char *const args[] = { (char *)"/usr/lib/giano/test/THREADS.ELF", (char *)"exec-probe", 0 };
         int status = 0, ok = 1;
         pid_t pid;
 

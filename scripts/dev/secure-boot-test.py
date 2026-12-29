@@ -54,17 +54,17 @@ def foreign_signature(boot):
 # in the log, what must not)
 CASES = {
     "as_built": (lambda b: None, True,
-                 [ON, "AUTH file=VIBEOSKR.ELF result=ok action=use",
+                 [ON, "AUTH file=GIANOKR.ELF result=ok action=use",
                   "AUTH file=INIT.ELF result=ok action=use", STARTED], []),
-    "kernel_changed": (lambda b: flip(os.path.join(b, "VIBEOSKR.ELF")), True,
-                       [ON, "AUTH file=VIBEOSKR.ELF result=content_mismatch action=refuse"],
+    "kernel_changed": (lambda b: flip(os.path.join(b, "GIANOKR.ELF")), True,
+                       [ON, "AUTH file=GIANOKR.ELF result=content_mismatch action=refuse"],
                        [STARTED]),
     "init_changed": (lambda b: flip(os.path.join(b, "INIT.ELF")), True,
                      [ON, "AUTH file=INIT.ELF result=content_mismatch action=refuse"], [STARTED]),
-    "no_signature": (lambda b: os.remove(os.path.join(b, "VIBEOS.SIG")), True,
-                     [ON, "AUTH file=VIBEOSKR.ELF result=no_signature action=refuse"], [STARTED]),
+    "no_signature": (lambda b: os.remove(os.path.join(b, "GIANO.SIG")), True,
+                     [ON, "AUTH file=GIANOKR.ELF result=no_signature action=refuse"], [STARTED]),
     "other_key": (foreign_signature, True,
-                  [ON, "AUTH file=VIBEOSKR.ELF result=bad_signature action=refuse"], [STARTED]),
+                  [ON, "AUTH file=GIANOKR.ELF result=bad_signature action=refuse"], [STARTED]),
     # The firmware's half: it never starts a loader nobody signed.
     "loader_unsigned": (lambda b: None, False, ["BdsDxe"], ["[BOOT] BL_EFI_OK"]),
 }
@@ -77,7 +77,7 @@ def run(name, build):
     try:
         boot = os.path.join(tmp, "esp", "EFI", "BOOT")
         os.makedirs(boot)
-        for n in ("BOOTX64.EFI", "VIBEOSKR.ELF", "INIT.ELF", "VIBEOS.SIG"):
+        for n in ("BOOTX64.EFI", "GIANOKR.ELF", "INIT.ELF", "GIANO.SIG"):
             shutil.copy(os.path.join(src, n), boot)
         if signed:
             loader = os.path.join(boot, "BOOTX64.EFI")

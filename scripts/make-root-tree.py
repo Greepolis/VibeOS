@@ -12,12 +12,12 @@ ESP alone is what the firmware and the kernel read from it themselves: the
 loader, the kernel, the loop images and the swap file. Every directory the
 hierarchy names is made, empty where nothing goes yet.
 
---marker writes /etc/vibeos/root, which the boot gate reads back to prove the
+--marker writes /etc/giano/root, which the boot gate reads back to prove the
 guest is reading this volume and not another one.
 
 --production is the tree an image for people carries (E4-023): no test
 programs, no /corpus fixtures, no Windows test programs (/win), and an
-/etc/vibeos/services that has init start the shell and nothing else. Without
+/etc/giano/services that has init start the shell and nothing else. Without
 that file init runs its built-in table, which is the boot gate's self-test -
 two minutes of stress before a prompt, on every boot of every VM image, until
 this flag existed. hierarchy.md: "A production build MUST omit them."
@@ -45,7 +45,7 @@ import sys
 
 # The hierarchy's directories (hierarchy.md). /dev, /proc, /run and /tmp are
 # mount points.
-ROOT_TREE_DIRS = ("boot/efi", "dev", "etc/vibeos", "home", "mnt", "opt", "proc", "root",
+ROOT_TREE_DIRS = ("boot/efi", "dev", "etc/giano", "home", "mnt", "opt", "proc", "root",
                   "run", "sys", "tmp", "usr/bin", "usr/lib/windows", "usr/share",
                   "var/cache", "var/lib/windows", "var/log", "var/tmp")
 
@@ -55,7 +55,7 @@ ALIASES = (("lib", "usr/lib"), ("lib64", "usr/lib"), ("bin", "usr/bin"),
 
 # What the firmware and the kernel read from the ESP themselves, so not a
 # program for /usr/bin.
-ESP_ONLY = ("VIBEOSKR.ELF", "VIBEOS.SIG", "SWAPFILE.BIN")
+ESP_ONLY = ("GIANOKR.ELF", "GIANO.SIG", "SWAPFILE.BIN")
 
 # Where each program lives on the root (docs/shell/s3.md, E4-021). The ESP's
 # names are 8.3 and stay; on the root, the system's programs have the names
@@ -73,10 +73,10 @@ SYSTEM_PROGRAMS = {
     "E2FSCK.ELF": "usr/bin/e2fsck",
     "MKE2FS.ELF": "usr/bin/mke2fs",
     # The installer's table writer (hierarchy F4 step 2).
-    "VGPT.ELF": "usr/bin/vibeos-gpt",
-    "INIT.ELF": "usr/lib/vibeos/init",
+    "VGPT.ELF": "usr/bin/giano-gpt",
+    "INIT.ELF": "usr/lib/giano/init",
 }
-TEST_DIR = "usr/lib/vibeos/test"
+TEST_DIR = "usr/lib/giano/test"
 
 # F3 step 1 (docs/filesystems/hierarchy/f3.md): what one boot writes and the
 # next boot on the same disk reads back. The self-test runs it once, with no
@@ -93,7 +93,7 @@ CUT_RANGE = 250
 PERSIST_SCRIPT = """# Written by make-root-tree.py: F3 step 1, docs/filesystems/hierarchy/f3.md
 P=/var/lib/persist
 if [ ! -e $P/state ]; then
-    mkdir -p $P /usr/local/persist /home/persist /etc/vibeos
+    mkdir -p $P /usr/local/persist /home/persist /etc/giano
     echo first > /etc/persist.conf
     echo second > /etc/persist.conf.new
     mv /etc/persist.conf.new /etc/persist.conf
@@ -106,7 +106,7 @@ if [ ! -e $P/state ]; then
     echo home > /home/persist/doc
     # Named sh: init gives a service its name as argv[0], and BusyBox is
     # whichever applet argv[0] names - "persist" was none, exit 127.
-    echo "sh /bin/sh 0 1 /usr/lib/vibeos/test/persist.sh" > /etc/vibeos/services
+    echo "sh /bin/sh 0 1 /usr/lib/giano/test/persist.sh" > /etc/giano/services
     sync
     echo PERSIST_WRITTEN_$((1+1))
     exit 0
@@ -123,9 +123,9 @@ bad=
 echo PERSIST_CHECK bad=${bad:-none}
 # F3 step 5: the second boot cuts the power under a write-heavy load, once.
 # The point is a count of the root disk's writes, chosen here and printed, or
-# read from /etc/vibeos/cut-at to replay one. $P/cut says it was done, so the
+# read from /etc/giano/cut-at to replay one. $P/cut says it was done, so the
 # boot after the cut only checks.
-C=/usr/lib/vibeos/test/CUTARM.ELF
+C=/usr/lib/giano/test/CUTARM.ELF
 if [ ! -e $P/cut ] && [ -x $C ]; then
     # The disk the root is on: one the kernel is using - it refuses a
     # writer, EBUSY - that is not the log disk, whose sector 0 is its label.
@@ -140,7 +140,7 @@ if [ ! -e $P/cut ] && [ -x $C ]; then
         D=$d
         break
     done
-    at=$(cat /etc/vibeos/cut-at 2>/dev/null)
+    at=$(cat /etc/giano/cut-at 2>/dev/null)
     [ -n "$at" ] || at=$((RANDOM % CUT_RANGE + 1))
     echo $at > $P/cut
     sync
@@ -164,13 +164,13 @@ fi
 """
 
 # The installer (docs/filesystems/hierarchy/f4.md step 2): puts the system an
-# install medium carries in /usr/lib/vibeos/install onto a disk, as
-# /usr/lib/vibeos/disk-layout lays it out - the GPT by vibeos-gpt, the ESP and
+# install medium carries in /usr/lib/giano/install onto a disk, as
+# /usr/lib/giano/disk-layout lays it out - the GPT by giano-gpt, the ESP and
 # system slot A copied from their images, the data volume made here. Every
 # system has it; only an install medium has the images it copies.
 INSTALL_SCRIPT = """#!/bin/sh
-# vibeos-install <disk>|auto - written by make-root-tree.py (F4 step 2)
-P=/usr/lib/vibeos/install
+# giano-install <disk>|auto - written by make-root-tree.py (F4 step 2)
+P=/usr/lib/giano/install
 say() { echo "INSTALL $*"; }
 fail() { say "failed=$1"; exit 1; }
 D=${1:-}
@@ -196,7 +196,7 @@ for f in esp.img system.img; do
     [ -r $P/$f ] || fail no_payload:$f
 done
 say disk=$D
-vibeos-gpt "$D" /usr/lib/vibeos/disk-layout || fail table
+giano-gpt "$D" /usr/lib/giano/disk-layout || fail table
 case $D in *[0-9]) S=${D}p ;; *) S=$D ;; esac
 for n in 1 2 4; do
     [ -b $S$n ] || fail no_partition:$S$n
@@ -212,7 +212,7 @@ same $P/system.img ${S}2 || fail system_differs
 say system=ok
 # By path: BusyBox's shell runs its own applet for a bare name it has, and
 # its mke2fs makes ext2 and knows no -t.
-/usr/bin/mke2fs -q -F -t ext4 -L vibeos-data ${S}4 || fail data
+/usr/bin/mke2fs -q -F -t ext4 -L giano-data ${S}4 || fail data
 say data=ok
 sync
 say done disk=$D
@@ -261,6 +261,15 @@ USER_NAME = "vibe"
 USER_ID = 1000
 
 
+# What a program reads to learn which system this is, as on any Linux.
+OS_RELEASE = """\
+NAME="Giano OS"
+ID=giano
+VERSION_ID=0.1.0
+PRETTY_NAME="Giano OS 0.1.0"
+"""
+
+
 def write_accounts(out, production):
     """A production root has root alone, so the first boot asks for one
     password. The second user is the gate's: what it is for is being refused
@@ -270,7 +279,7 @@ def write_accounts(out, production):
     with open(os.path.join(out, "etc", "passwd"), "w", newline="\n") as f:
         f.write("root:x:0:0:root:/root:/usr/bin/vsh\n")
         if user:
-            f.write("%s:x:%d:%d:VibeOS user:/home/%s:/usr/bin/vsh\n" % (USER_NAME, USER_ID, USER_ID, USER_NAME))
+            f.write("%s:x:%d:%d:Giano OS user:/home/%s:/usr/bin/vsh\n" % (USER_NAME, USER_ID, USER_ID, USER_NAME))
     with open(os.path.join(out, "etc", "group"), "w", newline="\n") as f:
         f.write("root:x:0:\n")
         if user:
@@ -281,7 +290,7 @@ def write_accounts(out, production):
             f.write("%s:%s:20000:0:99999:7:::\n" % (USER_NAME, h))
     os.makedirs(os.path.join(out, "home", USER_NAME) if user else os.path.join(out, "home"), exist_ok=True)
     # What runs a script with no #! (docs/shell/s5.md).
-    with open(os.path.join(out, "etc", "vibeos", "binfmt"), "w", newline="\n") as f:
+    with open(os.path.join(out, "etc", "giano", "binfmt"), "w", newline="\n") as f:
         sh = "/usr/bin/bash" if os.path.exists(os.path.join(out, "usr", "bin", "bash")) else "/bin/sh"
         f.write("# .extension interpreter\n.vsh /usr/bin/vsh\n.sh %s\n" % sh)
 
@@ -340,18 +349,24 @@ def make(efi_root, out, marker, production):
     if production and not os.path.exists(os.path.join(out, "usr", "bin", "login")):
         raise SystemExit("make-root-tree: a production root needs login (musl-gcc was not there to build it)")
     write_accounts(out, production)
-    with open(os.path.join(out, "usr", "bin", "vibeos-install"), "w", newline="\n") as f:
+    with open(os.path.join(out, "etc", "os-release"), "w", newline="\n") as f:
+        f.write(OS_RELEASE)
+    # What login prints before a session's first prompt.
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "banner.txt"), newline=None) as src:
+        with open(os.path.join(out, "etc", "giano", "banner"), "w", newline="\n") as f:
+            f.write(src.read())
+    with open(os.path.join(out, "usr", "bin", "giano-install"), "w", newline="\n") as f:
         f.write(INSTALL_SCRIPT)
-    os.makedirs(os.path.join(out, "usr", "lib", "vibeos"), exist_ok=True)
+    os.makedirs(os.path.join(out, "usr", "lib", "giano"), exist_ok=True)
     shutil.copy2(os.path.join(os.path.dirname(os.path.abspath(__file__)), "disk-layout.txt"),
-                 os.path.join(out, "usr", "lib", "vibeos", "disk-layout"))
+                 os.path.join(out, "usr", "lib", "giano", "disk-layout"))
     if marker:
-        with open(os.path.join(out, "etc", "vibeos", "root"), "w") as f:
+        with open(os.path.join(out, "etc", "giano", "root"), "w") as f:
             f.write("VIBEOS_ROOT_MARKER\n")
         with open(os.path.join(out, TEST_DIR, "persist.sh"), "w", newline="\n") as f:
             f.write(PERSIST_SCRIPT.replace("CUT_RANGE", str(CUT_RANGE)))
     if production:
-        with open(os.path.join(out, "etc", "vibeos", "services"), "w") as f:
+        with open(os.path.join(out, "etc", "giano", "services"), "w") as f:
             f.write(PRODUCTION_SERVICES)
     normalise_modes(out)
 
@@ -390,7 +405,7 @@ def normalise_modes(out):
 
 # What the firmware and the kernel read from the ESP. The kernel's loop
 # images (*.IMG) are the boot gate's, and only --test-images keeps them.
-ESP_FILES = ("BOOTX64.EFI", "VIBEOSKR.ELF", "VIBEOS.SIG", "INIT.ELF", "SWAPFILE.BIN")
+ESP_FILES = ("BOOTX64.EFI", "GIANOKR.ELF", "GIANO.SIG", "INIT.ELF", "SWAPFILE.BIN")
 
 
 def make_esp(efi_root, out, test_images):

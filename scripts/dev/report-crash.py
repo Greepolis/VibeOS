@@ -6,7 +6,7 @@ The idea is the one every desktop OS has: when something dies, offer to send a
 report, and keep the reports together so a pattern is visible. Three rules make
 that useful here rather than noisy.
 
-**The guest never sends anything.** VibeOS does not phone home. It writes a
+**The guest never sends anything.** Giano OS does not phone home. It writes a
 crash record to its console and stops there; this runs on the host, on an
 explicit command, on a log somebody chose to hand it. An operating system that
 uploads on its own is a different kind of thing from one with a bug reporter,
@@ -137,7 +137,7 @@ def parse_crashes(text):
             "vector": None, "rip": None,
             "stress": what,
             "dump": "\n".join(f.strip() for f in fails) +
-                    (f"\n\nreplay: /usr/lib/vibeos/test/SVC_STRS.ELF {seed.group(1)}"
+                    (f"\n\nreplay: /usr/lib/giano/test/SVC_STRS.ELF {seed.group(1)}"
                      if seed else ""),
         })
 

@@ -1,6 +1,6 @@
 # Accessibility
 
-VibeOS is a research kernel maintained by one person. This file states what can
+Giano OS is a research kernel maintained by one person. This file states what can
 be used without barriers today, what cannot, and how to tell us about a barrier.
 It describes the current state of `main` honestly, not a target.
 
@@ -17,7 +17,7 @@ experiment and is not yet held to the same standard (see below).
 | --- | --- | --- |
 | Documentation (the mdBook site built from `docs/`) | Any browser | Plain HTML with headings, tables and text. Works with screen readers, browser zoom and the reader's own fonts and colours. mdBook's light and dark themes are both available. |
 | Repository, issues and pull requests | GitHub | GitHub's own accessibility applies. Diagrams in the docs are described in the surrounding text, not only drawn. |
-| Serial console and kernel CLI | A terminal on the host (QEMU `-serial stdio`, or any serial client) | Plain text, line by line, with no colour codes required to understand the output. Readable through the host terminal's screen reader, magnifier and font settings. **This is the recommended way to use VibeOS.** |
+| Serial console and kernel CLI | A terminal on the host (QEMU `-serial stdio`, or any serial client) | Plain text, line by line, with no colour codes required to understand the output. Readable through the host terminal's screen reader, magnifier and font settings. **This is the recommended way to use Giano OS.** |
 | Boot gate and dev scripts (`scripts/dev/`) | A terminal | Text output. Results are a `reason=` line and named counters, not colour alone. |
 | Framebuffer desktop | QEMU or a VM window | Experimental; see limitations. |
 
@@ -37,7 +37,7 @@ experiment and is not yet held to the same standard (see below).
   WCAG. The statements above come from how it is built, not from a
   measurement.
 
-Anything a person needs from VibeOS today can be done from the serial console
+Anything a person needs from Giano OS today can be done from the serial console
 and the documentation, both of which are text.
 
 ## Reporting a barrier

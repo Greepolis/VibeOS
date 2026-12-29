@@ -14,7 +14,7 @@
  * findable.
  *
  * A *cache* sits on top and holds a fixed number of recently used blocks.
- * VibeOS reaches the device for every read today, which FAT survives because
+ * Giano OS reaches the device for every read today, which FAT survives because
  * its structures are small and read mostly in order. Nothing more complex
  * would: an inode-based filesystem walks the same superblock and group
  * descriptors on every path lookup.

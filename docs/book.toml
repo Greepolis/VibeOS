@@ -5,7 +5,7 @@
 # and moving them under src/ would break every relative link between them and
 # every path referenced from CLAUDE.md and the README.
 [book]
-title = "VibeOS"
+title = "Giano OS"
 description = "An operating system written from scratch, and the reasoning behind it"
 authors = ["Greepolis"]
 src = "."

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 name: Release Provenance
 
-# VibeOS now ships bootable images somebody downloads and runs: an appliance
+# Giano OS now ships bootable images somebody downloads and runs: an appliance
 # for VirtualBox and VMware, and the same disk by itself for each. Not the .iso
 # and the raw ESP, which run the boot gate's self-test and have no root to log
 # in to (make-vm-images-linux.sh). That is a different kind of
@@ -88,7 +88,7 @@ jobs:
 
       - name: The disk must reach a shell
         # What a person does first: choose root's password, log in, run a command.
-        run: python3 scripts/dev/verify-first-boot.py build/artifacts/vibeos.vdi
+        run: python3 scripts/dev/verify-first-boot.py build/artifacts/giano.vdi
 
       - name: The source of the GPL programs in the image
         # BusyBox is Ubuntu's own static binary, with glibc linked into it. The
@@ -118,7 +118,7 @@ jobs:
           cd build/artifacts
           # Every one of them has to be there: a missing file used to be left
           # out of the list in silence.
-          sha256sum vibeos.ova vibeos.vmdk vibeos.vdi third-party-sources.tar > SHA256SUMS
+          sha256sum giano.ova giano.vmdk giano.vdi third-party-sources.tar > SHA256SUMS
           cat SHA256SUMS
           echo "hashes=$(base64 -w0 SHA256SUMS)" >> "$GITHUB_OUTPUT"
 
@@ -127,9 +127,9 @@ jobs:
           name: vibeos-release-images
           if-no-files-found: error
           path: |
-            build/artifacts/vibeos.ova
-            build/artifacts/vibeos.vmdk
-            build/artifacts/vibeos.vdi
+            build/artifacts/giano.ova
+            build/artifacts/giano.vmdk
+            build/artifacts/giano.vdi
             build/artifacts/third-party-sources.tar
             build/artifacts/SHA256SUMS
 

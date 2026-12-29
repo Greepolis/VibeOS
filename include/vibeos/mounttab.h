@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* The mount manifest, /etc/vibeos/mounts (hierarchy F2 step 3).
+/* The mount manifest, /etc/giano/mounts (hierarchy F2 step 3).
  *
- *     vibeos-mounts 1
+ *     giano-mounts 1
  *     # what            where      type      options        policy
  *     UUID=1A2B-3C4D    /boot/efi  vfat      rw             required
  *     tmpfs             /tmp       tmpfs     nosuid,nodev   required
@@ -48,7 +48,7 @@ typedef struct {
 } vibeos_mounttab_t;
 
 #define VIBEOS_MOUNTTAB_OK 0
-#define VIBEOS_MOUNTTAB_NO_VERSION 1   /* first line is not "vibeos-mounts 1" */
+#define VIBEOS_MOUNTTAB_NO_VERSION 1   /* first line is not "giano-mounts 1" */
 #define VIBEOS_MOUNTTAB_FIELDS 2       /* not five fields */
 #define VIBEOS_MOUNTTAB_TOO_LONG 3     /* a field past its limit */
 #define VIBEOS_MOUNTTAB_PATH 4         /* where is not absolute, or is "/" */

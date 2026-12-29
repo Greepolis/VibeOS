@@ -96,7 +96,7 @@ static int by_time(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
-/* This kernel's own counters (/proc/vibeos/counters): what it waited for while
+/* This kernel's own counters (/proc/giano/counters): what it waited for while
  * a measurement ran. Another kernel has none, and then nothing is said. */
 #define COUNTERS 64
 typedef struct {
@@ -105,7 +105,7 @@ typedef struct {
 } counter_t;
 
 static int counters(counter_t *c) {
-    FILE *f = fopen("/proc/vibeos/counters", "r");
+    FILE *f = fopen("/proc/giano/counters", "r");
     int n = 0;
 
     while (f && n < COUNTERS && fscanf(f, "%31s %llu", c[n].name, &c[n].v) == 2) {

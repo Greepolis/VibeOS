@@ -43,7 +43,7 @@ rm -f "$W/live.img"
 
 "$VBM" createvm --name $VM --ostype Other_64 --register --basefolder "$(win "$W")" > /dev/null || fail createvm
 # Four CPUs: with two, VirtualBox 7.2.22's own EFI faults (#GP in CpuDxe)
-# before any VibeOS code runs - measured 2026-12-09, the same VM boots with four.
+# before any Giano OS code runs - measured 2026-12-09, the same VM boots with four.
 "$VBM" modifyvm $VM --firmware efi --memory 1024 --cpus 4 --ioapic on --nic1 none \
     --uart1 0x3F8 4 --uartmode1 file "$(win "$W/install-serial.log")" > /dev/null || fail modifyvm
 "$VBM" storagectl $VM --name SATA --add sata --controller IntelAhci --portcount 2 > /dev/null || fail storagectl
@@ -94,7 +94,7 @@ import json, subprocess, sys
 t = json.loads(sys.argv[1])['partitiontable']['partitions']
 raw, w = sys.argv[2], sys.argv[3]
 names = [p.get('name') for p in t]
-if names != ['esp', 'vibeos-a', 'vibeos-b', 'data']:
+if names != ['esp', 'giano-a', 'giano-b', 'data']:
     print('[VBOX] partitions:', names); sys.exit(1)
 for p, check in ((t[0], ['python3', 'scripts/dev/fat-fsck.py']), (t[1], ['e2fsck', '-fn']),
                  (t[3], ['e2fsck', '-fn'])):

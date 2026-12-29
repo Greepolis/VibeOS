@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* An ordinary Linux program.
  *
- * Nothing in this file knows VibeOS exists. It is compiled by musl-gcc into a
+ * Nothing in this file knows Giano OS exists. It is compiled by musl-gcc into a
  * static ELF64 executable, linked at the address Linux links executables at,
  * against a real C library - and then run, unmodified, by the kernel. That is
- * the whole point: every other program in this tree was written for VibeOS and
- * therefore proves only that VibeOS agrees with itself.
+ * the whole point: every other program in this tree was written for Giano OS and
+ * therefore proves only that Giano OS agrees with itself.
  *
  * It deliberately exercises the parts of a C runtime that touch the kernel:
  *
@@ -25,7 +25,7 @@ int main(int argc, char **argv) {
     if (!buf) {
         return 1;
     }
-    strcpy(buf, "MUSL_OK: unmodified static Linux binary running on VibeOS");
+    strcpy(buf, "MUSL_OK: unmodified static Linux binary running on Giano OS");
     printf("%s\n", buf);
     printf("MUSL_ARGS: argc=%d argv0=%s\n", argc, argv[0] ? argv[0] : "(null)");
     free(buf);

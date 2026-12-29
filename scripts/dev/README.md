@@ -1,6 +1,6 @@
 # Development Scripts
 
-Tools for working on VibeOS, as opposed to building or gating it. The gates
+Tools for working on Giano OS, as opposed to building or gating it. The gates
 live in `scripts/` and in `.github/workflows/`; these are for the loop between
 "change something" and "know whether it worked".
 
@@ -8,7 +8,7 @@ live in `scripts/` and in `.github/workflows/`; these are for the loop between
 | --- | --- |
 | `check.sh [build\|tests\|smoke\|all] [dir]` | Build, run the host suites, boot. Prints the return code, the count of real warnings, the test verdict, and every ring-3 self-check line the guest produced. |
 | `repeat-boot.sh [dir] [n]` | Boot `n` times and report each verdict. |
-| `trace-linux-binary.sh <binary> [args]` | Trace a real Linux program with `strace` and list which of its syscalls VibeOS serves, serves in part, or lacks - with the phase that owns each. |
+| `trace-linux-binary.sh <binary> [args]` | Trace a real Linux program with `strace` and list which of its syscalls Giano OS serves, serves in part, or lacks - with the phase that owns each. |
 | `corpus-expect.sh [dir] [--check]` | Run `tests/corpus/run-l1.sh` under the host's BusyBox and write what Linux answered to `tests/corpus/l1-expected.txt` - the file the boot gate compares the guest's answers with. `--check` compares instead. Needs SQLite and Lua built (`corpus-build.sh`). |
 | `bench.sh <dir>\|--host [boots] [suite ...]` | How long the kernel's ordinary work takes (`tests/bench/bench.c`): seven suites, one boot at a time, three by default, into one file in `<dir>/bench/`. `bench-compare.py <before> <after>` puts two side by side; no time is ever a failure. |
 | `bench-vbox.sh <dir> [suite ...]` | The benchmark boot's disk in a VirtualBox machine made for it and deleted after. Over Hyper-V its times are VirtualBox's own (`core_perf_baseline.md` says why). |

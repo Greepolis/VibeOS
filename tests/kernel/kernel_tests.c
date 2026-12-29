@@ -12524,7 +12524,7 @@ static int test_storage_pick_root(void)
     ok &= vibeos_storage_pick_root(&st, "UUID=11111111-2222-3333-4444-555555555555", 41, &why) == -1 &&
           why == VIBEOS_ROOT_NOT_FOUND;
     ok &= vibeos_storage_pick_root(&st, 0, -1, &why) == -1 && why == VIBEOS_ROOT_NO_SPEC;
-    ok &= vibeos_storage_pick_root(&st, "LABEL=vibeos-root\n", 18, &why) == -1 && why == VIBEOS_ROOT_BAD_SPEC;
+    ok &= vibeos_storage_pick_root(&st, "LABEL=giano-root\n", 17, &why) == -1 && why == VIBEOS_ROOT_BAD_SPEC;
     ok &= vibeos_storage_pick_root(&st, "UUID=\n", 6, &why) == -1 && why == VIBEOS_ROOT_BAD_SPEC;
     ok &= vibeos_storage_pick_root(&st, "UUID=0b3e 9c4a", 14, &why) == -1 && why == VIBEOS_ROOT_BAD_SPEC;
     strcpy(st.volume[0].id.uuid, st.volume[1].id.uuid);   /* a cloned disk */
@@ -12591,7 +12591,7 @@ static int test_mounttab_parse(void)
     uint32_t bad = 99;
     int ok = 1;
     const char *good = "# written by make-boot-disk\n"
-                       "vibeos-mounts 1\n"
+                       "giano-mounts 1\n"
                        "UUID=1A2B-3C4D  /boot/efi vfat rw required   # the ESP\n"
                        "\n"
                        "LABEL=Old\t/data ext2 ro,noexec optional\n"
@@ -12604,7 +12604,7 @@ static int test_mounttab_parse(void)
           t.entry[0].options == 0u;
     /* A label with a space cannot be written in a field: "LABEL=Old Data" is
      * two fields, and the line is refused rather than read as label "Old". */
-    ok &= mt_refuses("vibeos-mounts 1\nLABEL=Old\tData /data ext2 ro optional\n", VIBEOS_MOUNTTAB_FIELDS, 2u);
+    ok &= mt_refuses("giano-mounts 1\nLABEL=Old\tData /data ext2 ro optional\n", VIBEOS_MOUNTTAB_FIELDS, 2u);
     ok &= vibeos_mounttab_parse(good, (long)strlen(good), &t, &bad) == VIBEOS_MOUNTTAB_OK;
     ok &= t.entry[1].options == (VIBEOS_MNT_RO | VIBEOS_MNT_NOEXEC) && t.entry[1].required == 0;
     ok &= t.entry[2].options == (VIBEOS_MNT_NOSUID | VIBEOS_MNT_NODEV) && t.entry[2].mode == 0755u &&
@@ -12612,35 +12612,35 @@ static int test_mounttab_parse(void)
     ok &= t.entry[3].size_kib == 512u && t.entry[3].mode == 0u;
     /* umask= (M-152): a FAT volume's nodes lose these bits. */
     {
-        const char *um = "vibeos-mounts 1\nUUID=1A2B-3C4D /boot/efi vfat rw,umask=0077 required\n";
+        const char *um = "giano-mounts 1\nUUID=1A2B-3C4D /boot/efi vfat rw,umask=0077 required\n";
 
         ok &= vibeos_mounttab_parse(um, (long)strlen(um), &t, &bad) == VIBEOS_MOUNTTAB_OK &&
               t.entry[0].umask == 077u && t.entry[0].options == 0u;
     }
-    ok &= mt_refuses("vibeos-mounts 1\nUUID=ab /x vfat umask=0778 required\n", VIBEOS_MOUNTTAB_OPTION, 2u);
-    ok &= mt_refuses("vibeos-mounts 1\nUUID=ab /x vfat umask=1777 required\n", VIBEOS_MOUNTTAB_OPTION, 2u);
+    ok &= mt_refuses("giano-mounts 1\nUUID=ab /x vfat umask=0778 required\n", VIBEOS_MOUNTTAB_OPTION, 2u);
+    ok &= mt_refuses("giano-mounts 1\nUUID=ab /x vfat umask=1777 required\n", VIBEOS_MOUNTTAB_OPTION, 2u);
     ok &= vibeos_mounttab_parse(vibeos_mounttab_default(), (long)strlen(vibeos_mounttab_default()), &t, &bad) ==
               VIBEOS_MOUNTTAB_OK &&
           t.count == 6u;
 
     ok &= mt_refuses("", VIBEOS_MOUNTTAB_NO_VERSION, 0u);
-    ok &= mt_refuses("vibeos-mounts 2\n", VIBEOS_MOUNTTAB_NO_VERSION, 1u);
+    ok &= mt_refuses("giano-mounts 2\n", VIBEOS_MOUNTTAB_NO_VERSION, 1u);
     ok &= mt_refuses("tmpfs /tmp tmpfs rw required\n", VIBEOS_MOUNTTAB_NO_VERSION, 1u);
-    ok &= mt_refuses("vibeos-mounts 1\ntmpfs /tmp tmpfs rw required\ntmpfs /tmp tmpfs rw required\n",
+    ok &= mt_refuses("giano-mounts 1\ntmpfs /tmp tmpfs rw required\ntmpfs /tmp tmpfs rw required\n",
                      VIBEOS_MOUNTTAB_DUPLICATE, 3u);
-    ok &= mt_refuses("vibeos-mounts 1\ntmpfs /tmp tmpfs rw\n", VIBEOS_MOUNTTAB_FIELDS, 2u);
-    ok &= mt_refuses("vibeos-mounts 1\ntmpfs /tmp tmpfs noexce required\n", VIBEOS_MOUNTTAB_OPTION, 2u);
-    ok &= mt_refuses("vibeos-mounts 1\ntmpfs /tmp tmpfs rw, required\n", VIBEOS_MOUNTTAB_OPTION, 2u);
-    ok &= mt_refuses("vibeos-mounts 1\ntmpfs /tmp tmpfs mode=0789 required\n", VIBEOS_MOUNTTAB_OPTION, 2u);
-    ok &= mt_refuses("vibeos-mounts 1\ntmpfs /tmp tmpfs size=4g required\n", VIBEOS_MOUNTTAB_OPTION, 2u);
-    ok &= mt_refuses("vibeos-mounts 1\ntmpfs /tmp tmpfs rw requird\n", VIBEOS_MOUNTTAB_POLICY, 2u);
-    ok &= mt_refuses("vibeos-mounts 1\ntmpfs tmp tmpfs rw required\n", VIBEOS_MOUNTTAB_PATH, 2u);
-    ok &= mt_refuses("vibeos-mounts 1\nUUID=ab / ext4 rw required\n", VIBEOS_MOUNTTAB_PATH, 2u);
-    ok &= mt_refuses("vibeos-mounts 1\ntmpfs /tmp/ tmpfs rw required\n", VIBEOS_MOUNTTAB_PATH, 2u);
-    ok &= mt_refuses("vibeos-mounts 1\ntmpfs /a//b tmpfs rw required\n", VIBEOS_MOUNTTAB_PATH, 2u);
-    ok &= mt_refuses("vibeos-mounts 1\ntmpfs /a/../b tmpfs rw required\n", VIBEOS_MOUNTTAB_PATH, 2u);
-    ok &= mt_refuses("vibeos-mounts 1\nUUID= /x vfat rw required\n", VIBEOS_MOUNTTAB_WHAT, 2u);
-    ok &= mt_refuses("vibeos-mounts 1\ntmpfs /a-path-much-longer-than-thirty-one tmpfs rw required\n",
+    ok &= mt_refuses("giano-mounts 1\ntmpfs /tmp tmpfs rw\n", VIBEOS_MOUNTTAB_FIELDS, 2u);
+    ok &= mt_refuses("giano-mounts 1\ntmpfs /tmp tmpfs noexce required\n", VIBEOS_MOUNTTAB_OPTION, 2u);
+    ok &= mt_refuses("giano-mounts 1\ntmpfs /tmp tmpfs rw, required\n", VIBEOS_MOUNTTAB_OPTION, 2u);
+    ok &= mt_refuses("giano-mounts 1\ntmpfs /tmp tmpfs mode=0789 required\n", VIBEOS_MOUNTTAB_OPTION, 2u);
+    ok &= mt_refuses("giano-mounts 1\ntmpfs /tmp tmpfs size=4g required\n", VIBEOS_MOUNTTAB_OPTION, 2u);
+    ok &= mt_refuses("giano-mounts 1\ntmpfs /tmp tmpfs rw requird\n", VIBEOS_MOUNTTAB_POLICY, 2u);
+    ok &= mt_refuses("giano-mounts 1\ntmpfs tmp tmpfs rw required\n", VIBEOS_MOUNTTAB_PATH, 2u);
+    ok &= mt_refuses("giano-mounts 1\nUUID=ab / ext4 rw required\n", VIBEOS_MOUNTTAB_PATH, 2u);
+    ok &= mt_refuses("giano-mounts 1\ntmpfs /tmp/ tmpfs rw required\n", VIBEOS_MOUNTTAB_PATH, 2u);
+    ok &= mt_refuses("giano-mounts 1\ntmpfs /a//b tmpfs rw required\n", VIBEOS_MOUNTTAB_PATH, 2u);
+    ok &= mt_refuses("giano-mounts 1\ntmpfs /a/../b tmpfs rw required\n", VIBEOS_MOUNTTAB_PATH, 2u);
+    ok &= mt_refuses("giano-mounts 1\nUUID= /x vfat rw required\n", VIBEOS_MOUNTTAB_WHAT, 2u);
+    ok &= mt_refuses("giano-mounts 1\ntmpfs /a-path-much-longer-than-thirty-one tmpfs rw required\n",
                      VIBEOS_MOUNTTAB_TOO_LONG, 2u);
     return ok ? 0 : -1;
 }

@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-Drivers and filesystems are major sources of complexity, parser risk, and fault amplification in operating systems. VibeOS also needs a natural place for compatibility-related mediation and policy enforcement.
+Drivers and filesystems are major sources of complexity, parser risk, and fault amplification in operating systems. Giano OS also needs a natural place for compatibility-related mediation and policy enforcement.
 
 ## Decision
 

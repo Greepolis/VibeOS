@@ -1,7 +1,7 @@
-# An installed VibeOS disk (docs/filesystems/hierarchy/f4.md). Read by the
-# installer (as /usr/lib/vibeos/disk-layout), the build and the boot gate.
+# An installed Giano OS disk (docs/filesystems/hierarchy/f4.md). Read by the
+# installer (as /usr/lib/giano/disk-layout), the build and the boot gate.
 # name     type     size
 esp        esp      64M
-vibeos-a   system   768M
-vibeos-b   system   768M
+giano-a   system   768M
+giano-b   system   768M
 data       data     rest

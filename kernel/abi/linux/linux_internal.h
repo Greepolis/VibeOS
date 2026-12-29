@@ -211,7 +211,7 @@ long linux_cwd(vibeos_procstate_t *ps, char *out);
 
 /* The release uname reports and /proc/version repeats: one string, so the two
  * cannot disagree. */
-#define VIBEOS_LINUX_RELEASE "6.1.0-vibeos"
+#define VIBEOS_LINUX_RELEASE "6.1.0-giano"
 
 #include "vibeos/procfs.h"
 

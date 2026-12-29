@@ -232,7 +232,7 @@ def compute_geometry(total_sectors):
 def build_boot_sector(total_sectors, sectors_per_fat, label):
     bs = bytearray(SECTOR)
     bs[0:3] = b"\xEB\x3C\x90"                      # jmp + nop
-    bs[3:11] = b"VIBEOS  "                          # OEM name
+    bs[3:11] = b"GIANO_OS"                          # OEM name
     struct.pack_into("<H", bs, 11, SECTOR)          # bytes per sector
     bs[13] = SECTORS_PER_CLUSTER
     struct.pack_into("<H", bs, 14, RESERVED_SECTORS)

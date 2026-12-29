@@ -106,7 +106,7 @@ versioned and avoid promising cross-version mounts before migration tools exist.
 
 ## 4. Personality integration
 
-### Native VibeOS and Linux
+### Native Giano OS and Linux
 
 Both use the POSIX-like VFS hierarchy. Linux ABI translation retains Linux
 errno, stat, symlink, directory enumeration, file-lock and mount semantics at

@@ -14,7 +14,7 @@ What exists on screen, how it gets there, and - the part worth stating plainly
 The bootloader asks UEFI's Graphics Output Protocol for a linear framebuffer
 and passes its address, dimensions, pitch and pixel format to the kernel in the
 boot info structure. Nothing later re-negotiates the mode: the resolution the
-firmware chose is the resolution VibeOS runs at, for the whole boot.
+firmware chose is the resolution Giano OS runs at, for the whole boot.
 
 Everything above that is software drawing into that one buffer. There is no
 GPU driver, no acceleration and no second buffer. A pixel is written by

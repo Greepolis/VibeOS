@@ -32,7 +32,7 @@ loader, objects and waits, memory, files, threads and exceptions, processes, the
 - `user/win/msvcrt` and `user/win/kernel32`: the C runtime Wine's tests import,
   and kernel32 as far as the tests reach before W3. `user32` and `advapi32` are
   still placeholders that export nothing.
-- `scripts/dev/winetest-run.sh`: Wine's tests on VibeOS, against Wine's answers.
+- `scripts/dev/winetest-run.sh`: Wine's tests on Giano OS, against Wine's answers.
 
 ## What W3 added (2026-10-20 to 2026-10-21)
 

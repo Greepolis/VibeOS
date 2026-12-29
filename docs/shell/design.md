@@ -55,7 +55,7 @@ is written down in full in S4, before its parser.
 ## 4. A script runs by its type
 
 As on Windows, and from the shell, the desktop and any program that calls
-`execve` alike: a table in `/etc/vibeos/binfmt` - the shape of Linux's
+`execve` alike: a table in `/etc/giano/binfmt` - the shape of Linux's
 `binfmt_misc` - says which interpreter opens a file by its extension: `.bat`
 and `.cmd` cmd, `.sh` bash, `.vsh` vsh. `execve` of a file with no `#!` and an
 extension in the table runs the interpreter with the file as its argument; a
@@ -66,7 +66,7 @@ extension in the table runs the interpreter with the file as its argument; a
 - Linux programs take Linux's names: `sh`, `ls`, `cat`, ... - BusyBox's links,
   coreutils if ever needed.
 - The native test programs (`SH.ELF`, `CAT`, `LS`, `ECHO`, `WC`, the `SVC_*`)
-  move to `/usr/lib/vibeos/test/`, where the gate runs them from.
+  move to `/usr/lib/giano/test/`, where the gate runs them from.
 - `vsh` is the one native program with a short name.
 
 ## The phases

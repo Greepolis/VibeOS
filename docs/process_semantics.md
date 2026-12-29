@@ -6,7 +6,7 @@ first assumed.
 
 ## Two user windows
 
-VibeOS's own programs link at `0x8000000000`. Linux programs link at
+Giano OS's own programs link at `0x8000000000`. Linux programs link at
 `0x400000`, which is inside the kernel's identity map - so the physical range
 behind the low window is reserved out of the allocator, and nothing of the
 kernel's can live where a process would shadow it. Which addresses a process

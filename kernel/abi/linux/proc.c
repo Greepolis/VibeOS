@@ -1246,7 +1246,7 @@ static long linux_exec_script(int lane, char *path, linux_exec_file_t *f, const 
         return -VIBEOS_ENOEXEC;
     }
     if (how == 0) {
-        long t = ks_read_file_cached("/etc/vibeos/binfmt", x->binfmt, sizeof(x->binfmt), &id);
+        long t = ks_read_file_cached("/etc/giano/binfmt", x->binfmt, sizeof(x->binfmt), &id);
 
         /* The reader answers the file's size, which can be past the buffer
          * (M-161): read as the table's length it walked off the end. Only

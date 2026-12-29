@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Where Wine's cmd.exe starts on VibeOS (docs/shell/s6.md step 2).
+/* Where Wine's cmd.exe starts on Giano OS (docs/shell/s6.md step 2).
  *
  * mingw's start-up code would ask msvcrt for a dozen things only it uses. cmd
  * needs none of them: it reads GetCommandLineW itself, because an argv has

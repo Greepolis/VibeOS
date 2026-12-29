@@ -24,16 +24,16 @@
 #define EFI_VIBEOS_ERR_ENTRYPOINT 0x107ull
 
 static const uint16_t VIBEOS_KERNEL_PATH_PRIMARY[] = {
-    '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'V', 'I', 'B', 'E', 'O', 'S', 'K', 'R', '.', 'E', 'L', 'F', 0
+    '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'G', 'I', 'A', 'N', 'O', 'K', 'R', '.', 'E', 'L', 'F', 0
 };
 static const uint16_t VIBEOS_KERNEL_PATH_RELATIVE_BOOT[] = {
-    'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'V', 'I', 'B', 'E', 'O', 'S', 'K', 'R', '.', 'E', 'L', 'F', 0
+    'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'G', 'I', 'A', 'N', 'O', 'K', 'R', '.', 'E', 'L', 'F', 0
 };
 static const uint16_t VIBEOS_KERNEL_PATH_FALLBACK[] = {
-    '\\', 'V', 'I', 'B', 'E', 'O', 'S', 'K', 'R', '.', 'E', 'L', 'F', 0
+    '\\', 'G', 'I', 'A', 'N', 'O', 'K', 'R', '.', 'E', 'L', 'F', 0
 };
 static const uint16_t VIBEOS_KERNEL_PATH_RELATIVE_ROOT[] = {
-    'V', 'I', 'B', 'E', 'O', 'S', 'K', 'R', '.', 'E', 'L', 'F', 0
+    'G', 'I', 'A', 'N', 'O', 'K', 'R', '.', 'E', 'L', 'F', 0
 };
 
 static void uefi_log_u64(uint64_t value) {
@@ -110,7 +110,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     uefi_serial_init(SystemTable);
     uefi_serial_puts("\n");
     uefi_serial_puts("========================================\n");
-    uefi_serial_puts("[BOOT] VibeOS UEFI Bootloader M2\n");
+    uefi_serial_puts("[BOOT] Giano OS UEFI Bootloader M2\n");
     uefi_serial_puts("========================================\n");
     uefi_serial_puts("[BOOT] Entry: efi_main()\n");
     uefi_serial_puts("[BOOT] BL_EFI_OK\n");
@@ -179,12 +179,12 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     /* The signed list of what may be loaded (#168). Its absence is not an
      * error here: what follows from it is decided per file, below. */
     static const uint16_t sig_path[] = {
-        '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'V', 'I', 'B', 'E', 'O', 'S', '.', 'S', 'I', 'G', 0
+        '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'G', 'I', 'A', 'N', 'O', '.', 'S', 'I', 'G', 0
     };
     void *sig_buffer = 0;
     uint64_t sig_size = 0;
     if (uefi_file_read_all(ImageHandle, SystemTable, sig_path, &sig_buffer, &sig_size) != 0) {
-        uefi_serial_puts("[WARN] VIBEOS.SIG not found; nothing on this volume can be verified\n");
+        uefi_serial_puts("[WARN] GIANO.SIG not found; nothing on this volume can be verified\n");
         sig_buffer = 0;
         sig_size = 0;
     }

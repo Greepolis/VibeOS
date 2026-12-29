@@ -3346,7 +3346,7 @@ int hw_copy_user_string(uint64_t uptr, char *dst, int max) {
 }
 
 /* Is this an address a process is allowed to own? There are two user windows -
- * the high one VibeOS programs are linked into and the low one a Linux
+ * the high one Giano OS programs are linked into and the low one a Linux
  * executable is linked into - and the answer lives in one place so a new
  * caller cannot accidentally know about only one of them. */
 int hw_user_addr_ok(uint64_t va) {

@@ -33,7 +33,7 @@ still true of it:
   copy-on-write would turn a genuine protection violation into a silent
   success.
 
-- **Both user windows.** The high one VibeOS programs link into, and the low one
+- **Both user windows.** The high one Giano OS programs link into, and the low one
   a Linux `ET_EXEC` image lives in, inside the kernel's identity map. A fork
   that skipped the low window would hand the child an address space with no
   program in it. Phase P2 makes this one implementation chosen by address rather

@@ -1,16 +1,16 @@
-# VibeOS Filesystem Namespace and Storage Design
+# Giano OS Filesystem Namespace and Storage Design
 
 **Status:** Proposed design for implementation review; no runtime behavior is
 changed by this document.
 **Audience:** filesystem/VFS, init, compatibility, security and installer
 implementers.
-**Scope:** the directory hierarchy and its integration with VibeOS services,
+**Scope:** the directory hierarchy and its integration with Giano OS services,
 personalities, storage and updates. Concrete on-disk format selection remains a
 separate, gated decision.
 
 ## Executive decision
 
-Use one predictable, case-sensitive POSIX namespace for native VibeOS and the
+Use one predictable, case-sensitive POSIX namespace for native Giano OS and the
 Linux personality, with a conventional merged-`/usr` layout. Mount points and
 per-process root/current-directory state remain VFS concepts, not filesystem
 driver details. Keep the EFI System Partition as boot media mounted at

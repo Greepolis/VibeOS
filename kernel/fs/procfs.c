@@ -208,7 +208,7 @@ static void pf_cpuinfo(const vibeos_procfs_t *pf, pf_out_t *o) {
 }
 
 static void pf_version(const vibeos_procfs_t *pf, pf_out_t *o) {
-    pf_str(o, pf->version ? pf->version : "VibeOS");
+    pf_str(o, pf->version ? pf->version : "Giano OS");
     pf_char(o, '\n');
 }
 
@@ -440,7 +440,7 @@ static const pf_file_t g_files[] = {
     {"sys/fs/inotify/max_queued_events", pf_inotify_queued},
     {"sys/fs/inotify/max_user_instances", pf_inotify_instances},
     {"sys/fs/inotify/max_user_watches", pf_inotify_watches},
-    {"vibeos/counters", pf_counters},
+    {"giano/counters", pf_counters},
 };
 #define PF_FILES ((uint32_t)(sizeof(g_files) / sizeof(g_files[0])))
 

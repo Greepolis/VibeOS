@@ -122,7 +122,7 @@ def main():
 
         made = []
         p = img("ext4.img", 16)
-        run(["mkfs.ext4", "-q", "-F", "-L", "vibeos-root", "-U", "0b3e9c4a-5d6f-4a1b-9c8d-7e6f5a4b3c2d", p])
+        run(["mkfs.ext4", "-q", "-F", "-L", "giano-root", "-U", "0b3e9c4a-5d6f-4a1b-9c8d-7e6f5a4b3c2d", p])
         made.append(("ext4", p))
         p = img("ext2.img", 8)
         run(["mkfs.ext4", "-q", "-F", "-t", "ext2", "-L", "Old Data", p])

@@ -3,7 +3,7 @@
 #
 #     busybox sh run-l1.sh
 #
-# The same script runs in two places: on VibeOS, where the boot stages it as
+# The same script runs in two places: on Giano OS, where the boot stages it as
 # /corpus/run.sh and BusyBox's shell runs it in /tmp, and on Linux, where
 # scripts/dev/corpus-expect.sh runs it under the same BusyBox and keeps what it
 # printed as tests/corpus/l1-expected.txt. The boot gate compares the two line
@@ -175,7 +175,7 @@ w_pipeline() {
 
 w_mv_across() {
     # /tmp and the directory this script came from are two filesystems on
-    # VibeOS and may be one on Linux; within the work directory a rename is a
+    # Giano OS and may be one on Linux; within the work directory a rename is a
     # rename everywhere.
     echo data > one
     mv one two && cat two

@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* VibeOS shell: a real user-space program that reads commands from the console
+/* Giano OS shell: a real user-space program that reads commands from the console
  * and runs them, using only syscalls (read/write/fork/execve/wait4/exit).
  *
  * Builtins: help, echo <text>, exit [code]
  * Anything else is treated as a program path on the filesystem and run as a
- * child process (fork + execve + wait), e.g. "/usr/lib/vibeos/test/TASK.ELF".
+ * child process (fork + execve + wait), e.g. "/usr/lib/giano/test/TASK.ELF".
  */
 
 #define SYS_read   0
@@ -303,7 +303,7 @@ int vibeos_main(int argc, char **argv, char **envp) {
     char cmdline[128];
 
     sigttou(1);   /* SIG_IGN */
-    put("VibeOS shell. Commands: help, echo <text>, exit, <program path>\n");
+    put("Giano OS shell. Commands: help, echo <text>, exit, <program path>\n");
 
     for (;;) {
         long n;
@@ -349,7 +349,7 @@ int vibeos_main(int argc, char **argv, char **envp) {
                 "ping <a.b.c.d>    ICMP echo a host\n"
                 "resolve <name>    look a name up in DNS\n"
                 "exit              leave the shell\n"
-                "<path>            run a program, e.g. /usr/lib/vibeos/test/TASK.ELF\n");
+                "<path>            run a program, e.g. /usr/lib/giano/test/TASK.ELF\n");
         } else if (seq(line, "echo")) {
             put(args);
             put("\n");

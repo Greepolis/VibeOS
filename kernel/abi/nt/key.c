@@ -262,7 +262,7 @@ static void reg_defaults(void) {
     }
     if (reg_open_ascii("MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", 0, &k) ==
         VIBEOS_STATUS_SUCCESS) {
-        set_sz(k, "ProductName", "VibeOS");
+        set_sz(k, "ProductName", "Giano OS");
         set_sz(k, "CurrentVersion", "6.3");
         set_sz(k, "CurrentBuild", "19045");
         set_sz(k, "CurrentBuildNumber", "19045");

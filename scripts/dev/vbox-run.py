@@ -3,7 +3,7 @@
 """Boot the shipped appliance on VirtualBox, and take it apart if it hangs.
 
 Why this exists: the boot gate runs on QEMU, and for a long time that was the
-only thing VibeOS was ever run on. The appliances imported, booted, and then
+only thing Giano OS was ever run on. The appliances imported, booted, and then
 could not read their own disk - QEMU offers virtio-blk and no desktop
 hypervisor does - and nothing caught it because nothing ever tried the artifact
 by hand. A second implementation is not a luxury here; it is the only way to
@@ -135,7 +135,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ova", default=os.path.join(
-        "build-gcc-Release", "artifacts", "vibeos.ova"))
+        "build-gcc-Release", "artifacts", "giano.ova"))
     ap.add_argument("--name", default="VibeOS-smoke")
     ap.add_argument("--timeout", type=int, default=180)
     ap.add_argument("--core", action="store_true",

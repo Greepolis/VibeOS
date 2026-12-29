@@ -293,7 +293,7 @@ What the first run found, on one boot under TCG with four cores:
 
 ### What the kernel waits for (2026-12-28)
 
-`/proc/vibeos/counters` (`kernel/diag/latency.c`) is a `name value` a line, for
+`/proc/giano/counters` (`kernel/diag/latency.c`) is a `name value` a line, for
 root and everybody. A time is three lines: how many, how long together and the
 longest, in nanoseconds since the boot.
 

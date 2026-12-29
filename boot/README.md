@@ -1,6 +1,6 @@
 # Boot
 
-Bootloader and early handoff implementation for VibeOS.
+Bootloader and early handoff implementation for Giano OS.
 
 ## Key Components
 
@@ -15,6 +15,6 @@ Bootloader and early handoff implementation for VibeOS.
 Build pipeline creates an EFI media root in:
 
 - `artifacts/efi_root/EFI/BOOT/BOOTX64.EFI`
-- `artifacts/efi_root/EFI/BOOT/VIBEOSKR.ELF`
+- `artifacts/efi_root/EFI/BOOT/GIANOKR.ELF`
 
 This layout is consumed by OVMF smoke scripts and CI gating.

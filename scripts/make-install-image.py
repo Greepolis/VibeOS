@@ -5,17 +5,17 @@
     make-install-image.py <efi_root> <out.img> [--auto]
 
 The medium is a boot disk like any other - an ESP and a production root - whose
-root carries the system it installs in /usr/lib/vibeos/install:
+root carries the system it installs in /usr/lib/giano/install:
 
   esp.img     the installed disk's ESP: the loader, the kernel, INIT.ELF, and
               EFI/VIBEOS/ROOT naming system.img's UUID;
   system.img  system slot A: a production root, ext4, whose manifest mounts
-              that ESP at /boot/efi and the data volume (LABEL=vibeos-data,
+              that ESP at /boot/efi and the data volume (LABEL=giano-data,
               which the installer makes) at /home.
 
-The installer (/usr/bin/vibeos-install, every root has it) writes the GPT from
-/usr/lib/vibeos/disk-layout and copies the two images into partitions 1 and 2.
---auto makes the medium's only service `vibeos-install auto`, so it installs
+The installer (/usr/bin/giano-install, every root has it) writes the GPT from
+/usr/lib/giano/disk-layout and copies the two images into partitions 1 and 2.
+--auto makes the medium's only service `giano-install auto`, so it installs
 onto the first disk it is not using and stops: what the VirtualBox test boots.
 
 system.img is sized to what it holds, not to the slot: the slot is larger, and
@@ -74,12 +74,12 @@ def main(argv):
         sys_tree = os.path.join(work, "system")
         run(py, os.path.join(HERE, "make-root-tree.py"), efi_root, sys_tree, "--production")
         disk.write_manifest(esp, sys_tree)
-        with open(os.path.join(sys_tree, "etc", "vibeos", "mounts"), "a", newline="\n") as f:
-            f.write("LABEL=vibeos-data /home      ext4      rw                               required\n")
+        with open(os.path.join(sys_tree, "etc", "giano", "mounts"), "a", newline="\n") as f:
+            f.write("LABEL=giano-data /home      ext4      rw                               required\n")
         system = os.path.join(work, "system.img")
         with open(system, "wb") as f:
             f.truncate((tree_mb(sys_tree) * 3 // 2 + 64) * 1024 * 1024)
-        run(shutil.which("mkfs.ext4"), "-q", "-F", "-L", "vibeos-a", "-b", "4096", "-O", "casefold",
+        run(shutil.which("mkfs.ext4"), "-q", "-F", "-L", "giano-a", "-b", "4096", "-O", "casefold",
             "-d", sys_tree, system)
         disk.owned_by_root(system, sys_tree)
         disk.casefolded(system)
@@ -89,14 +89,14 @@ def main(argv):
         # The medium: a production root that carries both, and its own ESP.
         live_tree = os.path.join(work, "live")
         run(py, os.path.join(HERE, "make-root-tree.py"), efi_root, live_tree, "--production")
-        payload = os.path.join(live_tree, "usr", "lib", "vibeos", "install")
+        payload = os.path.join(live_tree, "usr", "lib", "giano", "install")
         os.makedirs(payload, exist_ok=True)
         shutil.copyfile(esp, os.path.join(payload, "esp.img"))
         shutil.copyfile(system, os.path.join(payload, "system.img"))
         if auto:
-            with open(os.path.join(live_tree, "etc", "vibeos", "services"), "w", newline="\n") as f:
+            with open(os.path.join(live_tree, "etc", "giano", "services"), "w", newline="\n") as f:
                 f.write("# The install medium's only service (make-install-image.py --auto)\n"
-                        "install /usr/bin/vibeos-install 0 1 auto\n")
+                        "install /usr/bin/giano-install 0 1 auto\n")
         live_esp = os.path.join(work, "live-esp.img")
         run(py, os.path.join(HERE, "make_esp_image.py"), esp_tree, live_esp, str(ESP_MB))
         rc = disk.make(live_esp, live_tree, out, tree_mb(live_tree) * 5 // 4 + 64)

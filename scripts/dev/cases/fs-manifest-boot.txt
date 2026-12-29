@@ -1,5 +1,5 @@
 # The mount manifest on the machine (hierarchy F2 step 3): the boot disk's
-# root carries /etc/vibeos/mounts, the ESP named in it by UUID, and the kernel
+# root carries /etc/giano/mounts, the ESP named in it by UUID, and the kernel
 # mounts what it says.
 #
 #  1. The manifest is not found: the kernel falls back to its built-in
@@ -16,9 +16,9 @@
 
 ### the manifest is not found on the root
 --- old
-        long len = root >= 0 ? vibeos_fs_read_file(g_rootfs, "etc/vibeos/mounts", text, sizeof(text) - 1u) : -1;
+        long len = root >= 0 ? vibeos_fs_read_file(g_rootfs, "etc/giano/mounts", text, sizeof(text) - 1u) : -1;
 +++ new
-        long len = root >= 0 ? vibeos_fs_read_file(g_rootfs, "etc/vibeos/mount", text, sizeof(text) - 1u) : -1;
+        long len = root >= 0 ? vibeos_fs_read_file(g_rootfs, "etc/giano/mount", text, sizeof(text) - 1u) : -1;
 
 ### the ESP's line is logged without its UUID
 --- old

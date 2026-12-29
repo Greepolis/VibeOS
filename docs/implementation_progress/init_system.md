@@ -53,7 +53,7 @@ exiting, which is a cooperative death that never reaches the trap handler, so
 "the kernel stays up after a service crashes" was gated, green, and false: a
 ring-3 fault panicked the machine, under a comment saying there were no user
 processes on metal. That had been true once. One null dereference - or one
-`hlt` - from any unprivileged program halted VibeOS.
+`hlt` - from any unprivileged program halted Giano OS.
 
 It was found from the other end. A boot wedged in the BusyBox phase; the trap
 dump named a #GP at a ring-3 address, which turned out to be the `hlt` inside
@@ -90,7 +90,7 @@ takes the interpreter this kernel does not have.
 The foreground-process-group machinery (`g_console_foreground_pgid`,
 `vibeos_x86_64_console_interrupt`, `setpgid`, `TIOCSPGRP`) has been present and
 correct for some time, and was reachable only from the PS/2 keyboard IRQ. The
-serial console - the one VibeOS is actually driven through, in CI and by hand -
+serial console - the one Giano OS is actually driven through, in CI and by hand -
 discarded `0x03` along with every other control byte in `kernel_cli_read_line`.
 The mechanism existed and no input could get to it, which is why nothing
 noticed. Ctrl-C is now routed to the signal path from there too, and the boot

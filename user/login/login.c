@@ -25,6 +25,7 @@
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
@@ -32,6 +33,9 @@
 
 #define PASSWD_FILE "/etc/passwd"
 #define SHADOW_FILE "/etc/shadow"
+#define OS_RELEASE "/etc/os-release"
+#define BANNER_FILE "/etc/giano/banner"
+#define BANNER_COLUMNS 50u
 #define SHADOW_NEW "/etc/shadow.new"
 #define FIRSTBOOT "!firstboot"
 #define SHADOW_MAX 8192
@@ -409,6 +413,92 @@ static void set_signals(void (*how)(int)) {
     }
 }
 
+/* VERSION_ID from /etc/os-release, without its quotes. */
+static void system_version(char *out, size_t cap) {
+    char line[128];
+    FILE *f = fopen(OS_RELEASE, "r");
+
+    snprintf(out, cap, "?");
+    if (!f) {
+        return;
+    }
+    while (whole_line(line, sizeof(line), f)) {
+        if (strncmp(line, "VERSION_ID=", 11) == 0) {
+            snprintf(out, cap, "%.*s", (int)strcspn(line + 11 + (line[11] == '"'), "\"\r\n"),
+                     line + 11 + (line[11] == '"'));
+        }
+    }
+    fclose(f);
+}
+
+/* What ${name} stands for in the banner; 0 for a name nobody knows, which is
+ * then printed as it is written. */
+static const char *banner_value(const char *name, size_t n, char *buf, size_t cap) {
+    static const struct { const char *name, *text; } colours[] = {
+        {"gold", "\033[1;33m"}, {"blue", "\033[1;36m"}, {"reset", "\033[0m"}
+    };
+    struct utsname u;
+    size_t i;
+
+    for (i = 0; i < sizeof(colours) / sizeof(colours[0]); i++) {
+        if (n == strlen(colours[i].name) && strncmp(name, colours[i].name, n) == 0) {
+            return colours[i].text;
+        }
+    }
+    if (n == 7 && strncmp(name, "version", n) == 0) {
+        system_version(buf, cap);
+    } else if (n == 7 && strncmp(name, "machine", n) == 0) {
+        snprintf(buf, cap, "%s", uname(&u) == 0 ? u.machine : "?");
+    } else if (n == 4 && strncmp(name, "cpus", n) == 0) {
+        snprintf(buf, cap, "%ld", sysconf(_SC_NPROCESSORS_ONLN));
+    } else if (n == 6 && strncmp(name, "memory", n) == 0) {
+        snprintf(buf, cap, "%lld", (long long)sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE) / (1024 * 1024));
+    } else {
+        return 0;
+    }
+    return buf;
+}
+
+/* The name of the system, large, before a session's first prompt: here and not
+ * in the shell, so that a script or a shell inside a shell never prints it. The
+ * file is the administrator's to change, and an empty one prints nothing. In one
+ * write, or another core's lines would land inside the drawing. */
+static void banner(void) {
+    char text[2048], out[4096], value[72];
+    struct winsize w;
+    size_t n, i = 0, k = 0;
+    FILE *f = fopen(BANNER_FILE, "r");
+
+    if (!f) {
+        return;
+    }
+    n = fread(text, 1, sizeof(text) - 1, f);
+    fclose(f);
+    text[n] = 0;
+    if (n == 0) {
+        return;
+    }
+    if (ioctl(1, TIOCGWINSZ, &w) == 0 && w.ws_col > 0 && w.ws_col < BANNER_COLUMNS) {
+        say(":: Giano OS ::\n");
+        return;
+    }
+    while (i < n && k + 1 < sizeof(out)) {
+        const char *end = text[i] == '$' && text[i + 1] == '{' ? strchr(text + i, '}') : 0;
+        const char *v = end ? banner_value(text + i + 2, (size_t)(end - text) - i - 2, value, sizeof(value)) : 0;
+
+        if (!v) {
+            out[k++] = text[i++];
+            continue;
+        }
+        while (*v && k + 1 < sizeof(out)) {
+            out[k++] = *v++;
+        }
+        i = (size_t)(end - text) + 1;
+    }
+    out[k] = 0;
+    say(out);
+}
+
 /* Never returns. Any step that fails ends the attempt: a shell started with
  * the wrong ids would be worse than none. */
 static void become(const account_t *a) {
@@ -490,6 +580,7 @@ static void become(const account_t *a) {
     argv[0] = arg0;
     argv[1] = 0;
     (void)none;
+    banner();
     execv(a->shell, argv);
     say("login: cannot run the shell\n");
     _exit(127);
@@ -578,7 +669,7 @@ int main(void) {
         if (g_have_sane) {
             (void)tcsetattr(0, TCSAFLUSH, &g_sane);
         }
-        say("vibeos login: ");
+        say("giano login: ");
         /* End of file ends login, as on Linux: a closed terminal is the end
          * of it. Ctrl+D at the prompt is end of file too, and init starts
          * login again (respawn, M-153) - before that it was the end of the

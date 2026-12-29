@@ -3,7 +3,7 @@
 #define VIBEOS_SCRIPT_H
 
 /* What runs a file that is not a program (docs/shell/s5.md): its `#!` line, or
- * failing that the table in /etc/vibeos/binfmt, by extension. Pure functions
+ * failing that the table in /etc/giano/binfmt, by extension. Pure functions
  * over bytes the caller read, so every personality's exec can ask them. */
 
 #include <stddef.h>

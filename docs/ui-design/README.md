@@ -1,4 +1,4 @@
-# VibeOS Desktop and User Interface Design
+# Giano OS Desktop and User Interface Design
 
 **Status:** Proposed product/architecture specification for implementation
 review; it does not claim the target desktop exists.
@@ -24,7 +24,7 @@ prerequisites for a coherent first desktop.
 
 ## Current state: do not overclaim
 
-VibeOS already has a real but minimal kernel-side desktop in `kernel/io/gui.c`:
+Giano OS already has a real but minimal kernel-side desktop in `kernel/io/gui.c`:
 it draws a panel, a single terminal window and a PS/2 pointer into a back buffer
 using the firmware framebuffer. The terminal shares the shell session with the
 serial console. `scripts/dev/screenshot.py` can inspect QEMU pixels, but the GUI
@@ -46,7 +46,7 @@ limitations.
 
 ## Visual Preview
 
-![VibeOS desktop concept with overlapping Terminal and Files windows and a persistent taskbar](mockups/desktop-shell.svg)
+![Giano OS desktop concept with overlapping Terminal and Files windows and a persistent taskbar](mockups/desktop-shell.svg)
 
 This is a design target, not a capture of the current kernel-side desktop. The
 desktop has a top system panel and a distinct persistent bottom taskbar. The

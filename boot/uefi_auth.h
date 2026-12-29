@@ -7,7 +7,7 @@
 #include "ed25519.h"
 #include "uefi_firmware.h"
 
-/* EFI/BOOT/VIBEOS.SIG, which tools/boot-sign.py writes: what the loader may
+/* EFI/BOOT/GIANO.SIG, which tools/boot-sign.py writes: what the loader may
  * hand the machine to, and the build key's signature over it. Fixed offsets,
  * little-endian, no length the file chooses:
  *
@@ -22,12 +22,12 @@
 #define VIBEOS_BOOT_SIG_SIGNED 192u
 #define VIBEOS_BOOT_SIG_MAX_ENTRIES 2u
 
-#define VIBEOS_BOOT_NAME_KERNEL "VIBEOSKR.ELF"
+#define VIBEOS_BOOT_NAME_KERNEL "GIANOKR.ELF"
 #define VIBEOS_BOOT_NAME_INIT "INIT.ELF"
 
 typedef enum {
     VIBEOS_AUTH_OK = 0,
-    VIBEOS_AUTH_NO_SIGNATURE,   /* no VIBEOS.SIG on the volume */
+    VIBEOS_AUTH_NO_SIGNATURE,   /* no GIANO.SIG on the volume */
     VIBEOS_AUTH_MALFORMED,      /* not the format above */
     VIBEOS_AUTH_BAD_SIGNATURE,  /* not signed with this loader's key */
     VIBEOS_AUTH_NOT_LISTED,     /* signed, and says nothing of this file */

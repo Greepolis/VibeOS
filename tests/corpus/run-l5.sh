@@ -14,7 +14,7 @@ echo "L5P_WGET_SAW $(timeout 15 wget -q -O - http://10.0.2.2:7778/l5 2>/tmp/wget
 # the interfaces' addresses (M-331).
 echo "L5P_PING_LO $(timeout 10 ping -c 1 127.0.0.1 2>&1 | grep transmitted)"
 echo "L5P_PING_GW $(timeout 10 ping -c 1 10.0.2.2 2>&1 | grep transmitted)"
-echo "L5P_PING_HOSTS $(timeout 10 ping -c 1 vibeos-host 2>&1 | head -1)"
+echo "L5P_PING_HOSTS $(timeout 10 ping -c 1 giano-host 2>&1 | head -1)"
 echo "L5P_IFCONFIG $(ifconfig eth0 2>&1 | grep 'inet addr')"
 
 # DNS through the C library: musl's getaddrinfo reads /etc/resolv.conf and asks
@@ -23,7 +23,7 @@ echo "L5P_IFCONFIG $(ifconfig eth0 2>&1 | grep 'inet addr')"
 # carries dns_absent.
 N="@L5_DNS_NAME@"
 if [ -n "$N" ]; then
-    timeout 15 /usr/lib/vibeos/test/SOCKETS.ELF resolve "$N"
+    timeout 15 /usr/lib/giano/test/SOCKETS.ELF resolve "$N"
     # The same through BusyBox's own C library, a static glibc: ping names the
     # address on its first line, before anything has answered.
     echo "L5P_PING_NAME $(timeout 15 ping -c 1 "$N" 2>&1 | head -1)"
@@ -33,6 +33,6 @@ fi
 
 # The phase's own checks, a Unix-socket server and client among them, in two
 # processes: SOCKETS.ELF prints SOCKETS_OK only if every one held.
-/usr/lib/vibeos/test/SOCKETS.ELF
+/usr/lib/giano/test/SOCKETS.ELF
 echo "L5P_SOCKETS_RC $?"
 echo "L5P_DONE_$((5*9))"

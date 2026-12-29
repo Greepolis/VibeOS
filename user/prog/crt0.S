@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Program entry for VibeOS user programs.
+/* Program entry for Giano OS user programs.
  *
  * This is the same _start a real libc provides, and it exists for the same
  * reason: at entry the stack is not a function's stack. It holds argc, then

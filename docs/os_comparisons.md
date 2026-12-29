@@ -1,7 +1,7 @@
 # OS Architecture Comparisons
 
 > Written at the project's start (2026-04-02), before any code; kept as the
-> record of why the first choices were made, not as a description of VibeOS now.
+> record of why the first choices were made, not as a description of Giano OS now.
 
 ## Reference systems considered
 
@@ -19,7 +19,7 @@ Strengths:
 - mature process and networking model
 - strong developer ecosystem
 
-Lessons for VibeOS:
+Lessons for Giano OS:
 
 - modularity at source level is not the same as isolation
 - performance practices are worth studying
@@ -33,7 +33,7 @@ Strengths:
 - subsystem-oriented history
 - broad compatibility strategy
 
-Lessons for VibeOS:
+Lessons for Giano OS:
 
 - handle and object semantics are powerful for kernel design
 - compatibility layers benefit from separation between native kernel services and user-mode subsystems
@@ -45,7 +45,7 @@ Strengths:
 - hybrid architecture blending Mach and BSD components
 - pragmatic rather than ideologically pure
 
-Lessons for VibeOS:
+Lessons for Giano OS:
 
 - hybrid systems can succeed if boundaries stay intentional
 - mixing models increases complexity and should be tightly documented
@@ -57,14 +57,14 @@ Strengths:
 - strong isolation and formalization potential
 - tiny trusted computing base
 
-Lessons for VibeOS:
+Lessons for Giano OS:
 
 - capability-based design is valuable
 - strict microkernel purity may be too costly early for a compatibility-heavy project
 
 ## Key conclusion
 
-VibeOS should borrow:
+Giano OS should borrow:
 
 - Linux performance discipline
 - Windows-inspired object and subsystem separation

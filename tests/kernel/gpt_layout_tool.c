@@ -4,7 +4,7 @@
  * sfdisk, sgdisk - can say what it reads there (scripts/dev/verify-gpt-layout.sh).
  * A fixture this project writes can only prove the writer matches the
  * fixture; the ISO9660 driver refused every ISO for months behind one.
- * Built for the guest too, as /usr/sbin/vibeos-gpt, the installer's table
+ * Built for the guest too, as /usr/sbin/giano-gpt, the installer's table
  * writer (F4 step 2): one writer, run where the disk is.
  *
  *   vibeos_gpt_layout <image> <layout.txt>

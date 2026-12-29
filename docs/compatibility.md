@@ -2,13 +2,13 @@
 
 ## Objective
 
-VibeOS must support applications from Linux, Windows, and macOS without compromising kernel integrity or forcing the native kernel ABI to mimic every foreign operating system.
+Giano OS must support applications from Linux, Windows, and macOS without compromising kernel integrity or forcing the native kernel ABI to mimic every foreign operating system.
 
 ## Strategy overview
 
 The compatibility approach is layered:
 
-- native VibeOS ABI for first-party software
+- native Giano OS ABI for first-party software
 - subsystem runtimes for translated execution
 - containers and personalities for compatible environments
 - lightweight virtualization for workloads requiring stronger fidelity
@@ -17,7 +17,7 @@ The compatibility approach is layered:
 
 Compatibility promises are intentionally tiered:
 
-- Tier 0: native VibeOS applications using the native ABI
+- Tier 0: native Giano OS applications using the native ABI
 - Tier 1: Linux command-line and service workloads through translation
 - Tier 2: Linux containerized workloads with stronger environment fidelity
 - Tier 3: Windows console and service-style workloads through subsystem services

@@ -1,6 +1,6 @@
 # Visual Mockups and Screen Composition
 
-These are **design drawings**, not screenshots of the current VibeOS desktop.
+These are **design drawings**, not screenshots of the current Giano OS desktop.
 They make the visual direction and hierarchy concrete for the implementing
 agent. Dimensions are 1440x900 at 1x unless stated otherwise. Colors reuse the
 tokens from [interaction-and-visual-system.md](interaction-and-visual-system.md).
@@ -9,7 +9,7 @@ in Git.
 
 ## 1. Default desktop, system panel and taskbar
 
-![VibeOS desktop with terminal and file manager windows](mockups/desktop-shell.svg)
+![Giano OS desktop with terminal and file manager windows](mockups/desktop-shell.svg)
 
 The top panel owns workspace and system status; the persistent bottom taskbar
 owns app launching and running-window state. They are separate surfaces with
@@ -19,7 +19,7 @@ uses quiet, large geometric planes rather than a flat fill or animated effect.
 
 ## 2. File manager window
 
-![VibeOS file manager with navigation, path, search and file rows](mockups/files-window.svg)
+![Giano OS file manager with navigation, path, search and file rows](mockups/files-window.svg)
 
 The file manager uses a stable location rail, explicit breadcrumb path, search
 field, sortable list headings, file type and modified time, and a visible
@@ -29,7 +29,7 @@ overflow/menu or confirmation flow, not adjacent to routine navigation.
 
 ## 3. Launcher and quick settings
 
-![VibeOS application launcher and quick settings panels](mockups/launcher-settings.svg)
+![Giano OS application launcher and quick settings panels](mockups/launcher-settings.svg)
 
 The launcher is searchable and keyboard-first. Tiles are spacious, named and
 discoverable without color. Quick settings is a separate anchored popover with
@@ -38,7 +38,7 @@ state. These are overlays, not permanently competing bars.
 
 ## 4. Full Settings control panel
 
-![VibeOS full Settings control panel with category navigation and display controls](mockups/settings-control-panel.svg)
+![Giano OS full Settings control panel with category navigation and display controls](mockups/settings-control-panel.svg)
 
 This is the full Settings application, not the quick-settings popover. A
 category rail remains stable while the detail page changes. Display changes
@@ -47,7 +47,7 @@ that are unsupported are never shown as successful controls.
 
 ## 5. CLI-only session
 
-![VibeOS text-only CLI session without desktop chrome](mockups/cli-only.svg)
+![Giano OS text-only CLI session without desktop chrome](mockups/cli-only.svg)
 
 CLI-only is a first-class recovery/session mode: no compositor, windows,
 taskbar, or graphical apps are started. The text shell shows session state,
@@ -56,7 +56,7 @@ not a claim that the session selector or GUI-failure fallback is implemented.
 
 ## 6. Dialog, focus and notification states
 
-![VibeOS confirmation dialog, focus treatment and notification examples](mockups/interaction-states.svg)
+![Giano OS confirmation dialog, focus treatment and notification examples](mockups/interaction-states.svg)
 
 The confirmation example shows the keyboard focus ring and separates the
 destructive action. The notification is non-modal and does not steal focus. An
@@ -65,9 +65,9 @@ window so unrelated system recovery is never blocked.
 
 ## 7. Session lock concept (approval required)
 
-![Proposed VibeOS session-lock screen concept](mockups/session-lock-concept.svg)
+![Proposed Giano OS session-lock screen concept](mockups/session-lock-concept.svg)
 
-This is a visual concept only. It is **not a secure lock screen** until VibeOS
+This is a visual concept only. It is **not a secure lock screen** until Giano OS
 has authenticated identities, a trusted unlock path, secure-attention handling
 and a policy that prevents screenshots/input capture from bypassing the lock.
 Do not ship the drawing as a functioning security feature before those

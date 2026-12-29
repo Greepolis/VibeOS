@@ -20,7 +20,7 @@ int main(int argc, char **argv)
      * rather than inlined by the compiler from a constant. */
     const char *name = argc > 0 ? argv[0] : "?";
 
-    printf("DYN_OK: dynamically linked Linux binary running on VibeOS\n");
+    printf("DYN_OK: dynamically linked Linux binary running on Giano OS\n");
     printf("DYN_ARGS: argc=%d argv0len=%d\n", argc, (int)strlen(name));
     fflush(stdout);
     return 0;

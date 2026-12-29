@@ -1,7 +1,7 @@
 # Development Tools
 
 What a development machine needs, and what each thing is actually for. Nothing
-here is required to *build* VibeOS beyond the first section - the rest exists
+here is required to *build* Giano OS beyond the first section - the rest exists
 to answer questions that are otherwise answered by guessing.
 
 ## Install
@@ -63,6 +63,6 @@ guessing at it produces stubs nobody needs alongside gaps that stop everything.
 
 The remaining blocker is not a syscall. A Linux executable is linked at
 `0x400000`, which falls in the first 512 GiB of the address space - the region
-VibeOS currently maps as the supervisor-only kernel identity map, with user
+Giano OS currently maps as the supervisor-only kernel identity map, with user
 memory living in the next PML4 slot instead. Loading a real binary means being
 able to map user pages at the address it was linked for.

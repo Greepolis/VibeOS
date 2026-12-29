@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Run Wine's conformance tests on VibeOS and hold each against Wine's own answer
+# Run Wine's conformance tests on Giano OS and hold each against Wine's own answer
 # (docs/abi/windows.md W2): the NT personality's oracle, as ltp-run.sh is the
 # Linux one's.
 #
@@ -32,7 +32,7 @@ answers=tests/corpus/winetest-wine9.txt
 # The last run's verdict and log moved aside first, as boots.sh does: a gate
 # that dies before writing its own - an image that would not build, on this
 # script's first run - left them to be read as this run's, and the first
-# "results" of Wine's tests on VibeOS were a sabotage boot's log.
+# "results" of Wine's tests on Giano OS were a sabotage boot's log.
 mv -f qemu-cli-summary.txt qemu-cli-summary.prev.txt 2>/dev/null
 mv -f qemu-cli-serial.log qemu-cli-serial.prev.log 2>/dev/null
 VIBEOS_SMOKE_WINETEST="$*" python3 scripts/qemu-cli-smoke-linux.py "$B" 400 > "$B/winetest-gate.out" 2>&1

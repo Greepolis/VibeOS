@@ -8,7 +8,7 @@
  * Microsoft's documentation give, written here as numbers because there is no
  * artefact to compare with.
  *
- * Wine's tests run against this code on VibeOS, and a layout that disagrees
+ * Wine's tests run against this code on Giano OS, and a layout that disagrees
  * with the compiler Wine's tests are built by is a failure they would find one
  * test at a time. */
 

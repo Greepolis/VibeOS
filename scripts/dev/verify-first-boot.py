@@ -138,10 +138,10 @@ def check_names(disk, tmp):
         r = subprocess.run(["debugfs", "-R", "stat %s" % path, root], stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, universal_newlines=True)
         return "Inode:" in r.stdout
-    for path in ("/usr/bin/busybox", "/usr/bin/login", "/usr/bin/sh", "/usr/bin/ls", "/usr/lib/vibeos/init"):
+    for path in ("/usr/bin/busybox", "/usr/bin/login", "/usr/bin/sh", "/usr/bin/ls", "/usr/lib/giano/init"):
         if not there(path):
             raise RuntimeError("a production root has no " + path)
-    for path in ("/usr/lib/vibeos/test", "/usr/bin/BUSYBOX.ELF", "/usr/bin/INIT.ELF"):
+    for path in ("/usr/lib/giano/test", "/usr/bin/BUSYBOX.ELF", "/usr/bin/INIT.ELF"):
         if there(path):
             raise RuntimeError("a production root has " + path)
     os.unlink(esp)
@@ -162,12 +162,12 @@ def run(image, tmp):
         m.type(PASSWORD + "\n")
         m.expect("Again: ")
         m.type(PASSWORD + "\n")
-        m.expect("vibeos login: ")
+        m.expect("giano login: ")
         m.type("root\n")
         m.expect("Password: ")
         m.type("wrongpassword\n")
         m.expect("Login incorrect")
-        m.expect("vibeos login: ")
+        m.expect("giano login: ")
         m.type("root\n")
         m.expect("Password: ")
         m.type(PASSWORD + "\n")
@@ -180,7 +180,7 @@ def run(image, tmp):
     for how in ("off", "restart"):
         m = Machine(disk, tmp)
         try:
-            m.expect("vibeos login: ")
+            m.expect("giano login: ")
             if "New password" in m.text:
                 raise RuntimeError("a later boot asked for a password again")
             m.type("root\n")

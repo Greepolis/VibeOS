@@ -252,7 +252,7 @@ int vibeos_mounttab_parse(const char *text, long len, vibeos_mounttab_t *out, ui
                 a = b + 1;
                 continue;   /* comments and blank lines may come first */
             }
-            if (!mt_is(text + s, t - s, "vibeos-mounts 1")) {
+            if (!mt_is(text + s, t - s, "giano-mounts 1")) {
                 *bad_line = line;
                 memset(out, 0, sizeof(*out));
                 return VIBEOS_MOUNTTAB_NO_VERSION;
@@ -296,7 +296,7 @@ const char *vibeos_mounttab_why(int why) {
  * UUID. Optional, because a bare ESP is its own root and has nothing to put
  * at /boot/efi. */
 const char *vibeos_mounttab_default(void) {
-    return "vibeos-mounts 1\n"
+    return "giano-mounts 1\n"
            "boot      /boot/efi  vfat      rw,umask=0077               optional\n"
            "tmpfs     /tmp       tmpfs     nosuid,nodev,mode=1777      required\n"
            "proc      /proc      proc      nosuid,nodev,noexec         required\n"

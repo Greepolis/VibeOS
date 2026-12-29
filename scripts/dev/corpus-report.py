@@ -38,7 +38,7 @@ PHASE_TITLES = {
 }
 
 
-NATIVE = set()   # VibeOS's own numbers (1000 and up): not Linux, not in the oracle
+NATIVE = set()   # Giano OS's own numbers (1000 and up): not Linux, not in the oracle
 
 
 def load_table():
@@ -163,7 +163,7 @@ def main():
     L.append("two answers the boot gate fails on. A *refused* call is an answer by decision. A *partial*")
     L.append("syscall does not count against it - it is served, with a named gap that may or")
     L.append("may not be the case this workload reaches. Ready is necessary, not sufficient:")
-    L.append("running the workload on VibeOS, and LTP, are what say it works. The musl test")
+    L.append("running the workload on Giano OS, and LTP, are what say it works. The musl test")
     L.append("programs the boot gate already runs are the check on this report: they must")
     L.append("come out ready.")
     L.append("")
@@ -230,7 +230,7 @@ def main():
         L.append("")
         L.append("## System files the corpus opens")
         L.append("")
-        L.append("Not syscalls, and just as necessary: `ps` needs nothing VibeOS lacks at the")
+        L.append("Not syscalls, and just as necessary: `ps` needs nothing Giano OS lacks at the")
         L.append("syscall level and still fails without `/proc`. Process ids are folded to")
         L.append("`<pid>`. These are the requirements of L2's minimal `/proc`, and of the `/etc`")
         L.append("files the credential model will need.")

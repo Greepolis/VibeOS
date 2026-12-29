@@ -1,4 +1,4 @@
-# LTP tests that hang on VibeOS and are not stopped (no alarm() yet, L2).
+# LTP tests that hang on Giano OS and are not stopped (no alarm() yet, L2).
 # scripts/dev/ltp-run.sh leaves these out and says so; VIBEOS_LTP_HANGS=none
 # runs them. One name a line. Take a name out when its test stops hanging.
 #

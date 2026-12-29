@@ -222,7 +222,7 @@ if (-not (Test-Path $resolvedEfiRoot)) {
 }
 
 $bootx64 = Join-Path $resolvedEfiRoot "EFI\BOOT\BOOTX64.EFI"
-$kernelPayload = Join-Path $resolvedEfiRoot "EFI\BOOT\VIBEOSKR.ELF"
+$kernelPayload = Join-Path $resolvedEfiRoot "EFI\BOOT\GIANOKR.ELF"
 if (-not (Test-Path $bootx64) -or -not (Test-Path $kernelPayload)) {
     Exit-WithSummary -Status "infra_error" -Reason "efi_payload_missing" -Code 1
 }

@@ -1454,7 +1454,7 @@ long linux_socket_vec(vibeos_file_t *f, const vibeos_uiov_t *iov, uint32_t n, in
 }
 
 /* netctl: the small control surface a shell needs to inspect and exercise the
- * interface. Linux would spread this across ioctl and netlink; VibeOS keeps one
+ * interface. Linux would spread this across ioctl and netlink; Giano OS keeps one
  * explicit call rather than pretending to implement either.
  *
  *   op 0  write {ip, netmask, gateway, dns, up} as five u32 to `arg`

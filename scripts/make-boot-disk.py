@@ -6,7 +6,7 @@ native root on ext4 beside it (docs/filesystems/ext4/design.md step 4).
     make-boot-disk.py make <esp.img> <root-tree> <disk.img> [root_mb]
     make-boot-disk.py extract <disk.img> <esp.img> <root.img>
 
-`make` formats the root with the host's own mkfs.ext4 - labelled vibeos-root,
+`make` formats the root with the host's own mkfs.ext4 - labelled giano-root,
 filled from <root-tree> with -d - and puts the two images 1 MiB apart behind a
 DOS partition table: partition 1, type 0xEF, the ESP that make_esp_image.py
 built; partition 2, type 0x83, the root. OVMF boots from the 0xEF partition,
@@ -30,7 +30,7 @@ import sys
 
 SECTOR = 512
 ALIGN = 2048          # 1 MiB, as every partitioning tool aligns today
-LABEL = "vibeos-root"
+LABEL = "giano-root"
 
 
 def entry(boot, ptype, start, count):
@@ -138,7 +138,7 @@ def name_root(esp, root):
 
 
 def write_manifest(esp, tree):
-    """The root's /etc/vibeos/mounts (hierarchy F2 step 3): what the kernel
+    """The root's /etc/giano/mounts (hierarchy F2 step 3): what the kernel
     mounts besides the root. The ESP is named by the UUID blkid reads off it,
     as a line in a real fstab is copied, and is required: a root that ships
     with an ESP and boots without it is a named failure, not a quiet one."""
@@ -149,9 +149,9 @@ def write_manifest(esp, tree):
                           universal_newlines=True).stdout.strip()
     if not uuid:
         raise SystemExit("make-boot-disk: blkid found no UUID on the ESP")
-    os.makedirs(os.path.join(tree, "etc", "vibeos"), exist_ok=True)
-    with open(os.path.join(tree, "etc", "vibeos", "mounts"), "w", newline="\n") as f:
-        f.write("vibeos-mounts 1\n"
+    os.makedirs(os.path.join(tree, "etc", "giano"), exist_ok=True)
+    with open(os.path.join(tree, "etc", "giano", "mounts"), "w", newline="\n") as f:
+        f.write("giano-mounts 1\n"
                 "# what          where      type      options                          policy\n"
                 # umask=0077 (M-152): FAT has no owners, so every file was
                 # 0755 and root's - the swap file there readable by anyone.
@@ -163,7 +163,7 @@ def write_manifest(esp, tree):
                 "tmpfs           /dev/shm   tmpfs     nosuid,nodev,mode=1777           required\n" % uuid)
 
 
-ROOT_FORMAT = "/usr/lib/vibeos/root-format"
+ROOT_FORMAT = "/usr/lib/giano/root-format"
 
 
 def root_format(img):

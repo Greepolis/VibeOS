@@ -13,9 +13,9 @@ static long linux_sys_uname(uint64_t buf) {
     static const char *const fields[6] = {
         "Linux",            /* sysname: the ABI implemented here, which is    */
                             /* what the question is actually about            */
-        "vibeos",           /* nodename   */
+        "giano",            /* nodename   */
         VIBEOS_LINUX_RELEASE, /* release  */
-        "VibeOS",           /* version    */
+        "Giano OS",           /* version    */
         "x86_64",           /* machine    */
         "(none)"            /* domainname */
     };

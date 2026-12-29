@@ -11,7 +11,7 @@ this tree is not a claim that their service already exists.
 |-- boot/efi/             EFI System Partition; firmware and recovery loaders
 |-- dev/                  device nodes and pseudo-devices (devfs)
 |-- etc/                  host configuration and identity policy
-|   `-- vibeos/            VibeOS-owned configuration, versioned by schema
+|   `-- giano/             Giano OS-owned configuration, versioned by schema
 |-- home/<user>/           user-owned documents and per-user state (XDG layout)
 |-- mnt/<name>/            administrator-controlled mounts
 |-- opt/<vendor>/<app>/    optional third-party application trees
@@ -43,7 +43,7 @@ storage and MUST not alias `/tmp`.
 ### Simplifications decided 2026-11-03
 
 Taken while nothing depends on the tree yet, each one a directory Linux keeps
-for history or for a case VibeOS does not have:
+for history or for a case Giano OS does not have:
 
 - **No `sbin`.** Administration commands live in `/usr/bin` beside the rest,
   as Fedora and Arch do: whether a command needs privilege is decided by the
@@ -147,7 +147,7 @@ every writable production filesystem.
 
 ## 3. Path and name semantics
 
-- Native VibeOS and Linux paths use `/` and preserve valid UTF-8 byte
+- Native Giano OS and Linux paths use `/` and preserve valid UTF-8 byte
   sequences. Whether a directory compares names with or without case is
   decided per directory (below, decided 2026-11-11); names are always stored
   as written. Invalid UTF-8 is rejected at user-facing creation and

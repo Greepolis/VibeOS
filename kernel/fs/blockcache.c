@@ -204,7 +204,7 @@ static vibeos_block_slot_t *evict(vibeos_blockcache_t *bc) {
     return oldest;
 }
 
-/* Every cache's together, for /proc/vibeos/counters: atomic, since two caches
+/* Every cache's together, for /proc/giano/counters: atomic, since two caches
  * are two locks. */
 static uint64_t g_hits, g_misses;
 

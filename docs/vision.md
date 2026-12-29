@@ -2,7 +2,7 @@
 
 ## Mission
 
-VibeOS aims to be a modern operating system built from scratch in C and C++ for production-grade research, advanced systems experimentation, and eventual real-world deployment. The system is designed to provide strong performance, principled security, and a compatibility strategy that can host applications originating from Linux, Windows, and macOS.
+Giano OS aims to be a modern operating system built from scratch in C and C++ for production-grade research, advanced systems experimentation, and eventual real-world deployment. The system is designed to provide strong performance, principled security, and a compatibility strategy that can host applications originating from Linux, Windows, and macOS.
 
 ## Design principles
 

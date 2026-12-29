@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Link the VibeOS user program into the dedicated user virtual-address region
+/* Link the Giano OS user program into the dedicated user virtual-address region
  * (PML4 slot 1, base 512 GiB). User space lives in its own top-level slot so the
  * kernel's identity mapping can stay supervisor-only (US=0) while user pages are
  * mapped US=1 per process. */

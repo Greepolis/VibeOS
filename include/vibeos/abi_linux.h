@@ -6,7 +6,7 @@
  *
  * Each implemented number is in the row that also names its handler (the files
  * under kernel/abi/linux, via LINUX_DEFINE_SYSCALLS). Every number, implemented
- * or not, is in the registry below. The two at 1000 and above are VibeOS's own
+ * or not, is in the registry below. The two at 1000 and above are Giano OS's own
  * and deliberately outside the Linux number space, so they can never collide
  * with a real syscall implemented later. */
 

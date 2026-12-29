@@ -7,7 +7,7 @@
 
 ## The proposal in short
 
-- **Wayland first.** X11 programs arrive through Xwayland. VibeOS does not ship
+- **Wayland first.** X11 programs arrive through Xwayland. Giano OS does not ship
   a bare X server as a first target.
 - **One display path for every session.** Minimal DRM/KMS with dumb buffers and
   evdev, the interface item 4 already decided. No desktop gets a private route
@@ -16,7 +16,7 @@
   KDE Plasma, then GNOME. Each step has its own exit criteria and can be the
   place the work stops.
 - **A session is a file.** The standard `wayland-sessions` entries list what is
-  installed. VibeOS's own desktop stays the default.
+  installed. Giano OS's own desktop stays the default.
 - **The text console is never removed.** It is where a failed session lands,
   and serial stays independent of all of it.
 
@@ -51,7 +51,7 @@ switching and a root that can hold a desktop.
 ```text
  session chooser: /usr/share/wayland-sessions/*.desktop
  ------------------------------------------------------
- VibeOS desktop | Xfce | KDE Plasma | GNOME
+ Giano OS desktop | Xfce | KDE Plasma | GNOME
  ------------------------------------------------------
  Xwayland (X11 programs)       D-Bus, session services
  libwayland, libinput, libseat, libdrm, libudev
@@ -84,7 +84,7 @@ This remains the maintainer's decision, listed under "Decisions waiting" in
 
 | Candidate | For | Against |
 |---|---|---|
-| **labwc** (wlroots) | stacking windows, as VibeOS's desktop is designed; layer-shell lets our panel stay a separate client; software rendering through pixman | follows wlroots' API changes |
+| **labwc** (wlroots) | stacking windows, as Giano OS's desktop is designed; layer-shell lets our panel stay a separate client; software rendering through pixman | follows wlroots' API changes |
 | Weston | reference compositor, pixman renderer | a less natural host for a desktop of our own |
 | Sway (wlroots) | mature, same base as labwc | tiling is not the designed interaction |
 | cage (wlroots) | very small, one full-screen client | not a desktop; useful as the first bring-up test |
@@ -120,10 +120,10 @@ A drawn console is still needed for a machine with no serial port.
 - Installed sessions are the `.desktop` files in
   `/usr/share/wayland-sessions`. A desktop's normal packaging already provides
   them.
-- The VibeOS desktop is item 4's compositor with our panel and shell as its
+- The Giano OS desktop is item 4's compositor with our panel and shell as its
   clients. That compositor alone is a session for bring-up and tests, not one
   offered to users.
-- The system default is in `/etc/vibeos/session`; a user's choice is in
+- The system default is in `/etc/giano/session`; a user's choice is in
   `~/.config/vibeos/session` and wins over it.
 - `login` stays as [the shell's design](../shell/design.md) has it. A graphical
   greeter is a later, separate decision.
@@ -134,7 +134,7 @@ A drawn console is still needed for a machine with no serial port.
 
 ### Shipping them
 
-No image should carry every desktop. The base image holds the VibeOS desktop
+No image should carry every desktop. The base image holds the Giano OS desktop
 and the compositor stack, and each further desktop is an optional tree on the
 F3 root.
 
@@ -162,7 +162,7 @@ item 4, and belong to its plan once that is written.
 | **DE5** GNOME | Whatever DE4 left open, and its service dependencies | The same scenario as DE3, or a written decision not to support it |
 
 **Stopping at DE5 is a legitimate outcome.** GNOME is the most tightly bound to
-systemd of the three. If it needs an init system VibeOS does not intend to be,
+systemd of the three. If it needs an init system Giano OS does not intend to be,
 this document should record that and the discussion should say so. It should not
 be pursued through a growing set of stubs.
 
@@ -199,7 +199,7 @@ trusted: swap the pixel format, drop an input event, make the session crash.
 - Hotplug of displays or input devices.
 - Display managers and graphical login.
 - A native X server on KMS.
-- systemd as VibeOS's init.
+- systemd as Giano OS's init.
 - Applications' own sandboxes (Flatpak and similar), which wait for item 6.
 
 ## Decisions for the maintainer

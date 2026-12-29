@@ -11,7 +11,7 @@ its owner and outside artifacts/, so nothing publishes it. A build that has to
 be updated by a later one names a key kept elsewhere
 (-DVIBEOS_BOOT_KEY=<file.pem>); it is never made there.
 
-`sign` lists the kernel and INIT.ELF in VIBEOS.SIG and signs the list. The
+`sign` lists the kernel and INIT.ELF in GIANO.SIG and signs the list. The
 format is boot/uefi_auth.h's. OpenSSL makes the key and the signature.
 """
 
@@ -22,8 +22,8 @@ import subprocess
 import sys
 import tempfile
 
-SIGNED = ("VIBEOSKR.ELF", "INIT.ELF")
-SIG = "VIBEOS.SIG"
+SIGNED = ("GIANOKR.ELF", "INIT.ELF")
+SIG = "GIANO.SIG"
 
 
 def openssl(*args):

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* The first Windows program VibeOS runs (docs/abi/windows.md W1).
+/* The first Windows program Giano OS runs (docs/abi/windows.md W1).
  *
  * A PE32+ console executable built by mingw-w64, importing only our ntdll. It
  * asks each W1 service a question whose answer it can check, and prints one

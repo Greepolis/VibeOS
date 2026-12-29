@@ -29,7 +29,7 @@
 
 ### a manifest with no version line is read
 --- old
-            if (!mt_is(text + s, t - s, "vibeos-mounts 1")) {
+            if (!mt_is(text + s, t - s, "giano-mounts 1")) {
 +++ new
             if (0) {
 

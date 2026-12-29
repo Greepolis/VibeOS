@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-name: VibeOS CI
+name: Giano OS CI
 
 on:
   push:
@@ -213,7 +213,7 @@ jobs:
         timeout-minutes: 6
         run: |
           set -euo pipefail
-          python3 scripts/qemu-boot-image-linux.py build/artifacts/vibeos.iso BOOT_OK 180 cdrom raw
+          python3 scripts/qemu-boot-image-linux.py build/artifacts/giano.iso BOOT_OK 180 cdrom raw
 
       # The disk the .vdi/.vmdk/.ova carry, booted as it ships: init has to
       # read the production manifest from the native root (E4-025: it was a
@@ -225,7 +225,7 @@ jobs:
         timeout-minutes: 6
         run: |
           set -euo pipefail
-          python3 scripts/qemu-boot-image-linux.py build/artifacts/vibeos.vdi "New password for root" 240 disk vdi
+          python3 scripts/qemu-boot-image-linux.py build/artifacts/giano.vdi "New password for root" 240 disk vdi
 
       # The same image's first two boots, typed at its keyboard: it asks for
       # the passwords once, they work, and they survive a power cut.
@@ -234,7 +234,7 @@ jobs:
         timeout-minutes: 15
         run: |
           set -euo pipefail
-          python3 scripts/dev/verify-first-boot.py build/artifacts/vibeos.vdi | tee first-boot.log
+          python3 scripts/dev/verify-first-boot.py build/artifacts/giano.vdi | tee first-boot.log
           grep -q '^first_boot=ok' first-boot.log
 
       - name: QEMU OVMF Summary
@@ -266,9 +266,9 @@ jobs:
           path: |
             build/artifacts/**
             build/artifacts/vibeos_esp.img
-            build/artifacts/vibeos.vdi
-            build/artifacts/vibeos.vmdk
-            build/artifacts/vibeos.iso
+            build/artifacts/giano.vdi
+            build/artifacts/giano.vmdk
+            build/artifacts/giano.iso
             build/Testing/**/Test.xml
             qemu-serial-*.log
             qemu-err-*.log
@@ -349,7 +349,7 @@ jobs:
         shell: pwsh
         run: |
           # Host tests only. The bootable image is a freestanding ELF for the
-          # VibeOS target and its user programs assume LP64; building them with
+          # Giano OS target and its user programs assume LP64; building them with
           # a Windows-hosted toolchain produces something that could never run,
           # and only surfaces LLP64 noise. Linux builds and boot-gates the image.
           #

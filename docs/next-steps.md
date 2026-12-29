@@ -9,22 +9,22 @@ was decided. What is still open in every register is gathered, generated, in
 
 ## Now
 
-Order decided 2026-11-19, with the hierarchy's F0-F2 done ([filesystems/hierarchy/](filesystems/hierarchy/README.md); F2 on 2026-11-19, [f2.md](filesystems/hierarchy/f2.md): volumes by UUID, the root's `/etc/vibeos/mounts`, mount options, EBUSY, mount(2) and umount2(2)): the shell, then F3, then the installer. The shell is done (S1-S7, 2026-11-28; [shell/](shell/README.md), which keeps the decisions it was designed from).
+Order decided 2026-11-19, with the hierarchy's F0-F2 done ([filesystems/hierarchy/](filesystems/hierarchy/README.md); F2 on 2026-11-19, [f2.md](filesystems/hierarchy/f2.md): volumes by UUID, the root's `/etc/giano/mounts`, mount options, EBUSY, mount(2) and umount2(2)): the shell, then F3, then the installer. The shell is done (S1-S7, 2026-11-28; [shell/](shell/README.md), which keeps the decisions it was designed from).
 
-1. **The rebrand** - the operating system becomes **Giano OS** (decided
-   2026-12-23, the name chosen 2026-12-24). Giano is Janus, the god with two
-   faces and of doors: one system, Linux's programs and Windows'. No operating
-   system of that name was found; the trademark registers are still to be
-   checked before it is used in public. Then what carries the old one: the boot screen and logs, `uname` and the release
-   files, `/etc/vibeos` and `/usr/lib/vibeos`, the `vibeos_` identifiers, the
-   images, the documentation and the repository. Which of those change, and
-   what installed images keep reading, is decided when the step is planned.
-   Before the installer, so that no disk is installed under the old name.
+1. **The rebrand** - done 2026-12-29: the operating system is **Giano OS**
+   (the name chosen 2026-12-24). Giano is Janus, the god with two faces and of
+   doors: one system, Linux's programs and Windows'. Changed: everything
+   printed, `uname` and `/etc/os-release`, `/etc/giano` and `/usr/lib/giano`,
+   the volume labels, the boot files (`GIANOKR.ELF`, `GIANO.SIG`), the images
+   and the documentation. A disk made under the old name is not read by the new
+   system. Kept: the `vibeos_` identifiers and build targets, which nobody
+   using the system sees, and the repository's name, which every link depends
+   on. The trademark registers are still to be checked.
 2. **The command line restyled** (decided 2026-12-23) - a modern look, and a
    prompt that always says the directory you are in. The native shell `vsh`
    first; bash and the rest follow what is designed for it
    ([shell/](shell/README.md)).
-3. **F4, install, verified boot and rollback** - planned 2026-12-09 in [f4.md](filesystems/hierarchy/f4.md), decisions approved the same day: A/B system slots and a data volume on GPT, the installer inside VibeOS, signed images and Secure Boot now. Steps 1-2 done; the loader verifies the kernel and INIT.ELF against VIBEOS.SIG and refuses them under Secure Boot (#168, 2026-12-20). The installer itself resumes after every other open tracker row (decided 2026-12-19) and after items 1 and 2. F3, the production root, was done 2026-12-09 ([f3.md](filesystems/hierarchy/f3.md)).
+3. **F4, install, verified boot and rollback** - planned 2026-12-09 in [f4.md](filesystems/hierarchy/f4.md), decisions approved the same day: A/B system slots and a data volume on GPT, the installer inside Giano OS, signed images and Secure Boot now. Steps 1-2 done; the loader verifies the kernel and INIT.ELF against GIANO.SIG and refuses them under Secure Boot (#168, 2026-12-20). The installer itself resumes after every other open tracker row (decided 2026-12-19) and after items 1 and 2. F3, the production root, was done 2026-12-09 ([f3.md](filesystems/hierarchy/f3.md)).
 
 ## Next
 
@@ -65,7 +65,7 @@ the order above when its prerequisites are close.
   CPython built against musl, as SQLite and Lua are in the corpus today.
 - **An HTML/CSS/JS application runtime** -
   [#157](https://github.com/Greepolis/VibeOS/discussions/157). Needs the GUI;
-  a distinctive application model of VibeOS's own.
+  a distinctive application model of Giano OS's own.
 
 ## Decisions waiting
 

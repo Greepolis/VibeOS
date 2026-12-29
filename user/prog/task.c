@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Looping user task for the VibeOS scheduler demo.
+/* Looping user task for the Giano OS scheduler demo.
  *
  * The kernel passes this task's id as argv[0], the way any program gets its
  * arguments. The task prints a per-id

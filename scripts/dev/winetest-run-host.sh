@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Run the oracle built by winetest-build.sh under Wine on the host, and keep the
-# answers VibeOS is measured against (docs/abi/windows.md).
+# answers Giano OS is measured against (docs/abi/windows.md).
 #
 #   scripts/dev/winetest-run-host.sh [build-dir] [dll...]   default: ntdll kernel32
 #
@@ -37,7 +37,7 @@ for dll in $DLLS; do
     tests=$("$WINE" "$exe" --list 2>/dev/null | tr -d '\r' | sed -n 's/^    //p')
     [ -n "$tests" ] || { echo "winetest-run-host: $exe lists no tests under $WINE"; exit 1; }
     for t in $tests; do
-        # A test that hangs under Wine is a test VibeOS cannot be compared on;
+        # A test that hangs under Wine is a test Giano OS cannot be compared on;
         # the timeout says so in the summary rather than stopping the run.
         log="$OUT/$dll-$t.log"
         if [ -z "${WINETEST_SUMMARISE_ONLY:-}" ]; then

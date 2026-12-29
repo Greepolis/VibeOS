@@ -79,7 +79,7 @@ missing turns the gate red.
 **Status (2026-09-29): done.** The registry is `kernel/abi/linux_syscalls.def`,
 an X-macro list - `SYSCALL(number, name, state, phase, errno, "why")` - that the
 C code and the scripts both read: 373 Linux numbers seeded from Linux's
-`asm/unistd_64.h` and the plan's table, plus VibeOS's two own. States are DONE,
+`asm/unistd_64.h` and the plan's table, plus Giano OS's two own. States are DONE,
 PARTIAL, MISSING, DEFERRED and REFUSED; each of the 33 refusals carries its own
 reason, seven of them answer EPERM rather than ENOSYS.
 
@@ -888,7 +888,7 @@ true to report before they are worth a row, so L1 builds that first:
 
 **Step 8 (2026-10-01): done, except LTP, which waits for L3.**
 
-- **The corpus runs on VibeOS and is compared with Linux.**
+- **The corpus runs on Giano OS and is compared with Linux.**
   `tests/corpus/run-l1.sh` runs fifteen workloads - twelve of BusyBox's (the
   shell, ls, cp/mv/rm, find and grep, grep -r, tar, sort/sed/awk, sed -i,
   touch/chmod/ln/stat, mkdir/rmdir, a pipeline, mv), SQLite on a file and in

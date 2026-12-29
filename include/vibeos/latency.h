@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Where the kernel's time goes when it waits for itself (issue #85): locks
  * waited for and held, other cores told to forget a translation, blocks found
- * in memory or fetched. Shown in /proc/vibeos/counters, read by the benchmarks
+ * in memory or fetched. Shown in /proc/giano/counters, read by the benchmarks
  * beside their times. Diagnostic: nothing decides by it. */
 #ifndef VIBEOS_LATENCY_H
 #define VIBEOS_LATENCY_H

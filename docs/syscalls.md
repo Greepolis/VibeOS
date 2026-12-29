@@ -12,7 +12,7 @@
 
 ## Design philosophy
 
-VibeOS does not expose Linux, Win32, or Darwin syscalls directly as the native kernel ABI. Instead, it provides a smaller native syscall set centered on:
+Giano OS does not expose Linux, Win32, or Darwin syscalls directly as the native kernel ABI. Instead, it provides a smaller native syscall set centered on:
 
 - process and thread management
 - virtual memory operations

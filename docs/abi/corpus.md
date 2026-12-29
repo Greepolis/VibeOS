@@ -10,7 +10,7 @@ A workload is *ready* when nothing it asks for is missing or deferred here - the
 two answers the boot gate fails on. A *refused* call is an answer by decision. A *partial*
 syscall does not count against it - it is served, with a named gap that may or
 may not be the case this workload reaches. Ready is necessary, not sufficient:
-running the workload on VibeOS, and LTP, are what say it works. The musl test
+running the workload on Giano OS, and LTP, are what say it works. The musl test
 programs the boot gate already runs are the check on this report: they must
 come out ready.
 
@@ -92,7 +92,7 @@ that starts with no syscall's (for example `abort01`, `cacheflush01`, `confstr01
 
 ## System files the corpus opens
 
-Not syscalls, and just as necessary: `ps` needs nothing VibeOS lacks at the
+Not syscalls, and just as necessary: `ps` needs nothing Giano OS lacks at the
 syscall level and still fails without `/proc`. Process ids are folded to
 `<pid>`. These are the requirements of L2's minimal `/proc`, and of the `/etc`
 files the credential model will need.

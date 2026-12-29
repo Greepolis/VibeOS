@@ -59,7 +59,7 @@ while IFS= read -r line; do
         sed -nE 's/^[0-9]+ +(<\.\.\. )?([a-z_][a-z0-9_]*)[( ].*/\2/p' trace.txt \
             | sort -u > "$OUT/$name.txt"
         # The system files it opens, which a syscall list cannot show: `ps`
-        # needs no syscall VibeOS lacks and still fails without /proc. Process
+        # needs no syscall Giano OS lacks and still fails without /proc. Process
         # ids are folded so the list does not change from run to run.
         grep -oE '"/(proc|sys|dev|etc)/[^"]*"' trace.txt \
             | tr -d '"' | sed -E 's#/proc/[0-9]+#/proc/<pid>#; s#/(task)/[0-9]+#/\1/<tid>#' \

@@ -2,7 +2,7 @@
 
 ## Our pledge
 
-We want VibeOS to be a place where people can learn operating systems in
+We want Giano OS to be a place where people can learn operating systems in
 public, including the parts where they get things wrong. Everyone taking part
 is expected to make that possible for others.
 

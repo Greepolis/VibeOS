@@ -7,7 +7,7 @@ TOKEN_REGEX="${2:-BOOT_OK}"
 TIMEOUT_SEC="${3:-60}"
 EFI_ROOT="${BUILD_DIR}/artifacts/efi_root"
 BOOTLOADER_EFI="${EFI_ROOT}/EFI/BOOT/BOOTX64.EFI"
-KERNEL_PAYLOAD="${EFI_ROOT}/EFI/BOOT/VIBEOSKR.ELF"
+KERNEL_PAYLOAD="${EFI_ROOT}/EFI/BOOT/GIANOKR.ELF"
 SERIAL_LOG="qemu-ovmf-serial.log"
 ERR_LOG="qemu-ovmf-err.log"
 SUMMARY_LOG="qemu-ovmf-summary.txt"
@@ -79,7 +79,7 @@ detect_last_phase() {
     if grep -Eq "${TOKEN_REGEX}" "$serial_path"; then
       phase="BOOT_OK"
     fi
-    if grep -Eq "CLI_READY|vibeos> " "$serial_path"; then
+    if grep -Eq "CLI_READY|giano> " "$serial_path"; then
       phase="CLI_READY"
     fi
   fi
@@ -209,7 +209,7 @@ fi
 
 if [[ ! -f "$BOOTLOADER_EFI" || ! -f "$KERNEL_PAYLOAD" ]]; then
   write_summary "infra_error" "efi_payload_missing" 1 "none" "none" 0 "" ""
-  echo "[QEMU-OVMF] Missing BOOTX64.EFI and/or VIBEOSKR.ELF in EFI root" >&2
+  echo "[QEMU-OVMF] Missing BOOTX64.EFI and/or GIANOKR.ELF in EFI root" >&2
   exit 1
 fi
 

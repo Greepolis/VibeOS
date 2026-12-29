@@ -519,7 +519,7 @@ typedef struct {
  * silently turned into a successful write. */
 #define PTE_NX      (1ull << 63)       /* no-execute; needs EFER.NXE (hw_enable_syscall) */
 #define PTE_COW     0x200ull
-/* User virtual layout: PML4 slot 1 (512 GiB). VibeOS programs are linked at
+/* User virtual layout: PML4 slot 1 (512 GiB). Giano OS programs are linked at
  * VIBEOS_HW_USER_BASE (user/prog/user.ld); their stack sits above the image. */
 #define VIBEOS_HW_USER_BASE 0x8000000000ull
 /* Programs no longer start on a bare stack: hw_proc_create builds the System V

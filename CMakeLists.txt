@@ -11,7 +11,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
 # Build options
-option(VIBEOS_BUILD_TESTS "Build VibeOS host-side tests" ON)
+option(VIBEOS_BUILD_TESTS "Build Giano OS host-side tests" ON)
 option(VIBEOS_BUILD_KERNEL_IMAGE "Build bootable kernel image for emulator/hardware" ON)
 option(VIBEOS_KERNEL_ONLY "Build kernel only (no user-space)" OFF)
 # On by default now that init supervises the bring-up workload instead of
@@ -779,7 +779,7 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
     # a real libc, staged on the boot media as MUSL.ELF.
     #
     # This is the honest test of Linux compatibility: nothing about it knows
-    # VibeOS exists. It is optional because musl-gcc is not present everywhere -
+    # Giano OS exists. It is optional because musl-gcc is not present everywhere -
     # where it is missing the media simply lacks the file and the shell reports
     # that it cannot find it, which is a clear result rather than a build break.
     find_program(VIBEOS_MUSL_GCC musl-gcc)

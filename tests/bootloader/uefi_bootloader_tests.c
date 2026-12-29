@@ -670,7 +670,7 @@ static int test_file_read_all_success(void) {
      * pointer that outlives this function, so it must not be a stack local. */
     static mock_uefi_ctx_t ctx;
     static const uint16_t kernel_path[] = {
-        '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'V', 'I', 'B', 'E', 'O', 'S', 'K', 'R', '.', 'E', 'L', 'F', 0
+        '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'G', 'I', 'A', 'N', 'O', 'K', 'R', '.', 'E', 'L', 'F', 0
     };
     void *buffer = NULL;
     uint64_t size = 0;
@@ -725,7 +725,7 @@ static int test_file_read_all_missing_file(void) {
      * pointer that outlives this function, so it must not be a stack local. */
     static mock_uefi_ctx_t ctx;
     static const uint16_t kernel_path[] = {
-        '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'V', 'I', 'B', 'E', 'O', 'S', 'K', 'R', '.', 'E', 'L', 'F', 0
+        '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'G', 'I', 'A', 'N', 'O', 'K', 'R', '.', 'E', 'L', 'F', 0
     };
     void *buffer = NULL;
     uint64_t size = 0;
@@ -743,7 +743,7 @@ static int test_file_read_all_empty_file(void) {
      * pointer that outlives this function, so it must not be a stack local. */
     static mock_uefi_ctx_t ctx;
     static const uint16_t kernel_path[] = {
-        '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'V', 'I', 'B', 'E', 'O', 'S', 'K', 'R', '.', 'E', 'L', 'F', 0
+        '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'G', 'I', 'A', 'N', 'O', 'K', 'R', '.', 'E', 'L', 'F', 0
     };
     void *buffer = NULL;
     uint64_t size = 0;
@@ -761,7 +761,7 @@ static int test_file_read_all_alloc_failure(void) {
      * pointer that outlives this function, so it must not be a stack local. */
     static mock_uefi_ctx_t ctx;
     static const uint16_t kernel_path[] = {
-        '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'V', 'I', 'B', 'E', 'O', 'S', 'K', 'R', '.', 'E', 'L', 'F', 0
+        '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'G', 'I', 'A', 'N', 'O', 'K', 'R', '.', 'E', 'L', 'F', 0
     };
     void *buffer = NULL;
     uint64_t size = 0;
@@ -779,7 +779,7 @@ static int test_file_read_all_short_read(void) {
      * pointer that outlives this function, so it must not be a stack local. */
     static mock_uefi_ctx_t ctx;
     static const uint16_t kernel_path[] = {
-        '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'V', 'I', 'B', 'E', 'O', 'S', 'K', 'R', '.', 'E', 'L', 'F', 0
+        '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'G', 'I', 'A', 'N', 'O', 'K', 'R', '.', 'E', 'L', 'F', 0
     };
     void *buffer = NULL;
     uint64_t size = 0;
@@ -1029,41 +1029,41 @@ static int test_boot_auth(void) {
     char kernel[sizeof(fixture_kernel)];
     size_t i;
 
-    if (AUTH(fixture_sig, fixture_key, "VIBEOSKR.ELF", fixture_kernel) != VIBEOS_AUTH_OK ||
+    if (AUTH(fixture_sig, fixture_key, "GIANOKR.ELF", fixture_kernel) != VIBEOS_AUTH_OK ||
         AUTH(fixture_sig, fixture_key, "INIT.ELF", fixture_init) != VIBEOS_AUTH_OK) {
         return -1;
     }
     /* A changed byte, a byte less, and the other file under this name. */
     memcpy(kernel, fixture_kernel, sizeof(kernel));
     kernel[sizeof(kernel) - 2u] ^= 1;
-    if (AUTH(fixture_sig, fixture_key, "VIBEOSKR.ELF", kernel) != VIBEOS_AUTH_MISMATCH ||
-        vibeos_boot_auth_check(fixture_sig, sizeof(fixture_sig), fixture_key, "VIBEOSKR.ELF",
+    if (AUTH(fixture_sig, fixture_key, "GIANOKR.ELF", kernel) != VIBEOS_AUTH_MISMATCH ||
+        vibeos_boot_auth_check(fixture_sig, sizeof(fixture_sig), fixture_key, "GIANOKR.ELF",
                                fixture_kernel, sizeof(fixture_kernel) - 2u) != VIBEOS_AUTH_MISMATCH ||
-        AUTH(fixture_sig, fixture_key, "VIBEOSKR.ELF", fixture_init) != VIBEOS_AUTH_MISMATCH) {
+        AUTH(fixture_sig, fixture_key, "GIANOKR.ELF", fixture_init) != VIBEOS_AUTH_MISMATCH) {
         return -1;
     }
     /* A name that is the beginning of a listed one, or goes on past it. */
-    if (AUTH(fixture_sig, fixture_key, "VIBEOSKR", fixture_kernel) != VIBEOS_AUTH_NOT_LISTED ||
-        AUTH(fixture_sig, fixture_key, "VIBEOSKR.ELF2", fixture_kernel) != VIBEOS_AUTH_NOT_LISTED ||
+    if (AUTH(fixture_sig, fixture_key, "GIANOKR", fixture_kernel) != VIBEOS_AUTH_NOT_LISTED ||
+        AUTH(fixture_sig, fixture_key, "GIANOKR.ELF2", fixture_kernel) != VIBEOS_AUTH_NOT_LISTED ||
         AUTH(fixture_sig_kernel_only, fixture_key, "INIT.ELF", fixture_init) != VIBEOS_AUTH_NOT_LISTED) {
         return -1;
     }
-    if (AUTH(fixture_sig, fixture_other_key, "VIBEOSKR.ELF", fixture_kernel) !=
+    if (AUTH(fixture_sig, fixture_other_key, "GIANOKR.ELF", fixture_kernel) !=
         VIBEOS_AUTH_BAD_SIGNATURE) {
         return -1;
     }
-    if (vibeos_boot_auth_check(NULL, 0, fixture_key, "VIBEOSKR.ELF", fixture_kernel,
+    if (vibeos_boot_auth_check(NULL, 0, fixture_key, "GIANOKR.ELF", fixture_kernel,
                                sizeof(fixture_kernel) - 1u) != VIBEOS_AUTH_NO_SIGNATURE ||
-        vibeos_boot_auth_check(fixture_sig, sizeof(fixture_sig) - 1u, fixture_key, "VIBEOSKR.ELF",
+        vibeos_boot_auth_check(fixture_sig, sizeof(fixture_sig) - 1u, fixture_key, "GIANOKR.ELF",
                                fixture_kernel, sizeof(fixture_kernel) - 1u) != VIBEOS_AUTH_MALFORMED ||
-        AUTH(fixture_sig_three, fixture_key, "VIBEOSKR.ELF", fixture_kernel) != VIBEOS_AUTH_MALFORMED) {
+        AUTH(fixture_sig_three, fixture_key, "GIANOKR.ELF", fixture_kernel) != VIBEOS_AUTH_MALFORMED) {
         return -1;
     }
     /* No byte of the list can be changed, the padding included. */
     for (i = 0; i < sizeof(sig); i++) {
         memcpy(sig, fixture_sig, sizeof(sig));
         sig[i] ^= 0x10u;
-        if (AUTH(sig, fixture_key, "VIBEOSKR.ELF", fixture_kernel) == VIBEOS_AUTH_OK) {
+        if (AUTH(sig, fixture_key, "GIANOKR.ELF", fixture_kernel) == VIBEOS_AUTH_OK) {
             return -1;
         }
     }

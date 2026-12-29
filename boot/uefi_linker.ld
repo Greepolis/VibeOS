@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* UEFI x86_64 PE32+ Linker Script for VibeOS Bootloader */
+/* UEFI x86_64 PE32+ Linker Script for Giano OS Bootloader */
 
 ENTRY(efi_main)
 

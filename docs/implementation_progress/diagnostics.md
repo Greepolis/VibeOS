@@ -197,7 +197,7 @@ symbolised with `addr2line` against the kernel ELF, the guest paging mode, and
 optionally a full ELF core through `debugvm dumpvmcore` (about a gigabyte).
 It removes the VM afterwards unless asked to keep it.
 
-A second hypervisor is not a luxury here. VibeOS could only talk to virtio-blk
+A second hypervisor is not a luxury here. Giano OS could only talk to virtio-blk
 for months: the appliances imported, booted, and could not read their own disk,
 and nothing caught it because nothing ever ran the artifact by hand. And
 VirtualBox inspects a stopped guest better than the QEMU monitor does - a full
@@ -249,7 +249,7 @@ collects them into a single GitHub issue, one comment per distinct crash. It is
 the "send a report" every desktop OS has, with three rules that keep it useful
 rather than noisy:
 
-- **The guest never sends anything.** VibeOS writes a crash record to its
+- **The guest never sends anything.** Giano OS writes a crash record to its
   console and stops there. The reporter runs on a host, on an explicit command,
   on a log somebody chose to hand it. An operating system that uploads on its
   own is a different kind of thing from one with a bug reporter.
@@ -305,7 +305,7 @@ healthy log rather than off the code:
 | 72 | `[HW] early init: loading GDT` — the arch layer starts |
 | 107 | `[SCHED] scheduler live` — **the entire userland runs**: init, every service, the self-test, BusyBox, the shell, ping |
 | 444 | `[SCHED] all user tasks retired` |
-| 449 | `[BOOT] VibeOS kernel starting...` — the *first line of `vibeos_kmain`* |
+| 449 | `[BOOT] Giano OS kernel starting...` — the *first line of `vibeos_kmain`* |
 | 453-457 | memory stage, scheduler stage, `BOOT_OK`, `CLI_READY` |
 
 `entry.s` calls `vibeos_x86_64_hw_early_init()`, and that name is the whole

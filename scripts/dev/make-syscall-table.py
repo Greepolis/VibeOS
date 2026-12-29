@@ -76,7 +76,7 @@ def main():
     for ph in ("L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "D", "R"):
         L.append("| %s - %s | %d |" % (ph, TITLES[ph], by_phase.get(ph, 0)))
     L.append("")
-    L.append("A `partial` row names its gap and the phase that closes it. VibeOS's own two")
+    L.append("A `partial` row names its gap and the phase that closes it. Giano OS's own two")
     L.append("calls, outside the Linux number space, are listed last.")
     L.append("")
     L.append("| Nr | Syscall | State | Phase | Errno | Row | Note |")

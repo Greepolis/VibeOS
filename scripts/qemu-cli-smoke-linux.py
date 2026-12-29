@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Interactive OVMF smoke test for the VibeOS serial CLI."""
+"""Interactive OVMF smoke test for the Giano OS serial CLI."""
 
 import os
 import random
@@ -273,7 +273,7 @@ def thread_fault_signature(text):
 
 assert thread_fault_signature(
     "[MM] COW_FAULT va=0x800000016b err=0x7 NOT-handled\n"
-    "[CRASH] recorded pid=0x9 exe=/usr/lib/vibeos/test/SVC_CRSH.ELF") is None, \
+    "[CRASH] recorded pid=0x9 exe=/usr/lib/giano/test/SVC_CRSH.ELF") is None, \
     "fires on the benign svc-crash fault"
 assert thread_fault_signature(
     "[CRASH] this task's stack is the free-page poison: reclaimed while running") \
@@ -1193,7 +1193,7 @@ REPAIR_DEV_GUEST = "/dev/vdb"
 
 
 def add_data_partition(disk_img, mib=8):
-    """A third partition on the boot disk: a small ext4 labelled vibeos-data
+    """A third partition on the boot disk: a small ext4 labelled giano-data
     that no manifest mounts, for the self-test to mount, unmount and mount again
     (M-261). The root is in use from the first second to the last, so without
     this no boot ever let go of a writable volume."""
@@ -1203,7 +1203,7 @@ def add_data_partition(disk_img, mib=8):
         img = os.path.join(tmp, "data.img")
         with open(img, "wb") as f:
             f.truncate(mib << 20)
-        subprocess.run([shutil.which("mkfs.ext4"), "-q", "-F", "-b", "1024", "-L", "vibeos-data", img],
+        subprocess.run([shutil.which("mkfs.ext4"), "-q", "-F", "-b", "1024", "-L", "giano-data", img],
                        check=True, stdout=subprocess.DEVNULL)
         with open(img, "rb") as f:
             data = f.read()
@@ -1362,7 +1362,7 @@ def root_volume_problems(root_img, serial=""):
                 out.append("volume_uuid_wrong")
         # What made the root, recorded on it by the build (F3 step 6), against
         # what the volume itself says through dumpe2fs.
-        r = subprocess.run([debugfs, "-R", "cat /usr/lib/vibeos/root-format", root_img],
+        r = subprocess.run([debugfs, "-R", "cat /usr/lib/giano/root-format", root_img],
                            capture_output=True, text=True)
         rec = dict(l.split("=", 1) for l in r.stdout.splitlines() if "=" in l and not l.startswith("#"))
         dumpe2fs = shutil.which("dumpe2fs") or "/usr/sbin/dumpe2fs"
@@ -1415,7 +1415,7 @@ def root_volume_problems(root_img, serial=""):
 
 def second_boot(cmd, sock_path, log_path, timeout_s=150):
     """Boot the same disk again (hierarchy F3 step 1) and return what the
-    serial line said. The first boot left /etc/vibeos/services, so init runs
+    serial line said. The first boot left /etc/giano/services, so init runs
     persist.sh alone and the boot ends when it has: a short boot, not a
     second self-test. It ends when the machine lets its volumes go, a panic, the self-test
     starting (the manifest did not survive), or the timeout."""
@@ -1491,7 +1491,7 @@ def cut_problems(text, disk_img, esp_copy, root_copy):
     disk holds at that instant a volume? The host's e2fsck replays the log on
     a copy - the disk itself is left for the next boot to replay - and must
     then find nothing at all to do. The point is printed so a failure is
-    replayed by putting it in /etc/vibeos/cut-at."""
+    replayed by putting it in /etc/giano/cut-at."""
     m = re.search(r"PERSIST_CUT at=(\d+) disk=(\S*)", text)
     if m is None:
         return ["cut_not_armed"]
@@ -1554,7 +1554,7 @@ def main():
     timeout_sec = int(sys.argv[2]) if len(sys.argv) > 2 else 90
     efi_root = os.path.join(build_dir, "artifacts", "efi_root")
     bootloader = os.path.join(efi_root, "EFI", "BOOT", "BOOTX64.EFI")
-    kernel = os.path.join(efi_root, "EFI", "BOOT", "VIBEOSKR.ELF")
+    kernel = os.path.join(efi_root, "EFI", "BOOT", "GIANOKR.ELF")
     # Run 0 keeps the historical names, so every existing script and habit that
     # greps qemu-cli-serial.log still works.
     suffix = "" if SMOKE_ID == 0 else f"-{SMOKE_ID}"
@@ -1900,7 +1900,7 @@ def main():
                 # working - failing the invariants for a reason that had
                 # nothing to do with the kernel.
                 ("VIBEOS_SELFTEST_DONE", None),
-                ("vibeos> ", b"help\r"),
+                ("giano> ", b"help\r"),
                 # `crash` prints the last ring-3 fault in full. svc-crash
                 # dereferences null earlier in every boot, so there is always
                 # one to print - and a dumper that only works when nothing has
@@ -1942,7 +1942,7 @@ def main():
                 # nothing noticed. Asserted because the fix is one comparison.
                 ("stage=core_ready", b"\x03"),
                 ("^C", b"echo vibeos\r"),
-                ("\nvibeos\nvibeos> ", b"halt\r"),
+                ("\nvibeos\ngiano> ", b"halt\r"),
                 ("Halt requested", None),
                 # The volumes let go of before QEMU is stopped (F3 step 2):
                 # without the wait the host would read a disk mid-shutdown.
@@ -2120,7 +2120,7 @@ def main():
             # (#168). This firmware enforces nothing, so a file it could not
             # verify is used all the same, and only this says so; what an
             # enforcing firmware does is secure-boot-test.py's.
-            for f in ("VIBEOSKR.ELF", "INIT.ELF"):
+            for f in ("GIANOKR.ELF", "INIT.ELF"):
                 if f"[BOOT] AUTH file={f} result=ok action=use" not in text:
                     problems.append("boot_file_not_verified")
 
@@ -3981,7 +3981,7 @@ def main():
                         problems.append("esp_not_at_boot_efi")
                     elif "VIBEOS_ROOT_MARKER" not in text:
                         problems.append("native_root_not_read")
-                    elif "[IO] read /usr/lib/vibeos/init from the root" not in text:
+                    elif "[IO] read /usr/lib/giano/init from the root" not in text:
                         # init is a program like the others (E4-024): with a
                         # root, it comes from /usr/bin, not from the ESP.
                         problems.append("init_not_from_root")
@@ -4010,7 +4010,7 @@ def main():
                     problems.append("tmpfs_round_trip_failed")
                 # Case where people live, and not where the system does
                 # (hierarchy.md, E4-030): written to /home as MixedCase.txt
-                # and read back as mIXEDcASE.TXT; /etc/vibeos/ROOT not found
+                # and read back as mIXEDcASE.TXT; /etc/giano/ROOT not found
                 # beside root. The answers are the shell's arithmetic.
                 if not re.search(r"write\(ring3\): CASEFOLD_7\r?\n", text):
                     problems.append("home_is_not_casefolded")

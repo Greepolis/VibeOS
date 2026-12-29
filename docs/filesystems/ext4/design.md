@@ -84,7 +84,7 @@ every write of a script of 29 operations and has both the driver and
 the operation the cut fell in. Open items E4-016 onward.
 
 Step 4, ext4 as the root, done 2026-11-08: the gate's boot disk is an MBR
-disk with the ESP and an ext4 partition labelled `vibeos-root`, made by
+disk with the ESP and an ext4 partition labelled `giano-root`, made by
 `mkfs.ext4` from the hierarchy's tree; the kernel mounts it at `/`, writable
 and journalled, and the ESP at `/boot/efi`; every program runs from
 `/usr/bin`. After the boot the gate cuts the partition out of the disk and

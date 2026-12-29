@@ -40,7 +40,7 @@ through them, so they must not be counted as protection (M-302):
 
 ## Security model
 
-VibeOS uses a layered security model combining isolation, rights-based access, system policy, and hardening.
+Giano OS uses a layered security model combining isolation, rights-based access, system policy, and hardening.
 
 ## Core principles
 
@@ -112,7 +112,7 @@ Early phases should support local user and service identities with secure creden
 What is enforced (issue #168, 2026-12-20):
 
 - The build signs a list of the kernel and `INIT.ELF` (size and SHA-512) with
-  an Ed25519 key, in `EFI/BOOT/VIBEOS.SIG` (`tools/boot-sign.py`,
+  an Ed25519 key, in `EFI/BOOT/GIANO.SIG` (`tools/boot-sign.py`,
   `boot/uefi_auth.h` has the format). The loader carries the public half and
   checks its own copy of each file, in memory, before it reads a field of it.
 - The loader reads the firmware's `SecureBoot` and `SetupMode` variables. With

@@ -1,6 +1,6 @@
 # Kernel
 
-The privileged half of VibeOS. Portable code, tested on the host, sits in the
+The privileged half of Giano OS. Portable code, tested on the host, sits in the
 directories below; what touches the machine is in `arch/x86_64/`.
 
 | Directory | What is in it |

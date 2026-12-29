@@ -14,7 +14,7 @@ guest that will not start:
     comes first;
   * the manifest hashes must match, or VMware refuses the appliance outright;
   * the firmware must say EFI in both dialects. This is the one that costs an
-    evening: VibeOS has no legacy boot path, so a VM that imports cleanly onto
+    evening: Giano OS has no legacy boot path, so a VM that imports cleanly onto
     default BIOS firmware shows a blank window and no error at all.
 
 Booting the disk is checked separately by qemu-boot-image-linux.py, which is
@@ -192,8 +192,8 @@ def main():
     art = sys.argv[1] if len(sys.argv) > 1 else "build-gcc-Release/artifacts"
     problems = []
 
-    ova = os.path.join(art, "vibeos.ova")
-    vmx = os.path.join(art, "vibeos.vmx")
+    ova = os.path.join(art, "giano.ova")
+    vmx = os.path.join(art, "giano.vmx")
     for path in (ova, vmx):
         if not os.path.exists(path):
             print(f"[VM-CHECK] missing: {path}")

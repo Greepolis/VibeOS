@@ -1540,7 +1540,7 @@ void hw_volumes_bringup(void) {
     {
         /* The root is the volume whose UUID the ESP names (hierarchy F2 step
          * 2), and nothing else: it used to be whichever ext4 carried the label
-         * vibeos-root, which a second disk could carry too. No ROOT file is
+         * giano-root, which a second disk could carry too. No ROOT file is
          * the bring-up layout, a bare ESP; a ROOT file whose volume is not
          * here leaves the ESP as a rescue root rather than taking another. */
         static char spec[96];
@@ -1611,7 +1611,7 @@ void hw_volumes_bringup(void) {
         const char *source = "default";
         uint32_t bad_line = 0, k, failed = 0;
         int why = VIBEOS_MOUNTTAB_OK;
-        long len = root >= 0 ? vibeos_fs_read_file(g_rootfs, "etc/vibeos/mounts", text, sizeof(text) - 1u) : -1;
+        long len = root >= 0 ? vibeos_fs_read_file(g_rootfs, "etc/giano/mounts", text, sizeof(text) - 1u) : -1;
 
         vibeos_fs_set_clock(hw_fs_clock_ns);
         vibeos_fs_set_privileged(hw_fs_privileged);

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Native VibeOS init: the first ring-3 process, and the supervisor of
+/* Native Giano OS init: the first ring-3 process, and the supervisor of
  * everything after it.
  *
  * It starts the services in the manifest below, waits for whatever exits, and
@@ -172,18 +172,18 @@ static service_t services[] = {
     /* The bring-up workload: everything the boot gate checks runs inside this
      * one, and it ends by exec'ing the shell. A session - when the shell is
      * done, so is the machine. */
-    {"selftest", "/usr/lib/vibeos/test/SELFTEST.ELF", 0, 0, 1, 0, -1, SVC_STOPPED, 0, 0},
+    {"selftest", "/usr/lib/giano/test/SELFTEST.ELF", 0, 0, 1, 0, -1, SVC_STOPPED, 0, 0},
     /* Exits zero: a clean stop, which must not be restarted. */
-    {"svc-ok", "/usr/lib/vibeos/test/SVC_OK.ELF", 0, 2, 0, 0, -1, SVC_STOPPED, 0, 0},
+    {"svc-ok", "/usr/lib/giano/test/SVC_OK.ELF", 0, 2, 0, 0, -1, SVC_STOPPED, 0, 0},
     /* Fails every time: restarted twice, then marked FAILED and left alone. */
-    {"svc-flap", "/usr/lib/vibeos/test/SVC_FLAP.ELF", 0, 2, 0, 0, -1, SVC_STOPPED, 0, 0},
+    {"svc-flap", "/usr/lib/giano/test/SVC_FLAP.ELF", 0, 2, 0, 0, -1, SVC_STOPPED, 0, 0},
     /* Faults instead of exiting. Not restarted: the point is not recovery but
      * that the supervisor is still running to report it, which is only true
      * because the kernel now kills the faulting task instead of halting. */
-    {"svc-crash", "/usr/lib/vibeos/test/SVC_CRSH.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0},
+    {"svc-crash", "/usr/lib/giano/test/SVC_CRSH.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0},
     /* Randomised churn with a printed seed. A session, not a daemon: it runs a
      * bounded number of rounds and its exit status is the verdict. */
-    {"svc-stress", "/usr/lib/vibeos/test/SVC_STRS.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 1, 0},
+    {"svc-stress", "/usr/lib/giano/test/SVC_STRS.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 1, 0},
     /* A fork storm, on purpose. What it proves is not its own output but that
      * everything after it still works: init can still start something and the
      * shell can still run a command once a program has taken everything it is
@@ -197,14 +197,14 @@ static service_t services[] = {
      * the TLB quarantine (M-061). Both are what a boot now gates by running it.
      * It does not reach the watermarks; svc-reclaim does, run last in the
      * boot's self-test rather than from here so that nothing runs beside it. */
-    {"svc-press", "/usr/lib/vibeos/test/SVC_PRES.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0},
-    {"svc-bomb", "/usr/lib/vibeos/test/SVC_BOMB.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0},
+    {"svc-press", "/usr/lib/giano/test/SVC_PRES.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0},
+    {"svc-bomb", "/usr/lib/giano/test/SVC_BOMB.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0},
 };
 
 /* ---- the manifest on the root ------------------------------------------- */
 
 /* A system that is not the boot gate's says what it runs in
- * /etc/vibeos/services, one service a line:
+ * /etc/giano/services, one service a line:
  *
  *     <name> <path> <restart_limit> <oneshot> [<arg>]
  *
@@ -253,7 +253,7 @@ static int parse_num(const char *t) {
 }
 
 static void load_manifest(void) {
-    int64_t fd = sys3(SYS_open, (uint64_t)(uintptr_t)"/etc/vibeos/services", 0, 0);
+    int64_t fd = sys3(SYS_open, (uint64_t)(uintptr_t)"/etc/giano/services", 0, 0);
     int64_t got = 0, n;
     int count = 0, bad = 0;
     char *at, *end;

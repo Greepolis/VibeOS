@@ -31,7 +31,7 @@ of the 373.
 
 | | |
 | --- | --- |
-| Rows in the kernel | 73: 71 Linux numbers and 2 of VibeOS's own (`netctl`, `pageinfo`) |
+| Rows in the kernel | 73: 71 Linux numbers and 2 of Giano OS's own (`netctl`, `pageinfo`) |
 | Done / partial / missing | 55 / 16 / 302 of 373 |
 | What runs | static, PIE and dynamic musl binaries: BusyBox, a shell, threads, signals, TCP |
 | Dispatcher | one table-driven engine (C4): each row declares its pointer arguments and the engine validates them before the handler runs; `check-syscall-checks.py` holds the declarations against the call graph |
@@ -103,7 +103,7 @@ plan; they stand.
 The syscalls a program needs are a property of its C library and of what it
 does, not of the kernel, so they are measured rather than reasoned about:
 `scripts/dev/trace-linux-binary.sh` runs a binary on the host under `strace` and
-lists what VibeOS does not serve. Every phase starts from that list for its
+lists what Giano OS does not serve. Every phase starts from that list for its
 target programs, and ends when those programs run under the gate.
 
 The corpus grows by phase (see [phases.md](phases.md) and
@@ -125,7 +125,7 @@ the operations and not Linux's names for them.
 
 ## 6. What this plan does not do
 
-It does not design a native VibeOS syscall ABI - [../syscalls.md](../syscalls.md)
+It does not design a native Giano OS syscall ABI - [../syscalls.md](../syscalls.md)
 records that intent, and C4's operation vocabulary is where it would start. It
 does not promise every *deferred* number: those wait for a program that asks. And
 it does not treat a number count as progress - a phase is done when its programs

@@ -2378,7 +2378,7 @@ void vibeos_x86_64_hw_early_init(const vibeos_boot_info_t *boot_info) {
         vibeos_x86_64_serial_puts(" x 0x");
         vibeos_x86_64_serial_print_hex(boot_info->framebuffer_height);
         vibeos_x86_64_serial_puts("\n");
-        vibeos_x86_64_fb_puts("VibeOS console\n");
+        vibeos_x86_64_fb_puts("Giano OS console\n");
     } else {
         vibeos_x86_64_serial_puts("[FB] no framebuffer; console is serial-only\n");
     }
@@ -2552,7 +2552,7 @@ void vibeos_x86_64_hw_early_init(const vibeos_boot_info_t *boot_info) {
                           boot_info->initrd_size <= 0x100000000ull &&
                           boot_info->initrd_base + boot_info->initrd_size <= 0x100000000ull &&
                           *(const uint32_t *)(uintptr_t)boot_info->initrd_base == 0x464C457Fu;
-        long n = have_initrd ? 0 : from_root ? vibeos_fs_read_file(g_rootfs, "/usr/lib/vibeos/init",
+        long n = have_initrd ? 0 : from_root ? vibeos_fs_read_file(g_rootfs, "/usr/lib/giano/init",
                                                   g_disk_init_elf, sizeof(g_disk_init_elf))
                            : vibeos_fs_read_file(&g_bootfs, "EFI/BOOT/INIT.ELF",
                                                   g_disk_init_elf, sizeof(g_disk_init_elf));
@@ -2561,7 +2561,7 @@ void vibeos_x86_64_hw_early_init(const vibeos_boot_info_t *boot_info) {
             hw_log(VIBEOS_LOG_INFO, 1u, (uint64_t)n, 0,
                    "init program read from disk");
             vibeos_x86_64_serial_lock();
-            vibeos_x86_64_serial_puts(from_root ? "[IO] read /usr/lib/vibeos/init from the root, size=0x"
+            vibeos_x86_64_serial_puts(from_root ? "[IO] read /usr/lib/giano/init from the root, size=0x"
                                                 : "[FAT] read INIT.ELF from the ESP (no native root), size=0x");
             vibeos_x86_64_serial_print_hex((uint64_t)n);
             vibeos_x86_64_serial_puts("\n");

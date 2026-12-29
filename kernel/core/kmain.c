@@ -421,7 +421,7 @@ static void kernel_cli_print_meminfo(void) {
 }
 
 static void kernel_cli_prompt(void) {
-    vibeos_x86_64_serial_puts("vibeos> ");
+    vibeos_x86_64_serial_puts("giano> ");
 }
 
 static int kernel_cli_read_line(char *buffer, size_t buffer_size) {
@@ -452,7 +452,7 @@ static int kernel_cli_read_line(char *buffer, size_t buffer_size) {
              * turned it into a signal, with a comment saying so; this one
              * dropped it on the floor along with every other control byte. So
              * the foreground process group, and everything built on top of it,
-             * were unreachable from the console VibeOS is actually driven
+             * were unreachable from the console Giano OS is actually driven
              * through - the machinery existed and no input could reach it. */
             vibeos_x86_64_serial_puts("^C\n");
             vibeos_x86_64_console_interrupt();
@@ -594,7 +594,7 @@ int vibeos_kmain(vibeos_kernel_t *kernel, const vibeos_boot_info_t *boot_info) {
     
     /* Initialize serial output first (M2 requirement) */
     vibeos_x86_64_serial_init();
-    vibeos_x86_64_serial_puts("[BOOT] VibeOS kernel starting...\n");
+    vibeos_x86_64_serial_puts("[BOOT] Giano OS kernel starting...\n");
     
     if (!kernel || kernel_bootinfo_validate(boot_info) != 0) {
         vibeos_x86_64_serial_puts("[BOOT] FATAL: kernel validation failed\n");
@@ -1034,7 +1034,7 @@ int vibeos_kmain(vibeos_kernel_t *kernel, const vibeos_boot_info_t *boot_info) {
         vibeos_x86_64_serial_unlock();
     }
     vibeos_x86_64_serial_puts("[BOOT] USERLAND_DONE\n");
-    vibeos_x86_64_serial_puts("[BOOT] VibeOS kernel ready for user-space\n");
+    vibeos_x86_64_serial_puts("[BOOT] Giano OS kernel ready for user-space\n");
 
     if (vibeos_x86_64_production_root()) {
         /* Somebody's system whose init has ended. The console below asks no

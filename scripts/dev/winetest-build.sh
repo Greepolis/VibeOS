@@ -11,7 +11,7 @@
 #
 # The source is Wine's own release tarball, pinned in tests/corpus/sources.txt and
 # kept in the corpus cache; nothing of it is committed, and nothing of it goes into
-# VibeOS - the tests are an oracle.
+# Giano OS - the tests are an oracle.
 #
 # They are built by Wine's own build system, configured without X and without
 # any of the host libraries a test executable does not need, because compiling
@@ -24,7 +24,7 @@
 # (WINETEST_DIR), since Wine's build over /mnt/c takes several times as long.
 #
 # The answers come from running the executables under Wine on the host
-# (winetest-run-host.sh); VibeOS is measured against those answers.
+# (winetest-run-host.sh); Giano OS is measured against those answers.
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 BUILD="${1:-build-gcc-Release}"

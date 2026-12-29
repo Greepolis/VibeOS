@@ -127,7 +127,7 @@ CHOKEPOINTS = {
              # the kernel's entry tells its own %gs from a program's by it. 6 -> 8 in
              # W5 step 1: ks_task_start_win64 refuses an NT thread's start and stack
              # that are not user addresses, as iretq to either faults in ring 0
-        "address policy for the two user windows. VibeOS programs link at "
+        "address policy for the two user windows. Giano OS programs link at "
         "0x8000000000 and Linux ones at 0x400000, inside the kernel's identity "
         "map, so 'is this a user address' is not a range test anybody should "
         "write twice. 2 -> 4 with the user-access recovery (H-003, H-010): a "

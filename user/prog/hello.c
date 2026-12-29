@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Freestanding user-space program for VibeOS.
+/* Freestanding user-space program for Giano OS.
  *
  * Built as a static, position-dependent ELF64 (see user.ld) with no libc. It
  * talks to the kernel only through syscalls, using the Linux x86-64 argument
@@ -85,10 +85,10 @@ static const char ok_heap[] = "heap+mmap ok\n";
 static const char bad_ptr[] = "kernel pointer correctly rejected\n";
 static const char in_child[] = "child process running (fork ok)\n";
 static const char reaped_ok[] = "parent reaped child with status 7\n";
-static const char exec_path[] = "/usr/lib/vibeos/test/TASK.ELF";
+static const char exec_path[] = "/usr/lib/giano/test/TASK.ELF";
 static const char exec_done[] = "parent: exec'd child completed\n";
 static const char kbd_prefix[] = "console read: ";
-static const char shell_path[] = "/usr/lib/vibeos/test/SH.ELF";
+static const char shell_path[] = "/usr/lib/giano/test/SH.ELF";
 
 static const char argv_ok[] = "argv ok: well formed and NULL terminated\n";
 static const char argv_bad[] = "argv wrong\n";
@@ -161,7 +161,7 @@ static const char gs_lost[] = "abi: %gs lost across a context switch\n";
 static const char abi_gs[] = "abi: arch_prctl or %gs broken\n";
 static const char sse_kept[] = "sse survived context switches\n";
 static const char sse_lost[] = "abi: xmm lost across a context switch\n";
-static const char self_path[] = "/usr/lib/vibeos/test/SELFTEST.ELF";
+static const char self_path[] = "/usr/lib/giano/test/SELFTEST.ELF";
 static const char iov_a[] = "iov";
 static const char iov_b[] = "ec\n";
 

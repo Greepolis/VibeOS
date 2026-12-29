@@ -31,7 +31,7 @@ and ask at each one rather than pick.
 | --- | --- | --- | --- |
 | D1 | ~~Where does the new code live?~~ | **Decided 2026-08-30: `kernel/mm/`**, linked into both the kernel image and the host test binary. See below. | — |
 | D2 | ~~How large is the frame descriptor?~~ | **Decided 2026-08-30: 16 bytes**, the complete form. See below. | — |
-| D7 | Which device backs swap, and is it configured or discovered? | A product decision about how VibeOS is deployed | Before P5 |
+| D7 | Which device backs swap, and is it configured or discovered? | A product decision about how Giano OS is deployed | Before P5 |
 | D8 | What happens when swap is full — kill the allocating process, or fail the allocation? | A policy question with no technically correct answer | Before P5 |
 
 Anything not on this list and not specified above, I will implement as written.

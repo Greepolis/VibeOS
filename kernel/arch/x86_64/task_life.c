@@ -563,7 +563,7 @@ int hw_proc_create(hw_proc_t *p, hw_procstate_t *ps,
      * places it. Working a page at a time is what makes a page shared between
      * two segments come out right - allocated once, carrying the permissions
      * of both, holding the bytes of both. */
-    /* Two windows are allowed: the one VibeOS programs are linked into, and
+    /* Two windows are allowed: the one Giano OS programs are linked into, and
      * the low one a Linux executable is linked into. Parsing with the widest
      * bounds and then checking which window the image landed in is what keeps
      * a crafted file from asking to be placed between them - on top of the

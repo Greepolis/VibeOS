@@ -13,7 +13,7 @@ path written there. There is no manifest: that is F2's.
 
 | Path | Today | Target | Rule |
 | --- | --- | --- | --- |
-| `/` | the ext4 partition labelled `vibeos-root`, found by label; without one, the first volume mounted (the FAT ESP) | the system root, chosen by a stable volume id | keep; F2 replaces "by label, else the first volume" with the manifest's id, and "no root" with a policy answer instead of a silent fallback to the ESP |
+| `/` | the ext4 partition labelled `giano-root`, found by label; without one, the first volume mounted (the FAT ESP) | the system root, chosen by a stable volume id | keep; F2 replaces "by label, else the first volume" with the manifest's id, and "no root" with a policy answer instead of a silent fallback to the ESP |
 | `/boot/efi` | the ESP (FAT), mounted read-write; the boot self-test writes files there | the ESP, read-only in normal operation | keep the place; F2 mounts it read-only outside updates. The self-test's writes are test traffic and move with the fixtures |
 | `/tmp` | tmpfs, mode 01777 (`kernel/fs/tmpfs.c`) | tmpfs, sticky, `nosuid,nodev` | keep; mount options do not exist yet (no `nosuid`, `nodev`, `noexec` anywhere) - F2 |
 | `/dev` | devfs | devfs | keep |
@@ -35,7 +35,7 @@ casefolds three directories (E4-030).
 | `/bin`, `/sbin`, `/lib`, `/lib64`, `/usr/sbin` | symbolic links to `/usr/bin` and `/usr/lib` | keep (merged `/usr`, decided 2026-11-03) |
 | `/usr/lib/windows` | the NT personality's system files; casefolded | keep (done 2026-11-10) |
 | `/var/lib/windows` | the registry's hives (`USER.HIV`, `MACHINE.HIV`); casefolded | keep |
-| `/etc/vibeos` | `services` (init's manifest on a production root), `root` (the build's marker) | keep |
+| `/etc/giano` | `services` (init's manifest on a production root), `root` (the build's marker) | keep |
 | `/home` | empty, casefolded, owned by root | keep; per-user directories and their owners are the user model's |
 | `/root`, `/mnt`, `/opt`, `/usr/share`, `/var/cache`, `/var/log`, `/var/tmp` | empty directories, owned by root | keep; the build already set the contract's modes (`make-root-tree.py`, `SPECIAL_DIR_MODES`, since E4-028 - this inventory first said nothing did, and the sabotage that should have proved it went NOT RED); since F1 the gate reads them back off the image |
 | `/corpus` | the corpus workloads and LTP (test-only) | keep test-only: left out of a production root (`--production`) |

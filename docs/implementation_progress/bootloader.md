@@ -17,7 +17,7 @@ Last review: 2026-12-20
   - `BOOTX64.EFI` is accepted and started by OVMF.
 - Real EFI media pipeline in build artifacts:
   - `artifacts/efi_root/EFI/BOOT/BOOTX64.EFI`
-  - `artifacts/efi_root/EFI/BOOT/VIBEOSKR.ELF`
+  - `artifacts/efi_root/EFI/BOOT/GIANOKR.ELF`
   - manifest + SHA256 integrity entries (`cmake/create_boot_image.cmake`).
 - Boot diagnostics expose phase tokens: `BL_EFI_OK`, `BL_FS_OK`, `BL_PLAN_OK`, `BL_LOAD_OK`, `BL_EBS_OK`, `BOOT_OK`, `CLI_READY`.
 - OVMF smoke automation:
@@ -43,7 +43,7 @@ Last review: 2026-12-20
 
 ## Final Bootloader Checklist
 - Build pipeline emits `bootloader.efi`, `vibeos_kernel.elf`, legacy `vibeos_boot.img`, and EFI media root.
-- EFI media contains canonical fallback path `EFI/BOOT/BOOTX64.EFI` and kernel payload `VIBEOSKR.ELF`.
+- EFI media contains canonical fallback path `EFI/BOOT/BOOTX64.EFI` and kernel payload `GIANOKR.ELF`.
 - Bootloader loads kernel from filesystem (no fixed hardcoded load-address dependency).
 - Segment plan enforces structural safety checks before memory copy/load.
 - OVMF smoke path and logs are integrated in CI artifacts.

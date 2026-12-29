@@ -28,7 +28,7 @@ $imagePath = if ([System.IO.Path]::IsPathRooted($ImagePath)) {
     Join-Path (Get-Location) $ImagePath
 }
 
-Write-Host "[QEMU] Starting VibeOS boot in emulator..."
+Write-Host "[QEMU] Starting Giano OS boot in emulator..."
 Write-Host "  Image: $imagePath"
 Write-Host "  Machine: $Machine"
 Write-Host "  Timeout: ${Timeout}s"

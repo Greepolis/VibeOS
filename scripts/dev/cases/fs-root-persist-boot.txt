@@ -7,6 +7,6 @@
 
 ### the self-test does not write the persistence set
 --- old
-                                  "/bin/sh /usr/lib/vibeos/test/persist.sh\n"
+                                  "/bin/sh /usr/lib/giano/test/persist.sh\n"
 +++ new
                                   "echo skipped\n"
