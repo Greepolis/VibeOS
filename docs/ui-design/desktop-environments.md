@@ -1,7 +1,7 @@
 # Selectable desktop environments
 
 **Status:** proposed, for the maintainer's review. Nothing here is implemented.
-**Origin:** [discussion #153](https://github.com/Greepolis/VibeOS/discussions/153).
+**Origin:** [discussion #153](https://github.com/Greepolis/GianoOS/discussions/153).
 **Place in the order:** after the GUI, item 4 of
 [next-steps.md](../next-steps.md). This document does not move it earlier.
 

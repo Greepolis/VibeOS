@@ -8,7 +8,7 @@ lands there.
 
 Please report a vulnerability privately, not in a public issue:
 
-- <https://github.com/Greepolis/VibeOS/security/advisories/new>
+- <https://github.com/Greepolis/GianoOS/security/advisories/new>
 
 Say what is affected, how to reproduce it (a program, a disk image, a syscall
 sequence) and what an attacker gains. A serial log of the boot is the most

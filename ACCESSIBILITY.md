@@ -42,7 +42,7 @@ and the documentation, both of which are text.
 
 ## Reporting a barrier
 
-Open an issue at <https://github.com/Greepolis/VibeOS/issues> with
+Open an issue at <https://github.com/Greepolis/GianoOS/issues> with
 "Accessibility" in the title. Say:
 
 - what you were trying to do and where (a doc page, the console, the desktop);

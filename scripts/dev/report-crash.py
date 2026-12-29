@@ -231,7 +231,7 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("log", nargs="+", help="serial log(s) to read")
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY",
-                                                     "Greepolis/VibeOS"))
+                                                     "Greepolis/GianoOS"))
     ap.add_argument("--post", action="store_true",
                     help="actually send. Without this, nothing leaves the machine.")
     ap.add_argument("--include-expected", action="store_true",

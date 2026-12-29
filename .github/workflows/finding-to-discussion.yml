@@ -5,7 +5,7 @@ name: Finding to discussion
 # a single running Discussion ("Security review findings", category General).
 #
 # The "webhook" is GitHub's repository_dispatch: POST a JSON payload to
-#   POST /repos/Greepolis/VibeOS/dispatches
+#   POST /repos/Greepolis/GianoOS/dispatches
 # with event_type "finding" (see scripts/dev/post-finding.sh). repository_dispatch
 # only fires workflows that live on the DEFAULT branch, so this file must be on
 # main for the dispatch to reach it.

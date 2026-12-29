@@ -1,16 +1,16 @@
 # Giano OS — Experimental x86-64 Operating System
 
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18426/badge)](https://www.bestpractices.dev/projects/18426)
-[![Giano OS CI](https://github.com/Greepolis/VibeOS/actions/workflows/cmake-multi-platform.yml/badge.svg?branch=main)](https://github.com/Greepolis/VibeOS/actions/workflows/cmake-multi-platform.yml)
-[![CodeQL](https://github.com/Greepolis/VibeOS/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Greepolis/VibeOS/actions/workflows/codeql.yml)
-[![Static Analysis](https://github.com/Greepolis/VibeOS/actions/workflows/static-analysis.yml/badge.svg?branch=main)](https://github.com/Greepolis/VibeOS/actions/workflows/static-analysis.yml)
+[![Giano OS CI](https://github.com/Greepolis/GianoOS/actions/workflows/cmake-multi-platform.yml/badge.svg?branch=main)](https://github.com/Greepolis/GianoOS/actions/workflows/cmake-multi-platform.yml)
+[![CodeQL](https://github.com/Greepolis/GianoOS/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Greepolis/GianoOS/actions/workflows/codeql.yml)
+[![Static Analysis](https://github.com/Greepolis/GianoOS/actions/workflows/static-analysis.yml/badge.svg?branch=main)](https://github.com/Greepolis/GianoOS/actions/workflows/static-analysis.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
-[![REUSE status](https://api.reuse.software/badge/github.com/Greepolis/VibeOS)](https://api.reuse.software/info/github.com/Greepolis/VibeOS)
-[![SLSA 3](https://slsa.dev/images/gh-badge-level3.svg)](https://github.com/Greepolis/VibeOS/releases)
+[![REUSE status](https://api.reuse.software/badge/github.com/Greepolis/GianoOS)](https://api.reuse.software/info/github.com/Greepolis/GianoOS)
+[![SLSA 3](https://slsa.dev/images/gh-badge-level3.svg)](https://github.com/Greepolis/GianoOS/releases)
 
 Giano OS is an open-source operating system built from scratch for **x86-64 PCs**.
-It was called VibeOS until December 2026, and the repository and the names
-inside the code still are.
+It was called VibeOS until December 2026, and the names inside the code still
+are.
 It boots through **UEFI**, brings up multiple CPU cores (**SMP**), and runs
 ELF64 programs in **ring 3** through a Linux-compatible system-call ABI.
 
@@ -234,11 +234,11 @@ questions rather than to build: [docs/development_tools.md](docs/development_too
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=greepolis%2Fvibeos&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=greepolis%2Fgianoos&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=greepolis/vibeos&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=greepolis/vibeos&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=greepolis/vibeos&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=greepolis/gianoos&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=greepolis/gianoos&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=greepolis/gianoos&type=date&legend=top-left" />
  </picture>
 </a>
 

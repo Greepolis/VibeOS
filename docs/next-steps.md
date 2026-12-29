@@ -17,9 +17,9 @@ Order decided 2026-11-19, with the hierarchy's F0-F2 done ([filesystems/hierarch
    printed, `uname` and `/etc/os-release`, `/etc/giano` and `/usr/lib/giano`,
    the volume labels, the boot files (`GIANOKR.ELF`, `GIANO.SIG`), the images
    and the documentation. A disk made under the old name is not read by the new
-   system. Kept: the `vibeos_` identifiers and build targets, which nobody
-   using the system sees, and the repository's name, which every link depends
-   on. The trademark registers are still to be checked.
+   system. The
+   repository is `Greepolis/GianoOS` since the same day. Kept: the `vibeos_`
+   identifiers and build targets, which nobody using the system sees. The trademark registers are still to be checked.
 2. **The command line restyled** (decided 2026-12-23) - a modern look, and a
    prompt that always says the directory you are in. `vsh` has
    its prompt since 2026-12-29 ([s4.md](shell/s4.md)); bash and the rest follow what is designed for it
@@ -53,18 +53,18 @@ Ideas from GitHub Discussions, all accepted as worth doing; each gets a place in
 the order above when its prerequisites are close.
 
 - **Selectable desktop environments** (GNOME, KDE Plasma, Xfce) -
-  [#153](https://github.com/Greepolis/VibeOS/discussions/153). Follows the GUI
+  [#153](https://github.com/Greepolis/GianoOS/discussions/153). Follows the GUI
   (item 4): the same DRM/KMS and evdev, plus epoll, eventfd, timerfd, inotify,
   `SCM_RIGHTS` and memfd at the Linux ABI. Proposed plan:
   [desktop-environments.md](ui-design/desktop-environments.md).
-- **ARM64 (AArch64)** - [#154](https://github.com/Greepolis/VibeOS/discussions/154).
+- **ARM64 (AArch64)** - [#154](https://github.com/Greepolis/GianoOS/discussions/154).
   A second architecture, and the test of `kernel/arch`'s boundary.
-- **A native JDK** - [#155](https://github.com/Greepolis/VibeOS/discussions/155).
+- **A native JDK** - [#155](https://github.com/Greepolis/GianoOS/discussions/155).
   OpenJDK through the Linux ABI first: a demanding compatibility workload.
-- **A native Python** - [#156](https://github.com/Greepolis/VibeOS/discussions/156).
+- **A native Python** - [#156](https://github.com/Greepolis/GianoOS/discussions/156).
   CPython built against musl, as SQLite and Lua are in the corpus today.
 - **An HTML/CSS/JS application runtime** -
-  [#157](https://github.com/Greepolis/VibeOS/discussions/157). Needs the GUI;
+  [#157](https://github.com/Greepolis/GianoOS/discussions/157). Needs the GUI;
   a distinctive application model of Giano OS's own.
 
 ## Decisions waiting
