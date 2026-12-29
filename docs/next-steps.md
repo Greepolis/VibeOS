@@ -16,11 +16,14 @@ option for it.
 1. **F4, install, verified boot and rollback** - the plan is
    [f4.md](filesystems/hierarchy/f4.md), its decisions approved 2026-12-09: A/B
    system slots and a data volume on GPT, the installer inside Giano OS, signed
-   images and Secure Boot. Done: steps 1 and 2 (the layout, the unsigned
-   installer), the loader's half of step 4, and step 5 with test keys. In
+   images and Secure Boot. Done: steps 1 to 3 (the layout, the unsigned
+   installer, two systems and the way back from one that does not start), the
+   loader's half of step 4, and step 5 with test keys. In
    order from here:
-   - **step 3, boot control**: which slot is active and how many tries a new
-     one has left, so that a slot that does not start gives way to the other;
+   - **a guided installation**, as a Linux distribution's, from the command line
+     (user, 2026-12-29): the disk, the root password, a user, a summary, the
+     disk's name typed, then how far it is. Keyboard, time zone and host name
+     join the questions when the system can keep them (M-364, M-365, M-366);
    - the rest of **step 4**: a signed manifest of every file in a slot, checked
      by the installer; with it what is left of M-305 (`auto` asks nothing, and a
      failed install leaves half a disk);
@@ -33,19 +36,22 @@ option for it.
    desktop from Linux" said; extended later. The desktop and the shell stay
    ours. [ui-design/](ui-design/README.md)'s own `displayd` is set aside, its
    requirements (safe failure, observability) kept as the bar.
-3. **Windows' window system** - user32 as a client of that compositor, as
+3. **The graphical installer** (user, 2026-12-29) - the same questions in the
+   desktop, over the same `giano-install`, which asks nothing and reports each
+   step.
+4. **Windows' window system** - user32 as a client of that compositor, as
    Wine's Wayland driver is, and gdi32 drawing into shared buffers. Open items
    WO-101 to WO-105.
 
 ## Later
 
-4. Security, all of it (isolation, privilege, sandboxing; L9's capabilities,
+5. Security, all of it (isolation, privilege, sandboxing; L9's capabilities,
    seccomp and Landlock), and POSIX ACLs acted on: ext4 stores them since
    2026-11-16 (E4-011), and nothing yet decides a permission by one or gives
    a new file its directory's default list.
-5. The applications that manage the system.
-6. The rest of networking.
-7. System administration (L8).
+6. The applications that manage the system.
+7. The rest of networking.
+8. System administration (L8).
 
 ## Proposed by the community, to be placed
 

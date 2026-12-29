@@ -23,6 +23,14 @@ It can be booted and tested with **QEMU + OVMF**, without physical hardware.
 > general-purpose replacement for Linux or Windows; see [What runs today](#what-runs-today)
 > for implemented features and [Current Focus](#current-focus) for work in progress.
 
+> [!WARNING]
+> **Use it at your own risk.** Giano OS is experimental and comes with no
+> warranty of any kind. To the extent the law allows, its authors and
+> contributors are not liable for any damage, including lost data and damaged
+> hardware. Installing it **erases the whole disk** you choose: try it in a
+> virtual machine first, and keep a backup of anything you care about. The full
+> terms are sections 15 and 16 of the [LICENSE](LICENSE).
+
 **Key areas:** x86-64 kernel · UEFI boot · SMP · ELF64 · Linux syscall ABI ·
 copy-on-write fork · filesystems · TCP/IP · QEMU
 
