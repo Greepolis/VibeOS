@@ -358,8 +358,6 @@ void hw_hardening_report(void) {
     vibeos_x86_64_serial_print_hex(__atomic_load_n(&g_smep_cpus, __ATOMIC_RELAXED));
     vibeos_x86_64_serial_puts(" umip_cpus=0x");
     vibeos_x86_64_serial_print_hex(__atomic_load_n(&g_umip_cpus, __ATOMIC_RELAXED));
-    vibeos_x86_64_serial_puts(" vector_state=0x");
-    vibeos_x86_64_serial_print_hex(hw_fpu_bytes());
     vibeos_x86_64_serial_puts("\n");
     vibeos_x86_64_serial_unlock();
 }

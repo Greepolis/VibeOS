@@ -527,6 +527,14 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
             ? "[HW] uaccess recovery ok: an unmapped user read returned an error\n"
             : "[HW] uaccess recovery WRONG: an unmapped user read succeeded\n");
     }
+    /* Before the first program, not with the other cores' report: a boot whose
+     * power is cut on purpose got there before the last core had come online,
+     * and the gate looked for a line not printed yet (M-362). */
+    vibeos_x86_64_serial_lock();
+    vibeos_x86_64_serial_puts("[HW] FPU vector_state=0x");
+    vibeos_x86_64_serial_print_hex(hw_fpu_bytes());
+    vibeos_x86_64_serial_puts("\n");
+    vibeos_x86_64_serial_unlock();
     g_sched_running = 1;
     __asm__ __volatile__("sti");
 
