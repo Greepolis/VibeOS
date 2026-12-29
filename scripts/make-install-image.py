@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """An install medium (docs/filesystems/hierarchy/f4.md step 2).
 
-    make-install-image.py <efi_root> <out.img> [--auto]
+    make-install-image.py <efi_root> <out.img> [--auto] [--key=<file.pem>]
 
 The medium is a boot disk like any other - an ESP and a production root - whose
 root carries the system it installs in /usr/lib/giano/install:
@@ -14,6 +14,11 @@ root carries the system it installs in /usr/lib/giano/install:
   system.img  system slot A: a production root, ext4, whose manifest mounts
               that ESP at /boot/efi and the data volume (LABEL=giano-data,
               which the installer makes) at /home.
+
+Both are listed in MANIFEST beside them, signed with the build's key: the
+installer writes nothing until giano-verify has found them as signed. The system
+has a list of its own files in /usr/lib/giano/MANIFEST, /etc left out. The key is
+the build directory's own unless --key names it.
 
 The installer (/usr/bin/giano-install, every root has it) writes the GPT from
 /usr/lib/giano/disk-layout and copies the two images into partitions 1 and 2.
@@ -75,6 +80,13 @@ def main(argv):
         return 2
     efi_root, out = args
     auto = "--auto" in argv
+    key = os.path.join(efi_root, "..", "..", "boot-signing-key.pem")
+    for a in argv:
+        if a.startswith("--key="):
+            key = a[6:]
+    if not os.path.exists(key):
+        raise SystemExit("make-install-image: no key at %s: --key=<file.pem>" % key)
+    signer = os.path.join(HERE, "..", "tools", "boot-sign.py")
     disk = load("make_boot_disk", "make-boot-disk.py")
     py = sys.executable
     work = tempfile.mkdtemp(prefix="vibeos-install-")
@@ -91,6 +103,7 @@ def main(argv):
         disk.write_manifest(esp, sys_tree)
         with open(os.path.join(sys_tree, "etc", "giano", "mounts"), "a", newline="\n") as f:
             f.write("LABEL=giano-data /home      ext4      rw                               required\n")
+        run(py, signer, "tree", key, sys_tree, "usr/lib/giano/MANIFEST", "etc", "home", "root", "var", "tmp", "run")
         system = os.path.join(work, "system.img")
         with open(system, "wb") as f:
             f.truncate((tree_mb(sys_tree) * 3 // 2 + 64) * 1024 * 1024)
@@ -108,6 +121,7 @@ def main(argv):
         os.makedirs(payload, exist_ok=True)
         shutil.copyfile(esp, os.path.join(payload, "esp.img"))
         shutil.copyfile(system, os.path.join(payload, "system.img"))
+        run(py, signer, "tree", key, payload, "MANIFEST")
         if not auto:
             with open(os.path.join(live_tree, "etc", "giano", "services"), "w", newline="\n") as f:
                 f.write("# The install medium's only service: the guided installation, again and\n"

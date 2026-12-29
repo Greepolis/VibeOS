@@ -4,6 +4,7 @@
 
     boot-sign.py key <key.pem> <header>
     boot-sign.py sign <key.pem> <EFI/BOOT directory>
+    boot-sign.py tree <key.pem> <directory> <manifest> [left out...]
 
 `key` writes the header with the public key the loader is built with, making
 the private key first if there is none: a build directory's own, readable by
@@ -13,6 +14,10 @@ be updated by a later one names a key kept elsewhere
 
 `sign` lists the kernel and INIT.ELF in GIANO.SIG and signs the list. The
 format is boot/uefi_auth.h's. OpenSSL makes the key and the signature.
+
+`tree` lists every file and symbolic link under the directory in <manifest>, a
+path in it, and signs the list into <manifest>.sig: what giano-verify reads
+(user/verify). Directories left out are named after it.
 """
 
 import hashlib
@@ -81,8 +86,28 @@ def manifest(directory):
     return (b"VIBESIG1" + struct.pack("<II", count, 0) + entries).ljust(192, b"\0")
 
 
-def sign(key, directory):
-    body = manifest(directory)
+def tree_manifest(directory, own, leave):
+    lines = []
+    for d, dirs, files in os.walk(directory):
+        rel = os.path.relpath(d, directory).replace(os.sep, "/")
+        rel = "" if rel == "." else rel + "/"
+        dirs[:] = sorted(n for n in dirs if rel + n not in leave)
+        for name in sorted(files + [n for n in dirs if os.path.islink(os.path.join(d, n))]):
+            path, at = os.path.join(d, name), rel + name
+            if at in (own, own + ".sig"):
+                continue
+            if os.path.islink(path):
+                fields = ["L", os.readlink(path), at]
+            else:
+                with open(path, "rb") as f:
+                    fields = ["F", hashlib.file_digest(f, "sha512").hexdigest(), str(os.path.getsize(path)), at]
+            if any(c in s for s in fields for c in "\t\n"):
+                raise SystemExit("boot-sign: a name the list cannot hold: %r" % at)
+            lines.append("\t".join(fields) + "\n")
+    return ("GIANO-MANIFEST 1\n" + "".join(lines)).encode()
+
+
+def signature_of(key, body):
     with tempfile.TemporaryDirectory(prefix="vibeos-sign-") as tmp:
         message = os.path.join(tmp, "m")
         with open(message, "wb") as f:
@@ -90,8 +115,22 @@ def sign(key, directory):
         signature = openssl("pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", message)
     if len(signature) != 64:
         raise SystemExit("boot-sign: not an Ed25519 signature")
+    return signature
+
+
+def sign(key, directory):
+    body = manifest(directory)
+    signature = signature_of(key, body)
     with open(os.path.join(directory, SIG), "wb") as f:
         f.write(body + signature)
+
+
+def sign_tree(key, directory, own, leave):
+    body = tree_manifest(directory, own, leave)
+    signature = signature_of(key, body)
+    for name, data in ((own, body), (own + ".sig", signature)):
+        with open(os.path.join(directory, name), "wb") as f:
+            f.write(data)
 
 
 def main():
@@ -99,6 +138,8 @@ def main():
         write_header(sys.argv[2], sys.argv[3], "--given" not in sys.argv[4:])
     elif len(sys.argv) == 4 and sys.argv[1] == "sign":
         sign(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) >= 5 and sys.argv[1] == "tree":
+        sign_tree(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:])
     else:
         print(__doc__.strip())
         return 2

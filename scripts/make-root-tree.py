@@ -77,6 +77,7 @@ SYSTEM_PROGRAMS = {
     "VGPT.ELF": "usr/bin/giano-gpt",
     "BCTL.ELF": "usr/bin/giano-bootctl",
     "SETUP.ELF": "usr/bin/giano-setup",
+    "VERIFY.ELF": "usr/bin/giano-verify",
     "INIT.ELF": "usr/lib/giano/init",
 }
 TEST_DIR = "usr/lib/giano/test"
@@ -193,10 +194,10 @@ if [ "$D" = auto ]; then
         [ -b "$d" ] || continue
         ( : >> "$d" ) 2>/dev/null || continue
         [ "$(dd if=$d bs=11 count=1 2>/dev/null)" = VIBEOS-KLOG ] && continue
-        # Only a blank disk (M-305): unattended, nobody is there to say a disk
-        # with a partition table on it - an MBR or a GPT's protective one -
-        # holds nothing they want. Naming the disk is how to install over one.
-        [ "$(dd if=$d bs=1 skip=510 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 55aa ] && continue
+        # Only a blank disk (M-305): unattended, nobody is there to say that a
+        # partition table, or a filesystem on the whole disk, is nothing they
+        # want. Naming the disk is how to install over one.
+        [ "$(head -c 1048576 $d | tr -d '\\000' | wc -c)" -eq 0 ] || continue
         D=$d
         break
     done
@@ -206,7 +207,10 @@ fi
 for f in esp.img system.img; do
     [ -r $P/$f ] || fail no_payload:$f
 done
+# The images are the build's, or nothing is written (F4 step 4).
 say disk=$D
+V=$(giano-verify $P/MANIFEST $P esp.img system.img) || fail "medium:$(echo "$V" | tail -n 1)"
+say medium=ok
 giano-gpt "$D" /usr/lib/giano/disk-layout || fail table
 say table=ok
 case $D in *[0-9]) S=${D}p ;; *) S=$D ;; esac
@@ -216,9 +220,11 @@ done
 # Read back what was written (M-305): dd's status says the writes were
 # accepted, not that the partition holds the image.
 same() { sync; head -c "$(wc -c < "$1")" "$2" | cmp -s - "$1"; }
-dd if=$P/esp.img of=${S}1 bs=65536 2>/dev/null || fail esp
-same $P/esp.img ${S}1 || fail esp_differs
-say esp=ok
+# The loader goes last: until then no machine starts this disk, so one whose
+# installation stopped half-way is not taken for a system (M-305). An older
+# installation's goes first.
+dd if=/dev/zero of=${S}1 bs=1048576 count=1 conv=notrunc 2>/dev/null || fail esp
+sync
 # In pieces, to say how far it is.
 N=$((($(stat -c %s $P/system.img) + 1048575) / 1048576))
 i=0
@@ -254,6 +260,9 @@ if [ -n "$A" ]; then
     say accounts=ok
 fi
 sync
+dd if=$P/esp.img of=${S}1 bs=65536 2>/dev/null || fail esp
+same $P/esp.img ${S}1 || fail esp_differs
+say esp=ok
 say done disk=$D
 """
 

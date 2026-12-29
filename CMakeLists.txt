@@ -1177,6 +1177,23 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
     endif()
     configure_file("${VIBEOS_BOOT_KEY_HEADER}.new" "${VIBEOS_BOOT_KEY_HEADER}" COPYONLY)
 
+    # giano-verify (docs/filesystems/hierarchy/f4.md step 4): the loader's key and
+    # its Ed25519, over a list of files. Here because the key is made here.
+    if(VIBEOS_MUSL_GCC)
+        set(VIBEOS_VERIFY_SRC "${CMAKE_CURRENT_SOURCE_DIR}/user/verify/giano_verify.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/boot/ed25519.c")
+        set(VIBEOS_VERIFY_BIN "${CMAKE_BINARY_DIR}/musl_verify")
+        add_custom_command(
+            OUTPUT "${VIBEOS_VERIFY_BIN}"
+            COMMAND "${VIBEOS_MUSL_GCC}" -static -O2 -Wall -Wextra -I "${CMAKE_CURRENT_SOURCE_DIR}/boot"
+                    -I "${CMAKE_BINARY_DIR}/generated/boot" -o "${VIBEOS_VERIFY_BIN}" ${VIBEOS_VERIFY_SRC}
+            DEPENDS ${VIBEOS_VERIFY_SRC} "${CMAKE_CURRENT_SOURCE_DIR}/boot/ed25519.h" "${VIBEOS_BOOT_KEY_HEADER}"
+            COMMENT "Building giano-verify as a static Linux binary"
+            VERBATIM
+        )
+        add_custom_target(vibeos_musl_verify ALL DEPENDS "${VIBEOS_VERIFY_BIN}")
+    endif()
+
     # UEFI Bootloader (M2 bring-up)
     add_executable(vibeos_bootloader_uefi
         boot/uefi_main.c

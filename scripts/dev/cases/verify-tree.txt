@@ -1,0 +1,40 @@
+# F4 step 4 (docs/filesystems/hierarchy/f4.md): what giano-verify refuses.
+#
+# Target source: user/verify/giano_verify.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-setup.sh verify-tree-test" python3 scripts/dev/sabotage.py user/verify/giano_verify.c scripts/dev/cases/verify-tree.txt build-gcc-Release
+
+### anybody's signature will do
+--- old
+           vibeos_ed25519_verify((const uint8_t *)sig, vibeos_boot_key, text, size) == 0;
++++ new
+           vibeos_ed25519_verify((const uint8_t *)sig, vibeos_boot_key, text, size) <= 0;
+
+### a file of the right size is the file
+--- old
+strcmp(hex, want) == 0 ? 0 : "differs";
++++ new
+want[0] ? 0 : "differs";
+
+### a link is followed to its file
+--- old
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
++++ new
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+
+### a link may point anywhere
+--- old
+    return strcmp(to, want) == 0 ? 0 : "differs";
++++ new
+    return want[0] ? 0 : "differs";
+
+### a file nobody signed is not mentioned
+--- old
+    if (argc > 3 && named != argc - 3) {
++++ new
+    if (argc > 3 && named > argc) {
+
+### what differs is said and forgiven
+--- old
+    if (bad) {
++++ new
+    if (bad > files) {

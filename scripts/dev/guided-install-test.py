@@ -93,6 +93,9 @@ def test(build, tmp):
             m.expect("\x1b[0m ")
             m.type("id -u\n")
             m.expect("ring3): %s\n" % uid)
+            if who == "root":
+                m.type("giano-verify\n")
+                m.expect("VERIFY ok files=", 60)
             if who != "root":
                 m.type("echo hello > note\n")
                 m.type("cat NOTE\n")         # a home's names are alike but for case

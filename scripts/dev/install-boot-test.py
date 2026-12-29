@@ -104,6 +104,22 @@ def services(disk, tmp, text):
         raise Failed("could not write the services: %s" % r.stderr[-200:])
 
 
+def spoil_payload(medium):
+    """Changes one byte in the middle of the medium's system.img."""
+    at = 33 * 1024 * 1024       # its root, after an ESP of 32 MiB
+    root = "%s?offset=%d" % (medium, at)
+    r = subprocess.run(["debugfs", "-R", "blocks /usr/lib/giano/install/system.img", root],
+                       capture_output=True, text=True).stdout.split()
+    r = [int(b) for b in r if b.isdigit() and int(b) != 0]      # it has holes
+    if not r:
+        raise Failed("could not find the system on the medium")
+    with open(medium, "r+b") as f:
+        f.seek(at + r[len(r) // 2] * 4096 + 100)
+        b = f.read(1)
+        f.seek(-1, 1)
+        f.write(bytes([b[0] ^ 1]))
+
+
 def test(build, tmp):
     E, T, G, B = slot.EMPTY, slot.TRIAL, slot.GOOD, slot.BAD
     medium, disk = os.path.join(tmp, "medium.img"), os.path.join(tmp, "disk.img")
@@ -113,6 +129,24 @@ def test(build, tmp):
                     os.path.join(build, "artifacts", "efi_root"), medium, "--auto"], check=True)
     with open(disk, "wb") as f:
         f.truncate(DISK_MB * 1024 * 1024)
+    # One byte of the system on the medium: nothing may be written (F4 step 4).
+    spoiled = os.path.join(tmp, "spoiled.img")
+    shutil.copy(medium, spoiled)
+    spoil_payload(spoiled)
+    text = boot(build, "spoiled", [spoiled, disk], variables, "INSTALL failed=", 400)
+    if "failed=medium:" not in text:
+        raise Failed("a medium that is not as signed was installed from")
+    with open(disk, "rb") as f:
+        if any(f.read(4 << 20)):
+            raise Failed("a medium that is not as signed wrote to the disk")
+    # A filesystem on the whole disk is not a blank disk (M-305).
+    subprocess.run(["mkfs.ext4", "-q", "-F", "-L", "mine", disk], check=True)
+    text = boot(build, "taken", [medium, disk], variables, "INSTALL failed=", 400)
+    if "failed=no_disk" not in text:
+        raise Failed("installed by itself over somebody's filesystem")
+    with open(disk, "wb") as f:
+        f.truncate(DISK_MB * 1024 * 1024)
+
     text = boot(build, "install", [medium, disk], variables, "INSTALL done", 600)
     expect_record(disk, (0, T, 3, E, 0), "installed")
 

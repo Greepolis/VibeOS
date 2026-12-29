@@ -4,6 +4,7 @@
 | --- | --- |
 | `prog/` | The native programs of the boot: `init`, a small shell, and the services the boot gate starts, crashes and restarts |
 | `login/` | The login program, and the questions it shares with `setup/` |
+| `verify/` | `giano-verify`: whether the system's files are the ones the build signed |
 | `setup/` | The guided installation, `giano-setup` |
 | `bootctl/` | `giano-bootctl`: which of a disk's two systems starts |
 | `vsh/` | The Giano OS shell ([docs/shell](../docs/shell)) |

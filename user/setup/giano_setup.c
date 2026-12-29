@@ -269,18 +269,18 @@ static void forget_answers(void) {
 static const struct {
     const char *says, *shown;
 } g_steps[] = {
-    {"disk=", "Partitioning the disk"},
-    {"table=ok", "Copying the boot files"},
-    {"esp=ok", "Copying the system"},
+    {"disk=", "Checking the installation medium"},
+    {"medium=ok", "Partitioning the disk"},
+    {"table=ok", "Copying the system"},
     {"system=ok", "Making the volume for /home"},
     {"data=ok", "Setting up the accounts"},
-    {"accounts=ok", "Finishing"},
+    {"accounts=ok", "Making the disk start"},
 };
 #define STEPS ((int)(sizeof(g_steps) / sizeof(g_steps[0])))
 
 static int install(const char *disk) {
     char path[128], line[256], why[128] = "it ended without saying why";
-    int p[2], done = 0, status = 0, i;
+    int p[2], done = 0, touched = 0, status = 0, i;
     pid_t child;
     FILE *in;
 
@@ -314,6 +314,8 @@ static int install(const char *disk) {
             }
         } else if (strncmp(w, "failed=", 7) == 0) {
             snprintf(why, sizeof(why), "%.120s", w + 7);
+        } else if (strcmp(w, "medium=ok") == 0) {
+            touched = 1;
         } else if (strncmp(w, "done ", 5) == 0) {
             done = 1;
         }
@@ -332,8 +334,12 @@ static int install(const char *disk) {
     if (child > 0 && done && WIFEXITED(status) && WEXITSTATUS(status) == 0) {
         return 1;
     }
-    printf("\n" WARN "The installation failed: %s." PLAIN "\n"
-           "%s cannot start a system as it is now; installing on it again is safe.\n", why, disk);
+    printf("\n" WARN "The installation failed: %s." PLAIN "\n", why);
+    if (touched) {
+        printf("%s cannot start a system as it is now; installing on it again is safe.\n", disk);
+    } else {
+        printf("Nothing was written on %s.\n", disk);
+    }
     return 0;
 }
 
@@ -344,7 +350,14 @@ int main(void) {
     int ok;
 
     (void)signal(SIGINT, SIG_IGN);
-    printf("\n" TITLE "Giano OS - installation" PLAIN "\n"
+    /* The kernel's log leaves the screen to the first program that reads the
+     * terminal: read, though nobody has typed yet, and then clear it. */
+    ok = fcntl(0, F_GETFL);
+    if (ok >= 0 && fcntl(0, F_SETFL, ok | O_NONBLOCK) == 0) {
+        (void)!read(0, line, 1);
+        (void)fcntl(0, F_SETFL, ok);
+    }
+    printf("\033[H\033[2J\n" TITLE "Giano OS - installation" PLAIN "\n"
            "A few questions, then the system is put on a disk of this computer.\n"
            DIM "Nothing is written before you confirm at the end." PLAIN "\n\n"
            WARN "Giano OS is experimental and comes with no warranty." PLAIN " You use it at your own\n"

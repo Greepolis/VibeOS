@@ -20,14 +20,16 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 USER = os.path.join(HERE, "..", "..", "user") if os.path.basename(HERE) == "dev" else HERE
-ANSI = re.compile(r"\x1b\[[0-9;]*m")
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 FAKE = """#!/bin/sh
 echo "$@" > %(d)s/called
 cp %(d)s/answers/* %(d)s/kept/ && stat -c '%%a %%n' %(d)s/answers/* > %(d)s/modes
-echo INSTALL disk=$1; echo INSTALL table=ok; echo INSTALL esp=ok
+echo INSTALL disk=$1
+[ -e %(d)s/spoiled ] && { echo INSTALL failed=medium:x; exit 1; }
+echo INSTALL medium=ok; echo INSTALL table=ok
 [ -e %(d)s/break ] && { echo INSTALL failed=system_differs; exit 1; }
 echo INSTALL progress 1 4; echo INSTALL progress 4 4
-for w in system data accounts; do echo INSTALL $w=ok; done
+for w in system data accounts esp; do echo INSTALL $w=ok; done
 echo INSTALL done disk=$1
 """
 
@@ -108,7 +110,7 @@ def main():
                 f.truncate(mb << 20)
         with open(os.path.join(d, "install"), "w") as f:
             f.write(FAKE % {"d": d})
-        os.chmod(os.path.join(d, "install"), 0o755)
+        os.chmod(os.path.join(d, "install"), 0o700)
         exe = os.path.join(d, "setup")
         subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-fsanitize=address,undefined",
                         "-DSETUP_TEST", '-DSETUP_DEV="%s/dev"' % d, '-DSETUP_INSTALL="%s/install"' % d,
@@ -145,11 +147,27 @@ def main():
         t.until("start over: ")
         t.say("vdb")
         t.until("failed: system_differs")
+        t.until("vdb cannot start a system")
         t.until("Press Enter")
         t.say("")
         assert t.ended() == 0 and "is installed" not in t.all
         assert not os.path.exists(os.path.join(d, "answers")), "the hashes were left behind"
-        os.unlink(os.path.join(d, "break"))
+        os.rename(os.path.join(d, "break"), os.path.join(d, "spoiled"))
+        os.unlink(called)
+
+        # A medium that is not as signed: the disk is as it was, and it says so.
+        t = Term(exe)
+        t.until("Install on which one? ")
+        t.say("vdb")
+        accounts(t)
+        t.until("start over: ")
+        t.say("vdb")
+        t.until("failed: medium:x")
+        t.until("Nothing was written on vdb")
+        t.until("Press Enter")
+        t.say("")
+        assert t.ended() == 0 and "is installed" not in t.all
+        os.unlink(os.path.join(d, "spoiled"))
         os.unlink(called)
 
         t = Term(exe)
