@@ -612,6 +612,7 @@ static void kf_fd_page_free(void *p) { free(p); }
 /* /tmp's pages are frames, as the kernel's are: a shared mapping of a file maps
  * the file's own page (docs/abi/ L3), so the page has to be something the
  * address-space layer can map and the frame layer can count. */
+static void *g_kf_spare;   /* ks_shared_page */
 static uint64_t kf_phys_of(void *page) {
     return KF_PHYS_BASE + (uint64_t)((uint8_t *)page - g_kf_ram);
 }
@@ -648,6 +649,7 @@ static int g_tmpfs_live;
 static void kf_sched_reset(void);   /* below, beside the arrays it clears */
 
 void kf_reset(void) {
+    g_kf_spare = 0;
     uint32_t i;
 
     kf_sched_reset();
@@ -1363,6 +1365,19 @@ void ks_power(int how) { g_kf_power = how; }
 
 uint8_t g_kf_palette[48];
 int g_kf_no_screen;
+uint32_t g_kf_screen[KF_SCREEN_H][KF_SCREEN_W];
+int g_kf_lent;
+int ks_screen_size(uint32_t *w, uint32_t *h) {
+    *w = KF_SCREEN_W;
+    *h = KF_SCREEN_H;
+    return g_kf_no_screen ? -1 : 0;
+}
+void ks_screen_lend(int on) { g_kf_lent = on; }
+void ks_screen_draw(uint32_t x, uint32_t y, const uint32_t *px, uint32_t n) {
+    if (g_kf_lent && y < KF_SCREEN_H && x < KF_SCREEN_W && n <= KF_SCREEN_W - x) {
+        memcpy(&g_kf_screen[y][x], px, n * sizeof(*px));
+    }
+}
 int ks_console_palette(const uint8_t *set, uint8_t *get) {
     if (g_kf_no_screen) {
         return -1;
@@ -1666,6 +1681,20 @@ int ks_map_page(int slot, uint64_t va, void *page, vibeos_prot_t prot) {
                ? 0 : -1;
 }
 void ks_page_unhold(void *page) { (void)vibeos_frame_put(kf_phys_of(page)); }
+/* Two at a time and the second first: pages handed out one after another are not
+ * neighbours, as on a machine that has been running. */
+void *ks_shared_page(void) {
+    void *page = g_kf_spare;
+
+    g_kf_spare = 0;
+    if (!page) {
+        page = kf_tmpfs_page();
+        g_kf_spare = page;
+        page = page ? kf_tmpfs_page() : 0;
+    }
+    return page ? memset(page, 0, 4096) : 0;
+}
+void ks_page_hold(void *page) { kf_tmpfs_page_hold(page); }
 int ks_map_user_pages(int slot, uint64_t va, uint64_t pages) {
     uint64_t i;
     for (i = 0; i < pages; i++) {

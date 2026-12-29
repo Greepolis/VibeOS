@@ -313,6 +313,9 @@ _Static_assert(KS_POWER_OFF == VIBEOS_POWER_OFF && KS_POWER_RESTART == VIBEOS_PO
                KS_POWER_HALT == VIBEOS_POWER_HALT, "one numbering for the machine's end");
 void ks_power(int how) { vibeos_x86_64_power(how); }
 int ks_console_palette(const uint8_t *set, uint8_t *get) { return vibeos_display_palette(set, get); }
+int ks_screen_size(uint32_t *w, uint32_t *h) { return vibeos_display_pixels(w, h); }
+void ks_screen_lend(int on) { vibeos_display_lend(on); }
+void ks_screen_draw(uint32_t x, uint32_t y, const uint32_t *px, uint32_t n) { vibeos_display_draw(x, y, px, n); }
 
 /* ---- user memory -------------------------------------------------------------------- */
 
@@ -640,6 +643,20 @@ int ks_map_page(int slot, uint64_t va, void *page, vibeos_prot_t prot) {
 
 void ks_page_unhold(void *page) {
     hw_page_put((uint64_t)(uintptr_t)page);
+}
+
+void *ks_shared_page(void) {
+    uint64_t *page = (uint64_t *)hw_alloc_user_page();
+    uint32_t i;
+
+    for (i = 0; page && i < 512u; i++) {
+        page[i] = 0;
+    }
+    return page;
+}
+
+void ks_page_hold(void *page) {
+    vibeos_frame_get((uint64_t)(uintptr_t)page);
 }
 
 /* A mapping at an address the program chose goes in the high user window -

@@ -16,6 +16,6 @@
 
 ### /dev lists no "disk"
 --- old
-static const char *const g_dir[] = {"pts", "disk", "input"};
+static const char *const g_dir[] = {"pts", "disk", "input", "dri"};
 +++ new
-static const char *const g_dir[] = {"pts", "dusk", "input"};
+static const char *const g_dir[] = {"pts", "dusk", "input", "dri"};

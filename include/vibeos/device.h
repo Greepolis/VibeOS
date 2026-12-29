@@ -92,6 +92,11 @@ typedef struct {
     void (*tick)(void);
     void (*size)(uint32_t *rows, uint32_t *cols);   /* optional */
     int (*palette)(const uint8_t *set, uint8_t *get);   /* optional; `set` and `get` may be null */
+    /* A program that draws on the screen itself (DE0), all three or none: its size
+     * in pixels; the console off it and back; a run of pixels while it is off. */
+    void (*pixels)(uint32_t *w, uint32_t *h);
+    void (*lend)(int on);
+    void (*draw)(uint32_t x, uint32_t y, const uint32_t *px, uint32_t n);
 } vibeos_display_ops_t;
 
 /* Disks: sectors of 512 bytes. What vibeos_x86_64_blk_bind takes, gathered so
@@ -225,6 +230,9 @@ int vibeos_display_present(void);
 int vibeos_display_size(uint32_t *rows, uint32_t *cols);
 /* Its sixteen colours, 48 bytes; -1 when it has none to give or set. */
 int vibeos_display_palette(const uint8_t *set, uint8_t *get);
+int vibeos_display_pixels(uint32_t *w, uint32_t *h);   /* -1: no display that can be lent */
+void vibeos_display_lend(int on);
+void vibeos_display_draw(uint32_t x, uint32_t y, const uint32_t *px, uint32_t n);
 void vibeos_display_putc(char c);
 void vibeos_display_tick(void);
 

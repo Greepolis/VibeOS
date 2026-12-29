@@ -213,6 +213,37 @@ int test_gui(void) {
                  "composing the desktop stays inside both buffers");
     ok &= expect(memcmp(fb.p, back.p, (size_t)W * H * 4u) == 0,
                  "the first frame is the whole composition");
+    /* ---- lent to a program that draws, and back (DE0) ------------------------------ */
+    {
+        static const uint32_t px[4] = {0x010203u, 0x040506u, 0x070809u, 0x0A0B0Cu};
+        uint32_t *const screen = (uint32_t *)(void *)fb.p;
+        const uint32_t was = screen[0], end = screen[W - 1u];
+
+        vibeos_gui_draw(0, 0, px, 4);
+        ok &= expect(screen[0] == was, "nobody draws on a screen that was not lent");
+        vibeos_gui_lend(1);
+        vibeos_gui_draw(W - 2u, 0, px, 4);
+        vibeos_gui_draw(0, H, px, 4);
+        vibeos_gui_draw(W, 0, px, 4);
+        ok &= expect(screen[W - 2u] == px[0] && screen[W - 1u] == px[1] && screen[W] != px[2] && fenced_intact(&fb),
+                     "a run of pixels ends where the screen does");
+        for (i = 0; i < W * H; i++) {
+            screen[i] = 0x55AA55u;
+        }
+        vibeos_gui_putc('k');
+        vibeos_gui_tick();
+        vibeos_gui_stats(&st);
+        for (i = 0; i < W * H && screen[i] == 0x55AA55u; i++) {
+        }
+        ok &= expect(i == W * H && st.chars == 1u,
+                     "the console keeps what it is told and leaves the program's screen alone");
+        vibeos_gui_lend(0);
+        vibeos_gui_tick();
+        ok &= expect(screen[W - 1u] == end && memcmp(fb.p, back.p, (size_t)W * H * 4u) == 0,
+                     "given back, the whole desktop is drawn again");
+        vibeos_gui_reset();
+        ok &= expect(vibeos_gui_init((uint64_t)(uintptr_t)fb.p, W, H, back.p, back_bytes) == 0, "and starts afresh");
+    }
     ok &= expect(vibeos_gui_init((uint64_t)(uintptr_t)fb.p, W, H, back.p, back_bytes) == -1 &&
                  strcmp(vibeos_gui_why(), "already active") == 0,
                  "a second init is refused - it would recompose under a live repaint");

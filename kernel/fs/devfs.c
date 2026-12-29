@@ -30,7 +30,7 @@ static const devfs_entry_t g_dev[] = {
 #define DEVFS_ENTRIES ((uint32_t)(sizeof(g_dev) / sizeof(g_dev[0])))
 
 /* And the directories in it. */
-static const char *const g_dir[] = {"pts", "disk", "input"};
+static const char *const g_dir[] = {"pts", "disk", "input", "dri"};
 #define DEVFS_DIRS ((uint32_t)(sizeof(g_dir) / sizeof(g_dir[0])))
 
 static int devfs_same(const char *a, const char *b) {
@@ -73,37 +73,63 @@ void vibeos_devfs_set_partuuids(int (*part)(uint32_t i, char *uuid, uint32_t uca
     g_partuuid = part;
 }
 
-static int (*g_input)(uint32_t n);
+/* The directories of numbered devices, each there when its driver says so. */
+static struct {
+    const char *dir, *node;       /* "input" and "event": /dev/input/event0 */
+    uint32_t major, minor, gid;
+    int (*present)(uint32_t n);
+} g_numbered[] = {
+    { "input", "event", VIBEOS_DEV_INPUT_MAJOR, VIBEOS_DEV_EVENT_MINOR, VIBEOS_DEV_INPUT_GID, 0 },
+    { "dri", "card", VIBEOS_DEV_DRM_MAJOR, 0, VIBEOS_DEV_VIDEO_GID, 0 },
+};
+#define DEVFS_NUMBERED ((int)(sizeof(g_numbered) / sizeof(g_numbered[0])))
 
 void vibeos_devfs_set_inputs(int (*present)(uint32_t n)) {
-    g_input = present;
+    g_numbered[0].present = present;
 }
 
-#define DEVFS_INPUT_MAX 10u    /* event0 to event9: one digit */
-#define DEVFS_ID_INPUTDIR 0x4000u
+void vibeos_devfs_set_screens(int (*present)(uint32_t n)) {
+    g_numbered[1].present = present;
+}
 
-/* "input" is 1, and "input/eventN" 2 with *n set when there is one; -1 for a
- * name under it that is nothing, 0 for any other path. */
-static int devfs_input(const char *path, uint32_t *n) {
-    static const char a[] = "input/event";
-    uint32_t k;
+#define DEVFS_NUMBERED_MAX 10u    /* event0 to event9: one digit */
+#define DEVFS_ID_NUMBERED 0x4000u
+
+/* What follows `word` in `s`, or 0 when it does not start with it. */
+static const char *devfs_after(const char *s, const char *word) {
+    while (*word && *s == *word) {
+        s++;
+        word++;
+    }
+    return *word ? 0 : s;
+}
+
+/* A directory of g_numbered is 1, and a device in it 2 with *n set when there is
+ * one, *which the row; -1 for a name in it that is nothing, 0 for any other path. */
+static int devfs_numbered(const char *path, int *which, uint32_t *n) {
+    int i;
 
     while (*path == '/') {
         path++;
     }
-    for (k = 0; a[k] && path[k] == a[k]; k++) {
+    for (i = 0; i < DEVFS_NUMBERED; i++) {
+        const char *rest = devfs_after(path, g_numbered[i].dir);
+
+        if (!rest || (*rest != 0 && *rest != '/')) {
+            continue;
+        }
+        *which = i;
+        if (*rest == 0 || rest[1] == 0) {
+            return 1;
+        }
+        rest = devfs_after(rest + 1, g_numbered[i].node);
+        if (!rest || *rest < '0' || *rest > '9' || rest[1] != 0) {
+            return -1;
+        }
+        *n = (uint32_t)(*rest - '0');
+        return g_numbered[i].present && g_numbered[i].present(*n) ? 2 : -1;
     }
-    if (path[k] == 0 && (k == 5u || k == 6u)) {
-        return 1;
-    }
-    if (k < 6u) {
-        return 0;
-    }
-    if (a[k] != 0 || path[k] < '0' || path[k] > '9' || path[k + 1u] != 0) {
-        return -1;
-    }
-    *n = (uint32_t)(path[k] - '0');
-    return g_input && g_input(*n) ? 2 : -1;
+    return 0;
 }
 
 #define DEVFS_DISK_MAX 64u   /* disks and their partitions (F4 step 2) */
@@ -240,7 +266,7 @@ static int devfs_lookup(void *fs, const char *path, vibeos_fs_node_t *out) {
     int i = devfs_find(path);
     uint32_t n = 0, event = 0;
     int pts = devfs_pts(path, &n);
-    int in = devfs_input(path, &event);
+    int row = 0, in = devfs_numbered(path, &row, &event);
 
     const char *rest = 0;
     int bp = devfs_bypart(path, &rest);
@@ -271,13 +297,13 @@ static int devfs_lookup(void *fs, const char *path, vibeos_fs_node_t *out) {
         return -VIBEOS_ENOENT;
     }
     if (in > 0) {
-        out->id = DEVFS_ID_INPUTDIR + (in == 1 ? 0u : 1u + event);
+        out->id = DEVFS_ID_NUMBERED + (uint32_t)row * 16u + (in == 1 ? 0u : 1u + event);
         out->is_dir = in == 1;
         out->mode = in == 1 ? VIBEOS_S_IFDIR | 0755u : VIBEOS_S_IFCHR | 0660u;
         out->nlink = in == 1 ? 2u : 1u;
         if (in == 2) {
-            out->rdev = VIBEOS_MKDEV(VIBEOS_DEV_INPUT_MAJOR, VIBEOS_DEV_EVENT_MINOR + event);
-            out->gid = VIBEOS_DEV_INPUT_GID;
+            out->rdev = VIBEOS_MKDEV(g_numbered[row].major, g_numbered[row].minor + event);
+            out->gid = g_numbered[row].gid;
         }
         return 0;
     }
@@ -348,12 +374,22 @@ static long devfs_read_at(void *fs, const vibeos_fs_node_t *node, uint64_t off, 
 
 static int devfs_list(void *fs, const char *path, uint32_t index, char *name, uint32_t cap,
                       uint64_t *out_size, int *out_is_dir) {
+    int row = 0;
     uint32_t k, n = 0;
     int pts = devfs_pts(path, &n);
     const char *rest = 0;
     int bp = devfs_bypart(path, &rest);
 
     (void)fs;
+    /* What nearly every entry is; a directory says so below. Nobody reads either
+     * when there is no entry. */
+    if (out_size) {
+        *out_size = 0;
+    }
+    if (out_is_dir) {
+        *out_is_dir = 0;
+    }
+    /* /dev/disk and /dev/disk/by-partuuid */
     if (bp == 1 || bp == 2) {
         char dev[16];
         static const char sub_dir[] = "by-partuuid";
@@ -373,9 +409,6 @@ static int devfs_list(void *fs, const char *path, uint32_t index, char *name, ui
                    g_partuuid(index, name, cap, dev, sizeof(dev)) != 0) {
             return -1;
         }
-        if (out_size) {
-            *out_size = 0;
-        }
         if (out_is_dir) {
             *out_is_dir = bp == 1;
         }
@@ -384,29 +417,24 @@ static int devfs_list(void *fs, const char *path, uint32_t index, char *name, ui
     if (bp == 3) {
         return -VIBEOS_ENOTDIR;
     }
-    if (devfs_input(path, &n) == 1) {
+    /* /dev/input and /dev/dri: the devices their drivers say are there */
+    if (devfs_numbered(path, &row, &n) == 1) {
+        const char *node = g_numbered[row].node;
         uint32_t seen = 0;
 
-        for (n = 0; n < DEVFS_INPUT_MAX; n++) {
-            if (g_input && g_input(n) && seen++ == index && cap > 6u) {
-                static const char event[] = "event";
-
-                for (k = 0; event[k]; k++) {
-                    name[k] = event[k];
+        for (n = 0; n < DEVFS_NUMBERED_MAX; n++) {
+            if (g_numbered[row].present && g_numbered[row].present(n) && seen++ == index && cap > 6u) {
+                for (k = 0; node[k]; k++) {
+                    name[k] = node[k];
                 }
                 name[k++] = (char)('0' + n);
                 name[k] = 0;
-                if (out_size) {
-                    *out_size = 0;
-                }
-                if (out_is_dir) {
-                    *out_is_dir = 0;
-                }
                 return 0;
             }
         }
         return -1;
     }
+    /* /dev/pts: the terminals that are open */
     if (pts == 1) {
         uint32_t seen = 0;
 
@@ -423,12 +451,6 @@ static int devfs_list(void *fs, const char *path, uint32_t index, char *name, ui
                     name[k] = d[w - 1u - k];
                 }
                 name[k] = 0;
-                if (out_size) {
-                    *out_size = 0;
-                }
-                if (out_is_dir) {
-                    *out_is_dir = 0;
-                }
                 return 0;
             }
         }
@@ -440,6 +462,7 @@ static int devfs_list(void *fs, const char *path, uint32_t index, char *name, ui
     if (cap == 0u) {
         return -1;
     }
+    /* /dev itself: the fixed devices, then the directories, then the disks */
     if (index >= DEVFS_ENTRIES && index < DEVFS_ENTRIES + DEVFS_DIRS) {
         const char *dir = g_dir[index - DEVFS_ENTRIES];
 
@@ -447,9 +470,6 @@ static int devfs_list(void *fs, const char *path, uint32_t index, char *name, ui
             name[k] = dir[k];
         }
         name[k] = 0;
-        if (out_size) {
-            *out_size = 0;
-        }
         if (out_is_dir) {
             *out_is_dir = 1;
         }
@@ -462,24 +482,12 @@ static int devfs_list(void *fs, const char *path, uint32_t index, char *name, ui
         if (!g_disk || disk >= DEVFS_DISK_MAX || g_disk(disk, name, cap, &rdev) != 0) {
             return -1;
         }
-        if (out_size) {
-            *out_size = 0;
-        }
-        if (out_is_dir) {
-            *out_is_dir = 0;
-        }
         return 0;
     }
     for (k = 0; k + 1u < cap && g_dev[index].name[k]; k++) {
         name[k] = g_dev[index].name[k];
     }
     name[k] = 0;
-    if (out_size) {
-        *out_size = 0;
-    }
-    if (out_is_dir) {
-        *out_is_dir = 0;
-    }
     return 0;
 }
 

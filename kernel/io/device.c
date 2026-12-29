@@ -269,6 +269,32 @@ int vibeos_display_palette(const uint8_t *set, uint8_t *get) {
     return op && op->palette ? op->palette(set, get) : -1;
 }
 
+int vibeos_display_pixels(uint32_t *w, uint32_t *h) {
+    const vibeos_display_ops_t *op = display_ops();
+
+    if (!op || !op->pixels || !op->lend || !op->draw) {
+        return -1;
+    }
+    op->pixels(w, h);
+    return 0;
+}
+
+void vibeos_display_lend(int on) {
+    const vibeos_display_ops_t *op = display_ops();
+
+    if (op && op->lend) {
+        op->lend(on);
+    }
+}
+
+void vibeos_display_draw(uint32_t x, uint32_t y, const uint32_t *px, uint32_t n) {
+    const vibeos_display_ops_t *op = display_ops();
+
+    if (op && op->draw) {
+        op->draw(x, y, px, n);
+    }
+}
+
 void vibeos_display_tick(void) {
     const vibeos_display_ops_t *op = display_ops();
     if (op) {

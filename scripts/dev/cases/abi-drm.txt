@@ -1,0 +1,94 @@
+# /dev/dri/card0 as a program sees it (kernel/abi/files/drm.c, DE0). Read by
+# t_drm in linux_abi_tests.c.
+#
+# Target source: kernel/abi/files/drm.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/files/drm.c scripts/dev/cases/abi-drm.txt
+
+### a buffer is somebody else's to map
+--- old
+    return b && b->used && b->ready && b->owner == me ? b : 0;
++++ new
+    (void)me;
+    return b && b->used && b->ready ? b : 0;
+
+### a framebuffer reaches past its buffer
+--- old
+               (offset & 3u) != 0u || offset + (uint64_t)(h - 1u) * pitch + w * 4ull > b->bytes) {
++++ new
+               (offset & 3u) != 0u) {
+
+### anybody sets the mode
+--- old
+    if (g_master != me + 1) {
+        r = -VIBEOS_EACCES;
+    } else if (!c.mode_valid) {
++++ new
+    if (!c.mode_valid) {
+
+### a program that ends keeps the screen
+--- old
+    if (g_shown == n + 1u) {
+        put_on_screen(~0u, 0, 0);
+    }
+    g_fb[n].used = 0;
++++ new
+    g_fb[n].used = 0;
+
+### a program that ends keeps its buffers
+--- old
+            empty |= buffer_put(i) ? 1u << i : 0u;
++++ new
+            (void)buffer_put(i);
+
+### a destroyed buffer takes the memory from its framebuffer
+--- old
+        b->refs++;
+        *id = ID_FB + n;
++++ new
+        *id = ID_FB + n;
+
+### a flip may follow at once
+--- old
+    if (now < g_flip_due) {
++++ new
+    if (0) {
+
+### the event of a flip is there before the frame is over
+--- old
+    if (*when != 0u && *when <= ks_ticks()) {
++++ new
+    if (*when != 0u) {
+
+### a poll is not told when the frame ends
+--- old
+        ks_wait_no_later(c->due[c->head]);   /* nothing but the clock will say it */
++++ new
+
+
+### a pointer inside a request is not judged
+--- old
+    return n == 0u || (card_user_ok(to, n, 1) && vibeos_uaccess_copy((void *)(uintptr_t)to, from, n) == 0);
++++ new
+    if (n != 0u) {
+        (void)vibeos_uaccess_copy((void *)(uintptr_t)to, from, n);
+    }
+    return 1;
+
+### DIRTYFB copies everything
+--- old
+                show(&g_fb[n], c[i].x1, c[i].y1, c[i].x2, c[i].y2);
++++ new
+                show(&g_fb[n], 0, 0, ~0u, ~0u);
+
+### a row is copied across a page as if the pages were together
+--- old
+            const uint32_t here = (uint32_t)(4096u - at % 4096u) / 4u;
++++ new
+            const uint32_t here = 4096u;
+
+### a mapping has no hold of its own on the page
+--- old
+        ks_page_hold(*page);
+
++++ new
+

@@ -2998,6 +2998,233 @@ static void t_evdev(void) {
     vibeos_evdev_reset();
 }
 
+/* One request of a card's, its argument through user memory and back. */
+static long drm_req(long fd, uint32_t req, void *arg) {
+    static uint64_t at;
+    const uint32_t n = (req >> 16) & 0x3FFFu;
+    long r;
+
+    at = kf_ualloc(256);
+    memcpy(kf_uptr(at), arg, n);
+    r = SYS3(16, (uint64_t)fd, req, at);
+    memcpy(arg, kf_uptr(at), n);
+    return r;
+}
+
+static uint32_t drm_buffer(long fd, uint32_t w, uint32_t h, uint64_t *va, uint32_t *pitch, uint32_t *handle) {
+    linux_drm_create_dumb_t c = {.width = w, .height = h, .bpp = 32};
+    linux_drm_map_dumb_t m = {0};
+    linux_drm_fb_cmd_t f = {.width = w, .height = h, .bpp = 32, .depth = 24};
+
+    if (drm_req(fd, LINUX_DRM_IOCTL_MODE_CREATE_DUMB, &c) != 0) {
+        return 0;
+    }
+    m.handle = f.handle = *handle = c.handle;
+    f.pitch = *pitch = c.pitch;
+    if (drm_req(fd, LINUX_DRM_IOCTL_MODE_MAP_DUMB, &m) != 0 || drm_req(fd, LINUX_DRM_IOCTL_MODE_ADDFB, &f) != 0) {
+        return 0;
+    }
+    *va = (uint64_t)sys(9, 0, c.size, 3, 1 /* MAP_SHARED */, (uint64_t)fd, m.offset, 0);
+    return (int64_t)*va > 0 ? f.fb_id : 0;
+}
+
+static int drm_paint(uint64_t va, uint32_t pitch, uint32_t w, uint32_t h, uint32_t base) {
+    uint32_t row[256], x, y;
+    int ok = 1;
+
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+            row[x] = base + y * 256u + x;
+        }
+        /* A row may cross into another page, and a poke is one page's. */
+        for (x = 0; x < w; x++) {
+            ok &= kf_poke(va + (uint64_t)y * pitch + x * 4u, &row[x], 4) == 0;
+        }
+    }
+    return ok;
+}
+
+static int drm_shows(uint32_t base) {
+    uint32_t x, y;
+
+    for (y = 0; y < KF_SCREEN_H; y++) {
+        for (x = 0; x < KF_SCREEN_W; x++) {
+            if (g_kf_screen[y][x] != base + y * 256u + x) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* /dev/dri/card0 (DE0): what a program that draws does, in the order it does it. */
+static void t_drm(void) {
+    const uint32_t w = KF_SCREEN_W, h = KF_SCREEN_H;
+    linux_drm_version_t v = {0};
+    linux_drm_card_res_t res = {0};
+    linux_drm_get_connector_t con = {0};
+    linux_drm_crtc_t crtc = {0};
+    linux_drm_modeinfo_t mode;
+    linux_drm_page_flip_t flip = {0};
+    linux_drm_event_vblank_t ev;
+    linux_drm_get_cap_t cap = {.capability = LINUX_DRM_CAP_DUMB_BUFFER};
+    linux_drm_set_client_cap_t ccap = {.capability = LINUX_DRM_CLIENT_CAP_UNIVERSAL_PLANES, .value = 1};
+    linux_drm_get_plane_res_t planes = {0};
+    linux_drm_obj_get_properties_t props = {.obj_type = LINUX_DRM_MODE_OBJECT_PLANE};
+    linux_drm_get_property_t prop = {0};
+    linux_drm_create_dumb_t big = {.width = 4096, .height = 4097, .bpp = 32};
+    linux_drm_dirty_cmd_t dirty = {0};
+    linux_drm_clip_rect_t clip = {.x1 = 10, .y1 = 5, .x2 = 12, .y2 = 6};
+    uint64_t va1 = 0, va2 = 0, u, at;
+    uint32_t p1 = 0, p2 = 0, h1 = 0, h2 = 0, fb1, fb2, small, px = 0, none = 0;
+    long fd, other;
+
+    fresh(174);
+    expect(dir_type("/dev/dri", "card0") == 2, "drm: a machine with a screen has a card");
+    g_kf_no_screen = 1;
+    expect(SYS2(2, ustr("/dev/dri/card0"), 2) == -VIBEOS_ENOENT, "drm: and one without has none");
+    g_kf_no_screen = 0;
+    fd = SYS2(2, ustr("/dev/dri/card0"), VIBEOS_O_RDWR | VIBEOS_O_NONBLOCK);
+    other = SYS2(2, ustr("/dev/dri/card0"), VIBEOS_O_RDWR);
+    u = kf_ualloc(4096);
+    expect(fd >= 0 && other >= 0, "drm: it opens, twice");
+
+    /* Who it is, asked twice as libdrm does: how long, then what. */
+    expect(drm_req(fd, LINUX_DRM_IOCTL_VERSION, &v) == 0 && v.version_major == 1 && v.name_len == 5, "drm: VERSION");
+    v.name = u;
+    v.name_len = 3;
+    v.date_len = v.desc_len = 0;
+    memset(kf_uptr(u), 'z', 8);
+    expect(drm_req(fd, LINUX_DRM_IOCTL_VERSION, &v) == 0 && v.name_len == 5 && memcmp(kf_uptr(u), "giazz", 5) == 0,
+           "drm: a name is cut to the room for it");
+    v.name = 0x10;
+    v.name_len = 5;
+    expect(drm_req(fd, LINUX_DRM_IOCTL_VERSION, &v) == -VIBEOS_EFAULT, "drm: a pointer inside a request is judged");
+    expect(drm_req(fd, LINUX_DRM_IOCTL_GET_CAP, &cap) == 0 && cap.value == 1, "drm: it has dumb buffers");
+    cap.capability = 0x99;
+    expect(drm_req(fd, LINUX_DRM_IOCTL_GET_CAP, &cap) == -VIBEOS_EINVAL, "drm: and not what nobody has heard of");
+
+    /* What there is to draw on. */
+    expect(drm_req(fd, LINUX_DRM_IOCTL_MODE_GETRESOURCES, &res) == 0 && res.count_crtcs == 1 &&
+               res.count_connectors == 1 && res.count_encoders == 1 && res.count_fbs == 0, "drm: one of each");
+    res.crtc_id_ptr = u;
+    res.connector_id_ptr = u + 4;
+    res.encoder_id_ptr = u + 8;
+    expect(drm_req(fd, LINUX_DRM_IOCTL_MODE_GETRESOURCES, &res) == 0, "drm: and their numbers");
+    crtc.crtc_id = ((uint32_t *)kf_uptr(u))[0];
+    con.connector_id = ((uint32_t *)kf_uptr(u))[1];
+    con.count_modes = 1;
+    con.modes_ptr = u + 64;
+    expect(drm_req(fd, LINUX_DRM_IOCTL_MODE_GETCONNECTOR, &con) == 0 && con.connection == 1 && con.count_modes == 1 &&
+               (memcpy(&mode, kf_uptr(u + 64), sizeof(mode)), mode.hdisplay == w && mode.vdisplay == h) &&
+               strcmp(mode.name, "100x60") == 0, "drm: a connected screen of the size there is");
+    expect(drm_req(fd, LINUX_DRM_IOCTL_MODE_GETPLANERESOURCES, &planes) == 0 && planes.count_planes == 0 &&
+               drm_req(fd, LINUX_DRM_IOCTL_SET_CLIENT_CAP, &ccap) == 0, "drm: the plane shows only to who asks");
+    planes.count_planes = 1;
+    planes.plane_id_ptr = u;
+    expect(drm_req(fd, LINUX_DRM_IOCTL_MODE_GETPLANERESOURCES, &planes) == 0 && planes.count_planes == 1, "drm: one");
+    props.obj_id = *(uint32_t *)kf_uptr(u);
+    props.count_props = 1;
+    props.props_ptr = u;
+    props.prop_values_ptr = u + 8;
+    expect(drm_req(fd, LINUX_DRM_IOCTL_MODE_OBJ_GETPROPERTIES, &props) == 0 && props.count_props == 1 &&
+               *(uint64_t *)kf_uptr(u + 8) == 1u, "drm: it is a primary plane");
+    prop.prop_id = *(uint32_t *)kf_uptr(u);
+    expect(drm_req(fd, LINUX_DRM_IOCTL_MODE_GETPROPERTY, &prop) == 0 && strcmp(prop.name, "type") == 0 &&
+               prop.count_enum_blobs == 3, "drm: by a property called type");
+    ccap.capability = LINUX_DRM_CLIENT_CAP_ATOMIC;
+    expect(drm_req(fd, LINUX_DRM_IOCTL_SET_CLIENT_CAP, &ccap) == -VIBEOS_EOPNOTSUPP, "drm: no atomic mode setting");
+
+    /* Two buffers, drawn in and shown. */
+    fb1 = drm_buffer(fd, w, h, &va1, &p1, &h1);
+    fb2 = drm_buffer(fd, w, h, &va2, &p2, &h2);
+    expect(fb1 != 0 && fb2 != 0 && fb1 != fb2 && p1 >= w * 4u, "drm: two buffers, mapped, and a framebuffer on each");
+    if (fb1 == 0u || fb2 == 0u) {
+        return;
+    }
+    expect(kf_peek(va1, &px, 4) == 0 && px == 0, "drm: a buffer starts black, not with somebody's memory");
+    expect(drm_paint(va1, p1, w, h, 0x110000u) && drm_paint(va2, p2, w, h, 0x220000u), "drm: drawn in");
+    crtc.mode_valid = 1;
+    crtc.mode = mode;
+    crtc.fb_id = fb1;
+    crtc.count_connectors = 1;
+    crtc.set_connectors_ptr = u;
+    *(uint32_t *)kf_uptr(u) = con.connector_id;
+    expect(drm_req(other, LINUX_DRM_IOCTL_MODE_SETCRTC, &crtc) == -VIBEOS_EACCES && g_kf_lent == 0,
+           "drm: only the master sets the mode");
+    expect(drm_req(other, LINUX_DRM_IOCTL_SET_MASTER, &none) == -VIBEOS_EBUSY, "drm: and there is one");
+    expect(drm_req(fd, LINUX_DRM_IOCTL_MODE_SETCRTC, &crtc) == 0 && g_kf_lent == 1 && drm_shows(0x110000u),
+           "drm: the first buffer is on the screen, and the console is off it");
+    small = drm_buffer(fd, w, h - 1u, &va2, &p2, &h2);
+    flip.crtc_id = crtc.crtc_id;
+    flip.fb_id = small;
+    expect(small != 0 && drm_req(fd, LINUX_DRM_IOCTL_MODE_PAGE_FLIP, &flip) == -VIBEOS_ENOSPC,
+           "drm: a framebuffer smaller than the screen is refused");
+    flip.fb_id = fb2;
+    flip.flags = 1;
+    flip.user_data = 0xABCDEF0123456789ull;
+    expect(SYS3(0, (uint64_t)fd, u, 1024) == -VIBEOS_EAGAIN && drm_req(fd, LINUX_DRM_IOCTL_MODE_PAGE_FLIP, &flip) == 0 &&
+               drm_shows(0x220000u), "drm: a flip shows the second");
+    expect(drm_req(fd, LINUX_DRM_IOCTL_MODE_PAGE_FLIP, &flip) == -VIBEOS_EBUSY &&
+               SYS3(0, (uint64_t)fd, u, 1024) == -VIBEOS_EAGAIN, "drm: not again within a frame, which is not over");
+    {
+        int32_t *pf = (int32_t *)kf_uptr(u);
+
+        pf[0] = (int32_t)fd;
+        pf[1] = 1;
+        at = ks_ticks();
+        expect(SYS3(7, u, 1, 1000) == 1 && pf[1] >> 16 == 1 && ks_ticks() - at <= 3u,
+               "drm: poll waits for the end of the frame, and no longer");
+    }
+    expect(SYS3(0, (uint64_t)fd, u, 31) == 0 && SYS3(0, (uint64_t)fd, u, 1024) == 32 &&
+               (memcpy(&ev, kf_uptr(u), 32), ev.type == 2 && ev.length == 32 && ev.user_data == flip.user_data) &&
+               ev.crtc_id == crtc.crtc_id, "drm: and the flip's event says whose it was");
+
+    /* A store shows when the program says where it drew. */
+    fb2 = 0xFFFFFFu;
+    expect(kf_poke(va1 + 5u * p1 + 10u * 4u, &fb2, 4) == 0 && kf_poke(va1 + 5u * p1 + 12u * 4u, &fb2, 4) == 0,
+           "drm: two pixels");
+    flip.fb_id = fb1;
+    flip.flags = 0;
+    expect(drm_req(fd, LINUX_DRM_IOCTL_MODE_PAGE_FLIP, &flip) == 0 && g_kf_screen[5][10] == 0xFFFFFFu, "drm: back");
+    fb2 = 0x123456u;
+    (void)kf_poke(va1 + 5u * p1 + 10u * 4u, &fb2, 4);
+    (void)kf_poke(va1 + 5u * p1 + 12u * 4u, &fb2, 4);
+    dirty.fb_id = fb1;
+    dirty.num_clips = 1;
+    dirty.clips_ptr = u;
+    memcpy(kf_uptr(u), &clip, sizeof(clip));
+    expect(g_kf_screen[5][10] == 0xFFFFFFu && drm_req(fd, LINUX_DRM_IOCTL_MODE_DIRTYFB, &dirty) == 0 &&
+               g_kf_screen[5][10] == 0x123456u && g_kf_screen[5][12] == 0xFFFFFFu,
+           "drm: DIRTYFB copies the rectangle and no more");
+
+    /* A framebuffer that would reach past its buffer; a buffer too large; one that is not ours. */
+    {
+        linux_drm_fb_cmd_t f = {.width = w, .height = h * 4u, .bpp = 32, .depth = 24, .pitch = p1, .handle = h1};
+        linux_drm_map_dumb_t m = {.handle = h1};
+
+        expect(drm_req(fd, LINUX_DRM_IOCTL_MODE_ADDFB, &f) == -VIBEOS_EINVAL, "drm: a framebuffer stays in its buffer");
+        expect(drm_req(fd, LINUX_DRM_IOCTL_MODE_CREATE_DUMB, &big) == -VIBEOS_EINVAL, "drm: a buffer has a largest size");
+        expect(drm_req(other, LINUX_DRM_IOCTL_MODE_MAP_DUMB, &m) == -VIBEOS_ENOENT &&
+                   sys(9, 0, 4096, 3, 1, (uint64_t)other, (uint64_t)h1 << 28, 0) == -VIBEOS_EINVAL,
+               "drm: another program's buffer has no name here, nor an offset");
+        expect(sys(9, 0, 4096, 3, 1, (uint64_t)fd, ((uint64_t)h1 << 28) + 1048576u, 0) == -VIBEOS_EINVAL,
+               "drm: and there is nothing past a buffer's end");
+    }
+
+    /* The buffer's handle goes; its framebuffer keeps the memory. Then the program ends. */
+    expect(drm_req(fd, LINUX_DRM_IOCTL_MODE_DESTROY_DUMB, &h1) == 0 &&
+               drm_req(fd, LINUX_DRM_IOCTL_MODE_DESTROY_DUMB, &h1) == -VIBEOS_EINVAL &&
+               drm_req(fd, LINUX_DRM_IOCTL_MODE_DIRTYFB, &dirty) == 0 && g_kf_lent == 1, "drm: a handle closes once");
+    expect(vibeos_drm_pages() != 0u && SYS1(3, (uint64_t)fd) == 0 && g_kf_lent == 0 && vibeos_drm_pages() == 0u,
+           "drm: the last close gives the console its screen and every buffer back");
+    expect(kf_peek(va1, &px, 4) == 0 && px == 0x110000u, "drm: and a mapping outlives it");
+    expect(drm_req(other, LINUX_DRM_IOCTL_SET_MASTER, &none) == 0 &&
+               drm_req(other, LINUX_DRM_IOCTL_DROP_MASTER, &none) == 0 &&
+               drm_req(other, LINUX_DRM_IOCTL_DROP_MASTER, &none) == -VIBEOS_EINVAL, "drm: the next may be the master");
+    (void)SYS1(3, (uint64_t)other);
+}
+
 static void t_procdev(void) {
     static const uint8_t seed[32] = {9, 8, 7};
     char text[4096], want[64];
@@ -10382,6 +10609,7 @@ static void (*const g_handler_groups[])(void) = {
     t_processes,
     t_procdev,
     t_evdev,
+    t_drm,
     t_event_loops,
     t_event_fds,
     t_epoll,

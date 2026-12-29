@@ -149,6 +149,7 @@ static uint64_t g_reentered;
 /* ---- state owned by the repaint (g_ticking) ------------------------------------ */
 
 static volatile int g_ticking;
+static volatile int g_lent;      /* a program draws on the screen (vibeos_gui_lend) */
 static term_cell_t g_snap[TERM_MAX_ROWS][TERM_MAX_COLS];   /* quota: none - the screen, not a pool */
 static uint32_t g_snap_col, g_snap_row;
 static int g_snap_cursor_on = 1;
@@ -972,6 +973,13 @@ void vibeos_gui_tick(void) {
         return;
     }
 
+    /* A program has the screen: what the console was told to show stays in the
+     * grid, marked, until it is given back. */
+    if (__atomic_load_n(&g_lent, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&g_ticking, 0, __ATOMIC_RELEASE);
+        return;
+    }
+
     /* The grid, copied under the lock; drawn from the copy outside it. */
     if (gui_lock()) {
         if (g_term_dirty) {
@@ -1278,6 +1286,7 @@ void vibeos_gui_reset(void) {
     g_stats = (vibeos_gui_stats_t){ 0 };
     g_reentered = 0;
     g_ticking = 0;
+    g_lent = 0;
     g_last_cx = g_last_cy = -1;
     g_fb = 0;
     g_back = 0;
@@ -1340,7 +1349,49 @@ static void gui_size(uint32_t *rows, uint32_t *cols) {
     *cols = TERM_COLS - 1u;
 }
 
+static void gui_pixels(uint32_t *w, uint32_t *h) {
+    *w = g_w;
+    *h = g_h;
+}
+
+/* The screen to a program, or back. A repaint in progress on another core is
+ * waited for: it would draw over the program's first frame. */
+void vibeos_gui_lend(int on) {
+    uint32_t r;
+
+    if (on) {
+        __atomic_store_n(&g_lent, 1, __ATOMIC_SEQ_CST);
+        while (__atomic_load_n(&g_ticking, __ATOMIC_SEQ_CST)) {
+        }
+        return;
+    }
+    if (gui_lock()) {
+        for (r = 0; r < TERM_ROWS; r++) {
+            g_row_dirty[r] = 1;
+        }
+        g_term_dirty = 1;
+        g_repaint_all = 1;
+        gui_unlock();
+    }
+    __atomic_store_n(&g_lent, 0, __ATOMIC_RELEASE);
+}
+
+void vibeos_gui_draw(uint32_t x, uint32_t y, const uint32_t *px, uint32_t n) {
+    uint32_t i;
+
+    if (!__atomic_load_n(&g_lent, __ATOMIC_ACQUIRE) || x >= g_w || y >= g_h) {
+        return;
+    }
+    n = n > g_w - x ? g_w - x : n;
+    for (i = 0; i < n; i++) {
+        g_fb[(uint64_t)y * g_w + x + i] = px[i];
+    }
+}
+
 static const vibeos_display_ops_t g_gui_ops = {
+    .pixels = gui_pixels,
+    .lend = vibeos_gui_lend,
+    .draw = vibeos_gui_draw,
     .putc = vibeos_gui_putc,
     .size = gui_size,
     .palette = vibeos_gui_palette,

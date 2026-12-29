@@ -51,10 +51,15 @@ fi
 # frees the page the moment that lock is released, and mapping it there would
 # mean allocating page tables with interrupts masked. It is a pin, given back as
 # soon as the mapping has its own reference, the same shape as the one fork
-# takes inside the layer. If a second is ever right, add it here deliberately.
+# takes inside the layer.
+#
+# And ks_page_hold (ksvc.c, DE0): the same pin for the page of a screen's buffer
+# (kernel/abi/files/drm.c), which is the buffer's and is handed to a mapper. If a
+# third is ever right, add it here deliberately.
 bad="$(grep -rn 'vibeos_frame_get(' --include=*.c kernel/ user/ 2>/dev/null \
       | grep -v '^kernel/mm/' \
       | grep -v '^kernel/arch/x86_64/io_bringup.c:[0-9]*:    vibeos_frame_get((uint64_t)(uintptr_t)p);$' \
+      | grep -v '^kernel/arch/x86_64/ksvc.c:[0-9]*:    vibeos_frame_get((uint64_t)(uintptr_t)page);$' \
       || true)"
 if [ "$(grep -c 'vibeos_frame_get(' kernel/arch/x86_64/io_bringup.c)" -gt 1 ]; then
     bad="$bad

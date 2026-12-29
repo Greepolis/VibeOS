@@ -110,6 +110,9 @@ void vibeos_gui_putc(char c);
 
 /* Repaint what changed. From the timer. */
 void vibeos_gui_tick(void);
+/* The screen to a program that draws on it, and back; a run of its pixels. */
+void vibeos_gui_lend(int on);
+void vibeos_gui_draw(uint32_t x, uint32_t y, const uint32_t *px, uint32_t n);
 
 /* A copy of the counters, taken under the lock. */
 void vibeos_gui_stats(vibeos_gui_stats_t *out);

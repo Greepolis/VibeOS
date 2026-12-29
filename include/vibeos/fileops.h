@@ -57,6 +57,7 @@ extern const vibeos_file_ops_t vibeos_fops_blkdev;
 extern const vibeos_file_ops_t vibeos_fops_eventfd;
 extern const vibeos_file_ops_t vibeos_fops_timerfd;
 extern const vibeos_file_ops_t vibeos_fops_evdev;
+extern const vibeos_file_ops_t vibeos_fops_drm;
 
 /* An event counter (docs/abi/ L4 step 2): `count` to start from, and with
  * VIBEOS_EVENT_SEMAPHORE a read takes one at a time instead of all of it.
@@ -80,6 +81,11 @@ void vibeos_timerfd_get(vibeos_file_t *f, uint64_t *left, uint64_t *interval);
 vibeos_file_t *vibeos_open_chrdev(uint32_t rdev, uint32_t flags, long *err);
 /* An input device (kernel/abi/files/evdev.c), from the same place. */
 vibeos_file_t *vibeos_open_evdev(uint32_t rdev, uint32_t flags, long *err);
+/* And the screen (kernel/abi/files/drm.c); whether there is a cardN, and how many
+ * pages the programs' buffers have now. */
+vibeos_file_t *vibeos_open_drm(uint32_t rdev, uint32_t flags, long *err);
+int vibeos_drm_present(uint32_t n);
+uint32_t vibeos_drm_pages(void);
 
 /* What a block device node opens as: the whole disk with that number
  * (ks_disk_*, F3 step 4). -ENXIO for a number no disk has, -EBUSY for a writer

@@ -75,6 +75,7 @@ void vibeos_tty_reset(void) {
     vibeos_pty_reset();
     vibeos_blkdev_reset();   /* /dev's disks: reset with the other device files */
     vibeos_devfs_set_inputs(vibeos_evdev_present);
+    vibeos_devfs_set_screens(vibeos_drm_present);
 }
 void vibeos_tty_get(vibeos_tty_modes_t *out) { vibeos_term_get(&g_console, out); }
 void vibeos_tty_set(const vibeos_tty_modes_t *in, int flush) { vibeos_term_set(&g_console, in, flush); }

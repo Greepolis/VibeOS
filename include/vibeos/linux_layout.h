@@ -314,6 +314,275 @@ typedef struct {
 #define LINUX_EVIOC_NR_SW 0x1Bu
 #define LINUX_EVIOC_NR_BIT 0x20u
 
+/* Mode setting, as /dev/dri/card* takes it (drm/drm.h, drm/drm_mode.h). A pointer is
+ * a u64 here whichever it is there. */
+typedef struct {
+    int32_t version_major;
+    int32_t version_minor;
+    int32_t version_patchlevel;
+    uint32_t _pad;
+    uint64_t name_len;
+    uint64_t name;
+    uint64_t date_len;
+    uint64_t date;
+    uint64_t desc_len;
+    uint64_t desc;
+} linux_drm_version_t;
+
+typedef struct {
+    uint64_t capability;
+    uint64_t value;
+} linux_drm_get_cap_t;
+
+typedef struct {
+    uint64_t capability;
+    uint64_t value;
+} linux_drm_set_client_cap_t;
+
+typedef struct {
+    uint32_t clock;
+    uint16_t hdisplay;
+    uint16_t hsync_start;
+    uint16_t hsync_end;
+    uint16_t htotal;
+    uint16_t hskew;
+    uint16_t vdisplay;
+    uint16_t vsync_start;
+    uint16_t vsync_end;
+    uint16_t vtotal;
+    uint16_t vscan;
+    uint32_t vrefresh;
+    uint32_t flags;
+    uint32_t type;
+    char name[32];
+} linux_drm_modeinfo_t;
+
+typedef struct {
+    uint64_t fb_id_ptr;
+    uint64_t crtc_id_ptr;
+    uint64_t connector_id_ptr;
+    uint64_t encoder_id_ptr;
+    uint32_t count_fbs;
+    uint32_t count_crtcs;
+    uint32_t count_connectors;
+    uint32_t count_encoders;
+    uint32_t min_width;
+    uint32_t max_width;
+    uint32_t min_height;
+    uint32_t max_height;
+} linux_drm_card_res_t;
+
+typedef struct {
+    uint64_t set_connectors_ptr;
+    uint32_t count_connectors;
+    uint32_t crtc_id;
+    uint32_t fb_id;
+    uint32_t x;
+    uint32_t y;
+    uint32_t gamma_size;
+    uint32_t mode_valid;
+    linux_drm_modeinfo_t mode;
+} linux_drm_crtc_t;
+
+typedef struct {
+    uint32_t encoder_id;
+    uint32_t encoder_type;
+    uint32_t crtc_id;
+    uint32_t possible_crtcs;
+    uint32_t possible_clones;
+} linux_drm_get_encoder_t;
+
+typedef struct {
+    uint64_t encoders_ptr;
+    uint64_t modes_ptr;
+    uint64_t props_ptr;
+    uint64_t prop_values_ptr;
+    uint32_t count_modes;
+    uint32_t count_props;
+    uint32_t count_encoders;
+    uint32_t encoder_id;
+    uint32_t connector_id;
+    uint32_t connector_type;
+    uint32_t connector_type_id;
+    uint32_t connection;
+    uint32_t mm_width;
+    uint32_t mm_height;
+    uint32_t subpixel;
+    uint32_t pad;
+} linux_drm_get_connector_t;
+
+typedef struct {
+    uint64_t plane_id_ptr;
+    uint32_t count_planes;
+    uint32_t _pad;
+} linux_drm_get_plane_res_t;
+
+typedef struct {
+    uint32_t plane_id;
+    uint32_t crtc_id;
+    uint32_t fb_id;
+    uint32_t possible_crtcs;
+    uint32_t gamma_size;
+    uint32_t count_format_types;
+    uint64_t format_type_ptr;
+} linux_drm_get_plane_t;
+
+typedef struct {
+    uint64_t props_ptr;
+    uint64_t prop_values_ptr;
+    uint32_t count_props;
+    uint32_t obj_id;
+    uint32_t obj_type;
+    uint32_t _pad;
+} linux_drm_obj_get_properties_t;
+
+typedef struct {
+    uint64_t value;
+    char name[32];
+} linux_drm_property_enum_t;
+
+typedef struct {
+    uint64_t values_ptr;
+    uint64_t enum_blob_ptr;
+    uint32_t prop_id;
+    uint32_t flags;
+    char name[32];
+    uint32_t count_values;
+    uint32_t count_enum_blobs;
+} linux_drm_get_property_t;
+
+typedef struct {
+    uint32_t height;
+    uint32_t width;
+    uint32_t bpp;
+    uint32_t flags;
+    uint32_t handle;
+    uint32_t pitch;
+    uint64_t size;
+} linux_drm_create_dumb_t;
+
+typedef struct {
+    uint32_t handle;
+    uint32_t pad;
+    uint64_t offset;
+} linux_drm_map_dumb_t;
+
+typedef struct {
+    uint32_t fb_id;
+    uint32_t width;
+    uint32_t height;
+    uint32_t pitch;
+    uint32_t bpp;
+    uint32_t depth;
+    uint32_t handle;
+} linux_drm_fb_cmd_t;
+
+typedef struct {
+    uint32_t fb_id;
+    uint32_t width;
+    uint32_t height;
+    uint32_t pixel_format;
+    uint32_t flags;
+    uint32_t handles[4];
+    uint32_t pitches[4];
+    uint32_t offsets[4];
+    uint32_t _pad;
+    uint64_t modifier[4];
+} linux_drm_fb_cmd2_t;
+
+typedef struct {
+    uint32_t crtc_id;
+    uint32_t fb_id;
+    uint32_t flags;
+    uint32_t reserved;
+    uint64_t user_data;
+} linux_drm_page_flip_t;
+
+typedef struct {
+    uint32_t fb_id;
+    uint32_t flags;
+    uint32_t color;
+    uint32_t num_clips;
+    uint64_t clips_ptr;
+} linux_drm_dirty_cmd_t;
+
+typedef struct {
+    uint16_t x1;
+    uint16_t y1;
+    uint16_t x2;
+    uint16_t y2;
+} linux_drm_clip_rect_t;
+
+typedef struct {
+    uint32_t type;
+    uint32_t length;
+    uint64_t user_data;
+    uint32_t tv_sec;
+    uint32_t tv_usec;
+    uint32_t sequence;
+    uint32_t crtc_id;
+} linux_drm_event_vblank_t;
+
+#define LINUX_DRM_IOCTL_VERSION 0xC0406400u
+#define LINUX_DRM_IOCTL_GET_MAGIC 0x80046402u
+#define LINUX_DRM_IOCTL_GET_CAP 0xC010640Cu
+#define LINUX_DRM_IOCTL_SET_CLIENT_CAP 0x4010640Du
+#define LINUX_DRM_IOCTL_AUTH_MAGIC 0x40046411u
+#define LINUX_DRM_IOCTL_SET_MASTER 0x0000641Eu
+#define LINUX_DRM_IOCTL_DROP_MASTER 0x0000641Fu
+#define LINUX_DRM_IOCTL_MODE_GETRESOURCES 0xC04064A0u
+#define LINUX_DRM_IOCTL_MODE_GETCRTC 0xC06864A1u
+#define LINUX_DRM_IOCTL_MODE_SETCRTC 0xC06864A2u
+#define LINUX_DRM_IOCTL_MODE_CURSOR 0xC01C64A3u
+#define LINUX_DRM_IOCTL_MODE_GETENCODER 0xC01464A6u
+#define LINUX_DRM_IOCTL_MODE_GETCONNECTOR 0xC05064A7u
+#define LINUX_DRM_IOCTL_MODE_GETPROPERTY 0xC04064AAu
+#define LINUX_DRM_IOCTL_MODE_ADDFB 0xC01C64AEu
+#define LINUX_DRM_IOCTL_MODE_RMFB 0xC00464AFu
+#define LINUX_DRM_IOCTL_MODE_PAGE_FLIP 0xC01864B0u
+#define LINUX_DRM_IOCTL_MODE_DIRTYFB 0xC01864B1u
+#define LINUX_DRM_IOCTL_MODE_CREATE_DUMB 0xC02064B2u
+#define LINUX_DRM_IOCTL_MODE_MAP_DUMB 0xC01064B3u
+#define LINUX_DRM_IOCTL_MODE_DESTROY_DUMB 0xC00464B4u
+#define LINUX_DRM_IOCTL_MODE_GETPLANERESOURCES 0xC01064B5u
+#define LINUX_DRM_IOCTL_MODE_GETPLANE 0xC02064B6u
+#define LINUX_DRM_IOCTL_MODE_ADDFB2 0xC06864B8u
+#define LINUX_DRM_IOCTL_MODE_OBJ_GETPROPERTIES 0xC02064B9u
+#define LINUX_DRM_IOCTL_MODE_CURSOR2 0xC02464BBu
+#define LINUX_DRM_CAP_DUMB_BUFFER 0x1u
+#define LINUX_DRM_CAP_VBLANK_HIGH_CRTC 0x2u
+#define LINUX_DRM_CAP_DUMB_PREFERRED_DEPTH 0x3u
+#define LINUX_DRM_CAP_DUMB_PREFER_SHADOW 0x4u
+#define LINUX_DRM_CAP_PRIME 0x5u
+#define LINUX_DRM_CAP_TIMESTAMP_MONOTONIC 0x6u
+#define LINUX_DRM_CAP_ASYNC_PAGE_FLIP 0x7u
+#define LINUX_DRM_CAP_CURSOR_WIDTH 0x8u
+#define LINUX_DRM_CAP_CURSOR_HEIGHT 0x9u
+#define LINUX_DRM_CAP_ADDFB2_MODIFIERS 0x10u
+#define LINUX_DRM_CAP_PAGE_FLIP_TARGET 0x11u
+#define LINUX_DRM_CAP_CRTC_IN_VBLANK_EVENT 0x12u
+#define LINUX_DRM_CAP_SYNCOBJ 0x13u
+#define LINUX_DRM_CAP_SYNCOBJ_TIMELINE 0x14u
+#define LINUX_DRM_CAP_ATOMIC_ASYNC_PAGE_FLIP 0x15u
+#define LINUX_DRM_CLIENT_CAP_STEREO_3D 1u
+#define LINUX_DRM_CLIENT_CAP_UNIVERSAL_PLANES 2u
+#define LINUX_DRM_CLIENT_CAP_ATOMIC 3u
+#define LINUX_DRM_CLIENT_CAP_ASPECT_RATIO 4u
+#define LINUX_DRM_MODE_TYPE_PREFERRED 0x08u
+#define LINUX_DRM_MODE_TYPE_DRIVER 0x40u
+#define LINUX_DRM_MODE_ENCODER_VIRTUAL 5u
+#define LINUX_DRM_MODE_CONNECTOR_VIRTUAL 15u
+#define LINUX_DRM_MODE_OBJECT_CRTC 0xCCCCCCCCu
+#define LINUX_DRM_MODE_OBJECT_CONNECTOR 0xC0C0C0C0u
+#define LINUX_DRM_MODE_OBJECT_PLANE 0xEEEEEEEEu
+#define LINUX_DRM_MODE_PROP_IMMUTABLE 0x04u
+#define LINUX_DRM_MODE_PROP_ENUM 0x08u
+#define LINUX_DRM_MODE_PAGE_FLIP_EVENT 0x01u
+#define LINUX_DRM_MODE_FB_DIRTY_MAX_CLIPS 256u
+#define LINUX_DRM_EVENT_FLIP_COMPLETE 2u
+#define LINUX_DRM_FORMAT_XRGB8888 0x34325258u
+#define LINUX_DRM_FORMAT_ARGB8888 0x34325241u
+
 /* struct pollfd (asm-generic/poll.h): poll. */
 typedef struct {
     int32_t fd;

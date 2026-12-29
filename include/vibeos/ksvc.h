@@ -116,6 +116,13 @@ void ks_power(int how);
 /* The screen's sixteen colours, 48 bytes, red first: read, then replaced; either
  * may be null. -1 on a machine without a screen. */
 int ks_console_palette(const uint8_t *set, uint8_t *get);
+/* The screen in pixels, for a program that draws (kernel/abi/files/drm.c): its
+ * size, or -1 on a machine without one; lending it to that program and giving it
+ * back to the console, which then draws itself again whole; and a run of pixels,
+ * 0xXXRRGGBB, drawn while it is lent. */
+int ks_screen_size(uint32_t *w, uint32_t *h);
+void ks_screen_lend(int on);
+void ks_screen_draw(uint32_t x, uint32_t y, const uint32_t *px, uint32_t n);
 
 /* ---- locks and waiting --------------------------------------------------------
  *
@@ -262,6 +269,9 @@ int ks_map_page(int slot, uint64_t va, void *page, vibeos_prot_t prot);
 /* The same in an address space held some other way: another process's, pinned. */
 int ks_map_page_vm(vibeos_vmspace_t *v, uint64_t va, void *page, vibeos_prot_t prot);
 void ks_page_unhold(void *page);
+/* A page of zeros to be handed out that way, held once, and one hold more. */
+void *ks_shared_page(void);
+void ks_page_hold(void *page);
 int ks_map_user_pages(int slot, uint64_t va, uint64_t pages);
 /* May a program place a mapping of `len` bytes at `base`, an address it chose?
  * The architecture's policy on where user memory may be: a personality asks,

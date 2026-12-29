@@ -352,8 +352,11 @@ static long linux_sys_mmap(uint64_t addr, uint64_t len, uint64_t prot, uint64_t 
         if (!(f = linux_file_get(fd))) {
             return -VIBEOS_EBADF;
         }
-        if (f->ops != &vibeos_fops_regular) {
-            /* A directory, a pipe, a socket, the console: nothing to map. */
+        if (f->ops != &vibeos_fops_regular &&
+            (!f->ops->share_page || (flags & LINUX_MAP_TYPE) == LINUX_MAP_PRIVATE)) {
+            /* A directory, a pipe, a socket, the console: nothing to map. A
+             * screen's buffers (drm.c) are pages to share and have no bytes to
+             * read a private copy of. */
             vibeos_file_put(f);
             return -VIBEOS_ENODEV;
         }
