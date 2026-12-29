@@ -574,7 +574,7 @@ static uint64_t g_unit_timeouts[AHCI_UNITS];
  * 2026-10-22, M-124) therefore never timed out: the core sat in this loop
  * holding the disk, every other core went idle behind it, and the gate saw a
  * silent machine. Time is the bound now, and a command that runs out says what
- * the port held when it did. */
+ * the port held when it did. A flush has HW_DEV_FLUSH_TIMES as long. */
 #define AHCI_CMD_TICKS (5u * VIBEOS_HW_TIMER_HZ)
 
 /* The port's registers at a timeout, in one line - one critical section. */
@@ -633,6 +633,7 @@ static int ahci_cmd(uint32_t unit, uint8_t command, uint64_t lba, uint32_t secto
     hba_cmd_table_t *tbl = &g_cmd_tables[unit];
     uint8_t *fis = tbl->cfis;
     uint32_t i, spin;
+    uint32_t times = command == ATA_CMD_FLUSH_EX ? HW_DEV_FLUSH_TIMES : 1u;
     uint64_t t0, tsc0;
 
     if (g_unit_outstanding[unit]) {
@@ -715,7 +716,8 @@ static int ahci_cmd(uint32_t unit, uint8_t command, uint64_t lba, uint32_t secto
         if ((port_read(unit, PxTFD) & 0x01u) != 0u) {
             return ahci_err_recover(unit);
         }
-        if (++spin > 20000000u || g_timer_ticks - t0 > AHCI_CMD_TICKS || hw_tsc() - tsc0 > HW_DEV_WAIT_TSC) {
+        if (++spin > times * 20000000u || g_timer_ticks - t0 > times * AHCI_CMD_TICKS ||
+            hw_tsc() - tsc0 > times * HW_DEV_WAIT_TSC) {
             ahci_report_timeout(unit, command, lba, g_timer_ticks - t0);
             ahci_count_timeout(unit);
             g_unit_outstanding[unit] = 1;

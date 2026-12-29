@@ -841,8 +841,9 @@ static int vblk_dev_barrier(uint32_t unit) {
     t0 = g_timer_ticks;
     tsc0 = hw_tsc();
     while (u->used->idx == u->last_used) {
-        if (++spins > 100000000ull || g_timer_ticks - t0 > VBLK_REQ_TICKS ||
-            hw_tsc() - tsc0 > HW_DEV_WAIT_TSC) {
+        if (++spins > HW_DEV_FLUSH_TIMES * 100000000ull ||
+            g_timer_ticks - t0 > HW_DEV_FLUSH_TIMES * VBLK_REQ_TICKS ||
+            hw_tsc() - tsc0 > HW_DEV_FLUSH_TIMES * HW_DEV_WAIT_TSC) {
             /* Bounded like every other wait here, and counted in the same
              * place: a barrier that hung would stop the machine at exactly the
              * moment somebody was trying to make data durable. In time, for

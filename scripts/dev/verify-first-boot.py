@@ -9,7 +9,8 @@ ask for one before anybody can log in, and for no other; the password must then 
 power is cut - no shutdown, the machine simply stops - the second boot must not
 ask again and must take the same password. That boot ends with `poweroff` and a
 third with `reboot`: the machine must do it, with every volume let go of clean. Works on a copy: the image is left
-as it was. Keys go in through QEMU's monitor, because a console's input is the
+as it was. The host's first sync of that boot takes seven seconds, as one behind
+a busy disk does: at a limit of five the password was not kept (M-363). Keys go in through QEMU's monitor, because a console's input is the
 keyboard's. Prints first_boot=ok, or first_boot=FAILED and where.
 """
 
@@ -33,8 +34,31 @@ def find(paths):
     return next((p for p in paths if os.path.exists(p)), None)
 
 
+SLOW_SYNC = """
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <unistd.h>
+int fdatasync(int fd) {
+    static int (*real)(int);
+    static int n;
+    if (!real) real = (int (*)(int))dlsym(RTLD_NEXT, "fdatasync");
+    if (__atomic_fetch_add(&n, 1, __ATOMIC_RELAXED) == 0) sleep(7);
+    return real(fd);
+}
+"""
+
+
+def slow_sync(tmp):
+    """QEMU's flush is the host's fdatasync: one that takes its time."""
+    src, lib = os.path.join(tmp, "slow.c"), os.path.join(tmp, "slow.so")
+    with open(src, "w") as f:
+        f.write(SLOW_SYNC)
+    subprocess.run(["cc", "-shared", "-fPIC", src, "-o", lib, "-ldl"], check=True)
+    return dict(os.environ, LD_PRELOAD=lib)
+
+
 class Machine:
-    def __init__(self, disk, tmp):
+    def __init__(self, disk, tmp, env=None):
         code = find(["/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_CODE.fd",
                      "/usr/share/ovmf/OVMF_CODE.fd"])
         tmpl = find(["/usr/share/OVMF/OVMF_VARS_4M.fd", "/usr/share/OVMF/OVMF_VARS.fd",
@@ -57,7 +81,7 @@ class Machine:
              "-drive", "if=pflash,format=raw,file=%s" % vars_fd,
              "-drive", "file=%s,if=none,id=d0,format=raw" % disk,
              "-device", "virtio-blk-pci,drive=d0,bootindex=1", "-net", "none", "-no-reboot"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.serial = self.connect(ser)
         self.monitor = self.connect(mon)
         self.text = ""
@@ -97,7 +121,10 @@ class Machine:
             if self.qemu.poll() is not None:
                 break
             time.sleep(0.05)
-        raise RuntimeError("never saw %r; the console ended: %r" % (word, self.text[-300:]))
+        # Since the last thing that did appear, and not 300 characters: what a
+        # program said before it gave up was just above them.
+        raise RuntimeError("never saw %r; the console since what was seen last:\n%s"
+                           % (word, self.text[self.at:][:6000]))
 
     def type(self, line):
         for c in line:
@@ -153,7 +180,12 @@ def run(image, tmp):
     subprocess.run(["qemu-img", "convert", "-O", "raw", image, disk], check=True)
     check_names(disk, tmp)
 
-    m = Machine(disk, tmp)
+    # Written a moment ago and not on the disk yet: the guest's first flush would
+    # carry all of it, however long that takes here.
+    with open(disk, "rb") as f:
+        os.fsync(f.fileno())
+
+    m = Machine(disk, tmp, slow_sync(tmp))
     try:
         m.expect("New password for root: ")
         m.type("short\n")                           # refused: under eight characters

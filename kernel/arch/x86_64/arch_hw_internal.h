@@ -104,6 +104,11 @@ static inline uint64_t hw_tsc(void) {
  * seconds of TSC on any machine this runs on, as the mount lock's patience
  * is a second (HW_MNT_WAIT_TSC). */
 #define HW_DEV_WAIT_TSC (5u * g_tsc_hz)
+/* Times that for a flush (M-363): a read is one transfer, a flush is everything
+ * the device - or the host behind it - has kept back until now. Thirty seconds,
+ * as Linux gives a disk. At five a busy host failed the first fsync of the first
+ * boot, and the password just chosen was not kept. */
+#define HW_DEV_FLUSH_TIMES 6u
 /* TSC cycles a second, measured on the ACPI PM timer at bring-up, or by the
  * clock owner's ticks without one (hw_tsc_calibrate); 2 GHz until then. A bound written as a
  * cycle count was two seconds on a 5 GHz machine and ten on a 1 GHz one
