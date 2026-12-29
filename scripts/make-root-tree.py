@@ -264,6 +264,27 @@ USER_NAME = "vibe"
 USER_ID = 1000
 
 
+# What mke2fs makes when it is not told. Its built-in answer has orphan_file and
+# metadata_csum_seed, which the kernel reads and does not write: a volume made
+# inside Giano OS mounted read-only, an installed disk's /home among them (M-368).
+MKE2FS_CONF = """\
+[defaults]
+    base_features = sparse_super,large_file,filetype,resize_inode,dir_index,ext_attr
+    default_mntopts = acl,user_xattr
+    enable_periodic_fsck = 0
+    blocksize = 4096
+    inode_size = 256
+    inode_ratio = 16384
+
+[fs_types]
+    ext3 = {
+        features = has_journal
+    }
+    ext4 = {
+        features = has_journal,extent,huge_file,flex_bg,metadata_csum,64bit,dir_nlink,extra_isize
+    }
+"""
+
 # What a program reads to learn which system this is, as on any Linux.
 OS_RELEASE = """\
 NAME="Giano OS"
@@ -367,6 +388,8 @@ def make(efi_root, out, marker, production):
                 f.write(src.read())
     with open(os.path.join(out, "etc", "giano", "theme"), "w", newline="\n") as f:
         f.write("neon\n")
+    with open(os.path.join(out, "etc", "mke2fs.conf"), "w", newline="\n") as f:
+        f.write(MKE2FS_CONF)
     # The font is in the kernel's image, and its licence asks to travel with it.
     licences = os.path.join(out, "usr", "share", "licenses", "spleen")
     os.makedirs(licences, exist_ok=True)

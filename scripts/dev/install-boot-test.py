@@ -138,6 +138,9 @@ def test(build, tmp):
     if "SLOT start=a state=good" not in text or "ROOT by=uuid result=found" not in text:
         raise Failed("the machine did not come back on the system that works")
     expect_record(disk, (0, G, 0, B, 0), "back")
+    with open(os.path.join(build, "install-boot-first.log"), errors="replace") as f:
+        if "ext4: read-only" in f.read():
+            raise Failed("the installed system cannot write to a volume of its own")
 
     services(disk, tmp, "false /usr/bin/false 1 2\nboot-good /usr/bin/giano-bootctl 0 3 good\n")
     put(disk, tmp, "BOOTCTL", slot.copy_of(90, 0, T, 3, B, 0) + bytes(512))
