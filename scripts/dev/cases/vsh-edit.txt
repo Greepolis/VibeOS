@@ -78,8 +78,10 @@
 
 ### a space inside quotes starts a new word
 --- old
+        if (quote) {
             quote = c == quote ? 0 : quote;
 +++ new
+        if (quote) {
             quote = 0;
 
 ### a second word is completed as a program

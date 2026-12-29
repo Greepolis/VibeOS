@@ -91,7 +91,7 @@ typedef struct {
     void (*putc)(char c);
     void (*tick)(void);
     void (*size)(uint32_t *rows, uint32_t *cols);   /* optional */
-    int (*palette)(const uint8_t *set, uint8_t *get);   /* optional: vibeos_gui_palette */
+    int (*palette)(const uint8_t *set, uint8_t *get);   /* optional; `set` and `get` may be null */
 } vibeos_display_ops_t;
 
 /* Disks: sectors of 512 bytes. What vibeos_x86_64_blk_bind takes, gathered so

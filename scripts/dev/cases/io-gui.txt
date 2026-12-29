@@ -94,12 +94,12 @@
 
 ### an empty cell ends the row on screen
 --- old
-            if (c->bg != COL_WINDOW) {
+            if (c->bg != g_snap_palette[0]) {
 +++ new
             if (c->cp == 0u) {
                 break;
             }
-            if (c->bg != COL_WINDOW) {
+            if (c->bg != g_snap_palette[0]) {
 
 ### erasing ignores the pen
 --- old
