@@ -3048,7 +3048,8 @@ static int sys_tree(const char *dir) {
                     }
                     *at = 0;
                 } else {
-                    at += snprintf(at, sizeof(to) - (size_t)(at - to), "%s%s", at > to ? "/" : "", t);
+                    snprintf(at, sizeof(to) - (size_t)(at - to), "%s%s", at > to ? "/" : "", t);
+                    at += strlen(at);
                 }
             }
             if (len <= 0 || op->lookup(0, to, &n) != 0 || !n.is_dir) {
@@ -3178,6 +3179,103 @@ static int drm_shows(uint32_t base) {
         }
     }
     return 1;
+}
+
+/* What wlroots asks of a card besides (DE1): a buffer made at one open of it, handed
+ * to another as a descriptor and shown there; and the screen put to sleep. */
+static void t_drm_prime(void) {
+    const uint32_t w = KF_SCREEN_W, h = KF_SCREEN_H;
+    linux_drm_prime_handle_t p = {0}, q = {0};
+    linux_drm_fb_cmd_t f = {.width = w, .height = h, .bpp = 32, .depth = 24};
+    linux_drm_crtc_t crtc = {.crtc_id = 31u, .mode_valid = 1, .count_connectors = 1};
+    linux_drm_connector_set_property_t set = {.connector_id = 33u, .prop_id = 36u, .value = 3};
+    linux_drm_obj_get_properties_t props = {.obj_id = 33u, .obj_type = LINUX_DRM_MODE_OBJECT_CONNECTOR, .count_props = 1};
+    linux_drm_get_property_t prop = {.prop_id = 36u};
+    linux_drm_get_connector_t con = {.connector_id = 33u, .count_modes = 1};
+    linux_drm_get_cap_t cap = {.capability = LINUX_DRM_CAP_PRIME};
+    uint64_t va = 0, u, sync = 5u;
+    uint32_t pitch = 0, handle = 0, both[2] = {0, 0}, px = 0;
+    long screen, maker, map;
+
+    fresh(174);
+    screen = SYS2(2, ustr("/dev/dri/card0"), VIBEOS_O_RDWR);
+    maker = SYS2(2, ustr("/dev/dri/card0"), VIBEOS_O_RDWR);
+    u = kf_ualloc(4096);
+    expect(drm_req(maker, LINUX_DRM_IOCTL_GET_CAP, &cap) == 0 && cap.value == 3u, "prime: a card says it can");
+    expect(drm_buffer(maker, w, h, &va, &pitch, &handle) != 0u && drm_paint(va, pitch, w, h, 0x330000u),
+           "prime: a buffer, drawn in");
+    p.handle = handle;
+    p.flags = LINUX_DRM_CLOEXEC | LINUX_DRM_RDWR;
+    expect(drm_req(maker, LINUX_DRM_IOCTL_PRIME_HANDLE_TO_FD, &p) == 0 && p.fd > maker &&
+               SYS3(72, (uint64_t)p.fd, 1 /* F_GETFD */, 0) == 1, "prime: is a descriptor, closed at exec when asked");
+    q.handle = handle + 1u;
+    expect(drm_req(maker, LINUX_DRM_IOCTL_PRIME_HANDLE_TO_FD, &q) == -VIBEOS_ENOENT &&
+               (q.handle = handle, q.flags = 4u, drm_req(maker, LINUX_DRM_IOCTL_PRIME_HANDLE_TO_FD, &q)) == -VIBEOS_EINVAL &&
+               (q.flags = 0, drm_req(screen, LINUX_DRM_IOCTL_PRIME_HANDLE_TO_FD, &q)) == -VIBEOS_ENOENT,
+           "prime: no such buffer, no such flag, not this client's");
+    expect(SYS3(8, (uint64_t)p.fd, 0, 2) == (long)((uint64_t)((pitch * h + 4095u) & ~4095u)) &&
+               SYS3(8, (uint64_t)p.fd, 0, 0) == 0 && SYS3(8, (uint64_t)p.fd, 4, 0) == -VIBEOS_EINVAL,
+           "prime: that says how large it is");
+    map = sys(9, 0, 4096, 3, 1, (uint64_t)p.fd, 0, 0);
+    expect(map > 0 && kf_peek((uint64_t)map + 4u, &px, 4) == 0 && px == 0x330001u &&
+               sys(9, 0, 4096, 3, 1, (uint64_t)p.fd, 1ull << 24, 0) == -VIBEOS_EINVAL, "prime: maps, and ends");
+    expect(drm_req(p.fd, LINUX_DMA_BUF_IOCTL_SYNC, &sync) == 0 &&
+               (sync = 8u, drm_req(p.fd, LINUX_DMA_BUF_IOCTL_SYNC, &sync)) == -VIBEOS_EINVAL, "prime: and is synchronised");
+
+    /* The other client: nothing by that name until it is handed the buffer. */
+    f.pitch = pitch;
+    f.handle = handle;
+    expect(drm_req(screen, LINUX_DRM_IOCTL_MODE_ADDFB, &f) == -VIBEOS_ENOENT, "prime: a number is not a buffer");
+    q = (linux_drm_prime_handle_t){.fd = (int32_t)screen};
+    expect(drm_req(screen, LINUX_DRM_IOCTL_PRIME_FD_TO_HANDLE, &q) == -VIBEOS_EINVAL &&
+               (q.fd = 999, drm_req(screen, LINUX_DRM_IOCTL_PRIME_FD_TO_HANDLE, &q)) == -VIBEOS_EBADF &&
+               (q.fd = p.fd, drm_req(p.fd, LINUX_DRM_IOCTL_PRIME_FD_TO_HANDLE, &q)) == -VIBEOS_ENOTTY,
+           "prime: only a buffer's descriptor, and only a card takes one");
+    expect(drm_req(screen, LINUX_DRM_IOCTL_PRIME_FD_TO_HANDLE, &q) == 0 && (both[0] = q.handle) != 0u &&
+               drm_req(screen, LINUX_DRM_IOCTL_PRIME_FD_TO_HANDLE, &q) == 0 && q.handle == both[0],
+           "prime: handed over, it has one name however often");
+    f.handle = q.handle;
+    both[0] = q.handle;
+    expect(drm_req(screen, LINUX_DRM_IOCTL_MODE_ADDFB, &f) == 0 && drm_req(screen, LINUX_DRM_IOCTL_GEM_CLOSE, both) == 0 &&
+               drm_req(screen, LINUX_DRM_IOCTL_GEM_CLOSE, both) == -VIBEOS_EINVAL, "prime: a framebuffer on it, the name closed");
+    (void)SYS1(3, (uint64_t)maker);
+    (void)SYS1(3, (uint64_t)p.fd);
+    con.modes_ptr = u;
+    expect(drm_req(screen, LINUX_DRM_IOCTL_MODE_GETCONNECTOR, &con) == 0 && con.count_props == 1u, "dpms: a connector has it");
+    memcpy(&crtc.mode, kf_uptr(u), sizeof(crtc.mode));
+    *(uint32_t *)kf_uptr(u) = 33u;
+    crtc.set_connectors_ptr = u;
+    crtc.fb_id = f.fb_id;
+    expect(drm_req(screen, LINUX_DRM_IOCTL_MODE_SETCRTC, &crtc) == 0 && drm_shows(0x330000u),
+           "prime: shown after its maker is gone");
+
+    /* Asleep is black, and what is drawn meanwhile waits. */
+    expect(drm_req(screen, LINUX_DRM_IOCTL_MODE_GETPROPERTY, &prop) == 0 && strcmp(prop.name, "DPMS") == 0 &&
+               prop.count_values == 4u && prop.flags == LINUX_DRM_MODE_PROP_ENUM, "dpms: a property a program may set");
+    expect(drm_req(screen, LINUX_DRM_IOCTL_MODE_SETPROPERTY, &set) == 0 && g_kf_screen[0][0] == 0u &&
+               g_kf_screen[KF_SCREEN_H - 1u][KF_SCREEN_W - 1u] == 0u && g_kf_lent == 1, "dpms: off is black");
+    {
+        linux_drm_dirty_cmd_t dirty = {.fb_id = f.fb_id};
+
+        props.props_ptr = u + 16;          /* not over the connectors at u */
+        props.prop_values_ptr = u + 8;
+        expect(drm_req(screen, LINUX_DRM_IOCTL_MODE_DIRTYFB, &dirty) == 0 && g_kf_screen[0][1] == 0u &&
+                   drm_req(screen, LINUX_DRM_IOCTL_MODE_OBJ_GETPROPERTIES, &props) == 0 &&
+                   *(uint64_t *)kf_uptr(u + 8) == 3u, "dpms: stays black, and says so");
+    }
+    set.value = 0;
+    expect(drm_req(screen, LINUX_DRM_IOCTL_MODE_SETPROPERTY, &set) == 0 && drm_shows(0x330000u), "dpms: on is what was there");
+    set.value = 4;
+    expect(drm_req(screen, LINUX_DRM_IOCTL_MODE_SETPROPERTY, &set) == -VIBEOS_EINVAL, "dpms: there are four");
+    set.value = 3;
+    expect(drm_req(screen, LINUX_DRM_IOCTL_MODE_SETPROPERTY, &set) == 0 && g_kf_screen[0][1] == 0u &&
+               drm_req(screen, LINUX_DRM_IOCTL_MODE_SETCRTC, &crtc) == 0 && drm_shows(0x330000u), "dpms: a mode set wakes it");
+    expect(drm_req(screen, LINUX_DRM_IOCTL_MODE_SETPROPERTY, &set) == 0 && SYS1(3, (uint64_t)screen) == 0 &&
+               g_kf_lent == 0 && vibeos_drm_pages() == 0u, "prime: every hold is given back, from a sleeping screen too");
+    screen = SYS2(2, ustr("/dev/dri/card0"), VIBEOS_O_RDWR);
+    expect(drm_req(screen, LINUX_DRM_IOCTL_MODE_OBJ_GETPROPERTIES, &props) == 0 && *(uint64_t *)kf_uptr(u + 8) == 0u,
+           "dpms: the next finds it awake");
+    (void)SYS1(3, (uint64_t)screen);
 }
 
 /* /dev/dri/card0 (DE0): what a program that draws does, in the order it does it. */
@@ -10733,6 +10831,7 @@ static void (*const g_handler_groups[])(void) = {
     t_procdev,
     t_evdev,
     t_drm,
+    t_drm_prime,
     t_sysfs,
     t_event_loops,
     t_event_fds,

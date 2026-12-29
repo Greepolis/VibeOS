@@ -2501,6 +2501,38 @@ static long linux_tty_ioctl(vibeos_term_t *term, int job_control, uint32_t req, 
  * process group). Everything else is ENOTTY, which is the truthful answer and
  * the one a C library uses to decide a stream is not a terminal and should be
  * block buffered. */
+/* A display buffer as a descriptor and a descriptor as a buffer's handle: the two
+ * requests of a card's that speak of this process's table (drm.c). */
+static long linux_drm_prime(vibeos_file_t *card, int export, uint64_t arg) {
+    linux_drm_prime_handle_t p;
+    vibeos_file_t *f;
+    long r = 0;
+
+    if (!linux_ioctl_arg(arg, sizeof(p), 1) || vibeos_uaccess_copy(&p, (const void *)(uintptr_t)arg, sizeof(p)) != 0) {
+        return -VIBEOS_EFAULT;
+    }
+    if (export) {
+        if ((p.flags & ~(LINUX_DRM_CLOEXEC | LINUX_DRM_RDWR)) != 0u) {
+            return -VIBEOS_EINVAL;
+        }
+        if (!(f = vibeos_drm_export(card, p.handle, p.flags, &r))) {
+            return r;
+        }
+        r = linux_fd_install(f, (p.flags & LINUX_DRM_CLOEXEC) ? VIBEOS_FD_CLOEXEC : 0u, 0);
+        p.fd = (int32_t)r;
+    } else {
+        if (!(f = linux_file_get((uint32_t)p.fd))) {
+            return -VIBEOS_EBADF;
+        }
+        r = vibeos_drm_import(card, f, &p.handle);
+        vibeos_file_put(f);
+    }
+    if (r < 0) {
+        return r;
+    }
+    return vibeos_uaccess_copy((void *)(uintptr_t)arg, &p, sizeof(p)) == 0 ? 0 : -VIBEOS_EFAULT;
+}
+
 static long linux_sys_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {
     vibeos_procstate_t *ps = linux_cur_ps();
     vibeos_file_t *f;
@@ -2546,6 +2578,11 @@ static long linux_sys_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {
                 (void)vibeos_file_change_flags(f, VIBEOS_O_NONBLOCK, v ? VIBEOS_O_NONBLOCK : 0u);
                 r = 0;
             }
+            break;
+        case LINUX_DRM_IOCTL_PRIME_HANDLE_TO_FD:
+        case LINUX_DRM_IOCTL_PRIME_FD_TO_HANDLE:
+            r = f->ops == &vibeos_fops_drm ? linux_drm_prime(f, r32 == LINUX_DRM_IOCTL_PRIME_HANDLE_TO_FD, arg)
+                                           : -VIBEOS_ENOTTY;
             break;
         case LINUX_FIONREAD:
             if (f->ops == &vibeos_fops_console) {

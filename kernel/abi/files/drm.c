@@ -38,6 +38,7 @@
 #define ID_CONNECTOR 33u
 #define ID_PLANE 34u
 #define ID_PROP_TYPE 35u
+#define ID_PROP_DPMS 36u
 #define ID_FB 64u                     /* the first framebuffer's */
 
 _Static_assert(DRM_PAGES_MAX * 4096ull <= 1ull << DRM_OFFSET_SHIFT, "a buffer fits between two offsets");
@@ -52,8 +53,8 @@ typedef struct {
 
 typedef struct {
     uint8_t used, ready;              /* taken; and filled, so it can be named */
-    int owner;                        /* a client */
-    uint32_t refs;                    /* its handle, and each framebuffer on it */
+    uint32_t named;                   /* a bit for each client with a handle to it */
+    uint32_t refs;                    /* each handle, framebuffer and descriptor of it */
     uint32_t pages, got;
     uint64_t bytes;
     void **list[DRM_LISTS];
@@ -77,6 +78,7 @@ static uint32_t g_pages;              /* in buffers now */
 static int g_master;                  /* a client plus one; 0 nobody */
 static uint32_t g_shown;              /* a framebuffer's index plus one; 0 the console */
 static uint32_t g_shown_x, g_shown_y;
+static uint32_t g_dpms;               /* LINUX_DRM_MODE_DPMS_*: anything but ON is a black screen */
 static uint64_t g_flip_due;           /* under g_ev */
 static uint32_t g_magic;
 
@@ -141,11 +143,12 @@ static int buffer_put(uint32_t n) {
     return 1;
 }
 
-/* A handle is the buffer's place plus one, and its client's alone. */
+/* A handle is the buffer's place plus one, and says nothing to a client that neither
+ * made the buffer nor was handed it (req_import). */
 static drm_buffer_t *buffer_of(int me, uint32_t handle) {
     drm_buffer_t *b = handle >= 1u && handle <= DRM_BUFFERS ? &g_buffer[handle - 1u] : 0;
 
-    return b && b->used && b->ready && b->owner == me ? b : 0;
+    return b && b->used && b->ready && (b->named & 1u << me) != 0u ? b : 0;
 }
 
 static long buffer_make(int me, linux_drm_create_dumb_t *a) {
@@ -167,7 +170,7 @@ static long buffer_make(int me, linux_drm_create_dumb_t *a) {
             b = &g_buffer[n];
             b->used = 1;
             b->ready = 0;
-            b->owner = me;
+            b->named = 1u << me;
             b->refs = 1;
             b->pages = pages;
             b->got = 0;
@@ -215,7 +218,7 @@ static void show(const drm_fb_t *f, uint32_t x1, uint32_t y1, uint32_t x2, uint3
     drm_buffer_t *b = &g_buffer[f->buffer];
     uint32_t w = 0, h = 0, y;
 
-    if (ks_screen_size(&w, &h) != 0) {
+    if (g_dpms != LINUX_DRM_MODE_DPMS_ON || ks_screen_size(&w, &h) != 0) {
         return;
     }
     x1 = x1 < g_shown_x ? g_shown_x : x1;
@@ -243,11 +246,37 @@ static void show(const drm_fb_t *f, uint32_t x1, uint32_t y1, uint32_t x2, uint3
     }
 }
 
+/* The screen asleep, or awake with what is on the CRTC. There is no signal to take
+ * away from the firmware's framebuffer: asleep is black. */
+static void screen_power(uint32_t dpms) {
+    static const uint32_t black[64];
+    uint32_t w = 0, h = 0, x, y;
+
+    g_dpms = dpms;
+    if (g_shown == 0u) {
+        return;
+    }
+    if (dpms == LINUX_DRM_MODE_DPMS_ON) {
+        show(&g_fb[g_shown - 1u], 0, 0, ~0u, ~0u);
+        return;
+    }
+    (void)ks_screen_size(&w, &h);
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x += 64u) {
+            ks_screen_draw(x, y, black, w - x < 64u ? w - x : 64u);
+        }
+        if ((y & 31u) == 31u) {
+            ks_breathe();
+        }
+    }
+}
+
 /* Framebuffer `n` on the CRTC, or with ~0 none: the console's again. */
 static void put_on_screen(uint32_t n, uint32_t x, uint32_t y) {
     if (n == ~0u) {
         if (g_shown != 0u) {
             g_shown = 0;
+            g_dpms = LINUX_DRM_MODE_DPMS_ON;
             ks_screen_lend(0);
         }
         return;
@@ -456,8 +485,8 @@ static long req_cap(uint64_t arg) {
         case LINUX_DRM_CAP_DUMB_PREFERRED_DEPTH: c.value = 24u; break;
         case LINUX_DRM_CAP_CURSOR_WIDTH:
         case LINUX_DRM_CAP_CURSOR_HEIGHT: c.value = 64u; break;
+        case LINUX_DRM_CAP_PRIME: c.value = LINUX_DRM_PRIME_CAP_IMPORT | LINUX_DRM_PRIME_CAP_EXPORT; break;
         case LINUX_DRM_CAP_DUMB_PREFER_SHADOW:     /* the buffers are ordinary memory */
-        case LINUX_DRM_CAP_PRIME:
         case LINUX_DRM_CAP_ASYNC_PAGE_FLIP:
         case LINUX_DRM_CAP_ADDFB2_MODIFIERS:
         case LINUX_DRM_CAP_PAGE_FLIP_TARGET:
@@ -638,6 +667,7 @@ static long req_set_crtc(int me, uint64_t arg) {
         r = c.fb_id == ~0u && g_shown == 0u ? -VIBEOS_EINVAL
                                             : fb_fits(c.fb_id == ~0u ? ID_FB + g_shown - 1u : c.fb_id, c.x, c.y);
         if (r >= 0) {
+            g_dpms = LINUX_DRM_MODE_DPMS_ON;   /* setting a mode wakes the screen, as on Linux */
             put_on_screen((uint32_t)r, c.x, c.y);
             r = 0;
         }
@@ -663,7 +693,8 @@ static long req_encoder(uint64_t arg) {
 }
 
 static long req_connector(uint64_t arg) {
-    static const uint32_t encoder = ID_ENCODER;
+    static const uint32_t encoder = ID_ENCODER, prop = ID_PROP_DPMS;
+    const uint64_t dpms = __atomic_load_n(&g_dpms, __ATOMIC_RELAXED);
     linux_drm_get_connector_t c;
     linux_drm_modeinfo_t m;
     int ok;
@@ -676,9 +707,10 @@ static long req_connector(uint64_t arg) {
     }
     mode_fill(&m);
     ok = give_ids(c.encoders_ptr, c.count_encoders, &encoder, 1u) &&
+         give_ids(c.props_ptr, c.count_props, &prop, 1u) &&
+         (c.count_props < 1u || give(c.prop_values_ptr, &dpms, sizeof(dpms))) &&
          (c.count_modes < 1u || give(c.modes_ptr, &m, sizeof(m)));
-    c.count_modes = c.count_encoders = 1u;
-    c.count_props = 0;
+    c.count_modes = c.count_encoders = c.count_props = 1u;
     c.encoder_id = __atomic_load_n(&g_shown, __ATOMIC_ACQUIRE) != 0u ? ID_ENCODER : 0u;
     c.connector_type = LINUX_DRM_MODE_CONNECTOR_VIRTUAL;
     c.connector_type_id = 1u;
@@ -725,10 +757,11 @@ static long req_plane(uint64_t arg) {
     return ok && give(arg, &p, sizeof(p)) ? 0 : -VIBEOS_EFAULT;
 }
 
-/* The one property there is: a plane's "type", which is Primary. */
+/* The two properties there are: a plane's "type", which is Primary, and the
+ * connector's "DPMS". */
 static long req_object_properties(uint64_t arg) {
-    static const uint32_t prop = ID_PROP_TYPE;
-    static const uint64_t value = 1u;
+    uint32_t prop = ID_PROP_TYPE;
+    uint64_t value = 1u;
     linux_drm_obj_get_properties_t p;
     uint32_t n;
     int ok;
@@ -738,8 +771,11 @@ static long req_object_properties(uint64_t arg) {
     }
     if (p.obj_id == ID_PLANE && (p.obj_type == 0u || p.obj_type == LINUX_DRM_MODE_OBJECT_PLANE)) {
         n = 1u;
-    } else if ((p.obj_id == ID_CRTC && (p.obj_type == 0u || p.obj_type == LINUX_DRM_MODE_OBJECT_CRTC)) ||
-               (p.obj_id == ID_CONNECTOR && (p.obj_type == 0u || p.obj_type == LINUX_DRM_MODE_OBJECT_CONNECTOR))) {
+    } else if (p.obj_id == ID_CONNECTOR && (p.obj_type == 0u || p.obj_type == LINUX_DRM_MODE_OBJECT_CONNECTOR)) {
+        n = 1u;
+        prop = ID_PROP_DPMS;
+        value = __atomic_load_n(&g_dpms, __ATOMIC_RELAXED);
+    } else if (p.obj_id == ID_CRTC && (p.obj_type == 0u || p.obj_type == LINUX_DRM_MODE_OBJECT_CRTC)) {
         n = 0u;
     } else {
         return -VIBEOS_ENOENT;
@@ -752,29 +788,59 @@ static long req_object_properties(uint64_t arg) {
 
 static long req_property(uint64_t arg) {
     static const linux_drm_property_enum_t types[3] = {{0, "Overlay"}, {1, "Primary"}, {2, "Cursor"}};
-    static const uint64_t values[3] = {0, 1, 2};
+    static const linux_drm_property_enum_t powers[4] = {{0, "On"}, {1, "Standby"}, {2, "Suspend"}, {3, "Off"}};
+    static const uint64_t values[4] = {0, 1, 2, 3};
+    static const char type[32] = "type", dpms[32] = "DPMS";
+    uint32_t n, i;
     linux_drm_get_property_t p;
     int ok;
 
     if (!take(&p, arg, sizeof(p))) {
         return -VIBEOS_EFAULT;
     }
-    if (p.prop_id != ID_PROP_TYPE) {
+    if (p.prop_id != ID_PROP_TYPE && p.prop_id != ID_PROP_DPMS) {
         return -VIBEOS_ENOENT;
     }
-    ok = (p.count_values < 3u || give(p.values_ptr, values, sizeof(values))) &&
-         (p.count_enum_blobs < 3u || give(p.enum_blob_ptr, types, sizeof(types)));
-    p.flags = LINUX_DRM_MODE_PROP_ENUM | LINUX_DRM_MODE_PROP_IMMUTABLE;
-    {
-        static const char type[32] = "type";
-        uint32_t i;
-
-        for (i = 0; i < sizeof(p.name); i++) {
-            p.name[i] = type[i];
-        }
+    n = p.prop_id == ID_PROP_TYPE ? 3u : 4u;
+    ok = (p.count_values < n || give(p.values_ptr, values, n * (uint32_t)sizeof(values[0]))) &&
+         (p.count_enum_blobs < n || give(p.enum_blob_ptr, n == 3u ? types : powers, n * (uint32_t)sizeof(types[0])));
+    p.flags = LINUX_DRM_MODE_PROP_ENUM | (n == 3u ? LINUX_DRM_MODE_PROP_IMMUTABLE : 0u);
+    for (i = 0; i < sizeof(p.name); i++) {
+        p.name[i] = n == 3u ? type[i] : dpms[i];
     }
-    p.count_values = p.count_enum_blobs = 3u;
+    p.count_values = p.count_enum_blobs = n;
     return ok && give(arg, &p, sizeof(p)) ? 0 : -VIBEOS_EFAULT;
+}
+
+static long set_property(int me, uint32_t object, uint32_t prop, uint64_t value) {
+    long r = 0;
+
+    if (object != ID_CONNECTOR && object != ID_PLANE && object != ID_CRTC) {
+        return -VIBEOS_ENOENT;
+    }
+    if (object != ID_CONNECTOR || prop != ID_PROP_DPMS || value > LINUX_DRM_MODE_DPMS_OFF) {
+        return -VIBEOS_EINVAL;
+    }
+    ks_lock_preemptible(&g_drm);
+    if (g_master != me + 1) {
+        r = -VIBEOS_EACCES;
+    } else if (g_dpms != (uint32_t)value) {
+        screen_power((uint32_t)value);
+    }
+    ks_unlock_preemptible(&g_drm);
+    return r;
+}
+
+static long req_set_property(int me, uint64_t arg) {
+    linux_drm_connector_set_property_t p;
+
+    return !take(&p, arg, sizeof(p)) ? -VIBEOS_EFAULT : set_property(me, p.connector_id, p.prop_id, p.value);
+}
+
+static long req_set_object_property(int me, uint64_t arg) {
+    linux_drm_obj_set_property_t p;
+
+    return !take(&p, arg, sizeof(p)) ? -VIBEOS_EFAULT : set_property(me, p.obj_id, p.prop_id, p.value);
 }
 
 static long req_create(int me, uint64_t arg) {
@@ -813,7 +879,7 @@ static long req_destroy(int me, uint64_t arg) {
     ks_lock_preemptible(&g_drm);
     b = buffer_of(me, handle);
     if (b) {
-        b->owner = -1;                     /* a framebuffer may still have it; no handle does */
+        b->named &= ~(1u << me);           /* a framebuffer or another client may still have it */
         empty = buffer_put(handle - 1u);
     }
     ks_unlock_preemptible(&g_drm);
@@ -961,11 +1027,14 @@ static long drm_ioctl(vibeos_file_t *f, uint64_t req, uint64_t arg) {
         case LINUX_DRM_IOCTL_MODE_GETENCODER: return req_encoder(arg);
         case LINUX_DRM_IOCTL_MODE_GETCONNECTOR: return req_connector(arg);
         case LINUX_DRM_IOCTL_MODE_GETPROPERTY: return req_property(arg);
+        case LINUX_DRM_IOCTL_MODE_SETPROPERTY: return req_set_property(me, arg);
+        case LINUX_DRM_IOCTL_MODE_OBJ_SETPROPERTY: return req_set_object_property(me, arg);
         case LINUX_DRM_IOCTL_MODE_OBJ_GETPROPERTIES: return req_object_properties(arg);
         case LINUX_DRM_IOCTL_MODE_GETPLANERESOURCES: return req_planes(me, arg);
         case LINUX_DRM_IOCTL_MODE_GETPLANE: return req_plane(arg);
         case LINUX_DRM_IOCTL_MODE_CREATE_DUMB: return req_create(me, arg);
         case LINUX_DRM_IOCTL_MODE_MAP_DUMB: return req_map(me, arg);
+        case LINUX_DRM_IOCTL_GEM_CLOSE:            /* the handle first in both */
         case LINUX_DRM_IOCTL_MODE_DESTROY_DUMB: return req_destroy(me, arg);
         case LINUX_DRM_IOCTL_MODE_ADDFB: return req_add_fb(me, arg);
         case LINUX_DRM_IOCTL_MODE_ADDFB2: return req_add_fb2(me, arg);
@@ -1019,7 +1088,7 @@ static void drm_release(vibeos_file_t *f) {
     }
     for (i = 0; i < DRM_BUFFERS; i++) {
         if (buffer_of(me, i + 1u)) {
-            g_buffer[i].owner = -1;
+            g_buffer[i].named &= ~(1u << me);
             empty |= buffer_put(i) ? 1u << i : 0u;
         }
     }
@@ -1035,6 +1104,7 @@ static void drm_release(vibeos_file_t *f) {
     }
 }
 
+_Static_assert(DRM_CLIENTS <= 32u, "a bit a client in drm_buffer_t.named");
 _Static_assert(DRM_BUFFERS <= 32u, "a bit a buffer in drm_release");
 
 const vibeos_file_ops_t vibeos_fops_drm = {
@@ -1046,6 +1116,119 @@ const vibeos_file_ops_t vibeos_fops_drm = {
     .share_page = drm_share_page,
     .release = drm_release,
 };
+
+/* ---- a buffer as a file ---- */
+
+/* PRIME: a buffer handed on as a descriptor, which holds it as a handle does and
+ * maps as the buffer does. A compositor's allocator and its screen are two opens of
+ * the card, and this is how a buffer goes from one to the other. The numbers in a
+ * process's descriptor table are the personality's, so it installs and looks up. */
+
+static int dmabuf_share_page(vibeos_file_t *f, uint64_t off, void **page) {
+    drm_buffer_t *b = &g_buffer[f->ev_index];
+    int r = -VIBEOS_EINVAL;
+
+    ks_lock_preemptible(&g_drm);
+    if (off < b->bytes) {
+        *page = *page_at(b, (uint32_t)(off / 4096u));
+        ks_page_hold(*page);
+        r = 0;
+    }
+    ks_unlock_preemptible(&g_drm);
+    return r;
+}
+
+static int dmabuf_stat(vibeos_file_t *f, vibeos_file_stat_t *out) {
+    out->mode = 0600u;                     /* of no type, as an anonymous inode of Linux's */
+    out->ino = (uint64_t)f->ev_index + 1u;
+    out->size = g_buffer[f->ev_index].bytes;
+    out->nlink = 1u;
+    return 0;
+}
+
+/* How a program asks how large it is, and nothing else. */
+static long dmabuf_seek(vibeos_file_t *f, int64_t off, int whence) {
+    if (off != 0 || (whence != 0 && whence != 2)) {
+        return -VIBEOS_EINVAL;
+    }
+    return whence == 2 ? (long)g_buffer[f->ev_index].bytes : 0;
+}
+
+static long dmabuf_ioctl(vibeos_file_t *f, uint64_t req, uint64_t arg) {
+    uint64_t flags;
+
+    (void)f;
+    if ((uint32_t)req != LINUX_DMA_BUF_IOCTL_SYNC) {
+        return -VIBEOS_ENOTTY;
+    }
+    if (!take(&flags, arg, sizeof(flags))) {
+        return -VIBEOS_EFAULT;
+    }
+    /* Reading, writing, the end of it: memory every core sees alike. */
+    return (flags & ~7ull) != 0u || (flags & 3u) == 0u ? -VIBEOS_EINVAL : 0;
+}
+
+static void dmabuf_release(vibeos_file_t *f) {
+    const uint32_t n = (uint32_t)f->ev_index;
+    int empty;
+
+    ks_lock_preemptible(&g_drm);
+    empty = buffer_put(n);
+    ks_unlock_preemptible(&g_drm);
+    if (empty) {
+        buffer_empty(n);
+    }
+}
+
+const vibeos_file_ops_t vibeos_fops_dmabuf = {
+    .name = "dmabuf",
+    .seek = dmabuf_seek,
+    .stat = dmabuf_stat,
+    .ioctl = dmabuf_ioctl,
+    .share_page = dmabuf_share_page,
+    .release = dmabuf_release,
+};
+
+vibeos_file_t *vibeos_drm_export(vibeos_file_t *card, uint32_t handle, uint32_t flags, long *err) {
+    vibeos_file_t *f = vibeos_file_alloc(&vibeos_fops_chrdev, flags & VIBEOS_O_ACCMODE);
+    int there;
+
+    if (!f) {
+        *err = -VIBEOS_ENFILE;
+        return 0;
+    }
+    ks_lock_preemptible(&g_drm);
+    there = buffer_of(card->ev_index, handle) != 0;
+    if (there) {
+        g_buffer[handle - 1u].refs++;
+        f->ev_index = (int)handle - 1;
+        f->ops = &vibeos_fops_dmabuf;      /* from here its release is ours */
+    }
+    ks_unlock_preemptible(&g_drm);
+    if (!there) {
+        vibeos_file_put(f);
+        *err = -VIBEOS_ENOENT;
+        return 0;
+    }
+    return f;
+}
+
+long vibeos_drm_import(vibeos_file_t *card, const vibeos_file_t *buffer, uint32_t *handle) {
+    drm_buffer_t *b;
+
+    if (buffer->ops != &vibeos_fops_dmabuf) {
+        return -VIBEOS_EINVAL;
+    }
+    b = &g_buffer[buffer->ev_index];
+    ks_lock_preemptible(&g_drm);
+    if ((b->named & 1u << card->ev_index) == 0u) {   /* once named, the same name again */
+        b->named |= 1u << card->ev_index;
+        b->refs++;
+    }
+    ks_unlock_preemptible(&g_drm);
+    *handle = (uint32_t)buffer->ev_index + 1u;
+    return 0;
+}
 
 int vibeos_drm_present(uint32_t n) {
     uint32_t w, h;

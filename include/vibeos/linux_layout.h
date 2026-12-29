@@ -468,6 +468,26 @@ typedef struct {
 } linux_drm_map_dumb_t;
 
 typedef struct {
+    uint32_t handle;
+    uint32_t flags;
+    int32_t fd;
+} linux_drm_prime_handle_t;
+
+typedef struct {
+    uint64_t value;
+    uint32_t prop_id;
+    uint32_t connector_id;
+} linux_drm_connector_set_property_t;
+
+typedef struct {
+    uint64_t value;
+    uint32_t prop_id;
+    uint32_t obj_id;
+    uint32_t obj_type;
+    uint32_t _pad;
+} linux_drm_obj_set_property_t;
+
+typedef struct {
     uint32_t fb_id;
     uint32_t width;
     uint32_t height;
@@ -528,6 +548,18 @@ typedef struct {
 #define LINUX_DRM_IOCTL_GET_CAP 0xC010640Cu
 #define LINUX_DRM_IOCTL_SET_CLIENT_CAP 0x4010640Du
 #define LINUX_DRM_IOCTL_AUTH_MAGIC 0x40046411u
+#define LINUX_DRM_IOCTL_GEM_CLOSE 0x40086409u
+#define LINUX_DRM_IOCTL_PRIME_HANDLE_TO_FD 0xC00C642Du
+#define LINUX_DRM_IOCTL_PRIME_FD_TO_HANDLE 0xC00C642Eu
+#define LINUX_DRM_IOCTL_MODE_SETPROPERTY 0xC01064ABu
+#define LINUX_DRM_IOCTL_MODE_OBJ_SETPROPERTY 0xC01864BAu
+#define LINUX_DRM_PRIME_CAP_IMPORT 0x1u
+#define LINUX_DRM_PRIME_CAP_EXPORT 0x2u
+#define LINUX_DRM_CLOEXEC 0x80000u
+#define LINUX_DRM_RDWR 0x2u
+#define LINUX_DRM_MODE_DPMS_ON 0u
+#define LINUX_DRM_MODE_DPMS_OFF 3u
+#define LINUX_DMA_BUF_IOCTL_SYNC 0x40086200u
 #define LINUX_DRM_IOCTL_SET_MASTER 0x0000641Eu
 #define LINUX_DRM_IOCTL_DROP_MASTER 0x0000641Fu
 #define LINUX_DRM_IOCTL_MODE_GETRESOURCES 0xC04064A0u

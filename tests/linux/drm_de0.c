@@ -8,7 +8,10 @@
  * somebody outside looks at the screen and answers with a key; in the boot gate that
  * is QEMU's monitor (drive_screen in scripts/qemu-cli-smoke-linux.py). The keyboard is
  * grabbed, so the answer does not reach the console's reader. DE0_OK only if every
- * check held. */
+ * check held.
+ *
+ * The second buffer is made at another open of the card, drawn in through a
+ * descriptor of it and handed over (PRIME), as wlroots does with every one of its. */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -77,23 +80,51 @@ static int input_with(int type, unsigned code) {
     return -1;
 }
 
-static int make_buffer(int card, struct buffer *b) {
+/* A buffer made at `maker` as `card`'s: its descriptor mapped, its handle there, and
+ * nothing left of it at the maker. */
+static int hand_over(int maker, int card, struct buffer *b) {
+    struct drm_prime_handle p = {.handle = b->handle, .flags = DRM_CLOEXEC | DRM_RDWR};
+    struct drm_mode_destroy_dumb d = {.handle = b->handle};
+
+    if (ioctl(maker, DRM_IOCTL_PRIME_HANDLE_TO_FD, &p) != 0) {
+        return -1;
+    }
+    b->px = mmap(0, b->size, PROT_READ | PROT_WRITE, MAP_SHARED, p.fd, 0);
+    if (b->px == MAP_FAILED || ioctl(card, DRM_IOCTL_PRIME_FD_TO_HANDLE, &p) != 0 || close(p.fd) != 0 ||
+        ioctl(maker, DRM_IOCTL_MODE_DESTROY_DUMB, &d) != 0) {
+        return -1;
+    }
+    b->handle = p.handle;
+    return 0;
+}
+
+static int make_buffer(int maker, int card, struct buffer *b) {
     struct drm_mode_create_dumb c = {.width = g_w, .height = g_h, .bpp = 32};
     struct drm_mode_map_dumb m = {0};
     struct drm_mode_fb_cmd f = {.width = g_w, .height = g_h, .bpp = 32, .depth = 24};
 
-    if (ioctl(card, DRM_IOCTL_MODE_CREATE_DUMB, &c) != 0) {
+    if (ioctl(maker, DRM_IOCTL_MODE_CREATE_DUMB, &c) != 0) {
         return -1;
     }
-    m.handle = f.handle = b->handle = c.handle;
+    m.handle = b->handle = c.handle;
     f.pitch = b->pitch = c.pitch;
     b->size = c.size;
-    if (ioctl(card, DRM_IOCTL_MODE_ADDFB, &f) != 0 || ioctl(card, DRM_IOCTL_MODE_MAP_DUMB, &m) != 0) {
+    if (maker != card) {
+        if (hand_over(maker, card, b) != 0) {
+            return -1;
+        }
+    } else {
+        if (ioctl(card, DRM_IOCTL_MODE_MAP_DUMB, &m) != 0) {
+            return -1;
+        }
+        b->px = mmap(0, c.size, PROT_READ | PROT_WRITE, MAP_SHARED, card, (off_t)m.offset);
+    }
+    f.handle = b->handle;
+    if (b->px == MAP_FAILED || ioctl(card, DRM_IOCTL_MODE_ADDFB, &f) != 0) {
         return -1;
     }
     b->fb = f.fb_id;
-    b->px = mmap(0, c.size, PROT_READ | PROT_WRITE, MAP_SHARED, card, (off_t)m.offset);
-    return b->px == MAP_FAILED ? -1 : 0;
+    return 0;
 }
 
 /* Four quarters, each of one colour, the colours turned by `turn`: a wrong pitch, a
@@ -152,10 +183,10 @@ int main(void) {
     struct buffer b[2];
     struct pollfd p;
     uint32_t crtcs[8], cons[8], encs[8], i;
-    int card = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    int card = open("/dev/dri/card0", O_RDWR | O_CLOEXEC), other = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
     int kbd = input_with(EV_KEY, KEY_A), mouse = input_with(EV_REL, REL_X);
 
-    if (card < 0) {
+    if (card < 0 || other < 0) {
         return fail("/dev/dri/card0 does not open");
     }
     if (kbd < 0 || mouse < 0) {
@@ -190,8 +221,8 @@ int main(void) {
     if (ioctl(card, DRM_IOCTL_MODE_GETCRTC, &was) != 0) {
         return fail("GETCRTC");
     }
-    if (make_buffer(card, &b[0]) != 0 || make_buffer(card, &b[1]) != 0) {
-        return fail("two dumb buffers, each a framebuffer and mapped");
+    if (make_buffer(card, card, &b[0]) != 0 || make_buffer(other, card, &b[1]) != 0 || close(other) != 0) {
+        return fail("two dumb buffers, each a framebuffer and mapped, one handed over");
     }
     paint(&b[0], 0);
     paint(&b[1], 1);

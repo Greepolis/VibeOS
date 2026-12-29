@@ -1,0 +1,68 @@
+# What wlroots asks of /dev/dri/card0 besides (DE1): a buffer handed from one open of
+# the card to another as a descriptor (PRIME), and the screen asleep (DPMS).
+# Target source: kernel/abi/files/drm.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/files/drm.c scripts/dev/cases/abi-drm-prime.txt
+
+### any client may name any buffer
+--- old
+b->ready && (b->named & 1u << me) != 0u ? b : 0;
++++ new
+b->ready ? b : 0;
+
+### a descriptor holds nothing
+--- old
+        g_buffer[handle - 1u].refs++;
+        f->ev_index = (int)handle - 1;
++++ new
+        f->ev_index = (int)handle - 1;
+
+### a buffer handed over twice is held twice
+--- old
+    if ((b->named & 1u << card->ev_index) == 0u) {   /* once named, the same name again */
++++ new
+    if (1) {
+
+### a buffer handed over is not held
+--- old
+        b->named |= 1u << card->ev_index;
+        b->refs++;
++++ new
+        b->named |= 1u << card->ev_index;
+
+### any descriptor passes for a buffer
+--- old
+    if (buffer->ops != &vibeos_fops_dmabuf) {
++++ new
+    if (0) {
+
+### a mapping of a descriptor has no end
+--- old
+    if (off < b->bytes) {
+        *page = *page_at(b, (uint32_t)(off / 4096u));
++++ new
+    if (off < b->bytes || b->bytes != 0u) {
+        *page = *page_at(b, (uint32_t)(off % b->bytes / 4096u));
+
+### a sleeping screen is drawn on
+--- old
+    if (g_dpms != LINUX_DRM_MODE_DPMS_ON || ks_screen_size(&w, &h) != 0) {
++++ new
+    if (ks_screen_size(&w, &h) != 0) {
+
+### a screen put to sleep keeps its picture
+--- old
+            ks_screen_draw(x, y, black, w - x < 64u ? w - x : 64u);
++++ new
+            (void)black;
+
+### a program that left the screen asleep leaves it so
+--- old
+            g_dpms = LINUX_DRM_MODE_DPMS_ON;
+            ks_screen_lend(0);
++++ new
+            ks_screen_lend(0);
+
+### setting a mode does not wake the screen
+--- old
+            g_dpms = LINUX_DRM_MODE_DPMS_ON;   /* setting a mode wakes the screen, as on Linux */
++++ new

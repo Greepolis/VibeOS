@@ -85,6 +85,11 @@ vibeos_file_t *vibeos_open_evdev(uint32_t rdev, uint32_t flags, long *err);
  * pages the programs' buffers have now. */
 vibeos_file_t *vibeos_open_drm(uint32_t rdev, uint32_t flags, long *err);
 int vibeos_drm_present(uint32_t n);
+/* A buffer of a card's client as a description of its own, and back: a handle for
+ * `card`'s client to the buffer a description is, whoever made it (PRIME). */
+extern const vibeos_file_ops_t vibeos_fops_dmabuf;
+vibeos_file_t *vibeos_drm_export(vibeos_file_t *card, uint32_t handle, uint32_t flags, long *err);
+long vibeos_drm_import(vibeos_file_t *card, const vibeos_file_t *buffer, uint32_t *handle);
 uint32_t vibeos_drm_pages(void);
 
 /* What a block device node opens as: the whole disk with that number

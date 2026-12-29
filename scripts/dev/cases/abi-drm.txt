@@ -6,7 +6,7 @@
 
 ### a buffer is somebody else's to map
 --- old
-    return b && b->used && b->ready && b->owner == me ? b : 0;
+    return b && b->used && b->ready && (b->named & 1u << me) != 0u ? b : 0;
 +++ new
     (void)me;
     return b && b->used && b->ready ? b : 0;
@@ -88,7 +88,9 @@
 
 ### a mapping has no hold of its own on the page
 --- old
+        *page = *page_at(b, (uint32_t)at);
         ks_page_hold(*page);
 
 +++ new
+        *page = *page_at(b, (uint32_t)at);
 

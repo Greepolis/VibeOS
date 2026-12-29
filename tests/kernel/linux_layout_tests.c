@@ -43,6 +43,7 @@ int test_linux_layout(void) {
 #include <linux/kd.h>
 #include <drm/drm.h>
 #include <drm/drm_fourcc.h>
+#include <linux/dma-buf.h>
 #include <linux/posix_acl_xattr.h>
 #include <linux/signal.h>
 #include <linux/times.h>
@@ -742,6 +743,32 @@ int test_linux_layout(void) {
     CONST(LINUX_DRM_IOCTL_GET_CAP, DRM_IOCTL_GET_CAP);
     CONST(LINUX_DRM_IOCTL_SET_CLIENT_CAP, DRM_IOCTL_SET_CLIENT_CAP);
     CONST(LINUX_DRM_IOCTL_AUTH_MAGIC, DRM_IOCTL_AUTH_MAGIC);
+    CONST(LINUX_DRM_IOCTL_GEM_CLOSE, DRM_IOCTL_GEM_CLOSE);
+    CONST(LINUX_DRM_IOCTL_PRIME_HANDLE_TO_FD, DRM_IOCTL_PRIME_HANDLE_TO_FD);
+    CONST(LINUX_DRM_IOCTL_PRIME_FD_TO_HANDLE, DRM_IOCTL_PRIME_FD_TO_HANDLE);
+    CONST(LINUX_DRM_IOCTL_MODE_SETPROPERTY, DRM_IOCTL_MODE_SETPROPERTY);
+    CONST(LINUX_DRM_IOCTL_MODE_OBJ_SETPROPERTY, DRM_IOCTL_MODE_OBJ_SETPROPERTY);
+    CONST(LINUX_DRM_PRIME_CAP_IMPORT, DRM_PRIME_CAP_IMPORT);
+    CONST(LINUX_DRM_PRIME_CAP_EXPORT, DRM_PRIME_CAP_EXPORT);
+    CONST(LINUX_DRM_CLOEXEC, DRM_CLOEXEC);
+    CONST(LINUX_DRM_RDWR, DRM_RDWR);
+    CONST(LINUX_DRM_MODE_DPMS_ON, DRM_MODE_DPMS_ON);
+    CONST(LINUX_DRM_MODE_DPMS_OFF, DRM_MODE_DPMS_OFF);
+    CONST(LINUX_DMA_BUF_IOCTL_SYNC, DMA_BUF_IOCTL_SYNC);
+    SIZE(linux_drm_prime_handle_t, struct drm_prime_handle);
+    FIELD(linux_drm_prime_handle_t, struct drm_prime_handle, handle);
+    FIELD(linux_drm_prime_handle_t, struct drm_prime_handle, flags);
+    FIELD(linux_drm_prime_handle_t, struct drm_prime_handle, fd);
+    SIZE(linux_drm_connector_set_property_t, struct drm_mode_connector_set_property);
+    FIELD(linux_drm_connector_set_property_t, struct drm_mode_connector_set_property, value);
+    FIELD(linux_drm_connector_set_property_t, struct drm_mode_connector_set_property, prop_id);
+    FIELD(linux_drm_connector_set_property_t, struct drm_mode_connector_set_property, connector_id);
+    SIZE(linux_drm_obj_set_property_t, struct drm_mode_obj_set_property);
+    FIELD(linux_drm_obj_set_property_t, struct drm_mode_obj_set_property, value);
+    FIELD(linux_drm_obj_set_property_t, struct drm_mode_obj_set_property, prop_id);
+    FIELD(linux_drm_obj_set_property_t, struct drm_mode_obj_set_property, obj_id);
+    FIELD(linux_drm_obj_set_property_t, struct drm_mode_obj_set_property, obj_type);
+    TAIL(linux_drm_obj_set_property_t, struct drm_mode_obj_set_property, _pad);
     CONST(LINUX_DRM_IOCTL_SET_MASTER, DRM_IOCTL_SET_MASTER);
     CONST(LINUX_DRM_IOCTL_DROP_MASTER, DRM_IOCTL_DROP_MASTER);
     CONST(LINUX_DRM_IOCTL_MODE_GETRESOURCES, DRM_IOCTL_MODE_GETRESOURCES);

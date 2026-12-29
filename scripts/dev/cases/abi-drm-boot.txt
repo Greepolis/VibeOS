@@ -23,3 +23,9 @@
         r = event_queue(me, a.user_data, (a.flags & LINUX_DRM_MODE_PAGE_FLIP_EVENT) != 0u);
 +++ new
         r = event_queue(me, 0, (a.flags & LINUX_DRM_MODE_PAGE_FLIP_EVENT) != 0u);
+
+### a buffer's descriptor maps its first page everywhere
+--- old
+        *page = *page_at(b, (uint32_t)(off / 4096u));
++++ new
+        *page = *page_at(b, 0);
