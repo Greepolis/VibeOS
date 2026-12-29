@@ -715,35 +715,47 @@ BOOL32 SetConsoleCursorPosition(uint64_t h, uint32_t pos) {
 }
 
 /* Characters into the cells from `pos`, the cursor where it was: the text, or
- * `c` over and over without one. */
+ * `c` over and over without one. What moves the cursor there and back travels
+ * with the characters: up to 128 cells are one write, which another thread's
+ * output cannot land in the middle of. Wine's kernel32:console fills the screen
+ * a cell at a time, and at three writes a cell it did not end in 400 s. */
 static BOOL32 write_cells(uint64_t h, const uint16_t *text, uint16_t c, uint32_t count, uint32_t pos,
                           uint32_t *done) {
-    uint32_t room = cells_from(h, pos), put = 0, i, k;
-    uint16_t run[128];
-    char b[34];
+    uint32_t room = cells_from(h, pos), i, k, n = 0, g;
+    uint16_t run[128 + 34 + 2];
+    char b[32];
 
     *done = 0;
     if (room == 0u) {
         return 0;
     }
     count = count < room ? count : room;
-    b[0] = 27;
-    b[1] = '7';   /* the cursor and the pen, kept */
-    if (!WriteFile(h, b, 2u + goto_of(pos, b + 2), &put, 0)) {
-        return 0;
+    if (count == 0u) {
+        return 1;
+    }
+    run[n++] = 27;
+    run[n++] = '7';   /* the cursor and the pen, kept */
+    g = goto_of(pos, b);
+    for (k = 0; k < g; k++) {
+        run[n++] = (uint16_t)b[k];
     }
     for (i = 0; i < count; i += k) {
         for (k = 0; k < 128u && i + k < count; k++) {
             uint16_t w = text ? text[i + k] : c;
 
-            run[k] = w < 0x20u || w == 0x7Fu ? (uint16_t)' ' : w;   /* a cell, not a command */
+            run[n++] = w < 0x20u || w == 0x7Fu ? (uint16_t)' ' : w;   /* a cell, not a command */
         }
-        if (!WriteConsoleW(h, run, k, 0, 0)) {
-            break;
+        if (i + k == count) {
+            run[n++] = 27;
+            run[n++] = '8';
         }
+        if (!WriteConsoleW(h, run, n, 0, 0)) {
+            return 0;
+        }
+        n = 0;
+        *done = i + k;
     }
-    *done = i;
-    return WriteFile(h, "\0338", 2u, &put, 0) && i == count;
+    return 1;
 }
 
 BOOL32 FillConsoleOutputCharacterW(uint64_t h, uint16_t c, uint32_t count, uint32_t pos, uint32_t *done) {
