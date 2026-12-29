@@ -1,0 +1,21 @@
+# The console's font: a code point to its sixteen rows (kernel/io/font.c).
+# Target source: kernel/io/font.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/io/font.c scripts/dev/cases/io-font.txt
+
+### the search never looks at the upper half
+--- old
+            low = mid + 1u;
++++ new
+            high = mid;
+
+### a sign the font has not is not looked for among the near ones
+--- old
+        if (g_near[i][0] == cp) {
++++ new
+        if (g_near[i][0] == 0u) {
+
+### an unknown sign is a blank
+--- old
+    return rows ? rows : g_font_rows['?' - 0x20];
++++ new
+    return rows ? rows : g_font_rows[0];

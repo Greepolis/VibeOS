@@ -355,6 +355,11 @@ def make(efi_root, out, marker, production):
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "banner.txt"), newline=None) as src:
         with open(os.path.join(out, "etc", "giano", "banner"), "w", newline="\n") as f:
             f.write(src.read())
+    # The font is in the kernel's image, and its licence asks to travel with it.
+    licences = os.path.join(out, "usr", "share", "licenses", "spleen")
+    os.makedirs(licences, exist_ok=True)
+    shutil.copy2(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "third_party",
+                              "spleen", "LICENSE"), os.path.join(licences, "LICENSE"))
     with open(os.path.join(out, "usr", "bin", "giano-install"), "w", newline="\n") as f:
         f.write(INSTALL_SCRIPT)
     os.makedirs(os.path.join(out, "usr", "lib", "giano"), exist_ok=True)

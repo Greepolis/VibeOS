@@ -2,7 +2,7 @@
 /* Framebuffer text console (image-only).
  *
  * Renders characters into the UEFI GOP linear framebuffer the bootloader passes
- * in boot_info, with an 8x8 bitmap font, scrolling when the screen fills. This
+ * in boot_info, with the console's font, scrolling when the screen fills. This
  * is the output half of a real console: on hardware the machine shows text on
  * the monitor instead of only on the serial line.
  */
@@ -10,20 +10,20 @@
 #include <stdint.h>
 
 #include "vibeos/arch_x86_64.h"
-#include "vibeos/font8x8.h"
+#include "vibeos/font.h"
 #include "vibeos/vt.h"
 #include "arch_hw_internal.h"   /* hw_tsc */
 
-#define FB_FONT_W VIBEOS_FONT8X8_WIDTH
-#define FB_FONT_H VIBEOS_FONT8X8_HEIGHT
+#define FB_FONT_W VIBEOS_FONT_W
+#define FB_FONT_H VIBEOS_FONT_H_PX
 
 static uint32_t *g_fb;
 static uint32_t g_w, g_h, g_cols, g_rows, g_cx, g_cy;
 static int g_ready;
 static vibeos_vt_t g_vt;
 
-#define FB_FG 0x00CFE8FFu
-#define FB_BG 0x00101418u
+#define FB_FG 0x00D5DCF0u   /* the desktop's text and window */
+#define FB_BG 0x000B0E1Au
 
 int vibeos_x86_64_fb_init(uint64_t base, uint32_t width, uint32_t height) {
     uint32_t i, n;
@@ -74,7 +74,7 @@ static void fb_draw_glyph(char c, uint32_t cx, uint32_t cy) {
     if ((unsigned char)c < 0x20u || (unsigned char)c > 0x7Eu) {
         return;
     }
-    gl = vibeos_font8x8[(unsigned char)c - 0x20u];
+    gl = vibeos_font_glyph((unsigned char)c);
     px = cx * FB_FONT_W;
     py = cy * FB_FONT_H;
     for (y = 0; y < FB_FONT_H; y++) {

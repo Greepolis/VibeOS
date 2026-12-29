@@ -326,11 +326,11 @@ static int test_screen_full(void) {
     put("\r\x1b[38;2;1;2;3;48;5;196mA\x1b[0mB\x1b[1;31mC\x1b[22;7mD\x1b[0;4mE\x1b[m");
     NEED(cell_is(0, 0, 'A', 0x010203u, 0xFF0000u), "a 24-bit foreground on a 256-colour background");
     NEED(cell_is(0, 1, 'B', dfg, dbg), "a reset is the default pen");
-    NEED(cell_is(0, 2, 'C', 0xFF0000u, dbg), "bold brightens one of the first eight");
-    NEED(cell_is(0, 3, 'D', dbg, 0xCD0000u), "reverse swaps them");
+    NEED(cell_is(0, 2, 'C', 0xFF8595u, dbg), "bold brightens one of the first eight");
+    NEED(cell_is(0, 3, 'D', dbg, 0xFF5C72u), "reverse swaps them");
     NEED(cell_is(0, 4, 'E', dfg | 0x01000000u, dbg), "underline");
     put("\x1b[44m\x1b[2K");
-    NEED(cell_is(0, 0, 0u, dfg, 0x0000EEu) && cell_bg(0, term_cols() - 1u) == 0x0000EEu,
+    NEED(cell_is(0, 0, 0u, dfg, 0x3D63F0u) && cell_bg(0, term_cols() - 1u) == 0x3D63F0u,
          "erasing leaves the pen's background");
     put("\x1b[0m");
 
@@ -344,14 +344,14 @@ static int test_screen_full(void) {
          * lost everything a program wrote past an erase. The window's place is
          * compose_desktop's: the grid's size, centred below the panel where
          * the screen has room to spare. Text starts 8 in and 24 down; a cell
-         * is 8 by 9. */
-        uint32_t win_w = term_cols() * 8u + 16u, win_h = term_rows() * 9u + 32u;
+         * is 8 by 16. */
+        uint32_t win_w = term_cols() * 8u + 16u, win_h = term_rows() * 16u + 32u;
         uint32_t x0 = (640u > win_w ? (640u - win_w) / 2u : 0u) + 8u;
         uint32_t y0 = (480u > 24u + win_h ? 24u + (480u - 24u - win_h) / 2u : 24u) + 24u;
-        uint32_t xx, yy, lit_e = 0, lit_gap = 0, lit_box = 0;
+        uint32_t xx, yy, lit_e = 0, lit_gap = 0, lit_box = 0, lit_v = 0, same = 0;
 
         vibeos_gui_tick();
-        for (yy = 0; yy < 8u; yy++) {
+        for (yy = 0; yy < 14u; yy++) {   /* the last two rows are the cursor's */
             for (xx = 0; xx < 8u; xx++) {
                 lit_e += fb[(y0 + yy) * 640u + x0 + 4u * 8u + xx] == (dfg & 0xFFFFFFu);
                 lit_gap += fb[(y0 + yy) * 640u + x0 + 2u * 8u + xx] == (dfg & 0xFFFFFFu);
@@ -359,15 +359,23 @@ static int test_screen_full(void) {
         }
         NEED(lit_e > 4u && lit_gap == 0u, "a character past an erased cell is drawn, the erased cell is not");
 
-        /* A double horizontal line joins its neighbours: both of its lines run
-         * to the cell's edges. */
-        put("\x1b[2J\x1b[H\xe2\x95\x90");
+        /* A frame joins from one cell to the next: a double line's two rows run
+         * to both edges, a light one's two columns from top to bottom. */
+        put("\x1b[2J\x1b[H\xe2\x95\x90\xe2\x94\x82\xe2\x9d\xaf\xee\x82\xb1\xe4\xb8\x80?");
         vibeos_gui_tick();
-        for (xx = 0; xx < 8u; xx++) {
-            lit_box += fb[(y0 + 3u) * 640u + x0 + xx] == (dfg & 0xFFFFFFu);
-            lit_box += fb[(y0 + 6u) * 640u + x0 + xx] == (dfg & 0xFFFFFFu);
+        for (yy = 0; yy < 16u; yy++) {
+            for (xx = 0; xx < 8u; xx++) {
+                uint32_t at = (y0 + yy) * 640u + x0 + xx;
+
+                lit_box += fb[at] == (dfg & 0xFFFFFFu);
+                lit_v += fb[at + 8u] == (dfg & 0xFFFFFFu);
+                same += fb[at + 16u] == fb[at + 24u] && fb[at + 32u] == fb[at + 40u];
+            }
         }
-        NEED(lit_box == 16u, "a double line is two lines across the whole cell");
+        NEED(lit_box == 16u && fb[(y0 + 6u) * 640u + x0] == fb[(y0 + 6u) * 640u + x0 + 7u],
+             "a double line is two lines across the whole cell");
+        NEED(lit_v == 32u, "a vertical line runs the whole cell");
+        NEED(same == 128u, "the prompt's angle is the font's near one, and an unknown sign is a '?'");
         put("\x1b[2J\x1b[H");
     }
 
@@ -412,7 +420,7 @@ static int test_screen_full(void) {
 
     /* Save and restore carry the pen. */
     put("\x1b[2J\x1b[H\x1b[31m\x1b" "7\x1b[0m\x1b[5;5H\x1b" "8z");
-    NEED(cell_is(0, 0, 'z', 0xCD0000u, dbg), "restore puts the cursor and the pen back");
+    NEED(cell_is(0, 0, 'z', 0xFF5C72u, dbg), "restore puts the cursor and the pen back");
     (void)cell_fg;
     {
         vibeos_gui_stats_t st;

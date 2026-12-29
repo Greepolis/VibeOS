@@ -43,7 +43,7 @@
 #include <stdint.h>
 
 #include "vibeos/device.h"
-#include "vibeos/font8x8.h"
+#include "vibeos/font.h"
 #include "vibeos/gui.h"
 #include "vibeos/vt.h"
 
@@ -67,12 +67,13 @@ static uint32_t g_cols = 2u, g_rows = 2u;
 /* Palette. Flat colours on purpose: gradients need blending and blending needs
  * a pixel format contract this code deliberately does not assume beyond
  * 32-bit XRGB, which is what UEFI hands over in practice. */
-#define COL_DESKTOP  0x00202A38u
-#define COL_PANEL    0x00121820u
-#define COL_WINDOW   0x00E8ECF0u
-#define COL_TITLE    0x003A6EA5u
-#define COL_TEXT     0x00101418u
-#define COL_TITLETXT 0x00FFFFFFu
+#define COL_DESKTOP  0x00070912u
+#define COL_PANEL    0x0012172Au
+#define COL_WINDOW   0x000B0E1Au
+#define COL_TITLE    0x001A2140u
+#define COL_TEXT     0x00D5DCF0u
+#define COL_JANUS_1  0x0000E5FFu   /* Giano's two faces: Linux's, */
+#define COL_JANUS_2  0x00FF4FB0u   /* and Windows' */
 #define COL_CURSOR   0x00FFFFFFu
 #define COL_CURSOR_E 0x00000000u
 
@@ -202,20 +203,14 @@ static void fill_rect(uint32_t *dst, uint32_t x, uint32_t y, uint32_t w, uint32_
     }
 }
 
-static void draw_char(uint32_t *dst, uint32_t x, uint32_t y, char c, uint32_t colour) {
-    uint32_t row;
+static void draw_glyph(uint32_t *dst, uint32_t x, uint32_t y, uint32_t cp, uint32_t colour) {
+    const uint8_t *bits = vibeos_font_glyph(cp);
+    uint32_t row, col;
 
-    for (row = 0; row < VIBEOS_FONT8X8_HEIGHT; row++) {
-        const uint8_t *bits = vibeos_font8x8_row(c, row);
-        uint32_t col;
-        if (!bits) {
-            return;
-        }
-        for (col = 0; col < 8u; col++) {
-            if ((*bits >> col) & 1u) {
-                if (x + col < g_w && y + row < g_h) {
-                    dst[(uint64_t)(y + row) * g_w + (x + col)] = colour;
-                }
+    for (row = 0; row < VIBEOS_FONT_H_PX && y + row < g_h; row++) {
+        for (col = 0; col < VIBEOS_FONT_W && x + col < g_w; col++) {
+            if ((bits[row] >> col) & 1u) {
+                dst[(uint64_t)(y + row) * g_w + (x + col)] = colour;
             }
         }
     }
@@ -223,7 +218,7 @@ static void draw_char(uint32_t *dst, uint32_t x, uint32_t y, char c, uint32_t co
 
 static void draw_text(uint32_t *dst, uint32_t x, uint32_t y, const char *s, uint32_t colour) {
     while (*s) {
-        draw_char(dst, x, y, *s++, colour);
+        draw_glyph(dst, x, y, (unsigned char)*s++, colour);
         x += 8u;
     }
 }
@@ -273,197 +268,8 @@ static void blit_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     }
 }
 
-/* ---- glyphs beyond the font (repaint owner only) -------------------------------- */
-
-#define CELL_W 8u
-#define CELL_H 9u
-
-/* Box drawing, U+2500 to U+257F, as the weight of the line toward each edge of
- * the cell: up, down, left, right, two bits each - none, light, heavy,
- * double. Drawn from lines rather than from a font, which is what makes a
- * panel's frame join from one cell to the next. The dashed forms are drawn
- * solid, the mixed light-and-heavy junctions in one weight, and the diagonals
- * (U+2571-2573) fall back to the font. */
-#define BX(u, d, l, r) (uint8_t)(((u) << 6) | ((d) << 4) | ((l) << 2) | (r))
-#define LI 1u
-#define HV 2u
-#define DB 3u
-static const uint8_t g_box[0x80] = {
-    /* 2500 */ BX(0, 0, LI, LI), BX(0, 0, HV, HV), BX(LI, LI, 0, 0), BX(HV, HV, 0, 0),
-    /* 2504 */ BX(0, 0, LI, LI), BX(0, 0, HV, HV), BX(LI, LI, 0, 0), BX(HV, HV, 0, 0),
-    /* 2508 */ BX(0, 0, LI, LI), BX(0, 0, HV, HV), BX(LI, LI, 0, 0), BX(HV, HV, 0, 0),
-    /* 250C */ BX(0, LI, 0, LI), BX(0, LI, 0, HV), BX(0, HV, 0, LI), BX(0, HV, 0, HV),
-    /* 2510 */ BX(0, LI, LI, 0), BX(0, LI, HV, 0), BX(0, HV, LI, 0), BX(0, HV, HV, 0),
-    /* 2514 */ BX(LI, 0, 0, LI), BX(LI, 0, 0, HV), BX(HV, 0, 0, LI), BX(HV, 0, 0, HV),
-    /* 2518 */ BX(LI, 0, LI, 0), BX(LI, 0, HV, 0), BX(HV, 0, LI, 0), BX(HV, 0, HV, 0),
-    /* 251C */ BX(LI, LI, 0, LI), BX(LI, LI, 0, HV), BX(HV, LI, 0, LI), BX(LI, HV, 0, LI),
-    /* 2520 */ BX(HV, HV, 0, LI), BX(HV, LI, 0, HV), BX(LI, HV, 0, HV), BX(HV, HV, 0, HV),
-    /* 2524 */ BX(LI, LI, LI, 0), BX(LI, LI, HV, 0), BX(HV, LI, LI, 0), BX(LI, HV, LI, 0),
-    /* 2528 */ BX(HV, HV, LI, 0), BX(HV, LI, HV, 0), BX(LI, HV, HV, 0), BX(HV, HV, HV, 0),
-    /* 252C */ BX(0, LI, LI, LI), BX(0, LI, HV, LI), BX(0, LI, LI, HV), BX(0, LI, HV, HV),
-    /* 2530 */ BX(0, HV, LI, LI), BX(0, HV, HV, LI), BX(0, HV, LI, HV), BX(0, HV, HV, HV),
-    /* 2534 */ BX(LI, 0, LI, LI), BX(LI, 0, HV, LI), BX(LI, 0, LI, HV), BX(LI, 0, HV, HV),
-    /* 2538 */ BX(HV, 0, LI, LI), BX(HV, 0, HV, LI), BX(HV, 0, LI, HV), BX(HV, 0, HV, HV),
-    /* 253C */ BX(LI, LI, LI, LI), BX(LI, LI, HV, LI), BX(LI, LI, LI, HV), BX(LI, LI, HV, HV),
-    /* 2540 */ BX(HV, LI, LI, LI), BX(LI, HV, LI, LI), BX(HV, HV, LI, LI), BX(HV, LI, HV, LI),
-    /* 2544 */ BX(HV, LI, LI, HV), BX(LI, HV, HV, LI), BX(LI, HV, LI, HV), BX(HV, LI, HV, HV),
-    /* 2548 */ BX(LI, HV, HV, HV), BX(HV, HV, HV, LI), BX(HV, HV, LI, HV), BX(HV, HV, HV, HV),
-    /* 254C */ BX(0, 0, LI, LI), BX(0, 0, HV, HV), BX(LI, LI, 0, 0), BX(HV, HV, 0, 0),
-    /* 2550 */ BX(0, 0, DB, DB), BX(DB, DB, 0, 0), BX(0, LI, 0, DB), BX(0, DB, 0, LI),
-    /* 2554 */ BX(0, DB, 0, DB), BX(0, LI, DB, 0), BX(0, DB, LI, 0), BX(0, DB, DB, 0),
-    /* 2558 */ BX(LI, 0, 0, DB), BX(DB, 0, 0, LI), BX(DB, 0, 0, DB), BX(LI, 0, DB, 0),
-    /* 255C */ BX(DB, 0, LI, 0), BX(DB, 0, DB, 0), BX(LI, LI, 0, DB), BX(DB, DB, 0, LI),
-    /* 2560 */ BX(DB, DB, 0, DB), BX(LI, LI, DB, 0), BX(DB, DB, LI, 0), BX(DB, DB, DB, 0),
-    /* 2564 */ BX(0, LI, DB, DB), BX(0, DB, LI, LI), BX(0, DB, DB, DB), BX(LI, 0, DB, DB),
-    /* 2568 */ BX(DB, 0, LI, LI), BX(DB, 0, DB, DB), BX(LI, LI, DB, DB), BX(DB, DB, LI, LI),
-    /* 256C */ BX(DB, DB, DB, DB), BX(0, LI, 0, LI), BX(0, LI, LI, 0), BX(LI, 0, LI, 0),
-    /* 2570 */ BX(LI, 0, 0, LI), 0, 0, 0,
-    /* 2574 */ BX(0, 0, LI, 0), BX(LI, 0, 0, 0), BX(0, 0, 0, LI), BX(0, LI, 0, 0),
-    /* 2578 */ BX(0, 0, HV, 0), BX(HV, 0, 0, 0), BX(0, 0, 0, HV), BX(0, HV, 0, 0),
-    /* 257C */ BX(0, 0, LI, HV), BX(LI, HV, 0, 0), BX(0, 0, HV, LI), BX(HV, LI, 0, 0),
-};
-
-static void put_px(uint32_t x, uint32_t y, uint32_t colour) {
-    if (x < g_w && y < g_h) {
-        g_back[(uint64_t)y * g_w + x] = colour;
-    }
-}
-
-/* A line from the centre of the cell toward one edge. Light is one pixel,
- * heavy two, double two lines three apart - the cell is eight by nine, so the
- * centre is column 3 and row 4. A double line runs one pixel past the centre
- * so that its corner closes. */
-static void box_arm(uint32_t x, uint32_t y, int vertical, int toward_end, uint32_t weight, uint32_t colour) {
-    uint32_t from, to, k, i;
-    uint32_t centre = vertical ? 4u : 3u, len = vertical ? CELL_H : CELL_W;
-    uint32_t at[2], lines;
-
-    if (weight == 0u) {
-        return;
-    }
-    if (weight == DB) {
-        at[0] = vertical ? 2u : 3u;
-        at[1] = vertical ? 5u : 6u;
-        lines = 2;
-        if (vertical) {
-            from = toward_end ? 3u : 0u;
-            to = toward_end ? len - 1u : 6u;
-        } else {
-            from = toward_end ? 2u : 0u;
-            to = toward_end ? len - 1u : 6u;
-        }
-    } else {
-        at[0] = vertical ? 3u : 4u;
-        at[1] = at[0] + 1u;
-        lines = weight == HV ? 2u : 1u;
-        from = toward_end ? centre : 0u;
-        to = toward_end ? len - 1u : centre;
-    }
-    for (i = 0; i < lines; i++) {
-        for (k = from; k <= to; k++) {
-            if (vertical) {
-                put_px(x + at[i], y + k, colour);
-            } else {
-                put_px(x + k, y + at[i], colour);
-            }
-        }
-    }
-}
-
-static void fill_cell_part(uint32_t x, uint32_t y, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1,
-                           uint32_t colour) {
-    uint32_t xx, yy;
-
-    for (yy = y0; yy < y1; yy++) {
-        for (xx = x0; xx < x1; xx++) {
-            put_px(x + xx, y + yy, colour);
-        }
-    }
-}
-
-/* What a code point the font does not have is drawn as: its own shape where
- * one is drawn here, or an ASCII stand-in. 0 means the font has nothing and
- * the cell shows '?'. */
-static char glyph_fallback(uint32_t cp) {
-    switch (cp) {
-        case 0x00A0u: return ' ';
-        case 0x00B7u: case 0x2022u: case 0x2219u: return '*';
-        case 0x2190u: case 0x25C0u: case 0x25C4u: return '<';
-        case 0x2192u: case 0x25B6u: case 0x25BAu: return '>';
-        case 0x2191u: case 0x25B2u: return '^';
-        case 0x2193u: case 0x25BCu: return 'v';
-        case 0x2571u: return '/';
-        case 0x2572u: return '\\';
-        case 0x2573u: return 'X';
-        case 0x2013u: case 0x2014u: case 0x2212u: return '-';
-        case 0x2018u: case 0x2019u: return '\'';
-        case 0x201Cu: case 0x201Du: return '"';
-        case 0x2713u: case 0x2714u: return 'v';
-        default: return 0;
-    }
-}
-
-static void draw_glyph(uint32_t x, uint32_t y, uint32_t cp, uint32_t colour) {
-    if (cp >= 0x20u && cp < 0x7Fu) {
-        draw_char(g_back, x, y, (char)cp, colour);
-        return;
-    }
-    if (cp >= 0x2500u && cp <= 0x257Fu && g_box[cp - 0x2500u]) {
-        uint8_t b = g_box[cp - 0x2500u];
-
-        box_arm(x, y, 1, 0, (b >> 6) & 3u, colour);
-        box_arm(x, y, 1, 1, (b >> 4) & 3u, colour);
-        box_arm(x, y, 0, 0, (b >> 2) & 3u, colour);
-        box_arm(x, y, 0, 1, b & 3u, colour);
-        return;
-    }
-    if (cp >= 0x2580u && cp <= 0x2595u) {
-        /* Block elements: halves, eighths, and the three shades. */
-        if (cp == 0x2580u) {
-            fill_cell_part(x, y, 0, 0, CELL_W, CELL_H / 2u, colour);
-        } else if (cp <= 0x2588u) {
-            uint32_t h = (CELL_H * (cp - 0x2580u) + 4u) / 8u;
-            fill_cell_part(x, y, 0, CELL_H - h, CELL_W, CELL_H, colour);
-        } else if (cp <= 0x258Fu) {
-            fill_cell_part(x, y, 0, 0, CELL_W - (cp - 0x2588u), CELL_H, colour);
-        } else if (cp == 0x2590u) {
-            fill_cell_part(x, y, CELL_W / 2u, 0, CELL_W, CELL_H, colour);
-        } else if (cp <= 0x2593u) {
-            uint32_t xx, yy;
-
-            /* Light, medium, dark: one pixel in four, one in two, three in four. */
-            for (yy = 0; yy < CELL_H; yy++) {
-                for (xx = 0; xx < CELL_W; xx++) {
-                    int odd_x = (int)(xx & 1u), odd_y = (int)(yy & 1u);
-                    int on = cp == 0x2591u ? (!odd_x && !odd_y)
-                             : cp == 0x2592u ? (odd_x == odd_y)
-                                             : !(odd_x && odd_y);
-
-                    if (on) {
-                        put_px(x + xx, y + yy, colour);
-                    }
-                }
-            }
-        } else if (cp == 0x2594u) {
-            fill_cell_part(x, y, 0, 0, CELL_W, 1u, colour);
-        } else {
-            fill_cell_part(x, y, CELL_W - 1u, 0, CELL_W, CELL_H, colour);
-        }
-        return;
-    }
-    if (cp == 0x2026u) {
-        /* The ellipsis a program truncates a name with: three dots. */
-        put_px(x + 1u, y + 6u, colour);
-        put_px(x + 4u, y + 6u, colour);
-        put_px(x + 7u, y + 6u, colour);
-        return;
-    }
-    {
-        char f = glyph_fallback(cp);
-
-        draw_char(g_back, x, y, f ? f : '?', colour);
-    }
-}
+#define CELL_W VIBEOS_FONT_W
+#define CELL_H VIBEOS_FONT_H_PX
 
 /* Repaint the window's text area from a copy of the grid. The window is at
  * least the minimum screen's worth of pixels (vibeos_gui_init refuses smaller),
@@ -501,15 +307,15 @@ static void compose_terminal(term_cell_t grid[TERM_MAX_ROWS][TERM_MAX_COLS], con
             }
             /* A control character is stored and never drawn, as before. */
             if (c->cp >= 0x20u) {
-                draw_glyph(x, y, c->cp, c->fg & CELL_RGB);
+                draw_glyph(g_back, x, y, c->cp, c->fg & CELL_RGB);
             }
             if (c->fg & CELL_UNDERLINE) {
                 fill_rect(g_back, x, y + CELL_H - 1u, CELL_W, 1u, c->fg & CELL_RGB);
             }
         }
     }
-    /* Where typing goes: a line editor is unusable without it. On the row
-     * between two lines of text, so it hides no character - in the colour of
+    /* Where typing goes: a line editor is unusable without it. On the cell's
+     * last two rows, so it hides no character - in the colour of
      * the text under it, so it shows on whatever background a program set.
      * A program that hides the cursor (?25l) draws its own. */
     if (g_snap_cursor_on && g_snap_row < TERM_ROWS && g_snap_col < TERM_COLS &&
@@ -518,7 +324,7 @@ static void compose_terminal(term_cell_t grid[TERM_MAX_ROWS][TERM_MAX_COLS], con
         uint32_t x = g_win_x + 8u + g_snap_col * CELL_W;
 
         if (y + CELL_H <= bottom && x + CELL_W <= right) {
-            fill_rect(g_back, x, y + 8u, CELL_W, 1u, grid[g_snap_row][g_snap_col].fg & CELL_RGB);
+            fill_rect(g_back, x, y + CELL_H - 2u, CELL_W, 2u, grid[g_snap_row][g_snap_col].fg & CELL_RGB);
         }
     }
 }
@@ -540,11 +346,14 @@ static void compose_desktop(void) {
 
     fill_rect(g_back, 0, 0, g_w, g_h, COL_DESKTOP);
     fill_rect(g_back, 0, 0, g_w, 24u, COL_PANEL);
-    draw_text(g_back, 8u, 8u, "Giano OS", COL_TITLETXT);
+    draw_text(g_back, 8u, 4u, "Giano", COL_JANUS_1);
+    draw_text(g_back, 8u + 6u * CELL_W, 4u, "OS", COL_JANUS_2);
+    fill_rect(g_back, 0, 23u, g_w / 2u, 1u, COL_JANUS_1);
+    fill_rect(g_back, g_w / 2u, 23u, g_w - g_w / 2u, 1u, COL_JANUS_2);
 
     fill_rect(g_back, g_win_x, g_win_y, g_win_w, g_win_h, COL_WINDOW);
     fill_rect(g_back, g_win_x, g_win_y, g_win_w, 20u, COL_TITLE);
-    draw_text(g_back, g_win_x + 6u, g_win_y + 6u, "console", COL_TITLETXT);
+    draw_text(g_back, g_win_x + 6u, g_win_y + 2u, "console", COL_TEXT);
     compose_terminal(g_snap, 0);
 }
 
@@ -565,11 +374,12 @@ static uint64_t guard_count_broken(void) {
 
 /* ---- the terminal (under the lock) -------------------------------------------- */
 
-/* xterm's sixteen, which is what a program that names a colour by number
- * expects to get. */
+/* The sixteen a program names by number, in Giano's own tones: every one but
+ * black reads on the window (4:1 at least), and white and yellow on the blue,
+ * which full-screen programs use as a background. */
 static const uint32_t g_ansi[16] = {
-    0x000000u, 0xCD0000u, 0x00CD00u, 0xCDCD00u, 0x0000EEu, 0xCD00CDu, 0x00CDCDu, 0xE5E5E5u,
-    0x7F7F7Fu, 0xFF0000u, 0x00FF00u, 0xFFFF00u, 0x5C5CFFu, 0xFF00FFu, 0x00FFFFu, 0xFFFFFFu,
+    0x0B0E1Au, 0xFF5C72u, 0x2BD98Bu, 0xE6D23Au, 0x3D63F0u, 0xFF4FB0u, 0x00C8E0u, 0xD5DCF0u,
+    0x7783A8u, 0xFF8595u, 0x3DFFA2u, 0xF9E94Eu, 0x7DA0FFu, 0xFF7CC8u, 0x00E5FFu, 0xFFFFFFu,
 };
 
 /* One of the 256: the sixteen, a six-by-six-by-six cube, and 24 greys. */

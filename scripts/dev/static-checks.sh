@@ -77,6 +77,7 @@ run chokepoints            python3 scripts/dev/check-chokepoints.py
 # Every operation runs exactly the checks it declares (C4).
 run syscall-checks         python3 scripts/dev/check-syscall-checks.py
 # The published syscall table is the registry's, not a copy that drifted.
+run font                   python3 scripts/dev/make-font.py --check
 run syscall-table          python3 scripts/dev/make-syscall-table.py --check
 # Every sabotage case still has an anchor to break.
 run sabotage-anchors       python3 scripts/dev/check-sabotage-anchors.py

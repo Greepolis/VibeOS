@@ -297,7 +297,11 @@ It is `kernel/io/gui.c` now, a DISPLAY-class device, with the seven parts of
 
 The font became `include/vibeos/font8x8.h`, a header: a constant table has no
 state, and as a `.c` module it would be judged by `check-subsystem` for a lock
-and a must-be-zero it has no use for.
+and a must-be-zero it has no use for. Since 2026-12-29 it is Spleen 8x16
+(`kernel/io/font.c`, `scripts/dev/make-font.py`), whose 1,018 glyphs are too many
+for a header two files include: accented letters, and frames and blocks drawn by
+the font where `gui.c` used to draw them line by line. The console's colours
+changed with it: a dark window and sixteen tones of Giano's own.
 
 **Display: 3 -> 1.** Nothing outside `gui.c` and its header names the GUI.
 

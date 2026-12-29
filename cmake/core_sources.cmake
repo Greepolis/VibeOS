@@ -135,6 +135,7 @@ set(VIBEOS_TLS_SOURCES
 # So both: the host library links them for the tests, and the image compiles
 # them directly, where every object is linked whether or not it is named.
 set(VIBEOS_KERNEL_DRIVER_SOURCES
+    kernel/io/font.c
     kernel/io/gui.c
     kernel/fs/ext2.c
     kernel/fs/ext4_write.c
