@@ -153,7 +153,7 @@ the GUI step, and belong to its plan once that is written.
 
 | Phase | What | Exit criteria |
 |---|---|---|
-| **DE0** Display and input, started 2026-12-29 | `/dev/dri/card0` with one connector, one CRTC and dumb buffers over the GOP framebuffer; evdev for PS/2 keyboard and mouse | A test program in the guest sets a mode, flips two dumb buffers and reads injected key and pointer events; the same program passes on Linux |
+| **DE0** Display and input, **done** 2026-12-29 | `/dev/dri/card0` with one connector, one CRTC and dumb buffers over the GOP framebuffer; evdev for PS/2 keyboard and mouse | A test program in the guest sets a mode, flips two dumb buffers and reads injected key and pointer events; the same program passes on Linux |
 | **DE1** First compositor | Minimal `/sys`, libudev-zero, libseat, cage and then labwc under pixman | A Wayland client commits a known pattern and it is read back; killing the client leaves the compositor running |
 | **DE2** Session selection | Session files, defaults, the failure path, Xwayland | Each of `text` and a bare labwc session starts from its setting; a session made to crash reaches the text console; an X11 client displays |
 | **DE3** Xfce | D-Bus, session services, the desktop on the F3 root | The session starts, a terminal opens and runs a command, the session logs out and returns cleanly |
@@ -192,8 +192,13 @@ quarters, sends the key and the move through QEMU's monitor, and looks once more
 see that the console is back (`de0_screen_not_shown`, `de0_console_not_back`,
 `de0_program_failed`; `abi-drm-boot.txt`).
 
-**Next**: the same program on Linux, which DE0's exit asks for and which needs a
-Linux kernel with a display driver to boot: WSL's has none.
+**The same program passes on Linux** (2026-12-29), which closes DE0: the same
+binary on Ubuntu's 6.8 kernel with virtio-gpu, i8042 and psmouse, sent the same key
+and move, with the same two buffers read back from the screen. It is
+`scripts/dev/de0-on-linux.py`, run by hand on an unpacked kernel package when the
+program changes; WSL's own kernel has no display driver.
+
+**Next**: DE1, from the `/sys` a compositor finds its devices in.
 
 **Stopping at DE5 is a legitimate outcome.** GNOME is the most tightly bound to
 systemd of the three. If it needs an init system Giano OS does not intend to be,

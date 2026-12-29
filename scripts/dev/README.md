@@ -41,6 +41,7 @@ are for:
 | `wedge-now.sh [out] [dir]` | Ask a guest that is stuck *right now* (under the boot gate in another terminal) what every core is doing, before whatever drives it gives up. |
 | `wedge_report.py <sock> <kernel>` | The monitor-side report the gate runs on every wedge; the two above call it. |
 | `report-crash.py` | Crashes in a serial log gathered into one issue. |
+| `de0-on-linux.py <tree> [dir]` | The boot's screen and input test, the same binary, on an unpacked Linux kernel package. |
 | `screenshot.py [dir] [out] [s]` | The screen, since the GUI's pixels are not in any log. |
 
 **Verifiers for `sabotage.py`** (`SABOTAGE_VERIFY=...`; without one it runs the host suite)

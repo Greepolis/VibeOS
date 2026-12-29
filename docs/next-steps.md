@@ -27,7 +27,8 @@ them (M-364, M-365, M-366).
    minimal DRM/KMS (dumb buffers, one output) and evdev, as the README's "a
    desktop from Linux" said; extended later. The desktop and the shell stay
    ours. [ui-design/](ui-design/README.md)'s own `displayd` is set aside, its
-   requirements (safe failure, observability) kept as the bar.
+   requirements (safe failure, observability) kept as the bar. DE0, the screen
+   and the input devices, is done (2026-12-29); DE1 is next, with `/sys` first.
 2. **The graphical installer** (user, 2026-12-29) - the same questions in the
    desktop, over the same `giano-install`, which asks nothing and reports each
    step.
