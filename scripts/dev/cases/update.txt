@@ -1,0 +1,28 @@
+# F4 step 6 (docs/filesystems/hierarchy/f4.md): giano-update.
+#
+# Target source: scripts/make-root-tree.py
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-update.sh" python3 scripts/dev/sabotage.py scripts/make-root-tree.py scripts/dev/cases/update.txt build-gcc-Release
+
+### an update that is not as signed is written
+--- old
+V=$(giano-verify $T/MANIFEST "$U" system.img $FILES) || fail
++++ new
+V=$(giano-verify $T/MANIFEST "$U" system.img $FILES) || say
+
+### the new system is the next one before it is written
+--- old
+giano-bootctl begin || fail record
++++ new
+giano-bootctl begin && giano-bootctl try || fail record
+fail() { [ "$1" = record ] || exit 1; }
+
+### a changed file of /etc stays behind
+--- old
+        /etc/*) ! cmp -s "$1" "/usr/lib/giano$1" ;;
++++ new
+        /etc/*) return 1 ;;
+
+### the running system is taken for an update
+--- old
+cmp -s "$U/ROOT" $E/$R/ROOT && fail already_running
++++ new

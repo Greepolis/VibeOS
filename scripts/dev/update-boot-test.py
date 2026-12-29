@@ -91,7 +91,11 @@ def whole(disk, systems):
         return "the record starts a system that is %d" % state[active]
     want_files, want_uuid = systems[active]
     for n in NAMES:
-        if hashlib.sha256(inst.mtool("mtype", disk, "::/EFI/GIANO/%s/%s" % ("AB"[active], n))).digest() != want_files[n]:
+        try:
+            data = inst.mtool("mtype", disk, "::/EFI/GIANO/%s/%s" % ("AB"[active], n))
+        except subprocess.CalledProcessError:
+            data = b""      # not there
+        if hashlib.sha256(data).digest() != want_files[n]:
             return "%s of system %s is not whole" % (n, "AB"[active])
     if uuid_at(disk, SLOT[active]) != want_uuid:
         return "system %s has no root" % "AB"[active]
