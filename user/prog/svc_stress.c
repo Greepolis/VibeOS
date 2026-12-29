@@ -207,31 +207,6 @@ static int op_map_touch_unmap(uint64_t r) {
     return 0;
 }
 
-static int op_fork_wait(uint64_t r) {
-    int code = (int)(r % 7ull);
-    int64_t child = sys3(SYS_fork, 0, 0, 0);
-    int64_t status = 0;
-    int64_t gone;
-
-    if (child < 0) {
-        say("STRESS_FAIL: fork", 0, 0);
-        return -1;
-    }
-    if (child == 0) {
-        sys3(SYS_exit, (uint64_t)code, 0, 0);
-    }
-    gone = sys3(SYS_wait4, (uint64_t)child, (uint64_t)(uintptr_t)&status, 0);
-    if (gone != child) {
-        say("STRESS_FAIL: wait4 returned the wrong pid ", (uint64_t)gone, 1);
-        return -1;
-    }
-    if (((status >> 8) & 0xff) != (int64_t)code) {
-        say("STRESS_FAIL: child exit code came back as ", (uint64_t)((status >> 8) & 0xff), 1);
-        return -1;
-    }
-    return 0;
-}
-
 /* A child that writes its own private copy of a page the parent also holds.
  * This is the copy-on-write path, which is where most of the memory bugs in
  * this kernel have lived. */
@@ -269,6 +244,40 @@ static void say_page(const char *what, const pageinfo_t *p) {
     say("STRESS_PAGE   frame=", p->frame, 1);
     say("STRESS_PAGE   owners=", p->owners, 1);
     say("STRESS_PAGE   flags=", p->flags, 1);
+}
+
+static int op_fork_wait(uint64_t r) {
+    int code = (int)(r % 7ull);
+    int64_t child = sys3(SYS_fork, 0, 0, 0);
+    int64_t status = 0;
+    int64_t gone;
+
+    if (child < 0) {
+        say("STRESS_FAIL: fork", 0, 0);
+        return -1;
+    }
+    if (child == 0) {
+        sys3(SYS_exit, (uint64_t)code, 0, 0);
+    }
+    gone = sys3(SYS_wait4, (uint64_t)child, (uint64_t)(uintptr_t)&status, 0);
+    if (gone != child) {
+        say("STRESS_FAIL: wait4 returned the wrong pid ", (uint64_t)gone, 1);
+        return -1;
+    }
+    if (((status >> 8) & 0xff) != (int64_t)code) {
+        /* Seen once (M-367): the child had exited with its code, and this read
+         * nothing. Read again, and what is behind the page: a store that went
+         * to another frame and one never made look the same from here. */
+        pageinfo_t now;
+
+        say("STRESS_FAIL: child exit code came back as ", (uint64_t)((status >> 8) & 0xff), 1);
+        page_sample((const void *)&status, &now);
+        say("STRESS_FAIL: expected ", (uint64_t)code, 1);
+        say("STRESS_FAIL: status read again ", (uint64_t)*(volatile int64_t *)&status, 1);
+        say_page("STRESS_FAIL: the page it is on", &now);
+        return -1;
+    }
+    return 0;
 }
 
 /* Does the kernel, looking at the same frame through its own mapping, see what
