@@ -1,0 +1,42 @@
+# F4 step 3 (docs/filesystems/hierarchy/f4.md): which of two systems starts.
+#
+# Target source: kernel/io/bootctl.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/io/bootctl.c scripts/dev/cases/io-bootctl.txt
+
+### a change is written over the newer copy
+--- old
+        *spare = 1u;
++++ new
+        *spare = 0u;
+
+### the sequence does not wrap
+--- old
+(int32_t)(ra.seq - rb.seq) >= 0
++++ new
+ra.seq >= rb.seq
+
+### a torn copy is believed
+--- old
+    if (in[8] != VERSION || get32(in + CRC_AT) != vibeos_partition_crc32(in, CRC_AT) ||
++++ new
+    if (in[8] != VERSION ||
+
+### a try is not counted
+--- old
+                r->tries[s]--;
++++ new
+                r->tries[s] -= 0;
+
+### a system on trial may be the one an update falls back on
+--- old
+    /* The system that is to be fallen back on has to be one that works. */
+    if (running >= VIBEOS_BOOTCTL_SLOTS || running != r->active ||
+        r->state[running] != (uint8_t)VIBEOS_SLOT_GOOD) {
++++ new
+    if (running >= VIBEOS_BOOTCTL_SLOTS || running != r->active) {
+
+### a slot half written stays good
+--- old
+    r->state[1u - running] = (uint8_t)VIBEOS_SLOT_EMPTY;
++++ new
+    r->state[1u - running] = r->state[1u - running];

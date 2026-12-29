@@ -12747,6 +12747,7 @@ int test_crash(void);
 int test_device(void);
 int test_gui(void);
 int test_vt(void);
+int test_bootctl(void);
 int test_script(void);
 int test_runq(void);
 int test_lifetime(void);
@@ -13133,6 +13134,7 @@ int main(void) {
     RUN_TEST(test_device);
     RUN_TEST(test_gui);
     RUN_TEST(test_vt);
+    RUN_TEST(test_bootctl);
     RUN_TEST(test_script);
     RUN_TEST(test_runq);
     RUN_TEST(test_lifetime);
