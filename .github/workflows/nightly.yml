@@ -1158,6 +1158,15 @@ jobs:
           bash scripts/dev/corpus-build.sh build --no-ltp
           cmake --build build --target vibeos_image
 
+      # The installer needs e2fsprogs in the image, which this job alone builds
+      # (hierarchy F4 step 3).
+      - name: Install onto a blank disk, by itself and by the questions
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          python3 scripts/dev/install-boot-test.py build
+          python3 scripts/dev/guided-install-test.py build
+
       - name: Measure the corpus
         run: |
           set -euo pipefail

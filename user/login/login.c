@@ -24,7 +24,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
-#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -33,6 +32,8 @@
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "ask.h"
 
 #define PASSWD_FILE "/etc/passwd"
 #define SHADOW_FILE "/etc/shadow"
@@ -61,67 +62,6 @@ typedef struct {
 
 static struct termios g_sane;
 static int g_have_sane;
-
-static void say(const char *s) {
-    size_t n = strlen(s);
-
-    while (n > 0) {
-        ssize_t w = write(1, s, n);
-        if (w <= 0) {
-            if (w < 0 && errno == EINTR) {
-                continue;
-            }
-            return;
-        }
-        s += w;
-        n -= (size_t)w;
-    }
-}
-
-/* A line from the terminal, without its newline. 1, or 0 at end of file. */
-static int read_line(char *buf, size_t cap) {
-    size_t n = 0;
-
-    for (;;) {
-        char c;
-        ssize_t r = read(0, &c, 1);
-
-        if (r < 0 && errno == EINTR) {
-            continue;
-        }
-        if (r <= 0) {
-            return 0;
-        }
-        if (c == '\n' || c == '\r') {
-            buf[n] = 0;
-            return 1;
-        }
-        if (n + 1 < cap) {
-            buf[n++] = c;
-        }
-    }
-}
-
-static int read_password(const char *prompt, char *buf, size_t cap) {
-    struct termios off, was;
-    int have = tcgetattr(0, &was) == 0, ok;
-
-    /* Echo off first and the prompt after: flushing what was typed after the
-     * prompt threw away a password typed the moment it appeared, and login
-     * then waited for one that had already been given. */
-    if (have) {
-        off = was;
-        off.c_lflag &= ~(tcflag_t)(ECHO | ECHOE | ECHOK);
-        off.c_lflag |= ECHONL;
-        (void)tcsetattr(0, TCSAFLUSH, &off);
-    }
-    say(prompt);
-    ok = read_line(buf, cap);
-    if (have) {
-        (void)tcsetattr(0, TCSANOW, &was);
-    }
-    return ok;
-}
 
 /* The n-th ':' field of `line`, copied. */
 static int field(const char *line, int n, char *out, size_t cap) {
@@ -246,37 +186,6 @@ static int check_password(const char *name, const char *password, account_t *a) 
 
 /* ---- the first boot ------------------------------------------------------- */
 
-static int new_hash(const char *password, char *out, size_t cap) {
-    static const char alphabet[] = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-    unsigned char r[16];
-    char setting[32];
-    const char *h;
-    size_t i = 0;
-
-    while (i < sizeof(r)) {
-        ssize_t n = getrandom(r + i, sizeof(r) - i, 0);
-        if (n < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            return 0;
-        }
-        i += (size_t)n;
-    }
-    memcpy(setting, "$6$", 3);
-    for (i = 0; i < sizeof(r); i++) {
-        setting[3 + i] = alphabet[r[i] & 63u];
-    }
-    setting[3 + sizeof(r)] = '$';
-    setting[4 + sizeof(r)] = 0;
-    h = crypt(password, setting);
-    if (!h || h[0] != '$' || strlen(h) >= cap) {
-        return 0;
-    }
-    strcpy(out, h);
-    return 1;
-}
-
 /* The whole file written beside it and renamed over it: a power cut leaves the
  * old shadow or the new one, never half of one and nobody able to log in. */
 static int shadow_store(const char *text, size_t n) {
@@ -337,7 +246,7 @@ static int first_boot_one(void) {
         }
         if (r < 0) {
             close(fd);
-            say("login: cannot read /etc/shadow\n");
+            ask_say("login: cannot read /etc/shadow\n");
             return -1;
         }
         if (r == 0) {
@@ -347,7 +256,7 @@ static int first_boot_one(void) {
     }
     if (n == sizeof(text) - 1 && read(fd, two, 1) > 0) {
         close(fd);
-        say("login: /etc/shadow is too long to rewrite\n");
+        ask_say("login: /etc/shadow is too long to rewrite\n");
         return -1;
     }
     close(fd);
@@ -370,27 +279,27 @@ static int first_boot_one(void) {
     name[mark - at] = 0;
     for (;;) {
         snprintf(prompt, sizeof(prompt), "New password for %s: ", name);
-        if (!read_password(prompt, one, sizeof(one))) {
+        if (!ask_password(prompt, one, sizeof(one))) {
             return -1;
         }
         if (strlen(one) < MIN_PASSWORD) {
-            say("At least 8 characters.\n");
+            ask_say("At least 8 characters.\n");
             continue;
         }
-        if (!read_password("Again: ", two, sizeof(two))) {
+        if (!ask_password("Again: ", two, sizeof(two))) {
             explicit_bzero(one, sizeof(one));
             return -1;
         }
         if (strcmp(one, two) == 0) {
             break;
         }
-        say("They differ.\n");
+        ask_say("They differ.\n");
     }
-    r = new_hash(one, hash, sizeof(hash));
+    r = ask_new_hash(one, hash, sizeof(hash));
     explicit_bzero(one, sizeof(one));
     explicit_bzero(two, sizeof(two));
     if (!r) {
-        say("login: could not make a password hash\n");
+        ask_say("login: could not make a password hash\n");
         return -1;
     }
     before = (size_t)(mark + 1 - text);
@@ -402,7 +311,7 @@ static int first_boot_one(void) {
     memcpy(out + before + strlen(hash), mark + 1 + strlen(FIRSTBOOT), n - before - strlen(FIRSTBOOT));
     n = before + strlen(hash) + (n - before - strlen(FIRSTBOOT));
     if (!shadow_store(out, n)) {
-        say("login: could not write the password\n");
+        ask_say("login: could not write the password\n");
         return -1;
     }
     return 1;
@@ -507,7 +416,7 @@ static void banner(void) {
         return;
     }
     if (ioctl(1, TIOCGWINSZ, &w) == 0 && w.ws_col > 0 && w.ws_col < BANNER_COLUMNS) {
-        say(":: Giano OS ::\n");
+        ask_say(":: Giano OS ::\n");
         return;
     }
     while (i < n && k + 1 < sizeof(out)) {
@@ -524,7 +433,7 @@ static void banner(void) {
         i = (size_t)(end - text) + 1;
     }
     out[k] = 0;
-    say(out);
+    ask_say(out);
 }
 
 /* The screen's colours, from the theme named in /etc/giano/theme: sixteen lines
@@ -590,7 +499,7 @@ static void become(const account_t *a) {
         }
     }
     if (setsid() < 0) {
-        say("login: cannot give the session its terminal\n");
+        ask_say("login: cannot give the session its terminal\n");
         _exit(1);
     }
     /* The console's descriptions for the session, opened now that it is a
@@ -606,7 +515,7 @@ static void become(const account_t *a) {
             int fd = open("/dev/console", O_RDWR | O_NOCTTY);
 
             if (fd < 0 || dup2(fd, 0) < 0 || dup2(fd, 1) < 0 || dup2(fd, 2) < 0) {
-                say("login: cannot open the terminal for the session\n");
+                ask_say("login: cannot open the terminal for the session\n");
                 _exit(1);
             }
             if (fd > 2) {
@@ -615,22 +524,22 @@ static void become(const account_t *a) {
         }
     }
     if (ioctl(0, TIOCSCTTY, 1) != 0) {
-        say("login: cannot give the session its terminal\n");
+        ask_say("login: cannot give the session its terminal\n");
         _exit(1);
     }
     if (initgroups(a->name, a->gid) != 0 || setgid(a->gid) != 0 || setuid(a->uid) != 0) {
-        say("login: cannot become that user\n");
+        ask_say("login: cannot become that user\n");
         _exit(1);
     }
     /* Asked rather than assumed: a process that could get root back has not
      * become the user. */
     if (getuid() != a->uid || geteuid() != a->uid || getgid() != a->gid || getegid() != a->gid ||
         (a->uid != 0 && setuid(0) == 0)) {
-        say("login: the ids did not change\n");
+        ask_say("login: the ids did not change\n");
         _exit(1);
     }
     if (chdir(a->home) != 0) {
-        say("login: no home directory, starting in /\n");
+        ask_say("login: no home directory, starting in /\n");
         if (chdir("/") != 0) {
             _exit(1);
         }
@@ -655,7 +564,7 @@ static void become(const account_t *a) {
     (void)none;
     banner();
     execv(a->shell, argv);
-    say("login: cannot run the shell\n");
+    ask_say("login: cannot run the shell\n");
     _exit(127);
 }
 
@@ -713,7 +622,7 @@ int main(void) {
     char name[64], password[128];
 
     if (getuid() != 0) {
-        say("login: only root can start a session\n");
+        ask_say("login: only root can start a session\n");
         return 1;
     }
     set_signals(SIG_IGN);
@@ -743,18 +652,18 @@ int main(void) {
             (void)tcsetattr(0, TCSAFLUSH, &g_sane);
         }
         theme();
-        say("giano login: ");
+        ask_say("giano login: ");
         /* End of file ends login, as on Linux: a closed terminal is the end
          * of it. Ctrl+D at the prompt is end of file too, and init starts
          * login again (respawn, M-153) - before that it was the end of the
          * console's logins. */
-        if (!read_line(name, sizeof(name))) {
+        if (!ask_line(name, sizeof(name))) {
             return 0;
         }
         if (!name[0]) {
             continue;
         }
-        if (!read_password("Password: ", password, sizeof(password))) {
+        if (!ask_password("Password: ", password, sizeof(password))) {
             return 0;
         }
         ok = check_password(name, password, &a);
@@ -762,7 +671,7 @@ int main(void) {
         auth_log(ok ? "accepted" : "failed", name);
         if (!ok) {
             pause_after_failure();
-            say("Login incorrect\n");
+            ask_say("Login incorrect\n");
             continue;
         }
         g_failures = 0;
@@ -771,7 +680,7 @@ int main(void) {
             become(&a);
         }
         if (child < 0) {
-            say("login: cannot start a session\n");
+            ask_say("login: cannot start a session\n");
             continue;
         }
         while (waitpid(child, 0, 0) < 0 && errno == EINTR) {

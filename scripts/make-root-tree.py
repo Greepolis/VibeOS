@@ -72,9 +72,11 @@ SYSTEM_PROGRAMS = {
     # e2fsprogs (F3 step 4): /usr/sbin is /usr/bin here (ALIASES).
     "E2FSCK.ELF": "usr/bin/e2fsck",
     "MKE2FS.ELF": "usr/bin/mke2fs",
+    "DEBUGFS.ELF": "usr/bin/debugfs",
     # The installer's table writer (hierarchy F4 step 2).
     "VGPT.ELF": "usr/bin/giano-gpt",
     "BCTL.ELF": "usr/bin/giano-bootctl",
+    "SETUP.ELF": "usr/bin/giano-setup",
     "INIT.ELF": "usr/lib/giano/init",
 }
 TEST_DIR = "usr/lib/giano/test"
@@ -170,11 +172,19 @@ fi
 # system slot A copied from their images, the data volume made here. Every
 # system has it; only an install medium has the images it copies.
 INSTALL_SCRIPT = """#!/bin/sh
-# giano-install <disk>|auto - written by make-root-tree.py (F4 step 2)
+# giano-install <disk>|auto [<answers>] - written by make-root-tree.py (F4)
+# It asks nothing: giano-setup does, and <answers> is its directory, with the
+# passwd, group and shadow of the system to be. Without it that system has root
+# alone, who chooses a password at the first boot.
 P=/usr/lib/giano/install
 say() { echo "INSTALL $*"; }
 fail() { say "failed=$1"; exit 1; }
 D=${1:-}
+A=${2:-}
+# Before the first byte is written.
+for f in passwd group shadow; do
+    [ -z "$A" ] || [ -s "$A/$f" ] || fail no_answer:$f
+done
 if [ "$D" = auto ]; then
     # The first whole disk the kernel is not using: a disk the system runs
     # from refuses a writer (EBUSY), and the log disk is labelled.
@@ -198,6 +208,7 @@ for f in esp.img system.img; do
 done
 say disk=$D
 giano-gpt "$D" /usr/lib/giano/disk-layout || fail table
+say table=ok
 case $D in *[0-9]) S=${D}p ;; *) S=$D ;; esac
 for n in 1 2 4; do
     [ -b $S$n ] || fail no_partition:$S$n
@@ -208,13 +219,40 @@ same() { sync; head -c "$(wc -c < "$1")" "$2" | cmp -s - "$1"; }
 dd if=$P/esp.img of=${S}1 bs=65536 2>/dev/null || fail esp
 same $P/esp.img ${S}1 || fail esp_differs
 say esp=ok
-dd if=$P/system.img of=${S}2 bs=65536 2>/dev/null || fail system
+# In pieces, to say how far it is.
+N=$((($(stat -c %s $P/system.img) + 1048575) / 1048576))
+i=0
+while [ $i -lt $N ]; do
+    say progress $i $N
+    dd if=$P/system.img of=${S}2 bs=1048576 skip=$i seek=$i count=16 conv=notrunc 2>/dev/null || fail system
+    i=$((i + 16))
+done
+say progress $N $N
 same $P/system.img ${S}2 || fail system_differs
 say system=ok
 # By path: BusyBox's shell runs its own applet for a bare name it has, and
 # its mke2fs makes ext2 and knows no -t.
-/usr/bin/mke2fs -q -F -t ext4 -L giano-data ${S}4 || fail data
+/usr/bin/mke2fs -q -F -t ext4 -O casefold -L giano-data ${S}4 || fail data
 say data=ok
+if [ -n "$A" ]; then
+    # Through debugfs: the kernel mounts volumes of the disk it started from.
+    # It answers 0 whatever a command came to, so everything is read back.
+    for f in passwd group shadow; do
+        echo "rm /etc/$f"
+        echo "write $A/$f /etc/$f"
+    done | debugfs -w -f - ${S}2 >/dev/null 2>&1
+    for f in passwd group shadow; do
+        debugfs -R "cat /etc/$f" ${S}2 2>/dev/null | cmp -s - "$A/$f" || fail account_file:$f
+    done
+    # The user's home, whose names are alike but for case, as in every /home:
+    # 0x40000000 is +F, beside the extents every directory has.
+    U=$(sed -n '2s/:.*//p' "$A/passwd")
+    printf 'mkdir /%s\\nsif /%s mode 040700\\nsif /%s uid 1000\\nsif /%s gid 1000\\nsif /%s flags 0x40080000\\n' \\
+        $U $U $U $U $U | debugfs -w -f - ${S}4 >/dev/null 2>&1
+    e2fsck -fn ${S}2 >/dev/null 2>&1 || fail system_unclean
+    e2fsck -fn ${S}4 >/dev/null 2>&1 || fail data_unclean
+    say accounts=ok
+fi
 sync
 say done disk=$D
 """

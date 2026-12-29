@@ -816,16 +816,30 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
 
         # login (docs/shell/s2.md), against a real C library for its crypt(),
         # and the program that drives it through a pseudo-terminal.
-        set(VIBEOS_LOGIN_SRC "${CMAKE_CURRENT_SOURCE_DIR}/user/login/login.c")
+        set(VIBEOS_LOGIN_SRC "${CMAKE_CURRENT_SOURCE_DIR}/user/login/login.c" "${CMAKE_CURRENT_SOURCE_DIR}/user/login/ask.c")
+        set(VIBEOS_ASK_H "${CMAKE_CURRENT_SOURCE_DIR}/user/login/ask.h")
         set(VIBEOS_LOGIN_BIN "${CMAKE_BINARY_DIR}/login_program")
         add_custom_command(
             OUTPUT "${VIBEOS_LOGIN_BIN}"
-            COMMAND "${VIBEOS_MUSL_GCC}" -static -O2 -o "${VIBEOS_LOGIN_BIN}" "${VIBEOS_LOGIN_SRC}"
-            DEPENDS "${VIBEOS_LOGIN_SRC}"
+            COMMAND "${VIBEOS_MUSL_GCC}" -static -O2 -o "${VIBEOS_LOGIN_BIN}" ${VIBEOS_LOGIN_SRC}
+            DEPENDS ${VIBEOS_LOGIN_SRC} "${VIBEOS_ASK_H}"
             COMMENT "Building login as a static Linux binary"
             VERBATIM
         )
         add_custom_target(vibeos_login ALL DEPENDS "${VIBEOS_LOGIN_BIN}")
+
+        # giano-setup (docs/filesystems/hierarchy/f4.md step 3): the guided
+        # installation's questions, which are login's too.
+        set(VIBEOS_SETUP_SRC "${CMAKE_CURRENT_SOURCE_DIR}/user/setup/giano_setup.c" "${CMAKE_CURRENT_SOURCE_DIR}/user/login/ask.c")
+        set(VIBEOS_SETUP_BIN "${CMAKE_BINARY_DIR}/musl_setup")
+        add_custom_command(
+            OUTPUT "${VIBEOS_SETUP_BIN}"
+            COMMAND "${VIBEOS_MUSL_GCC}" -static -O2 -o "${VIBEOS_SETUP_BIN}" ${VIBEOS_SETUP_SRC}
+            DEPENDS ${VIBEOS_SETUP_SRC} "${VIBEOS_ASK_H}"
+            COMMENT "Building giano-setup as a static Linux binary"
+            VERBATIM
+        )
+        add_custom_target(vibeos_musl_setup ALL DEPENDS "${VIBEOS_SETUP_BIN}")
 
         # vsh (docs/shell/s4.md), the native shell.
         set(VIBEOS_VSH_SRC

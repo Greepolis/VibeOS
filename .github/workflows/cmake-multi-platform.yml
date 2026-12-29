@@ -206,6 +206,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/dev/slot-boot-test.py build
+          python3 scripts/dev/setup-test.py
 
       - name: Build Importable VM Images (esp.img/.vdi/.vmdk/.iso, GCC)
         if: matrix.compiler == 'gcc'

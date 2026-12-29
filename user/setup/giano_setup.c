@@ -1,0 +1,404 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The guided installation (docs/filesystems/hierarchy/f4.md step 3): what an
+ * install medium runs in place of login.
+ *
+ * It asks; giano-install does. Nothing is written to a disk before the last
+ * question, which wants the disk's name typed, and the answers go to
+ * giano-install as arguments and files, so that a graphical one can ask them
+ * instead and run the same installation. */
+
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "../login/ask.h"
+
+#ifndef SETUP_DEV
+#define SETUP_DEV "/dev"
+#define SETUP_INSTALL "/usr/bin/giano-install"
+#define SETUP_ANSWERS "/run/giano-setup"
+#endif
+
+#define BLKGETSIZE64_ 0x80081272ul
+#define MIN_DISK_MB 2048ull          /* an ESP, two systems and some room for /home */
+#define MAX_DISKS 16
+#define MIN_PASSWORD 8u
+
+#define TITLE "\x1b[1;36m"
+#define WARN  "\x1b[1;31m"
+#define DIM   "\x1b[2m"
+#define PLAIN "\x1b[0m"
+
+typedef struct {
+    char name[32];
+    uint64_t bytes;
+    char holds[64];
+} disk_t;
+
+static disk_t g_disk[MAX_DISKS];
+static int g_disks;
+
+/* ---- the disks -------------------------------------------------------------- */
+
+/* sda, vdb: whole disks. A partition is a disk's name and a number. */
+static int is_disk_name(const char *n) {
+    return (strncmp(n, "sd", 2) == 0 || strncmp(n, "vd", 2) == 0) && n[2] >= 'a' && n[2] <= 'z' && n[3] == 0;
+}
+
+static uint64_t disk_bytes(int fd) {
+#ifdef SETUP_TEST
+    struct stat st;
+
+    return fstat(fd, &st) == 0 ? (uint64_t)st.st_size : 0u;
+#else
+    uint64_t n = 0;
+
+    return ioctl(fd, BLKGETSIZE64_, &n) == 0 ? n : 0u;
+#endif
+}
+
+static void what_it_holds(int fd, const char *name, char *out, size_t cap) {
+    static unsigned char head[65536];
+    char part[128];
+    struct stat st;
+    ssize_t n = pread(fd, head, sizeof(head), 0), i;
+    int parts = 0, k;
+
+    for (k = 1; k <= 128; k++) {
+        snprintf(part, sizeof(part), SETUP_DEV "/%s%d", name, k);
+        parts += stat(part, &st) == 0;
+    }
+    if (parts > 0) {
+        snprintf(out, cap, "%d partition%s", parts, parts == 1 ? "" : "s");
+        return;
+    }
+    if (n <= 0) {
+        snprintf(out, cap, "cannot be read");
+        return;
+    }
+    for (i = 0; i < n && head[i] == 0; i++) {
+    }
+    snprintf(out, cap, "%s", i == n ? "empty" : "data, no partitions");
+}
+
+static int by_name(const void *a, const void *b) {
+    return strcmp(((const disk_t *)a)->name, ((const disk_t *)b)->name);
+}
+
+/* Every disk that could be installed on. The one this system runs from refuses
+ * a writer, so it is never offered. */
+static void find_disks(void) {
+    DIR *d = opendir(SETUP_DEV);
+    struct dirent *e;
+
+    g_disks = 0;
+    while (d && (e = readdir(d)) != 0 && g_disks < MAX_DISKS) {
+        char path[128];
+        disk_t *k = &g_disk[g_disks];
+        int fd;
+
+        if (!is_disk_name(e->d_name)) {
+            continue;
+        }
+        snprintf(k->name, sizeof(k->name), "%.31s", e->d_name);
+        snprintf(path, sizeof(path), SETUP_DEV "/%s", k->name);
+        fd = open(path, O_RDWR);
+        if (fd < 0) {
+            continue;
+        }
+        k->bytes = disk_bytes(fd);
+        what_it_holds(fd, k->name, k->holds, sizeof(k->holds));
+        close(fd);
+        if (k->bytes >= MIN_DISK_MB << 20) {
+            g_disks++;
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+    qsort(g_disk, (size_t)g_disks, sizeof(g_disk[0]), by_name);
+}
+
+/* ---- the questions ------------------------------------------------------------ */
+
+static void title(int n, const char *what) {
+    printf("\n" TITLE "%d. %s" PLAIN "\n", n, what);
+    fflush(stdout);
+}
+
+static int ask(const char *prompt, char *out, size_t cap) {
+    fflush(stdout);
+    ask_say(prompt);
+    return ask_line(out, cap);
+}
+
+static const disk_t *ask_disk(void) {
+    char line[64];
+    int i;
+
+    for (;;) {
+        find_disks();
+        title(1, "The disk");
+        if (g_disks == 0) {
+            printf("No disk to install on: one of %llu GB or more is needed, besides the one\n"
+                   "this installation started from.\n", (unsigned long long)(MIN_DISK_MB >> 10));
+            if (!ask("Connect one and press Enter to look again. ", line, sizeof(line))) {
+                return 0;
+            }
+            continue;
+        }
+        for (i = 0; i < g_disks; i++) {
+            printf("   %d  %-5s %5llu.%llu GB  %s\n", i + 1, g_disk[i].name,
+                   (unsigned long long)(g_disk[i].bytes >> 30),
+                   (unsigned long long)((g_disk[i].bytes & 0x3FFFFFFFull) * 10u >> 30), g_disk[i].holds);
+        }
+        if (!ask("Install on which one? ", line, sizeof(line))) {
+            return 0;
+        }
+        for (i = 0; i < g_disks; i++) {
+            char number[12];
+
+            snprintf(number, sizeof(number), "%d", i + 1);
+            if (strcmp(line, number) == 0 || strcmp(line, g_disk[i].name) == 0) {
+                return &g_disk[i];
+            }
+        }
+        printf(WARN "There is no such disk in the list." PLAIN "\n");
+    }
+}
+
+/* Lower case, as every tool that reads /etc/passwd expects, and nothing that
+ * would end a field or a path. */
+static const char *bad_name(const char *n) {
+    size_t i;
+
+    if (n[0] < 'a' || n[0] > 'z') {
+        return "A name starts with a small letter.";
+    }
+    for (i = 0; n[i]; i++) {
+        if (!((n[i] >= 'a' && n[i] <= 'z') || isdigit((unsigned char)n[i]) || n[i] == '-' || n[i] == '_')) {
+            return "Small letters, digits, - and _ only.";
+        }
+    }
+    return i > 31 ? "At most 31 characters."
+           : strcmp(n, "root") == 0 ? "root is there already." : 0;
+}
+
+static int ask_hash(const char *who, char *hash, size_t cap) {
+    char one[128], two[128], prompt[80];
+    int ok = 0;
+
+    snprintf(prompt, sizeof(prompt), "Password for %s: ", who);
+    while (ask_password(prompt, one, sizeof(one))) {
+        if (strlen(one) < MIN_PASSWORD) {
+            ask_say("At least 8 characters.\n");
+            continue;
+        }
+        if (!ask_password("Again: ", two, sizeof(two))) {
+            break;
+        }
+        if (strcmp(one, two) != 0) {
+            ask_say("They differ.\n");
+            continue;
+        }
+        ok = ask_new_hash(one, hash, cap);
+        break;
+    }
+    explicit_bzero(one, sizeof(one));
+    explicit_bzero(two, sizeof(two));
+    return ok;
+}
+
+/* ---- the answers, as files giano-install copies to the new system ------------- */
+
+static int put(const char *name, const char *text, mode_t mode) {
+    char path[128];
+    size_t n = strlen(text);
+    int fd, ok;
+
+    snprintf(path, sizeof(path), SETUP_ANSWERS "/%s", name);
+    (void)unlink(path);
+    fd = open(path, O_WRONLY | O_CREAT | O_EXCL, mode);
+    if (fd < 0) {
+        return 0;
+    }
+    ok = write(fd, text, n) == (ssize_t)n;
+    return close(fd) == 0 && ok;
+}
+
+static int write_answers(const char *user, const char *root_hash, const char *user_hash) {
+    char text[640];
+
+    if (mkdir(SETUP_ANSWERS, 0700) != 0 && errno != EEXIST) {
+        return 0;
+    }
+    snprintf(text, sizeof(text),
+             "root:x:0:0:root:/root:/usr/bin/vsh\n%s:x:1000:1000::/home/%s:/usr/bin/vsh\n", user, user);
+    if (!put("passwd", text, 0644)) {
+        return 0;
+    }
+    snprintf(text, sizeof(text), "root:x:0:\n%s:x:1000:\n", user);
+    if (!put("group", text, 0644)) {
+        return 0;
+    }
+    snprintf(text, sizeof(text), "root:%s:20000:0:99999:7:::\n%s:%s:20000:0:99999:7:::\n", root_hash, user,
+             user_hash);
+    return put("shadow", text, 0600);
+}
+
+static void forget_answers(void) {
+    (void)unlink(SETUP_ANSWERS "/passwd");
+    (void)unlink(SETUP_ANSWERS "/group");
+    (void)unlink(SETUP_ANSWERS "/shadow");
+    (void)rmdir(SETUP_ANSWERS);
+}
+
+/* ---- the installation ------------------------------------------------------------- */
+
+/* What giano-install says, `INSTALL <word>[=<value>]`, as somebody reads it. */
+static const struct {
+    const char *says, *shown;
+} g_steps[] = {
+    {"disk=", "Partitioning the disk"},
+    {"table=ok", "Copying the boot files"},
+    {"esp=ok", "Copying the system"},
+    {"system=ok", "Making the volume for /home"},
+    {"data=ok", "Setting up the accounts"},
+    {"accounts=ok", "Finishing"},
+};
+#define STEPS ((int)(sizeof(g_steps) / sizeof(g_steps[0])))
+
+static int install(const char *disk) {
+    char path[128], line[256], why[128] = "it ended without saying why";
+    int p[2], done = 0, status = 0, i;
+    pid_t child;
+    FILE *in;
+
+    snprintf(path, sizeof(path), SETUP_DEV "/%s", disk);
+    if (pipe(p) != 0) {
+        return 0;
+    }
+    fflush(stdout);
+    child = fork();
+    if (child == 0) {
+        (void)dup2(p[1], 1);
+        close(p[0]);
+        close(p[1]);
+        execl(SETUP_INSTALL, "giano-install", path, SETUP_ANSWERS, (char *)0);
+        _exit(127);
+    }
+    close(p[1]);
+    in = child > 0 ? fdopen(p[0], "r") : 0;
+    while (in && fgets(line, sizeof(line), in)) {
+        const char *w = line + 8;
+        unsigned at, of;
+
+        line[strcspn(line, "\r\n")] = 0;
+        if (strncmp(line, "INSTALL ", 8) != 0) {
+            continue;
+        }
+        if (sscanf(w, "progress %u %u", &at, &of) == 2 && of > 0u && at <= of) {
+            printf("\r   [%d/%d] %s  %3u%%", 3, STEPS, g_steps[2].shown, at * 100u / of);
+            if (at == of) {
+                printf("\n");
+            }
+        } else if (strncmp(w, "failed=", 7) == 0) {
+            snprintf(why, sizeof(why), "%.120s", w + 7);
+        } else if (strncmp(w, "done ", 5) == 0) {
+            done = 1;
+        }
+        for (i = 0; i < STEPS; i++) {
+            if (strncmp(w, g_steps[i].says, strlen(g_steps[i].says)) == 0) {
+                printf("   [%d/%d] %s%s", i + 1, STEPS, g_steps[i].shown, i == 2 ? "" : "\n");
+            }
+        }
+        fflush(stdout);
+    }
+    if (in) {
+        fclose(in);
+    }
+    while (child > 0 && waitpid(child, &status, 0) < 0 && errno == EINTR) {
+    }
+    if (child > 0 && done && WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        return 1;
+    }
+    printf("\n" WARN "The installation failed: %s." PLAIN "\n"
+           "%s cannot start a system as it is now; installing on it again is safe.\n", why, disk);
+    return 0;
+}
+
+int main(void) {
+    char user[40], root_hash[160], user_hash[160], line[64];
+    const disk_t *disk;
+    const char *wrong;
+    int ok;
+
+    (void)signal(SIGINT, SIG_IGN);
+    printf("\n" TITLE "Giano OS - installation" PLAIN "\n"
+           "A few questions, then the system is put on a disk of this computer.\n"
+           DIM "Nothing is written before you confirm at the end." PLAIN "\n\n"
+           WARN "Giano OS is experimental and comes with no warranty." PLAIN " You use it at your own\n"
+           "risk: its authors are not liable for lost data or any other damage. Keep a\n"
+           "backup of anything you care about.\n");
+    disk = ask_disk();
+    if (!disk) {
+        return 0;
+    }
+    title(2, "The administrator");
+    printf("root can change everything on the system.\n");
+    if (!ask_hash("root", root_hash, sizeof(root_hash))) {
+        return 0;
+    }
+    title(3, "Your user");
+    do {
+        if (!ask("Name: ", user, sizeof(user))) {
+            return 0;
+        }
+        wrong = bad_name(user);
+        if (wrong) {
+            printf("%s\n", wrong);
+        }
+    } while (wrong);
+    if (!ask_hash(user, user_hash, sizeof(user_hash))) {
+        return 0;
+    }
+    title(4, "Summary");
+    printf("   Disk    %s, %llu GB: %s\n   User    %s\n   System  Giano OS, with room beside it for its next version\n\n"
+           WARN "Everything on %s will be erased." PLAIN "\n",
+           disk->name, (unsigned long long)(disk->bytes >> 30), disk->holds, user, disk->name);
+    snprintf(line, sizeof(line), "Type %s to install, anything else to start over: ", disk->name);
+    if (!ask(line, line, sizeof(line)) || strcmp(line, disk->name) != 0) {
+        printf("Nothing was written.\n");
+        return 0;
+    }
+    title(5, "Installing");
+    ok = write_answers(user, root_hash, user_hash);
+    if (!ok) {
+        printf(WARN "The answers could not be kept: %s." PLAIN "\n", strerror(errno));
+    } else {
+        ok = install(disk->name);
+    }
+    forget_answers();
+    if (!ok) {
+        (void)ask("Press Enter to start over. ", line, sizeof(line));
+        return 0;
+    }
+    printf("\n" TITLE "Giano OS is installed." PLAIN "\n");
+    (void)ask("Take out the installation medium and press Enter to restart. ", line, sizeof(line));
+    fflush(stdout);
+#ifndef SETUP_TEST
+    (void)kill(1, SIGTERM);     /* init restarts the machine */
+    pause();
+#endif
+    return 0;
+}

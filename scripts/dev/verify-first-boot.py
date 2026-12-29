@@ -27,7 +27,8 @@ PASSWORD = "firstboot1"
 # QEMU's sendkey names keys by where they are on a US keyboard, and the
 # machine's keyboard is Italian since 2026-11-25: '-' is the key a US
 # keyboard calls slash. Letters and digits are where they were.
-KEYS = {" ": "spc", "\n": "ret", "-": "slash"}
+KEYS = {" ": "spc", "\n": "ret", "-": "slash", ">": "shift-less"}
+KEYS.update((c, "shift-" + c.lower()) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
 def find(paths):
@@ -58,7 +59,7 @@ def slow_sync(tmp):
 
 
 class Machine:
-    def __init__(self, disk, tmp, env=None):
+    def __init__(self, disk, tmp, env=None, more=()):
         code = find(["/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_CODE.fd",
                      "/usr/share/ovmf/OVMF_CODE.fd"])
         tmpl = find(["/usr/share/OVMF/OVMF_VARS_4M.fd", "/usr/share/OVMF/OVMF_VARS.fd",
@@ -80,7 +81,9 @@ class Machine:
              "-drive", "if=pflash,format=raw,readonly=on,file=%s" % code,
              "-drive", "if=pflash,format=raw,file=%s" % vars_fd,
              "-drive", "file=%s,if=none,id=d0,format=raw" % disk,
-             "-device", "virtio-blk-pci,drive=d0,bootindex=1", "-net", "none", "-no-reboot"],
+             "-device", "virtio-blk-pci,drive=d0,bootindex=1", "-net", "none", "-no-reboot"] +
+            [a for i, d in enumerate(more, 1) for a in
+             ("-drive", "file=%s,if=none,id=d%d,format=raw" % (d, i), "-device", "virtio-blk-pci,drive=d%d" % i)],
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.serial = self.connect(ser)
         self.monitor = self.connect(mon)

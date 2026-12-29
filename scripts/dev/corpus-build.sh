@@ -35,8 +35,8 @@ command -v musl-gcc > /dev/null || { echo "corpus-build: musl-gcc not installed"
 fetch() {   # name -> path of the verified archive
     local line url sum file
     line=$(grep -E "^$1 \|" "$ROOT/tests/corpus/sources.txt") || { echo "no source $1" >&2; return 1; }
-    url=$(echo "$line" | cut -d'|' -f2 | tr -d ' ')
-    sum=$(echo "$line" | cut -d'|' -f3 | tr -d ' ')
+    url=$(echo "$line" | cut -d'|' -f2 | tr -d ' \r')
+    sum=$(echo "$line" | cut -d'|' -f3 | tr -d ' \r')
     file="$CACHE/$(basename "$url")"
     if [ ! -f "$file" ]; then
         curl -sSfL -o "$file.part" "$url" && mv "$file.part" "$file" || return 1
@@ -117,11 +117,12 @@ else
     rc=1
 fi
 
-# ---- e2fsprogs (docs/filesystems/hierarchy/f3.md step 4): e2fsck and mke2fs ----
+# ---- e2fsprogs (docs/filesystems/hierarchy/f3.md step 4): e2fsck, mke2fs, and
+# debugfs, with which giano-install writes the accounts (f4.md step 3) ----
 # Static against musl, as bash is. Its configure insists on pkg-config, for
 # libraries it then builds itself when they are not found - the same stand-in
-# LTP's gets. No FUSE, no uuidd, no debugfs: the repair path is e2fsck.
-rm -f "$OUT/e2fsck" "$OUT/mke2fs"
+# LTP's gets. No FUSE and no uuidd.
+rm -f "$OUT/e2fsck" "$OUT/mke2fs" "$OUT/debugfs"
 if f=$(fetch e2fsprogs); then
     rm -rf "$SRC/e2fsprogs" && mkdir -p "$SRC/e2fsprogs"
     tar xzf "$f" -C "$SRC/e2fsprogs"
@@ -134,11 +135,12 @@ exit 1
 ' > "$stub/pkg-config"
     chmod +x "$stub/pkg-config"
     if (cd "$d" && export PATH="$stub:$PATH" &&
-            CC=musl-gcc CFLAGS='-O2 -idirafter /usr/include -idirafter /usr/include/x86_64-linux-gnu'             LDFLAGS=-static ./configure --disable-nls --disable-fuse2fs --disable-uuidd             --disable-elf-shlibs --disable-debugfs --disable-imager --disable-resizer             --disable-defrag --without-libarchive &&
+            CC=musl-gcc CFLAGS='-O2 -idirafter /usr/include -idirafter /usr/include/x86_64-linux-gnu'             LDFLAGS=-static ./configure --disable-nls --disable-fuse2fs --disable-uuidd             --disable-elf-shlibs --disable-imager --disable-resizer             --disable-defrag --without-libarchive &&
             make -j"$(nproc)" libs && make -j"$(nproc)" -C e2fsck e2fsck &&
-            make -j"$(nproc)" -C misc mke2fs) > "$OUT/e2fsprogs.log" 2>&1; then
+            make -j"$(nproc)" -C misc mke2fs && make -j"$(nproc)" -C debugfs debugfs) > "$OUT/e2fsprogs.log" 2>&1; then
         cp "$d/e2fsck/e2fsck" "$OUT/e2fsck" && strip "$OUT/e2fsck"
         cp "$d/misc/mke2fs" "$OUT/mke2fs" && strip "$OUT/mke2fs"
+        cp "$d/debugfs/debugfs" "$OUT/debugfs" && strip "$OUT/debugfs"
         echo "corpus-build: e2fsprogs ok"
     else
         echo "corpus-build: e2fsprogs FAILED (see $OUT/e2fsprogs.log)"; rc=1

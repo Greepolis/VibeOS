@@ -17,7 +17,8 @@ root carries the system it installs in /usr/lib/giano/install:
 
 The installer (/usr/bin/giano-install, every root has it) writes the GPT from
 /usr/lib/giano/disk-layout and copies the two images into partitions 1 and 2.
---auto makes the medium's only service `giano-install auto`, so it installs
+The medium starts the guided installation, giano-setup, which asks and then runs
+giano-install. --auto makes the medium's only service `giano-install auto`, so it installs
 onto the first disk it is not using and stops: what the VirtualBox test boots.
 
 system.img is sized to what it holds, not to the slot: the slot is larger, and
@@ -107,6 +108,11 @@ def main(argv):
         os.makedirs(payload, exist_ok=True)
         shutil.copyfile(esp, os.path.join(payload, "esp.img"))
         shutil.copyfile(system, os.path.join(payload, "system.img"))
+        if not auto:
+            with open(os.path.join(live_tree, "etc", "giano", "services"), "w", newline="\n") as f:
+                f.write("# The install medium's only service: the guided installation, again and\n"
+                        "# again until one is done (make-install-image.py)\n"
+                        "setup /usr/bin/giano-setup 8 2\n")
         if auto:
             with open(os.path.join(live_tree, "etc", "giano", "services"), "w", newline="\n") as f:
                 f.write("# The install medium's only service (make-install-image.py --auto)\n"

@@ -1,0 +1,45 @@
+# F4 step 3 (docs/filesystems/hierarchy/f4.md): what the guided installation asks.
+#
+# Target source: user/setup/giano_setup.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-setup.sh" python3 scripts/dev/sabotage.py user/setup/giano_setup.c scripts/dev/cases/setup.txt build-gcc-Release
+
+### any answer to the last question installs
+--- old
+    if (!ask(line, line, sizeof(line)) || strcmp(line, disk->name) != 0) {
++++ new
+    if (!ask(line, line, sizeof(line))) {
+
+### a failed installation says it is done
+--- old
+    if (child > 0 && done && WIFEXITED(status) && WEXITSTATUS(status) == 0) {
++++ new
+    if (child > 0 && done >= 0) {
+
+### the hashes stay behind
+--- old
+    (void)unlink(SETUP_ANSWERS "/shadow");
++++ new
+
+### two passwords that differ are taken
+--- old
+        if (strcmp(one, two) != 0) {
++++ new
+        if (strcmp(one, two) != 0 && one[0] == 0) {
+
+### a name may hold a colon
+--- old
+            return "Small letters, digits, - and _ only.";
++++ new
+            continue;
+
+### a partition is offered as a disk
+--- old
+n[2] >= 'a' && n[2] <= 'z' && n[3] == 0;
++++ new
+n[2] >= 'a' && n[2] <= 'z';
+
+### everybody may read the hashes
+--- old
+    return put("shadow", text, 0600);
++++ new
+    return put("shadow", text, 0644);
