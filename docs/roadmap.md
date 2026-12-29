@@ -203,6 +203,7 @@ been checked.
   which nobody using the system sees.
 - **Not compatible**: a disk or an image made under the old name.
 
-With it the command line's new look began: a banner at login
-([s2.md](shell/s2.md)) and a prompt that says the directory
-([s4.md](shell/s4.md)).
+With it the command line got its new look, done the same day: a font, two
+themes and a banner at login ([s2.md](shell/s2.md)); a prompt in fields, colours
+while typing, suggestions, a menu for Tab, the nearest command to one mistyped,
+and `help` ([s4.md](shell/s4.md)).

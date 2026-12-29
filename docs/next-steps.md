@@ -9,18 +9,11 @@ was decided. What is still open in every register is gathered, generated, in
 
 ## Now
 
-The rebrand is done (2026-12-29; [roadmap.md](roadmap.md)). The command line
-comes next, then the installer.
+The rebrand and the command line are done (2026-12-29; [roadmap.md](roadmap.md),
+[s4.md](shell/s4.md)). `grep` in colours is left out: the guest's BusyBox has no
+option for it.
 
-1. **The command line modernised** (decided 2026-12-23) - begun 2026-12-29 with
-   the banner at login ([s2.md](shell/s2.md)) and the prompt that says the
-   directory, in `vsh` and bash ([s4.md](shell/s4.md)). Proposed for the rest,
-   to be agreed before it is written:
-   - colours while typing: a command that exists, one that does not, strings;
-   - the rest of the line suggested from the history, taken with the right arrow;
-   - the list Tab shows in columns and colours, chosen with the arrows;
-   - `ls`, `grep` and the shells' own messages in the same colours.
-2. **F4, install, verified boot and rollback** - the plan is
+1. **F4, install, verified boot and rollback** - the plan is
    [f4.md](filesystems/hierarchy/f4.md), its decisions approved 2026-12-09: A/B
    system slots and a data volume on GPT, the installer inside Giano OS, signed
    images and Secure Boot. Done: steps 1 and 2 (the layout, the unsigned
@@ -35,24 +28,24 @@ comes next, then the installer.
 
 ## Next
 
-3. **The GUI** - decided 2026-11-03: an existing Wayland compositor on a
+2. **The GUI** - decided 2026-11-03: an existing Wayland compositor on a
    minimal DRM/KMS (dumb buffers, one output) and evdev, as the README's "a
    desktop from Linux" said; extended later. The desktop and the shell stay
    ours. [ui-design/](ui-design/README.md)'s own `displayd` is set aside, its
    requirements (safe failure, observability) kept as the bar.
-4. **Windows' window system** - user32 as a client of that compositor, as
+3. **Windows' window system** - user32 as a client of that compositor, as
    Wine's Wayland driver is, and gdi32 drawing into shared buffers. Open items
    WO-101 to WO-105.
 
 ## Later
 
-5. Security, all of it (isolation, privilege, sandboxing; L9's capabilities,
+4. Security, all of it (isolation, privilege, sandboxing; L9's capabilities,
    seccomp and Landlock), and POSIX ACLs acted on: ext4 stores them since
    2026-11-16 (E4-011), and nothing yet decides a permission by one or gives
    a new file its directory's default list.
-6. The applications that manage the system.
-7. The rest of networking.
-8. System administration (L8).
+5. The applications that manage the system.
+6. The rest of networking.
+7. System administration (L8).
 
 ## Proposed by the community, to be placed
 
@@ -61,7 +54,7 @@ the order above when its prerequisites are close.
 
 - **Selectable desktop environments** (GNOME, KDE Plasma, Xfce) -
   [#153](https://github.com/Greepolis/GianoOS/discussions/153). Follows the GUI
-  (item 3): the same DRM/KMS and evdev, plus epoll, eventfd, timerfd, inotify,
+  (item 2): the same DRM/KMS and evdev, plus epoll, eventfd, timerfd, inotify,
   `SCM_RIGHTS` and memfd at the Linux ABI. Proposed plan:
   [desktop-environments.md](ui-design/desktop-environments.md).
 - **ARM64 (AArch64)** - [#154](https://github.com/Greepolis/GianoOS/discussions/154).
@@ -76,6 +69,6 @@ the order above when its prerequisites are close.
 
 ## Decisions waiting
 
-- Which Wayland compositor (item 3), chosen when that step is planned.
+- Which Wayland compositor (item 2), chosen when that step is planned.
 - The name Giano OS against the trademark registers: to be checked before the
   name is used beyond this project.
