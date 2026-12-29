@@ -586,6 +586,13 @@ static void test_guess(void) {
     check(r.e.ghost == 0, "nor inside quotes", 0);
     keys(&r, "\x15" "cat ");
     check(r.e.ghost == 0, "nor before a word begins", 0);
+    r.e.hurry = 1;
+    keys(&r, "\x15" "cat a");
+    check(r.e.ghost == 0, "nor while more keys wait", 0);
+    r.e.hurry = 0;
+    keys(&r, "l");
+    check(on_screen(&r, "p> cat alfa"), "but after the last of them", 0);
+    keys(&r, "\x15" "cat ");
     (void)vsh_hist_add(&h, "cat altro");
     r.e.hist_at = h.n;
     keys(&r, "a");

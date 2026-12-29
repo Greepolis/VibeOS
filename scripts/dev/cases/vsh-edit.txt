@@ -215,3 +215,15 @@
     ok = e->word(e->complete_user, w) != VSH_IS_NOTHING;
 +++ new
     ok = 1;
+
+### a new guess at the old one's address is taken for it
+--- old
+        e->ghost = "";
++++ new
+        e->ghost = e->ghost + 0;
+
+### suggestions are looked for while keys wait
+--- old
+    if (!e->word || e->hurry || e->searching ||
++++ new
+    if (!e->word || e->searching ||

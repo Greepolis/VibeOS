@@ -35,7 +35,8 @@ void vsh_reap(void);
 void vsh_job_init(void);
 void vsh_job_end(void);
 void vsh_init(int stop_on_error, int argc, char **argv);
-const char *vsh_builtin_name(size_t i);
+int vsh_each_command(int (*each)(void *user, const char *name), void *user);
+void vsh_forget_names(void);
 
 static vsh_hist_t g_hist;
 static char g_hist_path[PATH_MAX];
@@ -170,46 +171,24 @@ static void complete_files(const char *prefix, int only_programs, vsh_names_t *o
     closedir(d);
 }
 
+typedef struct {
+    const char *prefix;
+    vsh_names_t *out;
+} programs_t;
+
+static int add_program(void *user, const char *name) {
+    programs_t *p = (programs_t *)user;
+
+    if (strncmp(name, p->prefix, strlen(p->prefix)) == 0 && vsh_what_is(name) == VSH_IS_COMMAND) {
+        vsh_names_add(p->out, name);
+    }
+    return 0;
+}
+
 static void complete_programs(const char *prefix, vsh_names_t *out) {
-    const char *path = getenv("PATH");
-    size_t n = strlen(prefix), i;
-    const char *name;
+    programs_t p = {prefix, out};
 
-    for (i = 0; (name = vsh_builtin_name(i)) != 0; i++) {
-        if (strncmp(name, prefix, n) == 0) {
-            vsh_names_add(out, name);
-        }
-    }
-    while (path && *path) {
-        const char *end = strchr(path, ':');
-        size_t len = end ? (size_t)(end - path) : strlen(path);
-        char dir[PATH_MAX];
-
-        if (len > 0u && len < sizeof(dir)) {
-            DIR *d;
-
-            memcpy(dir, path, len);
-            dir[len] = 0;
-            if ((d = opendir(dir)) != 0) {
-                struct dirent *ent;
-
-                while ((ent = readdir(d)) != 0) {
-                    char full[PATH_MAX * 2];
-                    struct stat st;
-
-                    if (ent->d_name[0] == '.' || strncmp(ent->d_name, prefix, n) != 0) {
-                        continue;
-                    }
-                    snprintf(full, sizeof(full), "%s/%s", dir, ent->d_name);
-                    if (stat(full, &st) == 0 && S_ISREG(st.st_mode) && access(full, X_OK) == 0) {
-                        vsh_names_add(out, ent->d_name);
-                    }
-                }
-                closedir(d);
-            }
-        }
-        path = end ? end + 1 : 0;
-    }
+    (void)vsh_each_command(add_program, &p);
 }
 
 static void complete(void *user, const char *prefix, int first_word, vsh_names_t *out) {
@@ -293,6 +272,7 @@ static int edit_line(const char *prompt, vsh_sb_t *out) {
     }
     vsh_edit_begin(&e, prompt, &g_hist, columns(), complete, 0);
     vsh_edit_style(&e, word_kind, rows());
+    vsh_forget_names();
     (void)word_kind(&e, "");    /* the last line may have made or removed it */
     for (;;) {
         unsigned char c;
@@ -323,6 +303,12 @@ static int edit_line(const char *prompt, vsh_sb_t *out) {
             }
             put_all("\r\n", 2u);
             break;
+        }
+        {
+            struct pollfd more = {0, POLLIN, 0};
+
+            /* A line pasted, or typed faster than it can be looked at. */
+            e.hurry = poll(&more, 1, 0) > 0;
         }
         r = vsh_edit_feed(&e, c);
         if (r == VSH_ED_MORE) {

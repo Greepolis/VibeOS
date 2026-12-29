@@ -1408,11 +1408,6 @@ static int (*find_builtin(const char *name))(int, char **) {
     return 0;
 }
 
-/* For the line editor's Tab. 0 past the last. */
-const char *vsh_builtin_name(size_t i) {
-    return i < sizeof(g_builtins) / sizeof(g_builtins[0]) ? g_builtins[i].name : 0;
-}
-
 static func_t *find_func(const char *name) {
     func_t *f;
 
@@ -1441,9 +1436,42 @@ static const char *const g_keywords[] = {
     "break", "continue", "else", "export", "for", "func", "global", "if", "return", "set", "try", "while",
 };
 
+/* What the directories of PATH list, one name after another, each ended by a zero.
+ * Read once for a line being edited: at every key it is what makes typing slow. */
+static vsh_sb_t g_path_names;
+static int g_path_read;
+
+void vsh_forget_names(void) {
+    vsh_sb_free(&g_path_names);
+    g_path_read = 0;
+}
+
+static void read_path(const char *path) {
+    g_path_read = 1;
+    while (*path) {
+        size_t n = strcspn(path, ":");
+        vsh_sb_t dir = {0, 0, 0};
+        struct dirent *ent;
+        DIR *d;
+
+        vsh_sb_putn(&dir, path, n);
+        d = n > 0u ? opendir(dir.b) : 0;
+        vsh_sb_free(&dir);
+        while (d && (ent = readdir(d)) != 0) {
+            if (ent->d_name[0] != '.') {
+                vsh_sb_putn(&g_path_names, ent->d_name, strlen(ent->d_name) + 1u);
+            }
+        }
+        if (d) {
+            closedir(d);
+        }
+        path += n + (path[n] == ':');
+    }
+}
+
 /* Every name a command can have, until `each` says stop with non-zero. A directory
  * of PATH gives what it lists: whether each can be run is not asked. */
-static int each_command(int (*each)(void *user, const char *name), void *user) {
+int vsh_each_command(int (*each)(void *user, const char *name), void *user) {
     size_t i;
     const alias_t *a;
     const func_t *f;
@@ -1465,26 +1493,13 @@ static int each_command(int (*each)(void *user, const char *name), void *user) {
             return 1;
         }
     }
-    while (*path) {
-        size_t n = strcspn(path, ":");
-        vsh_sb_t dir = {0, 0, 0};
-        struct dirent *ent;
-        int stop = 0;
-        DIR *d;
-
-        vsh_sb_putn(&dir, path, n);
-        d = n > 0u ? opendir(dir.b) : 0;
-        vsh_sb_free(&dir);
-        while (d && !stop && (ent = readdir(d)) != 0) {
-            stop = ent->d_name[0] != '.' && each(user, ent->d_name);
-        }
-        if (d) {
-            closedir(d);
-        }
-        if (stop) {
+    if (!g_path_read) {
+        read_path(path);
+    }
+    for (i = 0; i < g_path_names.n; i += strlen(g_path_names.b + i) + 1u) {
+        if (each(user, g_path_names.b + i)) {
             return 1;
         }
-        path += n + (path[n] == ':');
     }
     return 0;
 }
@@ -1520,7 +1535,7 @@ vsh_is_t vsh_what_is(const char *name) {
     }
     vsh_sb_free(&path);
     vsh_sb_puts(&copy, name);
-    if (each_command(begins, copy.b)) {
+    if (vsh_each_command(begins, copy.b)) {
         is = VSH_IS_PART;
     }
     for (i = 0; i < sizeof(g_keywords) / sizeof(g_keywords[0]); i++) {
@@ -1592,7 +1607,8 @@ static const char *nearest_command(const char *name) {
     s.name = name;
     s.off = n < 5u ? 2u : 3u;
     s.best[0] = 0;
-    (void)each_command(nearer, &s);
+    vsh_forget_names();
+    (void)vsh_each_command(nearer, &s);
     return s.best[0] ? s.best : 0;
 }
 

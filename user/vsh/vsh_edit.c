@@ -410,6 +410,11 @@ static const char *guess_word(vsh_edit_t *e) {
     if (e->guess && e->len >= e->guess_from && strncmp(e->guess, e->b, e->len) == 0) {
         return e->guess[e->len] ? e->guess + e->len : 0;
     }
+    /* What is on the screen may be the end of the one freed here, and the next can
+     * be given the same address: whoever compares the two must find them different. */
+    if (e->ghost) {
+        e->ghost = "";
+    }
     free(e->guess);
     e->guess = copy_of(e->b);
     e->guess_from = e->len;
@@ -462,7 +467,7 @@ static int was_command(vsh_edit_t *e, const char *line) {
 static const char *suggestion(vsh_edit_t *e) {
     size_t i;
 
-    if (!e->word || e->searching || e->menu_on || e->len == 0u || e->pos != e->len || e->hist_at != e->hist->n) {
+    if (!e->word || e->hurry || e->searching || e->menu_on || e->len == 0u || e->pos != e->len || e->hist_at != e->hist->n) {
         return 0;
     }
     for (i = e->hist->n; i > 0u; i--) {

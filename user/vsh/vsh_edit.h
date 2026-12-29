@@ -72,6 +72,7 @@ typedef struct {
     size_t cls_cap;
     int pen;                /* the colour the terminal is writing in */
     const char *ghost;      /* on the screen after the cursor: the rest of a suggestion */
+    int hurry;              /* the caller's: more keys are waiting, so suggest nothing yet */
     char *guess;            /* the line with its last word finished, or a line none was found for */
     size_t guess_from;      /* how much of it was typed then */
 
