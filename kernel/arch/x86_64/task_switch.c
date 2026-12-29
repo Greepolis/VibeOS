@@ -354,7 +354,12 @@ int hw_task_set_state(int slot, vibeos_task_state_t to, const char *why) {
         return -1;
     }
     if (to == HW_TASK_READY && (from == HW_TASK_BLOCKED || from == (int)VIBEOS_TASK_SETUP)) {
-        hw_ready_note(slot);
+        /* The gate asks for these alone: see sched-ready-any-core-boot.txt. An
+         * object's own wake goes through the same call (hw_wake_named), and
+         * counted with them it hid that these had stopped (M-272). */
+        if (hw_ready_note(slot) == 2) {
+            __atomic_add_fetch(&g_ready_wakes, 1u, __ATOMIC_RELAXED);
+        }
     }
     return 0;
 }

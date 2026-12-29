@@ -189,6 +189,9 @@ static uint32_t ep_ready(vibeos_file_t *ep) {
             vibeos_file_put(s[i].file);
         }
     }
+    if (r != 0u) {
+        ks_wait_name(~0ull);   /* the entries after that one were not asked */
+    }
     return r;
 }
 

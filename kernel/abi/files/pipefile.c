@@ -17,6 +17,9 @@
 
 static uint64_t pipe_step(uint64_t left) { return left < PIPE_STEP ? left : PIPE_STEP; }
 
+/* Both ends of a pipe wait for each other and for nobody else. */
+static uint64_t pipe_name(vibeos_file_t *f) { return KS_NAME_OF((uint32_t)f->pipe); }
+
 static long pipe_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
     uint64_t got = 0;
 
@@ -36,7 +39,7 @@ static long pipe_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
             }
         }
         if (got != 0u) {
-            ks_wake_waiters();   /* a blocked writer may now have room */
+            ks_wake_name(pipe_name(f));   /* a blocked writer may now have room */
             return (long)got;
         }
         if (st == VIBEOS_PIPE_FAULT) {
@@ -55,6 +58,7 @@ static long pipe_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
             return -VIBEOS_RESTART_CALL;
         }
+        ks_wait_name(pipe_name(f));
         ks_wait_event(mark, 0);
     }
 }
@@ -73,7 +77,7 @@ static long pipe_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
 
         if (n > 0) {
             written += (uint64_t)n;
-            ks_wake_waiters();   /* a blocked reader now has data */
+            ks_wake_name(pipe_name(f));   /* a blocked reader now has data */
             continue;
         }
         /* Writing into a pipe nobody will read. Linux raises SIGPIPE and returns
@@ -97,6 +101,7 @@ static long pipe_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
             return written > 0u ? (long)written : -VIBEOS_RESTART_CALL;
         }
+        ks_wait_name(pipe_name(f));
         ks_wait_event(mark, 0);
     }
     return (long)written;
@@ -142,12 +147,15 @@ static uint32_t pipe_ready(vibeos_file_t *f) {
 }
 
 static void pipe_release(vibeos_file_t *f) {
+    uint64_t name;
+
     if (f->pipe < 0) {
         return;
     }
+    name = pipe_name(f);
     vibeos_pipe_release_end(f->pipe, f->pipe_write);
     f->pipe = -1;
-    ks_wake_waiters();
+    ks_wake_name(name);
 }
 
 const vibeos_file_ops_t vibeos_fops_pipe = {
@@ -158,6 +166,7 @@ const vibeos_file_ops_t vibeos_fops_pipe = {
     .release = pipe_release,
     .ready = pipe_ready,
     .arrivals = pipe_arrivals,
+    .wait_name = pipe_name,
 };
 
 /* The real uid, as a pipe's pages are charged: a set-user-id program spends

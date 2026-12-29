@@ -300,6 +300,7 @@ static long sem_look(void *ctx) {
     long r;
     int s;
 
+    ks_wait_name(KS_WAIT_UNNAMED);
     linux_ipc_lock();
     s = linux_ipc_slot(g_sem_obj, LINUX_IPC_SLOTS, m->id);
     if (s < 0) {

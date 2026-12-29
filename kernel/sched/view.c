@@ -132,6 +132,8 @@ void vibeos_task_print_stats(void) {
     view_hex(s->slice_went_on);
     vibeos_x86_64_serial_puts(" waits_held=0x");
     view_hex(s->waits_held);
+    vibeos_x86_64_serial_puts(" waits_named=0x");
+    view_hex(s->waits_named);
     vibeos_x86_64_serial_puts(" sleeps_held=0x");
     view_hex(s->sleeps_held);
     vibeos_x86_64_serial_puts(" slice_kept_alone=0x");

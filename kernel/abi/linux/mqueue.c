@@ -582,6 +582,7 @@ static long mq_send_look(void *ctx) {
     mq_send_t *s = (mq_send_t *)ctx;
     linux_mq_t *q = &g_mq[s->q];
 
+    ks_wait_name(KS_WAIT_UNNAMED);
     linux_ipc_lock();
     if (q->curmsgs < q->maxmsg) {
         linux_mq_msg_t **at = (q->tail && q->tail->prio >= s->m->prio) ? &q->tail->next : &q->head;
@@ -706,6 +707,7 @@ static long mq_recv_look(void *ctx) {
     mq_recv_t *s = (mq_recv_t *)ctx;
     linux_mq_t *q = &g_mq[s->q];
 
+    ks_wait_name(KS_WAIT_UNNAMED);
     linux_ipc_lock();
     if (q->head) {
         s->m = q->head;

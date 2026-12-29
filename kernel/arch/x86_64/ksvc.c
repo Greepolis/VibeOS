@@ -92,7 +92,10 @@ void ks_unlock_preemptible(vibeos_lock_t *l) { hw_spin_unlock_preemptible(l); }
 void ks_irq_off(void) { __asm__ __volatile__("cli"); }
 void ks_irq_on(void) { __asm__ __volatile__("sti"); }
 void ks_idle(void) { __asm__ __volatile__("sti; hlt" ::: "memory"); }
-void ks_block_point(void) {
+/* `held`: a wait for an event, which may have come since it was asked: it is
+ * looked for after the mark that lets the waker end the hlt, or it would be
+ * found at the next tick. */
+static void hw_block_point(const vibeos_task_t *held) {
     int cur = hw_this_cpu()->current_task;
 
     /* Waiting, for /proc's S; the dispatcher clears it when the call returns. */
@@ -105,20 +108,34 @@ void ks_block_point(void) {
      * mark is left on this one: it costs one needless wake. */
     __asm__ __volatile__("cli" ::: "memory");
     __atomic_store_n(&hw_this_cpu()->parked, 1u, __ATOMIC_SEQ_CST);
-    hw_tell_self();
-    __asm__ __volatile__("sti; hlt" ::: "memory");
+    if (held && (__atomic_load_n(&held->wait_held, __ATOMIC_SEQ_CST) == VIBEOS_WAIT_LET_GO ||
+                 __atomic_load_n(&g_wait_events, __ATOMIC_SEQ_CST) != held->wait_mark)) {
+        __asm__ __volatile__("sti" ::: "memory");
+    } else {
+        hw_tell_self();
+        __asm__ __volatile__("sti; hlt" ::: "memory");
+    }
     __atomic_store_n(&hw_this_cpu()->parked, 0u, __ATOMIC_RELEASE);
 }
-void ks_wait_tick(void) { ks_block_point(); }
+void ks_block_point(void) { hw_block_point(0); }
+void ks_wait_tick(void) { hw_block_point(0); }
 
 uint32_t ks_wait_mark(void) {
     int cur = hw_current_task();
 
     if (cur >= 0) {
         g_tasks[cur].id.wait_no_later = 0;
+        g_tasks[cur].id.wait_names = 0;
         __atomic_store_n(&g_tasks[cur].id.wait_held, (uint8_t)VIBEOS_WAIT_ARMED, __ATOMIC_SEQ_CST);
     }
     return __atomic_load_n(&g_wait_events, __ATOMIC_SEQ_CST);
+}
+void ks_wait_name(uint64_t names) {
+    int cur = hw_current_task();
+
+    if (cur >= 0) {
+        g_tasks[cur].id.wait_names |= names;
+    }
 }
 void ks_wait_no_later(uint64_t tick) {
     int cur = hw_current_task();
@@ -162,7 +179,7 @@ void ks_wait_event(uint32_t mark, uint64_t until) {
         __atomic_add_fetch(&vibeos_task_stats()->waits_held, 1u, __ATOMIC_RELAXED);
     }
     do {
-        ks_block_point();
+        hw_block_point(t);
     } while (__atomic_load_n(&g_wait_events, __ATOMIC_SEQ_CST) == mark && g_timer_ticks < end &&
              !hw_signal_interrupts(cur) && __atomic_load_n(&t->wait_held, __ATOMIC_ACQUIRE) != VIBEOS_WAIT_LET_GO);
     __atomic_store_n(&t->wait_held, (uint8_t)VIBEOS_WAIT_LET_GO, __ATOMIC_RELEASE);
@@ -212,6 +229,7 @@ int ks_others_runnable(void) {
     return 0;
 }
 void ks_wake_waiters(void) { hw_wake_parked(); }
+void ks_wake_name(uint64_t name) { hw_wake_named(name); }
 int ks_signal_interrupts(int slot) { return hw_signal_interrupts(slot); }
 int ks_signal_raise(int slot, uint32_t sig) { return hw_signal_raise(slot, sig); }
 int ks_task_nice(int slot) { return vibeos_sched_policy_nice((uint32_t)slot); }

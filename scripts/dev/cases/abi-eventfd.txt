@@ -42,6 +42,7 @@
         if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
             return -VIBEOS_RESTART_CALL;
         }
+        ks_wait_name(event_name(f));
         ks_wait_event(mark, 0);
     }
 }

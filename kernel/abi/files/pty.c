@@ -185,6 +185,7 @@ static long master_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
 
     if (len == 0u) {
         return 0;
+    ks_wait_name(KS_WAIT_UNNAMED);
     }
     for (;;) {
         uint32_t mark = ks_wait_mark(), n = 0;

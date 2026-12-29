@@ -103,6 +103,7 @@ void kf_next_sp(uint64_t sp);
 /* How many times the kernel has told the waiting cores to look again. */
 uint32_t kf_marks(void);   /* looks taken by waits for an event */
 uint32_t kf_wakes(void);
+uint64_t kf_last_name(void);   /* of the last object said to have changed by name */
 /* Once: something changes after a wait's look, as it asks about signals. */
 void kf_wake_after_look(void);
 uint32_t kf_waits_cut(void);   /* waits that ended before they began, for a change since the mark */

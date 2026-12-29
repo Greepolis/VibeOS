@@ -657,10 +657,11 @@ int hw_task_alloc_for_user(const char *what);
 void hw_task_release(int i);
 void hw_keyboard_wake(void);
 void hw_wake_parked(void);
-void hw_ready_note(int slot);   /* a task may run again: the core that can take it is told */
+int hw_ready_note(int slot);   /* a task may run again: the core that can take it is told */
 extern uint64_t g_ready_wakes;
 /* How many times something a task may be waiting for has happened (#122). */
 extern volatile uint32_t g_wait_events;
+void hw_wake_named(uint64_t name);   /* ks_wake_name */
 void hw_wait_note(void);   /* one more, and a core for each task held for it */
 extern uint64_t g_core_wakes;
 int hw_console_getc(void);          /* next console byte, or -1 if none yet */

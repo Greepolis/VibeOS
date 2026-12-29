@@ -455,6 +455,7 @@ static long futex_sleep(uint32_t leader, uint64_t deadline, uint64_t addr) {
             if (ks_ticks() >= deadline) {
                 break;
             }
+            ks_wait_name(KS_WAIT_UNNAMED);
             ks_wait_event(mark, deadline);   /* futex_wake_one lets go of it */
         } else {
             ks_block_point();

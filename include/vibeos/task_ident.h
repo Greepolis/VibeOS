@@ -155,6 +155,7 @@ typedef struct vibeos_task {
 #define VIBEOS_WAIT_ASLEEP 4u    /* only for `wait_until` or a signal: no event is for it */
     volatile uint8_t wait_held;
     uint32_t wait_mark;
+    uint64_t wait_names;     /* what its look asked (ks_wait_name); 0: it did not say */
     uint64_t wait_until;
     uint64_t wait_no_later;  /* the soonest a look found time itself would change its answer; 0 none */
 

@@ -26,6 +26,7 @@ uint32_t linux_revents(vibeos_file_t *f, uint32_t events) {
     uint32_t r = f->ops->ready ? f->ops->ready(f) : (VIBEOS_READY_IN | VIBEOS_READY_OUT);
     uint32_t got = 0;
 
+    ks_wait_name(f->ops->wait_name ? f->ops->wait_name(f) : KS_WAIT_UNNAMED);
     if (r & VIBEOS_READY_IN) {
         got |= events & (LINUX_POLLIN | LINUX_POLLRDNORM);
     }

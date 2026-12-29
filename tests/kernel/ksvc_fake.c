@@ -1091,7 +1091,29 @@ void ks_breathe(void) { g_breaths++; }
 uint32_t kf_breaths(void) { return g_breaths; }
 static uint32_t g_wakes;
 void ks_wake_waiters(void) { g_wakes++; }
-uint32_t kf_wakes(void) { return g_wakes; }
+static uint32_t g_named;
+static uint64_t g_last_name;
+uint64_t kf_last_name(void) { return g_last_name; }
+uint32_t kf_wakes(void) { return g_wakes + g_named; }
+void ks_wait_name(uint64_t names) {
+    if (g_cur >= 0) {
+        g_t[g_cur].id.wait_names |= names;
+    }
+}
+void ks_wake_name(uint64_t name) {
+    uint32_t i;
+
+    g_named++;
+    g_last_name = name;
+    for (i = 0; i < KF_SLOTS; i++) {
+        vibeos_task_t *t = &g_t[i].id;
+
+        if (t->wait_held == VIBEOS_WAIT_ARMED ||
+            (t->wait_held == VIBEOS_WAIT_HELD && (t->wait_names == 0u || (t->wait_names & name) != 0u))) {
+            t->wait_held = VIBEOS_WAIT_LET_GO;
+        }
+    }
+}
 /* A wait for an event, held as the machine holds it: nobody looks again before
  * a wake, a signal, the end, or a tenth of a second. With no end to it and
  * nothing that time will do, it is a wait to be reported, as ks_block_point's. */
@@ -1101,6 +1123,7 @@ uint32_t ks_wait_mark(void) {
     g_marks++;
     if (g_cur >= 0) {
         g_t[g_cur].id.wait_no_later = 0;
+        g_t[g_cur].id.wait_names = 0;
         g_t[g_cur].id.wait_held = VIBEOS_WAIT_ARMED;
     }
     return g_wakes;
@@ -1116,9 +1139,12 @@ void ks_wait_event(uint32_t mark, uint64_t until) {
     uint64_t end = g_ticks_v + ks_hz() / 10u;
     uint64_t soon = g_cur >= 0 ? g_t[g_cur].id.wait_no_later : 0u;
 
-    if (g_wakes != mark) {
+    if (g_wakes != mark || (g_cur >= 0 && g_t[g_cur].id.wait_held == VIBEOS_WAIT_LET_GO)) {
         g_cut++;
         return;   /* something has happened already, as the machine says it */
+    }
+    if (g_cur >= 0) {
+        g_t[g_cur].id.wait_held = VIBEOS_WAIT_HELD;
     }
     if (until == 0u && soon == 0u) {
         ks_block_point();
@@ -1506,6 +1532,7 @@ int ks_umount(const char *path) {
         mnt = 0;
     }
     r = vibeos_fs_umount(path);
+    r = r == -VIBEOS_EAGAIN ? -VIBEOS_EBUSY : r;   /* the machine waits first */
     if (r == 0 && mnt == &g_kf_mtmpfs_mnt) {
         vibeos_fs_unmount(mnt);
         vibeos_tmpfs_destroy(&g_kf_mtmpfs);
@@ -1532,7 +1559,6 @@ void ks_mm_lock(vibeos_procstate_t *ps) { ps->mm->mm_busy = 1u; }
 uint64_t ks_mm_lock_exiting(vibeos_procstate_t *ps) {
     ks_mm_lock(ps);
     return 0;
-    r = r == -VIBEOS_EAGAIN ? -VIBEOS_EBUSY : r;   /* the machine waits first */
 }
 void ks_mm_unlock_exiting(vibeos_procstate_t *ps, uint64_t was) {
     (void)was;

@@ -1,0 +1,11 @@
+# A pipe's change reaches who waits for that pipe (M-272). Without it each wait
+# goes to its bound, a tenth of a second. Expect no_wait_ended_by_its_own_object.
+#
+# Target source: kernel/arch/x86_64/task_life.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/task_life.c scripts/dev/cases/sched-wait-named-boot.txt
+
+### a wait does not hear its own object
+--- old
+                (t->wait_names == 0u || (t->wait_names & name) != 0u))) {
++++ new
+                (name & t->wait_names) == ~0ull)) {

@@ -2762,6 +2762,9 @@ def main():
             msh = re.search(r"sleeps_held=0x([0-9a-f]{16})", text)
             if msh is None or int(msh.group(1), 16) == 0:
                 problems.append("no_sleep_was_held")
+            mwn = re.search(r"waits_named=0x([0-9a-f]{16})", text)
+            if mwn is None or int(mwn.group(1), 16) == 0:
+                problems.append("no_wait_ended_by_its_own_object")
             mhd = re.search(r"\[HW\] HARDENING canary=0x([0-9a-f]{16}) smep_cpus=0x([0-9a-f]{16}) "
                             r"umip_cpus=0x([0-9a-f]{16})", text)
             if mhd is None or int(mhd.group(1), 16) != 1 or \

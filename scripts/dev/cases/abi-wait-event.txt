@@ -16,3 +16,15 @@
         ks_wait_event(mark, deadline);
 +++ new
         ks_wait_event(mark, deadline != 0u ? deadline + 50u : 0u);
+
+### a poll does not say which object it asked (M-272)
+--- old
+    ks_wait_name(f->ops->wait_name ? f->ops->wait_name(f) : KS_WAIT_UNNAMED);
++++ new
+    ks_wait_name(~0ull);
+
+### a poll says nothing of the objects that tell by name (M-272)
+--- old
+    ks_wait_name(f->ops->wait_name ? f->ops->wait_name(f) : KS_WAIT_UNNAMED);
++++ new
+    ks_wait_name(KS_WAIT_UNNAMED);

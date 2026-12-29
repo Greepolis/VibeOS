@@ -16,6 +16,8 @@
  * it is refused outright, as Linux's eventfd_write refuses ULLONG_MAX. */
 #define EVENT_MAX 0xfffffffffffffffeull
 
+static uint64_t event_name(vibeos_file_t *f) { return KS_NAME_OF((uintptr_t)f / sizeof(*f)); }
+
 static long event_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
     if (len < 8u) {
         return -VIBEOS_EINVAL;
@@ -30,7 +32,7 @@ static long event_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
                                              __ATOMIC_ACQUIRE)) {
                 continue;   /* somebody else read or wrote meanwhile: look again */
             }
-            ks_wake_waiters();   /* a writer may have room now */
+            ks_wake_name(event_name(f));   /* a writer may have room now */
             if (vibeos_uaccess_copy((void *)(uintptr_t)buf, &take, sizeof(take)) != 0) {
                 /* Given back: the count is not lost to a buffer that could not
                  * take it. */
@@ -53,6 +55,7 @@ static long event_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
             return -VIBEOS_RESTART_CALL;
         }
+        ks_wait_name(event_name(f));
         ks_wait_event(mark, 0);
     }
 }
@@ -79,7 +82,7 @@ static long event_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
                 continue;
             }
             __atomic_add_fetch(&f->happened, 1u, __ATOMIC_ACQ_REL);   /* for an edge (file.h) */
-            ks_wake_waiters();   /* a reader may have something now */
+            ks_wake_name(event_name(f));   /* a reader may have something now */
             return 8;
         }
         if (__atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & VIBEOS_O_NONBLOCK) {
@@ -88,6 +91,7 @@ static long event_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
         if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
             return -VIBEOS_RESTART_CALL;
         }
+        ks_wait_name(event_name(f));
         ks_wait_event(mark, 0);
     }
 }
@@ -114,6 +118,7 @@ const vibeos_file_ops_t vibeos_fops_eventfd = {
     .write = event_write,
     .stat = event_stat,
     .ready = event_ready,
+    .wait_name = event_name,
 };
 
 vibeos_file_t *vibeos_open_eventfd(uint64_t count, uint32_t event_flags, uint32_t flags) {

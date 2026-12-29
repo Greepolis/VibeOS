@@ -3536,6 +3536,9 @@ static void t_event_loops(void) {
 }
 
 /* ---- L4 steps 2 to 4: eventfd, timerfd, signalfd ------------------------------------ */
+static uint64_t g_say_name;
+static void say_name(void) { ks_wake_name(g_say_name); }
+
 static void t_event_fds(void) {
     int me = fresh(83);   /* first: it empties the user arena the allocations below come from */
     uint64_t v8 = kf_ualloc(8), its = kf_ualloc(32), old = kf_ualloc(32), mask = kf_ualloc(8);
@@ -3628,6 +3631,38 @@ static void t_event_fds(void) {
         expect(SYS3(7, pf, 1, 1000) == 0 && ks_ticks() - t0 >= 100u && ks_ticks() - t0 <= 102u,
                "a poll with nothing to report ends when its time is up");
         expect(kf_marks() - looks <= 13u, "looking ten times a second at most");
+    }
+    /* And only when it has happened to what it looks at (M-272). */
+    {
+        uint64_t mine, other;
+        long e2 = SYS2(290, 0, 2048), ep = SYS1(291, 0);
+        linux_epoll_event_t *ev = (linux_epoll_event_t *)kf_uptr(its);
+        uint32_t k, looks[4];
+
+        *v = 1;
+        (void)SYS3(1, (uint64_t)e2, v8, 8);
+        other = kf_last_name();
+        *v = 1;
+        (void)SYS3(1, (uint64_t)efd, v8, 8);
+        mine = kf_last_name();
+        (void)SYS3(0, (uint64_t)efd, v8, 8);
+        ev->events = 1;
+        ev->data = 0;
+        expect(e2 >= 0 && ep >= 0 && mine != other && SYS4(233, (uint64_t)ep, 1, (uint64_t)efd, its) == 0,
+               "two objects, two names");
+        p->fd = (int32_t)efd;
+        p->events = 1;
+        for (k = 0; k < 4u; k++) {
+            g_say_name = (k & 1u) ? mine : other;
+            looks[k] = kf_marks();
+            kf_on_wait(say_name);
+            expect((k < 2u ? SYS3(7, pf, 1, 40) : SYS4(232, (uint64_t)ep, its, 1, 40)) == 0, "neither is ready");
+            looks[k] = kf_marks() - looks[k];
+        }
+        expect(looks[0] == 2u && looks[1] == 3u, "a poll looks again for its own, not for another's");
+        expect(looks[2] == 2u && looks[3] == 3u, "and so does an epoll");
+        (void)SYS1(3, (uint64_t)ep);
+        (void)SYS1(3, (uint64_t)e2);
     }
     memset(kf_uptr(its), 0, 32);
     it[3] = 1000000000;

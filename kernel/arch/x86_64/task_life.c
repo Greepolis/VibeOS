@@ -1381,7 +1381,7 @@ uint64_t g_core_wakes;
  *
  * A waiter that looked just before the change and parks just after this misses
  * it and looks at its next tick, which is what all of them did before. */
-uint32_t hw_end_parks(void) {
+static uint32_t hw_end_parks_but(int held) {
     uint64_t rflags;
     uint32_t i, me, woken = 0;
 
@@ -1393,6 +1393,7 @@ uint32_t hw_end_parks(void) {
         uint32_t one = 1u;
 
         if (i != me && g_cpus[i].online && __atomic_load_n(&g_cpus[i].parked, __ATOMIC_ACQUIRE) == 1u &&
+            !(held && hw_core_waits(i)) &&
             __atomic_compare_exchange_n(&g_cpus[i].parked, &one, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
             woken++;
             vibeos_x86_64_lapic_ipi_one(g_cpus[i].lapic_id, 0xFDu);
@@ -1403,6 +1404,7 @@ uint32_t hw_end_parks(void) {
     }
     return woken;
 }
+uint32_t hw_end_parks(void) { return hw_end_parks_but(0); }
 
 volatile uint32_t g_wait_events;
 
@@ -1470,9 +1472,6 @@ static int hw_tell_core(int slot, uint32_t me, uint32_t want, int lend) {
         }
         if (__atomic_load_n(&g_cpus[i].parked, __ATOMIC_ACQUIRE) == want &&
             __atomic_compare_exchange_n(&g_cpus[i].parked, &seen, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-            if (want == 2u || lend) {   /* the gate asks for these: see sched-ready-any-core-boot.txt */
-                __atomic_add_fetch(&g_ready_wakes, 1u, __ATOMIC_RELAXED);
-            }
             vibeos_x86_64_lapic_ipi_one(g_cpus[i].lapic_id, 0xFDu);
             return 1;
         }
@@ -1493,23 +1492,55 @@ uint64_t g_cores_lent;
  * task with nothing to look at. None of those either: the next tick anywhere,
  * as before. The caller usually holds the scheduler's lock, which the core told
  * then waits for; it is let go a few lines later. */
-void hw_ready_note(int slot) {
+int hw_ready_note(int slot) {
     uint64_t rflags;
     uint32_t me;
+    int told = 0;
 
     if (g_tasks[slot].id.is_idle) {
-        return;
+        return 0;
     }
     __asm__ __volatile__("pushfq; popq %0; cli" : "=r"(rflags)::"memory");
     me = hw_this_cpu()->index;
     if (g_tasks[slot].on_cpu) {
-        (void)hw_tell_core(slot, me, 1u, 0);
-    } else if (!hw_tell_core(slot, me, 2u, 0)) {
-        (void)hw_tell_core(slot, me, 1u, 1);
+        told = hw_tell_core(slot, me, 1u, 0);
+    } else if (hw_tell_core(slot, me, 2u, 0) || hw_tell_core(slot, me, 1u, 1)) {
+        told = 2;
     }
     if (rflags & 0x200ull) {
         __asm__ __volatile__("sti" ::: "memory");
     }
+    return told;   /* 1: the core it still had; 2: another */
+}
+
+/* The object called `name` changed (M-272). Whoever waits for something else is
+ * left alone: held off its core, or with its core in hlt. A wait not begun yet
+ * is let go of whatever it asked - it has not finished saying - and one that is
+ * not held by the scheduler looks again, as after hw_wake_parked. */
+void hw_wake_named(uint64_t name) {
+    uint32_t i, woken = 0;
+
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);   /* the change is seen, or its waiter is */
+    for (i = 0; i < (uint32_t)VIBEOS_HW_MAX_TASKS; i++) {
+        vibeos_task_t *t = &g_tasks[i].id;
+        uint8_t how = __atomic_load_n(&t->wait_held, __ATOMIC_SEQ_CST);
+
+        while (how == VIBEOS_WAIT_ARMED ||
+               ((how == VIBEOS_WAIT_HELD || how == VIBEOS_WAIT_UNHELD) &&
+                (t->wait_names == 0u || (t->wait_names & name) != 0u))) {
+            uint8_t was = how;
+
+            if (__atomic_compare_exchange_n(&t->wait_held, &how, (uint8_t)VIBEOS_WAIT_LET_GO, 0,
+                                            __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+                if (was != VIBEOS_WAIT_ARMED) {
+                    __atomic_add_fetch(&vibeos_task_stats()->waits_named, 1u, __ATOMIC_RELAXED);
+                    woken += hw_ready_note((int)i) == 1 ? 1u : 0u;
+                }
+                break;
+            }
+        }
+    }
+    __atomic_add_fetch(&g_core_wakes, woken + hw_end_parks_but(1), __ATOMIC_RELAXED);
 }
 
 void hw_wake_parked(void) {
@@ -2376,6 +2407,7 @@ int hw_stop_self(int slot, int alone) {
     }
     if (stop) {
         t->id.signal_stopped = 1;
+        t->id.stop_passed = 1;
         (void)hw_task_set_state(slot, HW_TASK_BLOCKED, __func__);
         HW_TASK_MARK(slot, ready_by, "sigstop");
     }
@@ -2407,7 +2439,6 @@ void hw_thread_unsuspend(int slot) {
  * user space - so a task blocked in a futex, on a pipe, in waitpid or in a
  * console read was moved to READY by hw_signal_raise, ran, and went straight
  * back to sleep. kill -9 could not end a process waiting on a pipe, and
-        t->id.stop_passed = 1;
  * exit_group could not end a sibling waiting on anything but the exiting
  * thread's own join. The Ctrl-C case file had already recorded that delivery
  * to a blocked process had never been observed by any test.
@@ -2649,6 +2680,7 @@ int hw_task_hold_while_stopped(void) {
     if (cur < 0 || cur >= VIBEOS_HW_MAX_TASKS || !g_tasks[cur].id.is_user) {
         return 0;
     }
+    passed = g_tasks[cur].id.stop_passed != 0u;
     for (;;) {
         hw_spin_lock_named(&g_sched_lock, __func__);
         stopped = g_tasks[cur].id.signal_stopped != 0u;
@@ -2681,7 +2713,6 @@ int hw_signal_take(int task_index, uint32_t sig, vibeos_siginfo_t *out) {
     if (task_index < 0 || task_index >= VIBEOS_HW_MAX_TASKS || sig == 0u || sig > VIBEOS_HW_SIG_MAX) {
         return 0;
     }
-    passed = g_tasks[cur].id.stop_passed != 0u;
     t = &g_tasks[task_index];
     hw_spin_lock_named(&t->sig_lock, __func__);
     if (t->id.sig_pending & (1ull << sig)) {

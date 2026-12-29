@@ -418,6 +418,7 @@ static long msg_send_look(void *ctx) {
     long r;
     int s;
 
+    ks_wait_name(KS_WAIT_UNNAMED);
     linux_ipc_lock();
     s = linux_ipc_slot(g_msg_obj, LINUX_IPC_SLOTS, m->id);
     if (s < 0) {
@@ -545,6 +546,7 @@ static long msg_recv_look(void *ctx) {
     long r;
     int s, k;
 
+    ks_wait_name(KS_WAIT_UNNAMED);
     linux_ipc_lock();
     s = linux_ipc_slot(g_msg_obj, LINUX_IPC_SLOTS, m->id);
     if (s < 0) {

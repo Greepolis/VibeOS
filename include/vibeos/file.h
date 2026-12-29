@@ -144,6 +144,9 @@ typedef struct vibeos_file_ops {
      * entry is always ready for both, which is true of a file on a
      * filesystem and is what Linux assumes of a file that cannot say. */
     uint32_t (*ready)(vibeos_file_t *f);
+    /* The name its changes are told by (ks_wake_name), if they are; a type
+     * without the entry tells whoever waits. */
+    uint64_t (*wait_name)(vibeos_file_t *f);
     /* A count that moves each time something arrives for this description's
      * reader, kept on the object both ends share - the writer of a pipe, a
      * socket or a terminal holds another description, so it cannot move

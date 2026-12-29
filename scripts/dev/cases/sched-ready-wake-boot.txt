@@ -6,5 +6,6 @@
 
 ### a task made ready waits for somebody's tick, as it was
 --- old
-        hw_ready_note(slot);
+        if (hw_ready_note(slot) == 2) {
 +++ new
+        if (0) {

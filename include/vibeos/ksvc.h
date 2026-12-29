@@ -157,6 +157,15 @@ void ks_wait_event(uint32_t mark, uint64_t until);
  * tenth of a second at most is slept at a time - so the caller looks again. */
 void ks_wait_until(uint64_t tick);
 void ks_wake_waiters(void);            /* data, room or an end of file appeared    */
+/* The same, for one object, by name: only the waits whose look asked it, and
+ * those that did not say what they asked, look again (M-272). A look says what
+ * it asked with ks_wait_name, each time: the names of the objects whose changes
+ * are told with ks_wake_name, and KS_WAIT_UNNAMED for any other. Two objects
+ * may share a name; that costs a look. */
+#define KS_WAIT_UNNAMED (1ull << 63)
+#define KS_NAME_OF(n) (1ull << ((uint64_t)(n) % 63u))
+void ks_wait_name(uint64_t names);
+void ks_wake_name(uint64_t name);
 int ks_signal_interrupts(int slot);    /* must a wait end, for a signal?           */
 int ks_signal_raise(int slot, uint32_t sig);   /* from the kernel           */
 /* Raise with a reason. A signal already pending keeps the reason it came with
