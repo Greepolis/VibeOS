@@ -148,11 +148,11 @@ int main(void) {
     type(m, "vibe\n");
     NEED(until(m, "Password: "), "no password prompt for the real login");
     type(m, "vibeos\n");
-    NEED(until(m, ":: Giano OS ::   v"), "no banner before the user's shell");
-    NEED(strstr(g_seen, "\\____|___/_/"), "the banner's drawing is not there");
-    NEED(until(m, " MB\r\n") && strstr(g_seen, "x86_64, ") && !strstr(g_seen, "${") && g_seen[0] != '?',
+    NEED(until(m, "  v0"), "no banner before the user's shell");
+    NEED(strstr(g_seen, "\xe2\x96\x88\xe2\x96\x84\xe2\x96\x88 \xe2\x96\x88 "), "the banner's drawing is not there");
+    NEED(until(m, " MB  ") && strstr(g_seen, " x86_64  ") && until(m, "one system.\r\n") && !strstr(g_seen, "${") && g_seen[0] != '?',
          "the banner does not say what the machine is");
-    NEED(until(m, "m>\x1b[0m "), "the user's shell did not start");
+    NEED(until(m, "m\xe2\x9d\xaf\x1b[0m "), "the user's shell did not start");
     type(m, "echo U_$(id -u)_G_$(id -g)_P_$(pwd)_H_${HOME}_L_%LEAK%; cat /etc/shadow 2>/dev/null; echo SHADOW_RC_$?; echo DONE_$((3*3))\n");
     NEED(until(m, "DONE_9"), "the session did not run the command");
     NEED(strstr(g_seen, "U_1000_G_1000_P_/home/vibe"), "the wrong ids or directory");
@@ -171,11 +171,18 @@ int main(void) {
     type(m, "root\n");
     NEED(until(m, "Password: "), "no password prompt for root");
     type(m, "vibeos\n");
-    NEED(until(m, ":: Giano OS ::\r\n") && !strstr(g_seen, "____"), "a narrow terminal was given the drawing");
+    NEED(until(m, ":: Giano OS ::\r\n") && !strstr(g_seen, "\xe2\x96\x88"), "a narrow terminal was given the drawing");
     NEED(until(m, "m#\x1b[0m "), "root's shell did not start");
     type(m, "echo R_$(id -u)_P_$(pwd); echo DONE_$((2+2))\n");
     NEED(until(m, "DONE_4"), "root's session did not run the command");
     NEED(strstr(g_seen, "R_0_P_/root"), "root has the wrong ids or directory");
+    if (access("/usr/bin/bash", X_OK) == 0) {   /* a build without the corpus has none */
+        type(m, "cd /usr/lib; bash\n");
+        NEED(until(m, "\x1b[96;48;5;236m /usr/lib \x1b[0m\x1b[1;31m\x1b[0m \x1b[1;33m#\x1b[0m "),
+             "bash does not say its directory");
+        type(m, "exit\n");
+        NEED(until(m, "m#\x1b[0m "), "bash did not give the terminal back");
+    }
     type(m, "exit\n");
     NEED(until(m, "login: "), "root's logout did not come back");
 

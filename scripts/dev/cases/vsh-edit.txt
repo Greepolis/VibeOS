@@ -98,9 +98,9 @@
 
 ### a directory's name reaches the terminal as it is
 --- old
-        dir[k++] = (unsigned char)*cwd < 0x20u || *cwd == 0x7f ? '?' : *cwd;
+        out[k++] = (unsigned char)*s < 0x20u || *s == 0x7f ? '?' : *s;
 +++ new
-        dir[k++] = *cwd;
+        out[k++] = *s;
 
 ### a long directory is cut inside a character
 --- old
@@ -108,8 +108,16 @@
 +++ new
             } while (0);
 
-### a failed command leaves the mark as it was
+### a failed command's status is not said
 --- old
-failed ? "\x1b[1;31m" : "\x1b[1;33m"
+    if (status != 0) {
+        snprintf(code
 +++ new
-failed ? "\x1b[1;33m" : "\x1b[1;33m"
+    if (status < 0) {
+        snprintf(code
+
+### a narrow terminal is given the user's name too
+--- old
+    if (cols >= 50u) {
++++ new
+    if (cols >= 5u) {

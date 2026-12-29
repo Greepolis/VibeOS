@@ -7,3 +7,9 @@
 w.ws_col > 0 && w.ws_col < BANNER_COLUMNS
 +++ new
 w.ws_col > 0 && w.ws_col < BANNER_COLUMNS - 40u
+
+### bash is given no prompt
+--- old
+    setenv("PS1", a->uid == 0
++++ new
+    setenv("PS2", a->uid == 0

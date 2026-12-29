@@ -28,7 +28,7 @@ static int g_m = -1;
 static pid_t g_shell = -1;
 static char g_buf[65536];
 static size_t g_len, g_at;
-static const char *g_prompt = "m>\x1b[0m ";    /* root's ends in # */
+static const char *g_prompt = "m\xe2\x9d\xaf\x1b[0m ";    /* root's ends in # */
 
 static void fail(const char *what) {
     char line[160];

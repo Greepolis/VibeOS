@@ -63,12 +63,13 @@ typedef struct {
     void *complete_user;
 } vsh_edit_t;
 
-#define VSH_PROMPT_MAX 192u
+#define VSH_PROMPT_MAX 288u
 
-/* The prompt: the directory, then `>`, or `#` for root. With `colour` the
- * directory has its own and the mark is red after a command that failed. A
+/* The prompt: the directory, then `>`, or `#` for root. With `colour`, on their
+ * own grounds: the user's name, the directory, and the status of a command that
+ * failed, then an angle for the mark. A
  * directory longer than half of `cols` keeps its end, behind "...". */
-void vsh_prompt(char *out, size_t cap, const char *cwd, size_t cols, int root, int failed, int colour);
+void vsh_prompt(char *out, size_t cap, const char *user, const char *cwd, size_t cols, int status, int colour);
 
 /* Starts a line and prints the prompt. */
 void vsh_edit_begin(vsh_edit_t *e, const char *prompt, vsh_hist_t *hist, size_t cols,

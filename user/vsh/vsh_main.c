@@ -360,6 +360,7 @@ static int interactive(void) {
     int status = 0;
     int edit = can_edit();
     char prompt[VSH_PROMPT_MAX], cwd[PATH_MAX];
+    const char *name = getenv("USER");
 
     if (edit) {
         hist_open();
@@ -370,8 +371,9 @@ static int interactive(void) {
 
         vsh_reap();
         vsh_sb_putn(&text, "", 0u);
-        vsh_prompt(prompt, sizeof(prompt), getcwd(cwd, sizeof(cwd)) ? cwd : "?", columns(), geteuid() == 0,
-                   status != 0, edit);
+        /* Root is who the kernel says it is, whatever the environment does. */
+        vsh_prompt(prompt, sizeof(prompt), geteuid() == 0 ? "root" : name && strcmp(name, "root") ? name : "user",
+                   getcwd(cwd, sizeof(cwd)) ? cwd : "?", columns(), status, edit);
         got = edit ? edit_line(prompt, &text) : plain_line(prompt, &text);
         if (got < 0) {
             vsh_sb_free(&text);

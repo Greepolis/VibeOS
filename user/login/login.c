@@ -14,15 +14,18 @@
 
 #define _GNU_SOURCE 1
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <net/if.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/random.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/utsname.h>
@@ -35,7 +38,7 @@
 #define SHADOW_FILE "/etc/shadow"
 #define OS_RELEASE "/etc/os-release"
 #define BANNER_FILE "/etc/giano/banner"
-#define BANNER_COLUMNS 50u
+#define BANNER_COLUMNS 56u
 #define SHADOW_NEW "/etc/shadow.new"
 #define FIRSTBOOT "!firstboot"
 #define SHADOW_MAX 8192
@@ -433,9 +436,29 @@ static void system_version(char *out, size_t cap) {
 
 /* What ${name} stands for in the banner; 0 for a name nobody knows, which is
  * then printed as it is written. */
+static void network_address(char *buf, size_t cap) {
+    struct ifreq r;
+    struct sockaddr_in a;
+    int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+
+    snprintf(buf, cap, "offline");
+    memset(&r, 0, sizeof(r));
+    strcpy(r.ifr_name, "eth0");
+    if (s >= 0 && ioctl(s, SIOCGIFADDR, &r) == 0) {
+        memcpy(&a, &r.ifr_addr, sizeof(a));
+        if (a.sin_addr.s_addr != 0) {
+            (void)inet_ntop(AF_INET, &a.sin_addr, buf, (socklen_t)cap);
+        }
+    }
+    if (s >= 0) {
+        close(s);
+    }
+}
+
 static const char *banner_value(const char *name, size_t n, char *buf, size_t cap) {
     static const struct { const char *name, *text; } colours[] = {
-        {"gold", "\033[1;33m"}, {"blue", "\033[1;36m"}, {"reset", "\033[0m"}
+        {"cyan", "\033[1;36m"}, {"magenta", "\033[1;35m"}, {"yellow", "\033[1;33m"},
+        {"grey", "\033[90m"}, {"reset", "\033[0m"}
     };
     struct utsname u;
     size_t i;
@@ -453,6 +476,8 @@ static const char *banner_value(const char *name, size_t n, char *buf, size_t ca
         snprintf(buf, cap, "%ld", sysconf(_SC_NPROCESSORS_ONLN));
     } else if (n == 6 && strncmp(name, "memory", n) == 0) {
         snprintf(buf, cap, "%lld", (long long)sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE) / (1024 * 1024));
+    } else if (n == 3 && strncmp(name, "net", n) == 0) {
+        network_address(buf, cap);
     } else {
         return 0;
     }
@@ -575,6 +600,12 @@ static void become(const account_t *a) {
     setenv("SHELL", a->shell, 1);
     setenv("PATH", a->uid == 0 ? "/usr/bin" : "/usr/bin", 1);
     setenv("TERM", "linux", 1);
+    /* For the shells that take a prompt from here: bash has vsh's fields, with
+     * its status in red when it is not zero. vsh draws its own. */
+#define PS1_OF(user_ground, mark) \
+    "\\[\\e[30;" user_ground "m\\] \\u \\[\\e[96;48;5;236m\\] \\w \\[\\e[0m\\e[1;31m\\]${?#0}\\[\\e[0m\\] " \
+    "\\[\\e[1;" mark "\\[\\e[0m\\] "
+    setenv("PS1", a->uid == 0 ? PS1_OF("45", "33m\\]#") : PS1_OF("46", "35m\\]\xe2\x9d\xaf"), 1);
     /* "-sh": what tells a shell it is a login shell. */
     snprintf(arg0, sizeof(arg0), "-%s", base ? base + 1 : a->shell);
     argv[0] = arg0;

@@ -1,10 +1,7 @@
 
-${gold}   ____ ___    _    _   _  ___  ${blue}    ___  ____
-${gold}  / ___|_ _|  / \  | \ | |/ _ \ ${blue}   / _ \/ ___|
-${gold} | |  _ | |  / _ \ |  \| | | | |${blue}  | | | \___ \
-${gold} | |_| || | / ___ \| |\  | |_| |${blue}  | |_| |___) |
-${gold}  \____|___/_/   \_\_| \_|\___/ ${blue}   \___/|____/
-${reset}
-  :: Giano OS ::   v${version}   ${machine}, ${cpus} CPU, ${memory} MB
+  ${cyan}█▀▀ █ ▄▀█ ${magenta}█▄ █ █▀█   ${cyan}█▀█ ${magenta}█▀${reset}
+  ${cyan}█▄█ █ █▀█ ${magenta}█ ▀█ █▄█   ${cyan}█▄█ ${magenta}▄█${reset}  v${version}
+  ${cyan}━━━━━━━━━━━━━━━${magenta}━━━━━━━━━━━━━━━${reset}
+  ${grey}arch${reset} ${machine}  ${grey}cpu${reset} ${cpus}  ${grey}mem${reset} ${memory} MB  ${grey}net${reset} ${net}
   Linux and Windows programs, one system.
 

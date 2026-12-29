@@ -118,9 +118,22 @@ static size_t prompt_width(const char *s) {
     return w;
 }
 
-void vsh_prompt(char *out, size_t cap, const char *cwd, size_t cols, int root, int failed, int colour) {
-    char dir[128];
-    size_t n = strlen(cwd), room = cols / 2u, w = width(cwd, n), k = 0;
+/* A name's control characters are shown as '?': a directory's name is anybody's
+ * to choose, and one with an escape in it would be a command to the terminal of
+ * whoever walks in. */
+static void plain_name(char *out, size_t cap, const char *s) {
+    size_t k = 0;
+
+    for (; *s && k + 1u < cap; s++) {
+        out[k++] = (unsigned char)*s < 0x20u || *s == 0x7f ? '?' : *s;
+    }
+    out[k] = 0;
+}
+
+void vsh_prompt(char *out, size_t cap, const char *user, const char *cwd, size_t cols, int status, int colour) {
+    char dir[128], who[24], code[32] = "";
+    int root = strcmp(user, "root") == 0;
+    size_t n = strlen(cwd), room = cols / 2u, w = width(cwd, n);
     const char *cut = "";
 
     room = room > 100u ? 100u : room < 8u ? 8u : room;
@@ -134,14 +147,24 @@ void vsh_prompt(char *out, size_t cap, const char *cwd, size_t cols, int root, i
             w = width(cwd, n);
         }
     }
-    /* A directory's name is anybody's to choose, and one with an escape in it
-     * would be a command to the terminal of whoever walks in. */
-    for (; *cwd; cwd++) {
-        dir[k++] = (unsigned char)*cwd < 0x20u || *cwd == 0x7f ? '?' : *cwd;
+    plain_name(dir, sizeof(dir), cwd);
+    if (!colour) {
+        snprintf(out, cap, "%s%s %c ", cut, dir, root ? '#' : '>');
+        return;
     }
-    dir[k] = 0;
-    snprintf(out, cap, "%s%s%s%s %s%c%s ", colour ? "\x1b[1;36m" : "", cut, dir, colour ? "\x1b[0m" : "",
-             !colour ? "" : failed ? "\x1b[1;31m" : "\x1b[1;33m", root ? '#' : '>', colour ? "\x1b[0m" : "");
+    /* Three fields on coloured grounds, the user's only where there is room:
+     * who, in Giano's two colours - root is the other face -, where, and, after
+     * a command that failed, its status. */
+    who[0] = 0;
+    if (cols >= 50u) {
+        plain_name(who, sizeof(who), user);
+    }
+    if (status != 0) {
+        snprintf(code, sizeof(code), "\x1b[30;41m %d ", status);
+    }
+    snprintf(out, cap, "%s%s%s%s\x1b[96;48;5;236m %s%s %s\x1b[0m %s\x1b[0m ",
+             who[0] ? (root ? "\x1b[30;45m" : "\x1b[30;46m") : "", who[0] ? " " : "", who, who[0] ? " " : "",
+             cut, dir, code, root ? "\x1b[1;33m#" : "\x1b[1;35m\xe2\x9d\xaf");
 }
 
 static void reserve(vsh_edit_t *e, size_t more) {

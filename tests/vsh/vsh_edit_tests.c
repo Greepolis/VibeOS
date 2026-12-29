@@ -473,10 +473,10 @@ static void test_noise(void) {
     check(1, "noise", 0);
 }
 
-static void prompt_is(const char *cwd, size_t cols, int root, int failed, int colour, const char *want) {
+static void prompt_is(const char *user, const char *cwd, size_t cols, int status, int colour, const char *want) {
     char p[VSH_PROMPT_MAX];
 
-    vsh_prompt(p, sizeof(p), cwd, cols, root, failed, colour);
+    vsh_prompt(p, sizeof(p), user, cwd, cols, status, colour);
     check(strcmp(p, want) == 0, "the prompt", p);
 }
 
@@ -484,21 +484,26 @@ static void test_prompt(void) {
     char deep[600], p[VSH_PROMPT_MAX];
     size_t i;
 
-    prompt_is("/home/vibe", 80u, 0, 0, 0, "/home/vibe > ");
-    prompt_is("/", 80u, 1, 1, 0, "/ # ");
-    prompt_is("/etc", 80u, 0, 0, 1, "\x1b[1;36m/etc\x1b[0m \x1b[1;33m>\x1b[0m ");
-    prompt_is("/etc", 80u, 1, 1, 1, "\x1b[1;36m/etc\x1b[0m \x1b[1;31m#\x1b[0m ");
-    prompt_is("/usr/lib/windows/system32", 40u, 0, 0, 0, ".../windows/system32 > ");
-    prompt_is("/a\x1b[2Jb\x7f", 80u, 0, 0, 0, "/a?[2Jb? > ");
+    prompt_is("vibe", "/home/vibe", 80u, 0, 0, "/home/vibe > ");
+    prompt_is("root", "/", 80u, 1, 0, "/ # ");
+    prompt_is("vibe", "/etc", 80u, 0, 1,
+              "\x1b[30;46m vibe \x1b[96;48;5;236m /etc \x1b[0m \x1b[1;35m\xe2\x9d\xaf\x1b[0m ");
+    prompt_is("root", "/etc", 80u, 127, 1,
+              "\x1b[30;45m root \x1b[96;48;5;236m /etc \x1b[30;41m 127 \x1b[0m \x1b[1;33m#\x1b[0m ");
+    prompt_is("vibe", "/etc", 49u, 0, 1, "\x1b[96;48;5;236m /etc \x1b[0m \x1b[1;35m\xe2\x9d\xaf\x1b[0m ");
+    prompt_is("a\x1b[2Jb", "/", 80u, 0, 1,
+              "\x1b[30;46m a?[2Jb \x1b[96;48;5;236m / \x1b[0m \x1b[1;35m\xe2\x9d\xaf\x1b[0m ");
+    prompt_is("vibe", "/usr/lib/windows/system32", 40u, 0, 0, ".../windows/system32 > ");
+    prompt_is("vibe", "/a\x1b[2Jb\x7f", 80u, 0, 0, "/a?[2Jb? > ");
     /* Of the widest characters there are: whole ones, it all fits, and what is
      * kept is the end. */
     for (i = 0; i + 8u < sizeof(deep); i += 4u) {
         memcpy(deep + i, "\xF0\x9F\x98\x80", 4u);
     }
     strcpy(deep + i, "/x");
-    vsh_prompt(p, sizeof(p), deep, 1000u, 1, 1, 1);
-    check(strncmp(p, "\x1b[1;36m...\xF0\x9F\x98\x80", 14u) == 0 &&
-              strstr(p, "\x98\x80/x\x1b[0m \x1b[1;31m#\x1b[0m ") != 0,
+    vsh_prompt(p, sizeof(p), "root", deep, 1000u, 1, 1);
+    check(strstr(p, "236m ...\xF0\x9F\x98\x80\xF0") != 0 &&
+              strstr(p, "\x98\x80/x \x1b[30;41m 1 \x1b[0m \x1b[1;33m#\x1b[0m ") != 0,
           "a prompt of wide characters is cut inside one", p);
 }
 
