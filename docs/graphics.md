@@ -22,7 +22,9 @@ computing its address from the pitch and storing to it.
 
 The desktop is composed in the order a painter would: background, then window
 frames, then their contents, then the pointer last so it is never covered by
-what was drawn after it. Redraw is by region rather than whole-screen where the
+what was drawn after it. The pointer is off since 2026-12-29
+(`vibeos_gui_show_pointer`): over a console there is nothing to point at, and it
+covered text. The desktop turns it on. Redraw is by region rather than whole-screen where the
 region is known, because at these resolutions a full repaint per mouse move is
 visible as a smear.
 

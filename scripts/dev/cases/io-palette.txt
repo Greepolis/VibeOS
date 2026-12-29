@@ -19,3 +19,9 @@
                 all = 1;
 +++ new
                 all = 0;
+
+### the arrow is drawn over a console
+--- old
+    if (__atomic_load_n(&g_pointer_shown, __ATOMIC_RELAXED) &&
++++ new
+    if (

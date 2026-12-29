@@ -385,6 +385,7 @@ static void one_round(uint32_t round) {
     }
 
     vibeos_gui_reset();
+    vibeos_gui_show_pointer(1);
     model_reset();
     t_depth = 0;
     t_reenter_pct = below(4u) == 0 ? 5u : 0u;

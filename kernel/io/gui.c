@@ -241,6 +241,12 @@ static const uint8_t g_cursor[CURSOR_H] = {
     0x01, 0x03, 0x07, 0x0F, 0x1F, 0x3F, 0x7F, 0x0F, 0x1B, 0x19, 0x30, 0x30
 };
 
+static int g_pointer_shown;
+
+void vibeos_gui_show_pointer(int on) {
+    __atomic_store_n(&g_pointer_shown, on, __ATOMIC_RELAXED);
+}
+
 static void draw_cursor(uint32_t *dst, int32_t cx, int32_t cy) {
     uint32_t row;
 
@@ -1036,7 +1042,8 @@ void vibeos_gui_tick(void) {
      * true only for a pointer inside the window - one out on the desktop was
      * never restored and left a cursor-shaped fragment on the screen. The
      * torture's first run found it, comparing the screen to the composition. */
-    if (vibeos_input_pointer(&cx, &cy, &buttons) == 0 &&
+    if (__atomic_load_n(&g_pointer_shown, __ATOMIC_RELAXED) &&
+        vibeos_input_pointer(&cx, &cy, &buttons) == 0 &&
         (took || cx != g_last_cx || cy != g_last_cy)) {
         uint32_t saved[CURSOR_H][CURSOR_W + 1u];
         uint32_t row, col;

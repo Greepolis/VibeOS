@@ -273,7 +273,12 @@ int test_gui(void) {
     g_py = 30;
     vibeos_gui_tick();
     vibeos_gui_stats(&st);
-    ok &= expect(st.frames == 1u && st.guard_checks == 1u && st.guard_broken == 0u,
+    ok &= expect(st.frames == 0u && memcmp(fb.p, back.p, (size_t)W * H * 4u) == 0,
+                 "a console shows no pointer");
+    vibeos_gui_show_pointer(1);
+    vibeos_gui_tick();
+    vibeos_gui_stats(&st);
+    ok &= expect(st.frames == 1u && st.guard_checks == 2u && st.guard_broken == 0u,
                  "a repaint draws the pointer and examines the canary");
     ok &= expect(fenced_intact(&fb) && fenced_intact(&back), "the repaint stays inside both buffers");
     {
@@ -295,7 +300,7 @@ int test_gui(void) {
     }
     vibeos_gui_tick();
     vibeos_gui_stats(&st);
-    ok &= expect(st.frames == 1u && st.guard_checks == 2u,
+    ok &= expect(st.frames == 1u && st.guard_checks == 3u,
                  "a pointer that did not move is not redrawn; the canary is checked anyway");
 
     /* The canary, on the repaint - not only at the end of the boot. */

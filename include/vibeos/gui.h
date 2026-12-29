@@ -93,6 +93,10 @@ typedef struct {
  * allocator, and a screen-sized static array would be megabytes of .bss in
  * every image whether or not a screen exists. Returns 0, or -1 with the reason
  * in vibeos_gui_why(). */
+/* The mouse's arrow. Off until something on the screen can be pointed at: over a
+ * console it only covers text. */
+void vibeos_gui_show_pointer(int on);
+
 int vibeos_gui_init(uint64_t fb_base, uint32_t width, uint32_t height,
                     void *back, uint64_t back_bytes);
 
