@@ -19,11 +19,13 @@ option for it.
    images and Secure Boot. Done: steps 1 to 3 (the layout, the unsigned
    installer, two systems and the way back from one that does not start,
    the guided installation from the command line), step 4
-   (signed lists of files, checked before anything is written), and step 5 with
-   test keys. In
+   (signed lists of files, checked before anything is written), step 5 with
+   test keys, and step 6 (`giano-update`), with going back to the system before.
+   In
    order from here (keyboard, time zone and host name join the installation's
    questions when the system can keep them: M-364, M-365, M-366):
-   - **steps 6 and 7**: `giano-update`, rollback and recovery.
+   - **the rest of step 7**: the live image reinstalls a system and leaves the
+     data alone.
 
 ## Next
 
