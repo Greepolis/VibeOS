@@ -559,11 +559,19 @@ static void cur_down(vibeos_vt_cursor_t *cur, uint32_t rows) {
 
 /* Two cells: the East Asian wide blocks and the emoji, by range. */
 static uint32_t cur_width(uint32_t cp) {
-    return (cp >= 0x1100u && cp <= 0x115Fu) || (cp >= 0x2E80u && cp <= 0xA4CFu) ||
-           (cp >= 0xAC00u && cp <= 0xD7A3u) || (cp >= 0xF900u && cp <= 0xFAFFu) ||
-           (cp >= 0xFE30u && cp <= 0xFE6Fu) || (cp >= 0xFF00u && cp <= 0xFF60u) ||
-           (cp >= 0x1F300u && cp <= 0x1F64Fu) || (cp >= 0x1F900u && cp <= 0x1F9FFu) ||
-           (cp >= 0x20000u && cp <= 0x3FFFDu) ? 2u : 1u;
+    static const uint32_t wide[][2] = {
+        {0x1100u, 0x115Fu},   {0x2E80u, 0xA4CFu},   {0xAC00u, 0xD7A3u},
+        {0xF900u, 0xFAFFu},   {0xFE30u, 0xFE6Fu},   {0xFF00u, 0xFF60u},
+        {0x1F300u, 0x1F64Fu}, {0x1F900u, 0x1F9FFu}, {0x20000u, 0x3FFFDu},
+    };
+    uint32_t i;
+
+    for (i = 0; i < sizeof(wide) / sizeof(wide[0]); i++) {
+        if (cp >= wide[i][0] && cp <= wide[i][1]) {
+            return 2u;
+        }
+    }
+    return 1u;
 }
 
 static void cur_print(vibeos_vt_cursor_t *cur, uint32_t cp, uint32_t rows, uint32_t cols) {
