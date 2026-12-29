@@ -40,18 +40,27 @@ typedef EFI_STATUS(EFIAPI *EFI_FILE_GET_INFO)(
     void *Buffer
 );
 
+typedef EFI_STATUS(EFIAPI *EFI_FILE_WRITE)(
+    EFI_FILE_PROTOCOL *This,
+    size_t *BufferSize,
+    const void *Buffer
+);
+
+typedef EFI_STATUS(EFIAPI *EFI_FILE_SET_POSITION)(EFI_FILE_PROTOCOL *This, uint64_t Position);
+typedef EFI_STATUS(EFIAPI *EFI_FILE_FLUSH)(EFI_FILE_PROTOCOL *This);
+
 struct efi_file_protocol {
     uint64_t Revision;
     EFI_FILE_OPEN Open;
     EFI_FILE_CLOSE Close;
     void *Delete;
     EFI_FILE_READ Read;
-    void *Write;
+    EFI_FILE_WRITE Write;
     void *GetPosition;
-    void *SetPosition;
+    EFI_FILE_SET_POSITION SetPosition;
     EFI_FILE_GET_INFO GetInfo;
     void *SetInfo;
-    void *Flush;
+    EFI_FILE_FLUSH Flush;
 };
 
 typedef struct efi_simple_file_system_protocol {
@@ -82,6 +91,18 @@ int uefi_file_read_all(EFI_HANDLE image_handle,
                        const uint16_t *path,
                        void **out_buf,
                        uint64_t *out_size);
+
+#define UEFI_FILE_DONE 0
+#define UEFI_FILE_ABSENT (-1)     /* no such file, or no volume */
+#define UEFI_FILE_FAILED (-2)     /* it is there, and all of `size` was not done */
+
+/* `size` bytes at `offset` of a file that is there already, and never made
+ * longer: read into `buf`, or written from it and flushed. Says nothing on the
+ * console; a missing file is an answer here. */
+int uefi_file_read_at(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st, const uint16_t *path,
+                      uint64_t offset, void *buf, uint32_t size);
+int uefi_file_write_at(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st, const uint16_t *path,
+                       uint64_t offset, const void *buf, uint32_t size);
 
 /* Release a buffer previously allocated by uefi_file_read_all(). */
 void uefi_file_free_buffer(EFI_SYSTEM_TABLE *st, void *buffer, uint64_t size);

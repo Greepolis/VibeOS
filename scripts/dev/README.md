@@ -51,6 +51,8 @@ are for:
 | `verify-boot-keep.sh [dir]` | The same, keeping each case's serial log as `.boot-evidence/sab-<n>.log` - the log of a case that went red for the wrong reason is the one to read. |
 | `verify-host.sh [dir]` | The host suite and short runs of the memory-manager, GUI and file-lock tortures. |
 | `verify-bootloader.sh [dir]` | The loader's host tests alone: the verifier for a sabotage case in `boot/`. |
+| `install-boot-test.py <dir>` | Install onto a blank disk in QEMU, boot it, give it a second system that does not work and see the machine come back. Two minutes and a half. `verify-install-boot.sh` is the same for a sabotage case. |
+| `slot-boot-test.py <dir> [case ...]` | Boot the loader from an ESP with two systems: one that never comes up, one with files missing or spoiled, a record nobody can read. Twenty seconds; logs in `<dir>/slot-boot-<case>.log`. |
 | `secure-boot-test.py <dir> [case ...]` | Boot the loader in a firmware with Secure Boot on: as built, with each signed thing changed, and unsigned. Fifteen seconds; logs in `<dir>/secure-boot-<case>.log`. |
 | `verify-host-quick.sh [dir]` | The host suite alone, in a third of the time: the verifier for a sabotage case aimed at a test in it. |
 | `verify-fat-mtools.sh [dir]` | mformat makes a FAT volume, the driver works on it, mdir and mcopy say what is there, `fat-fsck.py` says whether it is consistent. Run by `check.sh`; skips without mtools. |

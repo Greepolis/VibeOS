@@ -8,6 +8,10 @@
 #define VIBEOS_BOOTINFO_VERSION 1u
 #define VIBEOS_BOOT_FLAG_SECURE_BOOT (1u << 0)
 #define VIBEOS_BOOT_FLAG_MEASURED_BOOT (1u << 1)
+/* Which of an installed disk's two systems this is (hierarchy F4 step 3); neither
+ * on a disk with one. */
+#define VIBEOS_BOOT_FLAG_SLOT_A (1u << 2)
+#define VIBEOS_BOOT_FLAG_SLOT_B (1u << 3)
 
 typedef enum vibeos_boot_stage {
     VIBEOS_BOOT_STAGE_EARLY = 0,

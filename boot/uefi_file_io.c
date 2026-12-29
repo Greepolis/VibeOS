@@ -5,6 +5,7 @@
 
 #define UEFI_PAGE_SIZE 4096ull
 #define EFI_OPEN_MODE_READ 0x0000000000000001ull
+#define EFI_OPEN_MODE_WRITE 0x0000000000000002ull
 
 
 
@@ -232,4 +233,60 @@ int uefi_file_read_all(EFI_HANDLE image_handle,
     *out_buf = file_buffer;
     *out_size = file_size;
     return 0;
+}
+
+static int open_at(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st, const uint16_t *path, uint64_t mode,
+                   uint64_t offset, EFI_FILE_PROTOCOL **root, EFI_FILE_PROTOCOL **file) {
+    *root = 0;
+    *file = 0;
+    if (!st || !st->BootServices || !path || uefi_open_root_volume(image_handle, st, root) != 0 ||
+        !*root || !(*root)->Open) {
+        return UEFI_FILE_ABSENT;
+    }
+    if ((*root)->Open(*root, file, path, mode, 0) != EFI_SUCCESS || !*file) {
+        *file = 0;
+        uefi_close_file_if_open(*root);
+        return UEFI_FILE_ABSENT;
+    }
+    if (!(*file)->SetPosition || (*file)->SetPosition(*file, offset) != EFI_SUCCESS) {
+        uefi_close_file_if_open(*file);
+        uefi_close_file_if_open(*root);
+        return UEFI_FILE_FAILED;
+    }
+    return UEFI_FILE_DONE;
+}
+
+int uefi_file_read_at(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st, const uint16_t *path,
+                      uint64_t offset, void *buf, uint32_t size) {
+    EFI_FILE_PROTOCOL *root, *file;
+    size_t n = size;
+    int rc = open_at(image_handle, st, path, EFI_OPEN_MODE_READ, offset, &root, &file);
+
+    if (rc != UEFI_FILE_DONE) {
+        return rc;
+    }
+    if (!file->Read || file->Read(file, &n, buf) != EFI_SUCCESS || n != size) {
+        rc = UEFI_FILE_FAILED;
+    }
+    uefi_close_file_if_open(file);
+    uefi_close_file_if_open(root);
+    return rc;
+}
+
+int uefi_file_write_at(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st, const uint16_t *path,
+                       uint64_t offset, const void *buf, uint32_t size) {
+    EFI_FILE_PROTOCOL *root, *file;
+    size_t n = size;
+    int rc = open_at(image_handle, st, path, EFI_OPEN_MODE_READ | EFI_OPEN_MODE_WRITE, offset, &root, &file);
+
+    if (rc != UEFI_FILE_DONE) {
+        return rc;
+    }
+    if (!file->Write || file->Write(file, &n, buf) != EFI_SUCCESS || n != size || !file->Flush ||
+        file->Flush(file) != EFI_SUCCESS) {
+        rc = UEFI_FILE_FAILED;
+    }
+    uefi_close_file_if_open(file);
+    uefi_close_file_if_open(root);
+    return rc;
 }

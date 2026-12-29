@@ -1,0 +1,43 @@
+# F4 step 3 (docs/filesystems/hierarchy/f4.md): the loader counts a try before it
+# starts a system, and has another to start.
+#
+# Target source: boot/uefi_slot.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-bootloader.sh" python3 scripts/dev/sabotage.py boot/uefi_slot.c scripts/dev/cases/boot-slot.txt
+
+### what was stored is not read again
+--- old
+    return memcmp(want, got, sizeof(want)) == 0 ? 0 : -1;
++++ new
+    return 0;
+
+### the newer copy is written over
+--- old
+    uint64_t at = (uint64_t)spare * VIBEOS_BOOTCTL_SIZE;
++++ new
+    uint64_t at = (uint64_t)(1u - spare) * VIBEOS_BOOTCTL_SIZE;
+
+### a try nobody counted is made anyway
+--- old
+            slot = other;    /* a try nobody counted would be the first of many */
++++ new
+            (void)other;
+
+### a first install out of tries does not start
+--- old
+        say("[WARN] SLOT start=", slot);
+        uefi_serial_puts(" reason=nothing_else\n");
+        return slot;
++++ new
+        return UEFI_SLOT_NONE;
+
+### an empty slot is something to fall back on
+--- old
+    return failed < 0 || s->record.state[other] == (uint8_t)VIBEOS_SLOT_EMPTY ? UEFI_SLOT_NONE : other;
++++ new
+    return failed < 0 ? UEFI_SLOT_NONE : other;
+
+### slot b's files are slot a's
+--- old
+slot == 1 ? "\\EFI\\GIANO\\B\\"
++++ new
+slot == 1 ? "\\EFI\\GIANO\\A\\"

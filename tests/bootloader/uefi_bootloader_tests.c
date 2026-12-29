@@ -14,6 +14,7 @@
 #include "uefi_boot_handoff.h"
 #include "uefi_firmware.h"
 #include "uefi_file_io.h"
+#include "uefi_slot.h"
 #include "uefi_auth.h"
 #include "boot_sig_fixture.h"
 
@@ -1083,6 +1084,146 @@ static int test_boot_auth_policy(void) {
     return 0;
 }
 
+/* ---- which system starts (uefi_slot.c) ---------------------------------------- */
+
+/* EFI/GIANO/BOOTCTL as a firmware gives it: a position, and writes that a bad one
+ * refuses or, worse, accepts and forgets. */
+static struct {
+    uint8_t bytes[2 * VIBEOS_BOOTCTL_SIZE];
+    uint64_t at;
+    int refuse_write, forget_write, refuse_read;
+    uint32_t writes, flushes;
+} g_ctl;
+
+static EFI_STATUS EFIAPI ctl_seek(mock_file_protocol_t *This, uint64_t at) {
+    (void)This;
+    g_ctl.at = at;
+    return EFI_SUCCESS;
+}
+
+static EFI_STATUS EFIAPI ctl_read(mock_file_protocol_t *This, size_t *n, void *buf) {
+    (void)This;
+    if (g_ctl.refuse_read) {
+        return EFI_NOT_READY;
+    }
+    if (g_ctl.at + *n > sizeof(g_ctl.bytes)) {
+        *n = 0;
+        return EFI_SUCCESS;
+    }
+    memcpy(buf, g_ctl.bytes + g_ctl.at, *n);
+    g_ctl.at += *n;
+    return EFI_SUCCESS;
+}
+
+static EFI_STATUS EFIAPI ctl_write(mock_file_protocol_t *This, size_t *n, const void *buf) {
+    (void)This;
+    if (g_ctl.refuse_write || g_ctl.at + *n > sizeof(g_ctl.bytes)) {
+        return EFI_NOT_READY;
+    }
+    if (!g_ctl.forget_write) {
+        memcpy(g_ctl.bytes + g_ctl.at, buf, *n);
+    }
+    g_ctl.writes++;
+    return EFI_SUCCESS;
+}
+
+static EFI_STATUS EFIAPI ctl_flush(mock_file_protocol_t *This) {
+    (void)This;
+    g_ctl.flushes++;
+    return EFI_SUCCESS;
+}
+
+static void ctl_init(mock_uefi_ctx_t *ctx, uint8_t active, int a, uint8_t at, int b, uint8_t bt) {
+    vibeos_bootctl_t r = {9u, active, {(uint8_t)a, (uint8_t)b}, {at, bt}};
+
+    init_mock(ctx);
+    memset(&g_ctl, 0, sizeof(g_ctl));
+    memset(g_ctl.bytes, 0xE7, sizeof(g_ctl.bytes));
+    vibeos_bootctl_encode(&r, g_ctl.bytes);
+    ctx->kernel_file.SetPosition = ctl_seek;
+    ctx->kernel_file.Read = ctl_read;
+    ctx->kernel_file.Write = ctl_write;
+    ctx->kernel_file.Flush = ctl_flush;
+}
+
+static int test_slot_choice(void) {
+    static mock_uefi_ctx_t ctx;
+    EFI_HANDLE image = (EFI_HANDLE)(uintptr_t)0x1u;
+    uefi_slots_t s;
+    uint8_t first[VIBEOS_BOOTCTL_SIZE];
+    uint32_t spare, i;
+
+#define SLOT_NEED(c) do { if (!(c)) { printf("slot line %d\n", __LINE__); return -1; } } while (0)
+    /* No record: a disk with one system, and nothing is touched. */
+    ctl_init(&ctx, 0, VIBEOS_SLOT_GOOD, 0, VIBEOS_SLOT_EMPTY, 0);
+    ctx.open_file_status = EFI_NOT_READY;
+    SLOT_NEED(uefi_slot_first(image, &ctx.system_table, &s) == UEFI_SLOT_NONE && g_ctl.writes == 0u);
+    SLOT_NEED(uefi_slot_other(&s, UEFI_SLOT_NONE) == UEFI_SLOT_NONE);
+
+    /* A good one starts and nothing is written. */
+    ctl_init(&ctx, 0, VIBEOS_SLOT_GOOD, 0, VIBEOS_SLOT_EMPTY, 0);
+    SLOT_NEED(uefi_slot_first(image, &ctx.system_table, &s) == 0 && g_ctl.writes == 0u);
+    SLOT_NEED(uefi_slot_other(&s, 0) == UEFI_SLOT_NONE);
+
+    /* One on trial starts three times, each counted on the disk over the older
+     * copy and flushed; then the other does. */
+    ctl_init(&ctx, 1, VIBEOS_SLOT_GOOD, 0, VIBEOS_SLOT_TRIAL, 3);
+    memcpy(first, g_ctl.bytes, sizeof(first));
+    for (i = 0; i < 3u; i++) {
+        SLOT_NEED(uefi_slot_first(image, &ctx.system_table, &s) == 1 && s.record.tries[1] == 2u - i);
+        SLOT_NEED(g_ctl.writes == i + 1u && g_ctl.flushes == i + 1u);
+        SLOT_NEED(i != 0u || memcmp(first, g_ctl.bytes, sizeof(first)) == 0);
+    }
+    SLOT_NEED(uefi_slot_other(&s, 1) == 0);
+    SLOT_NEED(uefi_slot_first(image, &ctx.system_table, &s) == 0);
+    SLOT_NEED(vibeos_bootctl_pick(g_ctl.bytes, g_ctl.bytes + VIBEOS_BOOTCTL_SIZE, &s.record, &spare) == 0 &&
+              s.record.active == 0u && s.record.state[1] == VIBEOS_SLOT_BAD);
+
+    /* A try that cannot be counted is not made while there is a good system. */
+    ctl_init(&ctx, 1, VIBEOS_SLOT_GOOD, 0, VIBEOS_SLOT_TRIAL, 3);
+    g_ctl.refuse_write = 1;
+    SLOT_NEED(uefi_slot_first(image, &ctx.system_table, &s) == 0);
+    ctl_init(&ctx, 1, VIBEOS_SLOT_GOOD, 0, VIBEOS_SLOT_TRIAL, 3);
+    g_ctl.forget_write = 1;
+    SLOT_NEED(uefi_slot_first(image, &ctx.system_table, &s) == 0);
+    /* And is made when there is not. */
+    ctl_init(&ctx, 0, VIBEOS_SLOT_TRIAL, 3, VIBEOS_SLOT_EMPTY, 0);
+    g_ctl.refuse_write = 1;
+    SLOT_NEED(uefi_slot_first(image, &ctx.system_table, &s) == 0);
+
+    /* A first install whose tries ran out has nothing else to start. */
+    ctl_init(&ctx, 0, VIBEOS_SLOT_TRIAL, 0, VIBEOS_SLOT_EMPTY, 0);
+    SLOT_NEED(uefi_slot_first(image, &ctx.system_table, &s) == 0 && g_ctl.writes == 0u);
+    ctl_init(&ctx, 0, VIBEOS_SLOT_EMPTY, 0, VIBEOS_SLOT_BAD, 0);
+    SLOT_NEED(uefi_slot_first(image, &ctx.system_table, &s) == 1 && g_ctl.writes == 0u);
+
+    /* A record nobody can read: a, then b, and nothing written. */
+    ctl_init(&ctx, 1, VIBEOS_SLOT_GOOD, 0, VIBEOS_SLOT_GOOD, 0);
+    g_ctl.bytes[10] ^= 1u;
+    SLOT_NEED(uefi_slot_first(image, &ctx.system_table, &s) == 0 && uefi_slot_other(&s, 0) == 1);
+    ctl_init(&ctx, 1, VIBEOS_SLOT_GOOD, 0, VIBEOS_SLOT_GOOD, 0);
+    g_ctl.refuse_read = 1;
+    SLOT_NEED(uefi_slot_first(image, &ctx.system_table, &s) == 0 && g_ctl.writes == 0u);
+    return 0;
+}
+
+static int path_is(int slot, const char *name, const char *want) {
+    uint16_t p[UEFI_SLOT_PATH_MAX];
+    uint32_t i;
+
+    uefi_slot_path(slot, name, p);
+    for (i = 0; want[i] && p[i] == (uint16_t)want[i]; i++) {
+    }
+    return want[i] == 0 && p[i] == 0u;
+}
+
+static int test_slot_paths(void) {
+    SLOT_NEED(path_is(UEFI_SLOT_NONE, "INIT.ELF", "\\EFI\\BOOT\\INIT.ELF"));
+    SLOT_NEED(path_is(0, "GIANOKR.ELF", "\\EFI\\GIANO\\A\\GIANOKR.ELF"));
+    SLOT_NEED(path_is(1, "GIANO.SIG", "\\EFI\\GIANO\\B\\GIANO.SIG"));
+    return 0;
+}
+
 int main(void) {
     int failures = 0;
 
@@ -1105,6 +1246,8 @@ int main(void) {
     RUN_TEST(test_sha512_and_ed25519_vectors);
     RUN_TEST(test_boot_auth);
     RUN_TEST(test_boot_auth_policy);
+    RUN_TEST(test_slot_choice);
+    RUN_TEST(test_slot_paths);
 #undef RUN_TEST
 
     if (failures != 0) {

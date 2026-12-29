@@ -3,7 +3,7 @@
  * system each read and write the copies their own way. */
 
 #include "vibeos/bootctl.h"
-#include "vibeos/partition.h"
+#include "vibeos/crc32.h"
 
 /* Bytes 0-7 the magic, 8 the version, 9 the active slot, 10-13 state and tries of
  * each slot, 16-19 the sequence, 508-511 the CRC-32 of all before it; the rest is

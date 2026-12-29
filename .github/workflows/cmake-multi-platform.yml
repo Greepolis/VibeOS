@@ -198,6 +198,15 @@ jobs:
           set -euo pipefail
           python3 scripts/dev/secure-boot-test.py build
 
+      # Two systems on one disk (hierarchy F4 step 3): one that never comes up
+      # is given up after three tries, and one whose files cannot be used at
+      # once. SKIPPED is a failure here too.
+      - name: The Loader Falls Back to the Other System (Required Gate)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 scripts/dev/slot-boot-test.py build
+
       - name: Build Importable VM Images (esp.img/.vdi/.vmdk/.iso, GCC)
         if: matrix.compiler == 'gcc'
         run: |

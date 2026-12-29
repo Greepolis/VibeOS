@@ -11,6 +11,8 @@
 #include "uefi_boot_info.h"
 #include "uefi_boot_handoff.h"
 #include "uefi_auth.h"
+#include "uefi_slot.h"
+#include "boot_mem.h"
 #include "boot_key.h"   /* generated: the public half of the build's key */
 
 #define BOOT_INFO_MAX_REGIONS 192  /* the firmware map (which can be long) plus the framebuffer MMIO range */
@@ -23,9 +25,6 @@
 #define EFI_VIBEOS_ERR_HANDOFF 0x106ull
 #define EFI_VIBEOS_ERR_ENTRYPOINT 0x107ull
 
-static const uint16_t VIBEOS_KERNEL_PATH_PRIMARY[] = {
-    '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'G', 'I', 'A', 'N', 'O', 'K', 'R', '.', 'E', 'L', 'F', 0
-};
 static const uint16_t VIBEOS_KERNEL_PATH_RELATIVE_BOOT[] = {
     'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'G', 'I', 'A', 'N', 'O', 'K', 'R', '.', 'E', 'L', 'F', 0
 };
@@ -44,25 +43,30 @@ static void uefi_log_u64(uint64_t value) {
     }
 }
 
-static int uefi_load_kernel_image(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st, void **out_image, uint64_t *out_size) {
+static int uefi_load_kernel_image(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st, int slot, void **out_image, uint64_t *out_size) {
+    uint16_t own[UEFI_SLOT_PATH_MAX];
     const uint16_t *paths[4] = {
-        VIBEOS_KERNEL_PATH_PRIMARY,
+        own,
         VIBEOS_KERNEL_PATH_RELATIVE_BOOT,
         VIBEOS_KERNEL_PATH_FALLBACK,
         VIBEOS_KERNEL_PATH_RELATIVE_ROOT
     };
+    /* A slot's kernel is the slot's: another found elsewhere on the volume
+     * would run with this slot's root. */
+    uint32_t count = slot >= 0 ? 1u : 4u;
     uint32_t i;
     if (!out_image || !out_size) {
         return -1;
     }
+    uefi_slot_path(slot, VIBEOS_BOOT_NAME_KERNEL, own);
     *out_image = 0;
     *out_size = 0;
-    for (i = 0; i < 4u; i++) {
+    for (i = 0; i < count; i++) {
         if (uefi_file_read_all(image_handle, st, paths[i], out_image, out_size) == 0) {
             uefi_serial_puts("[BOOT] Kernel image loaded from EFI filesystem\n");
             return 0;
         }
-        if (i < 3u) {
+        if (i + 1u < count) {
             uefi_serial_puts("[WARN] Kernel path open failed, trying next candidate\n");
         }
     }
@@ -85,6 +89,119 @@ static int uefi_authenticate(vibeos_secure_boot_t secure_boot, const void *sig, 
     return allowed;
 }
 
+/* What one system gives the loader, read and checked before any of it is put
+ * where it runs - so that another can be taken instead. */
+typedef struct {
+    void *kernel;
+    uint64_t kernel_size;
+    void *init;
+    uint64_t init_size;
+    uefi_kernel_load_plan_t plan;
+} uefi_system_t;
+
+static void uefi_free_system(EFI_SYSTEM_TABLE *st, uefi_system_t *sys) {
+    uefi_file_free_buffer(st, sys->kernel, sys->kernel_size);
+    uefi_file_free_buffer(st, sys->init, sys->init_size);
+    sys->kernel = 0;
+    sys->init = 0;
+}
+
+static EFI_STATUS uefi_read_system(EFI_HANDLE image, EFI_SYSTEM_TABLE *st, vibeos_secure_boot_t secure_boot,
+                                   int slot, const void *sig, uint64_t sig_size, uefi_system_t *sys) {
+    uint16_t path[UEFI_SLOT_PATH_MAX];
+
+    if (uefi_load_kernel_image(image, st, slot, &sys->kernel, &sys->kernel_size) != 0) {
+        uefi_serial_puts("[ERROR] Kernel image could not be loaded from EFI filesystem\n");
+        return EFI_VIBEOS_ERR_KERNEL_FILE;
+    }
+    uefi_serial_puts("[BOOT] BL_FS_OK\n");
+    uefi_serial_puts("[BOOT] Kernel image size (bytes): 0x");
+    uefi_log_u64(sys->kernel_size);
+    uefi_serial_puts("\n");
+
+    /* Before the first field of it is read: an ELF header is input too. */
+    if (!uefi_authenticate(secure_boot, sig, sig_size, VIBEOS_BOOT_NAME_KERNEL, sys->kernel, sys->kernel_size)) {
+        uefi_serial_puts("[ERROR] Kernel refused: not signed for this loader\n");
+        return EFI_SECURITY_VIOLATION;
+    }
+    if (uefi_kernel_plan_load((const uint8_t *)sys->kernel, sys->kernel_size, &sys->plan) != 0) {
+        uefi_serial_puts("[ERROR] Kernel image parsing failed\n");
+        return EFI_VIBEOS_ERR_KERNEL_PARSE;
+    }
+    uefi_serial_puts("[BOOT] BL_PLAN_OK\n");
+
+    /* The init program, handed to the kernel as the initrd module, so user
+     * programs are filesystem artifacts instead of blobs compiled into it. Its
+     * pages are loader data, which survives ExitBootServices. */
+    uefi_slot_path(slot, VIBEOS_BOOT_NAME_INIT, path);
+    if (uefi_file_read_all(image, st, path, &sys->init, &sys->init_size) != 0) {
+        sys->init = 0;
+        sys->init_size = 0;
+        if (slot >= 0) {
+            uefi_serial_puts("[ERROR] INIT.ELF not found in this slot\n");
+            return EFI_VIBEOS_ERR_KERNEL_FILE;
+        }
+        uefi_serial_puts("[WARN] INIT.ELF not found; kernel will use its built-in program\n");
+        return EFI_SUCCESS;
+    }
+    /* Refused like the kernel, not skipped: a machine that enforces does not
+     * start around a file somebody changed. */
+    if (!uefi_authenticate(secure_boot, sig, sig_size, VIBEOS_BOOT_NAME_INIT, sys->init, sys->init_size)) {
+        uefi_serial_puts("[ERROR] INIT.ELF refused: not signed for this loader\n");
+        return EFI_SECURITY_VIOLATION;
+    }
+    return EFI_SUCCESS;
+}
+
+static EFI_STATUS uefi_load_system(EFI_HANDLE image, EFI_SYSTEM_TABLE *st, vibeos_secure_boot_t secure_boot,
+                                   int slot, uefi_system_t *sys) {
+    uint16_t path[UEFI_SLOT_PATH_MAX];
+    void *sig = 0;
+    uint64_t sig_size = 0;
+    EFI_STATUS status;
+
+    memset(sys, 0, sizeof(*sys));
+    /* The signed list of what may be loaded (#168). Its absence is not an
+     * error here: what follows from it is decided per file. */
+    uefi_slot_path(slot, "GIANO.SIG", path);
+    if (uefi_file_read_all(image, st, path, &sig, &sig_size) != 0) {
+        uefi_serial_puts("[WARN] GIANO.SIG not found; nothing on this volume can be verified\n");
+        sig = 0;
+        sig_size = 0;
+    }
+    status = uefi_read_system(image, st, secure_boot, slot, sig, sig_size, sys);
+    uefi_file_free_buffer(st, sig, sig_size);
+    if (status != EFI_SUCCESS) {
+        uefi_free_system(st, sys);
+    }
+    return status;
+}
+
+/* M-200: a file is read before the kernel's segments are known, and the
+ * firmware may have put it where one is to be loaded - the segment's fixed
+ * allocation then fails, or the copy reads what it is writing. Move it once,
+ * while it is still held, so the new pages cannot be the old ones. */
+static int uefi_move_off(EFI_SYSTEM_TABLE *st, const uefi_kernel_load_plan_t *plan, void **buffer, uint64_t size) {
+    uint64_t moved = 0, k;
+
+    if (!*buffer || !vibeos_bootloader_image_overlaps(plan->segments, plan->segment_count,
+                                                      (uint64_t)(uintptr_t)*buffer, size)) {
+        return 0;
+    }
+    if (st->BootServices->AllocatePages(AllocateAnyPages, EfiLoaderData, (size_t)((size + 4095u) / 4096u), &moved) !=
+            EFI_SUCCESS ||
+        vibeos_bootloader_image_overlaps(plan->segments, plan->segment_count, moved, size)) {
+        return -1;
+    }
+    for (k = 0; k < size; k++) {
+        ((uint8_t *)(uintptr_t)moved)[k] = ((const uint8_t *)*buffer)[k];
+    }
+    uefi_file_free_buffer(st, *buffer, size);
+    *buffer = (void *)(uintptr_t)moved;
+    uefi_serial_puts("[BOOT] file buffer moved off the kernel's load address\n");
+    return 0;
+}
+
 /* Entry point for UEFI bootloader */
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
     /* Static: a failed ExitBootServices takes the map again into this same
@@ -95,10 +212,9 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     uint64_t memory_count = 0;
     uint64_t acpi_rsdp = 0;
     uint64_t smbios_entry = 0;
-    uefi_kernel_load_plan_t kernel_plan;
-    void *kernel_image_buffer = 0;
-    const uint8_t *kernel_image = 0;
-    uint64_t kernel_image_size = 0;
+    static uefi_system_t sys;
+    uefi_slots_t slots;
+    int slot;
     vibeos_kernel_t *kernel_struct = NULL;
     vibeos_boot_info_t *boot_info = NULL;
     
@@ -176,81 +292,34 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     /* PHASE 3: Load and Parse Kernel Image */
     uefi_serial_puts("\n[BOOT] === PHASE 3: Kernel Loading ===\n");
 
-    /* The signed list of what may be loaded (#168). Its absence is not an
-     * error here: what follows from it is decided per file, below. */
-    static const uint16_t sig_path[] = {
-        '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\', 'G', 'I', 'A', 'N', 'O', '.', 'S', 'I', 'G', 0
-    };
-    void *sig_buffer = 0;
-    uint64_t sig_size = 0;
-    if (uefi_file_read_all(ImageHandle, SystemTable, sig_path, &sig_buffer, &sig_size) != 0) {
-        uefi_serial_puts("[WARN] GIANO.SIG not found; nothing on this volume can be verified\n");
-        sig_buffer = 0;
-        sig_size = 0;
+    slot = uefi_slot_first(ImageHandle, SystemTable, &slots);
+    {
+        EFI_STATUS status = uefi_load_system(ImageHandle, SystemTable, secure_boot, slot, &sys);
+
+        if (status != EFI_SUCCESS && (slot = uefi_slot_other(&slots, slot)) >= 0) {
+            uefi_serial_puts(slot == 0 ? "[WARN] SLOT fallback=a\n" : "[WARN] SLOT fallback=b\n");
+            status = uefi_load_system(ImageHandle, SystemTable, secure_boot, slot, &sys);
+        }
+        if (status != EFI_SUCCESS) {
+            return status;
+        }
     }
-
-    if (uefi_load_kernel_image(ImageHandle, SystemTable, &kernel_image_buffer, &kernel_image_size) != 0) {
-        uefi_serial_puts("[ERROR] Kernel image could not be loaded from EFI filesystem\n");
-        return EFI_VIBEOS_ERR_KERNEL_FILE;
-    } else {
-        uefi_serial_puts("[BOOT] BL_FS_OK\n");
-        kernel_image = (const uint8_t *)kernel_image_buffer;
-        uefi_serial_puts("[BOOT] Kernel image size (bytes): 0x");
-        uefi_log_u64(kernel_image_size);
-        uefi_serial_puts("\n");
-
-        /* Before the first field of it is read: an ELF header is input too. */
-        if (!uefi_authenticate(secure_boot, sig_buffer, sig_size, VIBEOS_BOOT_NAME_KERNEL,
-                               kernel_image, kernel_image_size)) {
-            uefi_serial_puts("[ERROR] Kernel refused: not signed for this loader\n");
-            uefi_file_free_buffer(SystemTable, kernel_image_buffer, kernel_image_size);
-            return EFI_SECURITY_VIOLATION;
-        }
-
-        if (uefi_kernel_plan_load(kernel_image, kernel_image_size, &kernel_plan) != 0) {
-            uefi_serial_puts("[ERROR] Kernel image parsing failed\n");
-            uefi_file_free_buffer(SystemTable, kernel_image_buffer, kernel_image_size);
-            return EFI_VIBEOS_ERR_KERNEL_PARSE;
-        }
-        uefi_serial_puts("[BOOT] BL_PLAN_OK\n");
-
-        /* M-200: the file was read before its segments were known, and the
-         * firmware may have put it where one is to be loaded - the segment's
-         * fixed allocation then fails, or the copy reads what it is writing.
-         * Move it once, while it is still held, so the new pages cannot be the
-         * old ones. */
-        if (vibeos_bootloader_image_overlaps(kernel_plan.segments, kernel_plan.segment_count,
-                                             (uint64_t)(uintptr_t)kernel_image_buffer, kernel_image_size)) {
-            uint64_t moved = 0, k;
-            uint64_t pages = (kernel_image_size + 4095u) / 4096u;
-
-            if (SystemTable->BootServices->AllocatePages(AllocateAnyPages, EfiLoaderData, (size_t)pages, &moved) !=
-                    EFI_SUCCESS ||
-                vibeos_bootloader_image_overlaps(kernel_plan.segments, kernel_plan.segment_count, moved,
-                                                 kernel_image_size)) {
-                uefi_serial_puts("[ERROR] Kernel file buffer lies where the kernel is to be loaded\n");
-                uefi_file_free_buffer(SystemTable, kernel_image_buffer, kernel_image_size);
-                return EFI_VIBEOS_ERR_KERNEL_SEGMENTS;
-            }
-            for (k = 0; k < kernel_image_size; k++) {
-                ((uint8_t *)(uintptr_t)moved)[k] = kernel_image[k];
-            }
-            uefi_file_free_buffer(SystemTable, kernel_image_buffer, kernel_image_size);
-            kernel_image_buffer = (void *)(uintptr_t)moved;
-            kernel_image = (const uint8_t *)kernel_image_buffer;
-            uefi_serial_puts("[BOOT] Kernel file buffer moved off the load address\n");
-        }
-
-        if (uefi_kernel_load_segments(SystemTable, kernel_image, kernel_image_size, &kernel_plan) != 0) {
-            uefi_serial_puts("[ERROR] Kernel segment loading failed\n");
-            uefi_file_free_buffer(SystemTable, kernel_image_buffer, kernel_image_size);
-            return EFI_VIBEOS_ERR_KERNEL_SEGMENTS;
-        }
-        uefi_serial_puts("[BOOT] Kernel segments loaded to memory\n");
-        uefi_serial_puts("[BOOT] BL_LOAD_OK\n");
-        uefi_file_free_buffer(SystemTable, kernel_image_buffer, kernel_image_size);
-        kernel_image_buffer = 0;
+    if (uefi_move_off(SystemTable, &sys.plan, &sys.kernel, sys.kernel_size) != 0 ||
+        uefi_move_off(SystemTable, &sys.plan, &sys.init, sys.init_size) != 0) {
+        uefi_serial_puts("[ERROR] a file's buffer lies where the kernel is to be loaded\n");
+        uefi_free_system(SystemTable, &sys);
+        return EFI_VIBEOS_ERR_KERNEL_SEGMENTS;
     }
+    if (uefi_kernel_load_segments(SystemTable, (const uint8_t *)sys.kernel, sys.kernel_size, &sys.plan) != 0) {
+        uefi_serial_puts("[ERROR] Kernel segment loading failed\n");
+        uefi_free_system(SystemTable, &sys);
+        return EFI_VIBEOS_ERR_KERNEL_SEGMENTS;
+    }
+    uefi_serial_puts("[BOOT] Kernel segments loaded to memory\n");
+    uefi_serial_puts("[BOOT] BL_LOAD_OK\n");
+    uefi_file_free_buffer(SystemTable, sys.kernel, sys.kernel_size);
+    sys.kernel = 0;
+
     
     uefi_serial_puts("\n");
     uefi_serial_puts("[BOOT] === PHASE 3 COMPLETE ===\n");
@@ -317,43 +386,23 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     }
 
     if (uefi_boot_info_allocate(SystemTable, memory_regions, memory_count,
-                                 acpi_rsdp, smbios_entry, &kernel_plan,
+                                 acpi_rsdp, smbios_entry, &sys.plan,
                                  &kernel_struct, &boot_info) != 0) {
         uefi_serial_puts("[ERROR] Boot info allocation failed\n");
         return EFI_VIBEOS_ERR_BOOTINFO_ALLOC;
     }
     
-    /* Load the init user program from the EFI system partition and hand it to
-     * the kernel as the initrd module, so user programs are real filesystem
-     * artifacts instead of blobs compiled into the kernel image. The buffer is
-     * UEFI pool memory, which survives ExitBootServices as loader data. */
-    {
-        static const uint16_t init_path[] = {
-            '\\', 'E', 'F', 'I', '\\', 'B', 'O', 'O', 'T', '\\',
-            'I', 'N', 'I', 'T', '.', 'E', 'L', 'F', 0
-        };
-        void *init_buffer = 0;
-        uint64_t init_size = 0;
-
-        if (uefi_file_read_all(ImageHandle, SystemTable, init_path, &init_buffer, &init_size) == 0 &&
-            init_buffer != 0 && init_size > 0) {
-            /* Refused like the kernel, not skipped: a machine that enforces
-             * does not start around a file somebody changed. */
-            if (!uefi_authenticate(secure_boot, sig_buffer, sig_size, VIBEOS_BOOT_NAME_INIT,
-                                   init_buffer, init_size)) {
-                uefi_serial_puts("[ERROR] INIT.ELF refused: not signed for this loader\n");
-                return EFI_SECURITY_VIOLATION;
-            }
-            if (vibeos_bootloader_set_initrd(boot_info, (uint64_t)(uintptr_t)init_buffer, init_size) == 0) {
-                uefi_serial_puts("[BOOT] init program loaded from filesystem (INIT.ELF), size: ");
-                uefi_log_u64(init_size);
-                uefi_serial_puts("\n");
-            } else {
-                uefi_serial_puts("[WARN] INIT.ELF rejected by boot_info validation\n");
-            }
+    if (sys.init) {
+        if (vibeos_bootloader_set_initrd(boot_info, (uint64_t)(uintptr_t)sys.init, sys.init_size) == 0) {
+            uefi_serial_puts("[BOOT] init program loaded from filesystem (INIT.ELF), size: ");
+            uefi_log_u64(sys.init_size);
+            uefi_serial_puts("\n");
         } else {
-            uefi_serial_puts("[WARN] INIT.ELF not found; kernel will use its built-in program\n");
+            uefi_serial_puts("[WARN] INIT.ELF rejected by boot_info validation\n");
         }
+    }
+    if (slot >= 0) {
+        boot_info->flags |= slot == 0 ? VIBEOS_BOOT_FLAG_SLOT_A : VIBEOS_BOOT_FLAG_SLOT_B;
     }
 
     /* Publish the framebuffer discovered before the memory map was handed over.
@@ -421,12 +470,12 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     uefi_serial_puts("\n");
     
     /* PHASE 5: Boot Handoff to Kernel */
-    if (kernel_plan.kernel_entry_point == 0) {
+    if (sys.plan.kernel_entry_point == 0) {
         uefi_serial_puts("[ERROR] Kernel entry point not available\n");
         return EFI_VIBEOS_ERR_ENTRYPOINT;
     }
     
-    kernel_entry_fn entry = (kernel_entry_fn)kernel_plan.kernel_entry_point;
+    kernel_entry_fn entry = (kernel_entry_fn)sys.plan.kernel_entry_point;
     uefi_serial_puts("[BOOT] handoff acpi_rsdp: ");
     uefi_log_u64(boot_info->acpi_rsdp);
     uefi_serial_puts("\n");

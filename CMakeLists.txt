@@ -215,6 +215,7 @@ if(VIBEOS_BUILD_FUZZERS)
         kernel/fs/ntfs.c
         kernel/fs/iso9660.c
         kernel/fs/partition.c
+        kernel/core/crc32.c
         kernel/fs/blockcache.c
         kernel/fs/vfs.c
         kernel/core/mbz.c
@@ -604,6 +605,9 @@ if(VIBEOS_BUILD_TESTS)
         boot/uefi_boot_handoff.c
         boot/uefi_firmware.c
         boot/uefi_auth.c
+        boot/uefi_slot.c
+        kernel/io/bootctl.c
+        kernel/core/crc32.c
         boot/ed25519.c
     )
     target_include_directories(vibeos_bootloader_tests PRIVATE
@@ -879,6 +883,7 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             "${CMAKE_CURRENT_SOURCE_DIR}/kernel/io/parttab.c"
             "${CMAKE_CURRENT_SOURCE_DIR}/kernel/io/disklayout.c"
             "${CMAKE_CURRENT_SOURCE_DIR}/kernel/fs/partition.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/kernel/core/crc32.c"
             "${CMAKE_CURRENT_SOURCE_DIR}/kernel/fs/blockcache.c"
             "${CMAKE_CURRENT_SOURCE_DIR}/kernel/core/mbz.c")
         set(VIBEOS_VGPT_BIN "${CMAKE_BINARY_DIR}/musl_vgpt")
@@ -1155,6 +1160,9 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
         boot/uefi_boot_info.c
         boot/uefi_boot_handoff.c
         boot/uefi_auth.c
+        boot/uefi_slot.c
+        kernel/io/bootctl.c
+        kernel/core/crc32.c
         boot/ed25519.c
         boot/freestanding_runtime.c
         boot/bootloader_core.c

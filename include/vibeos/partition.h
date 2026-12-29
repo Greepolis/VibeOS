@@ -18,6 +18,8 @@
 
 #include <stdint.h>
 
+#include "vibeos/crc32.h"
+
 #define VIBEOS_PART_MAX 16u
 #define VIBEOS_PART_NAME_MAX 36u   /* GPT names are 36 UTF-16 code units */
 
@@ -96,14 +98,5 @@ int vibeos_partition_read(vibeos_partition_read_fn read, void *ctx, uint64_t dis
  * The MBR parser asked none of it and GPT's only the end, so two partitions
  * could name one range and a write to either corrupt the other (M-170). */
 int vibeos_partition_check(const vibeos_parttable_t *t, uint64_t disk_sectors);
-
-/* CRC-32 as GPT specifies it. Exposed because a caller building a table needs
- * the same function, and two implementations of one checksum is one too many. */
-/* Running and one-shot. The running form exists because a GPT entry array is
- * 16 KiB and is built a sector at a time; the one-shot is written in terms of
- * it so there is one loop rather than two opinions. */
-uint32_t vibeos_partition_crc32_update(uint32_t crc, const void *data,
-                                       uint32_t len);
-uint32_t vibeos_partition_crc32(const void *data, uint32_t len);
 
 #endif
