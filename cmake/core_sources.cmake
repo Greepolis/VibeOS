@@ -26,6 +26,7 @@ set(VIBEOS_KERNEL_CORE_SOURCES
     kernel/io/blkdev.c
     kernel/io/device.c
     kernel/io/vt.c
+    kernel/io/evdev.c
     kernel/io/logsink.c
     kernel/txn/journal.c
     kernel/io/parttab.c
@@ -162,6 +163,7 @@ set(VIBEOS_ABI_FILES_SOURCES
     kernel/abi/files/pidfd.c
     kernel/abi/files/eventfd.c
     kernel/abi/files/timerfd.c
+    kernel/abi/files/evdev.c
     kernel/abi/files/regular.c
     kernel/abi/files/socket.c
     kernel/abi/files/sockopt.c

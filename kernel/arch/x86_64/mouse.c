@@ -22,6 +22,8 @@
 
 #include "vibeos/arch_x86_64.h"
 #include "vibeos/device.h"
+#include "vibeos/evdev.h"
+#include "arch_hw_internal.h"   /* g_timer_ticks */
 
 #define PS2_DATA 0x60u
 #define PS2_CMD  0x64u
@@ -99,7 +101,7 @@ static uint32_t g_phase;
  * mouse in the boot gate, so any count is a real desync, not input. */
 static volatile uint64_t g_desync_resync, g_desync_overflow;
 static uint64_t g_selftest_proved;
-static void mouse_feed(uint8_t byte);
+static int mouse_feed(uint8_t byte);
 
 /* Provided by the interrupt layer; weak so this file also builds alone. */
 __attribute__((weak)) uint64_t vibeos_x86_64_irq_save(void) { return 0; }
@@ -186,22 +188,23 @@ static int mouse_irq(void) {
     if (!g_ready) {
         return 0;
     }
-    mouse_feed(byte);
-    return 0;   /* the pointer is polled by the display, nobody waits on it */
+    /* A program reading /dev/input may be waiting; the display polls. */
+    return mouse_feed(byte) ? VIBEOS_DEV_IRQ_INPUT : 0;
 }
 
-/* Decode one byte of the packet stream. Split from the interrupt so the
- * boot can drive it and prove the desync counter can move. */
-static void mouse_feed(uint8_t byte) {
+/* Decode one byte of the packet stream; whether a program was told of a packet.
+ * Split from the interrupt so the boot can drive it and prove the desync counter
+ * can move. */
+static int mouse_feed(uint8_t byte) {
     /* Bit 3 of the first byte is always set. Using it to resynchronise is what
      * keeps a single dropped byte from corrupting every packet that follows. */
     if (g_phase == 0u && (byte & 0x08u) == 0u) {
         g_desync_resync++;   /* a byte the stream had no room for */
-        return;
+        return 0;
     }
     g_packet[g_phase++] = byte;
     if (g_phase < 3u) {
-        return;
+        return 0;
     }
     g_phase = 0;
 
@@ -215,7 +218,7 @@ static void mouse_feed(uint8_t byte) {
          * large jump in an arbitrary direction. */
         if ((flags & 0xC0u) != 0u) {
             g_desync_overflow++;
-            return;
+            return 0;
         }
         /* The sign lives in the flags byte, not in the data byte. */
         if (flags & 0x10u) {
@@ -242,6 +245,7 @@ static void mouse_feed(uint8_t byte) {
         }
         g_buttons = flags & 0x07u;
         g_packets++;
+        return vibeos_evdev_pointer(dx, -dy, g_buttons, g_timer_ticks);
     }
 }
 
@@ -274,10 +278,10 @@ static void mouse_selftest(void) {
     uint64_t before = saved_resync + saved_overflow;
     uint32_t saved_phase = g_phase;
     g_phase = 0;
-    mouse_feed(0x00u);                       /* first byte without bit 3 */
-    mouse_feed(0xC8u);                       /* flags: both overflow bits, bit 3 set */
-    mouse_feed(0x01u);
-    mouse_feed(0x01u);
+    (void)mouse_feed(0x00u);                       /* first byte without bit 3 */
+    (void)mouse_feed(0xC8u);                       /* flags: both overflow bits, bit 3 set */
+    (void)mouse_feed(0x01u);
+    (void)mouse_feed(0x01u);
     if (g_desync_resync + g_desync_overflow == before + 2u) {
         g_selftest_proved = 1;
     }
@@ -296,6 +300,7 @@ static int mouse_probe(const vibeos_dev_env_t *env) {
     }
     if (mouse_init(env->fb_width, env->fb_height) == 0) {
         vibeos_x86_64_serial_puts("[MOUSE] PS/2 mouse ready on IRQ12\n");
+        vibeos_evdev_attach(VIBEOS_EVDEV_MOUSE);
         return 0;
     }
     vibeos_x86_64_serial_puts("[MOUSE] no PS/2 mouse\n");

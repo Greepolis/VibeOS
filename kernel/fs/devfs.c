@@ -29,6 +29,10 @@ static const devfs_entry_t g_dev[] = {
 };
 #define DEVFS_ENTRIES ((uint32_t)(sizeof(g_dev) / sizeof(g_dev[0])))
 
+/* And the directories in it. */
+static const char *const g_dir[] = {"pts", "disk", "input"};
+#define DEVFS_DIRS ((uint32_t)(sizeof(g_dir) / sizeof(g_dir[0])))
+
 static int devfs_same(const char *a, const char *b) {
     while (*a && *a == *b) {
         a++;
@@ -69,8 +73,40 @@ void vibeos_devfs_set_partuuids(int (*part)(uint32_t i, char *uuid, uint32_t uca
     g_partuuid = part;
 }
 
+static int (*g_input)(uint32_t n);
+
+void vibeos_devfs_set_inputs(int (*present)(uint32_t n)) {
+    g_input = present;
+}
+
+#define DEVFS_INPUT_MAX 10u    /* event0 to event9: one digit */
+#define DEVFS_ID_INPUTDIR 0x4000u
+
+/* "input" is 1, and "input/eventN" 2 with *n set when there is one; -1 for a
+ * name under it that is nothing, 0 for any other path. */
+static int devfs_input(const char *path, uint32_t *n) {
+    static const char a[] = "input/event";
+    uint32_t k;
+
+    while (*path == '/') {
+        path++;
+    }
+    for (k = 0; a[k] && path[k] == a[k]; k++) {
+    }
+    if (path[k] == 0 && (k == 5u || k == 6u)) {
+        return 1;
+    }
+    if (k < 6u) {
+        return 0;
+    }
+    if (a[k] != 0 || path[k] < '0' || path[k] > '9' || path[k + 1u] != 0) {
+        return -1;
+    }
+    *n = (uint32_t)(path[k] - '0');
+    return g_input && g_input(*n) ? 2 : -1;
+}
+
 #define DEVFS_DISK_MAX 64u   /* disks and their partitions (F4 step 2) */
-#define DEVFS_DISK_GID 6u   /* "disk", as Linux's group file numbers it */
 
 /* The disk `path` names: its index, with its number; -1 for none. */
 static int devfs_disk(const char *path, uint32_t *rdev) {
@@ -202,8 +238,9 @@ static int devfs_find(const char *path) {
 /* Node ids: the directory is 1, an entry 2 + its place in the table. */
 static int devfs_lookup(void *fs, const char *path, vibeos_fs_node_t *out) {
     int i = devfs_find(path);
-    uint32_t n = 0;
+    uint32_t n = 0, event = 0;
     int pts = devfs_pts(path, &n);
+    int in = devfs_input(path, &event);
 
     const char *rest = 0;
     int bp = devfs_bypart(path, &rest);
@@ -228,6 +265,20 @@ static int devfs_lookup(void *fs, const char *path, vibeos_fs_node_t *out) {
         out->nlink = 1u;
         out->mode = VIBEOS_S_IFLNK | 0777u;
         out->size = 6u + devfs_len(dev);   /* "../../vdb3" */
+        return 0;
+    }
+    if (in < 0) {
+        return -VIBEOS_ENOENT;
+    }
+    if (in > 0) {
+        out->id = DEVFS_ID_INPUTDIR + (in == 1 ? 0u : 1u + event);
+        out->is_dir = in == 1;
+        out->mode = in == 1 ? VIBEOS_S_IFDIR | 0755u : VIBEOS_S_IFCHR | 0660u;
+        out->nlink = in == 1 ? 2u : 1u;
+        if (in == 2) {
+            out->rdev = VIBEOS_MKDEV(VIBEOS_DEV_INPUT_MAJOR, VIBEOS_DEV_EVENT_MINOR + event);
+            out->gid = VIBEOS_DEV_INPUT_GID;
+        }
         return 0;
     }
     if (pts == 1) {
@@ -265,7 +316,7 @@ static int devfs_lookup(void *fs, const char *path, vibeos_fs_node_t *out) {
         out->mode = VIBEOS_S_IFBLK | 0660u;
         out->rdev = rdev;
         out->uid = 0;
-        out->gid = DEVFS_DISK_GID;
+        out->gid = VIBEOS_DEV_DISK_GID;
         out->size = 0;
         return 0;
     }
@@ -333,6 +384,29 @@ static int devfs_list(void *fs, const char *path, uint32_t index, char *name, ui
     if (bp == 3) {
         return -VIBEOS_ENOTDIR;
     }
+    if (devfs_input(path, &n) == 1) {
+        uint32_t seen = 0;
+
+        for (n = 0; n < DEVFS_INPUT_MAX; n++) {
+            if (g_input && g_input(n) && seen++ == index && cap > 6u) {
+                static const char event[] = "event";
+
+                for (k = 0; event[k]; k++) {
+                    name[k] = event[k];
+                }
+                name[k++] = (char)('0' + n);
+                name[k] = 0;
+                if (out_size) {
+                    *out_size = 0;
+                }
+                if (out_is_dir) {
+                    *out_is_dir = 0;
+                }
+                return 0;
+            }
+        }
+        return -1;
+    }
     if (pts == 1) {
         uint32_t seen = 0;
 
@@ -366,8 +440,8 @@ static int devfs_list(void *fs, const char *path, uint32_t index, char *name, ui
     if (cap == 0u) {
         return -1;
     }
-    if (index == DEVFS_ENTRIES || index == DEVFS_ENTRIES + 1u) {   /* its two directories */
-        const char *dir = index == DEVFS_ENTRIES ? "pts" : "disk";
+    if (index >= DEVFS_ENTRIES && index < DEVFS_ENTRIES + DEVFS_DIRS) {
+        const char *dir = g_dir[index - DEVFS_ENTRIES];
 
         for (k = 0; k + 1u < cap && dir[k]; k++) {
             name[k] = dir[k];
@@ -381,15 +455,11 @@ static int devfs_list(void *fs, const char *path, uint32_t index, char *name, ui
         }
         return 0;
     }
-    if (index > DEVFS_ENTRIES) {
+    if (index >= DEVFS_ENTRIES + DEVFS_DIRS) {
+        const uint32_t disk = index - DEVFS_ENTRIES - DEVFS_DIRS;   /* the disks come last */
         uint32_t rdev = 0;
 
-        /* The disks, after the table, "pts" and "disk". */
-        if (index == DEVFS_ENTRIES + 1u) {
-            return -1;
-        }
-        if (!g_disk || index - DEVFS_ENTRIES - 2u >= DEVFS_DISK_MAX ||
-            g_disk(index - DEVFS_ENTRIES - 2u, name, cap, &rdev) != 0) {
+        if (!g_disk || disk >= DEVFS_DISK_MAX || g_disk(disk, name, cap, &rdev) != 0) {
             return -1;
         }
         if (out_size) {

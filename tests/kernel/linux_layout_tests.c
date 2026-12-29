@@ -107,6 +107,7 @@ int test_linux_layout(void) {
 #include "vibeos/fdtable.h"
 #include "vibeos/fileops.h"
 #include "vibeos/tty.h"
+#include "vibeos/evdev.h"
 #include "vibeos/procstate.h"
 #include "linux_layout_libc.h"
 
@@ -569,6 +570,17 @@ int test_linux_layout(void) {
     FIELD(linux_winsize_t, struct winsize, ws_col);
     FIELD(linux_winsize_t, struct winsize, ws_xpixel);
     FIELD(linux_winsize_t, struct winsize, ws_ypixel);
+    LIBC_SIZE(linux_input_event_t, input_event);
+    LIBC_SFIELD2(linux_input_event_t, sec, input_event, input_event_sec);
+    LIBC_SFIELD2(linux_input_event_t, usec, input_event, input_event_usec);
+    LIBC_SFIELD(linux_input_event_t, input_event, type);
+    LIBC_SFIELD(linux_input_event_t, input_event, code);
+    LIBC_SFIELD(linux_input_event_t, input_event, value);
+    LIBC_SIZE(linux_input_id_t, input_id);
+    LIBC_SFIELD(linux_input_id_t, input_id, bustype);
+    LIBC_SFIELD(linux_input_id_t, input_id, vendor);
+    LIBC_SFIELD(linux_input_id_t, input_id, product);
+    LIBC_SFIELD(linux_input_id_t, input_id, version);
 
     CONST(LINUX_TCGETS, TCGETS);
     CONST(LINUX_TCSETS, TCSETS);
@@ -870,6 +882,45 @@ int test_linux_layout(void) {
     CONST(VIBEOS_IOCTL_BLKSSZGET, BLKSSZGET);
     CONST(VIBEOS_IOCTL_BLKGETSIZE64, BLKGETSIZE64);
     CONST(VIBEOS_IOCTL_BLKPBSZGET, BLKPBSZGET);
+    LIBC_CONST(VIBEOS_EV_SYN, "EV_SYN");
+    LIBC_CONST(VIBEOS_EV_KEY, "EV_KEY");
+    LIBC_CONST(VIBEOS_EV_REL, "EV_REL");
+    LIBC_CONST(VIBEOS_EV_REP, "EV_REP");
+    LIBC_CONST(VIBEOS_EV_MAX, "EV_MAX");
+    LIBC_CONST(VIBEOS_KEY_MAX, "KEY_MAX");
+    LIBC_CONST(VIBEOS_KEY_SYSRQ, "KEY_SYSRQ");
+    LIBC_CONST(VIBEOS_KEY_PAUSE, "KEY_PAUSE");
+    LIBC_CONST(VIBEOS_BTN_LEFT, "BTN_LEFT");
+    LIBC_CONST(VIBEOS_BTN_RIGHT, "BTN_RIGHT");
+    LIBC_CONST(VIBEOS_BTN_MIDDLE, "BTN_MIDDLE");
+    LIBC_CONST(VIBEOS_REL_X, "REL_X");
+    LIBC_CONST(VIBEOS_REL_Y, "REL_Y");
+    LIBC_CONST(VIBEOS_SYN_REPORT, "SYN_REPORT");
+    LIBC_CONST(VIBEOS_SYN_DROPPED, "SYN_DROPPED");
+    LIBC_CONST(VIBEOS_IOCTL_EVIOCGRAB, "EVIOCGRAB");
+    LIBC_CONST(VIBEOS_IOCTL_EVIOCREVOKE, "EVIOCREVOKE");
+    LIBC_CONST(LINUX_EV_VERSION, "EV_VERSION");
+    LIBC_CONST(LINUX_BUS_I8042, "BUS_I8042");
+    LIBC_CONST(LINUX_INPUT_PROP_POINTER, "INPUT_PROP_POINTER");
+    LIBC_CONST(LINUX_EV_ABS, "EV_ABS");
+    LIBC_CONST(LINUX_EV_MSC, "EV_MSC");
+    LIBC_CONST(LINUX_EV_SW, "EV_SW");
+    LIBC_CONST(LINUX_EV_LED, "EV_LED");
+    LIBC_CONST(LINUX_EV_SND, "EV_SND");
+    LIBC_CONST(LINUX_EV_FF, "EV_FF");
+    LIBC_CONST(LINUX_EVIOCGVERSION, "EVIOCGVERSION");
+    LIBC_CONST(LINUX_EVIOCGID, "EVIOCGID");
+    LIBC_CONST(LINUX_EVIOCGREP, "EVIOCGREP");
+    LIBC_CONST(LINUX_EVIOCSCLOCKID, "EVIOCSCLOCKID");
+    LIBC_CONST(LINUX_EVIOC_NR_NAME, "_IOC_NR(EVIOCGNAME(0))");
+    LIBC_CONST(LINUX_EVIOC_NR_PHYS, "_IOC_NR(EVIOCGPHYS(0))");
+    LIBC_CONST(LINUX_EVIOC_NR_UNIQ, "_IOC_NR(EVIOCGUNIQ(0))");
+    LIBC_CONST(LINUX_EVIOC_NR_PROP, "_IOC_NR(EVIOCGPROP(0))");
+    LIBC_CONST(LINUX_EVIOC_NR_KEY, "_IOC_NR(EVIOCGKEY(0))");
+    LIBC_CONST(LINUX_EVIOC_NR_LED, "_IOC_NR(EVIOCGLED(0))");
+    LIBC_CONST(LINUX_EVIOC_NR_SND, "_IOC_NR(EVIOCGSND(0))");
+    LIBC_CONST(LINUX_EVIOC_NR_SW, "_IOC_NR(EVIOCGSW(0))");
+    LIBC_CONST(LINUX_EVIOC_NR_BIT, "_IOC_NR(EVIOCGBIT(0, 0))");
     CONST(VIBEOS_TTY_NOFLSH, NOFLSH);
     CONST(VIBEOS_TTY_TOSTOP, TOSTOP);
     CONST(VIBEOS_TTY_VSUSP, VSUSP);

@@ -273,6 +273,47 @@ typedef struct {
     uint16_t ws_ypixel;
 } linux_winsize_t;
 
+/* struct input_event and struct input_id (linux/input.h), and the requests of
+ * /dev/input/event*. Those whose number carries the caller's room are told
+ * apart by their low byte, LINUX_EVIOC_NR_*. */
+typedef struct {
+    int64_t sec;
+    int64_t usec;
+    uint16_t type;
+    uint16_t code;
+    int32_t value;
+} linux_input_event_t;
+
+typedef struct {
+    uint16_t bustype;
+    uint16_t vendor;
+    uint16_t product;
+    uint16_t version;
+} linux_input_id_t;
+
+#define LINUX_EV_VERSION 0x010001
+#define LINUX_BUS_I8042 0x11u
+#define LINUX_INPUT_PROP_POINTER 0u
+#define LINUX_EV_ABS 0x03u
+#define LINUX_EV_MSC 0x04u
+#define LINUX_EV_SW 0x05u
+#define LINUX_EV_LED 0x11u
+#define LINUX_EV_SND 0x12u
+#define LINUX_EV_FF 0x15u
+#define LINUX_EVIOCGVERSION 0x80044501u
+#define LINUX_EVIOCGID 0x80084502u
+#define LINUX_EVIOCGREP 0x80084503u
+#define LINUX_EVIOCSCLOCKID 0x400445A0u
+#define LINUX_EVIOC_NR_NAME 0x06u
+#define LINUX_EVIOC_NR_PHYS 0x07u
+#define LINUX_EVIOC_NR_UNIQ 0x08u
+#define LINUX_EVIOC_NR_PROP 0x09u
+#define LINUX_EVIOC_NR_KEY 0x18u
+#define LINUX_EVIOC_NR_LED 0x19u
+#define LINUX_EVIOC_NR_SND 0x1Au
+#define LINUX_EVIOC_NR_SW 0x1Bu
+#define LINUX_EVIOC_NR_BIT 0x20u
+
 /* struct pollfd (asm-generic/poll.h): poll. */
 typedef struct {
     int32_t fd;

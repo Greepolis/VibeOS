@@ -36,6 +36,11 @@
 #define VIBEOS_DEV_TTY     VIBEOS_MKDEV(5, 0)
 #define VIBEOS_DEV_CONSOLE VIBEOS_MKDEV(5, 1)
 #define VIBEOS_DEV_PTMX    VIBEOS_MKDEV(5, 2)
+/* The groups the nodes belong to, numbered as Alpine's group file does. */
+#define VIBEOS_DEV_DISK_GID 6u
+#define VIBEOS_DEV_INPUT_GID 23u
+#define VIBEOS_DEV_INPUT_MAJOR 13u
+#define VIBEOS_DEV_EVENT_MINOR 64u  /* /dev/input/eventN is (13, 64 + N) */
 #define VIBEOS_DEV_PTS_MAJOR 136u   /* /dev/pts/N is (136, N) */
 
 /* Whole disks (F3 step 4): /dev/vda, /dev/sda, ... Whoever knows the disks
@@ -50,6 +55,10 @@ void vibeos_devfs_set_disks(int (*disk)(uint32_t i, char *name, uint32_t cap, ui
  * the device it is (vdb3) and 0 - or -1 past the last. */
 void vibeos_devfs_set_partuuids(int (*part)(uint32_t i, char *uuid, uint32_t ucap,
                                             char *dev, uint32_t dcap));
+
+/* /dev/input: whether there is an eventN. Root's and group input's (23), who can
+ * read what is typed. Asked, as the disks are. */
+void vibeos_devfs_set_inputs(int (*present)(uint32_t n));
 
 /* The operations, for vibeos_fs_mount. No state: `fs` is unused. */
 const vibeos_fs_ops_t *vibeos_devfs_ops(void);

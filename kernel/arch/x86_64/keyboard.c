@@ -9,6 +9,7 @@
 
 #include "vibeos/arch_x86_64.h"
 #include "vibeos/device.h"
+#include "vibeos/evdev.h"
 #include "vibeos/tty.h"
 #include "vibeos/vt.h"
 #include "arch_hw_internal.h"   /* g_timer_ticks, VIBEOS_HW_TIMER_HZ */
@@ -81,10 +82,14 @@ static int kbd_irq(void) {
     uint8_t sc = kbd_inb(KBD_DATA);
     char out[VIBEOS_KBD_MAX];
     uint32_t n, i, room;
+    int taken;
 
     g_irqs++;
+    taken = vibeos_evdev_scancode(sc, g_timer_ticks);
     n = vibeos_kbd_key(&g_keys, sc, out);
-    if (n == 0u) {
+    /* A program has the keyboard to itself: Ctrl and Shift are followed all the
+     * same, or the console would find them held for ever afterwards. */
+    if (n == 0u || taken) {
         return VIBEOS_DEV_IRQ_INPUT;
     }
     /* Control and a letter is a control character. Whether it is a signal is
@@ -165,6 +170,7 @@ static void kbd_report(vibeos_dev_write_fn out, void *ctx) {
     vibeos_devline_str(&l, " irq_proved=");
     vibeos_devline_hex(&l, g_irq_proved);
     vibeos_devline_end(&l, out, ctx);
+    vibeos_evdev_report(out, ctx);
 }
 
 #define KBD_STATUS 0x64u
@@ -202,6 +208,7 @@ static int kbd_probe(const vibeos_dev_env_t *env) {
     uint64_t since = hw_tsc();
 
     (void)env;
+    vibeos_evdev_attach(VIBEOS_EVDEV_KEYBOARD);
     if (kbd_wait_writable() == 0) {
         kbd_outb(KBD_STATUS, KBD_CCMD_WRITE_OBUF);
         if (kbd_wait_writable() == 0) {

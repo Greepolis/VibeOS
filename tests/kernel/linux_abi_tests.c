@@ -28,6 +28,7 @@
 #include "vibeos/account.h"
 #include "vibeos/parttab.h"
 #include "vibeos/devfs.h"
+#include "vibeos/evdev.h"
 #include "vibeos/fileops.h"
 #include "vibeos/tty.h"
 #include "vibeos/abi_linux.h"
@@ -2875,6 +2876,126 @@ static int dir_type(const char *path, const char *name) {
         (void)SYS1(3, (uint64_t)d);
     }
     return type;
+}
+
+static void press_a(void) {
+    (void)vibeos_evdev_scancode(0x1E, ks_ticks());
+}
+
+/* /dev/input (DE0): the keyboard and the mouse as libevdev reads them. What an
+ * event is made of is evdev_tests.c's. */
+static void t_evdev(void) {
+    linux_input_event_t e[4];
+    linux_input_id_t id;
+    linux_stat_t sb;
+    vibeos_evdev_stats_t before, after;
+    uint64_t b, st;
+    uint8_t *u;
+    long k, m, other;
+    int i;
+
+    fresh(173);
+    vibeos_evdev_reset();
+    b = kf_ualloc(4096);
+    st = kf_ualloc(sizeof(sb));
+    u = (uint8_t *)kf_uptr(b);
+    expect(dir_type("/dev", "input") == 4 && SYS2(2, ustr("/dev/input/event0"), 0) == -VIBEOS_ENOENT,
+           "evdev: /dev/input is there, and a device that is not has no node");
+    vibeos_evdev_attach(VIBEOS_EVDEV_KEYBOARD);
+    vibeos_evdev_attach(VIBEOS_EVDEV_MOUSE);
+    expect(dir_type("/dev/input", "event0") == 2 && dir_type("/dev/input", "event1") == 2 &&
+               dir_type("/dev/input", "event2") == -1 && SYS2(2, ustr("/dev/input/event10"), 0) == -VIBEOS_ENOENT,
+           "evdev: two devices, two nodes");
+    k = SYS2(2, ustr("/dev/input/event0"), VIBEOS_O_RDWR | VIBEOS_O_NONBLOCK);
+    m = SYS2(2, ustr("/dev/input/event1"), VIBEOS_O_NONBLOCK);
+    other = SYS2(2, ustr("/dev/input/event0"), VIBEOS_O_NONBLOCK);
+    expect(k >= 0 && m >= 0 && other >= 0, "evdev: both open");
+    expect(SYS2(5, (uint64_t)k, st) == 0 && (memcpy(&sb, kf_uptr(st), sizeof(sb)), sb.st_rdev == VIBEOS_MKDEV(13, 64)) &&
+               sb.st_mode == (VIBEOS_S_IFCHR | 0660u) && sb.st_gid == 23u,
+           "evdev: event0 is 13:64, root's and group input's");
+
+    expect(SYS3(0, (uint64_t)k, b, 24) == -VIBEOS_EAGAIN && SYS3(0, (uint64_t)k, b, 23) == -VIBEOS_EINVAL,
+           "evdev: nothing typed is EAGAIN, and room for less than an event EINVAL");
+    press_a();
+    expect(SYS3(0, (uint64_t)k, b, 95) == 48 && (memcpy(e, u, 48), e[0].type == 1 && e[0].code == 30 && e[0].value == 1) &&
+               e[1].type == 0 && e[1].code == 0, "evdev: a key is an event and a report, 24 bytes each");
+    expect(SYS3(0, (uint64_t)m, b, 96) == -VIBEOS_EAGAIN, "evdev: the mouse says nothing of a key");
+
+    /* What libevdev asks before it reads. */
+    expect(SYS3(16, (uint64_t)k, 0x80044501u, b) == 0 && *(uint32_t *)(void *)u == 0x010001u, "evdev: EVIOCGVERSION");
+    expect(SYS3(16, (uint64_t)k, 0x80084502u, b) == 0 && (memcpy(&id, u, sizeof(id)), id.bustype == 0x11 && id.vendor == 1),
+           "evdev: EVIOCGID, a keyboard on the i8042");
+    memset(u, 0xEE, 64);
+    expect(SYS3(16, (uint64_t)k, 0x81004506u, b) == 29 && strcmp((char *)u, "AT Translated Set 2 keyboard") == 0,
+           "evdev: EVIOCGNAME answers with the name's length");
+    memset(u, 0xEE, 64);
+    expect(SYS3(16, (uint64_t)k, 0x80044506u, b) == 4 && memcmp(u, "AT T\xEE", 5) == 0,
+           "evdev: and writes no more than the caller has room for");
+    expect(SYS3(16, (uint64_t)k, 0x80044520u, b) == 4 && *(uint32_t *)(void *)u == 0x100003u &&
+               SYS3(16, (uint64_t)m, 0x80044520u, b) == 4 && *(uint32_t *)(void *)u == 0x7u,
+           "evdev: EVIOCGBIT(0): a keyboard has keys and repeats, a mouse buttons and movement");
+    expect(SYS3(16, (uint64_t)m, 0x80084522u, b) == 8 && u[0] == 3u && SYS3(16, (uint64_t)m, 0x80084509u, b) == 8 &&
+               u[0] == 1u && SYS3(16, (uint64_t)m, 0x80604521u, b) == 96 && u[0x110 / 8] == 7u,
+           "evdev: a mouse moves in x and y, is a pointer and has three buttons");
+    expect(SYS3(16, (uint64_t)k, 0x80604518u, b) == 96 && u[30 / 8] == 1u << (30 % 8),
+           "evdev: EVIOCGKEY says that A is still down");
+    expect(SYS3(16, (uint64_t)k, 0x80604518u, 0x10) == -VIBEOS_EFAULT, "evdev: a request's pointer is judged");
+    expect(SYS3(16, (uint64_t)k, 0x5401u, b) != 0, "evdev: a keyboard is not a terminal");
+
+    /* The clock: what is queued under the old one goes. */
+    press_a();
+    *(uint32_t *)(void *)u = 1;
+    expect(SYS3(16, (uint64_t)k, 0x400445A0u, b) == 0 && SYS3(0, (uint64_t)k, b, 96) == -VIBEOS_EAGAIN,
+           "evdev: EVIOCSCLOCKID empties the queue");
+    press_a();
+    expect(SYS3(0, (uint64_t)k, b, 96) == 48 && (memcpy(e, u, 48), e[0].sec == (int64_t)(ks_ticks() / ks_hz())) &&
+               e[0].value == 2, "evdev: and what follows is on the clock that was asked for");
+    *(uint32_t *)(void *)u = 9;
+    expect(SYS3(16, (uint64_t)k, 0x400445A0u, b) == -VIBEOS_EINVAL, "evdev: not every clock will do");
+
+    /* A read that waits, and a poll. */
+    expect(SYS3(72, (uint64_t)k, 4 /* F_SETFL */, 0) == 0, "evdev: may wait");
+    {
+        kf_outcome_t how = KF_RETURNED;
+        uint32_t cut = kf_waits_cut();
+
+        kf_wake_after_look();
+        (void)sys(0, (uint64_t)k, b, 24, 0, 0, 0, &how);
+        expect(how == KF_BLOCKED && kf_waits_cut() - cut == 1u,
+               "evdev: a read waits for a key, and one that comes between its look and its wait is seen");
+        press_a();
+        expect(SYS3(0, (uint64_t)k, b, 24) == 24, "evdev: and with a key there it does not wait");
+    }
+    {
+        int32_t *pf = (int32_t *)(void *)u;
+
+        pf[0] = (int32_t)k;
+        pf[1] = 1;
+        pf[2] = (int32_t)m;
+        pf[3] = 1;
+        expect(SYS3(7, b, 2, 0) == 1 && pf[1] >> 16 == 1 && pf[3] >> 16 == 0, "evdev: poll says which of them has events");
+    }
+
+    /* A compositor takes it, and loses it. The argument is a number. */
+    expect(SYS3(16, (uint64_t)k, VIBEOS_IOCTL_EVIOCGRAB, 1) == 0 &&
+               SYS3(16, (uint64_t)other, VIBEOS_IOCTL_EVIOCGRAB, 1) == -VIBEOS_EBUSY &&
+               SYS3(16, (uint64_t)other, VIBEOS_IOCTL_EVIOCGRAB, 0) == -VIBEOS_EINVAL &&
+               vibeos_evdev_scancode(0x9E, ks_ticks()) == 1, "evdev: EVIOCGRAB is one client's");
+    expect(SYS3(16, (uint64_t)k, VIBEOS_IOCTL_EVIOCREVOKE, 0) == 0 && SYS3(0, (uint64_t)k, b, 96) == -VIBEOS_ENODEV &&
+               SYS3(16, (uint64_t)k, 0x80044501u, b) == -VIBEOS_ENODEV && vibeos_evdev_scancode(0x1E, ks_ticks()) == 0,
+           "evdev: EVIOCREVOKE leaves a descriptor that is good for nothing, and the keyboard free");
+    vibeos_evdev_stats(&before);
+    for (i = 0; i < 40; i++) {
+        long fd = SYS2(2, ustr("/dev/input/event0"), 0);
+
+        expect(fd >= 0 && SYS1(3, (uint64_t)fd) == 0, "evdev: a closed descriptor gives its place back");
+    }
+    (void)SYS1(3, (uint64_t)k);
+    (void)SYS1(3, (uint64_t)m);
+    (void)SYS1(3, (uint64_t)other);
+    vibeos_evdev_stats(&after);
+    expect(after.bad_client == 0u && before.bad_client == 0u, "evdev: each client closed once");
+    vibeos_evdev_reset();
 }
 
 static void t_procdev(void) {
@@ -10260,6 +10381,7 @@ static void (*const g_handler_groups[])(void) = {
     t_limits,
     t_processes,
     t_procdev,
+    t_evdev,
     t_event_loops,
     t_event_fds,
     t_epoll,

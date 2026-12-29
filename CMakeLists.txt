@@ -287,6 +287,7 @@ if(VIBEOS_BUILD_TESTS)
         tests/kernel/device_tests.c
         tests/kernel/gui_tests.c
         tests/kernel/vt_tests.c
+        tests/kernel/evdev_tests.c
         tests/kernel/bootctl_tests.c
         tests/kernel/script_tests.c
         tests/kernel/runq_tests.c

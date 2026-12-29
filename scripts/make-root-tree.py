@@ -540,7 +540,7 @@ def write_accounts(out, production):
         if user:
             f.write("%s:x:%d:%d:Giano OS user:/home/%s:/usr/bin/vsh\n" % (USER_NAME, USER_ID, USER_ID, USER_NAME))
     with open(os.path.join(out, "etc", "group"), "w", newline="\n") as f:
-        f.write("root:x:0:\n")
+        f.write("root:x:0:\ninput:x:23:\n")   # who may read /dev/input
         if user:
             f.write("%s:x:%d:\n" % (USER_NAME, USER_ID))
     with open(os.path.join(out, "etc", "shadow"), "w", newline="\n") as f:

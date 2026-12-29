@@ -1,0 +1,63 @@
+# Input events for programs (kernel/io/evdev.c, DE0). Read by test_evdev in the
+# host tests: each case is red with the sentence it breaks.
+#
+# Target source: kernel/io/evdev.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/io/evdev.c scripts/dev/cases/io-evdev.txt
+
+### a repeated key is pressed again
+--- old
+    return report(dev, VIBEOS_EV_KEY, code, !down ? 0 : was ? 2 : 1, tick);
++++ new
+    return report(dev, VIBEOS_EV_KEY, code, !down ? 0 : 1, tick);
+
+### a release nobody pressed is reported
+--- old
+    if (!down && !was) {
+        return 0;
+    }
++++ new
+    (void)was;
+
+### the arrows are the keypad
+--- old
+        code = g_e0 ? e0_key(sc & 0x7Fu) : plain_key(sc & 0x7Fu);
++++ new
+        code = plain_key(sc & 0x7Fu);
+
+### the rest of Pause is typed
+--- old
+        g_skip = 5u;
++++ new
+        g_skip = 0u;
+
+### a grab is not kept from the others
+--- old
+        if (c->open && !c->revoked && c->dev == dev && (g_grab[dev] == 0 || g_grab[dev] == i + 1)) {
++++ new
+        if (c->open && !c->revoked && c->dev == dev) {
+
+### a closed client keeps the keyboard
+--- old
+        let_go(i);
+        c->open = 0;
++++ new
+        c->open = 0;
+
+### a queue that filled does not say so
+--- old
+        e->code = VIBEOS_SYN_DROPPED;
++++ new
+        e->code = VIBEOS_SYN_REPORT;
+
+### a revoked client goes on hearing
+--- old
+        let_go(i);
+        c->revoked = 1;
++++ new
+        let_go(i);
+
+### the buttons are in the packet's order, not Linux's
+--- old
+            told |= key(dev, VIBEOS_BTN_LEFT + i, down, tick);
++++ new
+            told |= key(dev, VIBEOS_BTN_LEFT + (i ? 3u - i : 0u), down, tick);

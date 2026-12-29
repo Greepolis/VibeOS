@@ -2665,7 +2665,8 @@ static long linux_sys_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {
                  * judge. */
                 const uint32_t dir = r32 >> 30, size = (r32 >> 16) & 0x3FFFu;
 
-                if (dir != 0u && size != 0u && !linux_ioctl_arg(arg, size, (dir & 2u) != 0u)) {
+                if (dir != 0u && size != 0u && r32 != VIBEOS_IOCTL_EVIOCGRAB && r32 != VIBEOS_IOCTL_EVIOCREVOKE &&
+                    !linux_ioctl_arg(arg, size, (dir & 2u) != 0u)) {
                     r = -VIBEOS_EFAULT;
                 } else {
                     r = f->ops->ioctl(f, r32, arg);   /* Linux's cmd is an unsigned int; musl passes it as an int */

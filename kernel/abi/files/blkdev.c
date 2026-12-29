@@ -365,6 +365,7 @@ static int blk_stat(vibeos_file_t *f, vibeos_file_stat_t *out) {
     out->size = 0;   /* Linux reports a block device's st_size as 0 */
     out->ino = f->node ? f->node : 2u;
     out->rdev = f->rdev;
+    out->gid = VIBEOS_DEV_DISK_GID;
     out->nlink = 1u;
     return 0;
 }

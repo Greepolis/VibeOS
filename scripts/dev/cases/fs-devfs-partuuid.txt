@@ -16,6 +16,6 @@
 
 ### /dev lists no "disk"
 --- old
-        const char *dir = index == DEVFS_ENTRIES ? "pts" : "disk";
+static const char *const g_dir[] = {"pts", "disk", "input"};
 +++ new
-        const char *dir = index == DEVFS_ENTRIES ? "pts" : "dusk";
+static const char *const g_dir[] = {"pts", "dusk", "input"};

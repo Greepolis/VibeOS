@@ -38,6 +38,9 @@
 #define VIBEOS_IOCTL_BLKFLSBUF 0x1261u       /* write out what is buffered         */
 #define VIBEOS_IOCTL_BLKSSZGET 0x1268u       /* logical sector size, an int        */
 #define VIBEOS_IOCTL_BLKGETSIZE64 0x80081272u   /* size in bytes, a u64           */
+/* An input device's: these two take a number where their encoding says a pointer. */
+#define VIBEOS_IOCTL_EVIOCGRAB 0x40044590u
+#define VIBEOS_IOCTL_EVIOCREVOKE 0x40044591u
 #define VIBEOS_IOCTL_BLKPBSZGET 0x127Bu      /* physical sector size, an int       */
 
 extern const vibeos_file_ops_t vibeos_fops_regular;
@@ -53,6 +56,7 @@ extern const vibeos_file_ops_t vibeos_fops_chrdev;
 extern const vibeos_file_ops_t vibeos_fops_blkdev;
 extern const vibeos_file_ops_t vibeos_fops_eventfd;
 extern const vibeos_file_ops_t vibeos_fops_timerfd;
+extern const vibeos_file_ops_t vibeos_fops_evdev;
 
 /* An event counter (docs/abi/ L4 step 2): `count` to start from, and with
  * VIBEOS_EVENT_SEMAPHORE a read takes one at a time instead of all of it.
@@ -74,6 +78,8 @@ void vibeos_timerfd_get(vibeos_file_t *f, uint64_t *left, uint64_t *interval);
  * the random devices. -ENXIO for a number with no driver, -ENFILE when the
  * table is full; *err is 0 otherwise. */
 vibeos_file_t *vibeos_open_chrdev(uint32_t rdev, uint32_t flags, long *err);
+/* An input device (kernel/abi/files/evdev.c), from the same place. */
+vibeos_file_t *vibeos_open_evdev(uint32_t rdev, uint32_t flags, long *err);
 
 /* What a block device node opens as: the whole disk with that number
  * (ks_disk_*, F3 step 4). -ENXIO for a number no disk has, -EBUSY for a writer

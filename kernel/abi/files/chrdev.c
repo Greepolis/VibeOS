@@ -173,6 +173,9 @@ vibeos_file_t *vibeos_open_chrdev(uint32_t rdev, uint32_t flags, long *err) {
             if (VIBEOS_DEV_MAJOR(rdev) == VIBEOS_DEV_PTS_MAJOR) {
                 return vibeos_pty_open_slave(VIBEOS_DEV_MINOR(rdev), flags, rdev, err);
             }
+            if (VIBEOS_DEV_MAJOR(rdev) == VIBEOS_DEV_INPUT_MAJOR) {
+                return vibeos_open_evdev(rdev, flags, err);
+            }
             *err = -VIBEOS_ENXIO;
             return 0;
     }
