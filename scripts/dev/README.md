@@ -29,6 +29,7 @@ are for:
 | `boots.sh [dir] [n] [parallel]` | Several boots at once, each with its own image and logs - about two and a half times as many boots a minute. Everything the gate checks except the TCP echo. |
 | `until-wedge.sh [dir] [n]` | Boot until one wedges and print what it said last. |
 | `bisect-boot.sh <rev> [n] [dir]` | Build another revision, boot it n times, come back. The baseline a criterion has to be checked against. |
+| `ci-apt.sh <package>...` | The apt-get install of every CI job. Gives the runners' mirror four minutes, then asks Ubuntu's archive for what is left. |
 | `soak.sh`, `soak-report.py` | The memory soak, and the one definition of whether it passed. |
 
 **When something went wrong**

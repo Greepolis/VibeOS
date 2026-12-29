@@ -97,9 +97,7 @@ jobs:
         # bound in four nightly jobs (2026-11-19).
         timeout-minutes: 30
         run: |
-          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete   # only Ubuntu's: another's 403 fails the update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y --no-install-recommends ipxe-qemu qemu-system-x86 qemu-utils e2fsprogs ninja-build build-essential ovmf musl-tools busybox-static ntfs-3g exfatprogs mtools gcc-mingw-w64-x86-64-win32
+          bash scripts/dev/ci-apt.sh --no-install-recommends ipxe-qemu qemu-system-x86 qemu-utils e2fsprogs ninja-build build-essential ovmf musl-tools busybox-static ntfs-3g exfatprogs mtools gcc-mingw-w64-x86-64-win32
 
       - name: Build
         run: |
@@ -172,9 +170,7 @@ jobs:
         # bound in four nightly jobs (2026-11-19).
         timeout-minutes: 30
         run: |
-          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete   # only Ubuntu's: another's 403 fails the update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y --no-install-recommends ipxe-qemu qemu-system-x86 qemu-utils e2fsprogs ninja-build build-essential ovmf musl-tools busybox-static ntfs-3g exfatprogs mtools gcc-mingw-w64-x86-64-win32
+          bash scripts/dev/ci-apt.sh --no-install-recommends ipxe-qemu qemu-system-x86 qemu-utils e2fsprogs ninja-build build-essential ovmf musl-tools busybox-static ntfs-3g exfatprogs mtools gcc-mingw-w64-x86-64-win32
 
       # Two boots at two round counts, because one figure cannot tell a fixed
       # startup cost from a per-round leak - and those are the same number with
@@ -242,9 +238,7 @@ jobs:
         # bound in four nightly jobs (2026-11-19).
         timeout-minutes: 30
         run: |
-          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete   # only Ubuntu's: another's 403 fails the update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y ninja-build build-essential
+          bash scripts/dev/ci-apt.sh ninja-build build-essential
 
       # Sanitized, because the model catches wrong arithmetic and the sanitizer
       # catches walking off the slot table while doing it - the same division
@@ -302,9 +296,7 @@ jobs:
         # bound in four nightly jobs (2026-11-19).
         timeout-minutes: 30
         run: |
-          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete   # only Ubuntu's: another's 403 fails the update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y ninja-build build-essential
+          bash scripts/dev/ci-apt.sh ninja-build build-essential
 
       # Sanitized: the model catches a wrong answer, the sanitizer a page used
       # after tmpfs gave it back or a record written past its page.
@@ -371,9 +363,7 @@ jobs:
         # bound in four nightly jobs (2026-11-19).
         timeout-minutes: 30
         run: |
-          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete   # only Ubuntu's: another's 403 fails the update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y ninja-build build-essential e2fsprogs
+          bash scripts/dev/ci-apt.sh ninja-build build-essential e2fsprogs
 
       - name: Build the exerciser
         run: |
@@ -417,9 +407,7 @@ jobs:
         # bound in four nightly jobs (2026-11-19).
         timeout-minutes: 30
         run: |
-          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete   # only Ubuntu's: another's 403 fails the update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y ninja-build build-essential e2fsprogs
+          bash scripts/dev/ci-apt.sh ninja-build build-essential e2fsprogs
 
       - name: Build the exerciser
         run: |
@@ -484,9 +472,7 @@ jobs:
         # bound in four nightly jobs (2026-11-19).
         timeout-minutes: 30
         run: |
-          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete   # only Ubuntu's: another's 403 fails the update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y ninja-build build-essential
+          bash scripts/dev/ci-apt.sh ninja-build build-essential
 
       - name: Build (sanitized)
         run: |
@@ -531,9 +517,7 @@ jobs:
         # bound in four nightly jobs (2026-11-19).
         timeout-minutes: 30
         run: |
-          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete   # only Ubuntu's: another's 403 fails the update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y ninja-build build-essential
+          bash scripts/dev/ci-apt.sh ninja-build build-essential
 
       - name: Build (sanitized)
         run: |
@@ -590,9 +574,7 @@ jobs:
         # bound in four nightly jobs (2026-11-19).
         timeout-minutes: 30
         run: |
-          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete   # only Ubuntu's: another's 403 fails the update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y ninja-build build-essential
+          bash scripts/dev/ci-apt.sh ninja-build build-essential
 
       - name: Build (sanitized)
         run: |
@@ -649,9 +631,7 @@ jobs:
         # bound in four nightly jobs (2026-11-19).
         timeout-minutes: 30
         run: |
-          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete   # only Ubuntu's: another's 403 fails the update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y ninja-build build-essential
+          bash scripts/dev/ci-apt.sh ninja-build build-essential
 
       # Two builds, because the two sanitizers cannot share one: address and
       # undefined for the single-threaded model, where a write outside a
@@ -721,9 +701,7 @@ jobs:
         # bound in four nightly jobs (2026-11-19).
         timeout-minutes: 30
         run: |
-          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete   # only Ubuntu's: another's 403 fails the update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y ninja-build build-essential
+          bash scripts/dev/ci-apt.sh ninja-build build-essential
 
       # Two builds on purpose: the model catches wrong arithmetic, the
       # sanitizers catch walking off the descriptor table while doing it.
@@ -785,9 +763,7 @@ jobs:
         # bound in four nightly jobs (2026-11-19).
         timeout-minutes: 30
         run: |
-          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete   # only Ubuntu's: another's 403 fails the update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y --no-install-recommends ipxe-qemu qemu-system-x86 qemu-utils e2fsprogs ninja-build build-essential clang ovmf xorriso musl-tools busybox-static ntfs-3g exfatprogs mtools gcc-mingw-w64-x86-64-win32
+          bash scripts/dev/ci-apt.sh --no-install-recommends ipxe-qemu qemu-system-x86 qemu-utils e2fsprogs ninja-build build-essential clang ovmf xorriso musl-tools busybox-static ntfs-3g exfatprogs mtools gcc-mingw-w64-x86-64-win32
       - name: Build the guest
         run: |
           set -euo pipefail
@@ -1014,9 +990,7 @@ jobs:
         # bound in four nightly jobs (2026-11-19).
         timeout-minutes: 30
         run: |
-          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete   # only Ubuntu's: another's 403 fails the update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y ninja-build clang
+          bash scripts/dev/ci-apt.sh ninja-build clang
 
       - name: Build Fuzz Target
         run: |
@@ -1066,9 +1040,7 @@ jobs:
         # bound in four nightly jobs (2026-11-19).
         timeout-minutes: 30
         run: |
-          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete   # only Ubuntu's: another's 403 fails the update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y ninja-build clang python3 e2fsprogs gcc-mingw-w64-x86-64-win32 \
+          bash scripts/dev/ci-apt.sh ninja-build clang python3 e2fsprogs gcc-mingw-w64-x86-64-win32 \
             mtools exfatprogs ntfs-3g xorriso fdisk gdisk
 
       - name: Configure instrumented fuzzers
@@ -1147,9 +1119,7 @@ jobs:
         # bound in four nightly jobs (2026-11-19).
         timeout-minutes: 30
         run: |
-          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete   # only Ubuntu's: another's 403 fails the update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y ninja-build build-essential musl-tools strace busybox-static qemu-system-x86 qemu-utils e2fsprogs ovmf mtools gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64
+          bash scripts/dev/ci-apt.sh ninja-build build-essential musl-tools strace busybox-static qemu-system-x86 qemu-utils e2fsprogs ovmf mtools gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64
 
       # The musl test programs are part of the corpus; the full build is what
       # produces them, as it does for the boot image.
