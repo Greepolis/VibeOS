@@ -53,7 +53,11 @@ anything above the driver sees them.
 
 ## What is verified, and what is not
 
-This is the honest part. The GUI is **not** gated.
+This is the honest part. The kernel's own desktop is **not** gated. The screen a
+program draws on through `/dev/dri/card0` is, since 2026-12-29: the boot gate reads
+two buffers back from QEMU's screen
+([desktop-environments.md](ui-design/desktop-environments.md), DE0). What follows is
+about the desktop.
 
 The boot smoke test asserts state rather than markers - a DHCP lease, four
 cores online, a TCP round trip, a Linux binary that ran - and it can assert

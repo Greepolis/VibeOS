@@ -173,7 +173,27 @@ takes the keyboard for itself (`EVIOCGRAB`). A reader that does not read is told
 repeat rate. Host tests `test_evdev` and `t_evdev`, sabotage `io-evdev.txt` and
 `abi-evdev.txt`.
 
-**Next**: `/dev/dri/card0`, then the test program run here and on Linux.
+**The screen is done** (2026-12-29). `/dev/dri/card0`, `root:video` and 0660, is
+the firmware's framebuffer as a DRM device (`kernel/abi/files/drm.c`): one
+connector, one encoder, one CRTC, one primary plane and the one mode there is. A
+program makes dumb buffers, maps them and draws; what it shows is copied to the
+screen at `SETCRTC`, at a page flip and at `DIRTYFB`, and a flip's event comes at
+the end of its frame, sixty to a second. The console keeps what it is told while a
+program has the screen and draws itself again whole when the last framebuffer goes,
+so a program that dies leaves a usable machine. Not there: atomic mode setting, a
+hardware cursor, PRIME, and a vertical blank to wait for, since the firmware's
+framebuffer has none. Host tests `t_drm` and the lending part of `test_gui`,
+sabotage `abi-drm.txt` and `io-gui-lend.txt`.
+
+**The gate looks at the screen.** `DE0.ELF` (`tests/linux/drm_de0.c`, written
+against Linux's headers alone) shows two buffers and waits for a key and a pointer
+move; the gate reads each buffer back from QEMU's screen dump, by the colours of its
+quarters, sends the key and the move through QEMU's monitor, and looks once more to
+see that the console is back (`de0_screen_not_shown`, `de0_console_not_back`,
+`de0_program_failed`; `abi-drm-boot.txt`).
+
+**Next**: the same program on Linux, which DE0's exit asks for and which needs a
+Linux kernel with a display driver to boot: WSL's has none.
 
 **Stopping at DE5 is a legitimate outcome.** GNOME is the most tightly bound to
 systemd of the three. If it needs an init system Giano OS does not intend to be,
