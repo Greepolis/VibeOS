@@ -1,0 +1,23 @@
+# RAM the frame layer describes and does not have yet (M-198): caught by
+# test_frame in tests/kernel/frame_tests.c on the host.
+#
+# Target source: kernel/mm/frame.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/mm/frame.c scripts/dev/cases/mm-frame-absent.txt build-gcc-Release
+
+### a hole counts as memory
+--- old
+    return g_entries - g_absent;
++++ new
+    return g_entries;
+
+### adding a range takes the frames in use inside it
+--- old
+        if (index == FRAME_NONE || (g_table[index].flags & VIBEOS_FRAME_ABSENT) == 0u) {
++++ new
+        if (index == FRAME_NONE) {
+
+### half a frame is added as a whole one
+--- old
+    uint64_t first = (base + 4095ull) & ~0xFFFull;
++++ new
+    uint64_t first = base & ~0xFFFull;

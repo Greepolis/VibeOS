@@ -208,8 +208,12 @@ void hw_apic_bringup(const vibeos_boot_info_t *boot_info) {
 }
 
 /* Wake every other CPU the MADT listed. Done after the scheduler is live so an
- * AP has a run queue to pull from the moment its timer fires. */
-void hw_smp_bringup(void) {
+ * AP has a run queue to pull from the moment its timer fires.
+ *
+ * Says whether every processor the machine has runs this kernel now. One that
+ * does not may still be where the firmware parked it, on the firmware's page
+ * tables, and the memory that holds them is not ours yet (M-198). */
+int hw_smp_bringup(void) {
     uint32_t count = vibeos_x86_64_acpi_cpu_count();
     uint32_t bsp_id = g_cpus[0].lapic_id;
     uint32_t i, others = 0;
@@ -217,14 +221,14 @@ void hw_smp_bringup(void) {
 
     if (!g_apic_mode || count <= 1u) {
         vibeos_x86_64_serial_puts("[SMP] single processor (cpus=0x1)\n");
-        return;
+        return count <= 1u;
     }
     if (count > VIBEOS_HW_MAX_CPUS) {
         count = VIBEOS_HW_MAX_CPUS;
     }
     if (!g_trampoline_free) {
         vibeos_x86_64_serial_puts("[SMP] the trampoline page 0x8000 is not free memory in the firmware's map; single processor (cpus=0x1)\n");
-        return;
+        return 0;
     }
 
     for (i = 0; i < count; i++) {
@@ -269,4 +273,5 @@ void hw_smp_bringup(void) {
     vibeos_x86_64_serial_print_hex(g_cpu_online_count);
     vibeos_x86_64_serial_puts("\n");
     vibeos_x86_64_serial_unlock();
+    return g_cpu_online_count >= vibeos_x86_64_acpi_cpu_count();
 }

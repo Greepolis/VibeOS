@@ -2482,7 +2482,14 @@ def main():
                 started = int(fs.group(1), 16)
                 ended = int(fd.group(1), 16)
                 cached = int(fd.group(2), 16)
-                lost = started - (ended + cached)
+                # The RAM beside the pool joins it once every core runs on the
+                # kernel's own page tables (M-198), after the first count.
+                fw = re.search(r"\[MM\] FIRMWARE_MEMORY boot_services=0x([0-9a-f]{16}) "
+                               r"frames_given=0x([0-9a-f]{16}) ", text)
+                given = int(fw.group(2), 16) if fw else 0
+                if given < 4096 or int(fw.group(1), 16) < 1024:
+                    problems.append("the_firmware_memory_was_not_given_back")
+                lost = started + given - (ended + cached)
                 # Negative would mean frames appeared, which is a different
                 # defect - something released twice - and is never acceptable.
                 if lost < 0:
@@ -2755,6 +2762,9 @@ def main():
                 problems.append("sched_slice_never_ended_asleep")
             # A poll or a timed futex wait is held until something happens
             # (#122); at zero every one of them looks at each tick again.
+            mwn = re.search(r"waits_named=0x([0-9a-f]{16})", text)
+            if mwn is None or int(mwn.group(1), 16) == 0:
+                problems.append("no_wait_ended_by_its_own_object")
             mwh = re.search(r"waits_held=0x([0-9a-f]{16})", text)
             if mwh is None or int(mwh.group(1), 16) == 0:
                 problems.append("no_wait_was_held")
@@ -2762,9 +2772,6 @@ def main():
             msh = re.search(r"sleeps_held=0x([0-9a-f]{16})", text)
             if msh is None or int(msh.group(1), 16) == 0:
                 problems.append("no_sleep_was_held")
-            mwn = re.search(r"waits_named=0x([0-9a-f]{16})", text)
-            if mwn is None or int(mwn.group(1), 16) == 0:
-                problems.append("no_wait_ended_by_its_own_object")
             mhd = re.search(r"\[HW\] HARDENING canary=0x([0-9a-f]{16}) smep_cpus=0x([0-9a-f]{16}) "
                             r"umip_cpus=0x([0-9a-f]{16})", text)
             if mhd is None or int(mhd.group(1), 16) != 1 or \

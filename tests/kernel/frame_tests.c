@@ -203,6 +203,43 @@ int test_frame(void) {
     /* Reserving after an allocation is refused rather than half-applied. */
     if (vibeos_frame_reserve(TEST_BASE + 4096ull * 8ull, 4096ull) == 0) { goto fail; }
 
+    /* ---- absent: described, counted nowhere, and added later (M-198) --- */
+    if (setup() != 0) { goto fail; }
+    if (vibeos_frame_absent(TEST_BASE + 4096ull * 8ull, 4096ull * 8ull) != 0) { goto fail; }
+    if (vibeos_frame_absent(TEST_BASE + 4096ull * 15ull, 4096ull * 2ull) == 0) { goto fail; }
+    if (vibeos_frame_total() != TEST_FRAMES - 8u ||
+        vibeos_mm_stats()->frames_total != TEST_FRAMES - 8u ||
+        vibeos_frame_free_count() != TEST_FRAMES - 8u) {
+        printf("FAIL:a hole counted as memory\n");
+        goto fail;
+    }
+    for (i = 0; i < TEST_FRAMES - 8u; i++) {
+        uint64_t got = vibeos_frame_alloc(VIBEOS_FRAME_ALLOCATED);
+        if (got == 0ull || (got >= TEST_BASE + 4096ull * 8ull && got < TEST_BASE + 4096ull * 16ull)) {
+            printf("FAIL:a hole handed out\n");
+            goto fail;
+        }
+    }
+    /* Named from half a frame in to half a frame past, over frames in use on
+     * both sides: the whole absent frames of it, once. */
+    if (vibeos_frame_add(TEST_BASE + 4096ull * 8ull + 1ull, 4096ull * 4ull) != 3u ||
+        vibeos_frame_add(TEST_BASE + 4096ull * 6ull, 4096ull * 7ull) != 2u ||
+        vibeos_frame_add(TEST_BASE, 4096ull * 13ull) != 0u) {
+        printf("FAIL:adding took a frame that was not absent, or not all that were\n");
+        goto fail;
+    }
+    if (vibeos_frame_total() != TEST_FRAMES - 3u || vibeos_frame_free_count() != 5ull) { goto fail; }
+    for (i = 0; i < 5u; i++) {
+        uint64_t got = vibeos_frame_alloc(VIBEOS_FRAME_ALLOCATED);
+        if (got < TEST_BASE + 4096ull * 8ull || got >= TEST_BASE + 4096ull * 13ull ||
+            vibeos_frame_owners(got) != 1u) {
+            printf("FAIL:an added frame is not one like the others\n");
+            goto fail;
+        }
+    }
+    if (vibeos_frame_alloc(VIBEOS_FRAME_ALLOCATED) != 0ull ||
+        vibeos_mm_stats()->double_allocs != 0ull || vibeos_mm_stats()->poison_hits != 0ull) { goto fail; }
+
     /* ---- contiguous allocation ----------------------------------------
      *
      * The case that matters is not the happy one: it is that a run broken by a

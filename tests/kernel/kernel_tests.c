@@ -7326,6 +7326,65 @@ static int test_elf_stack_at_base(void) {
 /* Reserving a physical range is what stops a kernel object from living at an
  * address a process can shadow, so the arithmetic is worth checking directly
  * rather than inferring it from a boot that happened not to crash. */
+typedef struct {
+    vibeos_pmm_range_t got[8];
+    uint32_t n;
+} ram_given_t;
+
+static void ram_given(void *ctx, uint64_t base, uint64_t len) {
+    ram_given_t *g = ctx;
+
+    if (g->n < 8u) {
+        g->got[g->n].base = base;
+        g->got[g->n].end = base + len;
+    }
+    g->n++;
+}
+
+/* The RAM beside the pool: what the firmware's boot services held is RAM, what
+ * they still hold - and the loader's memory - is not (M-198). */
+static int test_pmm_ram(void) {
+    static const vibeos_memory_region_t map[] = {
+        { 0x0ull, 0x9F000ull, VIBEOS_MEMORY_REGION_USABLE, 0 },
+        { 0x100000ull, 0x200000ull, VIBEOS_MEMORY_REGION_BOOT_SERVICES, 0 },
+        { 0x300000ull, 0x100000ull, VIBEOS_MEMORY_REGION_RESERVED, 0 },
+        { 0x400800ull, 0x10000ull, VIBEOS_MEMORY_REGION_USABLE, 0 },
+        { 0x500000ull, 0x10000ull, VIBEOS_MEMORY_REGION_ACPI_RECLAIMABLE, 0 },
+        { 0x700800ull, 0x1FF800ull, VIBEOS_MEMORY_REGION_BOOT_SERVICES, 0 },   /* from half a page */
+        { 0xA00000ull, 0x100000ull, VIBEOS_MEMORY_REGION_USABLE, 0 },
+    };
+    static const vibeos_pmm_range_t keep[] = {
+        { 0x240800ull, 0x241800ull },      /* touches two pages */
+        { 0x180000ull, 0x200000ull },      /* before it, and listed after */
+        { 0x3F0000ull, 0x402000ull },      /* the front of a region */
+        { 0x900000ull, 0x900000ull },      /* nothing */
+    };
+    static const vibeos_pmm_range_t want[] = {
+        { 0x120000ull, 0x180000ull }, { 0x200000ull, 0x240000ull }, { 0x242000ull, 0x300000ull },
+        { 0x402000ull, 0x410000ull }, { 0x701000ull, 0x800000ull },
+    };
+    vibeos_boot_info_t bi;
+    vibeos_pmm_range_t span;
+    ram_given_t g;
+
+    memset(&bi, 0, sizeof(bi));
+    memset(&g, 0, sizeof(g));
+    bi.memory_map = map;
+    bi.memory_map_entries = sizeof(map) / sizeof(map[0]);
+    if (vibeos_pmm_ram_span(&bi, 0x120000ull, 0x800000ull, &span) != 0 ||
+        span.base != 0x120000ull || span.end != 0x800000ull ||
+        vibeos_pmm_ram_span(&bi, 0xB00000ull, 0xC00000ull, &span) == 0) {
+        printf("FAIL:the span of a map's RAM\n");
+        return -1;
+    }
+    vibeos_pmm_ram_each(&bi, 0x120000ull, 0x800000ull, keep, 4u, ram_given, &g);
+    if (g.n != 5u || memcmp(g.got, want, sizeof(want)) != 0) {
+        printf("FAIL:the RAM beside the pool\n");
+        return -1;
+    }
+    return 0;
+}
+
 static int test_pmm_reserve(void) {
     vibeos_pmm_t pmm;
     void *a;
@@ -13086,6 +13145,7 @@ int main(void) {
     RUN_TEST(test_reg);
     RUN_TEST(test_pmm);
     RUN_TEST(test_pmm_reserve);
+    RUN_TEST(test_pmm_ram);
     RUN_TEST(test_blockcache_hits);
     RUN_TEST(test_blockcache_order);
     RUN_TEST(test_blockcache_lock);

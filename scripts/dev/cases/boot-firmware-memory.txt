@@ -1,0 +1,12 @@
+# The memory of the firmware's boot services, given back (M-198). The loader has
+# to name it, or the kernel is never told it is RAM.
+#
+# Target source: boot/uefi_memory.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py boot/uefi_memory.c scripts/dev/cases/boot-firmware-memory.txt build-gcc-Release
+# Goes red as the_firmware_memory_was_not_given_back.
+
+### the loader calls it reserved
+--- old
+            return VIBEOS_MEMORY_REGION_BOOT_SERVICES;
++++ new
+            return VIBEOS_MEMORY_REGION_RESERVED;

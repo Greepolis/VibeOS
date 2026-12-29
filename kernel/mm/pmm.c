@@ -127,6 +127,81 @@ int vibeos_pmm_init_from_boot_info(vibeos_pmm_t *pmm, const vibeos_boot_info_t *
     return vibeos_pmm_init(pmm, base, size_bytes, page_size);
 }
 
+/* One region's whole pages of RAM inside [floor, limit); 0 when it has none. */
+static int ram_pages(const vibeos_memory_region_t *r, uint64_t floor, uint64_t limit,
+                     vibeos_pmm_range_t *out) {
+    uint64_t end;
+
+    if ((r->type != VIBEOS_MEMORY_REGION_USABLE && r->type != VIBEOS_MEMORY_REGION_BOOT_SERVICES) ||
+        r->base >= limit) {
+        return 0;
+    }
+    end = r->length > limit - r->base ? limit : r->base + r->length;
+    out->base = r->base > floor ? r->base : floor;
+    out->base = (out->base + 4095ull) & ~4095ull;
+    out->end = end & ~4095ull;
+    return out->base < out->end;
+}
+
+int vibeos_pmm_ram_span(const vibeos_boot_info_t *boot_info, uint64_t floor, uint64_t limit,
+                        vibeos_pmm_range_t *out) {
+    vibeos_pmm_range_t r;
+    uint64_t i;
+    int any = 0;
+
+    if (!boot_info || !boot_info->memory_map || !out) {
+        return -1;
+    }
+    for (i = 0; i < boot_info->memory_map_entries; i++) {
+        if (!ram_pages(&boot_info->memory_map[i], floor, limit, &r)) {
+            continue;
+        }
+        if (!any || r.base < out->base) {
+            out->base = r.base;
+        }
+        if (!any || r.end > out->end) {
+            out->end = r.end;
+        }
+        any = 1;
+    }
+    return any ? 0 : -1;
+}
+
+void vibeos_pmm_ram_each(const vibeos_boot_info_t *boot_info, uint64_t floor, uint64_t limit,
+                         const vibeos_pmm_range_t *keep, uint32_t keeps,
+                         void (*give)(void *ctx, uint64_t base, uint64_t len), void *ctx) {
+    uint64_t i;
+
+    if (!boot_info || !boot_info->memory_map || !give) {
+        return;
+    }
+    for (i = 0; i < boot_info->memory_map_entries; i++) {
+        vibeos_pmm_range_t r;
+
+        if (!ram_pages(&boot_info->memory_map[i], floor, limit, &r)) {
+            continue;
+        }
+        while (r.base < r.end) {
+            uint64_t stop = r.end, next = stop;
+            uint32_t k;
+
+            for (k = 0; k < keeps; k++) {   /* the first kept range still ahead */
+                uint64_t kb = keep[k].base & ~4095ull;
+                uint64_t ke = (keep[k].end + 4095ull) & ~4095ull;
+
+                if (keep[k].base < keep[k].end && ke > r.base && kb < stop) {
+                    stop = kb > r.base ? kb : r.base;
+                    next = ke;
+                }
+            }
+            if (stop > r.base) {
+                give(ctx, r.base, stop - r.base);
+            }
+            r.base = next;
+        }
+    }
+}
+
 int vibeos_pmm_reserve(vibeos_pmm_t *pmm, uintptr_t base, size_t size) {
     uintptr_t region_end, res_end;
     size_t prefix, suffix;

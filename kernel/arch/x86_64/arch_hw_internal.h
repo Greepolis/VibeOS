@@ -1064,6 +1064,7 @@ void hw_pci_cfg_write(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off, uint32_
 void *hw_alloc_pages_contig_unzeroed(uint32_t count);   /* every byte written first (#164) */
 void hw_enable_paging(void);
 void hw_pmm_bringup(const vibeos_boot_info_t *boot_info);
+void hw_firmware_memory_give(const vibeos_boot_info_t *boot_info);
 void hw_tlbq_help_quiesce(void);
 void hw_random_tick(void);   /* every core's timer interrupt: jitter into the random pool */
 void hw_tlbq_selftest(void);
@@ -1111,7 +1112,7 @@ extern volatile int g_sched_running;
  * What crosses between it and arch_hw.c. */
 #define VIBEOS_HW_IRQ_TIMER 32u
 void hw_apic_bringup(const vibeos_boot_info_t *boot_info);
-void hw_smp_bringup(void);
+int hw_smp_bringup(void);
 extern uint8_t g_ap_boot_stack[VIBEOS_HW_MAX_CPUS][16384] __attribute__((aligned(16)));
 void hw_enable_syscall(void);
 void hw_cr0_setup(void);

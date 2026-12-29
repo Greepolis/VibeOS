@@ -21,10 +21,15 @@ static uint32_t uefi_type_to_vibeos(uint32_t uefi_type) {
             return VIBEOS_MEMORY_REGION_ACPI_NVS;
         case EfiMemoryMappedIO:
             return VIBEOS_MEMORY_REGION_MMIO;
-        case EfiLoaderCode:
-        case EfiLoaderData:
         case EfiBootServicesCode:
         case EfiBootServicesData:
+            return VIBEOS_MEMORY_REGION_BOOT_SERVICES;
+        /* Persistent memory stays reserved on purpose: it is storage, and a
+         * frame zeroed there is somebody's data gone. Unaccepted memory - a
+         * confidential guest's - cannot be touched before it is accepted, and
+         * nothing here knows how to: reserved is what is safe (M-198). */
+        case EfiLoaderCode:
+        case EfiLoaderData:
         case EfiRuntimeServicesCode:
         case EfiRuntimeServicesData:
         case EfiReservedMemoryType:

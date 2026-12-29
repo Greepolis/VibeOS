@@ -69,9 +69,9 @@ typedef struct vibeos_frame {
      * time another core can take the frame, map it, unmap it and free it again
      * - which looked exactly like a frame freed while still mapped (M-062).
      * This was lru_prev, reserved for reclaim lists P6 built another way. */
-    uint32_t handouts : 24;
+    uint32_t handouts : 23;
     uint32_t state : 3;        /* vibeos_frame_state_t                        */
-    uint32_t flags : 5;        /* the VIBEOS_FRAME_* marks below              */
+    uint32_t flags : 6;        /* the VIBEOS_FRAME_* marks below              */
 } vibeos_frame_t;
 
 #define VIBEOS_FRAME_PINNED       0x01u  /* never reclaimed                   */
@@ -83,6 +83,10 @@ typedef struct vibeos_frame {
  * never been freed holds whatever the firmware left, which is not a defect and
  * must not be reported as one. */
 #define VIBEOS_FRAME_WAS_FREED    0x10u
+/* Described by the table and not memory this layer has: a hole in the map, or
+ * RAM that is not ours yet. Reserved, and in no total, until vibeos_frame_add
+ * (M-198). */
+#define VIBEOS_FRAME_ABSENT       0x20u
 
 /* ---- L1: address spaces (P2) -------------------------------------------- */
 

@@ -1438,6 +1438,74 @@ void *hw_frame_identity_map(uint64_t phys) {
     return (void *)(uintptr_t)phys;
 }
 
+/* What the frame layer describes: from the end of the low user window to the
+ * end of the highest RAM the identity map reaches. The pool the boot allocates
+ * from is one region of it; the rest is absent until hw_firmware_memory_give. */
+static vibeos_pmm_range_t g_ram_span;
+
+/* Reclaim's watermarks, as a fraction of what this machine actually has
+ * rather than as a constant. A number that suits a large machine
+ * starves a small one, and this kernel is run on both.
+ *
+ * A 64th and a 256th - about 1.5% and 0.4% - which on a boot with
+ * ~104k frames is a low mark near 1600 and a minimum near 400.
+ * The minimum has to be large enough for the work that ends the
+ * pressure: a teardown allocates page tables of its own. */
+static void hw_reclaim_marks(void) {
+    uint64_t total = vibeos_frame_total();
+    uint64_t low = total / 64ull;
+    uint64_t min = total / 256ull;
+
+    if (min < 64ull) {
+        min = 64ull;      /* a floor for very small machines */
+    }
+    if (low <= min) {
+        low = min * 4ull;
+    }
+    (void)vibeos_reclaim_set_marks(low, min);
+}
+
+static void hw_ram_add(void *ctx, uint64_t base, uint64_t len) {
+    *(uint64_t *)ctx += vibeos_frame_add(base, len);
+}
+
+/* The rest of the RAM, once every processor runs on this kernel's own page
+ * tables: the pieces of free memory beside the pool, and what the firmware's
+ * boot services left (M-198) - sixty megabytes of the gate's 512 were reserved
+ * for a firmware that had ended. The kernel's image and INIT.ELF are loader
+ * memory and in no such region; they are kept by name too, as the pool keeps
+ * the image (M-060). */
+void hw_firmware_memory_give(const vibeos_boot_info_t *boot_info) {
+    vibeos_pmm_range_t keep[2];
+    uint64_t given = 0, left = 0, i;
+
+    if (!boot_info || !g_frame_layer_ready) {
+        return;
+    }
+    keep[0].base = (uint64_t)(uintptr_t)__kernel_image_start;
+    keep[0].end = (uint64_t)(uintptr_t)__kernel_image_end;
+    keep[1].base = boot_info->initrd_base;
+    keep[1].end = boot_info->initrd_base + boot_info->initrd_size;
+    vibeos_pmm_ram_each(boot_info, g_ram_span.base, g_ram_span.end, keep, 2u, hw_ram_add, &given);
+    hw_reclaim_marks();
+    /* How much the loader called the firmware's, for the gate: what lay beside
+     * the pool alone is most of what is given. */
+    for (i = 0; i < boot_info->memory_map_entries; i++) {
+        if (boot_info->memory_map[i].type == VIBEOS_MEMORY_REGION_BOOT_SERVICES) {
+            left += boot_info->memory_map[i].length / 4096ull;
+        }
+    }
+    vibeos_x86_64_serial_lock();
+    vibeos_x86_64_serial_puts("[MM] FIRMWARE_MEMORY boot_services=0x");
+    vibeos_x86_64_serial_print_hex(left);
+    vibeos_x86_64_serial_puts(" frames_given=0x");
+    vibeos_x86_64_serial_print_hex(given);
+    vibeos_x86_64_serial_puts(" frames_now=0x");
+    vibeos_x86_64_serial_print_hex(vibeos_frame_total());
+    vibeos_x86_64_serial_puts("\n");
+    vibeos_x86_64_serial_unlock();
+}
+
 /* Bring the physical memory manager online from the firmware memory map. */
 void hw_pmm_bringup(const vibeos_boot_info_t *boot_info) {
     if (!boot_info) {
@@ -1502,10 +1570,20 @@ void hw_pmm_bringup(const vibeos_boot_info_t *boot_info) {
      * A bump allocator makes that prefix exactly [base, base + offset_bytes),
      * which is why this is a reservation and not a scan of anything. */
     {
-        uint64_t frames = (uint64_t)g_hw_pmm.size_bytes / 4096ull;
-        uint64_t table_bytes = frames * (uint64_t)sizeof(vibeos_frame_t);
-        uint64_t table_pages = (table_bytes + 4095ull) / 4096ull;
-        void *table = frames ? vibeos_pmm_alloc_pages(&g_hw_pmm,
+        uint64_t pool_end = (uint64_t)g_hw_pmm.base + (uint64_t)g_hw_pmm.size_bytes;
+        uint64_t frames, table_bytes, table_pages;
+        void *table;
+
+        if (vibeos_pmm_ram_span(boot_info, VIBEOS_HW_LOW_USER_LIMIT, VIBEOS_HW_IDENTITY_LIMIT,
+                                &g_ram_span) != 0 ||
+            g_ram_span.base > (uint64_t)g_hw_pmm.base || g_ram_span.end < pool_end) {
+            g_ram_span.base = (uint64_t)g_hw_pmm.base;   /* the pool alone */
+            g_ram_span.end = pool_end;
+        }
+        frames = (g_ram_span.end - g_ram_span.base) / 4096ull;
+        table_bytes = frames * (uint64_t)sizeof(vibeos_frame_t);
+        table_pages = (table_bytes + 4095ull) / 4096ull;
+        table = frames ? vibeos_pmm_alloc_pages(&g_hw_pmm,
                                                       (size_t)table_pages) : 0;
         /* The reverse map's storage, carved here and not later.
          *
@@ -1576,7 +1654,7 @@ void hw_pmm_bringup(const vibeos_boot_info_t *boot_info) {
             if (rmap_pool &&
                 ((uint64_t)(uintptr_t)rmap_pool + rmap_pages * 4096ull)
                     <= VIBEOS_HW_IDENTITY_LIMIT) {
-                vibeos_rmap_set_base((uint64_t)g_hw_pmm.base);
+                vibeos_rmap_set_base(g_ram_span.base);
                 (void)vibeos_rmap_init(rmap_pool, rmap_pages * 4096ull,
                                        (uint32_t)frames);
             }
@@ -1585,10 +1663,13 @@ void hw_pmm_bringup(const vibeos_boot_info_t *boot_info) {
                               hw_cache_read, 0);
             hw_file_id_init();   /* M-209: writes reach the identities */
             prefix = (uint64_t)g_hw_pmm.offset_bytes;
-            if (vibeos_frame_init((uint64_t)g_hw_pmm.base,
-                                  (uint64_t)g_hw_pmm.size_bytes,
+            if (vibeos_frame_init(g_ram_span.base,
+                                  g_ram_span.end - g_ram_span.base,
                                   (vibeos_frame_t *)table, (uint32_t)frames,
                                   hw_frame_identity_map) == 0 &&
+                vibeos_frame_absent(g_ram_span.base,
+                                    (uint64_t)g_hw_pmm.base - g_ram_span.base) == 0 &&
+                vibeos_frame_absent(pool_end, g_ram_span.end - pool_end) == 0 &&
                 vibeos_frame_reserve((uint64_t)g_hw_pmm.base, prefix) == 0) {
                 ok = 1;
                 /* The kernel reaches frames only through the identity map, so a
@@ -1606,28 +1687,8 @@ void hw_pmm_bringup(const vibeos_boot_info_t *boot_info) {
         }
 
         if (ok) {
-            /* Watermarks, as a fraction of what this machine actually has
-             * rather than as a constant. A number that suits a large machine
-             * starves a small one, and this kernel is run on both.
-             *
-             * A 64th and a 256th - about 1.5% and 0.4% - which on a boot with
-             * ~104k frames is a low mark near 1600 and a minimum near 400.
-             * The minimum has to be large enough for the work that ends the
-             * pressure: a teardown allocates page tables of its own. */
-            {
-                uint64_t total = vibeos_frame_total();
-                uint64_t low = total / 64ull;
-                uint64_t min = total / 256ull;
-
-                if (min < 64ull) {
-                    min = 64ull;      /* a floor for very small machines */
-                }
-                if (low <= min) {
-                    low = min * 4ull;
-                }
-                (void)vibeos_reclaim_set_marks(low, min);
-                vibeos_reclaim_set_clean_source(vibeos_cache_reclaim);
-            }
+            hw_reclaim_marks();
+            vibeos_reclaim_set_clean_source(vibeos_cache_reclaim);
 
             /* Swap is configured later, and it has to be.
              *

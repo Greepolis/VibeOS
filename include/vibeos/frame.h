@@ -109,6 +109,17 @@ int vibeos_frame_init(uint64_t base, uint64_t len,
  * free. */
 int vibeos_frame_reserve(uint64_t base, uint64_t len);
 
+/* The range is not memory this layer may count or hand out - a hole between two
+ * regions of RAM, or RAM somebody else still uses. Before the first allocation,
+ * like reserve, and as strict: refused unless every frame of it is free. */
+int vibeos_frame_absent(uint64_t base, uint64_t len);
+
+/* Absent frames of [base, base+len) become free ones, at any time. Whole frames
+ * only, and only those that are absent: a frame in use, reserved or already
+ * free is passed over, so a range named twice is counted once. Returns how
+ * many were added. */
+uint32_t vibeos_frame_add(uint64_t base, uint64_t len);
+
 /* One frame, zeroed, with one owner and the given state. Returns 0 when there
  * is nothing left - and changes nothing when it does (I5). */
 uint64_t vibeos_frame_alloc(vibeos_frame_state_t state);

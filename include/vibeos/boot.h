@@ -28,7 +28,12 @@ enum {
     VIBEOS_MEMORY_REGION_RESERVED = 2u,
     VIBEOS_MEMORY_REGION_ACPI_RECLAIMABLE = 3u,
     VIBEOS_MEMORY_REGION_ACPI_NVS = 4u,
-    VIBEOS_MEMORY_REGION_MMIO = 5u
+    VIBEOS_MEMORY_REGION_MMIO = 5u,
+    /* What the firmware's boot services lived in: RAM like any other once they
+     * have ended, and not before the last processor has left the page tables
+     * and the wait loop it finds there (M-198). Never picked for the first
+     * pool, and given to the frame layer by hw_firmware_memory_give. */
+    VIBEOS_MEMORY_REGION_BOOT_SERVICES = 6u
 };
 
 typedef struct vibeos_boot_info {

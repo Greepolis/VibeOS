@@ -42,6 +42,7 @@ static uint32_t g_entries;
 static uint64_t g_base;
 static uint32_t g_free_head = FRAME_NONE;
 static uint64_t g_free_count;
+static uint32_t g_absent;         /* described, and not ours (M-198) */
 static vibeos_frame_map_fn g_map;
 static int g_allocated_yet;      /* reserve() must come first */
 static void (*g_watch)(uint64_t phys, uint32_t handouts);
@@ -221,6 +222,7 @@ int vibeos_frame_init(uint64_t base, uint64_t len,
     g_map = map;
     g_free_head = FRAME_NONE;
     g_free_count = 0;
+    g_absent = 0;
     g_allocated_yet = 0;
     g_dirty_at_init = 0;
 
@@ -291,6 +293,47 @@ int vibeos_frame_reserve(uint64_t base, uint64_t len) {
     }
     vibeos_mm_stats()->frames_free = g_free_count;
     return 0;
+}
+
+int vibeos_frame_absent(uint64_t base, uint64_t len) {
+    uint64_t addr;
+
+    if (vibeos_frame_reserve(base, len) != 0) {
+        return -1;
+    }
+    for (addr = base & ~0xFFFull; addr < base + len; addr += 4096ull) {
+        g_table[frame_index(addr)].flags = VIBEOS_FRAME_ABSENT;
+        g_absent++;
+    }
+    vibeos_mm_stats()->frames_total = g_entries - g_absent;
+    return 0;
+}
+
+uint32_t vibeos_frame_add(uint64_t base, uint64_t len) {
+    uint64_t first = (base + 4095ull) & ~0xFFFull;
+    uint64_t end = (base + len) & ~0xFFFull;
+    uint64_t addr;
+    uint32_t added = 0;
+
+    if (first < base || base + len < base) {
+        return 0;
+    }
+    frame_lock();
+    /* Last to first, so they come off the list in ascending order. */
+    for (addr = end; addr > first; addr -= 4096ull) {
+        uint32_t index = frame_index(addr - 4096ull);
+
+        if (index == FRAME_NONE || (g_table[index].flags & VIBEOS_FRAME_ABSENT) == 0u) {
+            continue;
+        }
+        frame_push_free(index);   /* keeps the was-freed mark alone, so this one goes */
+        g_absent--;
+        added++;
+    }
+    vibeos_mm_stats()->frames_total = g_entries - g_absent;
+    vibeos_mm_stats()->frames_free = g_free_count;
+    frame_unlock();
+    return added;
 }
 
 /* Hand one frame out: checked, zeroed, one owner. Shared by both allocation
@@ -497,6 +540,10 @@ void vibeos_frame_survey_locked(uint64_t *by_state, uint64_t *largest_free_run) 
     }
     for (i = 0; i < g_entries; i++) {
         uint8_t st = g_table[i].state;
+        if ((g_table[i].flags & VIBEOS_FRAME_ABSENT) != 0u) {
+            run = 0;
+            continue;
+        }
         if (by_state && st < (uint8_t)VIBEOS_FRAME_STATE_COUNT) {
             by_state[st]++;
         }
@@ -521,7 +568,7 @@ uint64_t vibeos_frame_phys_at(uint32_t index) {
 }
 
 uint64_t vibeos_frame_total(void) {
-    return g_entries;
+    return g_entries - g_absent;
 }
 
 uint64_t vibeos_frame_free_count_locked(void) {

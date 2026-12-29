@@ -325,7 +325,8 @@ int vibeos_bootloader_build_boot_info_sanitized(vibeos_boot_info_t *boot_info, c
             input_regions[i].type == VIBEOS_MEMORY_REGION_RESERVED ||
             input_regions[i].type == VIBEOS_MEMORY_REGION_ACPI_RECLAIMABLE ||
             input_regions[i].type == VIBEOS_MEMORY_REGION_ACPI_NVS ||
-            input_regions[i].type == VIBEOS_MEMORY_REGION_MMIO) {
+            input_regions[i].type == VIBEOS_MEMORY_REGION_MMIO ||
+            input_regions[i].type == VIBEOS_MEMORY_REGION_BOOT_SERVICES) {
             if (write_count >= scratch_capacity) {
                 return -1;
             }

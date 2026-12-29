@@ -1,0 +1,23 @@
+# The RAM beside the boot pool (M-198): caught by test_pmm_ram in
+# tests/kernel/kernel_tests.c on the host.
+#
+# Target source: kernel/mm/pmm.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/mm/pmm.c scripts/dev/cases/mm-pmm-ram.txt build-gcc-Release
+
+### the page a kept range ends in is given away
+--- old
+                uint64_t ke = (keep[k].end + 4095ull) & ~4095ull;
++++ new
+                uint64_t ke = keep[k].end & ~4095ull;
+
+### the memory boot services used is never RAM
+--- old
+    if ((r->type != VIBEOS_MEMORY_REGION_USABLE && r->type != VIBEOS_MEMORY_REGION_BOOT_SERVICES) ||
++++ new
+    if (r->type != VIBEOS_MEMORY_REGION_USABLE ||
+
+### the page a region starts inside is given whole
+--- old
+    out->base = (out->base + 4095ull) & ~4095ull;
++++ new
+    out->base = out->base & ~4095ull;

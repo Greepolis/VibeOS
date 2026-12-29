@@ -22,6 +22,21 @@ int vibeos_pmm_pick_usable_region(const vibeos_boot_info_t *boot_info, size_t pa
                                   uintptr_t *out_base, size_t *out_size);
 int vibeos_pmm_init_from_boot_info(vibeos_pmm_t *pmm, const vibeos_boot_info_t *boot_info, size_t page_size,
                                    uint64_t limit);
+/* The RAM of a boot map - free, and what the firmware's boot services used -
+ * inside [floor, limit), whole pages (M-198). */
+typedef struct {
+    uint64_t base;
+    uint64_t end;
+} vibeos_pmm_range_t;
+
+/* The lowest and the end of the highest of it; 0 when there is any. */
+int vibeos_pmm_ram_span(const vibeos_boot_info_t *boot_info, uint64_t floor, uint64_t limit,
+                        vibeos_pmm_range_t *out);
+/* Each piece of it that `keep` does not cover, to `give`. A range of `keep`
+ * covers every page it touches. */
+void vibeos_pmm_ram_each(const vibeos_boot_info_t *boot_info, uint64_t floor, uint64_t limit,
+                         const vibeos_pmm_range_t *keep, uint32_t keeps,
+                         void (*give)(void *ctx, uint64_t base, uint64_t len), void *ctx);
 /* Take a physical range out of the allocator.
  *
  * This exists because a virtual address can be claimed by a process while the

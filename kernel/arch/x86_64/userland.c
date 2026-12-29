@@ -539,7 +539,9 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
     __asm__ __volatile__("sti");
 
     /* With a run queue in place, wake the other cores. */
-    hw_smp_bringup();
+    if (hw_smp_bringup()) {
+        hw_firmware_memory_give(g_saved_boot_info);
+    }
 
     /* Wait for the spawned tasks to finish before the kernel task goes on to
      * the console (init-style child reaping). The kernel task is preempted
