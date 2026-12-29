@@ -155,4 +155,9 @@ int vsh_cond(vsh_ctx_t *c, const vsh_node_t *cond, int *out);
 /* * ? [a-z] [!a] and \x for a literal x. */
 int vsh_match(const char *pattern, const char *text, int ignore_case);
 
+/* What `name` would be where a command goes. PART: the beginning of one, or not
+ * for this to say. */
+typedef enum { VSH_IS_NOTHING, VSH_IS_COMMAND, VSH_IS_KEYWORD, VSH_IS_PART } vsh_is_t;
+vsh_is_t vsh_what_is(const char *name);
+
 #endif

@@ -121,3 +121,65 @@
     if (cols >= 50u) {
 +++ new
     if (cols >= 5u) {
+
+### a character that recolours the word is printed alone
+--- old
+    if (e->len > 1u && memcmp(was, e->cls, e->len - 1u) != 0) {
++++ new
+    if (0 && e->len > 1u && memcmp(was, e->cls, e->len - 1u) != 0) {
+
+### a word being typed is called a mistake
+--- old
+            if (kind == VSH_IS_PART && !(i == e->len && e->pos == e->len) && e->b[start] != '$' &&
++++ new
+            if (kind == VSH_IS_PART && e->b[start] != '$' &&
+
+### a brace inside a word is structure
+--- old
+        if (i - start == 1u && (e->b[start] == '{' || e->b[start] == '}')) {
++++ new
+        if (i - start >= 1u && (e->b[i - 1u] == '{' || e->b[i - 1u] == '}')) {
+
+### a suggestion longer than its row wraps
+--- old
+    while (s[n] && (room > 0u || is_cont(s[n]))) {
++++ new
+    while (s[n]) {
+
+### a suggestion can drive the terminal
+--- old
+            return *p || is_cont(s[e->len]) ? 0 : s + e->len;
++++ new
+            return is_cont(s[e->len]) ? 0 : s + e->len;
+
+### Enter leaves the suggestion on the screen
+--- old
+    if (e->ghost) {
+        vsh_sb_puts(&e->out, "\x1b[J");
++++ new
+    if (e->ghost) {
+
+### Enter in the menu runs the line
+--- old
+        if ((c == '\r' || c == '\n') && e->menu_at < e->menu.n) {
++++ new
+        if (0 && (c == '\r' || c == '\n') && e->menu_at < e->menu.n) {
+
+### the menu's rows are not counted
+--- old
+    return shown + 2u;
++++ new
+    return shown + 1u;
+
+### the prompt is printed at every key
+--- old
+    if (e->prompt_up && !e->searching && prompt_width(p) < e->cols) {
++++ new
+    if (0 && e->prompt_up && !e->searching && prompt_width(p) < e->cols) {
+
+### a cleared screen is thought to hold the prompt
+--- old
+            e->cursor_row = 0;
+            e->prompt_up = 0;
++++ new
+            e->cursor_row = 0;

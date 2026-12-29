@@ -221,6 +221,22 @@ static void complete(void *user, const char *prefix, int first_word, vsh_names_t
     }
 }
 
+static vsh_is_t word_kind(void *user, const char *word) {
+    static char last[NAME_MAX + 1];
+    static vsh_is_t was;
+
+    /* Asked at every key, also of the line's arguments, and a name that is not
+     * there costs a look through every directory of PATH. */
+    if (user || strcmp(word, last) != 0) {
+        if (strlen(word) >= sizeof(last)) {
+            return VSH_IS_NOTHING;
+        }
+        was = vsh_what_is(word);
+        strcpy(last, word);
+    }
+    return was;
+}
+
 /* ---- reading a line --------------------------------------------------------------- */
 
 static void put_all(const char *s, size_t n) {
@@ -242,6 +258,12 @@ static int can_edit(void) {
     const char *term = getenv("TERM");
 
     return isatty(0) && isatty(1) && term && term[0] && strcmp(term, "dumb") != 0;
+}
+
+static size_t rows(void) {
+    struct winsize w;
+
+    return ioctl(1, TIOCGWINSZ, &w) == 0 && w.ws_row >= 4 ? w.ws_row : 24u;
 }
 
 static size_t columns(void) {
@@ -270,6 +292,8 @@ static int edit_line(const char *prompt, vsh_sb_t *out) {
         return 0;
     }
     vsh_edit_begin(&e, prompt, &g_hist, columns(), complete, 0);
+    vsh_edit_style(&e, word_kind, rows());
+    (void)word_kind(&e, "");    /* the last line may have made or removed it */
     for (;;) {
         unsigned char c;
         ssize_t n;
@@ -287,6 +311,7 @@ static int edit_line(const char *prompt, vsh_sb_t *out) {
         }
         n = read(0, &c, 1);
         if (n < 0 && errno == EINTR) {
+            e.rows = rows();
             e.cols = columns();     /* SIGWINCH is what usually lands here */
             continue;
         }
@@ -414,6 +439,9 @@ int main(int argc, char **argv) {
     } else if (isatty(0)) {
         vsh_init(0, 0, argv + 1);
         vsh_job_init();
+        if (can_edit()) {
+            (void)vsh_run_text("vsh", "alias ls = ls --color=auto");
+        }
         rc = interactive();
         vsh_job_end();
     } else {

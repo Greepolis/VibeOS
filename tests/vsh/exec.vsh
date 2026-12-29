@@ -111,6 +111,10 @@ echo "V:sigpipe $($vs -c 'yes | head -n 1; echo b' | wc -l)"
 try $vs -c 'x=1' 2> parse.txt
 echo "V:bare $?"
 echo "V:hint $(grep -c 'set x = 1' parse.txt)"
+echo "V:near $($vs -c 'histroy' 2>&1)"
+echo "V:near2 $($vs -c 'func zzqwerty { true }; zzqwrty' 2>&1)"
+echo "V:far $($vs -c 'zzzzqqqqzzzz' 2>&1)"
+echo "V:help $($vs -c 'help' | grep -c history)"
 
 cd /
 rm -rf $work

@@ -37,12 +37,15 @@ typedef enum {
     VSH_ED_EOF       /* Ctrl+D on an empty line */
 } vsh_ed_result_t;
 
+typedef vsh_is_t (*vsh_word_fn)(void *user, const char *word);
+
 typedef struct {
     const char *prompt;
     char *b;
     size_t len, cap, pos;
     size_t cols;
     size_t cursor_row;      /* rows below the prompt's first the cursor is on */
+    int prompt_up;          /* the prompt is on the screen, where cursor_row says */
     vsh_sb_t out;           /* for the terminal; the caller writes and empties it */
 
     vsh_hist_t *hist;
@@ -61,6 +64,20 @@ typedef struct {
     int tabbed;             /* the last key was a Tab that could not finish */
     vsh_complete_fn complete;
     void *complete_user;
+
+    /* vsh_edit_style's: null, and the line is plain text. */
+    vsh_word_fn word;
+    size_t rows;            /* the terminal's */
+    unsigned char *cls;     /* each byte's colour, as last drawn */
+    size_t cls_cap;
+    int pen;                /* the colour the terminal is writing in */
+    const char *ghost;      /* on the screen after the cursor: the rest of a line in history */
+
+    vsh_names_t menu;       /* what Tab found, shown under the line */
+    int menu_on;
+    size_t menu_at;         /* the one chosen; menu.n: none yet */
+    size_t menu_word;       /* where the word it completes starts */
+    size_t menu_per_row;
 } vsh_edit_t;
 
 #define VSH_PROMPT_MAX 288u
@@ -74,6 +91,9 @@ void vsh_prompt(char *out, size_t cap, const char *user, const char *cwd, size_t
 /* Starts a line and prints the prompt. */
 void vsh_edit_begin(vsh_edit_t *e, const char *prompt, vsh_hist_t *hist, size_t cols,
                     vsh_complete_fn complete, void *user);
+/* Colours while typing, the rest of the line from history in grey, and Tab's names
+ * as a menu. After vsh_edit_begin. */
+void vsh_edit_style(vsh_edit_t *e, vsh_word_fn word, size_t rows);
 vsh_ed_result_t vsh_edit_feed(vsh_edit_t *e, unsigned char c);
 /* Nothing followed an ESC: it was the key itself. */
 void vsh_edit_esc_alone(vsh_edit_t *e);

@@ -46,3 +46,21 @@
         if (!shadowed) {
 +++ new
         if (0) {
+
+### two neighbours swapped count as two keys
+--- old
+                best = up2[j - 2u] + 1u;
++++ new
+                best = up2[j - 2u] + 3u;
+
+### any name is near
+--- old
+    s.off = n < 5u ? 2u : 3u;
++++ new
+    s.off = 99u;
+
+### a function's name is not looked at
+--- old
+        if (each(user, f->name)) {
++++ new
+        if (0 && each(user, f->name)) {

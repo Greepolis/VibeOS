@@ -264,6 +264,259 @@ static void csi(vsh_edit_t *e, size_t n, char what) {
     }
 }
 
+/* ---- colours ---------------------------------------------------------------------- */
+
+enum { C_PLAIN, C_COMMAND, C_UNKNOWN, C_KEYWORD, C_STRING, C_OPTION, C_OPERATOR, C_VARIABLE, C_COMMENT };
+
+/* The terminal's own sixteen, so a theme changes these too. */
+static void pen(vsh_edit_t *e, int cls) {
+    static const char *const sgr[] = {
+        "\x1b[0m", "\x1b[0;1;32m", "\x1b[0;91m", "\x1b[0;1;35m", "\x1b[0;33m",
+        "\x1b[0;36m", "\x1b[0;35m", "\x1b[0;96m", "\x1b[0;90m",
+    };
+
+    if (e->pen != cls) {
+        vsh_sb_puts(&e->out, sgr[cls]);
+        e->pen = cls;
+    }
+}
+
+static char *word_text(const char *s, size_t n);
+
+/* Every byte of the line gets its colour in `cls`. Not the parser: a line being
+ * typed is seldom one it would take, and a colour that is wrong is only that. */
+static void classify(vsh_edit_t *e) {
+    size_t i = 0;
+    int command = 1;        /* the next word is one */
+
+    if (e->cls_cap < e->cap) {
+        unsigned char *p = realloc(e->cls, e->cap);
+
+        if (!p) {
+            (void)!fputs("vsh: out of memory\n", stderr);
+            exit(2);
+        }
+        e->cls = p;
+        e->cls_cap = e->cap;
+    }
+    memset(e->cls, C_PLAIN, e->len);
+    while (i < e->len) {
+        size_t start = i;
+        char quote = 0;
+
+        if (e->b[i] == ' ' || e->b[i] == '\t') {
+            i++;
+            continue;
+        }
+        if (e->b[i] == '#') {
+            memset(e->cls + i, C_COMMENT, e->len - i);
+            return;
+        }
+        if (strchr("|;&()<>", e->b[i])) {
+            command |= e->b[i] != '<' && e->b[i] != '>' && e->b[i] != ')';
+            e->cls[i++] = C_OPERATOR;
+            continue;
+        }
+        while (i < e->len && (quote || !strchr(" \t|;&()<>", e->b[i]))) {
+            char c = e->b[i];
+
+            if (quote) {
+                e->cls[i] = C_STRING;
+                quote = c == quote ? 0 : quote;
+            } else if (c == '\'' || c == '"') {
+                e->cls[i] = C_STRING;
+                quote = c;
+            } else if (c == '\\' && i + 1u < e->len) {
+                i++;
+            } else if (c == '$') {
+                e->cls[i] = C_VARIABLE;
+                while (i + 1u < e->len && in_word(e->b[i + 1u])) {
+                    e->cls[++i] = C_VARIABLE;
+                }
+            }
+            i++;
+        }
+        /* A brace is structure only alone, as the parser has it. */
+        if (i - start == 1u && (e->b[start] == '{' || e->b[start] == '}')) {
+            e->cls[start] = C_OPERATOR;
+            command = 1;
+            continue;
+        }
+        if (command) {
+            size_t k = start;
+            char *w = word_text(e->b + start, i - start);
+            vsh_is_t kind = e->b[start] == '$' ? VSH_IS_PART : e->word(e->complete_user, w);
+
+            free(w);
+            while (k < i && in_word(e->b[k])) {
+                k++;
+            }
+            if (k > start && k < i && e->b[k] == '=') {
+                continue;       /* X=1 before the program it is for */
+            }
+            /* Half a name is no mistake while its end is being typed. */
+            if (kind == VSH_IS_PART && !(i == e->len && e->pos == e->len) && e->b[start] != '$' &&
+                !memchr(e->b + start, '/', i - start)) {
+                kind = VSH_IS_NOTHING;
+            }
+            if (kind != VSH_IS_PART) {
+                memset(e->cls + start, kind == VSH_IS_COMMAND   ? C_COMMAND
+                                       : kind == VSH_IS_KEYWORD ? C_KEYWORD
+                                                                  : C_UNKNOWN,
+                       i - start);
+            }
+            /* `else if`; what follows any other keyword is not a command. */
+            command = kind == VSH_IS_KEYWORD && i - start == 4u && e->b[start + 1u] == 'l';
+        } else if (e->b[start] == '-') {
+            size_t k;
+
+            for (k = start; k < i && e->cls[k] == C_PLAIN && e->b[k] != '='; k++) {
+                e->cls[k] = C_OPTION;
+            }
+        }
+    }
+}
+
+static void put_line(vsh_edit_t *e) {
+    size_t i, from = 0;
+
+    if (!e->word) {
+        vsh_sb_putn(&e->out, e->b, e->len);
+        return;
+    }
+    classify(e);
+    for (i = 1; i <= e->len; i++) {
+        if (i == e->len || e->cls[i] != e->cls[from]) {
+            pen(e, e->cls[from]);
+            vsh_sb_putn(&e->out, e->b + from, i - from);
+            from = i;
+        }
+    }
+    pen(e, C_PLAIN);
+}
+
+/* The rest of the newest line of history that begins with this one, or null. */
+static const char *suggestion(const vsh_edit_t *e) {
+    size_t i;
+
+    if (!e->word || e->searching || e->menu_on || e->len == 0u || e->pos != e->len || e->hist_at != e->hist->n) {
+        return 0;
+    }
+    for (i = e->hist->n; i > 0u; i--) {
+        const char *s = e->hist->items[i - 1u], *p;
+
+        if (strncmp(s, e->b, e->len) == 0 && s[e->len]) {
+            for (p = s; (unsigned char)*p >= 0x20u && *p != 0x7f; p++) {
+            }
+            return *p || is_cont(s[e->len]) ? 0 : s + e->len;
+        }
+    }
+    return 0;
+}
+
+/* It never wraps: as much as the row has room for. */
+static void put_ghost(vsh_edit_t *e, size_t total) {
+    const char *s = suggestion(e);
+    size_t room = e->cols - total % e->cols - 1u, n = 0;
+
+    e->ghost = 0;
+    if (!s || total % e->cols == 0u || room == 0u) {
+        return;
+    }
+    while (s[n] && (room > 0u || is_cont(s[n]))) {
+        room -= !is_cont(s[n]);
+        n++;
+    }
+    pen(e, C_COMMENT);
+    vsh_sb_putn(&e->out, s, n);
+    pen(e, C_PLAIN);
+    e->ghost = s;
+}
+
+/* ---- Tab's menu --------------------------------------------------------------------- */
+
+/* A name as the menu shows it: without the directory they all share. */
+static const char *menu_label(const char *name, size_t *n) {
+    size_t len = strlen(name), at = len > 1u && name[len - 1u] == '/' ? len - 1u : len;
+
+    while (at > 0u && name[at - 1u] != '/') {
+        at--;
+    }
+    *n = len - at;
+    return name + at;
+}
+
+/* Under the line, framed, a window of rows that holds the chosen one. The rows it
+ * took. */
+static size_t put_menu(vsh_edit_t *e) {
+    size_t i, k, widest = 1, rows, top, shown, inner;
+    size_t most = e->rows / 2u > 10u ? 8u : e->rows / 2u > 3u ? e->rows / 2u - 2u : 1u;
+    char t[48];
+
+    for (i = 0; i < e->menu.n; i++) {
+        size_t n, w;
+        const char *s = menu_label(e->menu.items[i], &n);
+
+        w = width(s, n);
+        widest = w > widest ? w : widest;
+    }
+    widest = widest + 5u > e->cols ? e->cols - 5u : widest;
+    e->menu_per_row = (e->cols - 3u) / (widest + 2u);
+    e->menu_per_row = e->menu_per_row > e->menu.n ? e->menu.n : e->menu_per_row ? e->menu_per_row : 1u;
+    inner = e->menu_per_row * (widest + 2u);
+    rows = (e->menu.n + e->menu_per_row - 1u) / e->menu_per_row;
+    shown = rows > most ? most : rows;
+    top = e->menu_at < e->menu.n ? e->menu_at / e->menu_per_row : 0u;
+    top = top < shown ? 0u : top - shown + 1u;
+
+    pen(e, C_COMMENT);
+    vsh_sb_puts(&e->out, "\r\n\xe2\x95\xad");
+    for (k = 0; k < inner; k++) {
+        vsh_sb_puts(&e->out, "\xe2\x94\x80");
+    }
+    vsh_sb_puts(&e->out, "\xe2\x95\xae");
+    for (i = top; i < top + shown; i++) {
+        vsh_sb_puts(&e->out, "\r\n\xe2\x94\x82");
+        for (k = i * e->menu_per_row; k < (i + 1u) * e->menu_per_row; k++) {
+            size_t n = 0, w = 0, cut = 0;
+            const char *s = k < e->menu.n ? menu_label(e->menu.items[k], &n) : "";
+
+            while (cut < n && (w < widest || is_cont(s[cut]))) {
+                w += !is_cont(s[cut++]);
+            }
+            if (k < e->menu.n && k == e->menu_at) {
+                vsh_sb_puts(&e->out, "\x1b[0;30;46m");
+                e->pen = -1;
+            } else {
+                pen(e, n > 0u && s[n - 1u] == '/' ? C_OPTION : C_PLAIN);
+            }
+            vsh_sb_putc(&e->out, ' ');
+            for (n = 0; n < cut; n++) {
+                /* A file's name is anybody's to choose. */
+                vsh_sb_putc(&e->out, (unsigned char)s[n] < 0x20u || s[n] == 0x7f ? '?' : s[n]);
+            }
+            for (; w < widest + 1u; w++) {
+                vsh_sb_putc(&e->out, ' ');
+            }
+        }
+        pen(e, C_COMMENT);
+        vsh_sb_puts(&e->out, "\xe2\x94\x82");
+    }
+    vsh_sb_puts(&e->out, "\r\n\xe2\x95\xb0");
+    t[0] = 0;
+    if (shown < rows) {
+        snprintf(t, sizeof(t), " %zu/%zu ", e->menu_at < e->menu.n ? e->menu_at + 1u : 0u, e->menu.n);
+    }
+    k = strlen(t) < inner ? strlen(t) : 0u;
+    vsh_sb_putn(&e->out, t, k);
+    for (; k < inner; k++) {
+        vsh_sb_puts(&e->out, "\xe2\x94\x80");
+    }
+    vsh_sb_puts(&e->out, "\xe2\x95\xaf");
+    pen(e, C_PLAIN);
+    return shown + 2u;
+}
+
 static void draw_prompt(vsh_edit_t *e, char *out, size_t cap) {
     if (e->searching) {
         snprintf(out, cap, "(cerca%s) '%s': ", e->found == e->hist->n && e->query_len ? " - nulla" : "",
@@ -278,10 +531,20 @@ static void refresh(vsh_edit_t *e) {
     size_t total, at, end_row, row;
 
     draw_prompt(e, p, sizeof(p));
+    pen(e, C_PLAIN);
     csi(e, e->cursor_row, 'A');
-    vsh_sb_puts(&e->out, "\r\x1b[J");
-    vsh_sb_puts(&e->out, p);
-    vsh_sb_putn(&e->out, e->b, e->len);
+    vsh_sb_putc(&e->out, '\r');
+    if (e->prompt_up && !e->searching && prompt_width(p) < e->cols) {
+        /* Left as it is: printed at every key it flickers, and whoever waits
+         * for a prompt sees one that no command has ended at. */
+        csi(e, prompt_width(p), 'C');
+        vsh_sb_puts(&e->out, "\x1b[J");
+    } else {
+        vsh_sb_puts(&e->out, "\x1b[J");
+        vsh_sb_puts(&e->out, p);
+    }
+    e->prompt_up = !e->searching;
+    put_line(e);
     total = prompt_width(p) + width(e->b, e->len);
     at = prompt_width(p) + width(e->b, e->pos);
     /* Exactly at the margin a terminal holds the cursor on the last column
@@ -289,9 +552,10 @@ static void refresh(vsh_edit_t *e) {
     if (total > 0u && total % e->cols == 0u) {
         vsh_sb_puts(&e->out, "\r\n");
     }
+    put_ghost(e, total);
     end_row = total / e->cols;
     row = at / e->cols;
-    csi(e, end_row - row, 'A');
+    csi(e, end_row - row + (e->menu_on ? put_menu(e) : 0u), 'A');
     vsh_sb_putc(&e->out, '\r');
     csi(e, at % e->cols, 'C');
     e->cursor_row = row;
@@ -302,11 +566,17 @@ static void leave_line(vsh_edit_t *e) {
     char p[VSH_PROMPT_MAX];
     size_t total;
 
+    pen(e, C_PLAIN);
+    if (e->ghost) {
+        vsh_sb_puts(&e->out, "\x1b[J");
+        e->ghost = 0;
+    }
     draw_prompt(e, p, sizeof(p));
     total = prompt_width(p) + width(e->b, e->len);
     csi(e, total / e->cols - e->cursor_row, 'B');
     vsh_sb_puts(&e->out, "\r\n");
     e->cursor_row = 0;
+    e->prompt_up = 0;
 }
 
 /* ---- history keys ----------------------------------------------------------- */
@@ -526,6 +796,15 @@ static void complete_word(vsh_edit_t *e) {
              * printed nothing read as a shell that had stopped (S7, in the
              * VM). */
             (void)again;
+            if (e->word) {
+                e->menu = l;
+                e->menu_on = 1;
+                e->menu_at = l.n;
+                e->menu_word = start;
+                free(prefix);
+                refresh(e);
+                return;
+            }
             list_names(e, &l);
         }
     }
@@ -536,11 +815,74 @@ static void complete_word(vsh_edit_t *e) {
 /* ---- keys ---------------------------------------------------------------------- */
 
 static void key_left(vsh_edit_t *e) { e->pos = prev_char(e, e->pos); refresh(e); }
-static void key_right(vsh_edit_t *e) { e->pos = next_char(e, e->pos); refresh(e); }
+/* The suggestion taken: all of it, or its next word. */
+static int take_ghost(vsh_edit_t *e, int word) {
+    const char *s = e->ghost ? suggestion(e) : 0;
+    size_t n = 0;
+
+    if (!s) {
+        return 0;
+    }
+    while (word && s[n] && !in_word(s[n])) {
+        n++;
+    }
+    while (word && s[n] && in_word(s[n])) {
+        n++;
+    }
+    insert(e, s, word ? n : strlen(s));
+    refresh(e);
+    return 1;
+}
+
+static void key_right(vsh_edit_t *e) {
+    if (!take_ghost(e, 0)) {
+        e->pos = next_char(e, e->pos);
+        refresh(e);
+    }
+}
 static void key_home(vsh_edit_t *e) { e->pos = 0; refresh(e); }
-static void key_end(vsh_edit_t *e) { e->pos = e->len; refresh(e); }
+static void key_end(vsh_edit_t *e) {
+    if (!take_ghost(e, 0)) {
+        e->pos = e->len;
+        refresh(e);
+    }
+}
 static void key_word_left(vsh_edit_t *e) { e->pos = word_left(e, e->pos); refresh(e); }
-static void key_word_right(vsh_edit_t *e) { e->pos = word_right(e, e->pos); refresh(e); }
+static void key_word_right(vsh_edit_t *e) {
+    if (!take_ghost(e, 1)) {
+        e->pos = word_right(e, e->pos);
+        refresh(e);
+    }
+}
+
+static void menu_close(vsh_edit_t *e) {
+    e->menu_on = 0;
+    names_free(&e->menu);
+    memset(&e->menu, 0, sizeof(e->menu));
+    refresh(e);
+}
+
+static void menu_take(vsh_edit_t *e) {
+    char *name = copy_of(e->menu.items[e->menu_at]);
+
+    menu_close(e);
+    replace_word(e, e->menu_word, name, 1);
+    free(name);
+}
+
+/* An arrow or Tab in the menu: the first move chooses the first name. */
+static void menu_move(vsh_edit_t *e, long by) {
+    size_t n = e->menu.n;
+
+    if (e->menu_at >= n) {
+        e->menu_at = by < 0 ? n - 1u : 0u;
+    } else if (by == 1 || by == -1) {
+        e->menu_at = (e->menu_at + n + (size_t)by) % n;
+    } else if (by > 0 ? e->menu_at + (size_t)by < n : e->menu_at >= (size_t)-by) {
+        e->menu_at += (size_t)by;
+    }
+    refresh(e);
+}
 
 static void key_up(vsh_edit_t *e) {
     if (e->hist_at > 0u) {
@@ -588,6 +930,17 @@ static void sequence(vsh_edit_t *e) {
         return;     /* the Linux console's F1 to F5: ESC [ [ A is not an arrow */
     }
     (void)sscanf(e->seq + 1, "%d;%d", &code, &mod);
+    if (e->menu_on) {
+        long row = (long)e->menu_per_row;
+
+        switch (last) {
+            case 'A': menu_move(e, row == 1 ? -1 : -row); return;
+            case 'B': menu_move(e, row); return;
+            case 'C': menu_move(e, 1); return;
+            case 'D': case 'Z': menu_move(e, -1); return;
+            default: menu_close(e); break;
+        }
+    }
     if (last == '~') {
         int fast = mod == 5 || mod == 3;
 
@@ -673,13 +1026,22 @@ void vsh_edit_begin(vsh_edit_t *e, const char *prompt, vsh_hist_t *hist, size_t 
     /* Printed and not redrawn: a redraw starts by clearing the row, and a
      * program's last line without a newline is on it. */
     vsh_sb_puts(&e->out, prompt);
+    e->prompt_up = 1;
     e->cursor_row = prompt_width(prompt) / e->cols;
     if (prompt_width(prompt) % e->cols == 0u) {
         vsh_sb_puts(&e->out, "\r\n");
     }
 }
 
+void vsh_edit_style(vsh_edit_t *e, vsh_word_fn word, size_t rows) {
+    e->word = word;
+    e->rows = rows;
+}
+
 void vsh_edit_esc_alone(vsh_edit_t *e) {
+    if (e->menu_on) {
+        menu_close(e);
+    }
     e->esc = 0;
     e->seq_len = 0;
 }
@@ -688,7 +1050,38 @@ void vsh_edit_end(vsh_edit_t *e) {
     free(e->b);
     free(e->draft);
     vsh_sb_free(&e->out);
+    free(e->cls);
+    names_free(&e->menu);
+    memset(&e->menu, 0, sizeof(e->menu));
     e->b = e->draft = 0;
+    e->cls = 0;
+}
+
+/* A character typed at the end can be printed alone when it changed no colour
+ * before it, and the suggestion on the screen, if any, goes on being the one. */
+static int same_but_last(vsh_edit_t *e) {
+    unsigned char was[256];
+    const char *s;
+
+    if (!e->word) {
+        return 1;
+    }
+    if (e->len > sizeof(was)) {
+        return 0;
+    }
+    if (e->len > 1u) {
+        memcpy(was, e->cls, e->len - 1u);
+    }
+    classify(e);
+    if (e->len > 1u && memcmp(was, e->cls, e->len - 1u) != 0) {
+        return 0;
+    }
+    s = suggestion(e);
+    if (e->ghost ? s != e->ghost + 1 : s != 0) {
+        return 0;
+    }
+    e->ghost = s;
+    return 1;
 }
 
 vsh_ed_result_t vsh_edit_feed(vsh_edit_t *e, unsigned char c) {
@@ -723,6 +1116,17 @@ vsh_ed_result_t vsh_edit_feed(vsh_edit_t *e, unsigned char c) {
     if (e->searching) {
         return search_key(e, c);
     }
+    if (e->menu_on && c != 0x1b) {
+        if (c == '\t') {
+            menu_move(e, 1);
+            return VSH_ED_MORE;
+        }
+        if ((c == '\r' || c == '\n') && e->menu_at < e->menu.n) {
+            menu_take(e);
+            return VSH_ED_MORE;
+        }
+        menu_close(e);      /* and the key is the line's */
+    }
     if (c != '\t') {
         e->tabbed = 0;
     }
@@ -753,6 +1157,7 @@ vsh_ed_result_t vsh_edit_feed(vsh_edit_t *e, unsigned char c) {
         case CTRL('L'):
             vsh_sb_puts(&e->out, "\x1b[H\x1b[2J");
             e->cursor_row = 0;
+            e->prompt_up = 0;
             refresh(e);
             break;
         case CTRL('R'):
@@ -774,7 +1179,10 @@ vsh_ed_result_t vsh_edit_feed(vsh_edit_t *e, unsigned char c) {
 
                 insert(e, &one, 1u);
                 total = prompt_width(e->prompt) + width(e->b, e->len);
-                if (at_end && total % e->cols != 0u) {
+                if (at_end && total % e->cols != 0u && same_but_last(e)) {
+                    if (e->word) {
+                        pen(e, e->cls[e->len - 1u]);
+                    }
                     vsh_sb_putc(&e->out, one);
                     e->cursor_row = total / e->cols;
                 } else {

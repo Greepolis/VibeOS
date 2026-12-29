@@ -402,6 +402,192 @@ static void test_completion(void) {
     vsh_edit_end(&r.e);
 }
 
+/* ---- colours, suggestions, the menu -------------------------------------------------- */
+
+static vsh_is_t fake_word(void *user, const char *w) {
+    (void)user;
+    if (strcmp(w, "ls") == 0 || strcmp(w, "echo") == 0) {
+        return VSH_IS_COMMAND;
+    }
+    if (strcmp(w, "if") == 0 || strcmp(w, "else") == 0) {
+        return VSH_IS_KEYWORD;
+    }
+    return strncmp("echo", w, strlen(w)) == 0 ? VSH_IS_PART : VSH_IS_NOTHING;
+}
+
+static void start_styled(rig_t *r, vsh_hist_t *h, int cols, vsh_complete_fn fn) {
+    start(r, h, cols, fn);
+    vsh_edit_style(&r->e, fake_word, 24u);
+}
+
+/* What the last keys sent, whole. */
+static void sent(rig_t *r, const char *k, const char *want, const char *what) {
+    for (; *k; k++) {
+        r->last = vsh_edit_feed(&r->e, (unsigned char)*k);
+        if (k[1]) {
+            pump(r);
+        }
+    }
+    vsh_sb_putc(&r->e.out, 0);
+    check(strstr(r->e.out.b, want) != 0, what, r->e.out.b);
+    r->e.out.n--;
+    pump(r);
+}
+
+static void coloured(const char *line, const char *want, const char *what) {
+    vsh_hist_t h = {{0}, 0};
+    rig_t r;
+
+    start_styled(&r, &h, 60, 0);
+    keys(&r, line);
+    /* Left and back: the whole line again. */
+    sent(&r, "\x02", want, what);
+    screen_agrees(&r, what);
+    vsh_edit_end(&r.e);
+}
+
+static void test_colours(void) {
+    coloured("ls a", "\x1b[0;1;32mls\x1b[0m a", "a command that exists");
+    coloured("lx a", "\x1b[0;91mlx\x1b[0m a", "one that does not");
+    coloured("ec a", "\x1b[0;91mec\x1b[0m a", "half a name that is finished");
+    coloured("if ls", "\x1b[0;1;35mif\x1b[0m ls", "a keyword, and what follows it is no command");
+    coloured("} else if a", "else\x1b[0m \x1b[0;1;35mif", "but else if is two");
+    coloured("ls | lx", "\x1b[0;35m|\x1b[0m \x1b[0;91mlx", "after a pipe it is a command again");
+    coloured("ls 'a b' c", "\x1b[0;33m'a b'\x1b[0m c", "a string");
+    coloured("ls -la --x=1", "\x1b[0;36m-la\x1b[0m \x1b[0;36m--x\x1b[0m=1", "options");
+    coloured("ls $ab.c", "\x1b[0;96m$ab\x1b[0m.c", "a variable");
+    coloured("ls # lx", "\x1b[0;90m# lx", "a comment");
+    coloured("X=1 ls", " \x1b[0;1;32mls", "a variable for one program is not its name");
+    coloured("ls a{lx}", "ls\x1b[0m a{lx}", "a brace inside a word is the word's");
+    {
+        vsh_hist_t h = {{0}, 0};
+        rig_t r;
+
+        start_styled(&r, &h, 60, 0);
+        keys(&r, "ec");
+        sent(&r, "h", "h", "half a name being typed");
+        check(r.e.cls[0] == 0, "is no mistake yet", 0);
+        sent(&r, "o", "\x1b[0;1;32mecho", "whole, it turns green from its first letter");
+        vsh_edit_end(&r.e);
+    }
+}
+
+static int on_screen(const rig_t *r, const char *s);
+
+/* The prompt is printed when the line starts and not at each key. */
+static void test_prompt_once(void) {
+    vsh_hist_t h = {{0}, 0};
+    rig_t r;
+
+    start_styled(&r, &h, 60, 0);
+    keys(&r, "ls -");
+    (void)vsh_edit_feed(&r.e, 0x01);
+    vsh_sb_putc(&r.e.out, 0);
+    check(!strchr(r.e.out.b, '>'), "a redraw leaves the prompt alone", r.e.out.b);
+    r.e.out.n--;
+    pump(&r);
+    keys(&r, "\x0c");
+    check(on_screen(&r, "p> ls -"), "Ctrl+L draws it again", 0);
+    screen_agrees(&r, "after Ctrl+L");
+    vsh_edit_end(&r.e);
+}
+
+static int on_screen(const rig_t *r, const char *s) {
+    int row;
+    size_t n = strlen(s);
+
+    for (row = 0; row < SCR_ROWS; row++) {
+        size_t c;
+
+        for (c = 0; c + n <= (size_t)r->s.cols; c++) {
+            if (memcmp(r->s.cell[row] + c, s, n) == 0) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static void test_ghost(void) {
+    vsh_hist_t h = {{0}, 0};
+    rig_t r;
+
+    (void)vsh_hist_add(&h, "ls -l /etc");
+    (void)vsh_hist_add(&h, "ls /usr/bin");
+    start_styled(&r, &h, 40, 0);
+    keys(&r, "ls");
+    line_is(&r, "ls", 2, "the suggestion is not in the line");
+    check(on_screen(&r, "p> ls /usr/bin"), "the newest that begins so is shown", 0);
+    screen_agrees(&r, "with the cursor before it");
+    keys(&r, " -");
+    check(on_screen(&r, "p> ls -l /etc") && !on_screen(&r, "bin"), "another key, another suggestion", 0);
+    keys(&r, RIGHT);
+    line_is(&r, "ls -l /etc", 10, "Right takes it");
+    keys(&r, "\x15ls" CRIGHT);
+    line_is(&r, "ls /usr", 7, "Ctrl+Right takes a word");
+    keys(&r, "\x15ls\r");
+    check(r.last == VSH_ED_LINE && strcmp(r.e.b, "ls") == 0, "Enter runs what was typed", r.e.b);
+    check(!on_screen(&r, "bin"), "and leaves no suggestion behind", 0);
+    vsh_edit_end(&r.e);
+
+    /* Six columns of room: cut, never wrapped. */
+    start_styled(&r, &h, 12, 0);
+    keys(&r, "ls");
+    check(on_screen(&r, "p> ls /usr/ "), "cut at the margin", 0);
+    screen_agrees(&r, "a cut suggestion");
+    keys(&r, RIGHT);
+    line_is(&r, "ls /usr/bin", 11, "and taken whole");
+    vsh_edit_end(&r.e);
+    vsh_hist_clear(&h);
+
+    (void)vsh_hist_add(&h, "ls \x1b[2J");
+    start_styled(&r, &h, 40, 0);
+    sent(&r, "ls", "s", "a line of history that would drive the terminal");
+    check(r.e.ghost == 0, "is not shown", 0);
+    vsh_edit_end(&r.e);
+    vsh_hist_clear(&h);
+}
+
+static void test_menu(void) {
+    vsh_hist_t h = {{0}, 0};
+    rig_t r;
+
+    start_styled(&r, &h, 40, fake_complete);
+    keys(&r, "ls al\t");
+    line_is(&r, "ls al", 5, "the menu changes nothing by itself");
+    check(r.e.menu_on && on_screen(&r, " alfa ") && on_screen(&r, " alto "), "Tab shows the names", 0);
+    screen_agrees(&r, "the cursor stays on the line");
+    sent(&r, "\t", "\x1b[0;30;46m alfa", "Tab chooses the first");
+    sent(&r, RIGHT, "\x1b[0;30;46m alto", "an arrow the next");
+    keys(&r, "\r");
+    line_is(&r, "ls alto ", 8, "Enter puts it in the line");
+    check(r.last == VSH_ED_MORE && !r.e.menu_on && !on_screen(&r, "alfa"), "and does not run it", 0);
+    screen_agrees(&r, "after the menu");
+    vsh_edit_end(&r.e);
+
+    start_styled(&r, &h, 40, fake_complete);
+    keys(&r, "ls al\t" LEFT "\r");
+    line_is(&r, "ls alto ", 8, "Left from nothing is the last");
+    keys(&r, "al\tt");
+    line_is(&r, "ls alto alt", 11, "a letter goes on with the word");
+    check(!r.e.menu_on && !on_screen(&r, "alfa"), "and closes the menu", 0);
+    keys(&r, "\x7f\t\x1b");
+    vsh_edit_esc_alone(&r.e);
+    pump(&r);
+    check(!r.e.menu_on && !on_screen(&r, "alfa"), "so does Esc", 0);
+    keys(&r, "\t\r");
+    check(r.last == VSH_ED_LINE, "Enter with nothing chosen runs the line", 0);
+    vsh_edit_end(&r.e);
+
+    /* Narrower than any name, and a terminal with few rows. */
+    start_styled(&r, &h, 8, fake_complete);
+    r.e.rows = 6u;
+    keys(&r, "\t\t\t\t\r");
+    check(!r.e.menu_on && r.e.len > 0u, "a menu in eight columns", 0);
+    screen_agrees(&r, "eight columns");
+    vsh_edit_end(&r.e);
+}
+
 /* Wrapped lines, exactly at the margin, edited from anywhere. */
 static void test_random(void) {
     static const char *const k[] = {
@@ -419,7 +605,11 @@ static void test_random(void) {
         srand(seed);
         (void)vsh_hist_add(&h, "una riga di storia abbastanza lunga da andare a capo");
         (void)vsh_hist_add(&h, "breve");
-        start(&r, &h, cols, 0);
+        if (seed % 2u) {
+            start_styled(&r, &h, cols, 0);
+        } else {
+            start(&r, &h, cols, 0);
+        }
         snprintf(what, sizeof(what), "seed %u cols %d", seed, cols);
         for (round = 0; round < 250; round++) {
             keys(&r, k[(size_t)rand() % (sizeof(k) / sizeof(k[0]))]);
@@ -454,6 +644,7 @@ static void test_noise(void) {
         srand(seed);
         (void)vsh_hist_add(&h, "storia");
         vsh_edit_begin(&e, "p> ", &h, 20u, fake_complete, 0);
+        vsh_edit_style(&e, seed % 2u ? fake_word : 0, 24u);
         for (i = 0; i < 4000; i++) {
             vsh_ed_result_t res = vsh_edit_feed(&e, (unsigned char)(rand() & 0xff));
 
@@ -461,6 +652,7 @@ static void test_noise(void) {
             if (res != VSH_ED_MORE) {
                 vsh_edit_end(&e);
                 vsh_edit_begin(&e, "p> ", &h, 20u, fake_complete, 0);
+                vsh_edit_style(&e, seed % 2u ? fake_word : 0, 24u);
             }
             if (e.pos > e.len || e.b[e.len] != 0) {
                 check(0, "noise broke the line", 0);
@@ -513,6 +705,10 @@ int main(void) {
     test_ends();
     test_history();
     test_completion();
+    test_colours();
+    test_prompt_once();
+    test_ghost();
+    test_menu();
     test_random();
     test_noise();
     if (g_failed) {

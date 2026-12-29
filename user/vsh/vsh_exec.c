@@ -109,12 +109,20 @@ static void put_all(int fd, const char *s, size_t n) {
 
 static void say_err(const char *a, const char *b) {
     vsh_sb_t o = {0, 0, 0};
+    const char *term = getenv("TERM");
+    int red = isatty(2) && term && term[0] && strcmp(term, "dumb") != 0;
 
+    if (red) {
+        vsh_sb_puts(&o, "\x1b[91m");
+    }
     vsh_sb_puts(&o, "vsh: ");
     vsh_sb_puts(&o, a);
     if (b) {
         vsh_sb_puts(&o, ": ");
         vsh_sb_puts(&o, b);
+    }
+    if (red) {
+        vsh_sb_puts(&o, "\x1b[0m");
     }
     vsh_sb_putc(&o, '\n');
     put_all(2, o.b, o.n);
@@ -921,6 +929,22 @@ static char **build_env(vsh_ctx_t *c, const vsh_assign_t *as) {
     return env;
 }
 
+static const char *nearest_command(const char *name);
+
+static void say_not_found(const char *name) {
+    const char *near = nearest_command(name);
+    vsh_sb_t o = {0, 0, 0};
+
+    vsh_sb_puts(&o, "command not found");
+    if (near) {
+        vsh_sb_puts(&o, "; did you mean ");
+        vsh_sb_puts(&o, near);
+        vsh_sb_puts(&o, "?");
+    }
+    say_err(name, o.b);
+    vsh_sb_free(&o);
+}
+
 /* Does not return. */
 static void exec_program(vsh_ctx_t *c, const vsh_node_t *cmd, char **argv) {
     vsh_sb_t path = {0, 0, 0};
@@ -931,7 +955,7 @@ static void exec_program(vsh_ctx_t *c, const vsh_node_t *cmd, char **argv) {
         _exit(1);
     }
     if (find_program(argv[0], &path) != 0) {
-        say_err(argv[0], "command not found");
+        say_not_found(argv[0]);
         _exit(127);
     }
     execve(path.b, argv, env);
@@ -1360,6 +1384,7 @@ static int b_kill(int argc, char **argv) {
 }
 
 static int b_type(int argc, char **argv);
+static int b_help(int argc, char **argv);
 int vsh_history_cmd(int argc, char **argv);
 
 static const struct {
@@ -1367,7 +1392,7 @@ static const struct {
     int (*fn)(int argc, char **argv);
 } g_builtins[] = {
     {"alias", b_alias}, {"bg", b_bg},       {"cd", b_cd},           {"echo", b_echo},
-    {"exit", b_exit},   {"false", b_false}, {"fg", b_fg},           {"history", vsh_history_cmd}, {"jobs", b_jobs},
+    {"exit", b_exit},   {"false", b_false}, {"fg", b_fg},           {"help", b_help}, {"history", vsh_history_cmd}, {"jobs", b_jobs},
     {"kill", b_kill},   {"pwd", b_pwd},     {"source", b_source},   {"true", b_true},
     {"type", b_type},   {"unalias", b_unalias}, {"unset", b_unset}, {"wait", b_wait},
 };
@@ -1407,6 +1432,197 @@ static alias_t *find_alias(const char *name) {
             return a;
         }
     }
+    return 0;
+}
+
+/* ---- names of commands ----------------------------------------------------------- */
+
+static const char *const g_keywords[] = {
+    "break", "continue", "else", "export", "for", "func", "global", "if", "return", "set", "try", "while",
+};
+
+/* Every name a command can have, until `each` says stop with non-zero. A directory
+ * of PATH gives what it lists: whether each can be run is not asked. */
+static int each_command(int (*each)(void *user, const char *name), void *user) {
+    size_t i;
+    const alias_t *a;
+    const func_t *f;
+    const var_t *v = var_lookup("PATH");
+    const char *path = v && v->count ? v->items[0] : "/usr/bin";
+
+    for (i = 0; i < sizeof(g_builtins) / sizeof(g_builtins[0]); i++) {
+        if (each(user, g_builtins[i].name)) {
+            return 1;
+        }
+    }
+    for (a = G.aliases; a; a = a->next) {
+        if (each(user, a->name)) {
+            return 1;
+        }
+    }
+    for (f = G.funcs; f; f = f->next) {
+        if (each(user, f->name)) {
+            return 1;
+        }
+    }
+    while (*path) {
+        size_t n = strcspn(path, ":");
+        vsh_sb_t dir = {0, 0, 0};
+        struct dirent *ent;
+        int stop = 0;
+        DIR *d;
+
+        vsh_sb_putn(&dir, path, n);
+        d = n > 0u ? opendir(dir.b) : 0;
+        vsh_sb_free(&dir);
+        while (d && !stop && (ent = readdir(d)) != 0) {
+            stop = ent->d_name[0] != '.' && each(user, ent->d_name);
+        }
+        if (d) {
+            closedir(d);
+        }
+        if (stop) {
+            return 1;
+        }
+        path += n + (path[n] == ':');
+    }
+    return 0;
+}
+
+static int begins(void *user, const char *name) {
+    const char *part = (const char *)user;
+
+    return strncmp(name, part, strlen(part)) == 0;
+}
+
+/* For the colour of a word being typed. */
+vsh_is_t vsh_what_is(const char *name) {
+    vsh_sb_t path = {0, 0, 0}, copy = {0, 0, 0};
+    vsh_is_t is = VSH_IS_NOTHING;
+    struct stat st;
+    size_t i;
+
+    if (!name[0]) {
+        return VSH_IS_PART;
+    }
+    for (i = 0; i < sizeof(g_keywords) / sizeof(g_keywords[0]); i++) {
+        if (same_nocase(g_keywords[i], name)) {
+            return VSH_IS_KEYWORD;
+        }
+    }
+    if (strchr(name, '/')) {
+        return stat(name, &st) == 0 && S_ISREG(st.st_mode) && access(name, X_OK) == 0 ? VSH_IS_COMMAND
+                                                                                      : VSH_IS_PART;
+    }
+    if (find_alias(name) || find_func(name) || find_builtin(name) || find_program(name, &path) == 0) {
+        vsh_sb_free(&path);
+        return VSH_IS_COMMAND;
+    }
+    vsh_sb_free(&path);
+    vsh_sb_puts(&copy, name);
+    if (each_command(begins, copy.b)) {
+        is = VSH_IS_PART;
+    }
+    for (i = 0; i < sizeof(g_keywords) / sizeof(g_keywords[0]); i++) {
+        is = begins(copy.b, g_keywords[i]) ? VSH_IS_PART : is;
+    }
+    vsh_sb_free(&copy);
+    return is;
+}
+
+#define NEAR_MAX 32u
+
+/* The keys struck wrong between the two: one missing, one too many, another in its
+ * place, or two neighbours swapped. */
+static size_t distance(const char *a, const char *b) {
+    size_t row[3][NEAR_MAX + 1u], n = strlen(a), m = strlen(b), i, j;
+
+    for (j = 0; j <= m; j++) {
+        row[0][j] = j;
+        row[2][j] = 0;
+    }
+    for (i = 1; i <= n; i++) {
+        size_t *now = row[i % 3u], *up = row[(i + 2u) % 3u], *up2 = row[(i + 1u) % 3u];
+
+        now[0] = i;
+        for (j = 1; j <= m; j++) {
+            size_t best = up[j - 1u] + (a[i - 1u] != b[j - 1u]);
+
+            best = up[j] + 1u < best ? up[j] + 1u : best;
+            best = now[j - 1u] + 1u < best ? now[j - 1u] + 1u : best;
+            if (i > 1u && j > 1u && a[i - 1u] == b[j - 2u] && a[i - 2u] == b[j - 1u] && up2[j - 2u] + 1u < best) {
+                best = up2[j - 2u] + 1u;
+            }
+            now[j] = best;
+        }
+    }
+    return row[n % 3u][m];
+}
+
+typedef struct {
+    const char *name;
+    size_t off;                 /* less than this, or the same and first by name */
+    char best[NEAR_MAX + 1u];
+} near_t;
+
+static int nearer(void *user, const char *name) {
+    near_t *s = (near_t *)user;
+    size_t n = strlen(name), off;
+
+    /* A name of one character is one key from every other. */
+    if (n < 2u || n > NEAR_MAX) {
+        return 0;
+    }
+    off = distance(s->name, name);
+    if (off < s->off || (off == s->off && s->best[0] && strcmp(name, s->best) < 0)) {
+        s->off = off;
+        memcpy(s->best, name, n + 1u);
+    }
+    return 0;
+}
+
+/* One key wrong in a short name, two in a longer one; null for nothing so near. */
+static const char *nearest_command(const char *name) {
+    static near_t s;
+    size_t n = strlen(name);
+
+    if (n < 2u || n > NEAR_MAX) {
+        return 0;
+    }
+    s.name = name;
+    s.off = n < 5u ? 2u : 3u;
+    s.best[0] = 0;
+    (void)each_command(nearer, &s);
+    return s.best[0] ? s.best : 0;
+}
+
+static int b_help(int argc, char **argv) {
+    static const char text[] =
+        "In the shell itself:\n"
+        "  cd [dir]  pwd              where you are\n"
+        "  history [-c]               what was typed; -c forgets it\n"
+        "  alias  unalias             short names for commands\n"
+        "  jobs  fg  bg  wait  kill   programs in the background (end a line with &)\n"
+        "  type name                  what a name is\n"
+        "  source file                run a file here\n"
+        "  unset name                 forget a variable\n"
+        "  echo  true  false  exit\n"
+        "\n"
+        "The language:\n"
+        "  set x = 1        echo $x\n"
+        "  if $x == 1 { ... } else { ... }\n"
+        "  for f in *.txt { ... }     while cond { ... }     func name a b { ... }\n"
+        "\n"
+        "Keys:\n"
+        "  Tab          complete, or choose from a menu with the arrows\n"
+        "  Right, End   take the suggestion in grey\n"
+        "  Ctrl+R       search what was typed\n"
+        "\n"
+        "Programs are in $PATH: ls /usr/bin. Most explain themselves with --help.\n";
+
+    (void)argc;
+    (void)argv;
+    put_all(1, text, sizeof(text) - 1u);
     return 0;
 }
 
