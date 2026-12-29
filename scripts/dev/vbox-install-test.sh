@@ -7,16 +7,18 @@
 # own, and the installed system has to come up on what a desktop hypervisor
 # offers - the driver nobody runs is the one that ships broken.
 #
-#   vbox-install-test.sh [build-dir]
+#   vbox-install-test.sh [build-dir] [work-dir]
 #
-# Run in WSL. Everything lives in <build>/vbox-install; the VM is registered
+# Run in WSL. Everything lives in <work-dir>/vbox-install, the build directory's
+# unless said, which is how a build on WSL's own disk keeps the machine's disks
+# on a Windows one. The VM is registered
 # for the run and deleted after it, its serial logs kept. Prints
 # reason=install_verified, or reason=<what went wrong> and exits 1.
 set -u
 B=${1:-build-gcc-Release}
 VBM="/mnt/c/Program Files/Oracle/VirtualBox/VBoxManage.exe"
 VM=VibeOS-F4-install
-W=$(cd "$B" && pwd)/vbox-install
+W=$(cd "${2:-$B}" && pwd)/vbox-install || exit 1
 TARGET_MB=3072
 fail() { echo "reason=$1"; cleanup; exit 1; }
 win() { wslpath -w "$1"; }
@@ -75,13 +77,16 @@ grep -aq "INSTALL done" "$W/install-serial.log" || fail "install_did_not_finish:
 "$VBM" storageattach $VM --storagectl SATA --port 1 --device 0 --medium none > /dev/null
 "$VBM" storageattach $VM --storagectl SATA --port 0 --device 0 --type hdd --medium "$(win "$W/target.vdi")" > /dev/null || fail attach_installed
 "$VBM" modifyvm $VM --uartmode1 file "$(win "$W/installed-serial.log")" > /dev/null
-boot "$W/installed-serial.log" 300 'EXEC] /usr/bin/login|PANIC|MACHINE_STOPPED'
+# Until it says of itself that it works, ten seconds after login (F4 step 3).
+boot "$W/installed-serial.log" 300 'EXEC] /usr/bin/giano-bootctl|PANIC|MACHINE_STOPPED'
 L="$W/installed-serial.log"
 grep -aq "ROOT by=uuid result=found" "$L" || fail installed_root_not_found
 grep -aqE "MOUNT at=/home type=ext4" "$L" || fail installed_home_not_mounted
 grep -aqE "MOUNT at=/boot/efi type=fat" "$L" || fail installed_esp_not_mounted
 grep -aq "EXEC] /usr/bin/login" "$L" || fail installed_no_login
 grep -aq "PANIC" "$L" && fail installed_panicked
+grep -aq "SLOT start=a state=trial" "$L" || fail installed_not_started_as_a_trial
+grep -aq "EXEC] /usr/bin/giano-bootctl" "$L" || fail installed_never_settled
 
 # What the host's own tools say of the disk the guest wrote.
 "$VBM" storageattach $VM --storagectl SATA --port 0 --device 0 --medium none > /dev/null
@@ -90,7 +95,7 @@ R="$W/target.raw"
 sgdisk -v "$R" 2>&1 | grep -q "No problems found" || fail installed_gpt_problems
 got=$(sfdisk --json "$R") || fail installed_gpt_unreadable
 python3 - "$got" "$R" "$W" <<'PY' || fail installed_volume_dirty
-import json, subprocess, sys
+import importlib.util, json, subprocess, sys
 t = json.loads(sys.argv[1])['partitiontable']['partitions']
 raw, w = sys.argv[2], sys.argv[3]
 names = [p.get('name') for p in t]
@@ -110,6 +115,16 @@ for p, check in ((t[0], ['python3', 'scripts/dev/fat-fsck.py']), (t[1], ['e2fsck
     print('[VBOX] %s: %s rc=%d' % (p['name'], check[-1], r.returncode))
     if r.returncode != 0:
         print(r.stdout[-600:]); sys.exit(1)
+# The boot record, by slot-boot-test.py's reader: system A was started on trial
+# and has called itself good.
+spec = importlib.util.spec_from_file_location('slot_boot', 'scripts/dev/slot-boot-test.py')
+slot = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(slot)
+r = subprocess.run(['mtype', '-i', w + '/part-esp', '::/EFI/GIANO/BOOTCTL'], capture_output=True)
+got = slot.newest(r.stdout)
+print('[VBOX] record:', got)
+if not got or tuple(got[:2]) != (0, 2):
+    print('[VBOX] system A did not call itself good'); sys.exit(1)
 PY
 cleanup
 echo "reason=install_verified"

@@ -896,6 +896,21 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             VERBATIM
         )
         add_custom_target(vibeos_musl_vgpt ALL DEPENDS "${VIBEOS_VGPT_BIN}")
+        # The running system's hand on the boot-control record (F4 step 3).
+        set(VIBEOS_BCTL_SRCS
+            "${CMAKE_CURRENT_SOURCE_DIR}/user/bootctl/giano_bootctl.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/kernel/io/bootctl.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/kernel/core/crc32.c")
+        set(VIBEOS_BCTL_BIN "${CMAKE_BINARY_DIR}/musl_bctl")
+        add_custom_command(
+            OUTPUT "${VIBEOS_BCTL_BIN}"
+            COMMAND "${VIBEOS_MUSL_GCC}" -static -O2 -Wall -Wextra -I "${CMAKE_CURRENT_SOURCE_DIR}/include"
+                    -o "${VIBEOS_BCTL_BIN}" ${VIBEOS_BCTL_SRCS}
+            DEPENDS ${VIBEOS_BCTL_SRCS} "${CMAKE_CURRENT_SOURCE_DIR}/include/vibeos/bootctl.h"
+            COMMENT "Building giano-bootctl as a static Linux binary"
+            VERBATIM
+        )
+        add_custom_target(vibeos_musl_bctl ALL DEPENDS "${VIBEOS_BCTL_BIN}")
         set(VIBEOS_SCRIPTT_SRC "${CMAKE_CURRENT_SOURCE_DIR}/tests/linux/musl_script.c")
         set(VIBEOS_SCRIPTT_BIN "${CMAKE_BINARY_DIR}/musl_script")
         add_custom_command(

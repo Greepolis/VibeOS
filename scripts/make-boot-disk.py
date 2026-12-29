@@ -113,8 +113,8 @@ def casefolded(img):
                          " ".join(r.stdout.split())[:300])
 
 
-def name_root(esp, root):
-    """Write the root's UUID to the ESP, EFI/VIBEOS/ROOT, one line
+def name_root(esp, root, where="EFI/VIBEOS"):
+    """Write the root's UUID to the ESP, <where>/ROOT, one line
     "UUID=<uuid>" (hierarchy F2 step 2): the kernel mounts as / the volume
     with that UUID and no other. Read with blkid, the same reader a manifest
     line is copied from."""
@@ -128,13 +128,13 @@ def name_root(esp, root):
     spec = esp + ".ROOT"
     with open(spec, "w", newline="\n") as f:
         f.write("UUID=%s\n" % uuid)
-    subprocess.run([mmd, "-D", "s", "-i", esp, "::/EFI/VIBEOS"], stdout=subprocess.DEVNULL,
+    subprocess.run([mmd, "-D", "s", "-i", esp, "::/" + where], stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL)   # already there: fine
-    r = subprocess.run([mcopy, "-o", "-i", esp, spec, "::/EFI/VIBEOS/ROOT"], stdout=subprocess.DEVNULL,
+    r = subprocess.run([mcopy, "-o", "-i", esp, spec, "::/%s/ROOT" % where], stdout=subprocess.DEVNULL,
                        stderr=subprocess.PIPE, universal_newlines=True)
     os.unlink(spec)
     if r.returncode != 0:
-        raise SystemExit("make-boot-disk: could not write EFI/VIBEOS/ROOT: %s" % r.stderr.strip()[:200])
+        raise SystemExit("make-boot-disk: could not write %s/ROOT: %s" % (where, r.stderr.strip()[:200]))
 
 
 def write_manifest(esp, tree):

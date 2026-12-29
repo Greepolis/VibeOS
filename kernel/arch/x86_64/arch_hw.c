@@ -2139,7 +2139,15 @@ static void hw_fat_mounted(int is_fat32, uint32_t part_lba, uint32_t data_lba) {
     vibeos_x86_64_serial_unlock();
 }
 
+/* Which of an installed disk's systems the loader started (hierarchy F4 step 3):
+ * 0 or 1, or -1 on a disk with one. A copy, because the loader's memory is given
+ * back once userland starts. */
+int g_boot_slot = -1;
+
 void vibeos_x86_64_hw_early_init(const vibeos_boot_info_t *boot_info) {
+    if (boot_info && (boot_info->flags & (VIBEOS_BOOT_FLAG_SLOT_A | VIBEOS_BOOT_FLAG_SLOT_B)) != 0u) {
+        g_boot_slot = (boot_info->flags & VIBEOS_BOOT_FLAG_SLOT_B) != 0u;
+    }
     /* The Linux syscall registry, before anything that could make a syscall. It
      * refuses a number claimed twice and an operation with no handler, so a
      * malformed table stops the boot with the reason instead of answering some

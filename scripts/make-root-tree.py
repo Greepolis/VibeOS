@@ -74,6 +74,7 @@ SYSTEM_PROGRAMS = {
     "MKE2FS.ELF": "usr/bin/mke2fs",
     # The installer's table writer (hierarchy F4 step 2).
     "VGPT.ELF": "usr/bin/giano-gpt",
+    "BCTL.ELF": "usr/bin/giano-bootctl",
     "INIT.ELF": "usr/lib/giano/init",
 }
 TEST_DIR = "usr/lib/giano/test"
@@ -248,7 +249,9 @@ def busybox_links(out):
 PRODUCTION_SERVICES = """\
 # Services init starts (user/prog/init.c): <name> <path> <restart_limit> <oneshot> [<arg>]
 # oneshot 2 is respawn: started again whenever it ends cleanly (M-153).
+# oneshot 3 is settled: started once the others have been up for ten seconds.
 login /usr/bin/login 8 2
+boot-good /usr/bin/giano-bootctl 0 3 good
 """
 
 # The accounts (docs/shell/s2.md). The development image's password is
@@ -422,6 +425,19 @@ def normalise_modes(out):
 ESP_FILES = ("BOOTX64.EFI", "GIANOKR.ELF", "GIANO.SIG", "INIT.ELF", "SWAPFILE.BIN")
 
 
+# An installed disk's ESP has a directory for each of its two systems (F4 step 3);
+# what is common to both, the loader and the swap file, stays in EFI/BOOT.
+SLOT_FILES = ("GIANOKR.ELF", "GIANO.SIG", "INIT.ELF")
+
+
+def make_slotted(out, slot):
+    """Move one system's files from EFI/BOOT to EFI/GIANO/<slot>."""
+    there = os.path.join(out, "EFI", "GIANO", slot)
+    os.makedirs(there, exist_ok=True)
+    for n in SLOT_FILES:
+        os.replace(os.path.join(out, "EFI", "BOOT", n), os.path.join(there, n))
+
+
 def make_esp(efi_root, out, test_images):
     boot_dir = os.path.join(efi_root, "EFI", "BOOT")
     os.makedirs(os.path.join(out, "EFI", "BOOT"), exist_ok=True)
@@ -440,6 +456,8 @@ def main():
         return 2
     if "--esp" in sys.argv[1:]:
         make_esp(args[0], args[1], "--test-images" in sys.argv[1:])
+        if "--slot-a" in sys.argv[1:]:
+            make_slotted(args[1], "A")
         return 0
     make(args[0], args[1], "--marker" in sys.argv[1:], "--production" in sys.argv[1:])
     return 0

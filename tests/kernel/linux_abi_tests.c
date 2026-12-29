@@ -3102,6 +3102,8 @@ static void t_procdev(void) {
         expect(n > 0 && strstr(big, "\nblock_hits ") && strstr(big, "\npage_misses "),
                "and the caches' hits and misses");
     }
+    n = read_whole("/proc/cmdline", text, sizeof(text));
+    expect(n == 13 && memcmp(text, "giano.slot=b\n", 13) == 0, "/proc/cmdline names the slot");
     n = read_whole("/proc/version", text, sizeof(text));
     expect(n > 0 && strncmp(text, "Linux version 6.1.0-giano ", 26) == 0, "/proc/version agrees with uname");
 

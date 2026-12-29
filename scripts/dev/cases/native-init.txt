@@ -7,6 +7,8 @@
 
 ### init runs a service in place instead of supervising it
 --- old
+static int start_service(service_t *svc) {
     int64_t child = sys3(SYS_fork, 0, 0, 0);
 +++ new
+static int start_service(service_t *svc) {
     int64_t child = 0;

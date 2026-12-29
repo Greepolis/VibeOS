@@ -212,6 +212,13 @@ static void pf_version(const vibeos_procfs_t *pf, pf_out_t *o) {
     pf_char(o, '\n');
 }
 
+/* What the loader told the kernel. There is no command line to give it, so this
+ * is what a program would look for in one, spelled as on Android and ChromeOS. */
+static void pf_cmdline(const vibeos_procfs_t *pf, pf_out_t *o) {
+    pf_str(o, pf->boot_line ? pf->boot_line : "");
+    pf_char(o, '\n');
+}
+
 /* Seconds since boot to the hundredth, then the time every core spent idle -
  * which nothing here counts, so it says none. */
 /* The cores whose time is known. */
@@ -434,6 +441,7 @@ static const pf_file_t g_files[] = {
     {"stat", pf_stat},
     {"uptime", pf_uptime},
     {"version", pf_version},
+    {"cmdline", pf_cmdline},
     {"sys/kernel/pid_max", pf_pid_max},
     {"sys/kernel/random/entropy_avail", pf_entropy_avail},
     {"sys/kernel/tainted", pf_tainted},

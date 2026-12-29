@@ -1,0 +1,19 @@
+# F4 step 3 (docs/filesystems/hierarchy/f4.md): a system says it works once it does.
+#
+# Target source: user/prog/init.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-install-boot.sh" python3 scripts/dev/sabotage.py user/prog/init.c scripts/dev/cases/init-settled.txt build-gcc-Release
+
+### a login that keeps dying is a system that works
+--- old
+        if (svcs[i].state == SVC_FAILED ||
+            (svcs[i].respawn && svcs[i].restarts > 0 && svcs[i].restarts >= svcs[i].restart_limit)) {
++++ new
+        if (svcs[i].state == SVC_FAILED) {
+
+### nobody says the system works
+--- old
+                    if (svcs[i].settled) {
+                        (void)start_service(&svcs[i]);
++++ new
+                    if (svcs[i].settled) {
+                        svcs[i].state = SVC_STOPPED;

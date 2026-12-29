@@ -39,6 +39,7 @@
 #define SYS_sigaction 13
 #define SYS_kill   62
 #define SYS_sync   162
+#define SYS_getpid 39
 #define SYS_reboot 169
 
 static int64_t sys3(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3) {
@@ -159,6 +160,9 @@ typedef struct {
      * Last, because the table above fills these by position: placed after
      * oneshot it moved every field behind it by one. */
     int respawn;
+    /* Started once everything before it has been up for a while (F4 step 3): what
+     * tells the loader that this system works. The fourth field 3. */
+    int settled;
 } service_t;
 
 /* Each service is exec'd under its own name. argv[0] is chosen by whoever
@@ -172,18 +176,18 @@ static service_t services[] = {
     /* The bring-up workload: everything the boot gate checks runs inside this
      * one, and it ends by exec'ing the shell. A session - when the shell is
      * done, so is the machine. */
-    {"selftest", "/usr/lib/giano/test/SELFTEST.ELF", 0, 0, 1, 0, -1, SVC_STOPPED, 0, 0},
+    {"selftest", "/usr/lib/giano/test/SELFTEST.ELF", 0, 0, 1, 0, -1, SVC_STOPPED, 0, 0, 0},
     /* Exits zero: a clean stop, which must not be restarted. */
-    {"svc-ok", "/usr/lib/giano/test/SVC_OK.ELF", 0, 2, 0, 0, -1, SVC_STOPPED, 0, 0},
+    {"svc-ok", "/usr/lib/giano/test/SVC_OK.ELF", 0, 2, 0, 0, -1, SVC_STOPPED, 0, 0, 0},
     /* Fails every time: restarted twice, then marked FAILED and left alone. */
-    {"svc-flap", "/usr/lib/giano/test/SVC_FLAP.ELF", 0, 2, 0, 0, -1, SVC_STOPPED, 0, 0},
+    {"svc-flap", "/usr/lib/giano/test/SVC_FLAP.ELF", 0, 2, 0, 0, -1, SVC_STOPPED, 0, 0, 0},
     /* Faults instead of exiting. Not restarted: the point is not recovery but
      * that the supervisor is still running to report it, which is only true
      * because the kernel now kills the faulting task instead of halting. */
-    {"svc-crash", "/usr/lib/giano/test/SVC_CRSH.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0},
+    {"svc-crash", "/usr/lib/giano/test/SVC_CRSH.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0, 0},
     /* Randomised churn with a printed seed. A session, not a daemon: it runs a
      * bounded number of rounds and its exit status is the verdict. */
-    {"svc-stress", "/usr/lib/giano/test/SVC_STRS.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 1, 0},
+    {"svc-stress", "/usr/lib/giano/test/SVC_STRS.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 1, 0, 0},
     /* A fork storm, on purpose. What it proves is not its own output but that
      * everything after it still works: init can still start something and the
      * shell can still run a command once a program has taken everything it is
@@ -197,8 +201,8 @@ static service_t services[] = {
      * the TLB quarantine (M-061). Both are what a boot now gates by running it.
      * It does not reach the watermarks; svc-reclaim does, run last in the
      * boot's self-test rather than from here so that nothing runs beside it. */
-    {"svc-press", "/usr/lib/giano/test/SVC_PRES.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0},
-    {"svc-bomb", "/usr/lib/giano/test/SVC_BOMB.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0},
+    {"svc-press", "/usr/lib/giano/test/SVC_PRES.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0, 0},
+    {"svc-bomb", "/usr/lib/giano/test/SVC_BOMB.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0, 0},
 };
 
 /* ---- the manifest on the root ------------------------------------------- */
@@ -223,7 +227,7 @@ static int nsvcs = (int)(sizeof(services) / sizeof(services[0]));
  * console's login, so whoever has root's password can repair it. PID 1 with
  * no service has nothing to wait for and ends, and the machine with it. */
 static service_t recovery[] = {
-    {"login", "/usr/bin/login", 0, 8, 0, 0, -1, SVC_STOPPED, 0, 1},
+    {"login", "/usr/bin/login", 0, 8, 0, 0, -1, SVC_STOPPED, 0, 1, 0},
 };
 
 static void run_recovery(void) {
@@ -335,6 +339,7 @@ static void load_manifest(void) {
         manifest[count].restart_limit = parse_num(tok[2]);
         manifest[count].oneshot = parse_num(tok[3]) == 1;
         manifest[count].respawn = parse_num(tok[3]) == 2;
+        manifest[count].settled = parse_num(tok[3]) == 3;
         manifest[count].arg = k == 5 ? tok[4] : 0;
         manifest[count].restarts = 0;
         manifest[count].pid = -1;
@@ -377,8 +382,42 @@ static int start_service(service_t *svc) {
     }
     svc->pid = child;
     svc->state = SVC_RUNNING;
-    say("SVC_START", svc->name, child, -1);
+    if (!svc->settled) {
+        say("SVC_START", svc->name, child, -1);
+    }
     return 0;
+}
+
+static void pause_s(int64_t seconds);
+
+/* A child that only sleeps. wait4 is all this loop waits in, so the end of a
+ * while has to arrive as somebody's death; an alarm between looking and waiting
+ * would be lost. */
+#define SETTLE_SECONDS 10
+
+static int64_t start_timer(void) {
+    int64_t child = sys3(SYS_fork, 0, 0, 0);
+
+    if (child == 0) {
+        pause_s(SETTLE_SECONDS);
+        sys3(SYS_exit, 0, 0, 0);
+    }
+    return child;
+}
+
+/* The restarts so far, or -1 once a service was given up - or would have been:
+ * a login past its limit is started for ever, and its count stands still. */
+static int troubles(void) {
+    int i, n = 0;
+
+    for (i = 0; i < nsvcs; i++) {
+        if (svcs[i].state == SVC_FAILED ||
+            (svcs[i].respawn && svcs[i].restarts > 0 && svcs[i].restarts >= svcs[i].restart_limit)) {
+            return -1;
+        }
+        n += svcs[i].restarts;
+    }
+    return n;
 }
 
 static void pause_s(int64_t seconds) {
@@ -436,9 +475,17 @@ static int wait_for_all(int tenths) {
     }
 }
 
+/* Who takes these signals. A child has init's handlers until it execs, and the
+ * one that counts the ten seconds never does: asked to end by a poweroff in
+ * its first ten seconds, it read SIGTERM as `reboot` and restarted the machine. */
+static int64_t g_init_pid;
+
 static void end_machine(int sig) {
     const uint64_t cmd = sig == SIG_OFF ? 0x4321FEDCu : sig == SIG_TERM ? 0x01234567u : 0xCDEF0123u;
 
+    if (sys3(SYS_getpid, 0, 0, 0) != g_init_pid) {
+        sys3(SYS_exit, 128 + (uint64_t)sig, 0, 0);
+    }
     say("NATIVE_INIT_SHUTDOWN", sig == SIG_OFF ? "poweroff" : sig == SIG_TERM ? "reboot" : "halt", -1, -1);
     /* Everybody is asked to end, and given two seconds; then made to. */
     sys3(SYS_kill, (uint64_t)-1, SIG_TERM, 0);
@@ -486,10 +533,22 @@ int vibeos_main(int argc, char **argv, char **envp) {
 
     say("NATIVE_INIT_READY", 0, -1, -1);
     load_manifest();
+    g_init_pid = sys3(SYS_getpid, 0, 0, 0);
     take_end_signals();
 
+    int waiting = 0, before;
+    int64_t timer = -1;
+
     for (i = 0; i < SERVICE_COUNT; i++) {
-        (void)start_service(&svcs[i]);
+        if (svcs[i].settled) {
+            waiting = 1;
+        } else {
+            (void)start_service(&svcs[i]);
+        }
+    }
+    before = troubles();
+    if (waiting) {
+        timer = start_timer();
     }
     /* Kept for the gate that predates the manifest: it says init is a parent
      * rather than the workload wearing init's name. */
@@ -511,6 +570,24 @@ int vibeos_main(int argc, char **argv, char **envp) {
         if (gone < 0) {
             break;   /* nothing left to wait for */
         }
+        if (gone == timer) {
+            int now = troubles();
+
+            timer = -1;
+            if (now < 0) {
+                say("NATIVE_INIT_NOT_SETTLED", 0, -1, -1);
+            } else if (now != before) {
+                before = now;           /* not yet: from the start again */
+                timer = start_timer();
+            } else {
+                for (i = 0; i < SERVICE_COUNT; i++) {
+                    if (svcs[i].settled) {
+                        (void)start_service(&svcs[i]);
+                    }
+                }
+            }
+            continue;
+        }
         svc = service_by_pid(gone);
         if (!svc) {
             continue;   /* not one of ours: an orphan we adopted */
@@ -523,6 +600,10 @@ int vibeos_main(int argc, char **argv, char **envp) {
          * which is how svc-crash first came back STOPPED. */
         code = (int)((status >> 8) & 0xff);
         killed = (int)(status & 0x7f);
+        if (svc->settled && killed == 0 && code == 0) {
+            svc->state = SVC_STOPPED;   /* unsaid: somebody is typing at the console by now */
+            continue;
+        }
         if (killed != 0) {
             say("SVC_KILLED", svc->name, gone, killed);
         } else {

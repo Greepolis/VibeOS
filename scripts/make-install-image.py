@@ -7,8 +7,10 @@
 The medium is a boot disk like any other - an ESP and a production root - whose
 root carries the system it installs in /usr/lib/giano/install:
 
-  esp.img     the installed disk's ESP: the loader, the kernel, INIT.ELF, and
-              EFI/VIBEOS/ROOT naming system.img's UUID;
+  esp.img     the installed disk's ESP: the loader; EFI/GIANO/A with the
+              kernel, INIT.ELF, their signature and ROOT, which names
+              system.img's UUID; and the boot-control record, system A on trial
+              until it has come up once;
   system.img  system slot A: a production root, ext4, whose manifest mounts
               that ESP at /boot/efi and the data volume (LABEL=giano-data,
               which the installer makes) at /home.
@@ -26,9 +28,11 @@ which the guest does not have yet.
 import importlib.util
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ESP_MB = 32
@@ -43,6 +47,14 @@ def load(name, file):
 
 def run(*argv):
     subprocess.run(list(argv), check=True, stdout=subprocess.DEVNULL)
+
+
+def first_record():
+    """EFI/GIANO/BOOTCTL of a new disk, in kernel/io/bootctl.c's format: the first
+    of two copies, sequence 1, system A on trial with three tries, B empty."""
+    body = b"GIANOBC\0" + bytes([1, 0, 1, 3, 0, 0, 0, 0]) + struct.pack("<I", 1)
+    body += bytes(508 - len(body))
+    return body + struct.pack("<I", zlib.crc32(body)) + bytes(512)
 
 
 def tree_mb(path):
@@ -68,7 +80,9 @@ def main(argv):
     try:
         # The installed system: its ESP and its root, slot A.
         esp_tree = os.path.join(work, "esp-tree")
-        run(py, os.path.join(HERE, "make-root-tree.py"), "--esp", efi_root, esp_tree)
+        run(py, os.path.join(HERE, "make-root-tree.py"), "--esp", "--slot-a", efi_root, esp_tree)
+        with open(os.path.join(esp_tree, "EFI", "GIANO", "BOOTCTL"), "wb") as f:
+            f.write(first_record())
         esp = os.path.join(work, "esp.img")
         run(py, os.path.join(HERE, "make_esp_image.py"), esp_tree, esp, str(ESP_MB))
         sys_tree = os.path.join(work, "system")
@@ -83,7 +97,7 @@ def main(argv):
             "-d", sys_tree, system)
         disk.owned_by_root(system, sys_tree)
         disk.casefolded(system)
-        disk.name_root(esp, system)
+        disk.name_root(esp, system, "EFI/GIANO/A")
         disk.root_format(system)
 
         # The medium: a production root that carries both, and its own ESP.
@@ -98,7 +112,10 @@ def main(argv):
                 f.write("# The install medium's only service (make-install-image.py --auto)\n"
                         "install /usr/bin/giano-install 0 1 auto\n")
         live_esp = os.path.join(work, "live-esp.img")
-        run(py, os.path.join(HERE, "make_esp_image.py"), esp_tree, live_esp, str(ESP_MB))
+        # The medium has one system, in EFI/BOOT.
+        live_esp_tree = os.path.join(work, "live-esp-tree")
+        run(py, os.path.join(HERE, "make-root-tree.py"), "--esp", efi_root, live_esp_tree)
+        run(py, os.path.join(HERE, "make_esp_image.py"), live_esp_tree, live_esp, str(ESP_MB))
         rc = disk.make(live_esp, live_tree, out, tree_mb(live_tree) * 5 // 4 + 64)
         if rc != 0:
             return rc

@@ -18,7 +18,7 @@
  *
  * What is here:
  *
- *   meminfo, cpuinfo, version, uptime, loadavg, mounts (a link to
+ *   meminfo, cpuinfo, version, cmdline, uptime, loadavg, mounts (a link to
  *   self/mounts, as in Linux), sys/kernel/pid_max,
  *   sys/kernel/random/entropy_avail, sys/fs/inotify/max_queued_events,
  *   max_user_instances and max_user_watches
@@ -157,6 +157,7 @@ typedef struct {
     /* The name server, first octet highest; 0 for none known. */
     uint32_t (*nameserver)(void);
     const char *version;               /* /proc/version's line, without the newline */
+    const char *boot_line;             /* /proc/cmdline's; null is an empty one */
 
     /* The process asking, by pid; 0 for none (the kernel, for itself). */
     uint32_t (*self)(void);

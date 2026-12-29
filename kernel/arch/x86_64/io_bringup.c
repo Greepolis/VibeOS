@@ -1544,7 +1544,11 @@ void hw_volumes_bringup(void) {
          * the bring-up layout, a bare ESP; a ROOT file whose volume is not
          * here leaves the ESP as a rescue root rather than taking another. */
         static char spec[96];
-        long spec_len = vibeos_fs_read_file(&g_bootfs, "EFI/VIBEOS/ROOT", spec, sizeof(spec) - 1u);
+        /* An installed disk has two systems and a name for each one's root: the
+         * other's is the wrong one, not a second choice (F4 step 3). */
+        const char *named = g_boot_slot < 0 ? "EFI/VIBEOS/ROOT"
+                            : g_boot_slot == 0 ? "EFI/GIANO/A/ROOT" : "EFI/GIANO/B/ROOT";
+        long spec_len = vibeos_fs_read_file(&g_bootfs, named, spec, sizeof(spec) - 1u);
         int why = 0;
         root = vibeos_storage_pick_root(&g_storage, spec, spec_len, &why);
 
