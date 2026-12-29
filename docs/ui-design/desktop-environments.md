@@ -79,8 +79,7 @@ a native X server on KMS.
 
 ### The compositor for the GUI step
 
-This remains the maintainer's decision, listed under "Decisions waiting" in
-[next-steps.md](../next-steps.md). The recommendation is **labwc on wlroots**.
+**labwc on wlroots**, decided by the maintainer on 2026-12-29.
 
 | Candidate | For | Against |
 |---|---|---|
@@ -154,7 +153,7 @@ the GUI step, and belong to its plan once that is written.
 
 | Phase | What | Exit criteria |
 |---|---|---|
-| **DE0** Display and input | `/dev/dri/card0` with one connector, one CRTC and dumb buffers over the GOP framebuffer; evdev for PS/2 keyboard and mouse | A test program in the guest sets a mode, flips two dumb buffers and reads injected key and pointer events; the same program passes on Linux |
+| **DE0** Display and input, started 2026-12-29 | `/dev/dri/card0` with one connector, one CRTC and dumb buffers over the GOP framebuffer; evdev for PS/2 keyboard and mouse | A test program in the guest sets a mode, flips two dumb buffers and reads injected key and pointer events; the same program passes on Linux |
 | **DE1** First compositor | Minimal `/sys`, libudev-zero, libseat, cage and then labwc under pixman | A Wayland client commits a known pattern and it is read back; killing the client leaves the compositor running |
 | **DE2** Session selection | Session files, defaults, the failure path, Xwayland | Each of `text` and a bare labwc session starts from its setting; a session made to crash reaches the text console; an X11 client displays |
 | **DE3** Xfce | D-Bus, session services, the desktop on the F3 root | The session starts, a terminal opens and runs a command, the session logs out and returns cleanly |
@@ -205,7 +204,7 @@ trusted: swap the pixel format, drop an input event, make the session crash.
 ## Decisions for the maintainer
 
 1. Accept Wayland first, with X11 only through Xwayland?
-2. Accept labwc on wlroots as the GUI step's compositor?
+2. Accept labwc on wlroots as the GUI step's compositor? **Yes, 2026-12-29.**
 3. Accept libudev-zero and seatd, so no netlink or logind for the first phases?
 4. Should the kernel desktop shrink to a console after DE2, as proposed?
 5. Is it acceptable that GNOME may end in a decision not to support it?

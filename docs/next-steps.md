@@ -22,7 +22,8 @@ them (M-364, M-365, M-366).
 
 ## Next
 
-1. **The GUI** - decided 2026-11-03: an existing Wayland compositor on a
+1. **The GUI** - decided 2026-11-03, and labwc on 2026-12-29 (phases DE0 to DE2
+   of [desktop-environments.md](ui-design/desktop-environments.md)): an existing Wayland compositor on a
    minimal DRM/KMS (dumb buffers, one output) and evdev, as the README's "a
    desktop from Linux" said; extended later. The desktop and the shell stay
    ours. [ui-design/](ui-design/README.md)'s own `displayd` is set aside, its
@@ -66,6 +67,5 @@ the order above when its prerequisites are close.
 
 ## Decisions waiting
 
-- Which Wayland compositor (item 1), chosen when that step is planned.
 - The name Giano OS against the trademark registers: to be checked before the
   name is used beyond this project.
