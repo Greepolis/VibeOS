@@ -108,9 +108,8 @@ def main():
         for name, mb in (("sda", 4096), ("vdb", 8192), ("sdc", 100), ("sda1", 1), ("sdaa", 4096)):
             with open(os.path.join(d, "dev", name), "wb") as f:
                 f.truncate(mb << 20)
-        with open(os.path.join(d, "install"), "w") as f:
+        with open(os.open(os.path.join(d, "install"), os.O_CREAT | os.O_WRONLY, 0o700), "w") as f:
             f.write(FAKE % {"d": d})
-        os.chmod(os.path.join(d, "install"), 0o700)
         exe = os.path.join(d, "setup")
         subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-fsanitize=address,undefined",
                         "-DSETUP_TEST", '-DSETUP_DEV="%s/dev"' % d, '-DSETUP_INSTALL="%s/install"' % d,
