@@ -48,6 +48,14 @@ typedef struct {
     int32_t value;       /* a key: 1 down, 0 up, 2 held; a movement: how far */
 } vibeos_evdev_event_t;
 
+/* What a device says it is, in Linux's words for the same hardware: a program knows
+ * a keyboard by them. Asked of the file and read under /sys. */
+typedef struct {
+    const char *name, *phys;
+    uint16_t id[4];        /* the bus, the vendor, the product, the version */
+    uint8_t properties;    /* a bit for each INPUT_PROP_* */
+} vibeos_evdev_ident_t;
+
 typedef struct {
     uint64_t events;       /* reported by the drivers */
     uint64_t overflowed;   /* times a client's queue filled and it was told so */
@@ -58,6 +66,7 @@ typedef struct {
 
 void vibeos_evdev_attach(uint32_t dev);
 int vibeos_evdev_present(uint32_t dev);
+const vibeos_evdev_ident_t *vibeos_evdev_ident(uint32_t dev);   /* never null */
 /* A byte of the keyboard's scan code set 1. Whether the console is to leave it
  * alone: a client has the keyboard to itself. */
 int vibeos_evdev_scancode(uint8_t sc, uint64_t tick);

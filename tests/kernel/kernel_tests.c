@@ -12621,7 +12621,7 @@ static int test_mounttab_parse(void)
     ok &= mt_refuses("giano-mounts 1\nUUID=ab /x vfat umask=1777 required\n", VIBEOS_MOUNTTAB_OPTION, 2u);
     ok &= vibeos_mounttab_parse(vibeos_mounttab_default(), (long)strlen(vibeos_mounttab_default()), &t, &bad) ==
               VIBEOS_MOUNTTAB_OK &&
-          t.count == 6u;
+          t.count == 7u;
 
     ok &= mt_refuses("", VIBEOS_MOUNTTAB_NO_VERSION, 0u);
     ok &= mt_refuses("giano-mounts 2\n", VIBEOS_MOUNTTAB_NO_VERSION, 1u);

@@ -4283,6 +4283,10 @@ def main():
                 elif not isinstance(seen.get(3), list) or seen[3] == seen[2]:
                     problems.append("de0_console_not_back")
                 print("[QEMU-CLI] DE0 screens: %s" % seen)
+                # DE1: /sys is mounted, its links are followed, and it names
+                # the keyboard's and the card's nodes as Linux does.
+                if "DE1_SYS 100003 MAJOR=226 MINOR=0 DEVNAME=dri/card0 DEVTYPE=drm_minor" not in text:
+                    problems.append("sysfs_devices_not_found")
 
             # docs/abi/ L4: the event loops, read off EVENTS.ELF's own line,
             # which it prints only if every one of its checks held.

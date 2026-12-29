@@ -19,6 +19,9 @@ $T/SIGNAL.ELF &
 # The screen and the input devices (DE0): it mostly waits for the gate to look at
 # the screen and press a key. Where nobody does, it gives up after 30 s.
 [ -x $T/DE0.ELF ] && $T/DE0.ELF &
+# What a compositor reads to find them (DE1), as the gate compares it.
+B=/usr/bin/busybox
+echo "DE1_SYS $($B cat /sys/class/input/event0/device/capabilities/ev /sys/dev/char/226:0/uevent | $B tr '\n' ' ')"
 $T/LOGINT.ELF &
 $T/VSHJOBS.ELF /usr/bin/vsh &
 $T/FCMDT.ELF /usr/bin/fcmd &

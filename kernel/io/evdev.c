@@ -322,6 +322,17 @@ void vibeos_evdev_held(uint32_t dev, uint8_t out[VIBEOS_EVDEV_KEY_BYTES]) {
     vibeos_dev_unlock(&g_lock);
 }
 
+const vibeos_evdev_ident_t *vibeos_evdev_ident(uint32_t dev) {
+    static const vibeos_evdev_ident_t ident[VIBEOS_EVDEV_DEVICES] = {
+        [VIBEOS_EVDEV_KEYBOARD] = { "AT Translated Set 2 keyboard", "isa0060/serio0/input0",
+                                    { 0x11u, 1u, 1u, 0xAB41u }, 0 },
+        [VIBEOS_EVDEV_MOUSE] = { "PS/2 Generic Mouse", "isa0060/serio1/input0",
+                                 { 0x11u, 2u, 1u, 0 }, 1u },   /* it moves a pointer */
+    };
+
+    return &ident[dev == VIBEOS_EVDEV_MOUSE ? VIBEOS_EVDEV_MOUSE : VIBEOS_EVDEV_KEYBOARD];
+}
+
 void vibeos_evdev_codes(uint32_t dev, uint32_t type, uint8_t out[VIBEOS_EVDEV_KEY_BYTES]) {
     uint32_t i;
 

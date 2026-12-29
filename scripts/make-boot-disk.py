@@ -158,6 +158,7 @@ def write_manifest(esp, tree):
                 "UUID=%-9s  /boot/efi  vfat      rw,umask=0077                    required\n"
                 "tmpfs           /tmp       tmpfs     nosuid,nodev,mode=1777           required\n"
                 "proc            /proc      proc      nosuid,nodev,noexec              required\n"
+                "sysfs           /sys       sysfs     ro,nosuid,nodev,noexec           required\n"
                 "devtmpfs        /dev       devtmpfs  nosuid                           required\n"
                 "tmpfs           /run       tmpfs     nosuid,nodev,mode=0755,size=4m   required\n"
                 "tmpfs           /dev/shm   tmpfs     nosuid,nodev,mode=1777           required\n" % uuid)

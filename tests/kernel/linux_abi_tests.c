@@ -28,6 +28,7 @@
 #include "vibeos/account.h"
 #include "vibeos/parttab.h"
 #include "vibeos/devfs.h"
+#include "vibeos/sysfs.h"
 #include "vibeos/evdev.h"
 #include "vibeos/fileops.h"
 #include "vibeos/tty.h"
@@ -2996,6 +2997,128 @@ static void t_evdev(void) {
     vibeos_evdev_stats(&after);
     expect(after.bad_client == 0u && before.bad_client == 0u, "evdev: each client closed once");
     vibeos_evdev_reset();
+}
+
+/* What a file holds, through open and read. */
+static const char *file_says(const char *path) {
+    static char text[4097];
+    uint64_t u = kf_ualloc(4096);
+    long fd = SYS2(2, ustr(path), 0), n;
+
+    if (fd < 0) {
+        return "(it does not open)";
+    }
+    n = SYS3(0, (uint64_t)fd, u, 4096);
+    (void)SYS1(3, (uint64_t)fd);
+    if (n < 0) {
+        return "(it is not read)";
+    }
+    memcpy(text, kf_uptr(u), (size_t)n);
+    text[n] = 0;
+    return text;
+}
+
+/* Every node below `dir`: a link's target is there, a file says something, and a name
+ * is listed once. How many, or -1. */
+static int sys_tree(const char *dir) {
+    const vibeos_fs_ops_t *op = vibeos_sysfs_ops();
+    char name[64], path[256], to[256], link[256];
+    vibeos_fs_node_t n;
+    int seen = 0, below;
+    uint32_t i;
+
+    for (i = 0; op->list(0, dir, i, name, sizeof(name), 0, 0) == 0; i++) {
+        snprintf(path, sizeof(path), "%s%s%s", dir, *dir ? "/" : "", name);
+        memset(&n, 0, sizeof(n));
+        if (op->lookup(0, path, &n) != 0) {
+            printf("sysfs: %s is listed and not there\n", path);
+            return -1;
+        }
+        seen++;
+        if ((n.mode & 0170000u) == 0120000u) {
+            char *at = to, *t;
+            long len = op->readlink(0, path, link, sizeof(link) - 1u);
+
+            link[len > 0 ? len : 0] = 0;
+            snprintf(to, sizeof(to), "%s", dir);
+            at = to + strlen(to);
+            for (t = strtok(link, "/"); t; t = strtok(0, "/")) {
+                if (strcmp(t, "..") == 0) {
+                    while (at > to && *--at != '/') {
+                    }
+                    *at = 0;
+                } else {
+                    at += snprintf(at, sizeof(to) - (size_t)(at - to), "%s%s", at > to ? "/" : "", t);
+                }
+            }
+            if (len <= 0 || op->lookup(0, to, &n) != 0 || !n.is_dir) {
+                printf("sysfs: %s goes to %s, which is no directory\n", path, to);
+                return -1;
+            }
+        } else if (n.is_dir) {
+            if ((below = sys_tree(path)) < 0) {
+                return -1;
+            }
+            seen += below;
+        } else if (op->read_at(0, &n, 0, to, sizeof(to)) <= 0) {
+            printf("sysfs: %s says nothing\n", path);
+            return -1;
+        }
+    }
+    return seen;
+}
+
+/* /sys as libudev and libdrm walk it (DE1), against what a Linux 6.8 machine with an
+ * i8042 says at the same paths. */
+static void t_sysfs(void) {
+    const char *key;
+    char buf[8];
+    vibeos_fs_node_t n;
+    int all;
+
+    fresh(174);
+    vibeos_evdev_reset();
+    all = sys_tree("");
+    expect(all > 10 && dir_type("/sys/class/input", "event0") == -1 && dir_type("/sys/class/drm", "card0") == 10,
+           "sysfs: a machine with no keyboard lists none");
+    vibeos_evdev_attach(VIBEOS_EVDEV_KEYBOARD);
+    vibeos_evdev_attach(VIBEOS_EVDEV_MOUSE);
+    expect(sys_tree("") > all + 60, "sysfs: every link goes to a directory, every file says something");
+    expect(dir_type("/sys/class/input", "event0") == 10 && dir_type("/sys/dev/char", "13:65") == 10 &&
+               dir_type("/sys/class/input/event0/", "uevent") == 8 && dir_type("/sys/devices/platform", "i8042") == 4,
+           "sysfs: a class's entries are links, and a device is a directory");
+    expect(strcmp(file_says("/sys/class/input/event0/uevent"), "MAJOR=13\nMINOR=64\nDEVNAME=input/event0\n") == 0 &&
+               strcmp(file_says("/sys/dev/char/13:65/dev"), "13:65\n") == 0 &&
+               strcmp(file_says("/sys/dev/char/226:0/uevent"),
+                      "MAJOR=226\nMINOR=0\nDEVNAME=dri/card0\nDEVTYPE=drm_minor\n") == 0,
+           "sysfs: a device says its number and its name under /dev");
+    expect(strcmp(file_says("/sys/class/input/event1/device/capabilities/key"), "70000 0 0 0 0\n") == 0 &&
+               strcmp(file_says("/sys/class/input/event1/device/capabilities/rel"), "3\n") == 0 &&
+               strcmp(file_says("/sys/class/input/event1/device/capabilities/ev"), "7\n") == 0 &&
+               strcmp(file_says("/sys/class/input/event0/device/capabilities/rel"), "0\n") == 0 &&
+               strcmp(file_says("/sys/class/input/event0/device/capabilities/ev"), "100003\n") == 0,
+           "sysfs: what a device can report, in Linux's words of 64 bits");
+    key = file_says("/sys/class/input/event0/device/capabilities/key");
+    expect(strstr(key, " fffffffffffffffe\n") != 0, "sysfs: every plain key is there, and key 0 is none");
+    expect(strcmp(file_says("/sys/class/input/event0/device/id/version"), "ab41\n") == 0 &&
+               strcmp(file_says("/sys/class/input/event1/device/uevent"),
+                      "PRODUCT=11/2/1/0\nNAME=\"PS/2 Generic Mouse\"\nPHYS=\"isa0060/serio1/input0\"\n"
+                      "PROP=1\nEV=7\nKEY=70000 0 0 0 0\nREL=3\n") == 0,
+           "sysfs: and what it is");
+    expect(strcmp(file_says("/sys/class/drm/card0-Virtual-1/modes"), "100x60\n") == 0 &&
+               dir_type("/sys/dev/char/226:0/device", "drm") == 4, "sysfs: the screen, its mode, and libdrm's sign of a card");
+    expect(vibeos_sysfs_ops()->lookup(0, "class/drm/card0", &n) == 0 && (n.mode & 0777u) == 0777u &&
+               vibeos_sysfs_ops()->lookup(0, "bus/serio/", &n) == 0 && n.is_dir &&
+               vibeos_sysfs_ops()->lookup(0, "devices/platform/i8042/serio0/input/input0/name/x", &n) == -VIBEOS_ENOTDIR &&
+               vibeos_sysfs_ops()->lookup(0, "clas", &n) == -VIBEOS_ENOENT, "sysfs: a file is not a directory");
+    expect(vibeos_sysfs_ops()->lookup(0, "devices/platform/i8042/serio0/input/input0/event0/uevent", &n) == 0 &&
+               vibeos_sysfs_ops()->read_at(0, &n, 9, buf, 4) == 4 && memcmp(buf, "MINO", 4) == 0 &&
+               vibeos_sysfs_ops()->read_at(0, &n, 4000, buf, 4) == 0, "sysfs: read from the middle, and past the end");
+    expect(SYS2(2, ustr("/sys/class/input/event0/uevent"), 1) == -VIBEOS_EROFS, "sysfs: nobody writes it");
+    g_kf_no_screen = 1;
+    expect(dir_type("/sys/class/drm", "card0") == -1 && dir_type("/sys/dev/char", "226:0") == -1,
+           "sysfs: no screen, no card");
+    g_kf_no_screen = 0;
 }
 
 /* One request of a card's, its argument through user memory and back. */
@@ -10610,6 +10733,7 @@ static void (*const g_handler_groups[])(void) = {
     t_procdev,
     t_evdev,
     t_drm,
+    t_sysfs,
     t_event_loops,
     t_event_fds,
     t_epoll,

@@ -1,0 +1,64 @@
+# /sys (kernel/fs/sysfs.c, DE1). Read by t_sysfs in linux_abi_tests.c.
+#
+# Target source: kernel/fs/sysfs.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/fs/sysfs.c scripts/dev/cases/fs-sysfs.txt
+
+### a link goes one directory too few up
+--- old
+    { EVENT(n) "/subsystem", N_LINK, of, 0, "../../../../../../../class/input" },
++++ new
+    { EVENT(n) "/subsystem", N_LINK, of, 0, "../../../../../../class/input" },
+
+### a device that is not there is listed
+--- old
+        if (!rest || rest[k] != 0 || !sys_there(&g_node[i]) || index-- != 0u) {
++++ new
+        if (!rest || rest[k] != 0 || index-- != 0u) {
+
+### what is deeper is listed too
+--- old
+        if (!rest || rest[k] != 0 || !sys_there(&g_node[i]) || index-- != 0u) {
++++ new
+        if (!rest || !sys_there(&g_node[i]) || index-- != 0u) {
+
+### a bitmap is printed lowest word first
+--- old
+    for (word = VIBEOS_EVDEV_KEY_BYTES / 8u; word-- > 0u;) {
++++ new
+    for (word = 0; word < VIBEOS_EVDEV_KEY_BYTES / 8u; word++) {
+
+### a zero word between two others is left out
+--- old
+        if (v == 0u && !begun && word != 0u) {
++++ new
+        if (v == 0u && word != 0u) {
+
+### a read from the middle starts over
+--- old
+    sys_out_t o = {(char *)buf, len, off, 0};
++++ new
+    sys_out_t o = {(char *)buf, len, 0, 0};
+
+### a card without a screen
+--- old
+        case OF_SCREEN: return g_screen != 0 && g_screen(&w, &h) == 0;
++++ new
+        case OF_SCREEN: (void)w; (void)h; return 1;
+
+### a name is found by its beginning
+--- old
+        if (n->path[k] == 0 && sys_there(n)) {
++++ new
+        if (sys_there(n)) {
+
+### a file is a directory with nothing in it
+--- old
+                *why = -VIBEOS_ENOTDIR;
++++ new
+                *why = -VIBEOS_ENOENT;
+
+### the mouse answers with the keyboard's codes
+--- old
+    const uint32_t dev = n->of == OF_MOUSE ? VIBEOS_EVDEV_MOUSE : VIBEOS_EVDEV_KEYBOARD;
++++ new
+    const uint32_t dev = VIBEOS_EVDEV_KEYBOARD;

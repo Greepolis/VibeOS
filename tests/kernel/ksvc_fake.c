@@ -24,6 +24,7 @@
 #include "vibeos/procfs.h"
 #include "vibeos/random.h"
 #include "vibeos/devfs.h"
+#include "vibeos/sysfs.h"
 #include "vibeos/fdtable.h"
 #include "vibeos/file.h"
 #include "vibeos/fileops.h"
@@ -632,6 +633,7 @@ static vibeos_fsmount_t g_tmpfs_mnt;
 static vibeos_fsmount_t g_procfs_mnt;
 static vibeos_procfs_t g_procfs;
 static vibeos_fsmount_t g_devfs_mnt;
+static vibeos_fsmount_t g_sysfs_mnt;
 
 static uint64_t g_kf_mem_extra;
 void kf_set_mem_extra(uint64_t kb) { g_kf_mem_extra = kb; }
@@ -752,6 +754,11 @@ void kf_reset(void) {
     vibeos_fs_unmount(&g_devfs_mnt);
     (void)vibeos_fs_mount(&g_devfs_mnt, vibeos_devfs_ops(), 0, "devtmpfs");
     (void)vibeos_fs_attach("/dev", &g_devfs_mnt);
+    /* /sys, as in the kernel (DE1). */
+    vibeos_fs_unmount(&g_sysfs_mnt);
+    (void)vibeos_fs_mount(&g_sysfs_mnt, vibeos_sysfs_ops(), 0, "sysfs");
+    vibeos_fs_set_flags(&g_sysfs_mnt, VIBEOS_MNT_RO);
+    (void)vibeos_fs_attach("/sys", &g_sysfs_mnt);
     /* The personality registers its own tables: see the tests' fresh(). */
 }
 
@@ -1527,7 +1534,7 @@ int ks_mount(const vibeos_mounttab_entry_t *e) {
     if (e->is_volume || strcmp(e->what, "boot") == 0) {
         return -VIBEOS_ENOENT;
     }
-    if (strcmp(e->type, "proc") == 0 || strcmp(e->type, "devtmpfs") == 0) {
+    if (strcmp(e->type, "proc") == 0 || strcmp(e->type, "devtmpfs") == 0 || strcmp(e->type, "sysfs") == 0) {
         return -VIBEOS_EBUSY;   /* the one instance is mounted already */
     }
     if (strcmp(e->type, "tmpfs") != 0) {

@@ -111,18 +111,18 @@ static uint32_t ev_map_bytes(uint32_t type) {
 /* The requests whose number carries how much room the caller has. */
 static long ev_sized(vibeos_file_t *f, uint32_t nr, uint32_t room, uint64_t arg) {
     const uint32_t dev = ev_dev(f);
-    const int keyboard = dev == VIBEOS_EVDEV_KEYBOARD;
+    const vibeos_evdev_ident_t *id = vibeos_evdev_ident(dev);
     uint8_t map[VIBEOS_EVDEV_KEY_BYTES] = {0};
 
     switch (nr) {
         case LINUX_EVIOC_NR_NAME:
-            return ev_text(arg, keyboard ? "AT Translated Set 2 keyboard" : "PS/2 Generic Mouse", room);
+            return ev_text(arg, id->name, room);
         case LINUX_EVIOC_NR_PHYS:
-            return ev_text(arg, keyboard ? "isa0060/serio0/input0" : "isa0060/serio1/input0", room);
+            return ev_text(arg, id->phys, room);
         case LINUX_EVIOC_NR_UNIQ:
             return -VIBEOS_ENOENT;
         case LINUX_EVIOC_NR_PROP:
-            map[0] = keyboard ? 0u : 1u << LINUX_INPUT_PROP_POINTER;
+            map[0] = id->properties;
             return ev_put(arg, map, 8u, room);
         case LINUX_EVIOC_NR_KEY:
             vibeos_evdev_held(dev, map);
@@ -159,12 +159,9 @@ static long ev_ioctl(vibeos_file_t *f, uint64_t req, uint64_t arg) {
             return vibeos_uaccess_copy((void *)(uintptr_t)arg, &v, sizeof(v)) == 0 ? 0 : -VIBEOS_EFAULT;
         }
         case LINUX_EVIOCGID: {
-            linux_input_id_t id = {LINUX_BUS_I8042, 1u, 1u, 0xAB41u};
+            const uint16_t *is = vibeos_evdev_ident(ev_dev(f))->id;
+            const linux_input_id_t id = {is[0], is[1], is[2], is[3]};
 
-            if (!keyboard) {
-                id.vendor = 2u;
-                id.version = 0u;
-            }
             return vibeos_uaccess_copy((void *)(uintptr_t)arg, &id, sizeof(id)) == 0 ? 0 : -VIBEOS_EFAULT;
         }
         case LINUX_EVIOCGREP: {

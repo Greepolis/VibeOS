@@ -43,6 +43,7 @@
 #include "vibeos/tmpfs.h"
 #include "vibeos/procfs.h"
 #include "vibeos/devfs.h"
+#include "vibeos/sysfs.h"
 #include "vibeos/swapmap.h"
 #include "vibeos/vfs.h"
 
@@ -1281,40 +1282,26 @@ static int hw_tmpfs_instance(const char *at, uint64_t pages, uint32_t mode, uint
  * with no state - the devices behind its names are the file types'. */
 static vibeos_fsmount_t g_devfs_mnt;
 
-static int hw_devfs_bringup(const char *at, uint32_t flags) {
+/* /sys (DE1): where programs find the screen and the input devices. */
+static vibeos_fsmount_t g_sysfs_mnt;
+
+/* One of the filesystems there is one of: `tag` names it in the log. */
+static int hw_pseudo_bringup(vibeos_fsmount_t *mnt, const vibeos_fs_ops_t *ops, void *fs, const char *type,
+                             const char *tag, const char *at, uint32_t flags) {
     const char *verdict = "OK";
 
-    if (vibeos_fs_is_mounted(&g_devfs_mnt)) {
+    if (vibeos_fs_is_mounted(mnt)) {
         verdict = "FAILED: already mounted";
-    } else if (vibeos_fs_mount(&g_devfs_mnt, vibeos_devfs_ops(), 0, "devtmpfs") != 0) {
+    } else if (vibeos_fs_mount(mnt, ops, fs, type) != 0) {
         verdict = "FAILED: mount";
-    } else if ((vibeos_fs_set_flags(&g_devfs_mnt, flags), vibeos_fs_attach(at, &g_devfs_mnt)) != 0) {
-        vibeos_fs_unmount(&g_devfs_mnt);
+    } else if ((vibeos_fs_set_flags(mnt, flags), vibeos_fs_attach(at, mnt)) != 0) {
+        vibeos_fs_unmount(mnt);
         verdict = "FAILED: attach";
     }
     vibeos_x86_64_serial_lock();
-    vibeos_x86_64_serial_puts("[IO] DEVFS at=");
-    vibeos_x86_64_serial_puts(at);
-    vibeos_x86_64_serial_puts(" result=");
-    vibeos_x86_64_serial_puts(verdict);
-    vibeos_x86_64_serial_puts("\n");
-    vibeos_x86_64_serial_unlock();
-    return verdict[0] == 'O' ? 0 : -1;
-}
-
-static int hw_procfs_bringup(const char *at, uint32_t flags) {
-    const char *verdict = "OK";
-
-    if (vibeos_fs_is_mounted(&g_procfs_mnt)) {
-        verdict = "FAILED: already mounted";
-    } else if (vibeos_fs_mount(&g_procfs_mnt, vibeos_procfs_ops(), &g_procfs, "proc") != 0) {
-        verdict = "FAILED: mount";
-    } else if ((vibeos_fs_set_flags(&g_procfs_mnt, flags), vibeos_fs_attach(at, &g_procfs_mnt)) != 0) {
-        vibeos_fs_unmount(&g_procfs_mnt);
-        verdict = "FAILED: attach";
-    }
-    vibeos_x86_64_serial_lock();
-    vibeos_x86_64_serial_puts("[IO] PROCFS at=");
+    vibeos_x86_64_serial_puts("[IO] ");
+    vibeos_x86_64_serial_puts(tag);
+    vibeos_x86_64_serial_puts(" at=");
     vibeos_x86_64_serial_puts(at);
     vibeos_x86_64_serial_puts(" result=");
     vibeos_x86_64_serial_puts(verdict);
@@ -1416,7 +1403,8 @@ static const char *hw_mount_entry(const vibeos_mounttab_entry_t *e, int root, in
         p++;
     }
     /* A path in front of a pseudo filesystem's type is only a name. */
-    if (dev[p] == 0 && !hw_streq(e->type, "tmpfs") && !hw_streq(e->type, "proc") && !hw_streq(e->type, "devtmpfs")) {
+    if (dev[p] == 0 && !hw_streq(e->type, "tmpfs") && !hw_streq(e->type, "proc") && !hw_streq(e->type, "sysfs") &&
+        !hw_streq(e->type, "devtmpfs")) {
         p = 1;
     } else {
         p = 0;
@@ -1480,10 +1468,16 @@ static const char *hw_mount_entry(const vibeos_mounttab_entry_t *e, int root, in
         return hw_tmpfs_instance(e->at, pages, e->mode, e->options) == 0 ? 0 : "tmpfs";
     }
     if (hw_streq(e->type, "proc")) {
-        return hw_procfs_bringup(e->at, e->options) == 0 ? 0 : "proc";
+        return hw_pseudo_bringup(&g_procfs_mnt, vibeos_procfs_ops(), &g_procfs, "proc", "PROCFS", e->at,
+                                 e->options) == 0 ? 0 : "proc";
+    }
+    if (hw_streq(e->type, "sysfs")) {
+        return hw_pseudo_bringup(&g_sysfs_mnt, vibeos_sysfs_ops(), 0, "sysfs", "SYSFS", e->at,
+                                 e->options) == 0 ? 0 : "sysfs";
     }
     if (hw_streq(e->type, "devtmpfs")) {
-        return hw_devfs_bringup(e->at, e->options) == 0 ? 0 : "devtmpfs";
+        return hw_pseudo_bringup(&g_devfs_mnt, vibeos_devfs_ops(), 0, "devtmpfs", "DEVFS", e->at,
+                                 e->options) == 0 ? 0 : "devtmpfs";
     }
     return "unknown_type";
 }
@@ -2105,7 +2099,8 @@ int hw_umount_one(const char *path) {
          * is let go of: shut down, so that it says it is clean and the next
          * mount - or another machine's e2fsck - has nothing to replay
          * (M-261). Not one still attached somewhere else. */
-        int pseudo = mnt == &g_procfs_mnt || mnt == &g_devfs_mnt;
+        const int only = mnt == &g_procfs_mnt || mnt == &g_devfs_mnt || mnt == &g_sysfs_mnt;
+        int pseudo = only;
 
         for (k = 0; k < HW_TMPFS_INSTANCES; k++) {
             if (mnt == &g_tmpfs_pool_mnt[k]) {
@@ -2114,7 +2109,7 @@ int hw_umount_one(const char *path) {
                 pseudo = 1;
             }
         }
-        if (mnt == &g_procfs_mnt || mnt == &g_devfs_mnt) {
+        if (only) {
             vibeos_fs_unmount(mnt);
         }
         if (!pseudo && vibeos_fs_attached(mnt) == 0u) {

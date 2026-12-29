@@ -1,0 +1,12 @@
+# /sys at the boot gate (DE1): the self-test reads the keyboard's capabilities and the
+# card's name through it.
+#
+# Target source: kernel/fs/sysfs.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/fs/sysfs.c scripts/dev/cases/fs-sysfs-boot.txt build-gcc-Release
+#   1. expect reason=invariant_failed:sysfs_devices_not_found
+
+### the card is not found by its number
+--- old
+    { "dev/char/226:0", N_LINK, OF_SCREEN, 0, "../../" CARD },
++++ new
+    { "dev/char/226:1", N_LINK, OF_SCREEN, 0, "../../" CARD },
