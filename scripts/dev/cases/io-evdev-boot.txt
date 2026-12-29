@@ -1,0 +1,18 @@
+# The input devices' counters at the boot gate (DE0).
+#
+# Target source: kernel/arch/x86_64/keyboard.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/keyboard.c scripts/dev/cases/io-evdev-boot.txt build-gcc-Release
+#   1. expect reason=invariant_failed:evdev_bad_client=1
+#   2. expect reason=invariant_failed:evdev_counters_missing
+
+### a client that is not open is closed
+--- old
+    vibeos_evdev_report(out, ctx);
++++ new
+    vibeos_evdev_close(-1);
+    vibeos_evdev_report(out, ctx);
+
+### the input devices report nothing
+--- old
+    vibeos_evdev_report(out, ctx);
++++ new

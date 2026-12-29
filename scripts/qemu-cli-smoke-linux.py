@@ -4310,6 +4310,13 @@ def main():
             # in putc writing a row past the end of the array, silently.
             # guard_checks says the canary above is examined on the repaint
             # and not only at the end: a check that never runs reads as zero.
+            # The input devices' queues (DE0), reported with the keyboard.
+            ev = re.search(r"\[EVDEV\] events=0x[0-9a-f]{16} overflowed=0x[0-9a-f]{16} "
+                           r"MUSTBEZERO evdev_bad_client=0x([0-9a-f]{16})", text)
+            if ev is None:
+                problems.append("evdev_counters_missing")
+            elif int(ev.group(1), 16) != 0:
+                problems.append("evdev_bad_client=%d" % int(ev.group(1), 16))
             gz = re.search(r"\[GUI\] MUSTBEZERO guard_broken=0x([0-9a-f]{16}) "
                            r"MUSTBEZERO term_overrun=0x([0-9a-f]{16}) "
                            r"guard_checks=0x([0-9a-f]{16})", text)

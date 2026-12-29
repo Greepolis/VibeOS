@@ -16,6 +16,8 @@ typedef struct {
 } evdev_client_t;
 
 static vibeos_dev_lock_t g_lock = VIBEOS_DEV_LOCK("evdev");
+/* quota: none - the devices open to root and group input alone, a compositor's, and
+ * sixteen are several of those. */
 static evdev_client_t g_client[VIBEOS_EVDEV_CLIENTS];
 static uint8_t g_present[VIBEOS_EVDEV_DEVICES];
 static int g_grab[VIBEOS_EVDEV_DEVICES];          /* a client plus one; 0 nobody */
