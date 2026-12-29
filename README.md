@@ -131,13 +131,12 @@ than asserted.
 The live order is [docs/next-steps.md](docs/next-steps.md); everything still
 open is gathered in [docs/open-items.md](docs/open-items.md).
 
-- **A modern command line**: a banner at login and a prompt that says the
-  directory are there; colours, suggestions and a better completion follow,
-  before the installer
-- **The installer and verified boot (F4)**: the system put on a disk with A/B
-  slots and a data volume on GPT; the loader already verifies the kernel and
-  `INIT.ELF` against a signature and refuses them under Secure Boot
-  ([f4.md](docs/filesystems/hierarchy/f4.md))
+- **Installing it** is done, from the command line: a guided installation onto
+  two system slots and a data volume, `giano-update` for the next version beside
+  the running one, the way back from one that does not start, and putting the
+  system back without touching `/home`. All of it from signed files
+  ([f4.md](docs/filesystems/hierarchy/f4.md)). A graphical installer follows the
+  desktop
 - **A desktop from Linux**: an existing Wayland compositor on a minimal
   DRM/KMS and evdev, rather than a GUI of our own; the desktop and the shell
   stay ours. Then Windows' window system, user32 as a client of it
