@@ -1,0 +1,11 @@
+# A stop that ended before the way out held it (M-359): JOBS_OK, SIGNAL.ELF's.
+#
+# Target source: kernel/arch/x86_64/task_life.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/task_life.c scripts/dev/cases/sched-stop-passed-boot.txt build-gcc-Release
+# Goes red as job_control_broken: "was not hung up: ... r=C".
+
+### only a stop still held counts, as it was
+--- old
+    passed = g_tasks[cur].id.stop_passed != 0u;
++++ new
+    passed = 0;

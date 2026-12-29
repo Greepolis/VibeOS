@@ -1567,17 +1567,10 @@ static int stop_then_continue(void) {
     return ok;
 }
 
-static int job_checks(void) {
-    int ok = 1, status = 0, p[2];
+static int orphan_hung_up(int at_once) {
+    int ok = 1, status = 0, st, p[2];
     pid_t c, k = 0;
     char r = 0;
-
-    printf("SIG_PHASE: jobs\n");
-    fflush(stdout);
-
-    ok &= stop_holds(0);
-    ok &= stop_holds(1);
-    ok &= stop_then_continue();
 
     /* A group left orphaned with a stopped member is sent SIGHUP and then
      * SIGCONT, as POSIX requires: the middle process puts itself in a group
@@ -1599,6 +1592,9 @@ static int job_checks(void) {
             _exit(0);
         }
         (void)write(p[1], &k, sizeof(k));
+        if (at_once) {   /* told of the stop, which the child may still be on its way into */
+            _exit(waitpid(k, &st, WUNTRACED) == k && WIFSTOPPED(st) ? 0 : 2);
+        }
         _exit(wait_state(k, 'T') ? 0 : 2);
     }
     close(p[1]);
@@ -1619,6 +1615,24 @@ static int job_checks(void) {
         }
     }
     close(p[0]);
+    return ok;
+}
+
+static int job_checks(void) {
+    int ok = 1, i;
+
+    printf("SIG_PHASE: jobs\n");
+    fflush(stdout);
+
+    ok &= stop_holds(0);
+    ok &= stop_holds(1);
+    ok &= stop_then_continue();
+
+    /* Many, because one that is continued before it has finished stopping is
+     * a matter of moments (M-359). */
+    for (i = 0; ok && i < 50; i++) {
+        ok &= orphan_hung_up(i != 0);
+    }
     if (ok) {
         printf("JOBS_OK: a stop holds until SIGCONT, orphaned groups are hung up\n");
         fflush(stdout);

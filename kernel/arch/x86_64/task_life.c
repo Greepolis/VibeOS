@@ -2407,6 +2407,7 @@ void hw_thread_unsuspend(int slot) {
  * user space - so a task blocked in a futex, on a pipe, in waitpid or in a
  * console read was moved to READY by hw_signal_raise, ran, and went straight
  * back to sleep. kill -9 could not end a process waiting on a pipe, and
+        t->id.stop_passed = 1;
  * exit_group could not end a sibling waiting on anything but the exiting
  * thread's own join. The Ctrl-C case file had already recorded that delivery
  * to a blocked process had never been observed by any test.
@@ -2633,14 +2634,17 @@ int hw_signal_send(int task_index, uint32_t sig, const vibeos_siginfo_t *info) {
  * timer switched it away - long enough to enter a futex wait that a wake then
  * ended, with nobody having sent SIGCONT (L2 step 7). It waits until SIGCONT
  * or SIGKILL ends the stop, looking and blocking under the scheduler's lock so
- * that neither can come between the two; 1 if it waited, and the caller then
- * delivers what came meanwhile - the hangup an orphaned group is sent first,
- * above all. Only the system call's exit asks: the timer's runs on an
- * interrupt stack (IST 1) that a second tick inside the first would overwrite,
- * so a stop taken there still runs to the end of its tick. */
+ * that neither can come between the two; 1 if a stop was taken, and the caller
+ * then delivers what came meanwhile - the hangup an orphaned group is sent
+ * first, above all. A stop that ended before this looked is one too: "stopped"
+ * is said on the serial port in between, long enough for the parent to end and
+ * the hangup to come, and the child ran on into its program (M-359).
+ * Only the system call's exit asks: the timer's runs on an interrupt stack
+ * (IST 1) that a second tick inside the first would overwrite, so a stop taken
+ * there still runs to the end of its tick. */
 int hw_task_hold_while_stopped(void) {
     int cur = hw_this_cpu()->current_task;
-    int stopped, waited = 0;
+    int stopped, passed;
 
     if (cur < 0 || cur >= VIBEOS_HW_MAX_TASKS || !g_tasks[cur].id.is_user) {
         return 0;
@@ -2657,12 +2661,13 @@ int hw_task_hold_while_stopped(void) {
         }
         hw_spin_unlock(&g_sched_lock);
         if (!stopped) {
-            return waited;
+            g_tasks[cur].id.stop_passed = 0;
+            return passed;
         }
         /* Not ks_block_point: that marks the task waiting for /proc, and only
          * the Linux dispatcher, already returned, clears the mark. */
         __asm__ __volatile__("sti; hlt" ::: "memory");
-        waited = 1;
+        passed = 1;
     }
 }
 
@@ -2676,6 +2681,7 @@ int hw_signal_take(int task_index, uint32_t sig, vibeos_siginfo_t *out) {
     if (task_index < 0 || task_index >= VIBEOS_HW_MAX_TASKS || sig == 0u || sig > VIBEOS_HW_SIG_MAX) {
         return 0;
     }
+    passed = g_tasks[cur].id.stop_passed != 0u;
     t = &g_tasks[task_index];
     hw_spin_lock_named(&t->sig_lock, __func__);
     if (t->id.sig_pending & (1ull << sig)) {

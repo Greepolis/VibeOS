@@ -51,6 +51,9 @@ typedef struct vibeos_task {
      * neither to be found, a continue sent in between was lost and the
      * process stopped for good (M-345). */
     uint8_t stop_taken;
+    /* A stop was taken on this way out, whether or not it still holds: what
+     * came with the SIGCONT that ended it is owed before the program (M-359). */
+    uint8_t stop_passed;
 
     /* How it ended. A task killed by a signal carries the signal here and leaves
      * the code byte zero, which is what wait() encodes: a parent that cannot tell
