@@ -160,6 +160,21 @@ the GUI step, and belong to its plan once that is written.
 | **DE4** KDE Plasma | elogind, Mesa llvmpipe, Qt | The same scenario as DE3 |
 | **DE5** GNOME | Whatever DE4 left open, and its service dependencies | The same scenario as DE3, or a written decision not to support it |
 
+### DE0, as it stands
+
+**Input is done** (2026-12-29). `/dev/input/event0` is the keyboard and `event1`
+the mouse, each there when its device is, `root:input` and 0660: whoever may read
+them reads what is typed. The drivers report from their interrupts to
+`kernel/io/evdev.c`, which keeps a queue for each open description;
+`kernel/abi/files/evdev.c` is the file, with the requests libevdev makes. The
+console goes on taking its characters from the keyboard's driver, until a program
+takes the keyboard for itself (`EVIOCGRAB`). A reader that does not read is told
+`SYN_DROPPED`, as on Linux. Not there: absolute axes, lights, and setting the
+repeat rate. Host tests `test_evdev` and `t_evdev`, sabotage `io-evdev.txt` and
+`abi-evdev.txt`.
+
+**Next**: `/dev/dri/card0`, then the test program run here and on Linux.
+
 **Stopping at DE5 is a legitimate outcome.** GNOME is the most tightly bound to
 systemd of the three. If it needs an init system Giano OS does not intend to be,
 this document should record that and the discussion should say so. It should not
