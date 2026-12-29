@@ -5,6 +5,8 @@
  *   giano-bootctl status   which system runs, and the state of both
  *   giano-bootctl good     this one works: init runs it once the services are up
  *   giano-bootctl back     start the other one from the next boot on
+ *   giano-bootctl begin    the other one is about to be written over (giano-update)
+ *   giano-bootctl try      it has been written: try it at the next boot
  *
  * On a disk with one system there is nothing to say, and `good` says it by
  * succeeding. A static Linux program over the loader's own kernel/io/bootctl.c. */
@@ -75,21 +77,22 @@ static void status(const vibeos_bootctl_t *r, int running) {
 int main(int argc, char **argv) {
     const char *verb = argc == 2 ? argv[1] : "";
     int asks = strcmp(verb, "status") == 0, good = strcmp(verb, "good") == 0, back = strcmp(verb, "back") == 0;
+    int begin = strcmp(verb, "begin") == 0, trial = strcmp(verb, "try") == 0;
     int running = running_slot(), fd, rc = 0;
     uint8_t copy[2][VIBEOS_BOOTCTL_SIZE];
     vibeos_bootctl_t r;
     uint32_t spare;
     ssize_t a, b;
 
-    if (!asks && !good && !back) {
-        fprintf(stderr, "usage: giano-bootctl status|good|back\n");
+    if (!asks && !good && !back && !begin && !trial) {
+        fprintf(stderr, "usage: giano-bootctl status|good|back|begin|try\n");
         return 2;
     }
     if (running < 0) {
         if (!good) {
             printf("this disk has one system\n");
         }
-        return back;
+        return back || begin || trial;
     }
     fd = open(RECORD, asks ? O_RDONLY : O_RDWR);
     if (fd < 0) {
@@ -104,6 +107,13 @@ int main(int argc, char **argv) {
         status(&r, running);
     } else if (good && r.state[running] == (uint8_t)VIBEOS_SLOT_GOOD) {
         /* said before */
+    } else if (begin || trial) {
+        if ((begin ? vibeos_bootctl_begin(&r, (uint32_t)running) : vibeos_bootctl_try(&r, (uint32_t)running)) != 0) {
+            rc = complain(begin ? "this system is not known to work, or another one starts next"
+                                : "no update has begun");
+        } else if (store(fd, &r, spare) != 0) {
+            rc = complain("the record could not be written");
+        }
     } else if ((good ? vibeos_bootctl_good(&r, (uint32_t)running) : vibeos_bootctl_back(&r, (uint32_t)running)) != 0) {
         rc = complain(good ? "this system is not the one on trial" : "the other system is not known to work");
     } else if (store(fd, &r, spare) != 0) {

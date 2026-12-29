@@ -341,6 +341,103 @@ PRETTY_NAME="Giano OS 0.1.0"
 """
 
 
+UPDATE_SCRIPT = r"""#!/bin/sh
+# giano-update <directory> - written by make-root-tree.py (F4 step 6)
+# Puts another version of the system in the place that is not running, and has the
+# next boot try it. Until its last line the machine starts the system it has now;
+# after it, the new one, and this one again if that does not come up.
+# <directory> is make-update.py's: system.img, the kernel, INIT.ELF, their
+# signature, ROOT, and the signed list of them.
+E=/boot/efi/EFI/GIANO
+T=/run/giano-update
+FILES="GIANOKR.ELF INIT.ELF GIANO.SIG ROOT"
+say() { echo "UPDATE $*"; }
+fail() { say "failed=$1"; rm -rf $T; exit 1; }
+U=${1:-}
+[ "$(id -u)" = 0 ] || fail not_root
+[ -d "$U" ] || fail no_update
+case $(cat /proc/cmdline) in
+    *giano.slot=a*) R=A N=2 O=B M=3 ;;
+    *giano.slot=b*) R=B N=3 O=A M=2 ;;
+    *) fail one_system ;;
+esac
+# The list is kept where nobody else writes: what is checked at the end is
+# checked against the list that was believed at the beginning.
+umask 077
+rm -rf $T && mkdir $T && cp "$U/MANIFEST" "$U/MANIFEST.sig" $T/ || fail no_manifest
+V=$(giano-verify $T/MANIFEST "$U" system.img $FILES) || fail "not_as_signed:$(echo "$V" | tail -n 1)"
+say signed=ok
+# Two systems with one UUID, and the kernel could not tell which is its root.
+cmp -s "$U/ROOT" $E/$R/ROOT && fail already_running
+# The disk is the one whose partition holds the running system's UUID.
+W=$(sed 's/^UUID=//' $E/$R/ROOT | tr -d '\n-')
+D=
+for d in /dev/sd? /dev/vd?; do
+    [ -b $d$N ] || continue
+    [ "$(dd if=$d$N bs=1 skip=1128 count=16 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "$W" ] && D=$d$M
+done
+[ -n "$D" ] && [ -b "$D" ] || fail no_partition
+# From here the other system is not one to fall back on.
+giano-bootctl begin || fail record
+say begun=$D
+mkdir -p $E/$O || fail esp
+for f in $FILES; do
+    cp "$U/$f" $E/$O/$f || fail esp
+done
+K=$((($(stat -c %s "$U/system.img") + 1048575) / 1048576))
+i=0
+while [ $i -lt $K ]; do
+    say progress $i $K
+    dd if="$U/system.img" of=$D bs=1048576 skip=$i seek=$i count=16 conv=notrunc 2>/dev/null || fail system
+    i=$((i + 16))
+done
+say progress $K $K
+sync
+# What was written, and not what it was written from.
+V=$(giano-verify $T/MANIFEST "$U" system.img=$D GIANOKR.ELF=$E/$O/GIANOKR.ELF INIT.ELF=$E/$O/INIT.ELF \
+    GIANO.SIG=$E/$O/GIANO.SIG ROOT=$E/$O/ROOT) || fail "written_wrong:$(echo "$V" | tail -n 1)"
+say written=ok
+# What is this machine's and not the version's: the files of /etc that are not as
+# they came (/usr/lib/giano/etc has them as they came), /root and /var. Through
+# debugfs, as the installer writes the accounts.
+mine() {
+    case $1 in
+        *\"*) return 1 ;;
+        /var/tmp/*) return 1 ;;
+        /etc/*) ! cmp -s "$1" "/usr/lib/giano$1" ;;
+    esac
+}
+owner() { echo "sif \"$1\" uid $(stat -c %u "$1")"; echo "sif \"$1\" gid $(stat -c %g "$1")"; }
+find /etc /root /var -xdev -type d | while IFS= read -r p; do
+    case $p in *\"*) continue ;; esac
+    echo "mkdir \"$p\""
+    printf 'sif "%s" mode 04%04o\n' "$p" "0$(stat -c %a "$p")"
+    owner "$p"
+done > $T/commands
+find /etc /root /var -xdev -type f | while IFS= read -r p; do
+    mine "$p" || continue
+    echo "rm \"$p\""
+    echo "write \"$p\" \"$p\""
+    printf 'sif "%s" mode 010%04o\n' "$p" "0$(stat -c %a "$p")"
+    owner "$p"
+    case $p in /var/*) ;; *) echo "$p" >> $T/carried ;; esac     # /var is still being written
+done >> $T/commands
+debugfs -w -f $T/commands $D > /dev/null 2>&1
+if [ -f $T/carried ]; then
+    while IFS= read -r p; do
+        debugfs -R "cat \"$p\"" $D 2>/dev/null | cmp -s - "$p" || { echo "$p" > $T/lost; break; }
+    done < $T/carried
+fi
+[ -f $T/lost ] && fail "not_carried:$(cat $T/lost)"
+e2fsck -fn $D > /dev/null 2>&1 || fail unclean
+sync
+say carried=ok
+giano-bootctl try || fail record
+rm -rf $T
+say done slot=$O
+"""
+
+
 def write_accounts(out, production):
     """A production root has root alone, so the first boot asks for one
     password. The second user is the gate's: what it is for is being refused
@@ -444,6 +541,8 @@ def make(efi_root, out, marker, production):
                               "spleen", "LICENSE"), os.path.join(licences, "LICENSE"))
     with open(os.path.join(out, "usr", "bin", "giano-install"), "w", newline="\n") as f:
         f.write(INSTALL_SCRIPT)
+    with open(os.path.join(out, "usr", "bin", "giano-update"), "w", newline="\n") as f:
+        f.write(UPDATE_SCRIPT)
     os.makedirs(os.path.join(out, "usr", "lib", "giano"), exist_ok=True)
     shutil.copy2(os.path.join(os.path.dirname(os.path.abspath(__file__)), "disk-layout.txt"),
                  os.path.join(out, "usr", "lib", "giano", "disk-layout"))

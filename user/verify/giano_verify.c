@@ -3,12 +3,13 @@
  * ones the build signed.
  *
  *     giano-verify                                   the running system
- *     giano-verify <manifest> <directory> [name...]  the files in a directory
+ *     giano-verify <manifest> <directory> [name[=path]...]  the files in a directory
  *
  * The manifest is tools/boot-sign.py's, its signature beside it in <manifest>.sig,
  * the key the loader's own. A line is a file with its SHA-512 and size, or a
  * symbolic link with where it points. A name given here has to be listed: a list
- * that is signed and says nothing of a file is no answer about that file.
+ * that is signed and says nothing of a file is no answer about that file. With a
+ * path, it is looked for there: a copy, or a partition an image was written to.
  *
  * What it does not say: that nothing was added. /etc is not listed, being the
  * administrator's to change. */
@@ -68,7 +69,8 @@ static const char *check_file(const char *path, const char *want, const char *si
     vibeos_sha512_t hash;
     uint8_t digest[VIBEOS_SHA512_SIZE];
     char hex[2u * VIBEOS_SHA512_SIZE + 1u];
-    unsigned long long total = 0;
+    unsigned long long total = 0, limit = ~0ull;
+    struct stat st;
     ssize_t n;
     size_t i;
     int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
@@ -76,8 +78,12 @@ static const char *check_file(const char *path, const char *want, const char *si
     if (fd < 0) {
         return errno == ENOENT ? "missing" : "unreadable";
     }
+    /* A partition is longer than the image on it. */
+    if (fstat(fd, &st) == 0 && S_ISBLK(st.st_mode)) {
+        limit = strtoull(size, 0, 10);
+    }
     vibeos_sha512_init(&hash);
-    while ((n = read(fd, block, sizeof(block))) > 0) {
+    while ((n = read(fd, block, limit - total < sizeof(block) ? (size_t)(limit - total) : sizeof(block))) > 0) {
         vibeos_sha512_update(&hash, block, (size_t)n);
         total += (unsigned long long)n;
     }
@@ -159,13 +165,20 @@ int main(int argc, char **argv) {
         if (snprintf(path, sizeof(path), "%s/%s", strcmp(base, "/") == 0 ? "" : base, name) >= (int)sizeof(path)) {
             return refuse("not_a_manifest", manifest);
         }
+        for (i = 3; i < argc; i++) {
+            size_t len = strlen(name);
+
+            if (n == 4 && strncmp(argv[i], name, len) == 0 && (argv[i][len] == 0 || argv[i][len] == '=')) {
+                named++;
+                if (argv[i][len] == '=') {
+                    snprintf(path, sizeof(path), "%s", argv[i] + len + 1u);
+                }
+            }
+        }
         wrong = n == 4 ? check_file(path, field[1], field[2]) : check_link(path, field[1]);
         if (wrong) {
             printf("VERIFY %s %s\n", wrong, path);
             bad++;
-        }
-        for (i = 3; i < argc; i++) {
-            named += n == 4 && strcmp(argv[i], name) == 0;
         }
         files++;
     }

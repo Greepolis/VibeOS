@@ -42,6 +42,7 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ESP_MB = 32
+SIGNER = os.path.join(HERE, "..", "tools", "boot-sign.py")
 
 
 def load(name, file):
@@ -73,6 +74,46 @@ def tree_mb(path):
     return total // (1024 * 1024)
 
 
+def signing_key(efi_root, argv):
+    key = os.path.join(efi_root, "..", "..", "boot-signing-key.pem")
+    for a in argv:
+        if a.startswith("--key="):
+            key = a[6:]
+    if not os.path.exists(key):
+        raise SystemExit("no signing key at %s: --key=<file.pem>" % key)
+    return key
+
+
+def build_system(efi_root, work, key):
+    """An installed disk's ESP and its system, as images in work."""
+    disk = load("make_boot_disk", "make-boot-disk.py")
+    py = sys.executable
+    esp_tree = os.path.join(work, "esp-tree")
+    run(py, os.path.join(HERE, "make-root-tree.py"), "--esp", "--slot-a", efi_root, esp_tree)
+    with open(os.path.join(esp_tree, "EFI", "GIANO", "BOOTCTL"), "wb") as f:
+        f.write(first_record())
+    esp = os.path.join(work, "esp.img")
+    run(py, os.path.join(HERE, "make_esp_image.py"), esp_tree, esp, str(ESP_MB))
+    sys_tree = os.path.join(work, "system")
+    run(py, os.path.join(HERE, "make-root-tree.py"), efi_root, sys_tree, "--production")
+    disk.write_manifest(esp, sys_tree)
+    with open(os.path.join(sys_tree, "etc", "giano", "mounts"), "a", newline="\n") as f:
+        f.write("LABEL=giano-data /home      ext4      rw                               required\n")
+    # /etc as it comes: giano-update carries over what is no longer like it.
+    shutil.copytree(os.path.join(sys_tree, "etc"), os.path.join(sys_tree, "usr", "lib", "giano", "etc"), symlinks=True)
+    run(py, SIGNER, "tree", key, sys_tree, "usr/lib/giano/MANIFEST", "etc", "home", "root", "var", "tmp", "run")
+    system = os.path.join(work, "system.img")
+    with open(system, "wb") as f:
+        f.truncate((tree_mb(sys_tree) * 3 // 2 + 64) * 1024 * 1024)
+    run(shutil.which("mkfs.ext4"), "-q", "-F", "-L", "giano-a", "-b", "4096", "-O", "casefold",
+        "-d", sys_tree, system)
+    disk.owned_by_root(system, sys_tree)
+    disk.casefolded(system)
+    disk.name_root(esp, system, "EFI/GIANO/A")
+    disk.root_format(system)
+    return esp, system
+
+
 def main(argv):
     args = [a for a in argv if not a.startswith("--")]
     if len(args) != 2:
@@ -80,39 +121,12 @@ def main(argv):
         return 2
     efi_root, out = args
     auto = "--auto" in argv
-    key = os.path.join(efi_root, "..", "..", "boot-signing-key.pem")
-    for a in argv:
-        if a.startswith("--key="):
-            key = a[6:]
-    if not os.path.exists(key):
-        raise SystemExit("make-install-image: no key at %s: --key=<file.pem>" % key)
-    signer = os.path.join(HERE, "..", "tools", "boot-sign.py")
+    key = signing_key(efi_root, argv)
     disk = load("make_boot_disk", "make-boot-disk.py")
     py = sys.executable
     work = tempfile.mkdtemp(prefix="vibeos-install-")
     try:
-        # The installed system: its ESP and its root, slot A.
-        esp_tree = os.path.join(work, "esp-tree")
-        run(py, os.path.join(HERE, "make-root-tree.py"), "--esp", "--slot-a", efi_root, esp_tree)
-        with open(os.path.join(esp_tree, "EFI", "GIANO", "BOOTCTL"), "wb") as f:
-            f.write(first_record())
-        esp = os.path.join(work, "esp.img")
-        run(py, os.path.join(HERE, "make_esp_image.py"), esp_tree, esp, str(ESP_MB))
-        sys_tree = os.path.join(work, "system")
-        run(py, os.path.join(HERE, "make-root-tree.py"), efi_root, sys_tree, "--production")
-        disk.write_manifest(esp, sys_tree)
-        with open(os.path.join(sys_tree, "etc", "giano", "mounts"), "a", newline="\n") as f:
-            f.write("LABEL=giano-data /home      ext4      rw                               required\n")
-        run(py, signer, "tree", key, sys_tree, "usr/lib/giano/MANIFEST", "etc", "home", "root", "var", "tmp", "run")
-        system = os.path.join(work, "system.img")
-        with open(system, "wb") as f:
-            f.truncate((tree_mb(sys_tree) * 3 // 2 + 64) * 1024 * 1024)
-        run(shutil.which("mkfs.ext4"), "-q", "-F", "-L", "giano-a", "-b", "4096", "-O", "casefold",
-            "-d", sys_tree, system)
-        disk.owned_by_root(system, sys_tree)
-        disk.casefolded(system)
-        disk.name_root(esp, system, "EFI/GIANO/A")
-        disk.root_format(system)
+        esp, system = build_system(efi_root, work, key)
 
         # The medium: a production root that carries both, and its own ESP.
         live_tree = os.path.join(work, "live")
@@ -121,7 +135,7 @@ def main(argv):
         os.makedirs(payload, exist_ok=True)
         shutil.copyfile(esp, os.path.join(payload, "esp.img"))
         shutil.copyfile(system, os.path.join(payload, "system.img"))
-        run(py, signer, "tree", key, payload, "MANIFEST")
+        run(py, SIGNER, "tree", key, payload, "MANIFEST")
         if not auto:
             with open(os.path.join(live_tree, "etc", "giano", "services"), "w", newline="\n") as f:
                 f.write("# The install medium's only service: the guided installation, again and\n"

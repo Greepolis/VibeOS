@@ -86,6 +86,11 @@ def main():
             shutil.rmtree(t)
         rc, said = verify(tree, "bin/tool", "bin/empty")
         assert rc == 0, said
+        write(d + "/elsewhere", b"a tool\n")
+        assert verify(tree, "bin/tool=" + d + "/elsewhere")[0] == 0
+        flip(d + "/elsewhere")
+        rc, said = verify(tree, "bin/tool=" + d + "/elsewhere")
+        assert rc == 1 and "elsewhere" in said, "a copy that differs: %r" % said
         rc, said = verify(tree, "bin/tool", "etc/hosts")
         assert rc == 1 and "failed=not_listed" in said, "a file nobody signed: %r" % said
         # Signed by somebody, and not by this build.
@@ -93,7 +98,7 @@ def main():
         subprocess.run(SIGN + ["tree", d + "/other.pem", tree, "MANIFEST", "etc"], check=True)
         rc, said = verify(tree)
         assert rc == 1 and "failed=bad_signature" in said, "another key's list: %r" % said
-    print("verify-tree=ok cases=%d" % (len(CASES) + 3))
+    print("verify-tree=ok cases=%d" % (len(CASES) + 5))
 
 
 main()

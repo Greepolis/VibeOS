@@ -53,10 +53,21 @@ def boot(build, step, disks, variables, until, limit, linger=0):
             "-drive", "if=pflash,format=raw,file=" + variables]
     for d in disks:
         argv += ["-drive", "if=virtio,format=raw,file=" + d]
+    return watch(argv, step, log, (until,), limit, linger)
+
+
+def production_services():
+    spec = importlib.util.spec_from_file_location("make_root_tree", os.path.join(ROOT, "scripts", "make-root-tree.py"))
+    tree = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tree)
+    return tree.PRODUCTION_SERVICES
+
+
+def watch(argv, step, log, until, limit, linger):
     qemu = subprocess.Popen(argv)
     text, start = "", time.time()
     try:
-        while until not in text:
+        while not any(u in text for u in until):
             if time.time() - start > limit or qemu.poll() is not None or "PANIC" in text:
                 raise Failed("%s: no %r after %d s; see %s" % (step, until, time.time() - start, log))
             time.sleep(0.5)
