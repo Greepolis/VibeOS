@@ -2220,6 +2220,10 @@ static void t_terminal_modes(void) {
         uint8_t *map = kf_uptr(u);
         vibeos_procstate_t *ps = ks_ps(ks_current());
 
+        expect(ps != 0, "the caller has a process state");
+        if (!ps) {
+            return;
+        }
         memset(g_kf_palette, 7, sizeof(g_kf_palette));
         expect(SYS3(16, 0, LINUX_GIO_CMAP, u) == 0 && map[0] == 7u && map[47] == 7u, "GIO_CMAP: the screen's colours");
         memset(map, 9, 48);

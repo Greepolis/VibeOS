@@ -189,7 +189,7 @@ static void screen_agrees(rig_t *r, const char *what) {
 /* ---- each key ------------------------------------------------------------------ */
 
 static void fake_complete(void *user, const char *prefix, int first, vsh_names_t *out) {
-    static const char *const names[] = {"alfa", "alto", "my file", "dir/", "solo.txt", 0};
+    static const char *const names[] = {"alfa", "alto", "my file", "dir/", "solo.txt", "zeta-lunga", "zeta", 0};
     int i;
 
     (void)user;
@@ -580,6 +580,8 @@ static void test_guess(void) {
     check(on_screen(&r, "p> cat alto"), "a letter that rules it out brings the other", 0);
     keys(&r, "o");
     check(r.e.ghost == 0, "a name that is whole gets nothing", 0);
+    keys(&r, "\x15" "cat z");
+    check(on_screen(&r, "p> cat zeta") && !on_screen(&r, "lunga"), "of two, the shorter", 0);
     keys(&r, "\x15" "cat m");
     check(r.e.ghost == 0, "one that needs quotes is Tab's", 0);
     keys(&r, "\x15" "cat 'so");
