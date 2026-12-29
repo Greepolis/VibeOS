@@ -343,9 +343,12 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
                                    * 2), typed: a foreground cat stopped by
                                    * Ctrl+Z, brought back by fg and ended by
                                    * Ctrl+C; then a cat in the background,
-                                   * which reading stops with SIGTTIN. */
+                                   * which reading stops with SIGTTIN - two
+                                   * seconds for it to be started and read: a
+                                   * Debug kernel in CI was not there in half
+                                   * a one. */
                                   "cat\n" "\x1a" "jobs\n" "fg\n" "\x03"
-                                  "cat & sleep 0.5; jobs; kill -KILL %%; wait; echo TTYJOB_$((5*5))\n"
+                                  "cat & sleep 2; jobs; kill -KILL %%; wait; echo TTYJOB_$((5*5))\n"
                                   /* The names in /usr/bin (docs/shell/s3.md):
                                    * how many are a build's 8.3 name, and what
                                    * ls is. */

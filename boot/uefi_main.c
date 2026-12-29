@@ -15,6 +15,13 @@
 #include "boot_mem.h"
 #include "boot_key.h"   /* generated: the public half of the build's key */
 
+#ifdef _WIN32
+/* One address to relocate. An image with none gets no relocation directory from
+ * lld, and firmware may then load it only at the address it was linked for: the
+ * clang Debug loader lost the last one it had when this file was taken apart. */
+__attribute__((used)) static const void *const volatile g_somewhere = (const void *)&g_somewhere;
+#endif
+
 #define BOOT_INFO_MAX_REGIONS 192  /* the firmware map (which can be long) plus the framebuffer MMIO range */
 #define MEMORY_MAP_MAX_ATTEMPTS 3u
 #define EFI_VIBEOS_ERR_PHASE2 0x101ull
