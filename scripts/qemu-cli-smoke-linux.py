@@ -1017,7 +1017,10 @@ def stage_corpus(efi_root, build_dir):
             exe = "%s_test.exe" % dll
             shutil.copyfile(os.path.join(build_dir, "winetest", exe),
                             os.path.join(efi_root, "win", exe))
-        lines = b""
+        # The size a Windows console starts at. kernel32:console fills the
+        # screen nine times a cell at a time, and at the framebuffer's 145 by 90
+        # that was the whole 400 s.
+        lines = b'stty cols 80 rows 25 < /dev/console\n'
         for t in WINETESTS:
             dll, test = t.split(":", 1)
             lines += (b'/win/' + dll.encode() + b'_test.exe ' + test.encode() +
