@@ -112,7 +112,7 @@
 
 ### a failed command's status is not said
 --- old
-    if (status != 0) {
+    if (status != 0 && status != 126 && status != 127) {
         snprintf(code
 +++ new
     if (status < 0) {
@@ -185,3 +185,33 @@
             e->prompt_up = 0;
 +++ new
             e->cursor_row = 0;
+
+### a command not found is said twice
+--- old
+    if (status != 0 && status != 126 && status != 127) {
++++ new
+    if (status != 0) {
+
+### the longest name is suggested
+--- old
+        if (!*p && (!best || n < strlen(best) ||
++++ new
+        if (!*p && (!best || n > strlen(best) ||
+
+### a guess outlives the letter that rules it out
+--- old
+    if (e->guess && e->len >= e->guess_from && strncmp(e->guess, e->b, e->len) == 0) {
++++ new
+    if (e->guess && strncmp(e->guess, e->b, e->len) == 0) {
+
+### a name that needs quotes is suggested without them
+--- old
+        if (!*p && (!best ||
++++ new
+        if ((!best ||
+
+### a mistyped command in history is suggested
+--- old
+    ok = e->word(e->complete_user, w) != VSH_IS_NOTHING;
++++ new
+    ok = 1;

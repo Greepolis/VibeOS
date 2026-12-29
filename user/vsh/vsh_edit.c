@@ -159,7 +159,8 @@ void vsh_prompt(char *out, size_t cap, const char *user, const char *cwd, size_t
     if (cols >= 50u) {
         plain_name(who, sizeof(who), user);
     }
-    if (status != 0) {
+    /* 126 and 127 are the shell's own: it has just said why, in words. */
+    if (status != 0 && status != 126 && status != 127) {
         snprintf(code, sizeof(code), "\x1b[30;41m %d ", status);
     }
     snprintf(out, cap, "%s%s%s%s\x1b[96;48;5;236m %s%s %s\x1b[0m %s\x1b[0m ",
@@ -395,8 +396,70 @@ static void put_line(vsh_edit_t *e) {
     pen(e, C_PLAIN);
 }
 
-/* The rest of the newest line of history that begins with this one, or null. */
-static const char *suggestion(const vsh_edit_t *e) {
+static size_t word_start(const vsh_edit_t *e, int *first);
+
+/* Without a line in history: the shortest name the last word could be, so a word
+ * that is one already gets nothing. Kept, because it is asked for more than once
+ * a key and a look at PATH is not free. */
+static const char *guess_word(vsh_edit_t *e) {
+    vsh_names_t l = {0, 0, 0};
+    const char *best = 0, *p;
+    size_t start, i;
+    int first = 0;
+
+    if (e->guess && e->len >= e->guess_from && strncmp(e->guess, e->b, e->len) == 0) {
+        return e->guess[e->len] ? e->guess + e->len : 0;
+    }
+    free(e->guess);
+    e->guess = copy_of(e->b);
+    e->guess_from = e->len;
+    start = word_start(e, &first);
+    if (!e->complete || start == e->len || strpbrk(e->b + start, "'\"\\$*?[")) {
+        return 0;
+    }
+    e->complete(e->complete_user, e->b + start, first, &l);
+    for (i = 0; i < l.n; i++) {
+        size_t n = strlen(l.items[i]);
+
+        /* One that would need quotes is Tab's to put in. */
+        for (p = l.items[i]; (unsigned char)*p > 0x20u && *p != 0x7f && !strchr("'\"$\\;|&()<>*?[]{}%#~=", *p); p++) {
+        }
+        if (!*p && (!best || n < strlen(best) || (n == strlen(best) && strcmp(l.items[i], best) < 0))) {
+            best = l.items[i];
+        }
+    }
+    if (best && strncmp(best, e->b + start, e->len - start) == 0) {
+        vsh_sb_t o = {0, 0, 0};
+
+        vsh_sb_putn(&o, e->b, start);
+        vsh_sb_puts(&o, best);
+        free(e->guess);
+        e->guess = copy_of(o.b);
+        vsh_sb_free(&o);
+    }
+    names_free(&l);
+    return e->guess[e->len] ? e->guess + e->len : 0;
+}
+
+/* Whether a line of history begins with a command there is: one mistyped is kept
+ * for Up to bring back and be mended, and not to be offered. */
+static int was_command(vsh_edit_t *e, const char *line) {
+    size_t n = strcspn(line, " \t|;&()<>");
+    char *w;
+    int ok;
+
+    if (n < e->len || n == 0u || line[0] == '$' || memchr(line, '=', n)) {
+        return 1;       /* its name is typed already and has its colour, or is not the first word */
+    }
+    w = word_text(line, n);
+    ok = e->word(e->complete_user, w) != VSH_IS_NOTHING;
+    free(w);
+    return ok;
+}
+
+/* The rest of the newest line of history that begins with this one; without one,
+ * of the command or the file being named. Null for neither. */
+static const char *suggestion(vsh_edit_t *e) {
     size_t i;
 
     if (!e->word || e->searching || e->menu_on || e->len == 0u || e->pos != e->len || e->hist_at != e->hist->n) {
@@ -405,13 +468,13 @@ static const char *suggestion(const vsh_edit_t *e) {
     for (i = e->hist->n; i > 0u; i--) {
         const char *s = e->hist->items[i - 1u], *p;
 
-        if (strncmp(s, e->b, e->len) == 0 && s[e->len]) {
+        if (strncmp(s, e->b, e->len) == 0 && s[e->len] && was_command(e, s)) {
             for (p = s; (unsigned char)*p >= 0x20u && *p != 0x7f; p++) {
             }
             return *p || is_cont(s[e->len]) ? 0 : s + e->len;
         }
     }
-    return 0;
+    return is_cont(e->b[e->len - 1u]) || (unsigned char)e->b[e->len - 1u] >= 0xC0u ? 0 : guess_word(e);
 }
 
 /* It never wraps: as much as the row has room for. */
@@ -1051,6 +1114,8 @@ void vsh_edit_end(vsh_edit_t *e) {
     free(e->draft);
     vsh_sb_free(&e->out);
     free(e->cls);
+    free(e->guess);
+    e->guess = 0;
     names_free(&e->menu);
     memset(&e->menu, 0, sizeof(e->menu));
     e->b = e->draft = 0;

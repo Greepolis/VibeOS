@@ -548,6 +548,52 @@ static void test_ghost(void) {
     vsh_hist_clear(&h);
 }
 
+static void test_mistyped(void) {
+    vsh_hist_t h = {{0}, 0};
+    rig_t r;
+
+    (void)vsh_hist_add(&h, "ls -l");
+    (void)vsh_hist_add(&h, "lss -l");
+    start_styled(&r, &h, 40, 0);
+    keys(&r, "l");
+    check(on_screen(&r, "p> ls -l"), "a mistyped command is not suggested", 0);
+    keys(&r, "\x15" UP);
+    line_is(&r, "lss -l", 6, "but Up still brings it back");
+    vsh_edit_end(&r.e);
+    vsh_hist_clear(&h);
+}
+
+/* Nothing in history: the command's own name, or the file's. */
+static void test_guess(void) {
+    vsh_hist_t h = {{0}, 0};
+    rig_t r;
+
+    start_styled(&r, &h, 40, fake_complete);
+    keys(&r, "s");
+    check(on_screen(&r, "p> solo.txt"), "the rest of a name", 0);
+    screen_agrees(&r, "a guessed name");
+    keys(&r, "o" RIGHT);
+    line_is(&r, "solo.txt", 8, "Right takes it");
+    keys(&r, "\x15" "cat al");
+    check(on_screen(&r, "p> cat alfa"), "of two as long, the first by name", 0);
+    keys(&r, "t");
+    check(on_screen(&r, "p> cat alto"), "a letter that rules it out brings the other", 0);
+    keys(&r, "o");
+    check(r.e.ghost == 0, "a name that is whole gets nothing", 0);
+    keys(&r, "\x15" "cat m");
+    check(r.e.ghost == 0, "one that needs quotes is Tab's", 0);
+    keys(&r, "\x15" "cat 'so");
+    check(r.e.ghost == 0, "nor inside quotes", 0);
+    keys(&r, "\x15" "cat ");
+    check(r.e.ghost == 0, "nor before a word begins", 0);
+    (void)vsh_hist_add(&h, "cat altro");
+    r.e.hist_at = h.n;
+    keys(&r, "a");
+    check(on_screen(&r, "p> cat altro"), "history comes first", 0);
+    vsh_edit_end(&r.e);
+    vsh_hist_clear(&h);
+}
+
 static void test_menu(void) {
     vsh_hist_t h = {{0}, 0};
     rig_t r;
@@ -561,7 +607,7 @@ static void test_menu(void) {
     sent(&r, RIGHT, "\x1b[0;30;46m alto", "an arrow the next");
     keys(&r, "\r");
     line_is(&r, "ls alto ", 8, "Enter puts it in the line");
-    check(r.last == VSH_ED_MORE && !r.e.menu_on && !on_screen(&r, "alfa"), "and does not run it", 0);
+    check(r.last == VSH_ED_MORE && !r.e.menu_on && !on_screen(&r, "\xe2"), "and does not run it", 0);
     screen_agrees(&r, "after the menu");
     vsh_edit_end(&r.e);
 
@@ -570,11 +616,11 @@ static void test_menu(void) {
     line_is(&r, "ls alto ", 8, "Left from nothing is the last");
     keys(&r, "al\tt");
     line_is(&r, "ls alto alt", 11, "a letter goes on with the word");
-    check(!r.e.menu_on && !on_screen(&r, "alfa"), "and closes the menu", 0);
+    check(!r.e.menu_on && !on_screen(&r, "\xe2"), "and closes the menu", 0);
     keys(&r, "\x7f\t\x1b");
     vsh_edit_esc_alone(&r.e);
     pump(&r);
-    check(!r.e.menu_on && !on_screen(&r, "alfa"), "so does Esc", 0);
+    check(!r.e.menu_on && !on_screen(&r, "\xe2"), "so does Esc", 0);
     keys(&r, "\t\r");
     check(r.last == VSH_ED_LINE, "Enter with nothing chosen runs the line", 0);
     vsh_edit_end(&r.e);
@@ -606,7 +652,7 @@ static void test_random(void) {
         (void)vsh_hist_add(&h, "una riga di storia abbastanza lunga da andare a capo");
         (void)vsh_hist_add(&h, "breve");
         if (seed % 2u) {
-            start_styled(&r, &h, cols, 0);
+            start_styled(&r, &h, cols, seed % 4u == 1u ? fake_complete : 0);
         } else {
             start(&r, &h, cols, 0);
         }
@@ -681,7 +727,9 @@ static void test_prompt(void) {
     prompt_is("vibe", "/etc", 80u, 0, 1,
               "\x1b[30;46m vibe \x1b[96;48;5;236m /etc \x1b[0m \x1b[1;35m\xe2\x9d\xaf\x1b[0m ");
     prompt_is("root", "/etc", 80u, 127, 1,
-              "\x1b[30;45m root \x1b[96;48;5;236m /etc \x1b[30;41m 127 \x1b[0m \x1b[1;33m#\x1b[0m ");
+              "\x1b[30;45m root \x1b[96;48;5;236m /etc \x1b[0m \x1b[1;33m#\x1b[0m ");
+    prompt_is("root", "/etc", 80u, 2, 1,
+              "\x1b[30;45m root \x1b[96;48;5;236m /etc \x1b[30;41m 2 \x1b[0m \x1b[1;33m#\x1b[0m ");
     prompt_is("vibe", "/etc", 49u, 0, 1, "\x1b[96;48;5;236m /etc \x1b[0m \x1b[1;35m\xe2\x9d\xaf\x1b[0m ");
     prompt_is("a\x1b[2Jb", "/", 80u, 0, 1,
               "\x1b[30;46m a?[2Jb \x1b[96;48;5;236m / \x1b[0m \x1b[1;35m\xe2\x9d\xaf\x1b[0m ");
@@ -708,6 +756,8 @@ int main(void) {
     test_colours();
     test_prompt_once();
     test_ghost();
+    test_guess();
+    test_mistyped();
     test_menu();
     test_random();
     test_noise();

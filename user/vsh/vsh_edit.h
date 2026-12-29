@@ -71,7 +71,9 @@ typedef struct {
     unsigned char *cls;     /* each byte's colour, as last drawn */
     size_t cls_cap;
     int pen;                /* the colour the terminal is writing in */
-    const char *ghost;      /* on the screen after the cursor: the rest of a line in history */
+    const char *ghost;      /* on the screen after the cursor: the rest of a suggestion */
+    char *guess;            /* the line with its last word finished, or a line none was found for */
+    size_t guess_from;      /* how much of it was typed then */
 
     vsh_names_t menu;       /* what Tab found, shown under the line */
     int menu_on;
@@ -91,7 +93,7 @@ void vsh_prompt(char *out, size_t cap, const char *user, const char *cwd, size_t
 /* Starts a line and prints the prompt. */
 void vsh_edit_begin(vsh_edit_t *e, const char *prompt, vsh_hist_t *hist, size_t cols,
                     vsh_complete_fn complete, void *user);
-/* Colours while typing, the rest of the line from history in grey, and Tab's names
+/* Colours while typing, the rest of the line in grey, and Tab's names
  * as a menu. After vsh_edit_begin. */
 void vsh_edit_style(vsh_edit_t *e, vsh_word_fn word, size_t rows);
 vsh_ed_result_t vsh_edit_feed(vsh_edit_t *e, unsigned char c);
