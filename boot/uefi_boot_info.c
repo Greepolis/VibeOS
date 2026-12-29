@@ -75,8 +75,9 @@ static void uefi_free_pages_if_possible(EFI_SYSTEM_TABLE *st, uint64_t address, 
 
 /* Allocate and populate the structures handed to the kernel at entry.
  *
- * Three separate page allocations are made through boot services: the
- * vibeos_kernel_t, the vibeos_boot_info_t, and the array its memory map points
+ * Three separate page allocations are made through boot services: a page for
+ * the vibeos_kernel_t - which is far larger, so the kernel brings its own and
+ * leaves this one alone (M-361); the entry point's first argument all the same -, the vibeos_boot_info_t, and the array its memory map points
  * at. All three must survive ExitBootServices, which is why they are pages of
  * loader-owned memory rather than pool allocations.
  *

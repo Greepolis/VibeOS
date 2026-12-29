@@ -13,6 +13,7 @@
  * "APIC + SMP bring-up". Nothing changed in the move. */
 
 #include <stdint.h>
+#include "vibeos/kernel.h"
 #include "vibeos/arch_x86_64.h"
 #include "vibeos/trap.h"
 #include "vibeos/boot.h"
@@ -126,6 +127,12 @@ static void hw_runtime_supervisor_init(void) {
 /* Held between hardware bring-up and the moment userland is started, which
  * are now two separate steps with the portable kernel in between. */
 const vibeos_boot_info_t *g_saved_boot_info;
+
+/* What kmain fills in, and the kernel's own: only it knows how large it is.
+ * The loader gave a page for a structure of 1.6 MiB, and kmain wrote over what
+ * lay behind it, the boot information first - which nothing read again after
+ * that until M-198 did (M-361). entry.s passes this one. */
+vibeos_kernel_t vibeos_kernel_object;
 
 /* A native root with /etc/vibeos/services: init runs that manifest rather
  * than the boot gate's self-test, and the kernel feeds it nothing. So is one

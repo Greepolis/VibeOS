@@ -33,7 +33,7 @@ multiboot2_header_end:
 .align 4
 
 # Bootloader/QEMU sets up:
-#   RDI = vibeos_kernel_t *kernel (or 0 if QEMU)
+#   RDI = a page once meant for vibeos_kernel_t, unused (or 0 if QEMU)
 #   RSI = const vibeos_boot_info_t *boot_info (or 0 if QEMU)
 # Stack and data are set up by bootloader/QEMU
 # This entry point initializes the kernel
@@ -94,6 +94,8 @@ _start:
     call vibeos_x86_64_hw_early_init
     pop %rsi
     pop %rdi
+    # Its own object, not the page the loader gave (vibeos_kernel_object, M-361).
+    lea vibeos_kernel_object(%rip), %rdi
 
     # Call kernel main with boot_info in RSI and kernel in RDI
     call vibeos_kmain

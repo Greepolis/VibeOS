@@ -1,0 +1,12 @@
+# kmain's object in the page the loader gave (M-361): it is 1.6 MiB, and the
+# boot information lies behind that page. Caught by the boot gate as
+# the_firmware_memory_was_not_given_back, whose reader comes after kmain.
+#
+# Target source: kernel/arch/x86_64/entry.s
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/entry.s scripts/dev/cases/boot-kernel-object.txt build-gcc-Release
+
+### the loader's page again
+--- old
+    lea vibeos_kernel_object(%rip), %rdi
++++ new
+    nop
