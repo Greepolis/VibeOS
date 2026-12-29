@@ -17,13 +17,11 @@ option for it.
    [f4.md](filesystems/hierarchy/f4.md), its decisions approved 2026-12-09: A/B
    system slots and a data volume on GPT, the installer inside Giano OS, signed
    images and Secure Boot. Done: steps 1 to 3 (the layout, the unsigned
-   installer, two systems and the way back from one that does not start), the
+   installer, two systems and the way back from one that does not start,
+   the guided installation from the command line), the
    loader's half of step 4, and step 5 with test keys. In
-   order from here:
-   - **a guided installation**, as a Linux distribution's, from the command line
-     (user, 2026-12-29): the disk, the root password, a user, a summary, the
-     disk's name typed, then how far it is. Keyboard, time zone and host name
-     join the questions when the system can keep them (M-364, M-365, M-366);
+   order from here (keyboard, time zone and host name join the installation's
+   questions when the system can keep them: M-364, M-365, M-366):
    - the rest of **step 4**: a signed manifest of every file in a slot, checked
      by the installer; with it what is left of M-305 (`auto` asks nothing, and a
      failed install leaves half a disk);
