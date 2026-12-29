@@ -5,8 +5,10 @@
 
 ### any answer to the last question installs
 --- old
+    snprintf(line, sizeof(line), "Type %s to install, anything else to start over: ", disk->name);
     if (!ask(line, line, sizeof(line)) || strcmp(line, disk->name) != 0) {
 +++ new
+    snprintf(line, sizeof(line), "Type %s to install, anything else to start over: ", disk->name);
     if (!ask(line, line, sizeof(line))) {
 
 ### a failed installation says it is done
@@ -43,3 +45,31 @@ n[2] >= 'a' && n[2] <= 'z';
     return put("shadow", text, 0600);
 +++ new
     return put("shadow", text, 0644);
+
+### a reinstallation that stopped half-way says nothing was written
+--- old
+        } else if (strncmp(w, "medium=ok", 9) == 0) {
++++ new
+        } else if (strcmp(w, "medium=ok") == 0) {
+
+### any answer to the last question reinstalls
+--- old
+    snprintf(line, sizeof(line), "Type %s to go on, anything else to start over: ", disk->name);
+    if (!ask(line, line, sizeof(line)) || strcmp(line, disk->name) != 0) {
++++ new
+    snprintf(line, sizeof(line), "Type %s to go on, anything else to start over: ", disk->name);
+    if (!ask(line, line, sizeof(line))) {
+
+### putting the system back erases the disk
+--- old
+        if (again) {
+            execl(
++++ new
+        if (0 && again) {
+            execl(
+
+### the accounts were not found, and nobody is told
+--- old
+            *no_accounts = 1;
++++ new
+            *no_accounts = 0;

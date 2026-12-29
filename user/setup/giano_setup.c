@@ -27,6 +27,7 @@
 #define SETUP_DEV "/dev"
 #define SETUP_INSTALL "/usr/bin/giano-install"
 #define SETUP_ANSWERS "/run/giano-setup"
+#define SETUP_REINSTALL "/usr/bin/giano-reinstall"
 #endif
 
 #define BLKGETSIZE64_ 0x80081272ul
@@ -43,6 +44,7 @@ typedef struct {
     char name[32];
     uint64_t bytes;
     char holds[64];
+    int giano;          /* an installed one, whose system can be put back */
 } disk_t;
 
 static disk_t g_disk[MAX_DISKS];
@@ -95,6 +97,23 @@ static int by_name(const void *a, const void *b) {
     return strcmp(((const disk_t *)a)->name, ((const disk_t *)b)->name);
 }
 
+/* Whether a disk has an installed Giano OS: the label of the ext4 on its fourth
+ * partition is the one giano-install gives the volume for /home. */
+static int has_giano(const char *name) {
+    static const char want[16] = "giano-data";
+    char path[128], label[16];
+    int fd, yes;
+
+    snprintf(path, sizeof(path), SETUP_DEV "/%s4", name);
+    fd = open(path, O_RDONLY);
+    yes = fd >= 0 && pread(fd, label, sizeof(label), 1024 + 120) == (ssize_t)sizeof(label) &&
+          memcmp(label, want, sizeof(want)) == 0;
+    if (fd >= 0) {
+        close(fd);
+    }
+    return yes;
+}
+
 /* Every disk that could be installed on. The one this system runs from refuses
  * a writer, so it is never offered. */
 static void find_disks(void) {
@@ -118,6 +137,10 @@ static void find_disks(void) {
         }
         k->bytes = disk_bytes(fd);
         what_it_holds(fd, k->name, k->holds, sizeof(k->holds));
+        k->giano = has_giano(k->name);
+        if (k->giano) {
+            snprintf(k->holds, sizeof(k->holds), "Giano OS");
+        }
         close(fd);
         if (k->bytes >= MIN_DISK_MB << 20) {
             g_disks++;
@@ -268,17 +291,26 @@ static void forget_answers(void) {
 /* What giano-install says, `INSTALL <word>[=<value>]`, as somebody reads it. */
 static const struct {
     const char *says, *shown;
-} g_steps[] = {
+} g_new[] = {
     {"disk=", "Checking the installation medium"},
     {"medium=ok", "Partitioning the disk"},
     {"table=ok", "Copying the system"},
     {"system=ok", "Making the volume for /home"},
     {"data=ok", "Setting up the accounts"},
     {"accounts=ok", "Making the disk start"},
+}, g_again[] = {
+    {"medium=ok", "Reading the accounts"},
+    {"accounts_from=", "Copying the system"},
+    {"system=ok", "Putting the accounts back"},
+    {"accounts=", "Making the disk start"},
 };
-#define STEPS ((int)(sizeof(g_steps) / sizeof(g_steps[0])))
+#define COPYING(again) ((again) ? 1 : 2)
 
-static int install(const char *disk) {
+/* Installs on a disk, or puts the system back on one that has it (`again`). */
+static int install(const char *disk, int again, int *no_accounts) {
+    const char *tag = again ? "REINSTALL " : "INSTALL ";
+    const size_t skip = strlen(tag);
+    const int steps = again ? (int)(sizeof(g_again) / sizeof(g_again[0])) : (int)(sizeof(g_new) / sizeof(g_new[0]));
     char path[128], line[256], why[128] = "it ended without saying why";
     int p[2], done = 0, touched = 0, status = 0, i;
     pid_t child;
@@ -294,34 +326,43 @@ static int install(const char *disk) {
         (void)dup2(p[1], 1);
         close(p[0]);
         close(p[1]);
+        if (again) {
+            execl(SETUP_REINSTALL, "giano-reinstall", path, (char *)0);
+            _exit(127);
+        }
         execl(SETUP_INSTALL, "giano-install", path, SETUP_ANSWERS, (char *)0);
         _exit(127);
     }
     close(p[1]);
     in = child > 0 ? fdopen(p[0], "r") : 0;
     while (in && fgets(line, sizeof(line), in)) {
-        const char *w = line + 8;
+        const char *w = line + skip;
         unsigned at, of;
 
         line[strcspn(line, "\r\n")] = 0;
-        if (strncmp(line, "INSTALL ", 8) != 0) {
+        if (strncmp(line, tag, skip) != 0) {
             continue;
         }
         if (sscanf(w, "progress %u %u", &at, &of) == 2 && of > 0u && at <= of) {
-            printf("\r   [%d/%d] %s  %3u%%", 3, STEPS, g_steps[2].shown, at * 100u / of);
+            printf("\r   [%d/%d] %s  %3u%%", COPYING(again) + 1, steps, "Copying the system", at * 100u / of);
             if (at == of) {
                 printf("\n");
             }
         } else if (strncmp(w, "failed=", 7) == 0) {
             snprintf(why, sizeof(why), "%.120s", w + 7);
-        } else if (strcmp(w, "medium=ok") == 0) {
+        } else if (strncmp(w, "medium=ok", 9) == 0) {
             touched = 1;
         } else if (strncmp(w, "done ", 5) == 0) {
             done = 1;
+        } else if (strcmp(w, "accounts=none") == 0) {
+            *no_accounts = 1;
         }
-        for (i = 0; i < STEPS; i++) {
-            if (strncmp(w, g_steps[i].says, strlen(g_steps[i].says)) == 0) {
-                printf("   [%d/%d] %s%s", i + 1, STEPS, g_steps[i].shown, i == 2 ? "" : "\n");
+        for (i = 0; i < steps; i++) {
+            const char *says = again ? g_again[i].says : g_new[i].says;
+
+            if (strncmp(w, says, strlen(says)) == 0) {
+                printf("   [%d/%d] %s%s", i + 1, steps, again ? g_again[i].shown : g_new[i].shown,
+                       i == COPYING(again) ? "" : "\n");
             }
         }
         fflush(stdout);
@@ -335,7 +376,10 @@ static int install(const char *disk) {
         return 1;
     }
     printf("\n" WARN "The installation failed: %s." PLAIN "\n", why);
-    if (touched) {
+    if (touched && again) {
+        printf("%s cannot start a system as it is now; reinstalling again is safe, and\n"
+               "nothing was written to /home.\n", disk);
+    } else if (touched) {
         printf("%s cannot start a system as it is now; installing on it again is safe.\n", disk);
     } else {
         printf("Nothing was written on %s.\n", disk);
@@ -343,11 +387,70 @@ static int install(const char *disk) {
     return 0;
 }
 
+/* The end of both: what was done, and the restart. */
+static int finish(int ok, const char *said) {
+    char line[64];
+
+    if (!ok) {
+        (void)ask("Press Enter to start over. ", line, sizeof(line));
+        return 0;
+    }
+    printf("\n" TITLE "%s" PLAIN "\n", said);
+    (void)ask("Take out the installation medium and press Enter to restart. ", line, sizeof(line));
+    fflush(stdout);
+#ifndef SETUP_TEST
+    (void)kill(1, SIGTERM);     /* init restarts the machine */
+    pause();
+#endif
+    return 0;
+}
+
+/* A disk that has a Giano OS: 1 to put its system back, 0 to install anew, -1
+ * when nobody answers. */
+static int ask_again(const disk_t *disk) {
+    char line[64];
+
+    printf("\n%s has a Giano OS.\n"
+           "   1  Put its system back: accounts and /home stay, other settings do not\n"
+           "   2  Erase it and install anew\n", disk->name);
+    for (;;) {
+        if (!ask("Which one? ", line, sizeof(line))) {
+            return -1;
+        }
+        if (strcmp(line, "1") == 0 || strcmp(line, "2") == 0) {
+            return line[0] == '1';
+        }
+    }
+}
+
+static int reinstall(const disk_t *disk) {
+    char line[64];
+    int ok, none = 0;
+
+    title(2, "Summary");
+    printf("   Disk    %s, %llu GB: %s\n   Kept    the accounts, their passwords and all of /home\n"
+           "   Lost    what else was changed in /etc, /root and /var, and the other version\n"
+           "           of the system beside this one\n\n",
+           disk->name, (unsigned long long)(disk->bytes >> 30), disk->holds);
+    snprintf(line, sizeof(line), "Type %s to go on, anything else to start over: ", disk->name);
+    if (!ask(line, line, sizeof(line)) || strcmp(line, disk->name) != 0) {
+        printf("Nothing was written.\n");
+        return 0;
+    }
+    title(3, "Reinstalling");
+    ok = install(disk->name, 1, &none);
+    if (ok && none) {
+        printf(WARN "No accounts could be read from the old system." PLAIN " root chooses a password at the\n"
+               "first start; the files in /home are there.\n");
+    }
+    return finish(ok, "The system is back.");
+}
+
 int main(void) {
     char user[40], root_hash[160], user_hash[160], line[64];
     const disk_t *disk;
     const char *wrong;
-    int ok;
+    int ok, none = 0;
 
     (void)signal(SIGINT, SIG_IGN);
     /* The kernel's log leaves the screen to the first program that reads the
@@ -366,6 +469,12 @@ int main(void) {
     disk = ask_disk();
     if (!disk) {
         return 0;
+    }
+    if (disk->giano) {
+        ok = ask_again(disk);
+        if (ok != 0) {
+            return ok > 0 ? reinstall(disk) : 0;
+        }
     }
     title(2, "The administrator");
     printf("root can change everything on the system.\n");
@@ -399,19 +508,8 @@ int main(void) {
     if (!ok) {
         printf(WARN "The answers could not be kept: %s." PLAIN "\n", strerror(errno));
     } else {
-        ok = install(disk->name);
+        ok = install(disk->name, 0, &none);
     }
     forget_answers();
-    if (!ok) {
-        (void)ask("Press Enter to start over. ", line, sizeof(line));
-        return 0;
-    }
-    printf("\n" TITLE "Giano OS is installed." PLAIN "\n");
-    (void)ask("Take out the installation medium and press Enter to restart. ", line, sizeof(line));
-    fflush(stdout);
-#ifndef SETUP_TEST
-    (void)kill(1, SIGTERM);     /* init restarts the machine */
-    pause();
-#endif
-    return 0;
+    return finish(ok, "Giano OS is installed.");
 }

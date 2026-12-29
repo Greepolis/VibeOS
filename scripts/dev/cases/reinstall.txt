@@ -1,0 +1,18 @@
+# F4 step 7 (docs/filesystems/hierarchy/f4.md): giano-reinstall.
+#
+# Target source: scripts/make-root-tree.py
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-reinstall.sh" python3 scripts/dev/sabotage.py scripts/make-root-tree.py scripts/dev/cases/reinstall.txt build-gcc-Release
+
+### the accounts are not put aside
+--- old
+        dd if=$T/aside of=${S}2 bs=1048576 seek=$AT conv=notrunc 2>/dev/null || fail aside
+        sync
+        dd if=${S}2 bs=1048576 skip=$AT count=1 2>/dev/null | head -c "$(stat -c %s $T/aside)" | cmp -s - $T/aside || fail aside
++++ new
+
+### the data volume is made again
+--- old
+rm -rf $T && mkdir -p $T/etc || fail space
++++ new
+rm -rf $T && mkdir -p $T/etc || fail space
+/usr/bin/mke2fs -q -F -t ext4 -O casefold -L giano-data ${S}4

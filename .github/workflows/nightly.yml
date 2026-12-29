@@ -1161,12 +1161,13 @@ jobs:
       # The installer needs e2fsprogs in the image, which this job alone builds
       # (hierarchy F4 step 3).
       - name: Install onto a blank disk, by itself and by the questions
-        timeout-minutes: 45
+        timeout-minutes: 55
         run: |
           set -euo pipefail
           python3 scripts/dev/install-boot-test.py build
           python3 scripts/dev/guided-install-test.py build
           python3 scripts/dev/update-boot-test.py build
+          python3 scripts/dev/reinstall-boot-test.py build
 
       - name: Measure the corpus
         run: |

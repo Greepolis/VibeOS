@@ -438,6 +438,97 @@ say done slot=$O
 """
 
 
+REINSTALL_SCRIPT = r"""#!/bin/sh
+# giano-reinstall <disk> - written by make-root-tree.py (F4 step 7)
+# From the install medium: puts the medium's system back on a disk that has one,
+# with the accounts it had, and does not write to the data volume. What else was
+# changed in /etc is not kept: it may be why the machine does not start.
+P=/usr/lib/giano/install
+T=/run/giano-reinstall
+say() { echo "REINSTALL $*"; }
+fail() { say "failed=$1"; rm -rf $T; exit 1; }
+D=${1:-}
+[ -n "$D" ] && [ -b "$D" ] || fail no_disk
+( : >> "$D" ) 2>/dev/null || fail disk_in_use
+case $D in *[0-9]) S=${D}p ;; *) S=$D ;; esac
+for n in 1 2 3 4; do
+    [ -b $S$n ] || fail not_giano
+done
+# The label of the ext4 on the fourth partition, as the installer gave it.
+[ "$(dd if=${S}4 bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000')" = giano-data ] || fail not_giano
+V=$(giano-verify $P/MANIFEST $P esp.img system.img) || fail "medium:$(echo "$V" | tail -n 1)"
+say medium=ok disk=$D
+umask 077
+rm -rf $T && mkdir -p $T/etc || fail space
+# The accounts: the ones an interrupted reinstallation had put aside, or those of
+# the first system that still has them. They wait at the end of the system's
+# partition, which no image reaches, so that a power cut does not lose them.
+AT=$((($(blockdev --getsize64 ${S}2) / 1048576) - 1))
+[ $AT -gt $((($(stat -c %s $P/system.img) + 1048575) / 1048576)) ] || fail no_room
+have() {
+    for f in passwd group shadow; do [ -s $T/etc/$f ] || return 1; done
+    grep -q '^root:' $T/etc/passwd && grep -q '^root:' $T/etc/shadow
+}
+dd if=${S}2 bs=1048576 skip=$AT count=1 2>/dev/null | tar -x -C $T etc/passwd etc/group etc/shadow 2>/dev/null
+F=aside
+for n in 2 3; do
+    have && break
+    F=$n
+    for f in passwd group shadow; do
+        debugfs -R "cat /etc/$f" $S$n > $T/etc/$f 2>/dev/null
+    done
+done
+if have; then
+    if [ $F != aside ]; then
+        tar -c -C $T etc > $T/aside || fail space
+        dd if=$T/aside of=${S}2 bs=1048576 seek=$AT conv=notrunc 2>/dev/null || fail aside
+        sync
+        dd if=${S}2 bs=1048576 skip=$AT count=1 2>/dev/null | head -c "$(stat -c %s $T/aside)" | cmp -s - $T/aside || fail aside
+    fi
+    say accounts_from=$F
+else
+    F=none
+    say accounts_from=none      # root chooses a password at the first boot
+fi
+# As in giano-install: no loader until everything else is there.
+dd if=/dev/zero of=${S}1 bs=1048576 count=1 conv=notrunc 2>/dev/null || fail esp
+sync
+N=$((($(stat -c %s $P/system.img) + 1048575) / 1048576))
+i=0
+while [ $i -lt $N ]; do
+    say progress $i $N
+    dd if=$P/system.img of=${S}2 bs=1048576 skip=$i seek=$i count=16 conv=notrunc 2>/dev/null || fail system
+    i=$((i + 16))
+done
+say progress $N $N
+same() { sync; head -c "$(stat -c %s "$1")" "$2" | cmp -s - "$1"; }
+same $P/system.img ${S}2 || fail system_differs
+say system=ok
+if [ $F != none ]; then
+    for f in passwd group shadow; do
+        echo "rm /etc/$f"
+        echo "write $T/etc/$f /etc/$f"
+        [ $f = shadow ] || echo "sif /etc/$f mode 0100644"
+    done | debugfs -w -f - ${S}2 >/dev/null 2>&1
+    for f in passwd group shadow; do
+        debugfs -R "cat /etc/$f" ${S}2 2>/dev/null | cmp -s - $T/etc/$f || fail account_file:$f
+    done
+    e2fsck -fn ${S}2 >/dev/null 2>&1 || fail system_unclean
+    say accounts=ok
+else
+    say accounts=none
+fi
+sync
+# The system has them now, and the next reinstallation asks the system.
+dd if=/dev/zero of=${S}2 bs=1048576 seek=$AT count=1 conv=notrunc 2>/dev/null || fail aside
+sync
+dd if=$P/esp.img of=${S}1 bs=65536 2>/dev/null || fail esp
+same $P/esp.img ${S}1 || fail esp_differs
+rm -rf $T
+say done disk=$D
+"""
+
+
 def write_accounts(out, production):
     """A production root has root alone, so the first boot asks for one
     password. The second user is the gate's: what it is for is being refused
@@ -543,6 +634,8 @@ def make(efi_root, out, marker, production):
         f.write(INSTALL_SCRIPT)
     with open(os.path.join(out, "usr", "bin", "giano-update"), "w", newline="\n") as f:
         f.write(UPDATE_SCRIPT)
+    with open(os.path.join(out, "usr", "bin", "giano-reinstall"), "w", newline="\n") as f:
+        f.write(REINSTALL_SCRIPT)
     os.makedirs(os.path.join(out, "usr", "lib", "giano"), exist_ok=True)
     shutil.copy2(os.path.join(os.path.dirname(os.path.abspath(__file__)), "disk-layout.txt"),
                  os.path.join(out, "usr", "lib", "giano", "disk-layout"))

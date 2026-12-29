@@ -33,6 +33,14 @@ for w in system data accounts esp; do echo INSTALL $w=ok; done
 echo INSTALL done disk=$1
 """
 
+AGAIN = """#!/bin/sh
+echo "$@" > %(d)s/again
+echo REINSTALL medium=ok disk=$1; echo REINSTALL accounts_from=2
+echo REINSTALL progress 1 4; echo REINSTALL progress 4 4; echo REINSTALL system=ok
+[ -e %(d)s/break ] && { echo REINSTALL failed=system_unclean; exit 1; }
+echo REINSTALL accounts=$(cat %(d)s/accounts); echo REINSTALL esp=ok; echo REINSTALL done disk=$1
+"""
+
 
 class Term:
     def __init__(self, exe):
@@ -110,9 +118,12 @@ def main():
                 f.truncate(mb << 20)
         with open(os.open(os.path.join(d, "install"), os.O_CREAT | os.O_WRONLY, 0o700), "w") as f:
             f.write(FAKE % {"d": d})
+        with open(os.open(os.path.join(d, "reinstall"), os.O_CREAT | os.O_WRONLY, 0o700), "w") as f:
+            f.write(AGAIN % {"d": d})
         exe = os.path.join(d, "setup")
         subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-fsanitize=address,undefined",
                         "-DSETUP_TEST", '-DSETUP_DEV="%s/dev"' % d, '-DSETUP_INSTALL="%s/install"' % d,
+                        '-DSETUP_REINSTALL="%s/reinstall"' % d,
                         '-DSETUP_ANSWERS="%s/answers"' % d, "-o", exe,
                         os.path.join(USER, "setup", "giano_setup.c"), os.path.join(USER, "login", "ask.c"),
                         "-lcrypt"], check=True)
@@ -192,6 +203,55 @@ def main():
             assert name == who and h == want, "%s's hash is not the password's" % who
         assert "600 %s/answers/shadow" % d in open(os.path.join(d, "modes")).read()
         assert not os.path.exists(os.path.join(d, "answers")), "the hashes were left behind"
+
+        # A disk with a Giano OS: its system can be put back, asked by name.
+        with open(os.path.join(d, "dev", "vdb4"), "wb") as f:
+            f.write(bytes(1144) + b"giano-data" + bytes(100))
+        again = os.path.join(d, "again")
+        os.unlink(called)
+        for name, accounts_say in (("no", "ok"), ("vdb", "ok"), ("vdb", "none")):
+            with open(os.path.join(d, "accounts"), "w") as f:
+                f.write(accounts_say)
+            t = Term(exe)
+            assert "Giano OS" in t.until("Install on which one? ").split("vdb")[1]
+            t.say("vdb")
+            t.until("Which one? ")
+            t.say("vdb")
+            t.until("Which one? ")
+            t.say("1")
+            t.until("start over: ")
+            t.say(name)
+            if name == "no":
+                assert t.ended() == 0 and "Nothing was written" in t.all and not os.path.exists(again)
+                continue
+            t.until("100%")
+            t.until("The system is back.")
+            t.until("restart. ")
+            t.say("")
+            assert t.ended() == 0 and open(again).read().split() == [d + "/dev/vdb"]
+            assert ("No accounts could be read" in t.all) == (accounts_say == "none"), t.all
+        open(os.path.join(d, "break"), "w").close()
+        t = Term(exe)
+        t.until("Install on which one? ")
+        t.say("vdb")
+        t.until("Which one? ")
+        t.say("1")
+        t.until("start over: ")
+        t.say("vdb")
+        t.until("failed: system_unclean")
+        t.until("nothing was written to /home")
+        t.until("Press Enter")
+        t.say("")
+        assert t.ended() == 0 and "is back" not in t.all
+        assert not os.path.exists(called), "a reinstallation installed"
+        # And it can still be erased, with every question asked.
+        t = Term(exe)
+        t.until("Install on which one? ")
+        t.say("vdb")
+        t.until("Which one? ")
+        t.say("2")
+        t.until("Password for root: ")
+        os.close(t.fd)
         if "--show" in sys.argv:
             print(t.all)
     print("setup=ok")

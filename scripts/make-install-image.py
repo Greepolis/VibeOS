@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """An install medium (docs/filesystems/hierarchy/f4.md step 2).
 
-    make-install-image.py <efi_root> <out.img> [--auto] [--key=<file.pem>]
+    make-install-image.py <efi_root> <out.img> [--auto[=<program>,<argument>]] [--key=<file.pem>]
 
 The medium is a boot disk like any other - an ESP and a production root - whose
 root carries the system it installs in /usr/lib/giano/install:
@@ -25,6 +25,7 @@ The installer (/usr/bin/giano-install, every root has it) writes the GPT from
 The medium starts the guided installation, giano-setup, which asks and then runs
 giano-install. --auto makes the medium's only service `giano-install auto`, so it installs
 onto the first disk it is not using and stops: what the VirtualBox test boots.
+--auto=/usr/bin/giano-reinstall,/dev/vdb runs that instead.
 
 system.img is sized to what it holds, not to the slot: the slot is larger, and
 the filesystem says how much of it is its own. Growing it is resize2fs's,
@@ -120,7 +121,12 @@ def main(argv):
         print(__doc__.strip().splitlines()[2].strip())
         return 2
     efi_root, out = args
-    auto = "--auto" in argv
+    auto = ""
+    for a in argv:
+        if a == "--auto":
+            auto = "/usr/bin/giano-install,auto"
+        elif a.startswith("--auto="):
+            auto = a[7:]
     key = signing_key(efi_root, argv)
     disk = load("make_boot_disk", "make-boot-disk.py")
     py = sys.executable
@@ -144,7 +150,7 @@ def main(argv):
         if auto:
             with open(os.path.join(live_tree, "etc", "giano", "services"), "w", newline="\n") as f:
                 f.write("# The install medium's only service (make-install-image.py --auto)\n"
-                        "install /usr/bin/giano-install 0 1 auto\n")
+                        "install %s 0 1 %s\n" % tuple(auto.split(",")))
         live_esp = os.path.join(work, "live-esp.img")
         # The medium has one system, in EFI/BOOT.
         live_esp_tree = os.path.join(work, "live-esp-tree")
