@@ -17,7 +17,13 @@ import sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 # REUSE-IgnoreStart
 TAG = re.compile(r"^\W*SPDX-License-Identifier: ([^*\n>]+?)\s*(?:\*/|-->)?$", re.M)
+# Every mention in a file, as reuse reads them: a generator that writes a header
+# has the tag in a string, and the string's end was taken for the licence
+# (2026-12-29). Such a line goes between the two marks.
+ANY = re.compile(r"SPDX-License-Identifier: (.*)$", re.M)
 # REUSE-IgnoreEnd
+EXPRESSION = re.compile(r"[A-Za-z0-9.+() -]+?\s*(?:\*/|-->)?\s*")
+IGNORED = re.compile("REUSE-Ignore" "Start.*?REUSE-Ignore" "End", re.S)
 NEED = (".c", ".h", ".S", ".s", ".py", ".sh", ".yml", ".cmake")
 
 
@@ -31,7 +37,11 @@ def main():
             continue
         count += 1
         with open(path, encoding="utf-8", errors="replace") as f:
-            head = f.read(4096).replace("\r", "")
+            text = f.read().replace("\r", "")
+        head = text[:4096]
+        for x in ANY.findall(IGNORED.sub("", text)):
+            if not EXPRESSION.fullmatch(x):
+                bad.append("%s: not a licence expression: %s" % (path, x[:60]))
         m = TAG.search(head)
         if m:
             named.update(re.findall(r"[A-Za-z0-9.+-]+", re.sub(r"\b(AND|OR|WITH)\b", "", m[1])))
