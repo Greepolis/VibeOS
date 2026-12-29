@@ -18,13 +18,11 @@ option for it.
    system slots and a data volume on GPT, the installer inside Giano OS, signed
    images and Secure Boot. Done: steps 1 to 3 (the layout, the unsigned
    installer, two systems and the way back from one that does not start,
-   the guided installation from the command line), the
-   loader's half of step 4, and step 5 with test keys. In
+   the guided installation from the command line), step 4
+   (signed lists of files, checked before anything is written), and step 5 with
+   test keys. In
    order from here (keyboard, time zone and host name join the installation's
    questions when the system can keep them: M-364, M-365, M-366):
-   - the rest of **step 4**: a signed manifest of every file in a slot, checked
-     by the installer; with it what is left of M-305 (`auto` asks nothing, and a
-     failed install leaves half a disk);
    - **steps 6 and 7**: `giano-update`, rollback and recovery.
 
 ## Next
