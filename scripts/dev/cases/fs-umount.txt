@@ -9,17 +9,17 @@
 --- old
         busy = g_busy_query && g_busy_query(m);
         if (elsewhere) {
-            busy |= __atomic_load_n(&m->inflight, __ATOMIC_ACQUIRE) != 0u;
+            inside = !busy && __atomic_load_n(&m->inflight, __ATOMIC_ACQUIRE) != 0u;
         } else if (!busy) {
-            busy = !__atomic_compare_exchange_n(&m->inflight, &none, VIBEOS_FS_CLOSED, 0, __ATOMIC_ACQ_REL,
+            inside = !__atomic_compare_exchange_n(&m->inflight, &none, VIBEOS_FS_CLOSED, 0, __ATOMIC_ACQ_REL,
                                                 __ATOMIC_ACQUIRE);
-            if (!busy && g_busy_query && g_busy_query(m)) {
+            if (!inside && g_busy_query && g_busy_query(m)) {
 +++ new
         busy = 0;
         if (elsewhere) {
-            busy |= __atomic_load_n(&m->inflight, __ATOMIC_ACQUIRE) != 0u;
+            inside = !busy && __atomic_load_n(&m->inflight, __ATOMIC_ACQUIRE) != 0u;
         } else if (!busy) {
-            busy = !__atomic_compare_exchange_n(&m->inflight, &none, VIBEOS_FS_CLOSED, 0, __ATOMIC_ACQ_REL,
+            inside = !__atomic_compare_exchange_n(&m->inflight, &none, VIBEOS_FS_CLOSED, 0, __ATOMIC_ACQ_REL,
                                                 __ATOMIC_ACQUIRE);
             if (0) {
 
@@ -35,12 +35,12 @@
 
 ### a refused unmount takes the entry out anyway
 --- old
-        if (busy) {
+        if (busy || inside) {
             mt_unlock();
-            return -VIBEOS_EBUSY;
+            return busy ? -VIBEOS_EBUSY : -VIBEOS_EAGAIN;
 +++ new
-        if (busy) {
+        if (busy || inside) {
             g_mounts[at] = g_mounts[g_mount_count - 1u];
             g_mount_count--;
             mt_unlock();
-            return -VIBEOS_EBUSY;
+            return busy ? -VIBEOS_EBUSY : -VIBEOS_EAGAIN;

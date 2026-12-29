@@ -615,7 +615,9 @@ vibeos_fs_busy_query_t vibeos_fs_set_busy_query(vibeos_fs_busy_query_t query);
 /* Take the mount at `path` out of the table, as Linux's umount without
  * MNT_DETACH: 0, -VIBEOS_EINVAL when nothing is mounted exactly there,
  * -VIBEOS_EBUSY while a description stands on it or another mount lies
- * beneath it. A refused unmount changes nothing, so a descriptor that kept
+ * beneath it, -VIBEOS_EAGAIN when all that is in the way is an operation
+ * inside the driver, which is about to end: the caller waits and asks again
+ * (M-360). A refused unmount changes nothing, so a descriptor that kept
  * it busy still reads. The mount itself stays the caller's. */
 int vibeos_fs_umount(const char *path);
 

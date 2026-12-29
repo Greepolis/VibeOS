@@ -1466,25 +1466,25 @@ int vibeos_fs_umount(const char *path) {
     {
         vibeos_fsmount_t *m = g_mounts[at].mnt;
         uint32_t none = 0;
-        int elsewhere = 0, busy;
+        int elsewhere = 0, busy, inside = 0;
 
         for (i = 0; i < g_mount_count; i++) {
             elsewhere |= (int)i != at && g_mounts[i].mnt == m;
         }
         busy = g_busy_query && g_busy_query(m);
         if (elsewhere) {
-            busy |= __atomic_load_n(&m->inflight, __ATOMIC_ACQUIRE) != 0u;
+            inside = !busy && __atomic_load_n(&m->inflight, __ATOMIC_ACQUIRE) != 0u;
         } else if (!busy) {
-            busy = !__atomic_compare_exchange_n(&m->inflight, &none, VIBEOS_FS_CLOSED, 0, __ATOMIC_ACQ_REL,
+            inside = !__atomic_compare_exchange_n(&m->inflight, &none, VIBEOS_FS_CLOSED, 0, __ATOMIC_ACQ_REL,
                                                 __ATOMIC_ACQUIRE);
-            if (!busy && g_busy_query && g_busy_query(m)) {
+            if (!inside && g_busy_query && g_busy_query(m)) {
                 __atomic_fetch_and(&m->inflight, ~VIBEOS_FS_CLOSED, __ATOMIC_ACQ_REL);
                 busy = 1;
             }
         }
-        if (busy) {
+        if (busy || inside) {
             mt_unlock();
-            return -VIBEOS_EBUSY;
+            return busy ? -VIBEOS_EBUSY : -VIBEOS_EAGAIN;
         }
     }
     g_mounts[at] = g_mounts[g_mount_count - 1u];

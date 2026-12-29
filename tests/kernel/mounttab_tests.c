@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "vibeos/abi_linux.h"   /* the errnos */
 #include "vibeos/vfs.h"
 #include "vibeos/mbz.h"
 
@@ -126,14 +127,14 @@ static int test_mount_door(void) {
         why = "the door's mount";
     } else if (vibeos_fs_lookup(&g_usr, "u", &n) != 0 || g_umounted == 0) {
         why = "an unmount from inside an operation was let through";
-    } else if (!vibeos_fs_hold(&g_usr) || vibeos_fs_umount("/usr") == 0) {
-        why = "an unmount of a held mount was let through";
+    } else if (!vibeos_fs_hold(&g_usr) || vibeos_fs_umount("/usr") != -VIBEOS_EAGAIN) {
+        why = "an unmount of a held mount was not told that it is held";
     } else {
         vibeos_fs_drop(&g_usr);
         /* A description that appears between the two looks at the table. */
         g_asked = 0;
         g_busy_from = 2;
-        if (vibeos_fs_umount("/usr") == 0) {
+        if (vibeos_fs_umount("/usr") != -VIBEOS_EBUSY) {
             why = "a description opened during the unmount was not seen";
         } else if (vibeos_fs_lookup(&g_usr, "x", &n) != 0) {
             why = "a refused unmount left the mount closed";

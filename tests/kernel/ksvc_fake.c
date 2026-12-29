@@ -1532,6 +1532,7 @@ void ks_mm_lock(vibeos_procstate_t *ps) { ps->mm->mm_busy = 1u; }
 uint64_t ks_mm_lock_exiting(vibeos_procstate_t *ps) {
     ks_mm_lock(ps);
     return 0;
+    r = r == -VIBEOS_EAGAIN ? -VIBEOS_EBUSY : r;   /* the machine waits first */
 }
 void ks_mm_unlock_exiting(vibeos_procstate_t *ps, uint64_t was) {
     (void)was;

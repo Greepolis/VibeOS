@@ -2018,6 +2018,7 @@ int hw_mount_one(const vibeos_mounttab_entry_t *e) {
 int hw_umount_one(const char *path) {
     vibeos_fsmount_t *mnt = 0;
     const char *tail = 0;
+    uint64_t began;
     uint32_t k;
     int r;
 
@@ -2035,14 +2036,26 @@ int hw_umount_one(const char *path) {
         vibeos_x86_64_serial_puts(sr == 0 ? " rc=0\n" : " rc=failed\n");
         vibeos_x86_64_serial_unlock();
     }
-    mnt = 0;
-    tail = 0;
-
-    hw_vfs_mount_lock(&g_mount_op_word);
-    if (vibeos_fs_resolve(path, &mnt, &tail) != 0 || *tail != 0) {
+    /* Somebody inside the driver and nothing open: a call about to end, or an
+     * idle core committing the volume's journal, which it does once a second
+     * and which no program is told of. That one made an unmount EBUSY about one
+     * boot in a hundred (M-360), so it is waited for, two seconds at most. */
+    for (began = g_timer_ticks;; ks_block_point()) {
         mnt = 0;
+        tail = 0;
+        hw_vfs_mount_lock(&g_mount_op_word);
+        if (vibeos_fs_resolve(path, &mnt, &tail) != 0 || *tail != 0) {
+            mnt = 0;
+        }
+        r = vibeos_fs_umount(path);
+        if (r != -VIBEOS_EAGAIN) {
+            break;
+        }
+        hw_vfs_mount_unlock(&g_mount_op_word);
+        if (g_timer_ticks - began > 2u * VIBEOS_HW_TIMER_HZ) {
+            return -VIBEOS_EBUSY;
+        }
     }
-    r = vibeos_fs_umount(path);
     if (r == 0 && mnt) {
         /* What a pseudo filesystem held goes with it, so that it can be
          * mounted again; a volume stays mounted where the scan made it, and

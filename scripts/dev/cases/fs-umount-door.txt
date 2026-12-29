@@ -6,13 +6,13 @@
 
 ### an unmount closes nothing
 --- old
-            busy = !__atomic_compare_exchange_n(&m->inflight, &none, VIBEOS_FS_CLOSED, 0, __ATOMIC_ACQ_REL,
+            inside = !__atomic_compare_exchange_n(&m->inflight, &none, VIBEOS_FS_CLOSED, 0, __ATOMIC_ACQ_REL,
 +++ new
-            busy = !__atomic_compare_exchange_n(&m->inflight, &none, 0u, 0, __ATOMIC_ACQ_REL,
+            inside = !__atomic_compare_exchange_n(&m->inflight, &none, 0u, 0, __ATOMIC_ACQ_REL,
 
 ### the descriptions are asked about once
 --- old
-            if (!busy && g_busy_query && g_busy_query(m)) {
+            if (!inside && g_busy_query && g_busy_query(m)) {
 +++ new
             if (0) {
 
