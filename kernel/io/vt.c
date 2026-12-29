@@ -532,3 +532,138 @@ uint32_t vibeos_kbd_key(vibeos_kbd_t *k, uint8_t sc, char out[VIBEOS_KBD_MAX]) {
     out[n++] = c;
     return n;
 }
+
+/* ---- the cursor, for a terminal drawn elsewhere (WO-114) ------------------ */
+
+static void cur_move(vibeos_vt_cursor_t *cur, uint32_t row, uint32_t col, uint32_t rows, uint32_t cols) {
+    cur->row = row < rows ? row : rows - 1u;
+    cur->col = col < cols ? col : cols - 1u;
+    cur->wrap = 0;
+}
+
+/* The region as rows from zero, its last one included. */
+static uint32_t cur_bottom(const vibeos_vt_cursor_t *cur, uint32_t rows) {
+    return cur->bottom != 0u && cur->bottom <= rows ? cur->bottom - 1u : rows - 1u;
+}
+
+static uint32_t cur_top(const vibeos_vt_cursor_t *cur) {
+    return cur->top != 0u ? cur->top - 1u : 0u;
+}
+
+/* Down one; at the region's last row it is the region that moves. */
+static void cur_down(vibeos_vt_cursor_t *cur, uint32_t rows) {
+    if (cur->row != cur_bottom(cur, rows) && cur->row + 1u < rows) {
+        cur->row++;
+    }
+}
+
+/* Two cells: the East Asian wide blocks and the emoji, by range. */
+static uint32_t cur_width(uint32_t cp) {
+    return (cp >= 0x1100u && cp <= 0x115Fu) || (cp >= 0x2E80u && cp <= 0xA4CFu) ||
+           (cp >= 0xAC00u && cp <= 0xD7A3u) || (cp >= 0xF900u && cp <= 0xFAFFu) ||
+           (cp >= 0xFE30u && cp <= 0xFE6Fu) || (cp >= 0xFF00u && cp <= 0xFF60u) ||
+           (cp >= 0x1F300u && cp <= 0x1F64Fu) || (cp >= 0x1F900u && cp <= 0x1F9FFu) ||
+           (cp >= 0x20000u && cp <= 0x3FFFDu) ? 2u : 1u;
+}
+
+static void cur_print(vibeos_vt_cursor_t *cur, uint32_t cp, uint32_t rows, uint32_t cols) {
+    uint32_t w;
+
+    switch (cp) {
+        case '\r': cur->col = 0; cur->wrap = 0; return;
+        case '\n': case 0x0Bu: case 0x0Cu: cur_down(cur, rows); cur->wrap = 0; return;
+        case '\b': cur->col -= cur->col ? 1u : 0u; cur->wrap = 0; return;
+        case '\t': cur_move(cur, cur->row, (cur->col | 7u) + 1u, rows, cols); return;
+        default: break;
+    }
+    if (cp < 0x20u || cp == 0x7Fu || (cp >= 0x300u && cp <= 0x36Fu)) {
+        return;   /* draws no cell of its own */
+    }
+    w = cur_width(cp);
+    if (cur->wrap || cur->col + w > cols) {
+        cur->col = 0;
+        cur->wrap = 0;
+        cur_down(cur, rows);
+    }
+    cur->col += w;
+    if (cur->col >= cols) {
+        cur->col = cols - 1u;
+        cur->wrap = 1;
+    }
+}
+
+void vibeos_vt_cursor_feed(vibeos_vt_cursor_t *cur, char c, uint32_t rows, uint32_t cols) {
+    uint32_t n = 0, m = 0, top, bottom;
+    vibeos_vt_op_t op = vibeos_vt_feed(&cur->vt, c, &n, &m);
+
+    if (rows == 0u || cols == 0u) {
+        return;   /* a terminal nobody gave a size */
+    }
+    if (cur->row >= rows || cur->col >= cols) {
+        cur_move(cur, cur->row, cur->col, rows, cols);   /* it shrank */
+    }
+    top = cur_top(cur);
+    bottom = cur_bottom(cur, rows);
+    switch (op) {
+        case VIBEOS_VT_PRINT: cur_print(cur, n, rows, cols); break;
+        /* Up and down stop at the region's edge, if they start inside it. */
+        case VIBEOS_VT_UP:
+            top = cur->row >= top ? top : 0u;
+            cur_move(cur, n < cur->row - top ? cur->row - n : top, cur->col, rows, cols);
+            break;
+        case VIBEOS_VT_DOWN:
+            bottom = cur->row <= bottom ? bottom : rows - 1u;
+            cur_move(cur, n < bottom - cur->row ? cur->row + n : bottom, cur->col, rows, cols);
+            break;
+        case VIBEOS_VT_RIGHT: cur_move(cur, cur->row, n < cols ? cur->col + n : cols, rows, cols); break;
+        case VIBEOS_VT_LEFT: cur_move(cur, cur->row, n < cur->col ? cur->col - n : 0u, rows, cols); break;
+        case VIBEOS_VT_GOTO: cur_move(cur, n, m, rows, cols); break;
+        case VIBEOS_VT_COLUMN: cur_move(cur, cur->row, n, rows, cols); break;
+        case VIBEOS_VT_ROW: cur_move(cur, n, cur->col, rows, cols); break;
+        case VIBEOS_VT_INSERT_LINES:
+        case VIBEOS_VT_DELETE_LINES:
+            if (cur->row >= top && cur->row <= bottom) {
+                cur_move(cur, cur->row, 0u, rows, cols);
+            }
+            break;
+        case VIBEOS_VT_REGION:
+            n = n ? n : 1u;
+            m = m && m < rows ? m : rows;
+            if (n < m) {
+                cur->top = n;
+                cur->bottom = m;
+                cur_move(cur, 0u, 0u, rows, cols);
+            }
+            break;
+        case VIBEOS_VT_SAVE: cur->saved_row = cur->row; cur->saved_col = cur->col; break;
+        case VIBEOS_VT_RESTORE: cur_move(cur, cur->saved_row, cur->saved_col, rows, cols); break;
+        case VIBEOS_VT_NEXT_LINE: cur_move(cur, cur->row, 0u, rows, cols); cur_down(cur, rows); break;
+        case VIBEOS_VT_INDEX: cur_down(cur, rows); cur->wrap = 0; break;
+        case VIBEOS_VT_REVERSE_INDEX:
+            if (cur->row != top && cur->row > 0u) {
+                cur->row--;
+            }
+            cur->wrap = 0;
+            break;
+        case VIBEOS_VT_ALT_ON:
+            if (!cur->alt) {
+                cur->main_row = cur->row;
+                cur->main_col = cur->col;
+                cur->alt = 1;
+            }
+            break;
+        case VIBEOS_VT_ALT_OFF:
+            if (cur->alt) {
+                cur->alt = 0;
+                cur_move(cur, cur->main_row, cur->main_col, rows, cols);
+            }
+            break;
+        case VIBEOS_VT_RESET:
+            cur->top = cur->bottom = 0;
+            cur->saved_row = cur->saved_col = 0;
+            cur->alt = 0;
+            cur_move(cur, 0u, 0u, rows, cols);
+            break;
+        default: break;   /* colours and erasing leave it where it is */
+    }
+}

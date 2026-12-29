@@ -1,0 +1,37 @@
+# A terminal's input as Windows console records (WO-114), broken. Caught by
+# con_input_tests.c in vibeos_ntrtl_tests.
+#
+# Target source: user/win/kernel32/con_input.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-ntrtl.sh" python3 scripts/dev/sabotage.py user/win/kernel32/con_input.c scripts/dev/cases/win-con-input.txt
+
+### a sequence cut by the end of a read is an escape typed
+--- old
+        if (n == 1u && more) {
++++ new
+        if (n == 1u && more && n > 1u) {
+
+### the mouse counts from one
+--- old
+    r.u.mouse.x = (int16_t)(x ? x - 1u : 0u);
++++ new
+    r.u.mouse.x = (int16_t)x;
+
+### every click is a double click's second
+--- old
+                in->now - in->click_at <= 500u) {
++++ new
+                in->now >= in->click_at) {
+
+### a button let go stays held
+--- old
+        in->buttons = down ? in->buttons | bit : in->buttons & ~bit;
++++ new
+        in->buttons = down || bit ? in->buttons | bit : in->buttons & ~bit;
+
+### a shifted character does not say shift
+--- old
+            *state |= CON_SHIFT;
+            return g_caps[i].vk;
++++ new
+            *state |= 0u;
+            return g_caps[i].vk;

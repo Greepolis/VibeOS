@@ -28,6 +28,7 @@
 #include <stdint.h>
 
 #include "vibeos/procstate.h"   /* vibeos_lock_t */
+#include "vibeos/vt.h"          /* the cursor */
 
 #define VIBEOS_TTY_NCC 19u
 
@@ -135,6 +136,11 @@ typedef struct {
     uint32_t sig_due;             /* signals typed, raised once the lock is let go */
     vibeos_lock_t lock;
     int set_up;
+    /* Where the cursor is by what was written: the parser's under the lock the
+     * backend writes under, `at` - row in the high half, column in the low -
+     * published for whoever asks (WO-114). */
+    vibeos_vt_cursor_t cursor;
+    uint32_t at;
 } vibeos_term_t;
 
 void vibeos_term_reset(vibeos_term_t *t);
@@ -143,6 +149,10 @@ void vibeos_term_set(vibeos_term_t *t, const vibeos_tty_modes_t *in, int flush);
 void vibeos_term_get_size(vibeos_term_t *t, vibeos_tty_size_t *out);
 void vibeos_term_set_size(vibeos_term_t *t, const vibeos_tty_size_t *in);
 uint32_t vibeos_term_pending(vibeos_term_t *t);
+/* The backend sent one byte to be drawn, holding the lock it writes under. */
+void vibeos_term_drew(vibeos_term_t *t, char c);
+/* The cursor: the row in the high half and the column in the low, from zero. */
+uint32_t vibeos_term_cursor(const vibeos_term_t *t);
 int vibeos_term_control(vibeos_term_t *t, uint8_t c);
 void vibeos_term_set_session(vibeos_term_t *t, uint32_t sid);
 long vibeos_term_job_check(vibeos_term_t *t, uint32_t sig);

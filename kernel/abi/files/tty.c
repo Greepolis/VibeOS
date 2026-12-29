@@ -60,6 +60,8 @@ static void tty_defaults(vibeos_term_t *t) {
     t->session = 0;
     t->sig_due = 0;
     t->fg = 0;
+    t->cursor = (vibeos_vt_cursor_t){0};
+    t->at = 0;
     t->set_up = 1;
 }
 
@@ -165,6 +167,19 @@ void vibeos_term_set_size(vibeos_term_t *t, const vibeos_tty_size_t *in) {
     }
     t->size = *in;
     tty_unlock(t);
+}
+
+void vibeos_term_drew(vibeos_term_t *t, char c) {
+    /* The size without the terminal's lock: an echo is made holding it. */
+    uint32_t rows = __atomic_load_n(&t->size.rows, __ATOMIC_RELAXED);
+    uint32_t cols = __atomic_load_n(&t->size.cols, __ATOMIC_RELAXED);
+
+    vibeos_vt_cursor_feed(&t->cursor, c, rows, cols);
+    __atomic_store_n(&t->at, (t->cursor.row << 16) | (t->cursor.col & 0xFFFFu), __ATOMIC_RELEASE);
+}
+
+uint32_t vibeos_term_cursor(const vibeos_term_t *t) {
+    return __atomic_load_n(&t->at, __ATOMIC_ACQUIRE);
 }
 
 uint32_t vibeos_term_pending(vibeos_term_t *t) {

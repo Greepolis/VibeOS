@@ -10,6 +10,7 @@
  * here" apart from a crash. Exports are named in user32.def. */
 
 #include "vibeos_ntdll.h"
+#include "vibeos_con_input.h"   /* the en-US keyboard */
 
 typedef int32_t BOOL32;
 
@@ -637,20 +638,73 @@ uint64_t GetKeyboardLayout(uint32_t thread) {
     return 0x04090409u;
 }
 
-/* The character a key makes under a layout. A key whose record carries no
- * character here carries none under any layout: 0, "no translation", is what
- * Windows answers for such a key, and crossterm then names the key by its
- * virtual code. */
+/* What a key makes under the layout, from GetKeyboardState's 256 bytes: how
+ * many characters, 0 for a key that makes none. No key of en-US is dead. A
+ * program asks with an empty state to know which key a Ctrl or Alt combination
+ * was typed with, crossterm for one (WO-114). */
 int32_t ToUnicodeEx(uint32_t vk, uint32_t scan, const uint8_t *state, uint16_t *out, int32_t cap,
                     uint32_t flags, uint64_t layout) {
-    (void)vk;
-    (void)scan;
-    (void)state;
-    (void)out;
-    (void)cap;
+    uint32_t held = 0;
+    uint16_t c;
+
     (void)flags;
     (void)layout;
-    return 0;
+    if (cap <= 0 || !out || (scan & 0x8000u) != 0u) {   /* going up */
+        return 0;
+    }
+    if (state) {
+        held |= (state[0x10] & 0x80u) ? CON_SHIFT : 0u;
+        held |= (state[0x11] & 0x80u) ? CON_LEFT_CTRL : 0u;
+    }
+    c = con_char_of_key((uint16_t)vk, held, state && (state[0x14] & 1u));
+    if (c == 0u) {
+        return 0;
+    }
+    out[0] = c;
+    if (cap > 1) {
+        out[1] = 0;
+    }
+    return 1;
+}
+
+int32_t ToUnicode(uint32_t vk, uint32_t scan, const uint8_t *state, uint16_t *out, int32_t cap, uint32_t flags) {
+    return ToUnicodeEx(vk, scan, state, out, cap, flags, 0);
+}
+
+/* The key a character is typed with: the shift state in the high byte; -1. */
+int16_t VkKeyScanW(uint16_t c) {
+    uint32_t held = 0;
+    uint16_t vk;
+
+    if (c != 0u && c < 0x20u && c != 8u && c != 9u && c != 0x0Du && c != 0x1Bu) {
+        vk = con_key_of_char(c <= 26u ? c + 0x60u : c + 0x40u, &held);
+        return (int16_t)(vk | 0x200u | (held ? 0x100u : 0u));
+    }
+    vk = con_key_of_char(c, &held);
+    return vk ? (int16_t)(vk | (held ? 0x100u : 0u)) : (int16_t)-1;
+}
+
+/* Between a virtual key, its scan code and its character. */
+uint32_t MapVirtualKeyW(uint32_t code, uint32_t type) {
+    uint32_t vk;
+    uint16_t c;
+
+    switch (type) {
+        case 0u: case 4u:
+            return con_scan_of_key((uint16_t)code);
+        case 1u: case 3u:
+            for (vk = 1; vk < 256u; vk++) {
+                if (code != 0u && con_scan_of_key((uint16_t)vk) == code) {
+                    return vk;
+                }
+            }
+            return 0;
+        case 2u:
+            c = con_char_of_key((uint16_t)code, 0, 0);
+            return c >= 'a' && c <= 'z' ? c - 0x20u : c;
+        default:
+            return 0;
+    }
 }
 
 int vibeos_user32_main(uint64_t instance, uint32_t reason, void *reserved) {

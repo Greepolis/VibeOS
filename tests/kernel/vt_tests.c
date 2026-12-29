@@ -468,6 +468,45 @@ static int test_screen(void) {
     return 0;
 }
 
+/* Where the cursor ends after `s` on a screen of ten rows by twenty columns. */
+static int cursor_is(const char *s, uint32_t row, uint32_t col) {
+    vibeos_vt_cursor_t cur;
+
+    memset(&cur, 0, sizeof(cur));
+    for (; *s; s++) {
+        vibeos_vt_cursor_feed(&cur, *s, 10u, 20u);
+    }
+    if (cur.row != row || cur.col != col) {
+        printf("cursor at %u,%u, wanted %u,%u\n", (unsigned)cur.row, (unsigned)cur.col, (unsigned)row,
+               (unsigned)col);
+        return 0;
+    }
+    return 1;
+}
+
+/* The answers are xterm's to ESC [ 6 n after the same bytes, less one. */
+static int test_cursor(void) {
+    NEED(cursor_is("ab\r\nc", 1, 1), "cursor: text and a new line");
+    NEED(cursor_is("ab\nc", 1, 3), "cursor: a line feed keeps the column");
+    NEED(cursor_is("a\tb\t\t\t", 0, 19), "cursor: tabs stop at the last column");
+    NEED(cursor_is("abc\b\b\b\b", 0, 0), "cursor: back past the start");
+    NEED(cursor_is("01234567890123456789", 0, 19), "cursor: a full row holds it");
+    NEED(cursor_is("01234567890123456789x", 1, 1), "cursor: and the next character wraps");
+    NEED(cursor_is("01234567890123456789\r\n", 1, 0), "cursor: a full row and a new line are one line");
+    NEED(cursor_is("\x1b[10;3Hab\n\n", 9, 4), "cursor: the last row scrolls");
+    NEED(cursor_is("\x1b[5;7H\x1b[2A\x1b[3C\x1b[1;31mx\x1b[0m", 2, 10), "cursor: moves and a colour");
+    NEED(cursor_is("\x1b[99;99H", 9, 19), "cursor: past the edges");
+    NEED(cursor_is("\x1b[3;6r\x1b[6;4H\n\n", 5, 3), "cursor: the region's last row scrolls");
+    NEED(cursor_is("\x1b[3;6r\x1b[4;4H\x1b[9A", 2, 3), "cursor: up stops at the region");
+    NEED(cursor_is("\x1b[3;6r\x1b[9;4H\n\n\n", 9, 3), "cursor: under the region the screen's end stops it");
+    NEED(cursor_is("ab\x1b" "7\x1b[5;5H\x1b" "8", 0, 2), "cursor: saved and restored");
+    NEED(cursor_is("ab\x1b[?1049h\x1b[5;5Hzz\x1b[?1049l", 0, 2), "cursor: the alternate screen gives it back");
+    NEED(cursor_is("\xc3\xa8\xe4\xb8\xad", 0, 3), "cursor: one cell and two");
+    NEED(cursor_is("0123456789012345678\xe4\xb8\xad", 1, 2), "cursor: two cells do not split");
+    NEED(cursor_is("\x1b]0;a title\x07x", 0, 1), "cursor: a title draws nothing");
+    return 0;
+}
+
 int test_vt(void) {
-    return test_output() || test_input() || test_screen() || test_screen_full();
+    return test_output() || test_input() || test_cursor() || test_screen() || test_screen_full();
 }

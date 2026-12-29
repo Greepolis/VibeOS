@@ -1027,6 +1027,7 @@ int main(void) {
     t_random();
     ntrtl_run_ip();
     ntrtl_run_system();
+    ntrtl_run_console_input();
     printf("ntrtl: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

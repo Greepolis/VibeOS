@@ -64,6 +64,16 @@ static int ring_put(pty_ring_t *r, uint8_t c) {
     return 1;
 }
 
+/* A byte of the slave's output to the master, and the cursor with it; 0 when
+ * there is no room. Under the pair's lock. */
+static int pty_draw(pty_t *p, uint8_t c) {
+    if (!ring_put(&p->out, c)) {
+        return 0;
+    }
+    vibeos_term_drew(&p->term, (char)c);
+    return 1;
+}
+
 static int ring_get(pty_ring_t *r) {
     int c;
 
@@ -94,9 +104,9 @@ static void pty_echo(void *ctx, char c) {
 
     ks_lock(&p->lock, "pty");
     if (c == '\n') {
-        (void)ring_put(&p->out, '\r');
+        (void)pty_draw(p, '\r');
     }
-    (void)ring_put(&p->out, (uint8_t)c);
+    (void)pty_draw(p, (uint8_t)c);
     ks_unlock(&p->lock);
 }
 
@@ -104,9 +114,9 @@ static void pty_rub(void *ctx) {
     pty_t *p = ctx;
 
     ks_lock(&p->lock, "pty");
-    (void)ring_put(&p->out, '\b');
-    (void)ring_put(&p->out, ' ');
-    (void)ring_put(&p->out, '\b');
+    (void)pty_draw(p, '\b');
+    (void)pty_draw(p, ' ');
+    (void)pty_draw(p, '\b');
     ks_unlock(&p->lock);
 }
 
@@ -175,6 +185,7 @@ static long pty_wait(int nonblock, uint32_t mark) {
     if (ks_current() >= 0 && ks_signal_interrupts(ks_current())) {
         return -VIBEOS_RESTART_CALL;
     }
+    ks_wait_name(KS_WAIT_UNNAMED);
     ks_wait_event(mark, 0);
     return 1;
 }
@@ -185,7 +196,6 @@ static long master_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
 
     if (len == 0u) {
         return 0;
-    ks_wait_name(KS_WAIT_UNNAMED);
     }
     for (;;) {
         uint32_t mark = ks_wait_mark(), n = 0;
@@ -396,11 +406,11 @@ static long slave_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
             if (chunk[i] == '\n' && onlcr) {
                 put = PTY_RING - ring_used(&p->out) >= 2u;
                 if (put) {
-                    (void)ring_put(&p->out, '\r');
-                    (void)ring_put(&p->out, '\n');
+                    (void)pty_draw(p, '\r');
+                    (void)pty_draw(p, '\n');
                 }
             } else {
-                put = ring_put(&p->out, chunk[i]);
+                put = pty_draw(p, chunk[i]);
             }
             ks_unlock(&p->lock);
             if (put) {

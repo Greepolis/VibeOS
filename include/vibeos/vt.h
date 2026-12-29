@@ -76,6 +76,24 @@ typedef struct {
  * on is consumed and is VIBEOS_VT_NONE: it must not print. */
 vibeos_vt_op_t vibeos_vt_feed(vibeos_vt_t *vt, char c, uint32_t *n, uint32_t *m);
 
+/* Where the cursor of a terminal is, followed from what was written to it: the
+ * emulator that draws may be at the far end of a wire, and a program under
+ * Windows' console calls asks the console, not the wire (WO-114). xterm's rules:
+ * a row's last cell written leaves the cursor on it until the next character.
+ * Zeroed is home on a cleared screen, which is where a terminal starts. */
+typedef struct {
+    vibeos_vt_t vt;
+    uint32_t row, col;                 /* from zero */
+    uint32_t saved_row, saved_col;
+    uint32_t main_row, main_col;       /* the main screen's, under the alternate */
+    uint32_t top, bottom;              /* the region, one-based; 0 its default */
+    uint8_t wrap;                      /* the next character starts a row */
+    uint8_t alt;
+} vibeos_vt_cursor_t;
+
+/* One byte written to a terminal of `rows` by `cols`. */
+void vibeos_vt_cursor_feed(vibeos_vt_cursor_t *cur, char c, uint32_t rows, uint32_t cols);
+
 /* The longest a key can be as input: ESC [ 1 ; 8 D, and a little. */
 #define VIBEOS_KBD_MAX 8u
 

@@ -13,6 +13,8 @@
 
 /* ---- the terminal behind it (docs/shell/s1.md step 3; see vibeos/tty.h) ------------- */
 
+static vibeos_term_t g_console;
+
 /* What typing shows. Under the console lock, like every other writer: echoing
  * without it lets a character land in the middle of another core's write() -
  * which does not merely look untidy, it splits the markers the boot gate
@@ -24,8 +26,10 @@ static void con_echo(void *ctx, char c) {
     ks_con_user_bytes(1);
     if (c == '\n') {
         ks_con_putc('\r');
+        vibeos_term_drew(&g_console, '\r');
     }
     ks_con_putc(c);
+    vibeos_term_drew(&g_console, c);
     ks_con_user_bytes(0);
     ks_con_unlock();
     ks_console_echo(c);
@@ -36,6 +40,7 @@ static void con_rub(void *ctx) {
     ks_con_lock();
     ks_con_user_bytes(1);
     ks_con_puts("\b \b");
+    vibeos_term_drew(&g_console, '\b');
     ks_con_user_bytes(0);
     ks_con_unlock();
     ks_console_echo('\b');
@@ -209,8 +214,10 @@ static long console_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
             char c = chunk[k];
             if (c == '\n' && onlcr) {
                 ks_con_putc('\r');
+                vibeos_term_drew(&g_console, '\r');
             }
             ks_con_putc(c);
+            vibeos_term_drew(&g_console, c);
             ks_console_echo(c);
             held++;
             cut = held >= CON_HOLD_HARD || (held >= CON_HOLD_SOFT && c == '\n');

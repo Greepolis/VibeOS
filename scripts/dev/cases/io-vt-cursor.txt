@@ -1,0 +1,19 @@
+# The cursor a terminal is asked for (WO-114): caught by test_cursor in
+# tests/kernel/vt_tests.c on the host.
+#
+# Target source: kernel/io/vt.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/io/vt.c scripts/dev/cases/io-vt-cursor.txt build-gcc-Release
+
+### a full row wraps at once
+--- old
+        cur->col = cols - 1u;
+        cur->wrap = 1;
++++ new
+        cur->col = 0u;
+        cur_down(cur, rows);
+
+### the region's last row lets it out
+--- old
+    if (cur->row != cur_bottom(cur, rows) && cur->row + 1u < rows) {
++++ new
+    if (cur->row + 1u < rows) {

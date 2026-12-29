@@ -355,6 +355,8 @@ if(VIBEOS_BUILD_TESTS)
         tests/win/ntrtl_tests_ip.c
         tests/win/ntrtl_tests_sys.c
         tests/win/ntrtl_host.c
+        tests/win/con_input_tests.c
+        user/win/kernel32/con_input.c
         ${VIBEOS_NTRTL_CORE})
     target_include_directories(vibeos_ntrtl_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -1376,11 +1378,11 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             OUTPUT "${VIBEOS_WIN_DIR}/kernel32.dll"
             COMMAND "${VIBEOS_MINGW_GCC}" ${VIBEOS_WIN_FLAGS} -shared
                     -o "${VIBEOS_WIN_DIR}/kernel32.dll"
-                    "${VIBEOS_WIN_SRC}/kernel32/kernel32.c" "${VIBEOS_WIN_SRC}/kernel32/cmd_api.c" "${VIBEOS_WIN_SRC}/kernel32/oracle_api.c" "${VIBEOS_WIN_SRC}/kernel32/system_api.c" "${VIBEOS_WIN_SRC}/kernel32/sync_api.c" "${VIBEOS_WIN_SRC}/kernel32/pipe_api.c" "${VIBEOS_WIN_SRC}/kernel32/job_api.c" "${VIBEOS_WIN_SRC}/kernel32/fiber_api.c" "${VIBEOS_WIN_SRC}/kernel32/actctx.c" "${VIBEOS_WIN_SRC}/kernel32/pool_api.c" "${VIBEOS_WIN_SRC}/kernel32/timer_api.c" "${VIBEOS_WIN_SRC}/kernel32/profile_api.c" "${VIBEOS_WIN_SRC}/kernel32/toolhelp_api.c" "${VIBEOS_WIN_SRC}/kernel32/message_api.c"
+                    "${VIBEOS_WIN_SRC}/kernel32/kernel32.c" "${VIBEOS_WIN_SRC}/kernel32/cmd_api.c" "${VIBEOS_WIN_SRC}/kernel32/console_api.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/kernel32/oracle_api.c" "${VIBEOS_WIN_SRC}/kernel32/system_api.c" "${VIBEOS_WIN_SRC}/kernel32/sync_api.c" "${VIBEOS_WIN_SRC}/kernel32/pipe_api.c" "${VIBEOS_WIN_SRC}/kernel32/job_api.c" "${VIBEOS_WIN_SRC}/kernel32/fiber_api.c" "${VIBEOS_WIN_SRC}/kernel32/actctx.c" "${VIBEOS_WIN_SRC}/kernel32/pool_api.c" "${VIBEOS_WIN_SRC}/kernel32/timer_api.c" "${VIBEOS_WIN_SRC}/kernel32/profile_api.c" "${VIBEOS_WIN_SRC}/kernel32/toolhelp_api.c" "${VIBEOS_WIN_SRC}/kernel32/message_api.c"
                     "${VIBEOS_WIN_SRC}/kernel32/kernel32.def"
                     -e vibeos_kernel32_main -Wl,--image-base=0x8006000000
                     -L${VIBEOS_WIN_DIR} -lntdll
-            DEPENDS "${VIBEOS_WIN_SRC}/kernel32/kernel32.c" "${VIBEOS_WIN_SRC}/kernel32/cmd_api.c" "${VIBEOS_WIN_SRC}/kernel32/oracle_api.c" "${VIBEOS_WIN_SRC}/kernel32/system_api.c" "${VIBEOS_WIN_SRC}/kernel32/sync_api.c" "${VIBEOS_WIN_SRC}/kernel32/pipe_api.c" "${VIBEOS_WIN_SRC}/kernel32/job_api.c" "${VIBEOS_WIN_SRC}/kernel32/fiber_api.c" "${VIBEOS_WIN_SRC}/kernel32/actctx.c" "${VIBEOS_WIN_SRC}/kernel32/pool_api.c" "${VIBEOS_WIN_SRC}/kernel32/timer_api.c" "${VIBEOS_WIN_SRC}/kernel32/profile_api.c" "${VIBEOS_WIN_SRC}/kernel32/toolhelp_api.c" "${VIBEOS_WIN_SRC}/kernel32/message_api.c"
+            DEPENDS "${VIBEOS_WIN_SRC}/kernel32/kernel32.c" "${VIBEOS_WIN_SRC}/kernel32/cmd_api.c" "${VIBEOS_WIN_SRC}/kernel32/console_api.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/include/vibeos_con_input.h" "${VIBEOS_WIN_SRC}/kernel32/oracle_api.c" "${VIBEOS_WIN_SRC}/kernel32/system_api.c" "${VIBEOS_WIN_SRC}/kernel32/sync_api.c" "${VIBEOS_WIN_SRC}/kernel32/pipe_api.c" "${VIBEOS_WIN_SRC}/kernel32/job_api.c" "${VIBEOS_WIN_SRC}/kernel32/fiber_api.c" "${VIBEOS_WIN_SRC}/kernel32/actctx.c" "${VIBEOS_WIN_SRC}/kernel32/pool_api.c" "${VIBEOS_WIN_SRC}/kernel32/timer_api.c" "${VIBEOS_WIN_SRC}/kernel32/profile_api.c" "${VIBEOS_WIN_SRC}/kernel32/toolhelp_api.c" "${VIBEOS_WIN_SRC}/kernel32/message_api.c"
                     "${VIBEOS_WIN_SRC}/kernel32/kernel32.def"
                     "${VIBEOS_WIN_SRC}/include/vibeos_ntdll.h" "${VIBEOS_WIN_DIR}/libntdll.a"
                     "${CMAKE_CURRENT_SOURCE_DIR}/include/vibeos/nt_layout.h"
@@ -1423,11 +1425,11 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             OUTPUT "${VIBEOS_WIN_DIR}/user32.dll" "${VIBEOS_WIN_DIR}/libvibeos_user32.a"
             COMMAND "${VIBEOS_MINGW_GCC}" ${VIBEOS_WIN_FLAGS} -shared
                     -o "${VIBEOS_WIN_DIR}/user32.dll"
-                    "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
+                    "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
                     -e vibeos_user32_main -Wl,--image-base=0x8009000000
                     -L${VIBEOS_WIN_DIR} -lntdll -l:libvibeos_gdi32.a
                     -Wl,--out-implib=${VIBEOS_WIN_DIR}/libvibeos_user32.a
-            DEPENDS "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
+            DEPENDS "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
                     "${VIBEOS_WIN_SRC}/include/vibeos_ntdll.h" "${VIBEOS_WIN_DIR}/libntdll.a"
                     "${VIBEOS_WIN_DIR}/libvibeos_gdi32.a"
             COMMENT "Building our user32.dll with mingw-w64"

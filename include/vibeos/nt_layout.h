@@ -455,7 +455,7 @@ typedef struct {
  * Windows' kernel32 asks condrv with ioctls; this kernel has no
  * NtDeviceIoControlFile, so the class stands in as the random one does
  * (WO-110). Queried: the input mode's three bits a terminal has, the bytes a
- * read would get now, and the window's size. Set: the input mode, which
+ * read would get now, the window's size and the cursor. Set: the input mode, which
  * becomes the terminal's modes. A description that is not a terminal is
  * STATUS_INVALID_HANDLE, which kernel32 turns into "not a console". */
 #define VIBEOS_NT_FILE_VIBEOS_CONSOLE 0xF001u
@@ -467,7 +467,8 @@ typedef struct {
     uint32_t pending;   /* bytes a read gets without waiting */
     uint16_t rows;
     uint16_t cols;
-    uint32_t pad;
+    uint16_t cursor_col;   /* from zero, by what was written (WO-114) */
+    uint16_t cursor_row;
 } vibeos_nt_console_info_t;
 
 /* MEMORY_BASIC_INFORMATION, NtQueryVirtualMemory's MemoryBasicInformation

@@ -18,6 +18,7 @@
 typedef int32_t BOOL32;
 
 #define WAIT_FAILED          0xFFFFFFFFu
+#define WAIT_TIMEOUT_        0x102u
 #define INFINITE_MS          0xFFFFFFFFu
 #define INVALID_HANDLE       ((uint64_t)-1)
 
@@ -72,7 +73,10 @@ uint32_t GetCurrentThreadId(void) {
 
 /* The calling fiber's storage is given to its callbacks first, as a thread's
  * end gives it. */
+void vibeos_k32_console_done(void);   /* console_api.c */
+
 __attribute__((noreturn)) void ExitProcess(uint32_t code) {
+    vibeos_k32_console_done();
     LdrShutdownProcess();   /* what the callbacks may ask (RtlDllShutdownInProgress) */
     RtlProcessFlsData((void *)(uintptr_t)vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_FLS_SLOTS), 1u);
     (void)NtTerminateProcess(VIBEOS_NT_CURRENT_PROCESS, code);
@@ -618,7 +622,7 @@ static int console_name(const uint16_t *s) {
 uint32_t GetFileType(uint64_t h);
 uint64_t GetStdHandle(uint32_t which);
 
-void vibeos_k32_console_input(uint64_t h, int input);   /* cmd_api.c */
+void vibeos_k32_console_input(uint64_t h, int input);   /* console_api.c */
 
 uint64_t CreateFileW(const uint16_t *name, uint32_t access, uint32_t share, const void *sa,
                      uint32_t disposition, uint32_t flags, uint64_t template_file);
@@ -648,7 +652,7 @@ static uint64_t open_console(const uint16_t *name, int inherit) {
         fail(st);
         return INVALID_HANDLE;
     }
-    /* Its mode is the input's or the screen's (cmd_api.c), said for every
+    /* Its mode is the input's or the screen's (console_api.c), said for every
      * open: a closed CONIN$'s number comes back as the next CONOUT$, and
      * crossterm's VT-processing bit then turned the terminal's echo back on. */
     vibeos_k32_console_input(h, console_name(name) == 1);
@@ -800,8 +804,27 @@ static uint32_t waited(NTSTATUS_T st) {
     return st;
 }
 
-int vibeos_k32_console_has_events(uint64_t h);   /* cmd_api.c */
+int vibeos_k32_console_has_events(uint64_t h);   /* console_api.c */
 uint64_t vibeos_k32_console_event(uint64_t h);
+uint32_t vibeos_k32_console_slice(uint64_t h, uint32_t ms);
+
+/* A wait for any of `h`, the last of them the event of the console at `con`.
+ * In pieces, when the console's program asked for the window's changes. */
+static uint32_t wait_with_console(uint32_t count, const uint64_t *h, uint32_t con, uint32_t ms, BOOL32 alertable) {
+    for (;;) {
+        uint32_t piece = vibeos_k32_console_slice(h[con], ms), r;
+        int64_t t;
+
+        r = waited(NtWaitForMultipleObjects(count, h, 1u, alertable ? 1u : 0u, interval(piece, &t)));
+        if (r != WAIT_TIMEOUT_ || piece == ms) {
+            return r == count - 1u ? con : r;
+        }
+        ms = ms == 0xFFFFFFFFu ? ms : ms - piece;
+        if (vibeos_k32_console_has_events(h[con])) {
+            return con;
+        }
+    }
+}
 
 uint32_t WaitForSingleObjectEx(uint64_t h, uint32_t ms, BOOL32 alertable) {
     uint64_t both[2];
@@ -812,11 +835,8 @@ uint32_t WaitForSingleObjectEx(uint64_t h, uint32_t ms, BOOL32 alertable) {
     }
     both[1] = vibeos_k32_console_event(h);
     if (both[1] != 0u) {
-        uint32_t r;
-
         both[0] = h;
-        r = waited(NtWaitForMultipleObjects(2, both, 1u, alertable ? 1u : 0u, interval(ms, &t)));
-        return r == 1u ? 0u : r;
+        return wait_with_console(2, both, 0, ms, alertable);
     }
     return waited(NtWaitForSingleObject(h, alertable ? 1u : 0u, interval(ms, &t)));
 }
@@ -839,15 +859,14 @@ uint32_t WaitForMultipleObjectsEx(uint32_t count, const uint64_t *handles, BOOL3
      * for all of them, or with no room for one more, asks the terminal alone. */
     for (i = 0; !all && i < count && count < 64u; i++) {
         uint64_t more[64], ev = vibeos_k32_console_event(handles[i]);
-        uint32_t k, r;
+        uint32_t k;
 
         if (ev != 0u) {
             for (k = 0; k < count; k++) {
                 more[k] = handles[k];
             }
             more[count] = ev;
-            r = waited(NtWaitForMultipleObjects(count + 1u, more, 1u, alertable ? 1u : 0u, interval(ms, &t)));
-            return r == count ? i : r;
+            return wait_with_console(count + 1u, more, i, ms, alertable);
         }
     }
     return waited(NtWaitForMultipleObjects(count, handles, all ? 0u : 1u, alertable ? 1u : 0u,

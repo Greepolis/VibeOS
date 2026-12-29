@@ -1408,7 +1408,7 @@ static uint32_t nt_console_query(vibeos_file_t *f, uint8_t *b) {
     put32(b, 0u, ci.mode);
     put32(b, 4u, ci.pending);
     put32(b, 8u, (uint32_t)ci.rows | ((uint32_t)ci.cols << 16));
-    put32(b, 12u, 0u);
+    put32(b, 12u, vibeos_term_cursor(t));   /* column, then row, as declared */
     return VIBEOS_STATUS_SUCCESS;
 }
 

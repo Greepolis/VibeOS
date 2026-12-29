@@ -81,5 +81,6 @@ static inline void ustr(vibeos_ustring_t *u, vibeos_wchar_t *buf, const char *s)
 
 void ntrtl_run_ip(void);
 void ntrtl_run_system(void);
+void ntrtl_run_console_input(void);
 
 #endif
