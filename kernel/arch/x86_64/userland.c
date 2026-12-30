@@ -545,6 +545,7 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
     if (hw_smp_bringup()) {
         hw_firmware_memory_give(g_saved_boot_info);
     }
+    hw_kernel_map_report();
 
     /* Wait for the spawned tasks to finish before the kernel task goes on to
      * the console (init-style child reaping). The kernel task is preempted

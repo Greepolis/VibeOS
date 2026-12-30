@@ -284,6 +284,7 @@ static int unshare_low(vibeos_vmspace_t *as, uint64_t va, uint64_t **out_pt) {
     }
 
     if ((pd[pdi] & PTE_PRESENT) == 0u || (pd[pdi] & PTE_PS) != 0u) {
+        const uint64_t nx = pd[pdi] & PTE_NX;
         uint64_t region = ((uint64_t)gi << 30) | ((uint64_t)pdi << 21);
         uint64_t page = g_be.alloc_table();
         uint64_t *priv;
@@ -296,11 +297,11 @@ static int unshare_low(vibeos_vmspace_t *as, uint64_t va, uint64_t **out_pt) {
             return -1;
         }
         for (i = 0; i < 512u; i++) {
-            /* Same physical address, same supervisor-only access, finer
-             * granularity. No PTE_USER: this is still the kernel's memory. And
+            /* Same physical address, same supervisor-only access and as little
+             * executable (M-207), finer granularity. No PTE_USER: this is still the kernel's memory. And
              * no ownership bit: the kernel did not get these frames from this
              * address space and must not lose them when it dies. */
-            priv[i] = (region + (uint64_t)i * 4096ull) | PTE_PRESENT | PTE_WRITE;
+            priv[i] = (region + (uint64_t)i * 4096ull) | PTE_PRESENT | PTE_WRITE | nx;
         }
         pd[pdi] = (page & PTE_ADDR_MASK) | PTE_PRESENT | PTE_WRITE | PTE_USER;
         *out_pt = priv;

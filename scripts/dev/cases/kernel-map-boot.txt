@@ -1,0 +1,21 @@
+# What the kernel can write it cannot run (M-207, #330).
+#
+# Target source: kernel/arch/x86_64/mm_bridge.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh" python3 scripts/dev/sabotage.py kernel/arch/x86_64/mm_bridge.c scripts/dev/cases/kernel-map-boot.txt
+#
+# Each expects kernel_map_writable_and_executable. A core left without EFER.NXE
+# by the trampoline is no case here: it faults before it can say anything.
+
+### the kernel's code can be written
+--- old
+        return phys | PTE_PRESENT;
+    }
++++ new
+        return phys | PTE_PRESENT | PTE_WRITE;
+    }
+
+### the page the cores start on stays writable and executable
+--- old
+| PTE_PRESENT | (all_up ? PTE_WRITE | PTE_NX : 0u);
++++ new
+| PTE_PRESENT | (all_up ? PTE_WRITE : 0u);

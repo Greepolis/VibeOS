@@ -1070,6 +1070,10 @@ uint32_t hw_pci_cfg_read(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off);
 void hw_pci_cfg_write(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off, uint32_t val);
 void *hw_alloc_pages_contig_unzeroed(uint32_t count);   /* every byte written first (#164) */
 void hw_enable_paging(void);
+void hw_enable_nx(void);            /* EFER.NXE, before any table that says no-execute */
+void hw_trampoline_open(void);      /* around starting the other cores (M-207) */
+void hw_trampoline_close(int all_up);
+void hw_kernel_map_report(void);    /* one line, the gate's */
 void hw_pmm_bringup(const vibeos_boot_info_t *boot_info);
 void hw_firmware_memory_give(const vibeos_boot_info_t *boot_info);
 void hw_tlbq_help_quiesce(void);

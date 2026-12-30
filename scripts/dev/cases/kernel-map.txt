@@ -1,0 +1,10 @@
+# The kernel's pages in a program's low window stay no-execute (M-207).
+#
+# Target source: kernel/mm/vmspace.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/mm/vmspace.c scripts/dev/cases/kernel-map.txt build-gcc-Release
+
+### a split leaf forgets it was not executable
+--- old
+        const uint64_t nx = pd[pdi] & PTE_NX;
++++ new
+        const uint64_t nx = 0u;

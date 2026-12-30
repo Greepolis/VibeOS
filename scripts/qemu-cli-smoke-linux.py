@@ -2839,6 +2839,14 @@ def main():
             if mhd is None or int(mhd.group(1), 16) != 1 or \
                     int(mhd.group(2), 16) != EXPECTED_CPUS or int(mhd.group(3), 16) != EXPECTED_CPUS:
                 problems.append("cpu_hardening_off")
+            # What the kernel can write it cannot run, and its code it cannot
+            # write (M-207): the tables say so, and the processor heeds them.
+            mkm = re.search(r"\[HW\] KERNEL_MAP MUSTBEZERO written_and_run=0x([0-9a-f]{16}) "
+                            r"run_outside_code=0x([0-9a-f]{16}) not_enforced=0x([0-9a-f]{16}) "
+                            r"code_pages=0x([0-9a-f]{16}) constant_pages=0x([0-9a-f]{16})", text)
+            if mkm is None or any(int(mkm.group(i), 16) != 0 for i in (1, 2, 3)) or \
+                    int(mkm.group(4), 16) == 0 or int(mkm.group(5), 16) == 0:
+                problems.append("kernel_map_writable_and_executable")
             # kept_for_mount_lock (M-146's guard) is reported and not asserted.
             # It was, for a day: five to twelve on each of six local boots run
             # three at a time, and zero on every single boot CI ran - a tick

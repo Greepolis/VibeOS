@@ -1491,23 +1491,26 @@ void hw_cr0_setup(void) {
     vibeos_x86_64_serial_unlock();
 }
 
+/* EFER.NXE (M-036). PTE_NX is a reserved bit - a page fault on first touch -
+ * unless the core has it enabled, and the kernel's own map carries it (M-207):
+ * the first core comes through here before it loads that map, the others have it
+ * from the trampoline, which found out that they can by this core having it. */
+void hw_enable_nx(void) {
+    uint32_t eax = 0x80000001u, ebx = 0, ecx = 0, edx = 0;
+
+    __asm__ __volatile__("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+    if ((edx & (1u << 20)) == 0u) {
+        hw_panic("cpu has no NX: cannot enforce PROT_EXEC");
+    }
+    hw_wrmsr(MSR_EFER, hw_rdmsr(MSR_EFER) | (1ull << 11));
+}
+
 /* Enable the `syscall`/`sysret` fast path. STAR selects the CS/SS pairs:
  * SYSCALL loads kernel CS=0x08 (SS=0x10); SYSRET loads user CS=0x20|3 and
  * SS=0x18|3 from base 0x10 - which matches the data-then-code user GDT order. */
 void hw_enable_syscall(void) {
-    /* NXE as well as SCE (M-036). PTE_NX in a user leaf is a reserved bit - a
-     * page fault on first touch - unless the core has it enabled, and firmware
-     * leaves it enabled on the bootstrap processor but the application-processor
-     * trampoline does not. Every core comes through here before it loads an
-     * address space that carries the bit. */
-    {
-        uint32_t eax = 0x80000001u, ebx = 0, ecx = 0, edx = 0;
-        __asm__ __volatile__("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
-        if ((edx & (1u << 20)) == 0u) {
-            hw_panic("cpu has no NX: cannot enforce PROT_EXEC");
-        }
-    }
-    hw_wrmsr(MSR_EFER, hw_rdmsr(MSR_EFER) | 1ull | (1ull << 11));     /* SCE | NXE */
+    hw_enable_nx();
+    hw_wrmsr(MSR_EFER, hw_rdmsr(MSR_EFER) | 1ull);     /* SCE */
     hw_wrmsr(MSR_STAR, ((uint64_t)0x10 << 48) | ((uint64_t)0x08 << 32));
     hw_wrmsr(MSR_LSTAR, (uint64_t)(uintptr_t)vibeos_x86_64_syscall_entry);
     /* The flags `syscall` clears: IF, and every one the program could set to

@@ -17,6 +17,8 @@ SECTIONS
         KEEP(*(.text))
         *(.text.*)
     } :text
+    . = ALIGN(4096);
+    __kernel_text_end = .;      /* up to here read and run, nothing else (hw_enable_paging) */
 
     .rodata ALIGN(4096) : {
         *(.rodata)
@@ -39,6 +41,9 @@ SECTIONS
         KEEP(*(vibeos_fs_drivers))
         __stop_vibeos_fs_drivers = .;
     } :rodata
+
+    . = ALIGN(4096);
+    __kernel_rodata_end = .;    /* up to here read; from here on read and written */
 
     .data ALIGN(4096) : {
         *(.data)

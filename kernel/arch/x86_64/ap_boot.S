@@ -59,7 +59,8 @@ ap_pm32:
 
     movl    $0xC0000080, %ecx       /* IA32_EFER */
     rdmsr
-    orl     $0x100, %eax            /* LME */
+    orl     $0x900, %eax            /* LME, and NXE: the kernel's map says no-execute,
+                                     * a reserved bit to a core without it (M-207) */
     wrmsr
 
     movl    %cr0, %eax

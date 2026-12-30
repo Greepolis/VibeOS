@@ -107,7 +107,7 @@ static int setup(int with_low_window) {
         /* 2 MiB identity leaves, present and writable and supervisor-only -
          * the shape that a teardown deciding ownership by inspection used to
          * mistake for user pages. */
-        shared_pd0()[i] = ((uint64_t)i << 21) | 1ull | 2ull | (1ull << 7);
+        shared_pd0()[i] = ((uint64_t)i << 21) | 1ull | 2ull | (1ull << 7) | (1ull << 63);
     }
     shared_pdpt()[0] = SHARED_PD0_PHYS | 1ull | 2ull;
 
@@ -288,7 +288,11 @@ int test_vmspace(void) {
     {
         uint64_t *e = vibeos_vmspace_entry(&as, 0x401000ull);
 
-        if (!e || !(*e & 1ull) || vibeos_vmspace_protect(&as, 0x401000ull, VIBEOS_PROT_READ | VIBEOS_PROT_USER) == 0 ||
+        if (!e || !(*e >> 63)) {
+            printf("FAIL:the kernel's page beside a program's became executable\n");
+            goto fail;
+        }
+        if (!(*e & 1ull) || vibeos_vmspace_protect(&as, 0x401000ull, VIBEOS_PROT_READ | VIBEOS_PROT_USER) == 0 ||
             vibeos_vmspace_set_copied(&as, 0x401000ull, 1, 0) == 0 || (*e & 4ull)) {
             printf("FAIL:a program was given the kernel's identity map\n");
             goto fail;
@@ -305,7 +309,7 @@ int test_vmspace(void) {
     /* The shared tables were copied, not modified: the kernel's originals are
      * untouched, and the copy still identity-maps everything except the one
      * page the process asked for. */
-    if (shared_pd0()[2] != ((2ull << 21) | 1ull | 2ull | (1ull << 7))) {
+    if (shared_pd0()[2] != ((2ull << 21) | 1ull | 2ull | (1ull << 7) | (1ull << 63))) {
         printf("FAIL:the shared page directory was modified in place\n");
         goto fail;
     }

@@ -42,9 +42,9 @@
 
 ### the identity split marks the kernel's own entries as the process's
 --- old
-            priv[i] = (region + (uint64_t)i * 4096ull) | PTE_PRESENT | PTE_WRITE;
+            priv[i] = (region + (uint64_t)i * 4096ull) | PTE_PRESENT | PTE_WRITE | nx;
 +++ new
-            priv[i] = (region + (uint64_t)i * 4096ull) | PTE_PRESENT | PTE_WRITE | VIBEOS_PTE_OWNED;
+            priv[i] = (region + (uint64_t)i * 4096ull) | PTE_PRESENT | PTE_WRITE | VIBEOS_PTE_OWNED | nx;
 
 # All six are in kernel/mm/vmspace.c, and all six are caught by the host tests
 # and the torture run rather than by a boot. That is the point of the phase:

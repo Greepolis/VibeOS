@@ -71,6 +71,8 @@
 /* kernel.ld: the whole loaded image, text through bss, page-aligned. */
 extern const char __kernel_image_start[];
 extern const char __kernel_image_end[];
+extern const char __kernel_text_end[];
+extern const char __kernel_rodata_end[];
 
 /* Used above their definitions. */
 static void hw_tlb_shootdown(uint64_t cr3);
@@ -151,6 +153,14 @@ int hw_kstack_guard_hit(uint64_t va) {
     return off < (uint64_t)VIBEOS_HW_KSTACK_GUARD * 4096ull;
 }
 static uint64_t g_pd[VIBEOS_HW_IDENTITY_GIB][512] __attribute__((aligned(4096)));
+
+/* The parts of the identity map finer than 2 MiB (M-207): the first two
+ * megabytes, for the page the other cores start on, and the kernel's code and
+ * constants. Shared with every address space as the directories are. */
+#define HW_IMAGE_PTS 4u
+#define HW_TRAMPOLINE_PAGE 8u       /* 0x8000, ap_boot.S */
+static uint64_t g_low_pt[512] __attribute__((aligned(4096)));
+static uint64_t g_image_pt[HW_IMAGE_PTS][512] __attribute__((aligned(4096)));
 
 /* ---- Page pool + per-process address spaces ------------------------------ */
 
@@ -2266,17 +2276,51 @@ void hw_aspace_destroy_why(vibeos_hw_aspace_t *as, const char *why) {
 }
 
 /* Build the kernel's page tables: identity-map the first N GiB with 2 MiB
- * supervisor pages (US=0) and switch CR3 to them. */
+ * supervisor pages (US=0) and switch CR3 to them. What can be written cannot be
+ * run (M-207): only the kernel's own code is executable, and it and the
+ * constants after it are read-only - so the image has 4 KiB pages up to the end
+ * of those. */
+static uint64_t hw_identity_page(uint64_t phys) {
+    if (phys >= (uint64_t)(uintptr_t)__kernel_image_start && phys < (uint64_t)(uintptr_t)__kernel_text_end) {
+        return phys | PTE_PRESENT;
+    }
+    if (phys >= (uint64_t)(uintptr_t)__kernel_text_end && phys < (uint64_t)(uintptr_t)__kernel_rodata_end) {
+        return phys | PTE_PRESENT | PTE_NX;
+    }
+    return phys | PTE_PRESENT | PTE_WRITE | PTE_NX;
+}
+
+static void hw_identity_split(uint64_t *pt, uint64_t phys) {
+    uint32_t i;
+
+    for (i = 0; i < 512u; i++) {
+        pt[i] = hw_identity_page(phys + (uint64_t)i * 4096ull);
+    }
+    g_pd[phys / 0x40000000ull][(phys % 0x40000000ull) / 0x200000ull] =
+        (uint64_t)(uintptr_t)pt | PTE_PRESENT | PTE_WRITE;
+}
+
 void hw_enable_paging(void) {
+    const uint64_t image = (uint64_t)(uintptr_t)__kernel_image_start & ~0x1FFFFFull;
+    const uint64_t image_ro = (uint64_t)(uintptr_t)__kernel_rodata_end;
     uint32_t g, e;
+
+    hw_enable_nx();
+    if (image == 0u || image_ro > image + (uint64_t)HW_IMAGE_PTS * 0x200000ull) {
+        hw_panic("the kernel's code and constants do not fit the tables that protect them");
+    }
 
     vibeos_x86_64_serial_puts("[HW] building kernel page tables (identity 4GiB, supervisor-only)\n");
     for (g = 0; g < VIBEOS_HW_IDENTITY_GIB; g++) {
         for (e = 0; e < 512u; e++) {
             uint64_t phys = ((uint64_t)g * 0x40000000ull) + ((uint64_t)e * 0x200000ull);
-            g_pd[g][e] = phys | PTE_PRESENT | PTE_WRITE | PTE_PS;
+            g_pd[g][e] = phys | PTE_PRESENT | PTE_WRITE | PTE_PS | PTE_NX;
         }
         g_pdpt[g] = (uint64_t)(uintptr_t)&g_pd[g][0] | PTE_PRESENT | PTE_WRITE;
+    }
+    hw_identity_split(g_low_pt, 0);
+    for (e = 0; e < HW_IMAGE_PTS && image + (uint64_t)e * 0x200000ull < image_ro; e++) {
+        hw_identity_split(g_image_pt[e], image + (uint64_t)e * 0x200000ull);
     }
     /* The kernel stacks' region (M-108): built now, before any address space
      * exists, because a process that maps in the low window takes a private
@@ -2294,6 +2338,67 @@ void hw_enable_paging(void) {
     vibeos_x86_64_serial_puts("[HW] CR3 loaded with kernel-owned tables: 0x");
     vibeos_x86_64_serial_print_hex(hw_read_cr3());
     vibeos_x86_64_serial_puts("\n[HW] PAGING_OK (kernel tables, user pages isolated)\n");
+}
+
+/* The page the other cores start on is written by this core and run by them:
+ * both only while they are being started. A core that did not answer may still
+ * be on it, so then it stays executable and stops being written. */
+void hw_trampoline_open(void) {
+    g_low_pt[HW_TRAMPOLINE_PAGE] = (HW_TRAMPOLINE_PAGE * 4096ull) | PTE_PRESENT | PTE_WRITE;
+    hw_write_cr3(hw_read_cr3());
+}
+
+void hw_trampoline_close(int all_up) {
+    g_low_pt[HW_TRAMPOLINE_PAGE] = (HW_TRAMPOLINE_PAGE * 4096ull) | PTE_PRESENT | (all_up ? PTE_WRITE | PTE_NX : 0u);
+    hw_write_cr3(hw_read_cr3());
+}
+
+/* What the kernel's map allows, read back from the tables the processors use, and
+ * whether this one holds the kernel to it: without CR0.WP ring 0 writes to a
+ * read-only page all the same. A store tried here would not do: a fault on a
+ * kernel address stops the machine, inside the fault-tolerant copy too. */
+void hw_kernel_map_report(void) {
+    const uint64_t text_end = (uint64_t)(uintptr_t)__kernel_text_end;
+    uint64_t both = 0, run_outside = 0, code = 0, constants = 0;
+    uint32_t g, e, i;
+    uint64_t cr0;
+
+    for (g = 0; g < 512u; g++) {
+        const uint64_t *pd = (const uint64_t *)(uintptr_t)(g_pdpt[g] & 0x000FFFFFFFFFF000ull);
+
+        for (e = 0; (g_pdpt[g] & PTE_PRESENT) != 0u && e < 512u; e++) {
+            const uint64_t large = pd[e] & PTE_PS;
+            const uint64_t *pt = large ? &pd[e] : (const uint64_t *)(uintptr_t)(pd[e] & 0x000FFFFFFFFFF000ull);
+
+            for (i = 0; (pd[e] & PTE_PRESENT) != 0u && i < (large ? 1u : 512u); i++) {
+                const uint64_t at = ((uint64_t)g << 30) + ((uint64_t)e << 21) + ((uint64_t)i << 12);
+
+                if ((pt[i] & PTE_PRESENT) == 0u) {
+                    continue;
+                }
+                both += (pt[i] & (PTE_WRITE | PTE_NX)) == PTE_WRITE;
+                constants += (pt[i] & (PTE_WRITE | PTE_NX)) == PTE_NX;
+                if ((pt[i] & PTE_NX) == 0u) {
+                    code++;
+                    run_outside += at < (uint64_t)(uintptr_t)__kernel_image_start || at >= text_end;
+                }
+            }
+        }
+    }
+    __asm__ __volatile__("mov %%cr0, %0" : "=r"(cr0));
+    vibeos_x86_64_serial_lock();
+    vibeos_x86_64_serial_puts("[HW] KERNEL_MAP MUSTBEZERO written_and_run=0x");
+    vibeos_x86_64_serial_print_hex(both);
+    vibeos_x86_64_serial_puts(" run_outside_code=0x");
+    vibeos_x86_64_serial_print_hex(run_outside);
+    vibeos_x86_64_serial_puts(" not_enforced=0x");
+    vibeos_x86_64_serial_print_hex((cr0 >> 16) & 1u ? 0u : 1u);
+    vibeos_x86_64_serial_puts(" code_pages=0x");
+    vibeos_x86_64_serial_print_hex(code);
+    vibeos_x86_64_serial_puts(" constant_pages=0x");
+    vibeos_x86_64_serial_print_hex(constants);
+    vibeos_x86_64_serial_puts("\n");
+    vibeos_x86_64_serial_unlock();
 }
 
 /* Mark an identity-mapped physical range uncacheable.

@@ -217,6 +217,7 @@ int hw_smp_bringup(void) {
     uint32_t count = vibeos_x86_64_acpi_cpu_count();
     uint32_t bsp_id = g_cpus[0].lapic_id;
     uint32_t i, others = 0;
+    int all_up = 1;
     uint32_t ids[VIBEOS_HW_MAX_CPUS];
 
     if (!g_apic_mode || count <= 1u) {
@@ -236,10 +237,12 @@ int hw_smp_bringup(void) {
             ids[others++] = vibeos_x86_64_acpi_lapic_id(i);
         }
     }
+    hw_trampoline_open();
     vibeos_x86_64_smp_init_cpus(ids, others);
     for (i = 0; i < count; i++) {
         uint32_t id = vibeos_x86_64_acpi_lapic_id(i);
         uint32_t slot = g_cpu_online_count;
+
         if (id == bsp_id || slot >= VIBEOS_HW_MAX_CPUS) {
             continue;
         }
@@ -263,9 +266,11 @@ int hw_smp_bringup(void) {
             vibeos_x86_64_serial_print_hex(id);
             vibeos_x86_64_serial_puts("\n");
             vibeos_x86_64_serial_unlock();
+            all_up = 0;
             break;
         }
     }
+    hw_trampoline_close(all_up);
 
     vibeos_x86_64_serial_lock();
     hw_hardening_report();
