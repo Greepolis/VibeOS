@@ -205,7 +205,8 @@ int test_ptimer(void) {
            vibeos_ptimer_create(61, VIBEOS_PCLOCK_REAL, VIBEOS_PTIMER_SIGNAL, 0, 0, 14, 0, &a) == 0,
            "a process stops at its share of POSIX timers, keeps its interval timers, and others go on");
 
-    /* More timers due at once than one tick fires: the rest a tick later. */
+    /* More timers due at once than the batch holds: all of them, that tick. Left
+     * for the next, a one-shot on CPU time never fired (#321). */
     vibeos_ptimer_reset();
     clear();
     for (i = 0; i < 40u; i++) {
@@ -217,8 +218,18 @@ int test_ptimer(void) {
     vibeos_ptimer_tick(2, record);
     t = g_nfires;
     vibeos_ptimer_tick(3, record);
-    vibeos_ptimer_tick(4, record);
-    expect(t > 0u && t < 40u && g_nfires == 40u, "every timer fires, in batches, none lost");
+    expect(t == 40u && g_nfires == 40u, "every timer fires, in batches, none lost");
+    vibeos_ptimer_reset();
+    clear();
+    for (i = 0; i < VIBEOS_PTIMER_PER_PROCESS; i++) {
+        (void)vibeos_ptimer_create(60, VIBEOS_PCLOCK_PROCESS_CPU, VIBEOS_PTIMER_SIGNAL, 0, 0, 14, 0, &a);
+        (void)vibeos_ptimer_set(60, a, 1, i % 2u, 0, 0, &left, &iv);
+    }
+    vibeos_ptimer_charge(60, 60, 1, record);
+    t = g_nfires;
+    vibeos_ptimer_charge(60, 60, 1, record);
+    expect(t == VIBEOS_PTIMER_PER_PROCESS && g_nfires == t + t / 2u,
+           "CPU timers past the batch fire too, and the periodic ones again");
 
     /* With no lock registered, every call is counted. */
     {

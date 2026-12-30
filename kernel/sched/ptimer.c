@@ -365,14 +365,17 @@ static void deliver(vibeos_ptimer_fire_t *f, uint32_t n, vibeos_ptimer_fire_fn f
 
 void vibeos_ptimer_tick(uint64_t now, vibeos_ptimer_fire_fn fire) {
     vibeos_ptimer_fire_t f[PT_BATCH];
-    uint32_t i, n = 0;
-    int disarmed = 0;
+    uint32_t i = 0, n;
+    int disarmed;
 
     if (g_real_armed == 0u) {
         return;
     }
+again:
+    n = 0;
+    disarmed = 0;
     lock();
-    for (i = 0; i < VIBEOS_PTIMER_MAX && n < PT_BATCH; i++) {
+    for (; i < VIBEOS_PTIMER_MAX && n < PT_BATCH; i++) {
         pt_t *e = &g_pt[i];
 
         if (!e->used || e->clock != VIBEOS_PCLOCK_REAL || e->expires == 0u || e->expires > now) {
@@ -401,17 +404,22 @@ void vibeos_ptimer_tick(uint64_t now, vibeos_ptimer_fire_fn fire) {
     }
     unlock();
     deliver(f, n, fire);
+    if (i < VIBEOS_PTIMER_MAX) {
+        goto again;     /* the rest of the table, with the batch free again (#321) */
+    }
 }
 
 void vibeos_ptimer_charge(uint32_t tgid, uint32_t tid, int user, vibeos_ptimer_fire_fn fire) {
     vibeos_ptimer_fire_t f[PT_BATCH];
-    uint32_t i, n = 0;
+    uint32_t i = 0, n;
 
     if (g_charged_armed == 0u) {
         return;
     }
+again:
+    n = 0;
     lock();
-    for (i = 0; i < VIBEOS_PTIMER_MAX; i++) {
+    for (; i < VIBEOS_PTIMER_MAX && n < PT_BATCH; i++) {
         pt_t *e = &g_pt[i];
         int counts;
 
@@ -429,17 +437,16 @@ void vibeos_ptimer_charge(uint32_t tgid, uint32_t tid, int user, vibeos_ptimer_f
             continue;
         }
         if (e->notify != VIBEOS_PTIMER_NONE) {
-            if (n < PT_BATCH) {
-                describe(e, &f[n++]);
-            } else {
-                e->missed++;   /* no room this tick: counted, as Linux counts it */
-            }
+            describe(e, &f[n++]);
         }
         e->expires = e->interval;
     }
     recount();
     unlock();
     deliver(f, n, fire);
+    if (i < VIBEOS_PTIMER_MAX) {
+        goto again;     /* a one-shot left for later would never fire (#321) */
+    }
 }
 
 uint32_t vibeos_ptimer_used(void) {

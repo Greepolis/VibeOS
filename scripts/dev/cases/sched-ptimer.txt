@@ -100,15 +100,23 @@ int vibeos_ptimer_get(
 
 ### a timer due when the batch is full is lost
 --- old
-    for (i = 0; i < VIBEOS_PTIMER_MAX && n < PT_BATCH; i++) {
+    if (i < VIBEOS_PTIMER_MAX) {
+        goto again;     /* the rest of the table, with the batch free again (#321) */
+    }
 +++ new
-    for (i = 0; i < VIBEOS_PTIMER_MAX; i++) {
-        if (n >= PT_BATCH) {
-            if (g_pt[i].used && g_pt[i].expires != 0u && g_pt[i].expires <= now) {
-                g_pt[i].expires = 0;
-            }
-            continue;
-        }
+    if (i < VIBEOS_PTIMER_MAX && now == 0u) {
+        goto again;
+    }
+
+### a CPU timer due when the batch is full waits
+--- old
+    if (i < VIBEOS_PTIMER_MAX) {
+        goto again;     /* a one-shot left for later would never fire (#321) */
+    }
++++ new
+    if (i < VIBEOS_PTIMER_MAX && n == 0u) {
+        goto again;
+    }
 
 ### the tick skips the table with a real timer armed (#98)
 --- old
