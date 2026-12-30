@@ -48,4 +48,14 @@ for e, (name, typ, mib) in zip(p, want):
 if end > t['lastlba'] + 1: bad('gpt_past_last_usable')
 if len({e['uuid'] for e in p}) != len(p): bad('gpt_uuid_repeated')
 PY
+
+# Sizes past what the parser takes are refused, however the product wraps, and
+# the largest that fits is taken (#325).
+sized() { sed "s/^giano-a .*/giano-a system $1/" scripts/disk-layout.txt > "$img.txt"; "$tool" "$img" "$img.txt" 2>&1; }
+trap 'rm -f "$img" "$img.txt"' EXIT
+grep -q '^giano-a ' scripts/disk-layout.txt || fail gpt_layout_has_no_giano_a
+sized 18446744073709552616K | grep -q "bad size" || fail gpt_size_wrapped
+sized 549755813889K | grep -q "bad size" || fail gpt_size_past_the_limit
+sized 549755813888K | grep -q "does not fit" || fail gpt_largest_size
+sized 2097152K | grep -q "name=giano-a .*sectors=4194304 " || fail gpt_size_in_k
 echo "reason=gpt_layout_verified"

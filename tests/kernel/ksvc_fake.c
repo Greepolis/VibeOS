@@ -1554,7 +1554,7 @@ int ks_mount(const vibeos_mounttab_entry_t *e) {
     if (vibeos_fs_is_mounted(&g_kf_mtmpfs_mnt)) {
         return -VIBEOS_ENOMEM;
     }
-    if (vibeos_tmpfs_init(&g_kf_mtmpfs, e->size_kib ? (e->size_kib + 3u) / 4u : 256u, kf_tmpfs_page,
+    if (vibeos_tmpfs_init(&g_kf_mtmpfs, e->size_kib ? vibeos_mounttab_pages(e->size_kib) : 256u, kf_tmpfs_page,
                           kf_tmpfs_page_free, kf_pipe_lock, kf_pipe_unlock) != 0 ||
         vibeos_fs_mount(&g_kf_mtmpfs_mnt, vibeos_tmpfs_ops(), &g_kf_mtmpfs, "tmpfs") != 0) {
         return -VIBEOS_ENOMEM;

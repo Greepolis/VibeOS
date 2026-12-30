@@ -25,7 +25,7 @@
 
 ### /run has no room (run_round_trip_failed)
 --- old
-        uint64_t pages = e->size_kib ? (e->size_kib + 3u) / 4u : HW_TMPFS_PAGES;
+        uint64_t pages = e->size_kib ? vibeos_mounttab_pages(e->size_kib) : HW_TMPFS_PAGES;
 +++ new
         uint64_t pages = e->size_kib ? 1u : HW_TMPFS_PAGES;
 

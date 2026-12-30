@@ -1464,7 +1464,7 @@ static const char *hw_mount_entry(const vibeos_mounttab_entry_t *e, int root, in
         }
     }
     if (hw_streq(e->type, "tmpfs")) {
-        uint64_t pages = e->size_kib ? (e->size_kib + 3u) / 4u : HW_TMPFS_PAGES;
+        uint64_t pages = e->size_kib ? vibeos_mounttab_pages(e->size_kib) : HW_TMPFS_PAGES;
         return hw_tmpfs_instance(e->at, pages, e->mode, e->options) == 0 ? 0 : "tmpfs";
     }
     if (hw_streq(e->type, "proc")) {

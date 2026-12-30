@@ -21,3 +21,9 @@
     last = disk_sectors - GPT_TAIL_SECTORS - 1u;   /* the last usable sector */
 +++ new
     last = disk_sectors - 1u;   /* the last usable sector */
+
+### a size that wraps is taken for what is left of it
+--- old
+ && v <= (1ull << 40); k++) {
++++ new
+; k++) {

@@ -42,6 +42,12 @@ typedef struct {
     uint8_t is_volume;   /* what is UUID= or LABEL=, not a pseudo filesystem */
 } vibeos_mounttab_entry_t;
 
+/* The pages a tmpfs of `kib` holds, rounded up; in 64 bits, or the largest
+ * sizes the parser takes round to none (#324). */
+static inline uint64_t vibeos_mounttab_pages(uint32_t kib) {
+    return ((uint64_t)kib + 3u) / 4u;
+}
+
 typedef struct {
     uint32_t count;
     vibeos_mounttab_entry_t entry[VIBEOS_MOUNTTAB_MAX];

@@ -167,7 +167,7 @@ int vibeos_disklayout_parse(const char *text, uint64_t disk_sectors, vibeos_part
         } else {
             uint64_t v = 0, unit;
 
-            for (k = 0; k + 1u < sn && sw[k] >= '0' && sw[k] <= '9'; k++) {
+            for (k = 0; k + 1u < sn && sw[k] >= '0' && sw[k] <= '9' && v <= (1ull << 40); k++) {
                 v = v * 10u + (uint64_t)(sw[k] - '0');
             }
             unit = sn < 2u ? 0u : sw[sn - 1u] == 'K' ? 2u : sw[sn - 1u] == 'M' ? 2048u

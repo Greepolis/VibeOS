@@ -1,0 +1,10 @@
+# The largest size a tmpfs may be given (#324). Caught by test_mounttab_parse.
+#
+# Target source: include/vibeos/mounttab.h
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py include/vibeos/mounttab.h scripts/dev/cases/fs-mounttab-pages.txt build-gcc-Release
+
+### the largest tmpfs has no pages
+--- old
+    return ((uint64_t)kib + 3u) / 4u;
++++ new
+    return (kib + 3u) / 4u;

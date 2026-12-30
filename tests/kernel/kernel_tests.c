@@ -12618,6 +12618,8 @@ static int test_mounttab_parse(void)
     ok &= t.entry[2].options == (VIBEOS_MNT_NOSUID | VIBEOS_MNT_NODEV) && t.entry[2].mode == 0755u &&
           t.entry[2].size_kib == 4096u && t.entry[2].is_volume == 0;
     ok &= t.entry[3].size_kib == 512u && t.entry[3].mode == 0u;
+    ok &= vibeos_mounttab_pages(5u) == 2u && vibeos_mounttab_pages(0xFFFFFFFCu) == 0x3FFFFFFFull &&
+          vibeos_mounttab_pages(0xFFFFFFFFu) == 0x40000000ull;
     /* umask= (M-152): a FAT volume's nodes lose these bits. */
     {
         const char *um = "giano-mounts 1\nUUID=1A2B-3C4D /boot/efi vfat rw,umask=0077 required\n";
