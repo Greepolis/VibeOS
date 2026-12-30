@@ -11,6 +11,11 @@
   `check-nt-user-copy.py` refuse any other.
 - **No-execute pages.** The kernel stops at boot on a CPU without NX. A program
   may still ask for a page that is both writable and executable.
+- **The kernel's own memory.** Nothing in its map is both written and run: its
+  code is read-only, its data and all other memory no-execute (M-207). On a CPU
+  that has them, SMEP keeps it from running a program's pages and UMIP keeps
+  programs from reading its descriptor tables. Its stacks have canaries and an
+  unmapped page below them (M-176, M-108).
 - **Credentials.** User, group and supplementary groups as Linux has them, asked
   on every walk, open, creation, removal and change of a file, and before a
   signal. Privileged means effective uid 0: there are no capabilities.
@@ -18,8 +23,8 @@
   files are opened and run.
 - **Quotas** on descriptors, processes and the shared tables.
 
-Not there: SMEP, SMAP, address-space randomisation and stack canaries in the
-kernel (M-176). Open gaps are rows of the
+Not there: SMAP, address-space randomisation and separate page tables for the
+kernel and programs (KPTI) (M-176). Open gaps are rows of the
 [review tracker](implementation_progress/review_findings_tracker.md).
 
 ## What is a model and enforces nothing
@@ -97,8 +102,10 @@ Compatibility runtimes should run inside restricted containers unless explicitly
 ## Hardening
 
 - kernel ASLR where supported
-- W^X and executable mapping controls
-- stack canaries and compiler hardening
+- W^X and executable mapping controls: a program's pages follow its
+  permissions, and in the kernel's own map nothing is both written and run
+  (M-207, 2026-12-30)
+- stack canaries (in the kernel since 2026-12-27) and compiler hardening
 - structured syscall validation
 - guarded kernel memory regions
 - control-flow protection where toolchains allow

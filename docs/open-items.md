@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-29 open in 2 registers.
+30 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 19
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 20
 
 | ID | What | Status |
 |---|---|---|
@@ -31,6 +31,7 @@ is [next-steps.md](next-steps.md).
 | M-365 | (internal, 2026-12-29, for the guided installation) There is no time zone: no `/etc/localtime` and no zone files on the root, so every clock shows UTC | open - asked by `giano-setup` once the root carries the zone files |
 | M-366 | (internal, 2026-12-29, for the guided installation) The computer has no name of its own: `sethostname` is missing (planned for L8) and nothing reads ... | open - asked by `giano-setup` once the name is set at boot |
 | M-367 | (internal, 2026-12-29, one boot of eleven, three at a time) A parent read an exit status of 0 from a child that had exited with 3: `STRESS_FAIL: child exit ... | open - not explained. Ruled out by reading: a core that keeps old page tables ... |
+| M-412 | (issue #331, 2026-12-30) The signature covers the loader, the kernel and `INIT.ELF`: a root partition changed with the machine off is believed, and so is an ... | open: a design of its own - a signed hash tree over the read-only system slot, ... |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 10
 
