@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -223,6 +224,35 @@ static void job_update(job_t *j, pid_t pid, int st) {
     }
 }
 
+/* One program of it has stopped; a Ctrl+Z is still on its way to the others. One
+ * of them in a read of the terminal gets the next line typed, though the shell has
+ * the terminal back and is reading too (M-413) - so the shell waits for them. Not
+ * for ever: one that is not going to stop is no reason to hang (#288). */
+static void job_settle(job_t *j) {
+    int tries, i, st = 0, still = 1;
+
+    for (tries = 0; tries < 500; tries++) {
+        int left = 0;
+        pid_t got;
+
+        for (i = 0; i < j->n; i++) {
+            left += !j->finished[i];
+        }
+        if (left <= still) {
+            return;
+        }
+        got = waitpid(-j->pgid, &st, WUNTRACED | WNOHANG);
+        if (got > 0) {
+            still += WIFSTOPPED(st) ? 1 : 0;
+            job_update(j, got, st);
+        } else if (got < 0 && errno != EINTR) {
+            return;
+        } else {
+            (void)poll(0, 0, 2);
+        }
+    }
+}
+
 /* Until it ends or stops. */
 static void job_wait(job_t *j) {
     /* Any of them: the first to end or stop need not be the first in the line,
@@ -254,6 +284,9 @@ static void job_wait(job_t *j) {
             continue;
         }
         job_update(j, got, st);
+    }
+    if (j->state == J_STOPPED && j->own_group) {
+        job_settle(j);
     }
 }
 
@@ -403,9 +436,8 @@ static void job_name(job_t *j, const vsh_node_t *n) {
 
 /* The terminal is given to a job by the shell, once, before the job's first
  * process goes on: that one waits for the end of this pipe. The processes used to
- * take it themselves, and one that came late took it back from the shell,
- * which had seen the job stop and was reading a line: the read failed, and the
- * rest of what was typed was lost (M-413). */
+ * take it themselves, and one that came late could take it back from a shell that
+ * had seen the job stop and was reading a line (M-413). */
 static int g_turn[2] = {-1, -1};
 
 static int turn_begin(void) {
@@ -797,9 +829,9 @@ static void glob_walk(vsh_ctx_t *c, const char *base, const char *pat, vsh_list_
 static const char *unescaped(vsh_ctx_t *c, const char *pat) {
     char *out = vsh_strndup(c->arena, pat, strlen(pat)), *to = out;
 
-    for (; *pat; pat++) {
+    while (*pat) {
         pat += *pat == '\\' && pat[1] ? 1 : 0;
-        *to++ = *pat;
+        *to++ = *pat++;
     }
     *to = 0;
     return out;
@@ -1929,21 +1961,25 @@ static int command_words(vsh_ctx_t *c, vsh_node_t *cmd, vsh_arena_t *arena,
  * unless this process is a pipeline's child and ends with it. */
 static int run_inside(vsh_ctx_t *c, const vsh_node_t *cmd, const func_t *fn,
                       int (*bi)(int, char **), int argc, char **argv, int forked) {
-    saved_fds_t saved = {.up = g_saved_fds};
+    saved_fds_t *saved;
     int rc;
 
     if (cmd->assigns) {
         say_err(argv[0], "X=1 is for a program, not a builtin or a function");
         return 1;
     }
+    saved = (saved_fds_t *)xmalloc(sizeof(*saved));
+    saved->n = 0;
+    saved->up = g_saved_fds;
     if (!forked) {
-        g_saved_fds = &saved;
+        g_saved_fds = saved;
     }
-    rc = apply_redirs(c, cmd->redirs, forked ? 0 : &saved) != 0 ? 1
+    rc = apply_redirs(c, cmd->redirs, forked ? 0 : saved) != 0 ? 1
          : fn                                                   ? call_func(fn, argc, argv)
                                                                 : bi(argc, argv);
-    restore_redirs(&saved);
-    g_saved_fds = saved.up;
+    restore_redirs(saved);
+    g_saved_fds = saved->up;
+    free(saved);
     return rc;
 }
 

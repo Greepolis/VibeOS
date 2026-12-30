@@ -15,7 +15,7 @@
 +++ new
     turn_wait();
     signal(SIGTTOU, SIG_IGN);
-    usleep(pgid ? 0 : 400000);
+    (void)poll(0, 0, pgid ? 0 : 400);
     (void)tcsetpgrp(0, getpgrp());
     signal(SIGTTOU, SIG_DFL);
 
@@ -28,6 +28,12 @@
 ### a child keeps ignoring Ctrl+Z
 --- old
         signal(SIGTSTP, SIG_DFL);
++++ new
+        ;
+
+### the shell reads on while a program of the job has yet to stop (M-413)
+--- old
+        job_settle(j);
 +++ new
         ;
 

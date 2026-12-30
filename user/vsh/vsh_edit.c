@@ -843,18 +843,20 @@ static void list_names(vsh_edit_t *e, vsh_names_t *l) {
 static size_t word_end(const vsh_edit_t *e, size_t at) {
     char inside = 0;
 
-    for (; at < e->len; at++) {
+    while (at < e->len) {
         const char c = e->b[at];
+        size_t takes = 1;
 
         if (inside) {
             inside = c == inside ? 0 : inside;
         } else if (c == '\\' && at + 1u < e->len) {
-            at++;
+            takes = 2;
         } else if (c == '\'' || c == '"') {
             inside = c;
         } else if (strchr(" \t;|&()<>", c)) {
             break;
         }
+        at += takes;
     }
     return at;
 }

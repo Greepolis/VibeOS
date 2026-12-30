@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -246,6 +247,59 @@ static void pipeline(void) {
     prompt("no prompt after the pipeline");
 }
 
+/* `VSHJOBS --late`: in a read of the terminal when Ctrl+Z comes, and slow to
+ * stop for it - what a loaded machine makes of any program (M-413). */
+static void late_now(int sig) {
+    sigset_t z;
+
+    (void)sig;
+    sigemptyset(&z);
+    sigaddset(&z, SIGTSTP);
+    sigprocmask(SIG_UNBLOCK, &z, 0);    /* stops here, if it is to stop */
+}
+
+static int late(void) {
+    struct sigaction a;
+    struct itimerval t;
+    sigset_t z;
+    char line[64];
+    ssize_t n;
+
+    memset(&a, 0, sizeof(a));
+    memset(&t, 0, sizeof(t));
+    a.sa_handler = late_now;
+    a.sa_flags = SA_RESTART;
+    sigaction(SIGALRM, &a, 0);
+    sigemptyset(&z);
+    sigaddset(&z, SIGTSTP);
+    sigprocmask(SIG_BLOCK, &z, 0);
+    t.it_value.tv_usec = 700000;
+    setitimer(ITIMER_REAL, &t, 0);
+    n = read(0, line, sizeof(line) - 6u);
+    (void)!write(1, "late=", 5u);
+    (void)!write(1, line, n > 0 ? (size_t)n : 0u);
+    return 0;
+}
+
+static void a_stage_stops_late(void) {
+    char self[256], text[300];
+    ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1u);
+
+    self[n > 0 ? n : 0] = 0;
+    snprintf(text, sizeof(text), "%s --late | cat\n", self);
+    send_text(text);
+    program_has_terminal("the late pipeline never got the terminal");
+    send_text("\x1a");
+    expect("Stopped", "Ctrl+Z did not stop the late pipeline");
+    prompt("no prompt after stopping it");
+    send_text("fg\n");
+    expect("--late | cat", "a program yet to stop took the shell's line");
+    program_has_terminal("fg did not give the late pipeline the terminal");
+    send_text("mine\n");
+    expect("late=mine", "the late program did not get its own line");
+    prompt("no prompt after the late pipeline");
+}
+
 /* The last of a pipeline stops while the first is blocked writing to it (#288). */
 static void later_stage_stops(void) {
     send_text("yes | sh -c 'kill -STOP $$'\n");
@@ -336,6 +390,9 @@ int main(int argc, char **argv) {
     long end;
     pid_t got;
 
+    if (argc == 2 && strcmp(argv[1], "--late") == 0) {
+        return late();
+    }
     if (argc != 2) {
         fail("usage: VSHJOBS.ELF path-of-vsh");
     }
@@ -380,6 +437,7 @@ int main(int argc, char **argv) {
     jobs_is_empty();
     kill_by_job();
     pipeline();
+    a_stage_stops_late();
     later_stage_stops();
     done_then_waited();
     loop_interrupted();
