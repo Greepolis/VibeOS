@@ -89,6 +89,9 @@ static int test_output(void) {
     NEED(seq_is("\x1b[?25h", VIBEOS_VT_CURSOR_SHOW, 0, 0), "the cursor shown");
     NEED(seq_is("\x1b[?1049;1006h", VIBEOS_VT_ALT_ON, 0, 0), "the alternate screen, among other modes");
     NEED(seq_is("\x1b[?1049l", VIBEOS_VT_ALT_OFF, 0, 0), "and back");
+    NEED(seq_is("\x1b[?25;1049h", VIBEOS_VT_ALT_ON, VIBEOS_VT_CURSOR_SHOW, 0) &&
+             seq_is("\x1b[?1049;25l", VIBEOS_VT_ALT_OFF, VIBEOS_VT_CURSOR_HIDE, 0),
+         "the cursor and the screen in one sequence are both told");
     NEED(seq_is("\x1b[?2004h", VIBEOS_VT_NONE, 0, 0), "a private mode nothing acts on prints nothing");
     NEED(seq_is("\x1b[?u", VIBEOS_VT_NONE, 0, 0), "a keyboard query is not a restore");
     NEED(seq_is("\x1b[>4;1m", VIBEOS_VT_NONE, 0, 0), "a `>` SGR is a keyboard mode, not a colour");
@@ -204,6 +207,18 @@ static int test_input(void) {
     KEY("\x1b[H", 0xE0, 0x47, 0xE0, 0xC7);
     KEY("\x1b[F", 0xE0, 0x4F, 0xE0, 0xCF);
     KEY("\x1b[3~", 0xE0, 0x53, 0xE0, 0xD3);
+
+    /* The keypad: navigation, digits once NumLock says so, and the arrows beside
+     * it arrows either way (#299). */
+    KEY("\x1b[A", 0x48, 0xC8);
+    KEY("\x1b[2~", 0x52, 0xD2);
+    KEY("-+", 0x4A, 0xCA, 0x4E, 0xCE);
+    KEY("7894561230.", 0x45, 0xC5, 0x47, 0x48, 0x49, 0x4B, 0x4C, 0x4D, 0x4F, 0x50, 0x51, 0x52, 0x53);
+    KEY("-+*", 0x4A, 0x4E, 0x37);
+    KEY("\x1b" "8", 0x38, 0x48, 0xC8, 0xB8);
+    KEY("\x1b[A\x1b[2~\x1b[3~", 0xE0, 0x48, 0xE0, 0x52, 0xE0, 0x53);
+    KEY("8", 0xE1, 0x1D, 0x45, 0xE1, 0x9D, 0xC5, 0x48);   /* Pause's NumLock is not one */
+    KEY("\x1b[A", 0x45, 0xC5, 0x48, 0xC8);
 
     /* The left Control, then the right one, which is the same code behind E0. */
     KEY("\x1b[1;5D", 0x1D, 0xE0, 0x4B, 0xE0, 0xCB, 0x9D);
@@ -361,7 +376,7 @@ static int test_screen_full(void) {
 
         /* A frame joins from one cell to the next: a double line's two rows run
          * to both edges, a light one's two columns from top to bottom. */
-        put("\x1b[2J\x1b[H\xe2\x95\x90\xe2\x94\x82\xe2\x9d\xaf\xee\x82\xb1\xe4\xb8\x80?");
+        put("\x1b[2J\x1b[H\xe2\x95\x90\xe2\x94\x82\xe2\x9d\xaf\xee\x82\xb1\xe0\xbc\x80?");
         vibeos_gui_tick();
         for (yy = 0; yy < 16u; yy++) {
             for (xx = 0; xx < 8u; xx++) {
@@ -397,6 +412,19 @@ static int test_screen_full(void) {
     NEED(row_is(2, "") && row_is(3, "r3") && row_is(4, "below"), "inserting a line stays inside the region");
     put("\x1b[r");
 
+    /* A wide character takes two cells and a mark over one none, as the shell's
+     * editor counts them (#298). */
+    put("\x1b[2J\x1b[H\xe7\x95\x8c" "e\xcc\x81z");
+    NEED(cell_cp(0, 0) == 0x754Cu && cell_cp(0, 1) == ' ' && cell_cp(0, 2) == 'e' && cell_cp(0, 3) == 'z',
+         "a wide character is two cells and an accent none");
+    put("\x1b[?25;1049h");
+    vibeos_gui_term_modes(&cursor_on, &alt);
+    NEED(alt == 1 && cursor_on == 1, "both modes of one sequence, on");
+    put("\x1b[?25;1049l");
+    vibeos_gui_term_modes(&cursor_on, &alt);
+    NEED(alt == 0 && cursor_on == 0, "and off");
+    put("\x1b[?25h");
+
     /* The alternate screen keeps the main one. */
     put("\x1b[2J\x1b[Hmain\x1b[?1049h");
     vibeos_gui_term_modes(&cursor_on, &alt);
@@ -410,6 +438,11 @@ static int test_screen_full(void) {
     NEED(alt == 0 && cursor_on == 1 && row_is(0, "main"), "and the main screen back, as it was");
 
     /* UTF-8 lands as one cell; the row as text says '?'. */
+    /* A character cut short is a replacement, and what cut it is not lost. */
+    put("\x1b[2J\x1b[H\xe2\nA\xe2\x95" "B\xe2\xc3\xa9\xf0\x1b[3;1HC");
+    NEED(cell_cp(0, 0) == 0xFFFDu && cell_cp(1, 0) == 'A' && cell_cp(1, 1) == 0xFFFDu && cell_cp(1, 2) == 'B' &&
+             cell_cp(1, 3) == 0xFFFDu && cell_cp(1, 4) == 0xE9u && cell_cp(1, 5) == 0xFFFDu && cell_cp(2, 0) == 'C',
+         "a newline, a letter, a lead and an escape after half a character");
     put("\x1b[2J\x1b[H\xe2\x95\x94\xe2\x95\x90x");
     NEED(cell_cp(0, 0) == 0x2554u && cell_cp(0, 1) == 0x2550u && cell_cp(0, 2) == 'x' && row_is(0, "??x"),
          "box drawing takes a cell each");

@@ -48,7 +48,9 @@ typedef enum {
     VIBEOS_VT_NEXT_LINE,   /* an index and a carriage return */
     VIBEOS_VT_CURSOR_SHOW,
     VIBEOS_VT_CURSOR_HIDE,
-    VIBEOS_VT_ALT_ON,      /* the alternate screen, cleared, the cursor saved */
+    VIBEOS_VT_ALT_ON,      /* the alternate screen, cleared, the cursor saved; for it
+                            * and ALT_OFF n is 0, or VIBEOS_VT_CURSOR_SHOW or _HIDE to
+                            * do as well */
     VIBEOS_VT_ALT_OFF,
     VIBEOS_VT_RESET
 } vibeos_vt_op_t;
@@ -75,6 +77,11 @@ typedef struct {
 /* One byte. *n and *m are the operation's numbers. A sequence nobody here acts
  * on is consumed and is VIBEOS_VT_NONE: it must not print. */
 vibeos_vt_op_t vibeos_vt_feed(vibeos_vt_t *vt, char c, uint32_t *n, uint32_t *m);
+
+/* Asked before each byte is fed: 1 if `c` ends a UTF-8 character before its
+ * time. VIBEOS_VT_REPLACEMENT is then printed first, and `c` fed after it is a
+ * byte like any other (#309). */
+int vibeos_vt_cut_short(vibeos_vt_t *vt, char c);
 
 /* Where the cursor of a terminal is, followed from what was written to it: the
  * emulator that draws may be at the far end of a wire, and a program under
@@ -107,6 +114,7 @@ typedef struct {
     uint8_t shift_l, shift_r, ctrl_l, ctrl_r, alt, caps;
     uint8_t altgr;        /* the right Alt, which the Italian layout uses */
     uint8_t layout;       /* VIBEOS_KBD_US or VIBEOS_KBD_IT */
+    uint8_t num;          /* NumLock: off to begin with, as on a Linux console */
 } vibeos_kbd_t;
 
 /* One scan code; returns how many bytes of input it makes (0 for a release or a

@@ -2,6 +2,7 @@
 /* See vibeos/vt.h. No state outside the structures the callers own, and no
  * hardware: the display and the keyboard driver each hold one. */
 
+#include "vibeos/ucs.h"
 #include "vibeos/vt.h"
 
 /* ---- output -------------------------------------------------------------------- */
@@ -55,9 +56,8 @@ static vibeos_vt_op_t text_byte(vibeos_vt_t *vt, unsigned char u, uint32_t *n) {
 
 static vibeos_vt_op_t utf8_byte(vibeos_vt_t *vt, unsigned char u, uint32_t *n) {
     if ((u & 0xC0u) != 0x80u) {
-        /* Cut short. The replacement says so; the byte that cut it is not
-         * replayed, except an escape, which must not be lost or the sequence
-         * after it prints. */
+        /* Cut short, and nobody asked vibeos_vt_cut_short, which keeps the
+         * byte that did it: here only an escape is kept. */
         vt->state = u == 0x1bu ? VT_ESC : VT_TEXT;
         *n = VIBEOS_VT_REPLACEMENT;
         return VIBEOS_VT_PRINT;
@@ -129,11 +129,15 @@ static vibeos_vt_op_t csi_final(vibeos_vt_t *vt, unsigned char u, uint32_t *n, u
     }
     if (vt->priv == '?') {
         if (u == 'h' || u == 'l') {
-            if (has_param(vt, 25u)) {
-                return u == 'h' ? VIBEOS_VT_CURSOR_SHOW : VIBEOS_VT_CURSOR_HIDE;
-            }
+            const int cursor = has_param(vt, 25u);
+
+            /* Both in one sequence is one operation that says both (#296). */
             if (has_param(vt, 1049u) || has_param(vt, 1047u) || has_param(vt, 47u)) {
+                *n = !cursor ? 0u : u == 'h' ? (uint32_t)VIBEOS_VT_CURSOR_SHOW : (uint32_t)VIBEOS_VT_CURSOR_HIDE;
                 return u == 'h' ? VIBEOS_VT_ALT_ON : VIBEOS_VT_ALT_OFF;
+            }
+            if (cursor) {
+                return u == 'h' ? VIBEOS_VT_CURSOR_SHOW : VIBEOS_VT_CURSOR_HIDE;
             }
         }
         return VIBEOS_VT_NONE;   /* other modes, and queries such as ?u */
@@ -184,6 +188,14 @@ static vibeos_vt_op_t csi_final(vibeos_vt_t *vt, unsigned char u, uint32_t *n, u
         case 'm': return VIBEOS_VT_SGR;
         default: return VIBEOS_VT_NONE;   /* queries, window operations, ... */
     }
+}
+
+int vibeos_vt_cut_short(vibeos_vt_t *vt, char c) {
+    if (vt->state != VT_UTF8 || ((unsigned char)c & 0xC0u) == 0x80u) {
+        return 0;
+    }
+    vt->state = VT_TEXT;
+    return 1;
 }
 
 vibeos_vt_op_t vibeos_vt_feed(vibeos_vt_t *vt, char c, uint32_t *n, uint32_t *m) {
@@ -280,6 +292,7 @@ static const char g_shifted[0x3A] = {
 #define SC_RSHIFT 0x36u
 #define SC_ALT 0x38u
 #define SC_CAPS 0x3Au
+#define SC_NUM    0x45u
 
 int vibeos_kbd_ctrl(const vibeos_kbd_t *k) {
     return k->ctrl_l || k->ctrl_r;
@@ -434,6 +447,22 @@ uint32_t vibeos_kbd_key(vibeos_kbd_t *k, uint8_t sc, char out[VIBEOS_KBD_MAX]) {
         k->caps = !k->caps;
         return 0;
     }
+    if (!extended && code == SC_NUM) {
+        k->num = !k->num;
+        return 0;
+    }
+    if (!extended && code >= 0x47u && code <= 0x53u) {
+        const char pad = "789-456+1230."[code - 0x47u];
+
+        /* NumLock is the keypad's alone: the arrows beside it come behind E0. */
+        if (k->num || pad == '-' || pad == '+') {
+            if (k->alt) {
+                out[n++] = 27;
+            }
+            out[n++] = pad;
+            return n;
+        }
+    }
     /* The navigation keys, and the keypad's with NumLock off: same codes. */
     switch (code) {
         case 0x48u: return arrow(k, 'A', out);
@@ -442,6 +471,7 @@ uint32_t vibeos_kbd_key(vibeos_kbd_t *k, uint8_t sc, char out[VIBEOS_KBD_MAX]) {
         case 0x4Bu: return arrow(k, 'D', out);
         case 0x47u: return arrow(k, 'H', out);
         case 0x4Fu: return arrow(k, 'F', out);
+        case 0x52u: return tilde(k, '2', out);
         case 0x53u: return tilde(k, '3', out);
         case 0x49u: return tilde(k, '5', out);
         case 0x51u: return tilde(k, '6', out);
@@ -557,23 +587,6 @@ static void cur_down(vibeos_vt_cursor_t *cur, uint32_t rows) {
     }
 }
 
-/* Two cells: the East Asian wide blocks and the emoji, by range. */
-static uint32_t cur_width(uint32_t cp) {
-    static const uint32_t wide[][2] = {
-        {0x1100u, 0x115Fu},   {0x2E80u, 0xA4CFu},   {0xAC00u, 0xD7A3u},
-        {0xF900u, 0xFAFFu},   {0xFE30u, 0xFE6Fu},   {0xFF00u, 0xFF60u},
-        {0x1F300u, 0x1F64Fu}, {0x1F900u, 0x1F9FFu}, {0x20000u, 0x3FFFDu},
-    };
-    uint32_t i;
-
-    for (i = 0; i < sizeof(wide) / sizeof(wide[0]); i++) {
-        if (cp >= wide[i][0] && cp <= wide[i][1]) {
-            return 2u;
-        }
-    }
-    return 1u;
-}
-
 static void cur_print(vibeos_vt_cursor_t *cur, uint32_t cp, uint32_t rows, uint32_t cols) {
     uint32_t w;
 
@@ -584,10 +597,10 @@ static void cur_print(vibeos_vt_cursor_t *cur, uint32_t cp, uint32_t rows, uint3
         case '\t': cur_move(cur, cur->row, (cur->col | 7u) + 1u, rows, cols); return;
         default: break;
     }
-    if (cp < 0x20u || cp == 0x7Fu || (cp >= 0x300u && cp <= 0x36Fu)) {
+    w = vibeos_ucs_width(cp);
+    if (cp < 0x20u || cp == 0x7Fu || w == 0u) {
         return;   /* draws no cell of its own */
     }
-    w = cur_width(cp);
     if (cur->wrap || cur->col + w > cols) {
         cur->col = 0;
         cur->wrap = 0;
@@ -602,6 +615,7 @@ static void cur_print(vibeos_vt_cursor_t *cur, uint32_t cp, uint32_t rows, uint3
 
 void vibeos_vt_cursor_feed(vibeos_vt_cursor_t *cur, char c, uint32_t rows, uint32_t cols) {
     uint32_t n = 0, m = 0, top, bottom;
+    const int cut = vibeos_vt_cut_short(&cur->vt, c);
     vibeos_vt_op_t op = vibeos_vt_feed(&cur->vt, c, &n, &m);
 
     if (rows == 0u || cols == 0u) {
@@ -609,6 +623,9 @@ void vibeos_vt_cursor_feed(vibeos_vt_cursor_t *cur, char c, uint32_t rows, uint3
     }
     if (cur->row >= rows || cur->col >= cols) {
         cur_move(cur, cur->row, cur->col, rows, cols);   /* it shrank */
+    }
+    if (cut) {
+        cur_print(cur, VIBEOS_VT_REPLACEMENT, rows, cols);
     }
     top = cur_top(cur);
     bottom = cur_bottom(cur, rows);

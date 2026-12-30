@@ -61,15 +61,15 @@
 
 ### the wrap on the last row writes before it scrolls
 --- old
-            g_term_col = 0;
-            term_line_down();
-        }
-        term_put(g_term_row, g_term_col, pen_cell(vn));
+    if (g_term_col + w > TERM_COLS - 1u) {
+        g_term_col = 0;
+        term_line_down();
+    }
 +++ new
-            g_term_col = 0;
-            g_term_row++;
-        }
-        term_put(g_term_row, g_term_col, pen_cell(vn));
+    if (g_term_col + w > TERM_COLS - 1u) {
+        g_term_col = 0;
+        g_term_row++;
+    }
 
 ### a lock the caller already holds is treated as taken
 --- old

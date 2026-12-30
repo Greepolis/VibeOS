@@ -138,6 +138,9 @@ void vibeos_x86_64_fb_putc(char c) {
     if (!g_ready) {
         return;
     }
+    if (vibeos_vt_cut_short(&g_vt, c)) {
+        vibeos_x86_64_fb_putc('?');
+    }
     op = vibeos_vt_feed(&g_vt, c, &vn, &vm);
     if (op != VIBEOS_VT_PRINT) {
         fb_op(op, vn, vm);

@@ -96,3 +96,38 @@
 +++ new
         if (vt->count < 2u) {
             uint32_t v
+
+### a sequence that sets the cursor forgets the screen
+--- old
+            if (has_param(vt, 1049u) || has_param(vt, 1047u) || has_param(vt, 47u)) {
++++ new
+            if (!cursor && (has_param(vt, 1049u) || has_param(vt, 1047u) || has_param(vt, 47u))) {
+
+### a sequence that sets the screen forgets the cursor
+--- old
+                *n = !cursor ? 0u : u == 'h' ? (uint32_t)VIBEOS_VT_CURSOR_SHOW : (uint32_t)VIBEOS_VT_CURSOR_HIDE;
++++ new
+
+### NumLock is heard and changes nothing
+--- old
+        k->num = !k->num;
++++ new
+
+### the arrows beside the keypad type digits too
+--- old
+    if (!extended && code >= 0x47u && code <= 0x53u) {
++++ new
+    if (code >= 0x47u && code <= 0x53u) {
+
+### the keypad's plus and minus need NumLock
+--- old
+        if (k->num || pad == '-' || pad == '+') {
++++ new
+        if (k->num) {
+
+### what cuts a character short is lost
+--- old
+    vt->state = VT_TEXT;
+    return 1;
++++ new
+    return 0;

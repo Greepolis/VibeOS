@@ -45,6 +45,7 @@
 #include "vibeos/device.h"
 #include "vibeos/font.h"
 #include "vibeos/gui.h"
+#include "vibeos/ucs.h"
 #include "vibeos/vt.h"
 
 #define TERM_MAX_COLS VIBEOS_GUI_TERM_MAX_COLS
@@ -765,6 +766,7 @@ static void term_op(vibeos_vt_op_t op, uint32_t n, uint32_t m) {
             g_cursor_on = 0;
             break;
         case VIBEOS_VT_ALT_ON:
+            g_cursor_on = n ? n == VIBEOS_VT_CURSOR_SHOW : g_cursor_on;
             if (!g_alt) {
                 for (r = 0; r < TERM_ROWS; r++) {
                     uint32_t cc;
@@ -778,6 +780,7 @@ static void term_op(vibeos_vt_op_t op, uint32_t n, uint32_t m) {
             }
             break;
         case VIBEOS_VT_ALT_OFF:
+            g_cursor_on = n ? n == VIBEOS_VT_CURSOR_SHOW : g_cursor_on;
             if (g_alt) {
                 for (r = 0; r < TERM_ROWS; r++) {
                     uint32_t cc;
@@ -808,6 +811,24 @@ static void term_op(vibeos_vt_op_t op, uint32_t n, uint32_t m) {
     }
 }
 
+static void term_print(uint32_t vn) {
+    const uint32_t w = vibeos_ucs_width(vn);
+
+    if (w == 0u) {
+        return;             /* a mark over the last one is not drawn */
+    }
+    if (g_term_col + w > TERM_COLS - 1u) {
+        g_term_col = 0;
+        term_line_down();
+    }
+    term_put(g_term_row, g_term_col, pen_cell(vn));
+    if (w == 2u) {
+        term_put(g_term_row, g_term_col + 1u, pen_cell(' '));
+    }
+    g_term_col += w;
+    g_stats.chars++;
+}
+
 /* One character into the terminal grid. Called from the console write path, so
  * it does the least possible work: it only marks the window dirty, and the
  * repaint happens on the timer where a full recompose is affordable. */
@@ -821,6 +842,10 @@ void vibeos_gui_putc(char c) {
     if (!gui_lock()) {
         __atomic_fetch_add(&g_reentered, 1u, __ATOMIC_RELAXED);
         return;
+    }
+    if (vibeos_vt_cut_short(&g_vt, c)) {
+        term_print(VIBEOS_VT_REPLACEMENT);
+        g_term_dirty = 1;
     }
     op = vibeos_vt_feed(&g_vt, c, &vn, &vm);
     if (op != VIBEOS_VT_PRINT) {
@@ -844,13 +869,7 @@ void vibeos_gui_putc(char c) {
             term_put(g_term_row, g_term_col, blank_cell());
         }
     } else {
-        if (g_term_col >= TERM_COLS - 1u) {
-            g_term_col = 0;
-            term_line_down();
-        }
-        term_put(g_term_row, g_term_col, pen_cell(vn));
-        g_term_col++;
-        g_stats.chars++;
+        term_print(vn);
     }
     g_term_dirty = 1;
     gui_unlock();
