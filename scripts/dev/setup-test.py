@@ -121,13 +121,18 @@ def main():
         with open(os.open(os.path.join(d, "reinstall"), os.O_CREAT | os.O_WRONLY, 0o700), "w") as f:
             f.write(AGAIN % {"d": d})
         exe = os.path.join(d, "setup")
-        subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-fsanitize=address,undefined",
+        cc = ["cc", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-fsanitize=address,undefined",
                         "-DSETUP_TEST", '-DSETUP_DEV="%s/dev"' % d, '-DSETUP_INSTALL="%s/install"' % d,
                         '-DSETUP_REINSTALL="%s/reinstall"' % d,
                         '-DSETUP_ANSWERS="%s/answers"' % d, "-o", exe,
                         os.path.join(USER, "setup", "giano_setup.c"), os.path.join(USER, "login", "ask.c"),
-                        "-lcrypt"], check=True)
+                        "-lcrypt"]
+        subprocess.run(cc, check=True)
         called = os.path.join(d, "called")
+
+        # Lines that end as Windows ends them are one answer each (#314).
+        r = subprocess.run([exe], input="7\r\n8\r\n", capture_output=True, text=True, timeout=20)
+        assert r.stdout.count("Install on which one? ") == 3, r.stdout
 
         # Refusing at the last question writes nothing.
         t = Term(exe)
@@ -147,6 +152,24 @@ def main():
         assert not os.path.exists(called), "installed without the disk's name"
         for secret in ("correct horse", "battery staple"):
             assert secret not in t.all, "a password was echoed"
+
+        # The installer is not started when it could not be listened to (#332).
+        with open(os.path.join(d, "deaf.c"), "w") as f:
+            f.write("#include <errno.h>\n#include <stdio.h>\nFILE *deaf(int fd, const char *how);\n"
+                    "FILE *deaf(int fd, const char *how) { (void)fd; (void)how; errno = ENOMEM; return 0; }\n")
+        subprocess.run([a + "-deaf" if a == exe else a for a in cc] + ["-Dfdopen=deaf", os.path.join(d, "deaf.c")],
+                       check=True)
+        t = Term(exe + "-deaf")
+        t.until("Install on which one? ")
+        t.say("vdb")
+        accounts(t)
+        t.until("start over: ")
+        t.say("vdb")
+        t.until("could not start: Cannot allocate memory")
+        t.until("Press Enter")
+        t.say("")
+        t.ended()
+        assert "is installed" not in t.all and not os.path.exists(called), "an installer nobody listens to"
 
         # An installation that fails says so, and never that it is done.
         open(os.path.join(d, "break"), "w").close()

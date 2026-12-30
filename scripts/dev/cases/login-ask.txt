@@ -1,0 +1,10 @@
+# What login and the installer read (#314).
+#
+# Target source: user/login/ask.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-setup.sh" python3 scripts/dev/sabotage.py user/login/ask.c scripts/dev/cases/login-ask.txt build-gcc-Release
+
+### a CR LF ends two lines
+--- old
+        after_cr = c == '\r';
++++ new
+        after_cr = 0;

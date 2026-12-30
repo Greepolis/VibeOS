@@ -28,6 +28,10 @@ void ask_say(const char *s) {
 
 /* A line from the terminal, without its newline. 1, or 0 at end of file. */
 int ask_line(char *buf, size_t cap) {
+    /* The newline of a CR LF belongs to the line before it, and is only seen
+     * when the next one is asked for: waiting for it here would stop at a
+     * terminal that sends a CR alone (#314). */
+    static int after_cr;
     size_t n = 0;
 
     for (;;) {
@@ -40,6 +44,11 @@ int ask_line(char *buf, size_t cap) {
         if (r <= 0) {
             return 0;
         }
+        if (c == '\n' && after_cr) {
+            after_cr = 0;
+            continue;
+        }
+        after_cr = c == '\r';
         if (c == '\n' || c == '\r') {
             buf[n] = 0;
             return 1;

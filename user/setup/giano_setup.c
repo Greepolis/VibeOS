@@ -317,7 +317,12 @@ static int install(const char *disk, int again, int *no_accounts) {
     FILE *in;
 
     snprintf(path, sizeof(path), SETUP_DEV "/%s", disk);
-    if (pipe(p) != 0) {
+    /* The reading end is made a stream before there is a child: one that could
+     * not be read from would fill the pipe and never end (#332). */
+    in = pipe(p) == 0 ? fdopen(p[0], "r") : 0;
+    if (!in) {
+        printf(WARN "The installation could not start: %s." PLAIN " Nothing was written on %s.\n",
+               strerror(errno), disk);
         return 0;
     }
     fflush(stdout);
@@ -334,8 +339,7 @@ static int install(const char *disk, int again, int *no_accounts) {
         _exit(127);
     }
     close(p[1]);
-    in = child > 0 ? fdopen(p[0], "r") : 0;
-    while (in && fgets(line, sizeof(line), in)) {
+    while (child > 0 && fgets(line, sizeof(line), in)) {
         const char *w = line + skip;
         unsigned at, of;
 
@@ -367,9 +371,7 @@ static int install(const char *disk, int again, int *no_accounts) {
         }
         fflush(stdout);
     }
-    if (in) {
-        fclose(in);
-    }
+    fclose(in);
     while (child > 0 && waitpid(child, &status, 0) < 0 && errno == EINTR) {
     }
     if (child > 0 && done && WIFEXITED(status) && WEXITSTATUS(status) == 0) {

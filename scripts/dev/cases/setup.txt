@@ -73,3 +73,9 @@ n[2] >= 'a' && n[2] <= 'z';
             *no_accounts = 1;
 +++ new
             *no_accounts = 0;
+
+### the installer runs with nobody listening
+--- old
+    if (!in) {
++++ new
+    if (!in && p[0] < 0) {
