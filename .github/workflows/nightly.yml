@@ -201,6 +201,7 @@ jobs:
             -DVIBEOS_REQUIRE_TLS=ON -DVIBEOS_STRESS_ROUNDS=12000
           cmake --build build --parallel
           cmake --build build --target vibeos_image
+          rm -f qemu-cli-serial.log   # the first run's, or it could be read twice
           python3 scripts/qemu-cli-smoke-linux.py build 1800 || true
           cp qemu-cli-serial.log soak-high.log
 

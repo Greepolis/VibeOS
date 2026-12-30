@@ -56,6 +56,7 @@ def main():
     ovmf_code, ovmf_vars_template = find_ovmf_pair()
     serial_text = ""
     status = "fail"
+    died = ""
 
     with tempfile.TemporaryDirectory(prefix="vibeos-img-boot-") as tmp:
         sock_path = os.path.join(tmp, "serial.sock")
@@ -94,18 +95,32 @@ def main():
                     serial.connect(sock_path)
                     break
                 except OSError:
-                    if time.monotonic() >= deadline or qemu.poll() is not None:
-                        raise RuntimeError("QEMU serial socket not created")
+                    if qemu.poll() is not None:
+                        died = "qemu exited %d before its serial line" % qemu.returncode
+                        break
+                    if time.monotonic() >= deadline:
+                        died = "qemu made no serial line in 10 s"
+                        break
                     time.sleep(0.05)
             serial.setblocking(False)
             deadline = time.monotonic() + timeout_sec
-            while time.monotonic() < deadline:
+            while not died and time.monotonic() < deadline:
                 try:
                     chunk = serial.recv(4096)
                     if chunk:
                         serial_text += chunk.decode("utf-8", errors="replace")
+                    elif token not in serial_text.replace("\r", ""):
+                        # The other end closed: QEMU is gone or going (#316).
+                        try:
+                            died = "qemu exited %d" % qemu.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            died = "qemu closed the serial line"
+                        break
                 except BlockingIOError:
                     pass
+                except ConnectionResetError:
+                    died = "qemu closed the serial line"
+                    break
                 if token in serial_text.replace("\r", ""):
                     status = "pass"
                     break
@@ -119,12 +134,15 @@ def main():
                 except subprocess.TimeoutExpired:
                     qemu.kill()
             err_fp.close()
+            with open(os.path.join(tmp, "qemu-err.log"), encoding="utf-8", errors="replace") as fp:
+                said = "|".join(fp.read().splitlines()[-6:])
 
     tail = "|".join(serial_text.replace("\r", " ").splitlines()[-12:])
     if status == "pass":
         print(f"[BOOT-IMG] PASS token '{token}' seen booting {os.path.basename(image)} ({media})")
         return 0
-    print(f"[BOOT-IMG] FAIL token '{token}' not seen; serial_tail={tail}", file=sys.stderr)
+    print(f"[BOOT-IMG] FAIL token '{token}' not seen: {died or f'timeout after {timeout_sec} s'}; "
+          f"qemu_stderr={said}; serial_tail={tail}", file=sys.stderr)
     return 1
 
 

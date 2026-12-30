@@ -14,7 +14,8 @@ Those are the same number in a single measurement and have opposite
 consequences on a machine that stays up: twenty-six frames lost once at startup
 is a wart, twenty-six frames lost per hundred rounds is a machine that dies
 overnight. Only the comparison between two round counts separates them, which
-is why nothing here reports a verdict from one log.
+is why nothing here reports a verdict from one log: exit 0 is a comparison that
+held, 1 a failure, 3 logs that were good and could not be compared (#320).
 
 ## What it refuses to conclude
 
@@ -128,12 +129,14 @@ def main():
         for name, value in r["mustbezero"]:
             bad.append(f"{r['path']}: {name}={value}")
 
-    # The comparison, which is the actual test.
+    # The comparison, which is the actual test. Without one there is no pass.
+    compared = False
     usable = [r for r in runs if r["lost"] is not None and r["rounds"]]
     if len(usable) >= 2:
         lo = min(usable, key=lambda r: r["rounds"])
         hi = max(usable, key=lambda r: r["rounds"])
         if hi["rounds"] > lo["rounds"]:
+            compared = True
             grew = hi["lost"] - lo["lost"]
             print(f"comparison: {lo['rounds']} rounds lost {lo['lost']}, "
                   f"{hi['rounds']} rounds lost {hi['lost']}, grew by {grew}")
@@ -151,7 +154,7 @@ def main():
 
     for b in bad:
         print("FAIL: " + b)
-    return 1 if bad else 0
+    return 1 if bad else 0 if compared else 3
 
 
 if __name__ == "__main__":

@@ -22,10 +22,21 @@ build="${1:-build-gcc-Release}"
 low="${2:-120}"
 high="${3:-12000}"
 
+# Left as the tree found it however this ends, so the next check.sh does not
+# silently measure a soak build.
+restore() {
+    cmake -S . -B "$build" -DVIBEOS_STRESS_ROUNDS= >/dev/null 2>&1
+    echo "soak: build dir restored to the default round count"
+}
+trap restore EXIT
+
 run_at() {
     rounds="$1"
     out="$2"
-    cmake -S . -B "$build" -DVIBEOS_STRESS_ROUNDS="$rounds" >/dev/null 2>&1
+    cmake -S . -B "$build" -DVIBEOS_STRESS_ROUNDS="$rounds" >/dev/null 2>&1 || {
+        echo "rounds=$rounds CONFIGURE FAILED"
+        return 1
+    }
     # Captured, then matched. Piping into `grep -q` looks equivalent and is
     # not: grep exits at the first match and closes the pipe, check.sh takes
     # SIGPIPE, and with `pipefail` the whole pipeline reports failure - so a
@@ -40,18 +51,21 @@ run_at() {
     esac
     # A generous budget: twelve thousand rounds of fork and copy-on-write is
     # not fast under TCG, and a timeout would read as a wedge.
-    python3 scripts/qemu-cli-smoke-linux.py "$build" 1800 >/dev/null 2>&1
-    cp qemu-cli-serial.log "$out"
+    # The last run's log is put aside first: a gate that dies before the guest
+    # starts would leave it to be read as this run's (#319).
+    for old in qemu-cli-serial.log "$out"; do
+        [ ! -e "$old" ] || mv -f "$old" "$old.old"
+    done
+    # A boot the gate refuses still has a log, and soak-report.py says whether
+    # it can be judged; one with no log has nothing to say.
+    python3 scripts/qemu-cli-smoke-linux.py "$build" 1800 >/dev/null 2>&1 ||
+        echo "rounds=$rounds the boot gate did not pass"
+    [ -s qemu-cli-serial.log ] && cp qemu-cli-serial.log "$out" && return 0
+    echo "rounds=$rounds NO SERIAL LOG"
+    return 1
 }
 
 echo "soak: comparing $low rounds against $high"
-run_at "$low"  soak-low.log
-run_at "$high" soak-high.log
+run_at "$low"  soak-low.log || exit 1
+run_at "$high" soak-high.log || exit 1
 python3 scripts/dev/soak-report.py soak-low.log soak-high.log
-rc=$?
-
-# Left as the tree found it, so the next check.sh does not silently measure a
-# soak build.
-cmake -S . -B "$build" -DVIBEOS_STRESS_ROUNDS= >/dev/null 2>&1
-echo "soak: build dir restored to the default round count"
-exit $rc

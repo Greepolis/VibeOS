@@ -150,6 +150,11 @@ def two(a, b):
               if k not in FREE and ma.get(k) != mb.get(k)]
     if differ:
         fail("not_measured_on_the_same_thing:%s" % ",".join(differ).replace(" ", "_"))
+    for p, f in ((a, fa), (b, fb)):
+        if not any(f.values()):
+            fail("no_measurements_in:%s" % p)
+    if not set(fa) & set(fb):
+        fail("no_measurement_in_common")
     print("%s -> %s" % (ma.get("commit"), mb.get("commit")))
     count = {"slower": 0, "faster": 0, "": 0}
     for key in fa:
@@ -165,9 +170,6 @@ def two(a, b):
     for key in fb:
         if key not in fa:
             print("%-44s only after" % ("%s %s %d" % key))
-    for p, f in ((a, fa), (b, fb)):
-        if not any(f.values()):
-            sys.exit("bench-compare=FAIL reason=no_measurements_in:%s" % p)
     runs = min(max(r["run"] for rows in f.values() for r in rows) for f in (fa, fb))
     if runs < ENOUGH:
         print("no_verdict=too_few_runs:%d_of_%d" % (runs, ENOUGH))

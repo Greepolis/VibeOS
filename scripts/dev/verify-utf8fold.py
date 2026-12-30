@@ -68,7 +68,10 @@ def main():
 
     lines = [s.encode("utf-8", "surrogatepass").hex() for s in names] + [b.hex() for b in raw]
     r = subprocess.run([cli], input="\n".join(lines) + "\n", capture_output=True, text=True)  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
-    got = r.stdout.split("\n")
+    got = r.stdout.split("\n")[:-1]
+    if r.returncode != 0 or len(got) != len(lines):
+        print("utf8fold=FAILED reason=cli_answered_%d_of_%d_and_exited_%d" % (len(got), len(lines), r.returncode))
+        return 1
     bad = []
     for s, g in zip(names, got):
         e = expect(s)

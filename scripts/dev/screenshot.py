@@ -15,6 +15,7 @@ screenshot, and "the file exists" is not evidence.
 """
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -45,6 +46,23 @@ def read_ppm(path):
     return w, h, data[idx:idx + w * h * 3]
 
 
+def ask(sock, command, seconds=10.0):
+    """What the monitor answers to `command`, up to its next prompt."""
+    sock.sendall(command.encode() + b"\n")
+    return until_prompt(sock, seconds)
+
+
+def until_prompt(sock, seconds=10.0):
+    text = b""
+    sock.settimeout(seconds)
+    while not text.endswith(b"(qemu) "):
+        chunk = sock.recv(4096)
+        if not chunk:
+            raise OSError("the monitor closed")
+        text += chunk
+    return text.decode("utf-8", "replace")
+
+
 def main():
     build = sys.argv[1] if len(sys.argv) > 1 else "build-gcc-Release"
     out = sys.argv[2] if len(sys.argv) > 2 else "vibeos-screen.ppm"
@@ -70,23 +88,26 @@ def main():
         ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         time.sleep(wait)
-        dump = os.path.abspath(out)
+        # Into a directory of this run's: a picture already at `out` is not
+        # evidence about this boot (#333).
+        dump = os.path.join(tmp, "screen.ppm")
         try:
             sock = socket.socket(socket.AF_UNIX)
             sock.connect(monitor)
-            time.sleep(0.5)
+            until_prompt(sock)
             # Nudge the pointer first, so the screenshot also shows that the
             # mouse path works rather than only that a desktop was drawn.
-            sock.sendall(b"mouse_move 120 80\n")
+            ask(sock, "mouse_move 120 80")
             time.sleep(1.0)
-            sock.sendall(("screendump %s\n" % dump).encode())
-            time.sleep(3.0)
+            said = ask(sock, "screendump " + dump, 30.0)
             sock.close()
         except OSError as exc:
             print("monitor unreachable: %s" % exc)
             proc.kill()
+            proc.wait()
             return 1
         proc.kill()
+        proc.wait()
 
         if os.path.exists(serial):
             with open(serial, "rb") as fh:
@@ -96,9 +117,11 @@ def main():
                     if marker in line:
                         print(line.strip())
 
-    if not os.path.exists(dump):
-        print("no screendump produced")
-        return 1
+        if not os.path.exists(dump):
+            print("no screendump produced: " + " ".join(said.split()))
+            return 1
+        dump = os.path.abspath(out)
+        shutil.copyfile(os.path.join(tmp, "screen.ppm"), dump)
 
     parsed = read_ppm(dump)
     if not parsed:

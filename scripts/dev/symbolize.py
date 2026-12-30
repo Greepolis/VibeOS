@@ -23,6 +23,8 @@ RIP = re.compile(r"\[BT\]\s+rip=(0x[0-9a-f]+)")
 
 
 def resolve(kernel, addrs):
+    """Each address's name and line, or None when addr2line could not be asked:
+    not the same as an address it does not know (#318)."""
     if not addrs:
         return {}
     try:
@@ -30,10 +32,10 @@ def resolve(kernel, addrs):
                              capture_output=True, text=True, check=True).stdout
     except FileNotFoundError:
         print("addr2line not found; install binutils", file=sys.stderr)
-        return {}
+        return None
     except subprocess.CalledProcessError as exc:
         print(f"addr2line failed: {exc.stderr.strip()}", file=sys.stderr)
-        return {}
+        return None
     lines = out.splitlines()
     resolved = {}
     for i, addr in enumerate(addrs):
@@ -58,6 +60,9 @@ def main():
         return 1
 
     resolved = resolve(kernel, addrs)
+    if resolved is None:
+        print("nothing was symbolised; the addresses: " + " ".join(addrs))
+        return 2
     for line in text.splitlines():
         m = RIP.search(line) or BT.search(line)
         if not m:

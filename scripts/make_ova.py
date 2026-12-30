@@ -23,9 +23,11 @@ import argparse
 import uuid
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import tarfile
+from xml.sax.saxutils import escape  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml
 
 OVF_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
 <Envelope ovf:version="1.0" xml:lang="en-US"
@@ -209,7 +211,18 @@ def sha256(path):
 def slug(name):
     """The files' name: the machine's first word, since "Giano OS" would put a
     space in every one of them."""
-    return name.split()[0].lower()
+    word = re.sub(r"[^a-z0-9._-]", "", (name.split() or [""])[0].lower()).lstrip(".")
+    return word or "machine"
+
+
+def xml(text):
+    """`text` as XML text or a quoted attribute (#315)."""
+    return escape(text, {'"': "&quot;"})
+
+
+def vmx(text):
+    """`text` inside a .vmx file's quotes, which writes a byte as |hex."""
+    return "".join("|%02X" % ord(c) if c in '|"' or c < " " else c for c in text)
 
 
 def build(esp, out_dir, name, cpus, memory):
@@ -248,7 +261,7 @@ def build(esp, out_dir, name, cpus, memory):
                               disk_uuid=disk_uuid,
                               disk_uuid_plain=disk_uuid_plain,
                               disk_size=os.path.getsize(disk_path),
-                              capacity=capacity, name=name,
+                              capacity=capacity, name=xml(name),
                               cpus=cpus, memory=memory)
     ovf_name = f"{slug(name)}.ovf"
     ovf_path = os.path.join(out_dir, ovf_name)
@@ -271,7 +284,7 @@ def build(esp, out_dir, name, cpus, memory):
 
     vmx_path = os.path.join(out_dir, f"{slug(name)}.vmx")
     with open(vmx_path, "w", encoding="utf-8", newline="\n") as fp:
-        fp.write(VMX_TEMPLATE.format(name=name, cpus=cpus, memory=memory,
+        fp.write(VMX_TEMPLATE.format(name=vmx(name), cpus=cpus, memory=memory,
                                      disk_name=disk_name))
 
     return ova_path, vmx_path, disk_path

@@ -23,6 +23,10 @@
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 
+BATCH=${VIBEOS_LTP_BATCH:-32}
+case "$BATCH" in
+    *[!0-9]* | 0*) echo "ltp-run: VIBEOS_LTP_BATCH is a number of tests from 1 up, not '$BATCH'" >&2; exit 2 ;;
+esac
 B="${1:?usage: ltp-run.sh <build-dir> <test>... | --list <file>}"
 shift
 if [ "${1:-}" = "--list" ]; then
@@ -61,7 +65,6 @@ done
 # the one after the last verdict is the one to look at. Every verdict is also
 # appended to <build>/ltp-results.txt as "<test> <rc> <first complaint>", and
 # each boot's serial log kept beside it as ltp-boot-<n>.log.
-BATCH=${VIBEOS_LTP_BATCH:-32}
 results="$B/ltp-results.txt"
 : > "$results"
 n=$(echo "$tests" | wc -w)
