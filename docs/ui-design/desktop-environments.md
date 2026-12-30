@@ -157,7 +157,7 @@ the GUI step, and belong to its plan once that is written.
 | Phase | What | Exit criteria |
 |---|---|---|
 | **DE0** Display and input, **done** 2026-12-29 | `/dev/dri/card0` with one connector, one CRTC and dumb buffers over the GOP framebuffer; evdev for PS/2 keyboard and mouse | A test program in the guest sets a mode, flips two dumb buffers and reads injected key and pointer events; the same program passes on Linux |
-| **DE1** First compositor | Minimal `/sys`, libudev-zero, libseat, cage and then labwc under pixman | A Wayland client commits a known pattern and it is read back; killing the client leaves the compositor running |
+| **DE1** First compositor, **done** 2026-12-30 | Minimal `/sys`, libudev-zero, libseat, cage and then labwc under pixman | A Wayland client commits a known pattern and it is read back; killing the client leaves the compositor running |
 | **DE2** Session selection | Session files, defaults, the failure path, Xwayland | Each of `text` and a bare labwc session starts from its setting; a session made to crash reaches the text console; an X11 client displays |
 | **DE3** Xfce | D-Bus, session services, the desktop on the F3 root | The session starts, a terminal opens and runs a command, the session logs out and returns cleanly |
 | **DE4** KDE Plasma | elogind, Mesa llvmpipe, Qt | The same scenario as DE3 |
@@ -242,8 +242,21 @@ with no library. What the first runs found, each fixed:
 Host tests `t_devnews`, `t_drm_prime` and the mapping's; sabotage `abi-devnews.txt`,
 `abi-mmap-shown.txt`, `abi-drm-prime.txt`.
 
-**Left of DE1**: the same from pinned sources built here, without Xwayland, Mesa and
-libelogind; libinput's quirks files; and a gate that boots it.
+**labwc is built here** (2026-12-30), by `scripts/dev/desktop-build.sh` from
+twenty-nine pinned sources (`desktop-sources.txt`, each held to its SHA-512): labwc
+0.8.4, wlroots 0.18, seatd and all they stand on, static against musl, without
+Xwayland, Mesa and libelogind. What goes on a disk is two programs and the files they
+read, 14 MB with libinput's quirks and the keyboard layouts. No library is loaded at
+run time, so there is no dynamic loader to find and no version to match.
+`compositor-test.py built` boots it, looks for the client's window on the screen,
+kills the client and asks that labwc be there still; the nightly's *Desktop* job
+builds and boots it every night. Its first runs were red twice, for reasons that were
+the build's: a program at a fixed address has eight megabytes and labwc is nine, so it
+is a static PIE; and libxkbcommon carried the path of the machine that built it, which
+the script now refuses.
+
+**DE1 is done.** It is not in the image that is shipped: that comes with DE2, which
+gives it a session to start from.
 
 **Stopping at DE5 is a legitimate outcome.** GNOME is the most tightly bound to
 systemd of the three. If it needs an init system Giano OS does not intend to be,

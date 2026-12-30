@@ -139,7 +139,8 @@ open is gathered in [docs/open-items.md](docs/open-items.md).
   desktop
 - **A desktop from Linux**: an existing Wayland compositor on a minimal
   DRM/KMS and evdev, rather than a GUI of our own; the desktop and the shell
-  stay ours. Then Windows' window system, user32 as a client of it
+  stay ours. labwc already runs from sources built here, on a test image: a session
+  to start it from comes next. Then Windows' window system, user32 as a client of it
 
 ## Build and Test
 

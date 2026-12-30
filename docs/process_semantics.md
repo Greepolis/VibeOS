@@ -15,6 +15,12 @@ may use is decided in one place, `hw_user_addr_ok`.
 This is not a stylistic split. An unmodified static Linux binary has its load
 address baked in, and refusing it would mean refusing the whole point.
 
+The low window ends at `0xC00000`, so a program linked at `0x400000` has eight
+megabytes, its data included; a larger one is refused (`outside_both_windows`). A
+position-independent one has no such limit: past eight megabytes it is placed in the
+high window. A large program built here is built that way, as labwc is
+(`scripts/dev/desktop-build.sh`).
+
 ## Starting a program
 
 `execve` builds a System V startup stack: `argc`, the `argv` pointers, the
