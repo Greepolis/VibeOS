@@ -141,7 +141,7 @@ with tempfile.TemporaryDirectory() as d:
     os.makedirs(d + "/bin")
     with open(d + "/bin/qemu-system-x86_64", "w") as f:
         f.write(QEMU)
-    os.chmod(d + "/bin/qemu-system-x86_64", 0o700)
+    shutil.copymode(os.path.realpath(sys.executable), d + "/bin/qemu-system-x86_64")
     env = {"PATH": d + "/bin:" + os.environ["PATH"], "STUB_ERR": "a word from qemu", "STUB_DUMP": "1"}
     picture = d + "/out.ppm"
     tool("screenshot.py", [d, picture, "1"], 0, env=env, says="has content")
