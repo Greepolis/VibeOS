@@ -43,7 +43,8 @@
 #define SYS_reboot 169
 
 #ifdef INIT_TEST    /* tests/kernel/init_tests.c, which answers for the kernel */
-static int64_t sys3(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3);
+int64_t init_test_call(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3);
+#define sys3 init_test_call
 #else
 static int64_t sys3(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3) {
     int64_t ret;
@@ -533,6 +534,13 @@ static void end_machine(int sig) {
 }
 
 #ifdef INIT_TEST
+const char *init_test_service(int i, const char **arg);
+
+const char *init_test_service(int i, const char **arg) {
+    *arg = i < nsvcs ? svcs[i].arg : 0;
+    return i < nsvcs ? svcs[i].name : 0;
+}
+
 static void take_end_signals(void) {
     (void)end_machine;
 }

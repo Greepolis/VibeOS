@@ -1,14 +1,18 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* init's supervision against a kernel that refuses processes (#303). init.c is
- * compiled as it is, with this file answering its system calls: a boot has no way
+ * built with INIT_TEST, and this file answers its system calls: a boot has no way
  * to make its first fork fail. */
 #include <setjmp.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/syscall.h>
 
-#define INIT_TEST 1
-#include "../../user/prog/init.c"
+int vibeos_main(int argc, char **argv, char **envp);
+const char *init_test_service(int i, const char **arg);
+int64_t init_test_call(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3);
 
+#define SPAWN_TRIES 30      /* init.c's */
 #define KIDS 64
 static struct {
     const char *text;       /* /etc/giano/services */
@@ -23,7 +27,7 @@ static struct {
 static jmp_buf g_out;
 static int g_stays = -1;
 
-static int64_t sys3(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3) {
+int64_t init_test_call(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3) {
     int i, any = 0;
 
     if (++K.calls > 5000) {
@@ -103,6 +107,16 @@ static int run(const char *text, int refuse, int64_t life) {
     return r;
 }
 
+/* Service `i` of the manifest init read, and its argument; `name` 0 for none. */
+static int is_service(int i, const char *name, const char *want) {
+    const char *arg, *is = init_test_service(i, &arg);
+
+    if (!name || !is) {
+        return !name && !is;
+    }
+    return strcmp(is, name) == 0 && strcmp(arg ? arg : "", want) == 0;
+}
+
 static int said(const char *what) {
     int n = 0;
     const char *p = K.out;
@@ -123,8 +137,8 @@ int main(void) {
     NEED(r == 2 && K.forks == 2 && said("SVC_START") == 2 && !said("FAILED"), "two services, started once each");
 
     r = run("a /bin/a 2 0 -l  \t \nb /bin/b 2 0 -x # why\nc /bin/c 2 0 one two\nd /bin/d 2 0", 0, 0);
-    NEED(r == 2 && K.forks == 3 && nsvcs == 3 && strcmp(svcs[0].arg, "-l") == 0 && strcmp(svcs[1].arg, "-x") == 0 &&
-         strcmp(svcs[2].name, "d") == 0, "an argument ends at its blank, and a line with two is refused");
+    NEED(r == 2 && K.forks == 3 && is_service(0, "a", "-l") && is_service(1, "b", "-x") &&
+         is_service(2, "d", "") && is_service(3, 0, 0), "an argument ends at its blank, and a line with two is refused");
 
     r = run("a /bin/a 2 0\n", 1, 0);
     NEED(r == 2 && K.forks == 2 && said("SVC_START a") == 1 && said("SVC_SPAWN_FAILED a 11") == 1,

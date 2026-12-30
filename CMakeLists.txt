@@ -374,7 +374,8 @@ if(VIBEOS_BUILD_TESTS)
     add_test(NAME vibeos-ntrtl-host COMMAND vibeos_ntrtl_tests)
 
     if(NOT WIN32)
-        add_executable(vibeos_init_tests tests/kernel/init_tests.c)
+        add_executable(vibeos_init_tests tests/kernel/init_tests.c user/prog/init.c)
+        target_compile_definitions(vibeos_init_tests PRIVATE INIT_TEST=1)
         add_test(NAME vibeos-init-host COMMAND vibeos_init_tests)
     endif()
     # vsh's language (docs/shell/s4.md): the parser and the evaluators, which
