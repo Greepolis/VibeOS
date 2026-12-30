@@ -21,6 +21,7 @@ static vibeos_dev_lock_t g_lock = VIBEOS_DEV_LOCK("evdev");
 static evdev_client_t g_client[VIBEOS_EVDEV_CLIENTS];
 static uint8_t g_present[VIBEOS_EVDEV_DEVICES];
 static int g_grab[VIBEOS_EVDEV_DEVICES];          /* a client plus one; 0 nobody */
+static int g_console_off;                         /* the console hears no key */
 static uint8_t g_held[VIBEOS_EVDEV_DEVICES][VIBEOS_EVDEV_KEY_BYTES];
 static uint8_t g_e0, g_skip;                      /* the scan codes' prefixes */
 static vibeos_evdev_stats_t g_stats;
@@ -120,15 +121,23 @@ int vibeos_evdev_present(uint32_t dev) {
     return dev < VIBEOS_EVDEV_DEVICES && __atomic_load_n(&g_present[dev], __ATOMIC_ACQUIRE) != 0u;
 }
 
+void vibeos_evdev_console_set(int on) {
+    __atomic_store_n(&g_console_off, !on, __ATOMIC_RELEASE);
+}
+
+int vibeos_evdev_console(void) {
+    return !__atomic_load_n(&g_console_off, __ATOMIC_ACQUIRE);
+}
+
 int vibeos_evdev_scancode(uint8_t sc, uint64_t tick) {
     const uint32_t dev = VIBEOS_EVDEV_KEYBOARD;
     uint32_t code;
     int grabbed;
 
     if (vibeos_dev_lock(&g_lock) != 0) {
-        return 0;
+        return !vibeos_evdev_console();
     }
-    grabbed = g_grab[dev] != 0;
+    grabbed = g_grab[dev] != 0 || !vibeos_evdev_console();
     if (g_skip > 0u) {
         g_skip--;
         code = 0u;
@@ -393,6 +402,6 @@ void vibeos_evdev_reset(void) {
             g_held[i][k] = 0;
         }
     }
-    g_e0 = g_skip = 0;
+    g_e0 = g_skip = g_console_off = 0;
     g_stats.events = g_stats.overflowed = g_stats.bad_client = 0;
 }

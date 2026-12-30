@@ -61,3 +61,9 @@
             told |= key(dev, VIBEOS_BTN_LEFT + i, down, tick);
 +++ new
             told |= key(dev, VIBEOS_BTN_LEFT + (i ? 3u - i : 0u), down, tick);
+
+### a console that was told to hear nothing hears
+--- old
+    grabbed = g_grab[dev] != 0 || !vibeos_evdev_console();
++++ new
+    grabbed = g_grab[dev] != 0;

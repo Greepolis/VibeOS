@@ -15,6 +15,7 @@
 
 #include "linux_internal.h"
 #include "vibeos/devfs.h"
+#include "vibeos/evdev.h"
 
 /* The *at calls interpret a relative path against a directory descriptor, or
  * against the working directory when that descriptor is AT_FDCWD.
@@ -2493,6 +2494,31 @@ static long linux_tty_ioctl(vibeos_term_t *term, int job_control, uint32_t req, 
             sz.ypixel = w.ws_ypixel;
             vibeos_term_set_size(term, &sz);
             return 0;
+        case LINUX_KDGKBMODE:
+        case LINUX_KDSKBMODE: {
+            /* The console's keyboard: its characters in UTF-8, or none while a
+             * graphic session reads the keys from /dev/input. The modes that
+             * hand a program raw codes are what evdev is for. */
+            const uint32_t now = vibeos_evdev_console() ? LINUX_K_UNICODE : LINUX_K_OFF;
+            const vibeos_procstate_t *ps = ks_current() >= 0 ? ks_ps(ks_current()) : 0;
+
+            if (term != vibeos_tty_console()) {
+                return -VIBEOS_ENOTTY;
+            }
+            if (req == LINUX_KDGKBMODE) {
+                return !linux_ioctl_arg(arg, sizeof(now), 1) ||
+                       vibeos_uaccess_copy((void *)(uintptr_t)arg, &now, sizeof(now)) != 0 ? -VIBEOS_EFAULT : 0;
+            }
+            /* Whose terminal it is, or the superuser. */
+            if (!ps || (ps->cred.euid != 0u && vibeos_term_of_session(ks_id(ks_current())->sid) != term)) {
+                return -VIBEOS_EPERM;
+            }
+            if ((uint32_t)arg != LINUX_K_UNICODE && (uint32_t)arg != LINUX_K_OFF) {
+                return -VIBEOS_EINVAL;
+            }
+            vibeos_evdev_console_set((uint32_t)arg == LINUX_K_UNICODE);
+            return 0;
+        }
         default:
             return 1;   /* not one of these */
     }

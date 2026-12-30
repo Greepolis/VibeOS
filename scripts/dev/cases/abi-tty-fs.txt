@@ -55,3 +55,15 @@
     if (iovcnt < 2u || !f->ops->write) {
 +++ new
     if (1) {
+
+### anybody turns the console's keyboard off
+--- old
+            if (!ps || (ps->cred.euid != 0u && vibeos_term_of_session(ks_id(ks_current())->sid) != term)) {
++++ new
+            if (!ps) {
+
+### a keyboard mode there is not is taken
+--- old
+            if ((uint32_t)arg != LINUX_K_UNICODE && (uint32_t)arg != LINUX_K_OFF) {
++++ new
+            if (0) {

@@ -102,6 +102,7 @@ int test_linux_layout(void) {
 #include <linux/eventpoll.h>
 #include <linux/inotify.h>
 #include <linux/xattr.h>
+#include <linux/kd.h>
 #include <linux/limits.h>
 #include <string.h>
 
@@ -852,6 +853,13 @@ int test_linux_layout(void) {
     CONST(LINUX_TCSETSF, TCSETSF);
     CONST(LINUX_TIOCGWINSZ, TIOCGWINSZ);
     CONST(LINUX_TIOCSWINSZ, TIOCSWINSZ);
+    CONST(LINUX_KDGKBMODE, KDGKBMODE);
+    CONST(LINUX_KDSKBMODE, KDSKBMODE);
+    CONST(LINUX_K_RAW, K_RAW);
+    CONST(LINUX_K_XLATE, K_XLATE);
+    CONST(LINUX_K_MEDIUMRAW, K_MEDIUMRAW);
+    CONST(LINUX_K_UNICODE, K_UNICODE);
+    CONST(LINUX_K_OFF, K_OFF);
     CONST(LINUX_FIONREAD, FIONREAD);
     CONST(LINUX_GIO_CMAP, GIO_CMAP);
     CONST(LINUX_PIO_CMAP, PIO_CMAP);

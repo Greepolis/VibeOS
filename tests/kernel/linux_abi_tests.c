@@ -8278,6 +8278,28 @@ static void t_tty_jobs(void) {
            *(uint32_t *)kf_uptr(sidp) == ks_id(me)->sid && ks_foreground_pgid() == ks_id(me)->pgid,
            "TIOCSCTTY takes a free terminal for the leader's session");
     {
+        /* The console's keyboard, off while a graphic session has it. */
+        const uint32_t euid = ks_ps(me)->cred.euid, sid = ks_id(me)->sid;
+        uint32_t *mode = (uint32_t *)kf_uptr(n);
+
+        ks_ps(me)->cred.euid = 1000u;
+        expect(SYS3(16, 0, LINUX_KDGKBMODE, n) == 0 && *mode == LINUX_K_UNICODE &&
+               SYS3(16, 0, LINUX_KDSKBMODE, LINUX_K_OFF) == 0 && SYS3(16, 0, LINUX_KDGKBMODE, n) == 0 &&
+               *mode == LINUX_K_OFF && !vibeos_evdev_console(), "KDSKBMODE turns the console's keyboard off");
+        expect(SYS3(16, 0, LINUX_KDSKBMODE, LINUX_K_RAW) == -VIBEOS_EINVAL &&
+               SYS3(16, 0, LINUX_KDGKBMODE, 0) == -VIBEOS_EFAULT, "a mode there is not, and no room for the answer");
+        ks_id(me)->sid = sid + 3000u;
+        expect(SYS3(16, 0, LINUX_KDSKBMODE, LINUX_K_UNICODE) == -VIBEOS_EPERM, "another session may not");
+        ks_ps(me)->cred.euid = 0;
+        expect(SYS3(16, 0, LINUX_KDSKBMODE, LINUX_K_UNICODE) == 0, "but the superuser may");
+        ks_id(me)->sid = sid;
+        ks_ps(me)->cred.euid = euid;
+        (void)SYS3(16, 0, LINUX_KDSKBMODE, LINUX_K_OFF);
+        vibeos_term_set_session(vibeos_tty_console(), sid);
+        expect(vibeos_evdev_console() == 1, "a new session finds the keyboard on");
+        (void)SYS3(16, 0, LINUX_KDSKBMODE, LINUX_K_OFF);
+    }
+    {
         /* M-260: a group whose leader has exited is still a group - the rest
          * of a pipeline - and the shell puts it in the foreground. A number no
          * task of the session carries is not one. */
@@ -8297,6 +8319,7 @@ static void t_tty_jobs(void) {
     }
     expect(SYS3(16, 0, VIBEOS_IOCTL_NOTTY, 0) == 0 && SYS3(16, 0, VIBEOS_IOCTL_GSID, sidp) == -VIBEOS_ENOTTY,
            "TIOCNOTTY gives it up");
+    expect(vibeos_evdev_console() == 1, "and the console hears its keyboard again");
     (void)t_took(me, VIBEOS_SIGHUP);
     (void)t_took(me, VIBEOS_SIGCONT);
 

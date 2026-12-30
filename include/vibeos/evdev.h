@@ -68,8 +68,11 @@ void vibeos_evdev_attach(uint32_t dev);
 int vibeos_evdev_present(uint32_t dev);
 const vibeos_evdev_ident_t *vibeos_evdev_ident(uint32_t dev);   /* never null */
 /* A byte of the keyboard's scan code set 1. Whether the console is to leave it
- * alone: a client has the keyboard to itself. */
+ * alone: a client has the keyboard to itself, or the console was told to. */
 int vibeos_evdev_scancode(uint8_t sc, uint64_t tick);
+/* Whether a key is the console's too (KDSKBMODE): not while a graphic session is on it. */
+void vibeos_evdev_console_set(int on);
+int vibeos_evdev_console(void);
 /* A mouse's packet: movement, down the screen positive, and the buttons held, left,
  * right and middle from bit 0. Whether a client was told. */
 int vibeos_evdev_pointer(int32_t dx, int32_t dy, uint32_t buttons, uint64_t tick);

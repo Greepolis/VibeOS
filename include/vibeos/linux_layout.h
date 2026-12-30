@@ -931,6 +931,13 @@ typedef struct {
 #define LINUX_TCSETSF    0x5404u
 #define LINUX_TIOCGWINSZ 0x5413u
 #define LINUX_TIOCSWINSZ 0x5414u
+#define LINUX_KDGKBMODE 0x4B44u
+#define LINUX_KDSKBMODE 0x4B45u
+#define LINUX_K_RAW 0x00u
+#define LINUX_K_XLATE 0x01u
+#define LINUX_K_MEDIUMRAW 0x02u
+#define LINUX_K_UNICODE 0x03u
+#define LINUX_K_OFF 0x04u
 #define LINUX_FIONREAD   0x541Bu
 /* The console's sixteen colours, 48 bytes (linux/kd.h). */
 #define LINUX_GIO_CMAP   0x4B70u

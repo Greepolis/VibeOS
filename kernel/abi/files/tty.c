@@ -15,6 +15,7 @@
  * program while another reads. */
 
 #include "files_internal.h"
+#include "vibeos/evdev.h"
 #include "vibeos/fileops.h"
 #include "vibeos/tty.h"
 
@@ -277,6 +278,11 @@ void vibeos_term_set_session(vibeos_term_t *t, uint32_t sid) {
     tty_lock(t);
     t->session = sid;
     tty_unlock(t);
+    if (t == vibeos_tty_console()) {
+        /* Off was the last session's wish: a graphic one that was killed would
+         * have left the next login: prompt deaf. */
+        vibeos_evdev_console_set(1);
+    }
 }
 
 long vibeos_term_job_check(vibeos_term_t *t, uint32_t sig) {

@@ -90,6 +90,12 @@ int test_evdev(void) {
     vibeos_evdev_close(a);
     NEED(vibeos_evdev_scancode(0x9F, 7) == 0 && key_is(b, 31, 0), "a closed client leaves the keyboard to the others");
 
+    vibeos_evdev_console_set(0);
+    NEED(vibeos_evdev_scancode(0x1F, 7) == 1 && key_is(b, 31, 1) && vibeos_evdev_console() == 0,
+         "a console told to hear nothing hears nothing, and a reader still does");
+    vibeos_evdev_console_set(1);
+    NEED(vibeos_evdev_scancode(0x9F, 7) == 0 && key_is(b, 31, 0), "and hears again");
+
     /* A reader that does not read. */
     for (i = 0; i < 200; i++) {
         (void)vibeos_evdev_scancode((i & 1) ? 0x9Eu : 0x1Eu, 7);
