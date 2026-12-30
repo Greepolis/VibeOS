@@ -143,10 +143,13 @@ static vibeos_prot_t linux_prot_of(uint64_t prot) {
  * parent's are, and a shared mapping of a file maps the file's own pages - the
  * ones read() and write() use - so a store is in the file as it is made, with
  * nothing to write back. That needs a filesystem that keeps its files in pages;
- * tmpfs does, and one that keeps them on a disk answers ENODEV, the gap the
- * registry names. Only the pages that hold some of the file are mapped: the
- * ones past its end are left out, and touching one kills the program with
- * SIGSEGV where Linux says SIGBUS.
+ * tmpfs does. On one that keeps them on a disk, a descriptor that may not write
+ * gets the file's bytes as a private mapping does: no store can tell the two
+ * apart, and what is left is a write to the file after the page was read, which
+ * does not show. A keymap, a font and a cache of icons are read this way. A
+ * descriptor that may write is answered ENODEV, the gap the registry names. Only
+ * the pages that hold some of the file are mapped: the ones past its end are left
+ * out, and touching one kills the program with SIGSEGV where Linux says SIGBUS.
  *
  * PROT_NONE is a mapping with no access, which is how a thread stack is made: a
  * C library asks for stack plus guard as one PROT_NONE region and then
@@ -165,7 +168,12 @@ static vibeos_prot_t linux_prot_of(uint64_t prot) {
  * list, or a sibling's brk or munmap, cannot see it half-built. */
 static long linux_mmap_locked(int me, vibeos_procstate_t *ps, uint64_t addr, uint64_t len,
                               uint64_t prot, uint64_t flags, vibeos_file_t *f, uint64_t off, uint32_t tag) {
-    const int shared = (flags & LINUX_MAP_TYPE) != LINUX_MAP_PRIVATE;
+    const int asked = (flags & LINUX_MAP_TYPE) != LINUX_MAP_PRIVATE;
+    /* A shared mapping nobody can store through, of a file with no pages to
+     * share: its bytes, and never writable (VIBEOS_PROT_NOWRITE). */
+    const int shown = asked && f && f->ops == &vibeos_fops_regular && !vibeos_fs_shares_pages(f->mnt) &&
+                      (f->flags & VIBEOS_O_ACCMODE) == VIBEOS_O_RDONLY;
+    const int shared = asked && !shown;
     const vibeos_prot_t access = linux_prot_of(prot);
     const vibeos_prot_t want = shared ? (vibeos_prot_t)(access | VIBEOS_PROT_SHARED) : access;
     const uint64_t pages = (len + 0xFFFull) / 4096ull, bytes = pages * 4096ull;
@@ -225,7 +233,8 @@ static long linux_mmap_locked(int me, vibeos_procstate_t *ps, uint64_t addr, uin
             return -VIBEOS_ENOMEM;
         }
         if (f) {
-            const vibeos_vma_t like = { .prot = access, .backing = VIBEOS_BACKING_FILE, .backing_id = file_id,
+            const vibeos_vma_t like = { .prot = shown ? (vibeos_prot_t)(access | VIBEOS_PROT_NOWRITE) : access,
+                                        .backing = VIBEOS_BACKING_FILE, .backing_id = file_id,
                                         .backing_offset = off | VIBEOS_MM_MAPPED_TAG, .state = VIBEOS_VMA_DEMAND };
 
             return vibeos_vma_insert_like(&ps->mm->vmas, base, bytes, &like) == 0 ? (long)base : -VIBEOS_ENOMEM;

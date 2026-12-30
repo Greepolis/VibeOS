@@ -72,6 +72,7 @@ int test_linux_layout(void) {
 #include <linux/in.h>
 #include <linux/sockios.h>
 #include <linux/un.h>
+#include <linux/netlink.h>
 #include <linux/tcp.h>
 #include <asm/socket.h>
 #include <linux/uio.h>
@@ -755,6 +756,16 @@ int test_linux_layout(void) {
     CONST(LINUX_DRM_MODE_DPMS_ON, DRM_MODE_DPMS_ON);
     CONST(LINUX_DRM_MODE_DPMS_OFF, DRM_MODE_DPMS_OFF);
     CONST(LINUX_DMA_BUF_IOCTL_SYNC, DMA_BUF_IOCTL_SYNC);
+    CONST(LINUX_DRM_MODE_CURSOR_BO, DRM_MODE_CURSOR_BO);
+    CONST(LINUX_DRM_MODE_CURSOR_MOVE, DRM_MODE_CURSOR_MOVE);
+    SIZE(linux_drm_mode_cursor_t, struct drm_mode_cursor);
+    FIELD(linux_drm_mode_cursor_t, struct drm_mode_cursor, flags);
+    FIELD(linux_drm_mode_cursor_t, struct drm_mode_cursor, crtc_id);
+    FIELD(linux_drm_mode_cursor_t, struct drm_mode_cursor, x);
+    FIELD(linux_drm_mode_cursor_t, struct drm_mode_cursor, y);
+    FIELD(linux_drm_mode_cursor_t, struct drm_mode_cursor, width);
+    FIELD(linux_drm_mode_cursor_t, struct drm_mode_cursor, height);
+    FIELD(linux_drm_mode_cursor_t, struct drm_mode_cursor, handle);
     SIZE(linux_drm_prime_handle_t, struct drm_prime_handle);
     FIELD(linux_drm_prime_handle_t, struct drm_prime_handle, handle);
     FIELD(linux_drm_prime_handle_t, struct drm_prime_handle, flags);
@@ -1694,6 +1705,7 @@ int test_linux_layout(void) {
     LIBC_SFIELD2(linux_ifconf_t, req, ifconf, ifc_ifcu);
     LIBC_CONST(LINUX_AF_UNSPEC, "AF_UNSPEC");
     LIBC_CONST(LINUX_AF_UNIX, "AF_UNIX");
+    LIBC_CONST(LINUX_AF_NETLINK, "AF_NETLINK");
     LIBC_CONST(LINUX_SOCK_RAW, "SOCK_RAW");
     LIBC_CONST(LINUX_SOCK_SEQPACKET, "SOCK_SEQPACKET");
     LIBC_CONST(LINUX_SOCK_NONBLOCK, "SOCK_NONBLOCK");
@@ -1739,6 +1751,12 @@ int test_linux_layout(void) {
     CONST(LINUX_IP_RECVERR, IP_RECVERR);
     CONST(VIBEOS_EDOM, EDOM);
     CONST(LINUX_UNIX_PATH_MAX, UNIX_PATH_MAX);
+    CONST(LINUX_NETLINK_KOBJECT_UEVENT, NETLINK_KOBJECT_UEVENT);
+    SIZE(linux_sockaddr_nl_t, struct sockaddr_nl);
+    FIELD(linux_sockaddr_nl_t, struct sockaddr_nl, nl_family);
+    FIELD(linux_sockaddr_nl_t, struct sockaddr_nl, nl_pad);
+    FIELD(linux_sockaddr_nl_t, struct sockaddr_nl, nl_pid);
+    FIELD(linux_sockaddr_nl_t, struct sockaddr_nl, nl_groups);
     SIZE(linux_sockaddr_un_t, struct sockaddr_un);
     FIELD(linux_sockaddr_un_t, struct sockaddr_un, sun_family);
     FIELD(linux_sockaddr_un_t, struct sockaddr_un, sun_path);

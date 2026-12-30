@@ -1,0 +1,28 @@
+# The socket for news of devices (kernel/abi/files/devnews.c, DE1), read by t_devnews.
+# Target source: kernel/abi/files/devnews.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/files/devnews.c scripts/dev/cases/abi-devnews.txt
+
+### news is always there to be read
+--- old
+    return VIBEOS_READY_OUT;
++++ new
+    return VIBEOS_READY_OUT | VIBEOS_READY_IN;
+
+### the groups asked for are forgotten
+--- old
+    f->rdev = a->groups;
++++ new
+
+### a socket bound to nobody's number has none
+--- old
+    f->proc_pid = a->ip != 0u ? a->ip : ks_id(ks_current())->tgid;
++++ new
+    f->proc_pid = a->ip;
+
+### a sender is told it was heard
+--- old
+    (void)m;
+    return -VIBEOS_ECONNREFUSED;
++++ new
+    (void)m;
+    return 4;

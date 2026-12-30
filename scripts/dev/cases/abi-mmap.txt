@@ -87,9 +87,9 @@
 
 ### a file mapping stays writable whatever was asked
 --- old
-            const vibeos_vma_t like = { .prot = access,
+.prot = shown ? (vibeos_prot_t)(access | VIBEOS_PROT_NOWRITE) : access,
 +++ new
-            const vibeos_vma_t like = { .prot = (vibeos_prot_t)(access | VIBEOS_PROT_WRITE),
+.prot = (vibeos_prot_t)(access | VIBEOS_PROT_WRITE),
 
 ### an offset need not be a page multiple
 --- old

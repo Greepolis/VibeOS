@@ -45,7 +45,7 @@ calls, outside the Linux number space, are listed last.
 | 6 | `lstat` | done | - | - | `fs.c` |  |
 | 7 | `poll` | done | - | - | `poll.c` |  |
 | 8 | `lseek` | done | - | - | `fs.c` |  |
-| 9 | `mmap` | partial | L3 | - | `mm.c` | a shared mapping of a file on a filesystem that keeps no pages (FAT) is refused: ENODEV |
+| 9 | `mmap` | partial | L3 | - | `mm.c` | on a filesystem that keeps no pages (ext4, FAT) a shared mapping is refused if the descriptor may write (ENODEV), and otherwise does not show a later write |
 | 10 | `mprotect` | done | - | - | `mm.c` |  |
 | 11 | `munmap` | done | - | - | `mm.c` |  |
 | 12 | `brk` | done | - | - | `mm.c` |  |

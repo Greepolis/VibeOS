@@ -66,3 +66,15 @@ b->ready ? b : 0;
 --- old
             g_dpms = LINUX_DRM_MODE_DPMS_ON;   /* setting a mode wakes the screen, as on Linux */
 +++ new
+
+### a cursor that is not there cannot be hidden
+--- old
+    return c.flags == LINUX_DRM_MODE_CURSOR_BO && c.handle == 0u ? 0 : -VIBEOS_ENXIO;
++++ new
+    return -VIBEOS_ENXIO;
+
+### a cursor that is not there is shown
+--- old
+    return c.flags == LINUX_DRM_MODE_CURSOR_BO && c.handle == 0u ? 0 : -VIBEOS_ENXIO;
++++ new
+    return 0;

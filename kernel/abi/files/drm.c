@@ -971,6 +971,28 @@ static long req_flip(int me, uint64_t arg) {
     return r;
 }
 
+/* The hardware's cursor, of which there is none: showing or moving one is ENXIO, and a
+ * compositor draws its own. Hiding it is done already. wlroots hides it with every
+ * mode and frame it sets, and takes a refusal for the frame's: nothing was ever shown
+ * (DE1's first run). */
+static long req_cursor(int me, uint64_t arg) {
+    linux_drm_mode_cursor_t c;
+
+    if (!take(&c, arg, sizeof(c))) {
+        return -VIBEOS_EFAULT;
+    }
+    if (__atomic_load_n(&g_master, __ATOMIC_ACQUIRE) != me + 1) {
+        return -VIBEOS_EACCES;
+    }
+    if (c.flags == 0u || (c.flags & ~(LINUX_DRM_MODE_CURSOR_BO | LINUX_DRM_MODE_CURSOR_MOVE)) != 0u) {
+        return -VIBEOS_EINVAL;
+    }
+    if (c.crtc_id != ID_CRTC) {
+        return -VIBEOS_ENOENT;
+    }
+    return c.flags == LINUX_DRM_MODE_CURSOR_BO && c.handle == 0u ? 0 : -VIBEOS_ENXIO;
+}
+
 #define DRM_CLIPS 16u
 
 static long req_dirty(int me, uint64_t arg) {
@@ -1041,8 +1063,8 @@ static long drm_ioctl(vibeos_file_t *f, uint64_t req, uint64_t arg) {
         case LINUX_DRM_IOCTL_MODE_RMFB: return req_rm_fb(me, arg);
         case LINUX_DRM_IOCTL_MODE_PAGE_FLIP: return req_flip(me, arg);
         case LINUX_DRM_IOCTL_MODE_DIRTYFB: return req_dirty(me, arg);
-        case LINUX_DRM_IOCTL_MODE_CURSOR:
-        case LINUX_DRM_IOCTL_MODE_CURSOR2: return -VIBEOS_ENXIO;   /* no cursor of the hardware's */
+        case LINUX_DRM_IOCTL_MODE_CURSOR:          /* the second is the first and where its point is */
+        case LINUX_DRM_IOCTL_MODE_CURSOR2: return req_cursor(me, arg);
         default: return (((uint32_t)req >> 8) & 0xFFu) == 'd' ? -VIBEOS_EINVAL : -VIBEOS_ENOTTY;
     }
 }

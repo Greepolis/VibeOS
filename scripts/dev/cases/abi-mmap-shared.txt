@@ -17,7 +17,7 @@
 
 ### a shared mapping is made as a private one
 --- old
-    const int shared = (flags & LINUX_MAP_TYPE) != LINUX_MAP_PRIVATE;
+    const int shared = asked && !shown;
 +++ new
     const int shared = 0;
 

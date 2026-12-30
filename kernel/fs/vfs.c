@@ -697,6 +697,10 @@ int vibeos_fs_truncate(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uint
     }
 }
 
+int vibeos_fs_shares_pages(const vibeos_fsmount_t *mnt) {
+    return mnt && mnt->ops && mnt->ops->share_page;
+}
+
 int vibeos_fs_share_page(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uint64_t offset,
                          void **page) {
     if (!vibeos_fs_is_mounted(mnt) || !node || !page || (offset & 0xFFFull) != 0u) {

@@ -24,6 +24,7 @@ typedef struct vibeos_file vibeos_file_t;
 #define VIBEOS_SA_NONE 0u
 #define VIBEOS_SA_INET 1u
 #define VIBEOS_SA_UNIX 2u
+#define VIBEOS_SA_NEWS 3u         /* the kernel's news of devices (devnews.c)    */
 #define VIBEOS_SA_PATH_MAX 108u
 
 /* An address. A local one is a path of path_len bytes, or - when path[0] is 0 -
@@ -31,7 +32,8 @@ typedef struct vibeos_file vibeos_file_t;
  * unnamed local socket has path_len 0. */
 typedef struct {
     uint32_t family;
-    uint32_t ip;          /* host order */
+    uint32_t ip;          /* host order; of a news socket, its number */
+    uint32_t groups;      /* a news socket's: what it listens to, a bit each */
     uint16_t port;
     uint16_t path_len;
     char path[VIBEOS_SA_PATH_MAX];

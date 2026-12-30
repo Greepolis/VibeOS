@@ -59,7 +59,7 @@ static uint32_t linux_be32(uint32_t wire) {
 #define LINUX_SA_MAX 128u   /* sizeof(struct sockaddr_storage) */
 
 /* A sockaddr of `len` bytes out of user memory. *linux_family is what it said;
- * the kernel's family is set for the two this kernel has, and VIBEOS_SA_NONE
+ * the kernel's family is set for the three this kernel has, and VIBEOS_SA_NONE
  * for AF_UNSPEC and for any other - the caller decides which error that is. */
 static long linux_sa_in(uint64_t uptr, uint64_t len64, vibeos_sockaddr_t *a, uint32_t *linux_family) {
     uint8_t raw[sizeof(linux_sockaddr_un_t)];
@@ -70,6 +70,7 @@ static long linux_sa_in(uint64_t uptr, uint64_t len64, vibeos_sockaddr_t *a, uin
     a->family = VIBEOS_SA_NONE;
     a->ip = 0;
     a->port = 0;
+    a->groups = 0;
     a->path_len = 0;
     a->mnt = 0;
     a->node = 0;
@@ -93,6 +94,15 @@ static long linux_sa_in(uint64_t uptr, uint64_t len64, vibeos_sockaddr_t *a, uin
         a->family = VIBEOS_SA_INET;
         a->port = linux_be16(in->sin_port);
         a->ip = linux_be32(in->sin_addr);
+    } else if (*linux_family == LINUX_AF_NETLINK) {
+        const linux_sockaddr_nl_t *nl = (const linux_sockaddr_nl_t *)(const void *)raw;
+
+        if ((uint32_t)len < sizeof(linux_sockaddr_nl_t)) {
+            return -VIBEOS_EINVAL;
+        }
+        a->family = VIBEOS_SA_NEWS;
+        a->ip = nl->nl_pid;
+        a->groups = nl->nl_groups;
     } else if (*linux_family == LINUX_AF_UNIX) {
         n -= 2u;
         a->family = VIBEOS_SA_UNIX;
@@ -138,6 +148,13 @@ static long linux_sa_out(uint64_t addr, uint64_t lenp, const vibeos_sockaddr_t *
         in->sin_port = linux_be16(a->port);   /* the swap is its own inverse */
         in->sin_addr = linux_be32(a->ip);
         real = sizeof(linux_sockaddr_in_t);
+    } else if (a->family == VIBEOS_SA_NEWS) {
+        linux_sockaddr_nl_t *nl = (linux_sockaddr_nl_t *)(void *)raw;
+
+        nl->nl_family = LINUX_AF_NETLINK;
+        nl->nl_pid = a->ip;
+        nl->nl_groups = a->groups;
+        real = sizeof(linux_sockaddr_nl_t);
     } else {
         raw[0] = (uint8_t)LINUX_AF_UNIX;
         for (k = 0; k < a->path_len && k < LINUX_UNIX_PATH_MAX; k++) {
@@ -262,6 +279,15 @@ static long linux_sock_kind(uint64_t domain, uint64_t type64, uint64_t protocol,
     if (type & ~(uint32_t)(0xFu | LINUX_SOCK_NONBLOCK | LINUX_SOCK_CLOEXEC)) {
         return -VIBEOS_EINVAL;
     }
+    if (domain == LINUX_AF_NETLINK) {
+        /* Of its protocols the news of devices; routes and the rest have their
+         * own requests here (net.c's end) or none. */
+        if (base != LINUX_SOCK_RAW && base != LINUX_SOCK_DGRAM) {
+            return -VIBEOS_ESOCKTNOSUPPORT;
+        }
+        *kind = base == LINUX_SOCK_RAW ? VIBEOS_SOCK_RAW : VIBEOS_SOCK_DGRAM;
+        return protocol == LINUX_NETLINK_KOBJECT_UEVENT ? 0 : -VIBEOS_EPROTONOSUPPORT;
+    }
     if (domain != LINUX_AF_INET && domain != LINUX_AF_UNIX) {
         /* A family this kernel has no sockets of. Not EINVAL: a C library
          * asks for a local socket to reach a name-service daemon before it
@@ -312,6 +338,8 @@ static long linux_sys_socket(uint64_t domain, uint64_t type, uint64_t protocol) 
     }
     if (domain == LINUX_AF_UNIX) {
         f = vibeos_unix_create(kind, (type & LINUX_SOCK_NONBLOCK) ? VIBEOS_O_NONBLOCK : 0u, &err);
+    } else if (domain == LINUX_AF_NETLINK) {
+        f = vibeos_devnews_create(kind, (type & LINUX_SOCK_NONBLOCK) ? VIBEOS_O_NONBLOCK : 0u, &err);
     } else {
         f = vibeos_sockfile_create(kind == VIBEOS_SOCK_STREAM ? VIBEOS_INET_SOCK_TCP
                                    : kind == VIBEOS_SOCK_RAW  ? VIBEOS_INET_SOCK_ICMP : VIBEOS_INET_SOCK_UDP,
@@ -389,6 +417,11 @@ static long linux_sys_bind(uint64_t fd, uint64_t addr, uint64_t len) {
             r = -VIBEOS_EACCES;   /* a privileged port */
             goto out;
         }
+    } else if (f->sk_family == VIBEOS_SA_NEWS) {
+        if (fam != LINUX_AF_NETLINK) {
+            r = -VIBEOS_EINVAL;
+            goto out;
+        }
     } else {
         vibeos_sockaddr_t now;
         vibeos_path_t w;
@@ -463,7 +496,7 @@ static long linux_sys_connect(uint64_t fd, uint64_t addr, uint64_t len) {
         goto out;
     }
     if (fam != LINUX_AF_UNSPEC && a.family != f->sk_family) {
-        r = f->sk_family == VIBEOS_SA_UNIX ? -VIBEOS_EINVAL : -VIBEOS_EAFNOSUPPORT;
+        r = f->sk_family != VIBEOS_SA_INET ? -VIBEOS_EINVAL : -VIBEOS_EAFNOSUPPORT;
         goto out;
     }
     if ((r = linux_unix_target(&a)) != 0) {
@@ -1254,9 +1287,11 @@ static long linux_sys_getsockopt(uint64_t fd, uint64_t level, uint64_t name, uin
         v.c = c;
         got = sizeof(v.c);
     } else if (VIBEOS_ARG_INT(level) == (int)LINUX_SOL_SOCKET && VIBEOS_ARG_INT(name) == LINUX_SO_DOMAIN) {
-        v.i = v.i == (int32_t)VIBEOS_SA_UNIX ? (int32_t)LINUX_AF_UNIX : (int32_t)LINUX_AF_INET;
+        v.i = v.i == (int32_t)VIBEOS_SA_UNIX   ? (int32_t)LINUX_AF_UNIX
+              : v.i == (int32_t)VIBEOS_SA_NEWS ? (int32_t)LINUX_AF_NETLINK : (int32_t)LINUX_AF_INET;
     } else if (VIBEOS_ARG_INT(level) == (int)LINUX_SOL_SOCKET && VIBEOS_ARG_INT(name) == LINUX_SO_PROTOCOL) {
         v.i = f->sk_family == VIBEOS_SA_UNIX ? 0
+              : f->sk_family == VIBEOS_SA_NEWS ? LINUX_NETLINK_KOBJECT_UEVENT
               : (v.i == VIBEOS_SOCK_STREAM ? LINUX_IPPROTO_TCP
                  : v.i == VIBEOS_SOCK_RAW  ? LINUX_IPPROTO_ICMP : LINUX_IPPROTO_UDP);
     }

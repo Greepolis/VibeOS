@@ -70,6 +70,7 @@ static const struct { const char *name; long long value; } g_consts[] = {
     { "ARPHRD_LOOPBACK", ARPHRD_LOOPBACK },
     { "AF_UNSPEC", AF_UNSPEC },
     { "AF_UNIX", AF_UNIX },
+    { "AF_NETLINK", AF_NETLINK },
     { "SOCK_RAW", SOCK_RAW },
     { "SOCK_SEQPACKET", SOCK_SEQPACKET },
     { "SOCK_NONBLOCK", SOCK_NONBLOCK },

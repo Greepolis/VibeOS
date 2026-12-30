@@ -165,6 +165,7 @@ set(VIBEOS_ABI_FILES_SOURCES
     kernel/abi/files/eventfd.c
     kernel/abi/files/timerfd.c
     kernel/abi/files/evdev.c
+    kernel/abi/files/devnews.c
     kernel/abi/files/drm.c
     kernel/abi/files/regular.c
     kernel/abi/files/socket.c

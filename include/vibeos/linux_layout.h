@@ -473,6 +473,18 @@ typedef struct {
     int32_t fd;
 } linux_drm_prime_handle_t;
 
+#define LINUX_DRM_MODE_CURSOR_BO 0x1u
+#define LINUX_DRM_MODE_CURSOR_MOVE 0x2u
+typedef struct {
+    uint32_t flags;
+    uint32_t crtc_id;
+    int32_t x;
+    int32_t y;
+    uint32_t width;
+    uint32_t height;
+    uint32_t handle;
+} linux_drm_mode_cursor_t;
+
 typedef struct {
     uint64_t value;
     uint32_t prop_id;
@@ -1292,6 +1304,16 @@ typedef struct {
 #define LINUX_IPPROTO_UDP      17
 #define LINUX_TCP_NODELAY      1
 #define LINUX_IP_RECVERR       11
+
+/* struct sockaddr_nl (linux/netlink.h), and the one protocol there is. */
+#define LINUX_AF_NETLINK 16u
+#define LINUX_NETLINK_KOBJECT_UEVENT 15
+typedef struct {
+    uint16_t nl_family;
+    uint16_t nl_pad;
+    uint32_t nl_pid;
+    uint32_t nl_groups;
+} linux_sockaddr_nl_t;
 
 /* struct sockaddr_un (linux/un.h). */
 #define LINUX_UNIX_PATH_MAX 108u

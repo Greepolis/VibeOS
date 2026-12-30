@@ -35,6 +35,7 @@
 #include "vibeos/abi_linux.h"
 #include "vibeos/linux_exports.h"
 #include "vibeos/linux_layout.h"
+#include "vibeos/umem.h"
 #include "vibeos/vfs.h"
 #include "vibeos/ksvc.h"
 #include "vibeos/mm_stats.h"
@@ -3248,6 +3249,18 @@ static void t_drm_prime(void) {
     crtc.fb_id = f.fb_id;
     expect(drm_req(screen, LINUX_DRM_IOCTL_MODE_SETCRTC, &crtc) == 0 && drm_shows(0x330000u),
            "prime: shown after its maker is gone");
+
+    {   /* No cursor: none is shown, and hiding it is done. */
+        linux_drm_mode_cursor_t c = {.flags = LINUX_DRM_MODE_CURSOR_BO, .crtc_id = 31u};
+
+        expect(drm_req(screen, LINUX_DRM_IOCTL_MODE_CURSOR, &c) == 0 &&
+                   (c.handle = 1u, drm_req(screen, LINUX_DRM_IOCTL_MODE_CURSOR, &c)) == -VIBEOS_ENXIO &&
+                   (c.handle = 0, c.flags = LINUX_DRM_MODE_CURSOR_MOVE,
+                    drm_req(screen, LINUX_DRM_IOCTL_MODE_CURSOR, &c)) == -VIBEOS_ENXIO &&
+                   (c.flags = 0, drm_req(screen, LINUX_DRM_IOCTL_MODE_CURSOR, &c)) == -VIBEOS_EINVAL &&
+                   (c.flags = 1, c.crtc_id = 32u, drm_req(screen, LINUX_DRM_IOCTL_MODE_CURSOR, &c)) == -VIBEOS_ENOENT,
+               "cursor: a card without one hides it and shows none");
+    }
 
     /* Asleep is black, and what is drawn meanwhile waits. */
     expect(drm_req(screen, LINUX_DRM_IOCTL_MODE_GETPROPERTY, &prop) == 0 && strcmp(prop.name, "DPMS") == 0 &&
@@ -9016,8 +9029,13 @@ static void t_mmap_shared(void) {
     expect(MMAP(0, 4096, 3, 2 /* MAP_PRIVATE */, rfd, 0) > 0,
            "nor does private and writable: its stores stay in the process");
     kf_fs_add("/g", "root file", 9, 0);
-    expect(MMAP(0, 4096, 1, MAP_SH, SYS2(2, ustr("/g"), 0), 0) == -VIBEOS_ENODEV,
-           "a filesystem with no pages to share says ENODEV");
+    expect(MMAP(0, 4096, 1, MAP_SH, SYS2(2, ustr("/g"), 2), 0) == -VIBEOS_ENODEV,
+           "a filesystem with no pages to share says ENODEV to who may write");
+    m = MMAP(0, 4096, 1, MAP_SH, SYS2(2, ustr("/g"), 0), 0);
+    expect(m > 0 && vibeos_umem_make(ks_current(), ks_ps(ks_current()), (uint64_t)m) == 0 &&
+               mem_is((uint64_t)m, 'r', 1) && kf_poke((uint64_t)m, &x, 1) != 0,
+           "and shows the file to who may not");
+    expect(SYS3(10, (uint64_t)m, 4096, 3) == -VIBEOS_EACCES, "who cannot make it writable afterwards");
     expect(kf_lock_imbalance() == 0, "shared mappings released every lock they took");
 }
 
@@ -9781,6 +9799,42 @@ static void t_mq_rlimit(void) {
 /* #169: a connect walks to the socket as the caller. A root directory of 0700
  * holding a socket anybody may write to: the socket is not reachable by
  * somebody who may not enter the directory. */
+/* The socket for news of devices (DE1): what libudev does with one, and that nothing
+ * else of netlink is claimed. */
+static void t_devnews(void) {
+    linux_sockaddr_nl_t a = {.nl_family = LINUX_AF_NETLINK, .nl_groups = 2u}, got;
+    uint64_t u, before;
+    int32_t v = 0;
+    long fd;
+
+    fresh(175);
+    u = kf_ualloc(4096);
+    expect(SYS3(41, 16, 3, 0) == -VIBEOS_EPROTONOSUPPORT && SYS3(41, 16, 1, 15) == -VIBEOS_ESOCKTNOSUPPORT,
+           "news: no routes, and no stream");
+    fd = SYS3(41, 16, 3 | LINUX_SOCK_CLOEXEC, 15);
+    expect(fd >= 0 && SYS3(72, (uint64_t)fd, 1 /* F_GETFD */, 0) == 1, "news: a socket, closed at exec when asked");
+    memcpy(kf_uptr(u), &a, sizeof(a));
+    expect(SYS3(49, (uint64_t)fd, u, 8) == -VIBEOS_EINVAL && SYS3(49, (uint64_t)fd, u, sizeof(a)) == 0,
+           "news: bound to a group");
+    *(int32_t *)kf_uptr(u + 64) = (int32_t)sizeof(got);
+    expect(SYS3(51, (uint64_t)fd, u + 32, u + 64) == 0, "news: it has an address");
+    memcpy(&got, kf_uptr(u + 32), sizeof(got));
+    expect(got.nl_family == LINUX_AF_NETLINK && got.nl_groups == 2u && got.nl_pid == ks_id(ks_current())->tgid &&
+               *(int32_t *)kf_uptr(u + 64) == (int32_t)sizeof(got), "news: the process's number and the group it asked for");
+    *(int32_t *)kf_uptr(u + 64) = 4;
+    expect(sys(55, (uint64_t)fd, 1, 39 /* SO_DOMAIN */, u + 32, u + 64, 0, 0) == 0 &&
+               *(int32_t *)kf_uptr(u + 32) == 16, "news: it says its family");
+    *(linux_pollfd_t *)kf_uptr(u) = (linux_pollfd_t){.fd = (int32_t)fd, .events = 1};
+    before = ks_ticks();
+    expect(SYS3(7, u, 1, 50) == 0 && ks_ticks() > before, "news: there is none, and poll waits for it");
+    expect(sys(45, (uint64_t)fd, u, 64, 0x40 /* MSG_DONTWAIT */, 0, 0, 0) == -VIBEOS_EAGAIN &&
+               sys(44, (uint64_t)fd, u, 4, 0, 0, 0, 0) == -VIBEOS_ECONNREFUSED, "news: none to read, nobody to tell");
+    expect(SYS2(50, (uint64_t)fd, 1) == -VIBEOS_EOPNOTSUPP && SYS2(48, (uint64_t)fd, 0) == -VIBEOS_EOPNOTSUPP,
+           "news: not a connection");
+    expect(SYS3(16, (uint64_t)fd, LINUX_FIONREAD, u) == 0 && kf_peek(u, &v, 4) == 0 && v == 0, "news: nothing waits");
+    (void)SYS1(3, (uint64_t)fd);
+}
+
 static void t_unix_connect_search(void) {
     static const char p[] = "/tmp/ux-priv/s";
     uint64_t sa = kf_ualloc(110);
@@ -10811,6 +10865,7 @@ static void (*const g_handler_groups[])(void) = {
     t_scm_rights_dropped,
     t_mq_rlimit,
     t_unix_connect_search,
+    t_devnews,
     t_dirfd_replaced,
     t_cwd_replaced,
     t_dir_swapped,
@@ -11025,9 +11080,9 @@ int test_linux_gaps(void) {
     {
         long fd;
         kf_fs_add("/shared", "on the root", 11, 0);
-        fd = SYS2(2, ustr("/shared"), 0);
+        fd = SYS2(2, ustr("/shared"), 2);
         r = sys(9, 0, 4096, 1, 1 /* MAP_SHARED */, (uint64_t)fd, 0, 0);
-        gap(9, fd >= 0 && r > 0, "a shared mapping of a file that is not kept in pages");
+        gap(9, fd >= 0 && r > 0, "a shared mapping, by who may write it, of a file that is not kept in pages");
     }
 
     /* mount (165) and umount2 (166), hierarchy F2 step 6: no remount, and no

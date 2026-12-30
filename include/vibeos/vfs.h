@@ -405,6 +405,8 @@ int vibeos_fs_truncate(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uint
  * page cache's owner registers it, so a rewrite that keeps size and times is
  * not taken for the same file (M-209). */
 void vibeos_fs_set_written_hook(void (*fn)(const vibeos_fs_node_t *node, const char *path));
+/* Whether its files are kept in pages a mapping can share. */
+int vibeos_fs_shares_pages(const vibeos_fsmount_t *mnt);
 /* -ENODEV from a filesystem that has no pages to share. */
 int vibeos_fs_share_page(vibeos_fsmount_t *mnt, const vibeos_fs_node_t *node, uint64_t offset,
                          void **page);

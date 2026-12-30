@@ -180,6 +180,10 @@ vibeos_file_t *vibeos_unix_create(int type, uint32_t flags, long *err);
 long vibeos_unix_pair(int type, uint32_t flags, vibeos_file_t **a, vibeos_file_t **b);
 void vibeos_unix_reset(void);
 
+/* A socket for news of devices that come and go, of which there is none. */
+extern const vibeos_file_ops_t vibeos_fops_devnews;
+vibeos_file_t *vibeos_devnews_create(int type, uint32_t flags, long *err);
+
 /* A regular file's buffered bytes are committed when its last descriptor goes,
  * and whatever caches a file's contents must forget it then - the exec staging
  * cache, or a rewritten program keeps running as its old self. Registered by the
