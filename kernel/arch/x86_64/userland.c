@@ -208,6 +208,7 @@ static void hw_sched_bringup(const vibeos_boot_info_t *boot_info) {
                                   "write DOCS/NOTES.TXT persistent hello\n"
                                   "cat DOCS/NOTES.TXT\n"
                                   "ls DOCS\n"
+                                  "ls /usr/lib/giano/test\n"   /* more than one buffer (#334) */
                                   "write TMP.TXT scratch\b\b\bch\n"  /* backspace editing */
                                   "rm TMP.TXT\n"
                                   "/usr/lib/giano/test/TASK.ELF\n"

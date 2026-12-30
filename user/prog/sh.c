@@ -359,22 +359,29 @@ int vibeos_main(int argc, char **argv, char **envp) {
                 put("ls: cannot open\n");
             } else {
                 char dbuf[512];
-                long dn = sys3(SYS_getdents64, fd, (long)(unsigned long)dbuf, sizeof(dbuf));
-                long o = 0;
-                while (o + 19 < dn) {
-                    unsigned short reclen = (unsigned char)dbuf[o + 16] |
-                                            ((unsigned char)dbuf[o + 17] << 8);
-                    if (reclen == 0) {
-                        break;
+                long dn;
+                /* Until it says there is no more: one buffer is about twenty
+                 * names (#334). */
+                while ((dn = sys3(SYS_getdents64, fd, (long)(unsigned long)dbuf, sizeof(dbuf))) > 0) {
+                    long o = 0;
+                    while (o + 19 < dn) {
+                        unsigned short reclen = (unsigned char)dbuf[o + 16] |
+                                                ((unsigned char)dbuf[o + 17] << 8);
+                        if (reclen == 0) {
+                            break;
+                        }
+                        /* Not the two dots, which every directory lists since
+                         * docs/abi/ L1 step 6: this is ls, not ls -a. */
+                        if (!(dbuf[o + 19] == '.' && (dbuf[o + 20] == 0 ||
+                              (dbuf[o + 20] == '.' && dbuf[o + 21] == 0)))) {
+                            put(&dbuf[o + 19]);
+                            put(dbuf[o + 18] == 4 ? "/\n" : "\n");
+                        }
+                        o += reclen;
                     }
-                    /* Not the two dots, which every directory lists since
-                     * docs/abi/ L1 step 6: this is ls, not ls -a. */
-                    if (!(dbuf[o + 19] == '.' && (dbuf[o + 20] == 0 ||
-                          (dbuf[o + 20] == '.' && dbuf[o + 21] == 0)))) {
-                        put(&dbuf[o + 19]);
-                        put(dbuf[o + 18] == 4 ? "/\n" : "\n");
-                    }
-                    o += reclen;
+                }
+                if (dn < 0) {
+                    put("ls: cannot read\n");
                 }
                 sys3(SYS_close, fd, 0, 0);
             }

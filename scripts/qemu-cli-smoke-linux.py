@@ -4014,6 +4014,14 @@ def main():
                 # printed nothing and the boot stayed green for three steps.
                 if len(re.findall(r"write\(ring3\): persistent hello\r?\n", text)) < 5:
                     problems.append("notes_file_not_read_back")
+                # The native shell's ls goes on past its first buffer, which
+                # holds about sixteen names (#334). Up to what the next command
+                # answers: another core's line may cut the echo of the command.
+                listed = re.search(r"\$ ls /usr/lib/giano/test\r?\n(.*?)write\(ring3\): written", text, re.S)
+                if listed is None or \
+                        len(set(re.findall(r"write\(ring3\): (\w+(?:\.\w+)?)(?=\[|\r?\n)",
+                                           listed.group(1)))) < 30:
+                    problems.append("native_ls_stopped_early")
                 # The console is a terminal (L1 step 7), so BusyBox's shell is
                 # interactive on it: it prints its prompt, which it does for
                 # nothing but a terminal...
