@@ -1240,6 +1240,8 @@ typedef struct {
 #define LINUX_MS_SYNC       4
 
 /* prctl and arch_prctl (linux/prctl.h, asm/prctl.h). */
+#define LINUX_PR_SET_PDEATHSIG 1
+#define LINUX_PR_GET_PDEATHSIG 2
 #define LINUX_PR_SET_NAME 15
 #define LINUX_PR_GET_NAME 16
 #define LINUX_PR_SET_NO_NEW_PRIVS 38

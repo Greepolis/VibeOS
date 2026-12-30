@@ -43,6 +43,7 @@
 #include <sys/times.h>
 #include <fcntl.h>
 #include <sys/personality.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -1618,6 +1619,63 @@ static int orphan_hung_up(int at_once) {
     return ok;
 }
 
+/* PR_SET_PDEATHSIG: a grandchild that asked is told when its parent ends, and one
+ * that did not is left alone. Each holds the pipe's write end until it goes. */
+static int parent_death(int ask) {
+    int p[2], status, ok;
+    pid_t c, k = 0;
+    char r = 0;
+    struct pollfd pf;
+
+    if (pipe(p) != 0) {
+        printf("SIG_FAIL: parent death: pipe errno=%d\n", errno);
+        return 0;
+    }
+    c = fork();
+    if (c == 0) {
+        close(p[0]);
+        k = fork();
+        if (k == 0) {
+            if (ask) {
+                prctl(PR_SET_PDEATHSIG, SIGTERM);
+            }
+            (void)write(p[1], "R", 1);
+            for (;;) {
+                pause();
+            }
+        }
+        (void)write(p[1], &k, sizeof(k));
+        for (;;) {
+            pause();
+        }
+    }
+    close(p[1]);
+    {
+        /* The child's number and the grandchild's word, in either order. */
+        unsigned char got[sizeof(k) + 1];
+        size_t n = 0;
+        ssize_t one;
+
+        while (n < sizeof(got) && (one = read(p[0], got + n, sizeof(got) - n)) > 0) {
+            n += (size_t)one;
+        }
+        memcpy(&k, got[0] == 'R' && n == sizeof(got) && got[sizeof(k)] != 'R' ? got + 1 : got, sizeof(k));
+    }
+    kill(c, SIGKILL);
+    waitpid(c, &status, 0);
+    pf.fd = p[0];
+    pf.events = POLLIN;
+    ok = poll(&pf, 1, ask ? 5000 : 200) == ask && (!ask || read(p[0], &r, 1) == 0);
+    if (!ok) {
+        printf("SIG_FAIL: parent death: a child that %s\n", ask ? "asked was not told" : "did not ask was signalled");
+    }
+    if (k > 1 && (!ask || !ok)) {
+        kill(k, SIGKILL);
+    }
+    close(p[0]);
+    return ok;
+}
+
 static int job_checks(void) {
     int ok = 1, i;
 
@@ -1627,6 +1685,8 @@ static int job_checks(void) {
     ok &= stop_holds(0);
     ok &= stop_holds(1);
     ok &= stop_then_continue();
+    ok &= parent_death(1);
+    ok &= parent_death(0);
 
     /* Many, because one that is continued before it has finished stopping is
      * a matter of moments (M-359). */
@@ -1634,7 +1694,7 @@ static int job_checks(void) {
         ok &= orphan_hung_up(i != 0);
     }
     if (ok) {
-        printf("JOBS_OK: a stop holds until SIGCONT, orphaned groups are hung up\n");
+        printf("JOBS_OK: a stop holds until SIGCONT, orphaned groups are hung up, a parent's end is told\n");
         fflush(stdout);
     }
     return ok;

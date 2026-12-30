@@ -222,6 +222,7 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
     child->clear_child_tid = (flags & LINUX_CLONE_CHILD_CLEARTID) ? ctid : 0;
     child->robust_head = 0;   /* the child's C library registers its own */
     child->in_vfork = (flags & LINUX_CLONE_VFORK) ? 1u : 0u;
+    child->pdeath_sig = 0;
     child->did_exec = 0;   /* a new tenancy is cleared already; said here for the reader */
     /* Open descriptors are inherited. This is not a refinement: a shell builds
      * a pipeline by creating the pipe, forking, and having the child move an
@@ -468,6 +469,7 @@ static long linux_clone_body(const ks_regs_t *frame,
     child->ppid = parent->ppid;    /* threads share their creator's parent */
     child->pgid = parent->pgid;
     child->sid = parent->sid;
+    child->pdeath_sig = 0;
     child->signal_stopped = 0;
     child->sleep_req = 0;
     child->stop_sig = 0;
@@ -1299,6 +1301,12 @@ static long linux_exec_script(int lane, char *path, linux_exec_file_t *f, const 
     return 1;
 }
 
+/* The ids a parent-death signal is judged by: Linux forgets the signal when any of
+ * these change, or it would be a way to signal a set-user-ID program. */
+static int linux_same_ids(const vibeos_cred_t *a, const vibeos_cred_t *b) {
+    return a->euid == b->euid && a->egid == b->egid && a->fsuid == b->fsuid && a->fsgid == b->fsgid;
+}
+
 /* The part of an exec that works in its lane: the arguments copied in, the file
  * staged - a script's interpreter in its place - and the new image built. 0
  * with `*np` and `*out_nps` made, or what execve returns with nothing left
@@ -1806,6 +1814,9 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
          * list here - which the first version did - throws away the description
          * of the program that is about to run, and mprotect then refuses the
          * RELRO the C library performs on its own image during startup. */
+        if (!linux_same_ids(&ops->cred, &nps->cred)) {
+            t->pdeath_sig = 0;
+        }
         ks_set_ps(me, nps);
         /* The address a thread asked to have zeroed on exit belongs to the image
          * that asked. Left set, the new image's exit would write zero into
@@ -1941,6 +1952,18 @@ static long linux_sys_prctl(uint64_t op, uint64_t arg, uint64_t rest) {
         }
         vibeos_task_set_comm(t, kname, sizeof(kname));
         return 0;
+    }
+    if (op == LINUX_PR_SET_PDEATHSIG) {
+        if (arg > VIBEOS_SIG_MAX) {
+            return -VIBEOS_EINVAL;
+        }
+        t->pdeath_sig = (uint8_t)arg;
+        return 0;
+    }
+    if (op == LINUX_PR_GET_PDEATHSIG) {
+        const int32_t sig = t->pdeath_sig;
+
+        return vibeos_uaccess_copy((void *)(uintptr_t)arg, &sig, sizeof(sig)) != 0 ? -VIBEOS_EFAULT : 0;
     }
     if (op == LINUX_PR_GET_NAME) {
         if (vibeos_uaccess_copy((void *)(uintptr_t)arg, t->comm, 16) != 0) {
@@ -2151,7 +2174,7 @@ enum { SET_UID, SET_GID, SET_REUID, SET_REGID, SET_RESUID, SET_RESGID, SET_FSUID
 
 static long linux_setid(const linux_setid_t *s) {
     vibeos_procstate_t *ps;
-    vibeos_cred_t *c;
+    vibeos_cred_t *c, before;
     long r;
 
     if (ks_current() < 0 || !ks_id(ks_current())->is_user || !(ps = ks_ps(ks_current()))) {
@@ -2159,6 +2182,7 @@ static long linux_setid(const linux_setid_t *s) {
     }
     ks_lock(&ps->files_lock, __func__);
     c = &ps->cred;
+    before = *c;
     switch (s->op) {
         case SET_UID:    r = vibeos_cred_setuid(c, s->a); break;
         case SET_GID:    r = vibeos_cred_setgid(c, s->a); break;
@@ -2169,6 +2193,9 @@ static long linux_setid(const linux_setid_t *s) {
         case SET_FSUID:  r = (long)vibeos_cred_setfsuid(c, s->a); break;
         case SET_FSGID:  r = (long)vibeos_cred_setfsgid(c, s->a); break;
         default:         r = vibeos_cred_setgroups(c, s->a, s->list); break;
+    }
+    if (!linux_same_ids(&before, c)) {
+        ks_id(ks_current())->pdeath_sig = 0;
     }
     ks_unlock(&ps->files_lock);
     return r;
@@ -2558,7 +2585,7 @@ static long linux_sys_clone(const vibeos_call_t *c) {
     X(112, setsid,           SETSID,          NOPTR, linux_sys_setsid()) \
     X(124, getsid,           GETSID,          NOPTR, linux_sys_getsid(ARG(0))) \
     X(121, getpgid,          GETPGID,         NOPTR, linux_sys_getpgid(ARG(0))) \
-    X(157, prctl,            PRCTL,           PTRS(IN_IF(0, LINUX_PR_SET_NAME, 1, 16), OUT_IF(0, LINUX_PR_GET_NAME, 1, 16)), linux_sys_prctl(ARG(0), ARG(1), ARG(2) | ARG(3) | ARG(4))) \
+    X(157, prctl,            PRCTL,           PTRS(IN_IF(0, LINUX_PR_SET_NAME, 1, 16), OUT_IF(0, LINUX_PR_GET_NAME, 1, 16), OUT_IF(0, LINUX_PR_GET_PDEATHSIG, 1, 4)), linux_sys_prctl(ARG(0), ARG(1), ARG(2) | ARG(3) | ARG(4))) \
     X(158, arch_prctl,       ARCH_PRCTL,      PTRS(OUT_IF(0, LINUX_ARCH_GET_FS, 1, 8), OUT_IF(0, LINUX_ARCH_GET_GS, 1, 8)), linux_sys_arch_prctl(ARG(0), ARG(1))) \
     X(186, gettid,           GETTID,          NOPTR, linux_sys_gettid()) \
     X(218, set_tid_address,  SET_TID_ADDRESS, NOPTR, linux_sys_set_tid_address(ARG(0))) \

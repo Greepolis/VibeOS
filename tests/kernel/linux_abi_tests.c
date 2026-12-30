@@ -10565,6 +10565,22 @@ static void t_exec_setid(void) {
     (void)become_child();
     expect(SYS2(157, 39, 0) == 1, "and a child has it");
     {
+        /* PR_SET_PDEATHSIG; the signal itself is the machine's (SIGNAL.ELF). */
+        const uint64_t at = kf_ualloc(4);
+        int32_t *sig = (int32_t *)kf_uptr(at);
+
+        *sig = -1;
+        expect(SYS2(157, 2, at) == 0 && *sig == 0 && SYS2(157, 1, 65) == -VIBEOS_EINVAL &&
+               SYS2(157, 1, 15) == 0 && SYS2(157, 2, at) == 0 && *sig == 15 && SYS2(157, 2, 0) == -VIBEOS_EFAULT,
+               "PR_SET_PDEATHSIG is kept and told");
+        expect(SYS1(105, 1000) == 0 && SYS2(157, 2, at) == 0 && *sig == 15, "ids that stay the same leave it");
+        (void)become_child();
+        expect(SYS2(157, 2, at) == 0 && *sig == 0, "a child starts without one");
+        ks_ps(ks_current())->cred.euid = 0;
+        expect(SYS2(157, 1, 15) == 0 && SYS1(105, 1000) == 0 && SYS2(157, 2, at) == 0 && *sig == 0,
+               "and a change of ids takes it away");
+    }
+    {
         uint64_t av = kf_ualloc(32);
         uint64_t *p = (uint64_t *)kf_uptr(av);
 

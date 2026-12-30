@@ -1250,6 +1250,11 @@ static void hw_orphans_to_init(int dying) {
         if (i != dying && st != HW_TASK_FREE && st != HW_TASK_RESERVED && g_tasks[i].id.is_user &&
             g_tasks[i].id.ppid == tgid && g_tasks[i].id.tgid != tgid) {
             g_tasks[i].id.ppid = g_init_pid;
+            /* What it asked to be told when this happened (PR_SET_PDEATHSIG):
+             * a compositor ends with the program that runs the session. */
+            if (g_tasks[i].id.pdeath_sig != 0u && st != HW_TASK_ZOMBIE) {
+                (void)hw_signal_raise(i, g_tasks[i].id.pdeath_sig);
+            }
             zombies += st == HW_TASK_ZOMBIE ? 1 : 0;
             /* A child in a group of its own, in this session: this process may
              * have been that group's last connection outside it. */

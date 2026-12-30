@@ -1440,6 +1440,8 @@ int test_linux_layout(void) {
     FIELD(linux_rusage_t, struct rusage, ru_nsignals);
     FIELD(linux_rusage_t, struct rusage, ru_nvcsw);
     FIELD(linux_rusage_t, struct rusage, ru_nivcsw);
+    CONST(LINUX_PR_SET_PDEATHSIG, PR_SET_PDEATHSIG);
+    CONST(LINUX_PR_GET_PDEATHSIG, PR_GET_PDEATHSIG);
     CONST(LINUX_PR_SET_NAME, PR_SET_NAME);
     CONST(LINUX_PR_GET_NAME, PR_GET_NAME);
     CONST(LINUX_PR_SET_NO_NEW_PRIVS, PR_SET_NO_NEW_PRIVS);

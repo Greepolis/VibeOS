@@ -81,6 +81,10 @@ typedef struct vibeos_task {
      * thread alone. Any other fatal signal ends the whole process, and the
      * exec'ing thread is part of it. */
     uint8_t exec_killed;
+    /* The signal this thread is to have when its parent process ends
+     * (PR_SET_PDEATHSIG); 0 for none. Not a child's, and gone when the ids
+     * change: it would be a stranger's way to signal a set-user-ID program. */
+    uint8_t pdeath_sig;
     uint8_t sched_policy;
     uint8_t sched_reset_on_fork;
     uint16_t ioprio;

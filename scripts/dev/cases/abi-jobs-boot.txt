@@ -27,3 +27,9 @@
     if (!stopped || !hw_pgrp_orphaned(pgid, gone)) {
 +++ new
     if (1 || !stopped || !hw_pgrp_orphaned(pgid, gone)) {
+
+### a child that asked is not told of its parent's end
+--- old
+            if (g_tasks[i].id.pdeath_sig != 0u && st != HW_TASK_ZOMBIE) {
++++ new
+            if (0) {
