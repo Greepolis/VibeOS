@@ -31,7 +31,9 @@ fail=0
 # hw_kstack_set in mm_bridge.c, maps the kernel's own stacks in a region every
 # address space shares and no process owns - no frame of a process is decided
 # there. Its first version wrote `*pte = 0` in task_switch.c, which this check
-# caught and the step did not read.
+# caught and the step did not read. And the identity map's own 4 KiB tables
+# (M-207): kernel_pt in hw_identity_split, filled before any address space
+# exists, and g_low_pt's one entry for the page the other cores start on.
 bad="$(grep -rnE '^[[:space:]]*(\*pte|pt\[[a-z]+\]|spt\[[a-z]+\])[[:space:]]*(\||&)?=[^=]' \
         --include=*.c kernel/ user/ 2>/dev/null | grep -v '^kernel/mm/' || true)"
 if [ -n "$bad" ]; then

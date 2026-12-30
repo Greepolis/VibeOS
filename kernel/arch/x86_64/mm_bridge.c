@@ -2290,14 +2290,14 @@ static uint64_t hw_identity_page(uint64_t phys) {
     return phys | PTE_PRESENT | PTE_WRITE | PTE_NX;
 }
 
-static void hw_identity_split(uint64_t *pt, uint64_t phys) {
+static void hw_identity_split(uint64_t *kernel_pt, uint64_t phys) {
     uint32_t i;
 
     for (i = 0; i < 512u; i++) {
-        pt[i] = hw_identity_page(phys + (uint64_t)i * 4096ull);
+        kernel_pt[i] = hw_identity_page(phys + (uint64_t)i * 4096ull);
     }
     g_pd[phys / 0x40000000ull][(phys % 0x40000000ull) / 0x200000ull] =
-        (uint64_t)(uintptr_t)pt | PTE_PRESENT | PTE_WRITE;
+        (uint64_t)(uintptr_t)kernel_pt | PTE_PRESENT | PTE_WRITE;
 }
 
 void hw_enable_paging(void) {
