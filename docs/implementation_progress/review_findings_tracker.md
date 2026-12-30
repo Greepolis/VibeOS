@@ -627,7 +627,7 @@ per-call work bounds and double path resolution.
 | M-374 | M | (issue #290, 2026-12-30) A pattern that matched nothing ran its `$(...)` a second time to print the word | **fixed** (2026-12-30): what was expanded is unescaped instead (`vsh-exec.txt`) |
 | M-375 | M | (issue #291, 2026-12-30) A redirection on a builtin could name the descriptors where vsh keeps its own, and read or overwrite them | **fixed** (2026-12-30): they are nobody's: `>&N` on one is a bad descriptor, and one whose number a script wants moves (`vsh-exec.txt`) |
 | M-376 | M | (issue #292, 2026-12-30) `wait nonsense` was `wait 0`, which waits for any child in the group | **fixed** (2026-12-30): a pid is a whole positive number, or it is refused with 2 (`vsh-exec.txt`) |
-| M-377 | M | (issue #293, 2026-12-30) An alias's redirections and its `X=1` were dropped | **fixed** (2026-12-30): both go in front of the command's own (`vsh-exec.txt`) |
+| M-377 | M | (issues #293 and #312, 2026-12-30) An alias's redirections and its `X=1` were dropped | **fixed** (2026-12-30): both go in front of the command's own (`vsh-exec.txt`) |
 | M-378 | L | (issue #294, 2026-12-30) The host's service supervisor marked a service waiting for its retry RUNNING, with no process | **fixed** (2026-12-30): it stays STARTING until its time comes and one was made (`services-retry.txt`) |
 | M-379 | M | (issue #295, 2026-12-30) Completing with the cursor inside a word left the rest of the word after the name | **fixed** (2026-12-30): the whole word is replaced: a name's end already typed is not written twice, what else follows stays (`vsh-edit.txt`) |
 | M-380 | L | (issue #296, 2026-12-30) `ESC[?25;1049h` set the cursor and forgot the alternate screen | **fixed** (2026-12-30): both are told (`io-vt.txt`) |
@@ -643,6 +643,25 @@ per-call work bounds and double path resolution.
 | M-390 | L | (issue #307, 2026-12-30) An empty last entry of PATH, which is the working directory, was not looked at by vsh | **fixed** (2026-12-30): it is, and so is an empty PATH (`vsh-exec.txt`) |
 | M-391 | M | (issue #308, 2026-12-30) Every line typed at vsh, and every file sourced, stayed in memory as long as the shell | **fixed** (2026-12-30): given back once it has run, unless it defined a function (`vsh-exec.txt`, `tests/vsh/memory.sh`) |
 | M-392 | L | (issue #309, 2026-12-30) What cut a UTF-8 character short was lost with it: a newline, a letter, the next character | **fixed** (2026-12-30): the replacement is printed and the byte read as any other, on both consoles and in the cursor kept for them (`io-vt.txt`) |
+| M-393 | L | (issue #310, #329, 2026-12-30) Two benchmark series with no measurement in common compared as `slower=0 faster=0 same=0`, and exited 0 | **fixed** (2026-12-30): refused, exit 2 (`test-runners.py`) |
+| M-394 | L | (issue #311, 2026-12-30) vsh's `echo`, `pwd`, `type`, `help` and `alias` answered 0 when what they printed reached nobody | **fixed** (2026-12-30): 1, with the reason (`vsh-exec.txt`) |
+| M-395 | L | (issue #313, 2026-12-30) Sourcing a file with nothing in it answered the failure of the command before it | **fixed** (2026-12-30): 0 (`vsh-exec.txt`) |
+| M-396 | L | (issue #314, 2026-12-30) login and the installer read a CR LF as two answers | **fixed** (2026-12-30): one: the LF is dropped when the next line is asked for (`setup-test.py`, `login-ask.txt`) |
+| M-397 | L | (issue #315, 2026-12-30) A machine name with `&` or a quote made an appliance no importer reads | **fixed** (2026-12-30): escaped, in the .ovf and in the .vmx, and kept out of the file names (`test-runners.py`) |
+| M-398 | L | (issue #316, 2026-12-30) `qemu-boot-image-linux.py` threw away what QEMU said, and waited the whole timeout for one that had ended | **fixed** (2026-12-30): it stops at once and prints the exit status and QEMU's words (`test-runners.py`) |
+| M-399 | L | (issue #317, 2026-12-30) vsh took the first command of an alias made of several and dropped the rest | **fixed** (2026-12-30): refused, as a pipeline was (`vsh-exec.txt`) |
+| M-400 | L | (issue #318, 2026-12-30) `symbolize.py` exited 0 when addr2line failed | **fixed** (2026-12-30): 2, with the addresses (`test-runners.py`) |
+| M-401 | M | (issue #319, 2026-12-30) `soak.sh` went on after a failed build or boot, and could judge the last run's log as this one's; the nightly could too | **fixed** (2026-12-30): it stops, puts the old logs aside first and restores the build directory however it ends; the nightly removes the first boot's log |
+| M-402 | L | (issue #320, 2026-12-30) `soak-report.py` passed logs it had not been able to compare | **fixed** (2026-12-30): exit 3 (`test-runners.py`) |
+| M-403 | M | (issue #321, 2026-12-30) Of more than sixteen CPU timers of a process ending on one tick, the seventeenth on never fired; on the real-time clock, periodic ones past the batch could wait for ever | **fixed** (2026-12-30): the rest of the table is gone through once the batch is delivered, in the same tick (`ptimer_tests.c`, `sched-ptimer.txt`) |
+| M-404 | L | (issue #322, 2026-12-30) `VIBEOS_LTP_BATCH=0` booted for ever with no test | **fixed** (2026-12-30): refused (`test-runners.py`) |
+| M-405 | L | (issue #323, 2026-12-30) `verify-utf8fold.py` passed with answers missing | **fixed** (2026-12-30): the exit status and the number of answers are checked first |
+| M-406 | L | (issue #324, 2026-12-30) A tmpfs of 4294967293 KiB or more was rounded, in 32 bits, to no pages | **fixed** (2026-12-30): rounded in 64 (`vibeos_mounttab_pages`, `fs-mounttab-pages.txt`) |
+| M-407 | M | (issue #325, 2026-12-30) A partition size of twenty digits wrapped and was taken for what was left of it | **fixed** (2026-12-30): refused before it can (`verify-gpt-layout.sh`, `io-disklayout.txt`) |
+| M-408 | L | (issue #326, 2026-12-30) A comment after an interpreter in `/etc/giano/binfmt` became part of its path | **fixed** (2026-12-30): dropped, from a `#` after a blank (`exec-script.txt`) |
+| M-409 | L | (issue #327, 2026-12-30) The argument of a service kept the blanks after it, and a sixth word | **fixed** (2026-12-30): the blanks go, and a line with a sixth word is refused and counted (`init_tests.c`, `init-unmade.txt`) |
+| M-410 | M | (issue #332, 2026-12-30) The installer waited for ever when it could not read what the one it started said | **fixed** (2026-12-30): it is not started then: the stream is made before the child (`setup-test.py`, `setup.txt`) |
+| M-411 | L | (issue #333, 2026-12-30) `screenshot.py` judged a picture left by an earlier run when the new one failed | **fixed** (2026-12-30): the picture is made in a directory of its own and QEMU's answer read (`test-runners.py`) |
 
 ## Order of work
 
