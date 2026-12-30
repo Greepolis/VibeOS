@@ -1,0 +1,11 @@
+# wait4's status pointer (#287), read by the rusage test's wait4.
+# Target source: kernel/abi/linux/proc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/linux/proc.c scripts/dev/cases/abi-wait-status.txt
+
+### a status that could not be written is not mentioned
+--- old
+        if (!linux_user_ok(status_ptr, 4, 1) ||
+            vibeos_uaccess_copy((void *)(uintptr_t)status_ptr, &st, sizeof(st)) != 0) {
++++ new
+        if (linux_user_ok(status_ptr, 4, 1) &&
+            vibeos_uaccess_copy((void *)(uintptr_t)status_ptr, &st, sizeof(st)) != 0) {

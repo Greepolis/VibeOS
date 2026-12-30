@@ -103,6 +103,7 @@ uint32_t kf_kill_group_signal(void);
 uint64_t kf_ualloc(uint64_t len);
 void *kf_uptr(uint64_t uaddr);
 void kf_fault(uint64_t uaddr, uint64_t len);        /* this range now faults   */
+void kf_fault_later(uint32_t copies);               /* after so many it lets by */
 
 /* The user stack pointer the next call arrives with (then back to 0). */
 void kf_next_sp(uint64_t sp);

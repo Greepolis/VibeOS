@@ -3232,6 +3232,23 @@ static void t_drm_prime(void) {
                (q.fd = 999, drm_req(screen, LINUX_DRM_IOCTL_PRIME_FD_TO_HANDLE, &q)) == -VIBEOS_EBADF &&
                (q.fd = p.fd, drm_req(p.fd, LINUX_DRM_IOCTL_PRIME_FD_TO_HANDLE, &q)) == -VIBEOS_ENOTTY,
            "prime: only a buffer's descriptor, and only a card takes one");
+    /* The argument read, and gone when the answer is written (#285): the number
+     * nobody was told is free again, and nothing holds the buffer by a name nobody
+     * was told either - the last lines here count what is held. */
+    *(linux_drm_prime_handle_t *)kf_uptr(u) = (linux_drm_prime_handle_t){.handle = handle};
+    kf_fault(u, sizeof(p));
+    kf_fault_later(1);
+    expect(SYS3(16, (uint64_t)maker, LINUX_DRM_IOCTL_PRIME_HANDLE_TO_FD, u) == -VIBEOS_EFAULT &&
+               SYS3(72, (uint64_t)p.fd + 1u, 1 /* F_GETFD */, 0) == -VIBEOS_EBADF,
+           "prime: a descriptor nobody was told of is taken back");
+    kf_fault(0, 0);
+    *(linux_drm_prime_handle_t *)kf_uptr(u) = (linux_drm_prime_handle_t){.fd = p.fd};
+    kf_fault(u, sizeof(p));
+    kf_fault_later(1);
+    expect(SYS3(16, (uint64_t)screen, LINUX_DRM_IOCTL_PRIME_FD_TO_HANDLE, u) == -VIBEOS_EFAULT &&
+               drm_req(screen, LINUX_DRM_IOCTL_MODE_ADDFB, &f) == -VIBEOS_ENOENT,
+           "prime: nor a handle given to who was not told");
+    kf_fault(0, 0);
     expect(drm_req(screen, LINUX_DRM_IOCTL_PRIME_FD_TO_HANDLE, &q) == 0 && (both[0] = q.handle) != 0u &&
                drm_req(screen, LINUX_DRM_IOCTL_PRIME_FD_TO_HANDLE, &q) == 0 && q.handle == both[0],
            "prime: handed over, it has one name however often");
@@ -7850,6 +7867,15 @@ static void t_timers(void) {
             expect(u->ru_minflt == 11 && u->ru_majflt == 12 && u->ru_nvcsw == 13 && u->ru_nivcsw == 14,
                    "and what happened to them");
         }
+        /* Nowhere to write the status: said so, and the child is gone all the
+         * same, as on Linux (#287). */
+        cpid = SYS5(56, 17 /* SIGCHLD */, 0, 0, 0, 0);
+        cslot = cpid > 0 ? ks_task_by_pid((uint32_t)cpid) : -1;
+        if (cslot >= 0) {
+            (void)vibeos_task_transition((uint32_t)cslot, VIBEOS_TASK_ZOMBIE, "test");
+        }
+        expect(cslot >= 0 && SYS4(61, cpid, 16, 0, 0) == -VIBEOS_EFAULT && SYS4(61, cpid, 0, 0, 0) == -VIBEOS_ECHILD,
+               "wait4: a status pointer that takes nothing is EFAULT, the child consumed");
         /* A child that had waited for children of its own passes theirs on. */
         cpid = SYS0(57);
         cslot = ks_task_by_pid((uint32_t)cpid);

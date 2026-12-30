@@ -89,7 +89,9 @@ int vibeos_drm_present(uint32_t n);
  * `card`'s client to the buffer a description is, whoever made it (PRIME). */
 extern const vibeos_file_ops_t vibeos_fops_dmabuf;
 vibeos_file_t *vibeos_drm_export(vibeos_file_t *card, uint32_t handle, uint32_t flags, long *err);
-long vibeos_drm_import(vibeos_file_t *card, const vibeos_file_t *buffer, uint32_t *handle);
+long vibeos_drm_import(vibeos_file_t *card, const vibeos_file_t *buffer);
+/* The handle that will be, one or more; -EINVAL for no buffer. */
+long vibeos_drm_handle_of(const vibeos_file_t *buffer);
 uint32_t vibeos_drm_pages(void);
 
 /* What a block device node opens as: the whole disk with that number

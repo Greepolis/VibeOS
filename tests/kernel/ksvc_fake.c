@@ -818,7 +818,11 @@ void *kf_uptr(uint64_t uaddr) { return (void *)(uintptr_t)uaddr; }
 
 void kf_next_sp(uint64_t sp) { g_next_sp_v = sp; }
 
+static uint32_t g_fault_spared;
+void kf_fault_later(uint32_t copies) { g_fault_spared = copies; }
+
 void kf_fault(uint64_t uaddr, uint64_t len) {
+    g_fault_spared = 0;
     g_fault_base = uaddr;
     g_fault_len = len;
 }
@@ -1439,7 +1443,14 @@ const char *ks_user_range_why_name(uint32_t why) { return why ? "outside_user_ar
 
 static int kf_faults(const void *p, uint64_t n) {
     uint64_t a = (uint64_t)(uintptr_t)p;
-    return g_fault_len && a < g_fault_base + g_fault_len && a + n > g_fault_base;
+    if (!g_fault_len || a >= g_fault_base + g_fault_len || a + n <= g_fault_base) {
+        return 0;
+    }
+    if (g_fault_spared != 0u) {
+        g_fault_spared--;
+        return 0;
+    }
+    return 1;
 }
 
 /* A copy to or from user memory made while the caller holds its own

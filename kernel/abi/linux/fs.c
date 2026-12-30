@@ -1753,6 +1753,7 @@ static long linux_sys_close_range(uint64_t first, uint64_t last, uint64_t flags)
 static long linux_sys_pipe2(uint64_t fds_uptr, uint64_t flags) {
     vibeos_file_t *rd, *wr;
     uint32_t fdflags = (flags & VIBEOS_O_CLOEXEC) ? VIBEOS_FD_CLOEXEC : 0u;
+    uint32_t rgen, wgen;
     long r, rfd, wfd;
     int kfds[2];
 
@@ -1773,6 +1774,8 @@ static long linux_sys_pipe2(uint64_t fds_uptr, uint64_t flags) {
     if (r != 0) {
         return r;
     }
+    rgen = rd->gen;
+    wgen = wr->gen;
     rfd = linux_fd_install(rd, fdflags, 0);
     if (rfd < 0) {
         vibeos_file_put(wr);
@@ -1780,18 +1783,18 @@ static long linux_sys_pipe2(uint64_t fds_uptr, uint64_t flags) {
     }
     wfd = linux_fd_install(wr, fdflags, 0);
     if (wfd < 0) {
-        (void)linux_fd_close((uint64_t)rfd);
+        (void)linux_fd_withdraw((uint64_t)rfd, rd, rgen);
         return wfd;
     }
     kfds[0] = (int)rfd;
     kfds[1] = (int)wfd;
     /* Copied out fault-safe: a sibling munmap between the range check and this
      * write would fault in ring 0. On fault both descriptors are already
-     * installed, so they are closed rather than leaked (uaccess follow-up to
-     * 6a94a32). */
+     * installed, so they are taken back rather than leaked - unless a sibling
+     * closed one meanwhile, whose number may be another file's by now. */
     if (vibeos_uaccess_copy((void *)(uintptr_t)fds_uptr, kfds, sizeof(kfds)) != 0) {
-        (void)linux_fd_close((uint64_t)rfd);
-        (void)linux_fd_close((uint64_t)wfd);
+        (void)linux_fd_withdraw((uint64_t)rfd, rd, rgen);
+        (void)linux_fd_withdraw((uint64_t)wfd, wr, wgen);
         return -VIBEOS_EFAULT;
     }
     return 0;
@@ -2506,6 +2509,7 @@ static long linux_tty_ioctl(vibeos_term_t *term, int job_control, uint32_t req, 
 static long linux_drm_prime(vibeos_file_t *card, int export, uint64_t arg) {
     linux_drm_prime_handle_t p;
     vibeos_file_t *f;
+    uint32_t gen;
     long r = 0;
 
     if (!linux_ioctl_arg(arg, sizeof(p), 1) || vibeos_uaccess_copy(&p, (const void *)(uintptr_t)arg, sizeof(p)) != 0) {
@@ -2518,19 +2522,32 @@ static long linux_drm_prime(vibeos_file_t *card, int export, uint64_t arg) {
         if (!(f = vibeos_drm_export(card, p.handle, p.flags, &r))) {
             return r;
         }
+        gen = f->gen;
         r = linux_fd_install(f, (p.flags & LINUX_DRM_CLOEXEC) ? VIBEOS_FD_CLOEXEC : 0u, 0);
         p.fd = (int32_t)r;
-    } else {
-        if (!(f = linux_file_get((uint32_t)p.fd))) {
-            return -VIBEOS_EBADF;
+        if (r < 0) {
+            return r;
         }
-        r = vibeos_drm_import(card, f, &p.handle);
-        vibeos_file_put(f);
+        if (vibeos_uaccess_copy((void *)(uintptr_t)arg, &p, sizeof(p)) != 0) {
+            /* Judged writable a moment ago and not now. Nobody was told the
+             * number, so nobody could close it (#285). */
+            (void)linux_fd_withdraw((uint64_t)r, f, gen);
+            return -VIBEOS_EFAULT;
+        }
+        return 0;
     }
-    if (r < 0) {
-        return r;
+    if (!(f = linux_file_get((uint32_t)p.fd))) {
+        return -VIBEOS_EBADF;
     }
-    return vibeos_uaccess_copy((void *)(uintptr_t)arg, &p, sizeof(p)) == 0 ? 0 : -VIBEOS_EFAULT;
+    /* Told first, then named: a name nobody was told of would hold the buffer. */
+    r = vibeos_drm_handle_of(f);
+    if (r > 0) {
+        p.handle = (uint32_t)r;
+        r = vibeos_uaccess_copy((void *)(uintptr_t)arg, &p, sizeof(p)) != 0 ? -VIBEOS_EFAULT
+                                                                            : vibeos_drm_import(card, f);
+    }
+    vibeos_file_put(f);
+    return r;
 }
 
 static long linux_sys_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {

@@ -356,6 +356,7 @@ static long linux_sys_socket(uint64_t domain, uint64_t type, uint64_t protocol) 
 
 static long linux_sys_socketpair(uint64_t domain, uint64_t type, uint64_t protocol, uint64_t sv_uptr) {
     vibeos_file_t *a, *b;
+    uint32_t agen, bgen;
     int32_t sv[2];
     long r;
     int kind;
@@ -369,19 +370,21 @@ static long linux_sys_socketpair(uint64_t domain, uint64_t type, uint64_t protoc
     if ((r = vibeos_unix_pair(kind, (type & LINUX_SOCK_NONBLOCK) ? VIBEOS_O_NONBLOCK : 0u, &a, &b)) != 0) {
         return r;
     }
+    agen = a->gen;
+    bgen = b->gen;
     if ((r = linux_fd_install(a, linux_fd_flags_of(type), 0)) < 0) {
         vibeos_file_put(b);
         return r;
     }
     sv[0] = (int32_t)r;
     if ((r = linux_fd_install(b, linux_fd_flags_of(type), 0)) < 0) {
-        (void)linux_fd_close((uint64_t)sv[0]);
+        (void)linux_fd_withdraw((uint64_t)sv[0], a, agen);
         return r;
     }
     sv[1] = (int32_t)r;
     if (vibeos_uaccess_copy((void *)(uintptr_t)sv_uptr, sv, sizeof(sv)) != 0) {
-        (void)linux_fd_close((uint64_t)sv[0]);
-        (void)linux_fd_close((uint64_t)sv[1]);
+        (void)linux_fd_withdraw((uint64_t)sv[0], a, agen);
+        (void)linux_fd_withdraw((uint64_t)sv[1], b, bgen);
         return -VIBEOS_EFAULT;
     }
     return 0;
@@ -511,6 +514,7 @@ out:
 static long linux_sys_accept4(uint64_t fd, uint64_t addr, uint64_t lenp, uint64_t flags) {
     vibeos_file_t *child = 0;
     vibeos_sockaddr_t peer;
+    uint32_t gen;
     long r, nfd;
     vibeos_file_t *f;
 
@@ -554,6 +558,7 @@ static long linux_sys_accept4(uint64_t fd, uint64_t addr, uint64_t lenp, uint64_
     if (flags & LINUX_SOCK_NONBLOCK) {
         child->flags |= VIBEOS_O_NONBLOCK;
     }
+    gen = child->gen;
     nfd = linux_fd_install(child, linux_fd_flags_of(flags), 0);
     if (nfd < 0) {
         return nfd;   /* the install released the child, which closed it */
@@ -561,7 +566,7 @@ static long linux_sys_accept4(uint64_t fd, uint64_t addr, uint64_t lenp, uint64_
     if (linux_sa_out(addr, lenp, &peer) != 0) {
         /* The pointer went bad after the pre-check: undo the accept rather than
          * hand back a connection with no way to learn of it. */
-        (void)linux_fd_close((uint64_t)nfd);
+        (void)linux_fd_withdraw((uint64_t)nfd, child, gen);
         return -VIBEOS_EFAULT;
     }
     return nfd;

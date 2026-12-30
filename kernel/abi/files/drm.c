@@ -1235,7 +1235,11 @@ vibeos_file_t *vibeos_drm_export(vibeos_file_t *card, uint32_t handle, uint32_t 
     return f;
 }
 
-long vibeos_drm_import(vibeos_file_t *card, const vibeos_file_t *buffer, uint32_t *handle) {
+long vibeos_drm_handle_of(const vibeos_file_t *buffer) {
+    return buffer->ops == &vibeos_fops_dmabuf ? (long)buffer->ev_index + 1 : -VIBEOS_EINVAL;
+}
+
+long vibeos_drm_import(vibeos_file_t *card, const vibeos_file_t *buffer) {
     drm_buffer_t *b;
 
     if (buffer->ops != &vibeos_fops_dmabuf) {
@@ -1248,7 +1252,6 @@ long vibeos_drm_import(vibeos_file_t *card, const vibeos_file_t *buffer, uint32_
         b->refs++;
     }
     ks_unlock_preemptible(&g_drm);
-    *handle = (uint32_t)buffer->ev_index + 1u;
     return 0;
 }
 

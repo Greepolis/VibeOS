@@ -303,6 +303,7 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
      * the child's table was copied, so the child does not have it. */
     if (pidfd_at != 0u) {
         vibeos_file_t *f = vibeos_open_pidfd(child->pid, ks_seq(idx), 0);
+        uint32_t gen = f ? f->gen : 0u;
         long fd = f ? linux_fd_install(f, VIBEOS_FD_CLOEXEC, 0) : -1;
         int word = fd >= 0 ? (int)fd : -1;
 
@@ -311,7 +312,7 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
          * it is closed rather than leaked (#44). The child runs either way,
          * as it did when the pidfd could not be made. */
         if (vibeos_uaccess_copy((void *)(uintptr_t)pidfd_at, &word, sizeof(word)) != 0 && fd >= 0) {
-            (void)linux_fd_close((uint64_t)fd);
+            (void)linux_fd_withdraw((uint64_t)fd, f, gen);
         }
     }
     {
@@ -801,13 +802,16 @@ static long linux_sys_waitpid(uint64_t want_pid, uint64_t status_ptr, uint64_t o
     if (r <= 0) {
         return r;
     }
-    if (status_ptr != 0 && linux_user_ok(status_ptr, 4, 1)) {
+    if (status_ptr != 0) {
         /* Written through the fault-safe copy: the reap has already published
          * the slot FREE, so a sibling can munmap this page before the store
-         * (H-022). The child stays consumed if it faults - the pid is returned
-         * regardless, as Linux does. */
+         * (H-022). A pointer that takes nothing is EFAULT, and the child stays
+         * consumed: Linux was asked (#287). */
         int st = w.status;
-        (void)vibeos_uaccess_copy((void *)(uintptr_t)status_ptr, &st, sizeof(st));
+        if (!linux_user_ok(status_ptr, 4, 1) ||
+            vibeos_uaccess_copy((void *)(uintptr_t)status_ptr, &st, sizeof(st)) != 0) {
+            return -VIBEOS_EFAULT;
+        }
     }
     if (rusage_ptr != 0 && linux_rusage_of(&w, rusage_ptr) != 0) {
         return -VIBEOS_EFAULT;
