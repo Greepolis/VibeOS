@@ -1139,12 +1139,15 @@ jobs:
       - name: Boot it, look at the screen, kill the client
         run: python3 scripts/dev/compositor-test.py built build "$RUNNER_TEMP/desktop"
 
+      - name: Log in to it, and to a session that fails
+        run: python3 scripts/dev/compositor-test.py session build "$RUNNER_TEMP/desktop"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: desktop-logs
           path: |
-            build/compositor-built.*
+            build/compositor-*.*
             ${{ runner.temp }}/desktop/log/*.log
           if-no-files-found: warn
 

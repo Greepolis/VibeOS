@@ -3,7 +3,7 @@
 """The native root's tree, from a build's EFI tree (docs/filesystems/hierarchy/
 hierarchy.md, ext4.md step 4).
 
-    make-root-tree.py <efi_root> <out_dir> [--marker] [--production]
+    make-root-tree.py <efi_root> <out_dir> [--marker] [--production] [--desktop=<dir>]
     make-root-tree.py --esp <efi_root> <out_dir> [--test-images]
 
 The root is "/": the programs go to /usr/bin, and the rest of the EFI tree -
@@ -21,6 +21,10 @@ programs, no /corpus fixtures, no Windows test programs (/win), and an
 that file init runs its built-in table, which is the boot gate's self-test -
 two minutes of stress before a prompt, on every boot of every VM image, until
 this flag existed. hierarchy.md: "A production build MUST omit them."
+
+--desktop=<dir> adds what scripts/dev/desktop-build.sh left in <dir>: labwc and seatd,
+which init then starts. Which session a user gets is still "text", until
+/etc/giano/session or their own ~/.config/giano/session names another.
 
 /lib, /lib64, /bin, /sbin and /usr/sbin are symbolic links into /usr, as the
 hierarchy requires for the Linux personality's merged /usr (hierarchy.md;
@@ -77,6 +81,7 @@ SYSTEM_PROGRAMS = {
     "VGPT.ELF": "usr/bin/giano-gpt",
     "BCTL.ELF": "usr/bin/giano-bootctl",
     "SETUP.ELF": "usr/bin/giano-setup",
+    "SESSION.ELF": "usr/bin/giano-session",
     "VERIFY.ELF": "usr/bin/giano-verify",
     "INIT.ELF": "usr/lib/giano/init",
 }
@@ -299,6 +304,15 @@ PRODUCTION_SERVICES = """\
 # oneshot 3 is settled: started once the others have been up for ten seconds.
 login /usr/bin/login 8 2
 boot-good /usr/bin/giano-bootctl 0 3 good
+"""
+
+# With a desktop (docs/ui-design/desktop-environments.md, DE2): the one program that
+# opens the screen and the input devices, for whoever is in group seat. There are no
+# virtual terminals for it to switch.
+SEATD_SERVICE = "seatd /usr/lib/giano/seatd 8 0\n"
+SEATD_SCRIPT = """\
+#!/bin/sh
+SEATD_VTBOUND=0 exec /usr/bin/seatd -g seat -l error
 """
 
 # The accounts (docs/shell/s2.md). The development image's password is
@@ -540,7 +554,9 @@ def write_accounts(out, production):
         if user:
             f.write("%s:x:%d:%d:Giano OS user:/home/%s:/usr/bin/vsh\n" % (USER_NAME, USER_ID, USER_ID, USER_NAME))
     with open(os.path.join(out, "etc", "group"), "w", newline="\n") as f:
-        f.write("root:x:0:\ninput:x:23:\nvideo:x:27:\n")   # /dev/input and /dev/dri
+        # /dev/input, seatd's socket and /dev/dri. user/setup/giano_setup.c writes them too.
+        # The user is in video as well as seat: wlroots opens the screen a second time, itself.
+        f.write("root:x:0:\ninput:x:23:\nseat:x:24:{0}\nvideo:x:27:{0}\n".format(USER_NAME if user else ""))
         if user:
             f.write("%s:x:%d:\n" % (USER_NAME, USER_ID))
     with open(os.path.join(out, "etc", "shadow"), "w", newline="\n") as f:
@@ -554,7 +570,7 @@ def write_accounts(out, production):
         f.write("# .extension interpreter\n.vsh /usr/bin/vsh\n.sh %s\n" % sh)
 
 
-def make(efi_root, out, marker, production):
+def make(efi_root, out, marker, production, desktop=None):
     ignore = ["*.tmp", "EFI", "startup.nsh"]
     if production:
         ignore.append("corpus")
@@ -646,7 +662,11 @@ def make(efi_root, out, marker, production):
             f.write(PERSIST_SCRIPT.replace("CUT_RANGE", str(CUT_RANGE)))
     if production:
         with open(os.path.join(out, "etc", "giano", "services"), "w") as f:
-            f.write(PRODUCTION_SERVICES)
+            f.write(PRODUCTION_SERVICES + (SEATD_SERVICE if desktop else ""))
+    if desktop:
+        shutil.copytree(desktop, out, symlinks=True, dirs_exist_ok=True)
+        with open(os.path.join(out, "usr", "lib", "giano", "seatd"), "w", newline="\n") as f:
+            f.write(SEATD_SCRIPT)
     normalise_modes(out)
 
 
@@ -721,7 +741,8 @@ def main():
         if "--slot-a" in sys.argv[1:]:
             make_slotted(args[1], "A")
         return 0
-    make(args[0], args[1], "--marker" in sys.argv[1:], "--production" in sys.argv[1:])
+    make(args[0], args[1], "--marker" in sys.argv[1:], "--production" in sys.argv[1:],
+         next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--desktop=")), None))
     return 0
 
 

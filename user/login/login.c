@@ -475,12 +475,25 @@ static void theme(void) {
     }
 }
 
+/* /run/user/<uid>, a user's own place until the next boot: a Wayland compositor's
+ * socket is there. Made while this is still root, whose /run is; what is there under
+ * that name and is not a directory is not used. */
+static int runtime_dir(const account_t *a, char *path, size_t cap) {
+    struct stat st;
+
+    snprintf(path, cap, "/run/user/%u", (unsigned)a->uid);
+    (void)mkdir("/run/user", 0755);
+    (void)mkdir(path, 0700);
+    return lstat(path, &st) == 0 && S_ISDIR(st.st_mode) && chown(path, a->uid, a->gid) == 0 && chmod(path, 0700) == 0;
+}
+
 /* Never returns. Any step that fails ends the attempt: a shell started with
  * the wrong ids would be worse than none. */
 static void become(const account_t *a) {
     char arg0[sizeof(a->shell) + 1];
     const char *base = strrchr(a->shell, '/');
-    char *argv[2], *none[1] = {0};
+    char *argv[2], *none[1] = {0}, run[64];
+    int have_run, console = 0;
 
     set_signals(SIG_DFL);
     /* What login itself carried that the session must not inherit (M-304):
@@ -514,6 +527,7 @@ static void become(const account_t *a) {
         if (fstat(0, &st) == 0 && S_ISCHR(st.st_mode) && st.st_rdev == makedev(5, 1)) {
             int fd = open("/dev/console", O_RDWR | O_NOCTTY);
 
+            console = 1;
             if (fd < 0 || dup2(fd, 0) < 0 || dup2(fd, 1) < 0 || dup2(fd, 2) < 0) {
                 ask_say("login: cannot open the terminal for the session\n");
                 _exit(1);
@@ -527,6 +541,7 @@ static void become(const account_t *a) {
         ask_say("login: cannot give the session its terminal\n");
         _exit(1);
     }
+    have_run = runtime_dir(a, run, sizeof(run));
     if (initgroups(a->name, a->gid) != 0 || setgid(a->gid) != 0 || setuid(a->uid) != 0) {
         ask_say("login: cannot become that user\n");
         _exit(1);
@@ -551,6 +566,9 @@ static void become(const account_t *a) {
     setenv("SHELL", a->shell, 1);
     setenv("PATH", a->uid == 0 ? "/usr/bin" : "/usr/bin", 1);
     setenv("TERM", "linux", 1);
+    if (have_run) {
+        setenv("XDG_RUNTIME_DIR", run, 1);
+    }
     /* For the shells that take a prompt from here: bash has vsh's fields, with
      * its status in red when it is not zero. vsh draws its own. */
 #define PS1_OF(user_ground, mark) \
@@ -563,6 +581,11 @@ static void become(const account_t *a) {
     argv[1] = 0;
     (void)none;
     banner();
+    /* The shell or a graphic session (user/session/giano_session.c). On the console
+     * only, whose keyboard and screen that is; and a system without it is the shell. */
+    if (console) {
+        execl("/usr/bin/giano-session", "giano-session", a->shell, (char *)0);
+    }
     execv(a->shell, argv);
     ask_say("login: cannot run the shell\n");
     _exit(127);

@@ -270,7 +270,7 @@ static int write_answers(const char *user, const char *root_hash, const char *us
     if (!put("passwd", text, 0644)) {
         return 0;
     }
-    snprintf(text, sizeof(text), "root:x:0:\n%s:x:1000:\n", user);
+    snprintf(text, sizeof(text), "root:x:0:\ninput:x:23:\nseat:x:24:%s\nvideo:x:27:%s\n%s:x:1000:\n", user, user, user);
     if (!put("group", text, 0644)) {
         return 0;
     }

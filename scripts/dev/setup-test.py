@@ -217,7 +217,7 @@ def main():
         assert open(called).read().split() == [d + "/dev/vdb", d + "/answers"], open(called).read()
         kept = {n: open(os.path.join(d, "kept", n)).read() for n in ("passwd", "group", "shadow")}
         assert kept["passwd"].splitlines()[1] == "anna:x:1000:1000::/home/anna:/usr/bin/vsh", kept
-        assert kept["group"] == "root:x:0:\nanna:x:1000:\n", kept
+        assert kept["group"] == "root:x:0:\ninput:x:23:\nseat:x:24:anna\nvideo:x:27:anna\nanna:x:1000:\n", kept
         for line, who, pw in zip(kept["shadow"].splitlines(), ("root", "anna"), ("correct horse", "battery staple")):
             name, h = line.split(":")[:2]
             salt = h.split("$")[2]

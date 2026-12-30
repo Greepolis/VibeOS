@@ -218,5 +218,6 @@ for p in labwc seatd; do
     fi
 done
 cp -a "$R/usr/share/X11/xkb" "$D/usr/share/X11/" && cp -a "$R/usr/share/libinput" "$D/usr/share/" &&
+    cp -a "$R/usr/share/wayland-sessions" "$D/usr/share/" &&
     cp -a "$R/usr/share/fontconfig" "$D/usr/share/" && cp -a "$R/etc/fonts" "$D/etc/" || exit 1
 echo "desktop-build=ok files=$(find "$D" -type f | wc -l) kib=$(du -sk "$D" | cut -f1)"

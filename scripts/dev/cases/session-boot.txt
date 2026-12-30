@@ -1,0 +1,11 @@
+# A graphic session on the machine (DE2), broken: compositor-test.py session logs in
+# at the keyboard and has to go red.
+#
+# Target source: user/session/giano_session.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-desktop.sh" python3 scripts/dev/sabotage.py user/session/giano_session.c scripts/dev/cases/session-boot.txt
+
+### the console hears what is typed in a window
+--- old
+    keyboard(0);
++++ new
+    keyboard(1);

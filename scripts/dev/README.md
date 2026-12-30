@@ -42,7 +42,8 @@ are for:
 | `wedge_report.py <sock> <kernel>` | The monitor-side report the gate runs on every wedge; the two above call it. |
 | `report-crash.py` | Crashes in a serial log gathered into one issue. |
 | `desktop-build.sh <dir>` | labwc, seatd and all the libraries under them, from pinned sources (`desktop-sources.txt`), static against musl. Ten minutes the first time; what is done is not done again. |
-| `compositor-test.py built <build dir> <dir>` | Boots that labwc on an image of the test's own: a window on the screen, its client killed, the compositor still there. Two minutes. `fetch` and `run` do the same with Alpine's cage and labwc. |
+| `verify-session.sh`, `verify-desktop.sh` | `giano-session` on the host: which session it picks, and that every failure ends at the shell with a reason. Two seconds. The second builds and runs `compositor-test.py session`, for a sabotage case. |
+| `compositor-test.py built <build dir> <dir>` | Boots that labwc on an image of the test's own: a window on the screen, its client killed, the compositor still there. Two minutes. `session` logs in at the keyboard instead: a graphic session, then one that fails and leaves the shell. `fetch` and `run` do the same with Alpine's cage and labwc. |
 | `de0-on-linux.py <tree> [dir]` | The boot's screen and input test, the same binary, on an unpacked Linux kernel package. |
 | `screenshot.py [dir] [out] [s]` | The screen, since the GUI's pixels are not in any log. |
 

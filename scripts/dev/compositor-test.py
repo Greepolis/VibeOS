@@ -3,6 +3,7 @@
 """A compositor on Giano OS (phase DE1 of docs/ui-design/desktop-environments.md).
 
     compositor-test.py built <build dir> <dir>        labwc as desktop-build.sh made it there
+    compositor-test.py session <build dir> <dir>      the same labwc, by logging in
     compositor-test.py fetch <dir>                    about 20 MB, from Alpine's mirror
     compositor-test.py run <build dir> <dir> [cage|labwc]
 
@@ -18,7 +19,13 @@ mirror too, in the package alpine-keys, over https. Mesa and LLVM, five sixths o
 whole, are left out: under pixman wlroots calls nothing of theirs and only wants the
 names there, so libEGL and libGLESv2 are made here of functions that return 0.
 
-Both boot the image with seatd and the compositor, which starts tests/linux/wl_pattern.c.
+session is a production root with that desktop (make-root-tree.py --desktop), and an
+ordinary user at the keyboard. Their first login is a graphic session with the window
+in it, that Ctrl+C does not reach through the console; it ends well and login asks
+again. The second login's session fails twice, and has to leave them at the shell with
+the reason.
+
+The other two boot the image with seatd and the compositor, which starts tests/linux/wl_pattern.c.
 Its four colours are looked for on the screen; then it is killed, and the compositor has
 to be there still. Prints compositor=ok, or compositor=FAILED and why; the serial log
 and the screen are left in the build directory as compositor-<name>.log and .ppm."""
@@ -50,6 +57,18 @@ BUILT = r"""#!/bin/sh
 export XDG_RUNTIME_DIR=/tmp/xdg HOME=/root WLR_RENDERER=pixman WLR_BACKENDS=drm,libinput LIBSEAT_BACKEND=seatd
 mkdir -p /run $XDG_RUNTIME_DIR; chmod 700 $XDG_RUNTIME_DIR
 al() { p=$1; shift; exec /usr/bin/$p "$@"; }
+"""
+SESSION = r"""#!/bin/sh
+exec 3> /dev/tty                        # what the test reads: the rest goes to a file
+if [ -e /tmp/second ]; then cat $XDG_RUNTIME_DIR/session.log >&3; echo "the trial breaks"; exit 3; fi
+> /tmp/second
+exec labwc -s "/bin/sh /trial/client.sh"
+"""
+SESSION_CLIENT = r"""#!/bin/sh
+/trial/wl_pattern 60 >&3 & p=$!
+sleep 10                                # the screen is looked at, and Ctrl+C typed
+kill -0 $p && echo "DE2_ALIVE $(id -un) $XDG_SESSION_TYPE" >&3
+kill $p $LABWC_PID
 """
 COLOURS = {"ff0000", "00ff00", "0000ff", "ffff00"}
 
@@ -198,33 +217,48 @@ def fetch(where):
     return 0
 
 
+def put(tree, name, text):
+    path = os.path.join(tree, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", newline="\n") as out:
+        out.write(text)
+
+
 def image(build, where, name, tmp, built):
     ins, disk = load("ins", "scripts/make-install-image.py"), load("disk", "scripts/make-boot-disk.py")
     efi, tree, py = os.path.join(build, "artifacts", "efi_root"), os.path.join(tmp, "tree"), sys.executable
-    ins.run(py, os.path.join(REPO, "scripts", "make-root-tree.py"), efi, tree, "--production")
-    script = RUN.replace("@COMPOSITOR@", START[name])
-    if built:
+    desktop = ["--desktop=" + os.path.join(where, "desktop")] if name == "session" else []
+    ins.run(py, os.path.join(REPO, "scripts", "make-root-tree.py"), efi, tree, "--production", *desktop)
+    if name == "session":
+        root = load("root", "scripts/make-root-tree.py")
+        root.write_accounts(tree, False)       # an ordinary user, and nobody asked for a password
+        root.normalise_modes(tree)
+        put(tree, "etc/giano/session", "trial\n")
+        put(tree, "usr/share/wayland-sessions/trial.desktop",
+            "[Desktop Entry]\nName=Trial\nExec=/bin/sh /trial/session.sh\nType=Application\n")
+        put(tree, "trial/session.sh", SESSION)
+        put(tree, "trial/client.sh", SESSION_CLIENT)
+    elif built:
         shutil.copytree(os.path.join(where, "desktop"), tree, symlinks=True, dirs_exist_ok=True)
-        script = BUILT + script[script.index("( SEATD_VTBOUND"):]
+        script = BUILT + RUN[RUN.index("( SEATD_VTBOUND"):]
     else:
         shutil.copytree(os.path.join(where, "root"), os.path.join(tree, "alpine"), symlinks=True)
+        script = RUN
         # Alpine's labwc does not start without one, and never starts it here.
         os.symlink("/alpine/usr/bin/Xwayland", os.path.join(tree, "usr", "bin", "Xwayland"))
     trial = os.path.join(tree, "trial")
-    os.makedirs(trial)
-    for f, text in (("run.sh", script), ("client.sh", CLIENT)):
-        with open(os.path.join(trial, f), "w", newline="\n") as out:
-            out.write(text)
+    if name != "session":
+        put(tree, "trial/run.sh", script.replace("@COMPOSITOR@", START[name]))
+        put(tree, "trial/client.sh", CLIENT)
+        put(tree, "etc/giano/services", "sh /usr/bin/sh 0 1 /trial/run.sh\n")
     subprocess.run(["musl-gcc", "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-o",
                     os.path.join(trial, "wl_pattern"), os.path.join(REPO, "tests", "linux", "wl_pattern.c")],
                    check=True)
-    if name == "labwc":                    # a window's title is drawn, and takes a font
+    if name != "cage":                     # a window's title is drawn, and takes a font
         if not os.path.exists(FONT):
             raise SystemExit("labwc needs a font: " + FONT)
         os.makedirs(os.path.join(tree, "usr", "share", "fonts"), exist_ok=True)
         shutil.copyfile(FONT, os.path.join(tree, "usr", "share", "fonts", "sans.ttf"))
-    with open(os.path.join(tree, "etc", "giano", "services"), "w", newline="\n") as f:
-        f.write("sh /usr/bin/sh 0 1 /trial/run.sh\n")
     esp_tree, esp, img = (os.path.join(tmp, n) for n in ("esp-tree", "esp.img", "disk.img"))
     ins.run(py, os.path.join(REPO, "scripts", "make-root-tree.py"), "--esp", efi, esp_tree)
     ins.run(py, os.path.join(REPO, "scripts", "make_esp_image.py"), esp_tree, esp, "32")
@@ -243,6 +277,27 @@ def colours(path):
     return {c: 100 * seen[c] // (w * h) for c in COLOURS}
 
 
+def log_in(m):
+    root = load("root", "scripts/make-root-tree.py")
+    m.expect("giano login: ", 120)
+    m.type(root.USER_NAME + "\n")
+    m.expect("Password: ", 60)
+    m.type("vibeos\n")
+
+
+def in_the_session(m):
+    time.sleep(1)                              # the picture first
+    m.monitor.sendall(b"sendkey ctrl-c\n")
+    m.expect("DE2_ALIVE vibe wayland", 60)
+    log_in(m)                           # it ended well: login asks who is next
+    m.expect('"trial" failed twice, with status 3', 60)
+    m.expect("the trial breaks", 10)
+    m.expect("session.log", 10)
+    time.sleep(2)
+    m.type("id -u\n")
+    m.expect("ring3): 1000\n", 60)             # the shell, theirs, and its keyboard
+
+
 def run(build, where, name, built=False):
     first = load("first_boot", "scripts/dev/verify-first-boot.py")
     shot, log = (os.path.abspath(os.path.join(build, "compositor-%s.%s" % ("built" if built else name, e))) for e in ("ppm", "log"))
@@ -251,11 +306,16 @@ def run(build, where, name, built=False):
     with tempfile.TemporaryDirectory() as tmp:
         m = first.Machine(image(build, where, name, tmp, built), tmp)
         try:
+            if name == "session":
+                log_in(m)
             m.expect("WL_SHOWN", 120)
             m.monitor.sendall(b"screendump %s\n" % shot.encode())
-            m.expect("DE1_KILLED rc=137", 60)
-            m.expect("DE1_ALIVE", 60)
-            m.expect("DE1_END", 60)
+            if name == "session":
+                in_the_session(m)
+            else:
+                m.expect("DE1_KILLED rc=137", 60)
+                m.expect("DE1_ALIVE", 60)
+                m.expect("DE1_END", 60)
         except RuntimeError as e:
             print("compositor=FAILED name=%s %s" % (name, str(e).splitlines()[0]))
             return 1
@@ -278,6 +338,8 @@ def main(argv):
         return fetch(argv[2])
     if len(argv) == 4 and argv[1] == "built":
         return run(argv[2], argv[3], "labwc", built=True)
+    if len(argv) == 4 and argv[1] == "session":
+        return run(argv[2], argv[3], "session")
     if len(argv) in (4, 5) and argv[1] == "run" and argv[-1 if len(argv) == 5 else 1] in ("run", *START):
         return max(run(argv[2], argv[3], n) for n in (argv[4:] or START))
     print(__doc__)

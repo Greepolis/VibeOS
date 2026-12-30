@@ -1,0 +1,53 @@
+# giano-session (docs/ui-design/desktop-environments.md, DE2), broken. Read by
+# verify-session.sh on this machine: each case is red with the check it breaks.
+#
+# Target source: user/session/giano_session.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-session.sh" python3 scripts/dev/sabotage.py user/session/giano_session.c scripts/dev/cases/session.txt
+
+### the system's choice wins over the user's
+--- old
+        own = first_line(path, name, sizeof(name));
++++ new
+        own = first_line(SESSION_FILE, name, sizeof(name)) || first_line(path, name, sizeof(name));
+
+### a name may be a path
+--- old
+    return n[0] != '.' && n[strspn(
++++ new
+    return n[0] == '.' || n[strspn(
+
+### a session that fails is started for ever
+--- old
+        if (failed_at >= 0 && t - failed_at <= FAILS_WITHIN) {
++++ new
+        if (failed_at >= 0 && t - failed_at > FAILS_WITHIN) {
+
+### one failure is enough
+--- old
+        if (failed_at >= 0 && t - failed_at <= FAILS_WITHIN) {
++++ new
+        if (t - failed_at >= 0) {
+
+### a crash is a logout
+--- old
+        if (g_ended || status == 0) {
++++ new
+        if (g_ended || WEXITSTATUS(status) == 0) {
+
+### any group's Exec is the session's
+--- old
+            in = strcmp(line, "[Desktop Entry]") == 0;
++++ new
+            in = 1;
+
+### the reason is not printed
+--- old
+            if (why[0]) {
++++ new
+            if (why[0] && !why[0]) {
+
+### a hang-up reaches the compositor as one
+--- old
+        kill((pid_t)g_child, SIGTERM);
++++ new
+        kill((pid_t)g_child, SIGHUP);

@@ -424,6 +424,8 @@ if(VIBEOS_BUILD_TESTS)
         add_executable(vibeos_vshjobs tests/linux/musl_vshjobs.c)
         target_compile_options(vibeos_vshjobs PRIVATE -Wall -Wextra -Werror)
         add_test(NAME vibeos-vsh-jobs COMMAND vibeos_vshjobs $<TARGET_FILE:vibeos_vsh>)
+        # Which session a user gets, and the way back to the shell (DE2).
+        add_test(NAME vibeos-session COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/scripts/dev/verify-session.sh)
     endif()
 
     # Randomised torture for the memory manager, checked against a reference
@@ -851,6 +853,19 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             VERBATIM
         )
         add_custom_target(vibeos_musl_setup ALL DEPENDS "${VIBEOS_SETUP_BIN}")
+
+        # giano-session (docs/ui-design/desktop-environments.md, DE2): the shell or a
+        # graphic session, after the password.
+        set(VIBEOS_SESSION_SRC "${CMAKE_CURRENT_SOURCE_DIR}/user/session/giano_session.c")
+        set(VIBEOS_SESSION_BIN "${CMAKE_BINARY_DIR}/musl_session")
+        add_custom_command(
+            OUTPUT "${VIBEOS_SESSION_BIN}"
+            COMMAND "${VIBEOS_MUSL_GCC}" -static -O2 -o "${VIBEOS_SESSION_BIN}" ${VIBEOS_SESSION_SRC}
+            DEPENDS ${VIBEOS_SESSION_SRC}
+            COMMENT "Building giano-session as a static Linux binary"
+            VERBATIM
+        )
+        add_custom_target(vibeos_musl_session ALL DEPENDS "${VIBEOS_SESSION_BIN}")
 
         # vsh (docs/shell/s4.md), the native shell.
         set(VIBEOS_VSH_SRC
