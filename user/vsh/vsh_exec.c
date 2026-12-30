@@ -1968,8 +1968,11 @@ static int run_inside(vsh_ctx_t *c, const vsh_node_t *cmd, const func_t *fn,
         say_err(argv[0], "X=1 is for a program, not a builtin or a function");
         return 1;
     }
-    saved = (saved_fds_t *)xmalloc(sizeof(*saved));
-    saved->n = 0;
+    saved = (saved_fds_t *)calloc(1, sizeof(*saved));
+    if (!saved) {
+        say_err(argv[0], strerror(ENOMEM));
+        return 1;
+    }
     saved->up = g_saved_fds;
     if (!forked) {
         g_saved_fds = saved;
