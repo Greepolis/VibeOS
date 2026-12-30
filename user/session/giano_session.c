@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -192,7 +193,7 @@ static int last_line(const char *path, char *out, size_t cap) {
 static int once(char *argv[], const char *log) {
     int status = 0;
     sigset_t two, old;
-    pid_t pid;
+    pid_t pid, me;
 
     /* Not between the fork and knowing the child: an end asked for then would be
      * passed on to nobody. */
@@ -201,6 +202,7 @@ static int once(char *argv[], const char *log) {
     sigaddset(&two, SIGHUP);
     sigprocmask(SIG_BLOCK, &two, &old);
     keyboard(0);
+    me = getpid();
     pid = fork();
     if (pid == 0) {
         const int fd = open(log, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600);
@@ -208,6 +210,12 @@ static int once(char *argv[], const char *log) {
         signal(SIGTERM, SIG_DFL);
         signal(SIGHUP, SIG_DFL);
         sigprocmask(SIG_SETMASK, &old, 0);
+        /* If this is killed outright, nobody passes the end on, and a compositor
+         * would keep the screen and the next login's keyboard. */
+        (void)prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() != me) {
+            _exit(1);
+        }
         if (fd >= 0) {
             dup2(fd, 1);
             dup2(fd, 2);

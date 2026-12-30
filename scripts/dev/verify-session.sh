@@ -64,4 +64,8 @@ echo 'trap "echo ended > '"$T"'/env; exit 0" TERM; trap "" HUP; while :; do slee
 env -i PATH="$PATH" HOME="$T/home" XDG_RUNTIME_DIR="$T/run" "$T/giano-session" "$T/shell" < /dev/null > "$T/out" 2>&1 & p=$!
 sleep 1; kill -HUP $p; wait $p
 [ $? = 0 ] && [ "$(cat "$T/env")" = ended ] && [ ! -s "$T/out" ] || { echo "session: a hang-up was not passed on"; bad=1; }
+rm -f "$T/env"
+env -i PATH="$PATH" HOME="$T/home" XDG_RUNTIME_DIR="$T/run" "$T/giano-session" "$T/shell" < /dev/null > "$T/out" 2>&1 & p=$!
+sleep 1; kill -KILL $p; wait $p 2> /dev/null; sleep 1
+[ "$(cat "$T/env" 2> /dev/null)" = ended ] || { echo "session: it outlived giano-session"; bad=1; }
 [ $bad = 0 ] && echo "session=ok" || { echo "session=FAILED"; exit 1; }

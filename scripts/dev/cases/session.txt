@@ -51,3 +51,9 @@
         kill((pid_t)g_child, SIGTERM);
 +++ new
         kill((pid_t)g_child, SIGHUP);
+
+### a session outlives the program that runs it
+--- old
+        (void)prctl(PR_SET_PDEATHSIG, SIGTERM);
++++ new
+        (void)0;
