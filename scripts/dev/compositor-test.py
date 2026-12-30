@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A compositor on Giano OS, from Alpine Linux's packages (phase DE1 of
+docs/ui-design/desktop-environments.md).
+
+    compositor-test.py fetch <dir>                    about 20 MB, from Alpine's mirror
+    compositor-test.py run <build dir> <dir> [cage|labwc]
+
+A trial, not a part of the system: it says what the kernel lacks before any time goes
+into building the compositors here. The packages are musl's, as our programs are; they
+go into <dir> and from there into a disk image of the trial's own, under /alpine.
+Nothing is installed on this machine and nothing reaches an image that is shipped.
+
+fetch believes the index if Alpine's key signed it, and a package if the same key signed
+it, its checksum is the index's and its data the package's own. The key comes from the
+mirror too, in the package alpine-keys, over https. Mesa and LLVM, five sixths of the
+whole, are left out: under pixman wlroots calls nothing of theirs and only wants the
+names there, so libEGL and libGLESv2 are made here of functions that return 0.
+
+run boots the image with seatd and the compositor, which starts tests/linux/wl_pattern.c.
+Its four colours are looked for on the screen; then it is killed, and the compositor has
+to be there still. Prints compositor=ok, or compositor=FAILED and why; the serial log
+and the screen are left in the build directory as compositor-<name>.log and .ppm."""
+import base64
+import collections
+import hashlib
+import importlib.util
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.join(HERE, "..", "..")
+MIRROR = "https://dl-cdn.alpinelinux.org/alpine/v3.22/%s/x86_64/%s"
+KEY = "alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub"
+WANTED = ("cage", "labwc", "libudev-zero", "libseat", "seatd", "xkeyboard-config")
+LEFT_OUT = ("mesa", "llvm20-libs")
+LIMIT_MB = 60
+FONT = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+COLOURS = {"ff0000", "00ff00", "0000ff", "ffff00"}
+
+RUN = r"""#!/bin/sh
+A=/alpine
+export XDG_RUNTIME_DIR=/tmp/xdg XDG_DATA_DIRS=$A/usr/share XDG_CONFIG_DIRS=$A/etc/xdg HOME=/root
+export XKB_CONFIG_ROOT=$A/usr/share/X11/xkb FONTCONFIG_FILE=$A/etc/fonts/fonts.conf FONTCONFIG_PATH=$A/etc/fonts
+export WLR_RENDERER=pixman WLR_BACKENDS=drm,libinput LIBSEAT_BACKEND=seatd
+mkdir -p /run $XDG_RUNTIME_DIR; chmod 700 $XDG_RUNTIME_DIR
+al() { p=$1; shift; exec $A/lib/ld-musl-x86_64.so.1 --library-path $A/usr/lib:$A/lib $A/usr/bin/$p "$@"; }
+( SEATD_VTBOUND=0 al seatd ) &
+i=0; while [ ! -S /run/seatd.sock ] && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done
+( al @COMPOSITOR@ ) & c=$!
+i=0; while [ ! -e /tmp/killed ] && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done
+sleep 1; kill -0 $c && echo "DE1_ALIVE"
+kill $c; wait $c; echo "DE1_END rc=$?"
+"""
+# cage ends with its program, which is why the pattern is not that program.
+CLIENT = r"""#!/bin/sh
+/trial/wl_pattern 60 & p=$!
+sleep 8                                 # the screen is looked at meanwhile
+kill -9 $p; wait $p; echo "DE1_KILLED rc=$?"; > /tmp/killed
+sleep 5
+"""
+START = {"cage": "cage -- /bin/sh /trial/client.sh", "labwc": 'labwc -s "/bin/sh /trial/client.sh"'}
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(REPO, path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def get(repo, name):
+    with urllib.request.urlopen(MIRROR % (repo, name), timeout=60) as r:
+        return r.read()
+
+
+def members(blob):
+    """An apk is gzip members one after another: its signature, its control, its data."""
+    out = []
+    while blob:
+        d = zlib.decompressobj(31)
+        raw = d.decompress(blob) + d.flush()
+        out.append((blob[:len(blob) - len(d.unused_data)], raw))
+        blob = d.unused_data
+    return out
+
+
+def untar(raw):
+    return tarfile.open(fileobj=io.BytesIO(raw + bytes(1024)), mode="r:")
+
+
+def check_signature(sig, data, key, what):
+    t = untar(sig)
+    found = [m for m in t if m.name == ".SIGN.RSA." + KEY]
+    if len(found) != 1:
+        raise SystemExit("%s: not signed by %s" % (what, KEY))
+    with tempfile.TemporaryDirectory() as d:
+        for n, b in (("sig", t.extractfile(found[0]).read()), ("data", data), ("key", key)):
+            with open(os.path.join(d, n), "wb") as f:
+                f.write(b)
+        r = subprocess.run(["openssl", "dgst", "-sha1", "-verify", "key", "-signature", "sig", "data"], cwd=d,
+                           capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit("%s: bad signature" % what)
+
+
+def index(repo):
+    blob = get(repo, "APKINDEX.tar.gz")
+    parts = members(blob)
+    text = untar(b"".join(p[1] for p in parts[1:])).extractfile("APKINDEX").read().decode()
+    return parts, [{l[0]: l[2:] for l in rec.split("\n") if l[1:2] == ":"} for rec in text.split("\n\n") if rec]
+
+
+def closure(recs):
+    """Every package WANTED needs, LEFT_OUT and what only it needs apart."""
+    by, prov = {}, collections.defaultdict(list)
+    for r in recs:
+        by[r["P"]] = r
+        for p in [r["P"]] + r.get("p", "").split():
+            prov[re.split("[<>=~]", p)[0]].append(r["P"])
+    got, todo = {}, list(WANTED)
+    while todo:
+        want = re.split("[<>=~]", todo.pop(0))[0]
+        have = prov.get(want, [])
+        if want.startswith("!") or any(p in got for p in have):
+            continue
+        if not have:
+            raise SystemExit("nothing provides " + want)
+        p = want if want in by else max(have, key=lambda x: int(by[x].get("k", "0")))
+        got[p] = by[p]
+        if p not in LEFT_OUT:
+            todo += by[p].get("D", "").split()
+    return [r for p, r in sorted(got.items()) if p not in LEFT_OUT]
+
+
+def stand_ins(root):
+    lib = os.path.join(root, "usr", "lib")
+    syms = subprocess.run(["readelf", "-Ws", "--dyn-syms", os.path.join(lib, "libwlroots-0.18.so")], check=True,
+                          capture_output=True, text=True, env=dict(os.environ, LC_ALL="C")).stdout
+    missing = {f[7].split("@")[0] for f in (l.split() for l in syms.splitlines()) if len(f) > 7 and f[6] == "UND"}
+    for so, prefix in (("libEGL.so.1", "egl"), ("libGLESv2.so.2", "gl")):
+        for n in os.listdir(lib):
+            if n.startswith(so):
+                os.unlink(os.path.join(lib, n))
+        text = "".join("void *%s(void) { return 0; }\n" % s for s in sorted(missing)
+                       if re.match(prefix + "[A-Z]", s))
+        subprocess.run(["cc", "-shared", "-fPIC", "-nostdlib", "-Wl,-soname," + so, "-o", os.path.join(lib, so),
+                        "-xc", "-"], input=text.encode(), check=True)
+
+
+def fetch(where):
+    root = os.path.join(where, "root")
+    if os.path.exists(root):
+        raise SystemExit(root + " is there already")
+    parsed = {r: index(r) for r in ("main", "community")}
+    keys = next(r for r in parsed["main"][1] if r["P"] == "alpine-keys")
+    blob = members(get("main", "alpine-keys-%s.apk" % keys["V"]))
+    key = untar(b"".join(p[1] for p in blob[2:])).extractfile("etc/apk/keys/" + KEY).read()
+    recs = []
+    for repo, (parts, rs) in parsed.items():
+        check_signature(parts[0][1], b"".join(p[0] for p in parts[1:]), key, "the index of " + repo)
+        recs += [dict(r, repo=repo) for r in rs]
+    need = closure(recs)
+    mb = sum(int(r["S"]) for r in need) / 1048576
+    print("packages=%d download_mb=%.1f" % (len(need), mb))
+    if mb > LIMIT_MB:
+        raise SystemExit("more than %d MB: not fetched" % LIMIT_MB)
+    os.makedirs(root)
+    for r in need:
+        name = "%s-%s.apk" % (r["P"], r["V"])
+        parts = members(get(r["repo"], name))
+        control, data = parts[1], b"".join(p[0] for p in parts[2:])
+        if "Q1" + base64.b64encode(hashlib.sha1(control[0]).digest()).decode() != r["C"]:
+            raise SystemExit(name + ": not the package of the index")
+        check_signature(parts[0][1], control[0], key, name)
+        if "datahash = " + hashlib.sha256(data).hexdigest() not in control[1].decode(errors="replace"):
+            raise SystemExit(name + ": not the package's data")
+        untar(b"".join(p[1] for p in parts[2:])).extractall(root, filter="tar")
+    stand_ins(root)
+    print("compositor-fetch=ok")
+    return 0
+
+
+def image(build, where, name, tmp):
+    ins, disk = load("ins", "scripts/make-install-image.py"), load("disk", "scripts/make-boot-disk.py")
+    efi, tree, py = os.path.join(build, "artifacts", "efi_root"), os.path.join(tmp, "tree"), sys.executable
+    ins.run(py, os.path.join(REPO, "scripts", "make-root-tree.py"), efi, tree, "--production")
+    shutil.copytree(os.path.join(where, "root"), os.path.join(tree, "alpine"), symlinks=True)
+    trial = os.path.join(tree, "trial")
+    os.makedirs(trial)
+    for f, text in (("run.sh", RUN.replace("@COMPOSITOR@", START[name])), ("client.sh", CLIENT)):
+        with open(os.path.join(trial, f), "w", newline="\n") as out:
+            out.write(text)
+    subprocess.run(["musl-gcc", "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-o",
+                    os.path.join(trial, "wl_pattern"), os.path.join(REPO, "tests", "linux", "wl_pattern.c")],
+                   check=True)
+    # Alpine's labwc does not start without one, and never starts it here.
+    os.symlink("/alpine/usr/bin/Xwayland", os.path.join(tree, "usr", "bin", "Xwayland"))
+    if name == "labwc":                    # a window's title is drawn, and takes a font
+        if not os.path.exists(FONT):
+            raise SystemExit("labwc needs a font: " + FONT)
+        os.makedirs(os.path.join(tree, "usr", "share", "fonts"), exist_ok=True)
+        shutil.copyfile(FONT, os.path.join(tree, "usr", "share", "fonts", "sans.ttf"))
+    with open(os.path.join(tree, "etc", "giano", "services"), "w", newline="\n") as f:
+        f.write("sh /usr/bin/sh 0 1 /trial/run.sh\n")
+    esp_tree, esp, img = (os.path.join(tmp, n) for n in ("esp-tree", "esp.img", "disk.img"))
+    ins.run(py, os.path.join(REPO, "scripts", "make-root-tree.py"), "--esp", efi, esp_tree)
+    ins.run(py, os.path.join(REPO, "scripts", "make_esp_image.py"), esp_tree, esp, "32")
+    if disk.make(esp, tree, img, ins.tree_mb(tree) * 5 // 4 + 64) != 0:
+        raise SystemExit("no disk image")
+    return img
+
+
+def colours(path):
+    """How much of the screen each colour of the pattern covers, in percent."""
+    with open(path, "rb") as f:
+        head = [f.readline() for _ in range(3)]
+        px = f.read()
+    w, h = map(int, head[1].split())
+    seen = collections.Counter(px[i:i + 3].hex() for i in range(0, w * h * 3, 3))
+    return {c: 100 * seen[c] // (w * h) for c in COLOURS}
+
+
+def run(build, where, name):
+    first = load("first_boot", "scripts/dev/verify-first-boot.py")
+    shot, log = (os.path.abspath(os.path.join(build, "compositor-%s.%s" % (name, e))) for e in ("ppm", "log"))
+    if os.path.exists(shot):
+        os.unlink(shot)
+    with tempfile.TemporaryDirectory() as tmp:
+        m = first.Machine(image(build, where, name, tmp), tmp)
+        try:
+            m.expect("WL_SHOWN", 120)
+            m.monitor.sendall(b"screendump %s\n" % shot.encode())
+            m.expect("DE1_KILLED rc=137", 60)
+            m.expect("DE1_ALIVE", 60)
+            m.expect("DE1_END", 60)
+        except RuntimeError as e:
+            print("compositor=FAILED name=%s %s" % (name, str(e).splitlines()[0]))
+            return 1
+        finally:
+            with open(log, "w") as f:
+                f.write(m.text)
+            m.cut_power()
+    seen = colours(shot)
+    # cage gives its window the screen; labwc's is 640 by 480 with a title.
+    least = 24 if name == "cage" else 6
+    if min(seen.values()) < least:
+        print("compositor=FAILED name=%s the pattern is not on the screen: %s" % (name, seen))
+        return 1
+    print("compositor=ok name=%s each_colour_percent=%s" % (name, sorted(seen.values())))
+    return 0
+
+
+def main(argv):
+    if len(argv) == 3 and argv[1] == "fetch":
+        return fetch(argv[2])
+    if len(argv) in (4, 5) and argv[1] == "run" and argv[-1 if len(argv) == 5 else 1] in ("run", *START):
+        return max(run(argv[2], argv[3], n) for n in (argv[4:] or START))
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
