@@ -31,6 +31,7 @@
 --- old
     restore_redirs(saved);
 +++ new
+    (void)restore_redirs;
 
 ### a pattern names hidden files
 --- old
@@ -66,6 +67,7 @@
 --- old
             list_add(c, out, unescaped(c, pat));
 +++ new
+            (void)unescaped;
             return vsh_expand_word(c, w, out);
 
 ### a script reads the shell's own descriptors

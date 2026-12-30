@@ -109,8 +109,8 @@
 +++ new
     term_cell_t c = pen_cell(0u);
 
-    c.fg = COL_TEXT;
-    c.bg = COL_WINDOW;
+    c.fg &= CELL_RGB;
+    c.bg = 0u;
 
 ### a newline ignores the scroll region
 --- old
