@@ -126,7 +126,7 @@ A drawn console is still needed for a machine with no serial port.
   clients. That compositor alone is a session for bring-up and tests, not one
   offered to users.
 - The system default is in `/etc/giano/session`; a user's choice is in
-  `~/.config/vibeos/session` and wins over it.
+  `~/.config/giano/session` and wins over it.
 - `login` stays as [the shell's design](../shell/design.md) has it. A graphical
   greeter is a later, separate decision.
 - `text` is always a valid session and needs nothing from the graphics stack.
@@ -257,6 +257,38 @@ the script now refuses.
 
 **DE1 is done.** It is not in the image that is shipped: that comes with DE2, which
 gives it a session to start from.
+
+### DE2, as it stands
+
+**Logging in starts a session** (2026-12-30). `login` makes the user's
+`/run/user/<uid>` and hands over to `giano-session` (`user/session/giano_session.c`),
+which runs as the user. It reads their choice, then the system's; `text`, or no
+choice, is the shell as before, and that is the default. Any other name is a file in
+`/usr/share/wayland-sessions`, whose `Exec` it runs, with what the session says going
+to `/run/user/<uid>/session.log`. A session that ends well is a logout. One that fails
+is started again once; a second failure within thirty seconds leaves the user at the
+shell with the last thing it said on the screen.
+
+**The console does not hear a graphic session's keys.** They go to `/dev/input` and
+went to the shell's terminal as well, so a password typed in a window would have been
+waiting at the next prompt, and Ctrl+C would have killed the compositor.
+`giano-session` turns the console's keyboard off with Linux's own request (`KDSKBMODE`,
+`K_OFF`), and the next session on the console finds it on, however the last one ended.
+
+**seatd opens the devices**, started by init from a script of the root's, for whoever is
+in group `seat`. The user is in `video` too, as with seatd on Linux: wlroots opens the
+screen a second time by itself. The accounts the installer makes are in both.
+
+`make-root-tree.py --desktop=<dir>` puts it all on a root. Host test
+`verify-session.sh` (ctest `vibeos-session`), `t_evdev`'s and the terminal's; sabotage
+`session.txt`, `tty-keyboard.txt`, and cases in `io-evdev.txt` and `abi-tty-fs.txt`.
+In the guest, `compositor-test.py session`: an ordinary user logs in, the window is on
+the screen, Ctrl+C does nothing to it, the session ends and login asks again; the
+second login's session fails twice and the shell answers.
+
+**Left of DE2**: the desktop in the images that are shipped, with a font; Xwayland; and
+what happens to a compositor whose `giano-session` is killed outright, which today goes
+on with the screen (there is no `PR_SET_PDEATHSIG`).
 
 **Stopping at DE5 is a legitimate outcome.** GNOME is the most tightly bound to
 systemd of the three. If it needs an init system Giano OS does not intend to be,

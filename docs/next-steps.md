@@ -29,8 +29,9 @@ them (M-364, M-365, M-366).
    ours. [ui-design/](ui-design/README.md)'s own `displayd` is set aside, its
    requirements (safe failure, observability) kept as the bar. DE0, the screen
    and the input devices, is done (2026-12-29), and DE1: labwc, built
-   here from pinned sources, puts a window on the screen (2026-12-30). DE2 is next:
-   a session to start it from, and the way back to the console when it fails.
+   here from pinned sources, puts a window on the screen (2026-12-30). Of DE2, logging
+   in starts a graphic session and falls back to the console when it fails; left are
+   the desktop in the shipped images and Xwayland.
 2. **The graphical installer** (user, 2026-12-29) - the same questions in the
    desktop, over the same `giano-install`, which asks nothing and reports each
    step.
