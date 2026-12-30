@@ -259,9 +259,9 @@ static void later_stage_stops(void) {
 
 /* A job seen to end is still there to be waited for (#289). */
 static void done_then_waited(void) {
+    /* No prompt waited for between the two: it may already say it ended. */
     send_text("sh -c 'exit 9' &\n");
     expect("[1] ", "& did not announce the short job");
-    prompt("no prompt after the short job");
     send_text("sleep 1\n");
     expect("Done", "the end of a job was not said");
     prompt("no prompt after a job's end");

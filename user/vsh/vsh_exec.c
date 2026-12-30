@@ -401,22 +401,61 @@ static void job_name(job_t *j, const vsh_node_t *n) {
     vsh_sb_free(&o);
 }
 
-/* A child that becomes a job. The signals first: once it is in the foreground
- * a Ctrl+Z is meant for it, and one it still ignores is lost. SIGTTOU last,
- * because taking the terminal from the background raises it. */
-static void job_child(pid_t pgid, int foreground) {
+/* The terminal is given to a job by the shell, once, before the job's first
+ * process goes on: that one waits for the end of this pipe. The processes used to
+ * take it themselves, and one that came late took it back from the shell,
+ * which had seen the job stop and was reading a line: the read failed, and the
+ * rest of what was typed was lost (M-413). */
+static int g_turn[2] = {-1, -1};
+
+static int turn_begin(void) {
+    if (G.jc && pipe(g_turn) != 0) {
+        say_err("pipe", strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
+/* The shell's side, with the first process's number; -1 for one never made. */
+static void turn_give(pid_t pid) {
+    if (g_turn[1] < 0) {
+        return;
+    }
+    if (pid > 0) {
+        (void)setpgid(pid, pid);
+        (void)tcsetpgrp(G.tty, pid);
+    }
+    close(g_turn[0]);
+    close(g_turn[1]);
+    g_turn[0] = g_turn[1] = -1;
+}
+
+static void turn_wait(void) {
+    char c;
+
+    if (g_turn[1] < 0) {
+        return;
+    }
+    close(g_turn[1]);
+    while (read(g_turn[0], &c, 1) < 0 && errno == EINTR) {
+    }
+    close(g_turn[0]);
+    g_turn[0] = g_turn[1] = -1;
+}
+
+/* A child that becomes a job. The signals before its turn: once it is in the
+ * foreground a Ctrl+Z is meant for it, and one it still ignores is lost. */
+static void job_child(pid_t pgid) {
     if (G.jc) {
         signal(SIGINT, SIG_DFL);
         signal(SIGQUIT, SIG_DFL);
         signal(SIGTSTP, SIG_DFL);
         signal(SIGTTIN, SIG_DFL);
-        (void)setpgid(0, pgid);
-        if (foreground) {
-            (void)tcsetpgrp(G.tty, getpgrp());
-        }
         signal(SIGTTOU, SIG_DFL);
+        (void)setpgid(0, pgid);
         G.jc = 0;
     }
+    turn_wait();
     job_forget();
 }
 
@@ -1911,14 +1950,19 @@ static int run_inside(vsh_ctx_t *c, const vsh_node_t *cmd, const func_t *fn,
 /* A program in the foreground, as a job of one. */
 static int run_program(vsh_ctx_t *c, const vsh_node_t *cmd, char **argv) {
     job_t j;
-    pid_t pid = fork();
+    pid_t pid;
 
+    if (turn_begin() != 0) {
+        return 126;
+    }
+    pid = fork();
     if (pid < 0) {
         say_err("fork", strerror(errno));
+        turn_give(-1);
         return 126;
     }
     if (pid == 0) {
-        job_child(0, 1);
+        job_child(0);
         if (apply_redirs(c, cmd->redirs, 0) != 0) {
             _exit(1);
         }
@@ -1931,9 +1975,7 @@ static int run_program(vsh_ctx_t *c, const vsh_node_t *cmd, char **argv) {
     j.n = 1;
     j.pids[0] = pid;
     job_name(&j, cmd);
-    if (G.jc) {
-        (void)setpgid(pid, pid);
-    }
+    turn_give(pid);
     return job_finish_foreground(&j);
 }
 
@@ -1997,9 +2039,18 @@ static int run_pipeline(const vsh_node_t *p) {
             result = 1;
             break;
         }
+        if (!j.pgid && turn_begin() != 0) {
+            if (c->next) {
+                close(fds[0]);
+                close(fds[1]);
+            }
+            result = 126;
+            break;
+        }
         pid = fork();
         if (pid < 0) {
             say_err("fork", strerror(errno));
+            turn_give(-1);
             if (c->next) {
                 close(fds[0]);
                 close(fds[1]);
@@ -2008,7 +2059,7 @@ static int run_pipeline(const vsh_node_t *p) {
             break;
         }
         if (pid == 0) {
-            job_child(j.pgid, 1);
+            job_child(j.pgid);
             if (input >= 0) {
                 dup2(input, 0);
                 close(input);
@@ -2025,8 +2076,8 @@ static int run_pipeline(const vsh_node_t *p) {
          * that exists. */
         if (!j.pgid) {
             j.pgid = pid;
-        }
-        if (G.jc) {
+            turn_give(pid);
+        } else if (G.jc) {
             (void)setpgid(pid, j.pgid);
         }
         j.pids[j.n++] = pid;
@@ -2288,7 +2339,7 @@ static int run_background(const vsh_node_t *n) {
         int ignored = 0;
         int st;
 
-        job_child(0, 0);
+        job_child(0);
         if (!was_jc) {
             /* No terminal to stop it for reading: it reads nothing, as a
              * script's background command does in every shell. */

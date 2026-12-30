@@ -5,9 +5,19 @@
 
 ### a foreground program never gets the terminal
 --- old
-            (void)tcsetpgrp(G.tty, getpgrp());
+        (void)tcsetpgrp(G.tty, pid);
 +++ new
-            ;
+        ;
+
+### a process takes the terminal for itself, however late (M-413)
+--- old
+    turn_wait();
++++ new
+    turn_wait();
+    signal(SIGTTOU, SIG_IGN);
+    usleep(pgid ? 0 : 400000);
+    (void)tcsetpgrp(0, getpgrp());
+    signal(SIGTTOU, SIG_DFL);
 
 ### the shell does not take the terminal back
 --- old
