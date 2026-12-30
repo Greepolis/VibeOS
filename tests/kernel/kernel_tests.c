@@ -4826,6 +4826,7 @@ static int test_inet_tcp_backlog(void) {
 static int test_inet_no_address(void) {
     static vibeos_inet_t net;
     static inet_capture_t cap;
+    uint8_t got[8];
     int s;
 
     memset(&cap, 0, sizeof(cap));
@@ -4837,7 +4838,27 @@ static int test_inet_no_address(void) {
     }
     cap.count = 0;
     inet_deliver_tcp(&net, 0x0A000202u, 40000, 8080, 0x900u, 0, 0x02, 0, 0);
-    return cap.count == 0 ? 0 : -1;
+    if (cap.count != 0) {
+        return -1;
+    }
+    /* Nor does a UDP socket hear anybody before the lease (#335) - and the
+     * lease is heard, and the socket after it. */
+    s = vibeos_inet_socket(&net, VIBEOS_INET_SOCK_UDP);
+    if (vibeos_inet_bind(&net, s, 5353) != 0) {
+        return -1;
+    }
+    inet_deliver_udp(&net, 0x0A000202u, 9, 5353, (const uint8_t *)"x", 1);
+    if (vibeos_inet_recvfrom(&net, s, got, sizeof(got), 0, 0) != -VIBEOS_INET_EAGAIN) {
+        return -1;
+    }
+    (void)vibeos_inet_dhcp_start(&net);
+    inet_deliver_dhcp(&net, 2 /* OFFER */, 0x0A00020Fu, 100u);
+    inet_deliver_dhcp(&net, 5 /* ACK */, 0x0A00020Fu, 100u);
+    if (net.ip != 0x0A00020Fu) {
+        return -1;
+    }
+    inet_deliver_udp(&net, 0x0A000202u, 9, 5353, (const uint8_t *)"x", 1);
+    return vibeos_inet_recvfrom(&net, s, got, sizeof(got), 0, 0) == 1 ? 0 : -1;
 }
 
 static int test_inet_tcp_half_open_reclaimed(void) {

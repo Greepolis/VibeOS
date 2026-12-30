@@ -33,9 +33,16 @@
 
 ### a machine with no address answers for any
 --- old
-    if (!looped && net->ip == 0u && ip[9] != IP_PROTO_UDP) {
+    if (!looped && net->ip == 0u &&
+        (ip[9] != IP_PROTO_UDP || plen < 8u || rd16(payload + 2u) != DHCP_LOCAL_PORT)) {
 +++ new
     if (0) {
+
+### and hears any datagram before it has one (#335)
+--- old
+        (ip[9] != IP_PROTO_UDP || plen < 8u || rd16(payload + 2u) != DHCP_LOCAL_PORT)) {
++++ new
+        ip[9] != IP_PROTO_UDP) {
 
 ### what is sent again forgets the peer's size
 --- old

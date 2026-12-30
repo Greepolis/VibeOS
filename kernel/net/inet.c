@@ -2760,7 +2760,9 @@ static void ip_input(vibeos_inet_t *net, const uint8_t *ip, uint32_t len, int lo
     /* With no address of its own the only thing the wire can have for this
      * host is the lease it asked for: a machine without a DHCP server may stay
      * so for ever, and would answer for any address sent to its card. */
-    if (!looped && net->ip == 0u && ip[9] != IP_PROTO_UDP) {
+    if (!looped && net->ip == 0u &&
+        (ip[9] != IP_PROTO_UDP || plen < 8u || rd16(payload + 2u) != DHCP_LOCAL_PORT)) {
+        net->rx_dropped++;
         return;
     }
 
