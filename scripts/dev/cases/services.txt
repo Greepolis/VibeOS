@@ -20,9 +20,11 @@ static int nsvcs = 1;
 
 ### the restart limit is reached but the service is called stopped
 --- old
+        } else {
             svc->state = SVC_FAILED;
             say("SVC_FAILED", svc->name, svc->restarts, -1);
 +++ new
+        } else {
             svc->state = SVC_STOPPED;
             say("SVC_STOPPED", svc->name, svc->restarts, -1);
 
@@ -39,5 +41,5 @@ static int nsvcs = 1;
 
 ### the crashing service never runs at all
 --- old
-    {"svc-crash", "/usr/lib/giano/test/SVC_CRSH.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0, 0},
+    {"svc-crash", "/usr/lib/giano/test/SVC_CRSH.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0, 0, 0, 0},
 +++ new

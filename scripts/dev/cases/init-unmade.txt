@@ -1,0 +1,41 @@
+# init when fork refuses a service a process (#303). tests/kernel/init_tests.c
+# answers for the kernel: a boot cannot make its first fork fail.
+#
+# Target source: user/prog/init.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-init.sh" python3 scripts/dev/sabotage.py user/prog/init.c scripts/dev/cases/init-unmade.txt build-gcc-Release
+
+### a service nothing was made for is given up
+--- old
+        svc->state = SVC_WAITING;
++++ new
+        svc->state = SVC_FAILED;
+
+### it is asked for ever
+--- old
+        if (svc->unmade > SPAWN_TRIES && !svc->respawn) {
++++ new
+        if (0) {
+
+### a login is given up as the rest are
+--- old
+        if (svc->unmade > SPAWN_TRIES && !svc->respawn) {
++++ new
+        if (svc->unmade > SPAWN_TRIES) {
+
+### init waits for an end that cannot come
+--- old
+        const int again = count_waiting() != 0 || (waiting && timer < 0);
++++ new
+        const int again = 0;
+
+### the ten seconds are forgotten when their child is refused
+--- old
+        const int again = count_waiting() != 0 || (waiting && timer < 0);
++++ new
+        const int again = count_waiting() != 0;
+
+### a system still waiting for a service is said to work
+--- old
+            } else if (now != before || count_waiting() != 0) {
++++ new
+            } else if (0) {

@@ -1,0 +1,151 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* init's supervision against a kernel that refuses processes (#303). init.c is
+ * compiled as it is, with this file answering its system calls: a boot has no way
+ * to make its first fork fail. */
+#include <setjmp.h>
+#include <stdio.h>
+#include <string.h>
+
+#define INIT_TEST 1
+#include "../../user/prog/init.c"
+
+#define KIDS 64
+static struct {
+    const char *text;       /* /etc/giano/services */
+    size_t read;
+    int refuse;             /* so many forks from now fail */
+    int64_t next, clock, ends[KIDS];    /* a child's end, 0 for never */
+    int64_t life;           /* of every child but `stays`, 0 for ever */
+    int kids, forks, calls;
+    char out[8192];
+    size_t outn;
+} K;
+static jmp_buf g_out;
+static int g_stays = -1;
+
+static int64_t sys3(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3) {
+    int i, any = 0;
+
+    if (++K.calls > 5000) {
+        longjmp(g_out, 1);
+    }
+    switch (nr) {
+        case SYS_open:
+            return 5;
+        case SYS_read: {
+            size_t left = strlen(K.text) - K.read;
+
+            left = left < a3 ? left : a3;
+            memcpy((void *)(uintptr_t)a2, K.text + K.read, left);
+            K.read += left;
+            return (int64_t)left;
+        }
+        case SYS_write:
+            if (K.outn + a3 < sizeof(K.out)) {
+                memcpy(K.out + K.outn, (const void *)(uintptr_t)a2, a3);
+                K.outn += a3;
+            }
+            return (int64_t)a3;
+        case SYS_fork:
+            K.forks++;
+            if (K.refuse > 0) {
+                K.refuse--;
+                return -11;
+            }
+            if (K.kids == KIDS) {
+                longjmp(g_out, 1);
+            }
+            K.ends[K.kids] = K.life && K.kids != g_stays ? K.clock + K.life : 0;
+            return 100 + K.kids++;
+        case SYS_nanosleep:
+            K.clock += *(const int64_t *)(uintptr_t)a1;
+            return 0;
+        case SYS_wait4:
+            for (;;) {
+                any = 0;
+                for (i = 0; i < K.kids; i++) {
+                    if (K.ends[i] > 0 && K.ends[i] <= K.clock) {
+                        K.ends[i] = -1;
+                        *(int64_t *)(uintptr_t)a2 = 0;
+                        return 100 + i;
+                    }
+                    any |= K.ends[i] >= 0;
+                }
+                if (!any) {
+                    return -10;
+                }
+                if (a3 & 1u) {
+                    return 0;
+                }
+                if (K.clock > 400) {
+                    longjmp(g_out, 2);  /* asleep, with services up: init's good end */
+                }
+                K.clock++;
+            }
+        default:
+            return 1;
+    }
+}
+
+/* What init did with `text`, the first `refuse` forks refused: 0 it ended, 1 it
+ * ran wild, 2 it is waiting for what runs. */
+static int run(const char *text, int refuse, int64_t life) {
+    int r;
+
+    memset(&K, 0, sizeof(K));
+    K.text = text;
+    K.refuse = refuse;
+    K.life = life;
+    r = setjmp(g_out);
+    if (r == 0) {
+        (void)vibeos_main(0, 0, 0);
+    }
+    return r;
+}
+
+static int said(const char *what) {
+    int n = 0;
+    const char *p = K.out;
+
+    while ((p = strstr(p, what)) != 0) {
+        n++;
+        p++;
+    }
+    return n;
+}
+
+#define NEED(c, why) do { if (!(c)) { printf("FAIL:init %s\n%s", why, K.out); return 1; } } while (0)
+
+int main(void) {
+    int r;
+
+    r = run("a /bin/a 2 0\nb /bin/b 0 0\n", 0, 0);
+    NEED(r == 2 && K.forks == 2 && said("SVC_START") == 2 && !said("FAILED"), "two services, started once each");
+
+    r = run("a /bin/a 2 0\n", 1, 0);
+    NEED(r == 2 && K.forks == 2 && said("SVC_START a") == 1 && said("SVC_SPAWN_FAILED a 11") == 1,
+         "the only service, refused once, is started");
+    NEED(K.clock >= 1, "a second later");
+
+    r = run("a /bin/a 0 0\nb /bin/b 0 0\n", 1, 0);
+    NEED(r == 2 && said("SVC_START a") == 1 && said("SVC_START b") == 1, "the first refused, the second not");
+
+    r = run("a /bin/a 2 0\n", 1000000, 0);
+    NEED(r == 0 && K.forks == SPAWN_TRIES + 1 && said("SVC_FAILED a") == 1 && said("SVC_SPAWN_FAILED") == 1,
+         "refused for ever is given up, and init ends");
+
+    r = run("login /usr/bin/login 0 2\n", 100, 0);
+    NEED(r == 2 && K.forks == 101 && said("SVC_START login") == 1, "a login is never given up");
+
+    /* The one that says this system works waits for all of it (F4 step 3); its
+     * own child refused, it is not lost. */
+    g_stays = 1;    /* a, made after the first ten seconds' child */
+    r = run("a /bin/a 0 0\ngood /bin/good 0 3\n", 3, 5);
+    NEED(r == 2 && said("SVC_START a") == 1 && K.kids == 4 && K.forks == 7,
+         "a service late to start has the ten seconds counted again");
+    g_stays = -1;
+    r = run("good /bin/good 0 3\n", 1, 5);
+    NEED(K.forks == 3 && K.clock >= 6 && !said("FAILED"), "the ten seconds' child refused: asked again, then settled");
+    printf("reason=init_tests_pass\n");
+    return 0;
+}

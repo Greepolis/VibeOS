@@ -373,6 +373,10 @@ if(VIBEOS_BUILD_TESTS)
     endif()
     add_test(NAME vibeos-ntrtl-host COMMAND vibeos_ntrtl_tests)
 
+    if(NOT WIN32)
+        add_executable(vibeos_init_tests tests/kernel/init_tests.c)
+        add_test(NAME vibeos-init-host COMMAND vibeos_init_tests)
+    endif()
     # vsh's language (docs/shell/s4.md): the parser and the evaluators, which
     # start no process, with random scripts behind them.
     add_executable(vibeos_vsh_tests
@@ -391,7 +395,8 @@ if(VIBEOS_BUILD_TESTS)
         user/vsh/vsh_edit.c
         user/vsh/vsh_parse.c)
     target_include_directories(vibeos_vsh_edit_tests PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/user/vsh)
+        ${CMAKE_CURRENT_SOURCE_DIR}/user/vsh
+            ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_compile_options(vibeos_vsh_edit_tests PRIVATE -Wall -Wextra
         $<$<NOT:$<PLATFORM_ID:Windows>>:-Werror>)
     add_test(NAME vibeos-vsh-edit COMMAND vibeos_vsh_edit_tests)
@@ -404,12 +409,15 @@ if(VIBEOS_BUILD_TESTS)
             user/vsh/vsh_parse.c
             user/vsh/vsh_expand.c)
         target_include_directories(vibeos_vsh PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/user/vsh)
+            ${CMAKE_CURRENT_SOURCE_DIR}/user/vsh
+            ${CMAKE_CURRENT_SOURCE_DIR}/include)
         target_compile_options(vibeos_vsh PRIVATE -Wall -Wextra -Werror)
         add_test(NAME vibeos-vsh-exec
             COMMAND sh -c "\"$1\" tests/vsh/exec.vsh \"$1\" | diff --strip-trailing-cr tests/vsh/exec-expected.txt -"
                 sh $<TARGET_FILE:vibeos_vsh>
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        add_test(NAME vibeos-vsh-memory
+            COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/vsh/memory.sh $<TARGET_FILE:vibeos_vsh>)
         # Job control, played at a pseudo-terminal; the boot runs the same one.
         add_executable(vibeos_vshjobs tests/linux/musl_vshjobs.c)
         target_compile_options(vibeos_vshjobs PRIVATE -Wall -Wextra -Werror)
@@ -853,9 +861,11 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
         add_custom_command(
             OUTPUT "${VIBEOS_VSH_BIN}"
             COMMAND "${VIBEOS_MUSL_GCC}" -static -O2 "-I${CMAKE_CURRENT_SOURCE_DIR}/user/vsh"
+                    "-I${CMAKE_CURRENT_SOURCE_DIR}/include"
                     -o "${VIBEOS_VSH_BIN}" ${VIBEOS_VSH_SRC}
             DEPENDS ${VIBEOS_VSH_SRC} "${CMAKE_CURRENT_SOURCE_DIR}/user/vsh/vsh.h"
                     "${CMAKE_CURRENT_SOURCE_DIR}/user/vsh/vsh_edit.h"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/include/vibeos/ucs.h"
             COMMENT "Building vsh as a static Linux binary"
             VERBATIM
         )

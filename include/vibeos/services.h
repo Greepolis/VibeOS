@@ -62,6 +62,7 @@ typedef struct vibeos_service_supervisor {
     uint32_t manifest_count;
     uint32_t started_mask;
     uint32_t failed_mask;
+    uint32_t exited_mask;   /* ran and ended, and not running again */
     uint64_t now_ticks;
     int (*spawn_hook)(const vibeos_service_manifest_t *manifest, void *context, uint32_t *out_pid);
     int (*stop_hook)(uint32_t pid, void *context);

@@ -1,0 +1,9 @@
+# The host's service graph (#306), read by the init graph test in kernel_tests.c.
+# Target source: user/init/init_system.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py user/init/init_system.c scripts/dev/cases/init-graph.txt
+
+### a dependency on nothing is dropped
+--- old
+            uint32_t deps = nodes[i].dependency_mask;   /* one on a node that is not there never resolves */
++++ new
+            uint32_t deps = nodes[i].dependency_mask & ((1u << node_count) - 1u);

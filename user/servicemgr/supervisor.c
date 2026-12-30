@@ -55,6 +55,7 @@ int vibeos_service_supervisor_load(vibeos_service_supervisor_t *supervisor,
     supervisor->manifest_count = manifest_count;
     supervisor->started_mask = 0;
     supervisor->failed_mask = 0;
+    supervisor->exited_mask = 0;
     for (i = 0; i < manifest_count; i++) {
         supervisor->manifests[i] = manifests[i];
         supervisor->runtime[i] = (vibeos_service_runtime_snapshot_t){
@@ -80,6 +81,9 @@ int vibeos_service_supervisor_start_ready(vibeos_service_supervisor_t *superviso
             uint32_t deps = supervisor->manifests[i].dependency_mask;
             if ((supervisor->started_mask & (1u << i)) != 0 ||
                 (supervisor->failed_mask & (1u << i)) != 0 ||
+                /* One waiting for its retry is tick's to spawn, and one that ended
+                 * stays ended: marked running here, neither had a process (#294). */
+                (supervisor->exited_mask & (1u << i)) != 0 ||
                 (deps & supervisor->started_mask) != deps) {
                 continue;
             }
@@ -115,6 +119,7 @@ int vibeos_service_supervisor_report_exit(vibeos_service_supervisor_t *superviso
     r->last_exit_reason = reason;
     r->last_transition_ticks = supervisor->now_ticks;
     supervisor->started_mask &= ~(1u << index);
+    supervisor->exited_mask |= 1u << index;
     if (m->restart_policy == VIBEOS_NATIVE_RESTART_NEVER ||
         (reason == VIBEOS_PROCESS_EXIT_NORMAL && m->restart_policy != VIBEOS_NATIVE_RESTART_ALWAYS)) {
         r->state = reason == VIBEOS_PROCESS_EXIT_NORMAL ? VIBEOS_NATIVE_SERVICE_STOPPED
@@ -220,6 +225,7 @@ int vibeos_service_supervisor_tick(vibeos_service_supervisor_t *supervisor, uint
             }
             supervisor->runtime[i].state = VIBEOS_NATIVE_SERVICE_RUNNING;
             supervisor->started_mask |= 1u << i;
+            supervisor->exited_mask &= ~(1u << i);
             supervisor->runtime[i].last_transition_ticks = supervisor->now_ticks;
         }
     }

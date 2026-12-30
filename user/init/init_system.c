@@ -49,7 +49,7 @@ int vibeos_init_graph_start(vibeos_init_state_t *state, const vibeos_init_node_t
         pass_progress = 0;
         for (i = 0; i < node_count; i++) {
             uint32_t bit = (1u << i);
-            uint32_t deps = nodes[i].dependency_mask & ((1u << node_count) - 1u);
+            uint32_t deps = nodes[i].dependency_mask;   /* one on a node that is not there never resolves */
             if ((resolved & bit) != 0 || !nodes[i].enabled) {
                 continue;
             }

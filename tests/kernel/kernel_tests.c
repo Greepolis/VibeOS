@@ -721,6 +721,11 @@ static int test_services(void) {
         started != 3 || failed != 0) {
         return -1;
     }
+    nodes[2].dependency_mask = (1u << 1) | (1u << 9);       /* there is no tenth */
+    if (vibeos_init_graph_start(&init_state, nodes, 4, &started, &failed) == 0 || started != 2 || failed != 1) {
+        return -1;
+    }
+    nodes[2].dependency_mask = 1u << 1;
     if (vibeos_init_restart_policy(&init_state, 2, 1) != 0) {
         return -1;
     }
@@ -1039,6 +1044,7 @@ static int test_native_service_supervisor(void) {
         return -1;
     }
     if (vibeos_service_supervisor_report_exit(&supervisor, 2, 9, VIBEOS_PROCESS_EXIT_NORMAL) != 0 ||
+        vibeos_service_supervisor_tick(&supervisor, 1) != 0 ||
         supervisor.runtime[1].state != VIBEOS_NATIVE_SERVICE_STOPPED) {
         return -1;
     }
@@ -1097,6 +1103,8 @@ static int test_native_service_spawn_hook(void) {
     /* Initial activation is already running; after a fault, the hook owns the
      * transition and supplies the replacement PID. */
     if (vibeos_service_supervisor_report_exit_pid(&supervisor, 400, 1, VIBEOS_PROCESS_EXIT_FAULT) != 0 ||
+        vibeos_service_supervisor_tick(&supervisor, 0) != 0 ||      /* before its time: waiting, not running */
+        supervisor.runtime[0].pid != 0 || supervisor.runtime[0].state != VIBEOS_NATIVE_SERVICE_STARTING ||
         vibeos_service_supervisor_tick(&supervisor, 16) != 0 ||
         supervisor.runtime[0].pid != 401 ||
         supervisor.runtime[0].state != VIBEOS_NATIVE_SERVICE_RUNNING) {

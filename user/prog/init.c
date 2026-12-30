@@ -42,6 +42,9 @@
 #define SYS_getpid 39
 #define SYS_reboot 169
 
+#ifdef INIT_TEST    /* tests/kernel/init_tests.c, which answers for the kernel */
+static int64_t sys3(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3);
+#else
 static int64_t sys3(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3) {
     int64_t ret;
     /* r10, r8 and r9 are zero, not whatever the compiler left in them: a call
@@ -60,6 +63,7 @@ static int64_t sys3(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3) {
                          : "rcx", "r11", "memory");
     return ret;
 }
+#endif
 
 /* ---- writing without a library ------------------------------------------ */
 
@@ -126,6 +130,7 @@ static void say(const char *a, const char *b, int64_t n1, int64_t n2) {
 enum svc_state {
     SVC_STOPPED = 0,   /* finished cleanly, nothing more to do */
     SVC_RUNNING,
+    SVC_WAITING,       /* no process could be made for it: tried again (#303) */
     SVC_FAILED         /* exhausted its restarts */
 };
 
@@ -163,6 +168,8 @@ typedef struct {
     /* Started once everything before it has been up for a while (F4 step 3): what
      * tells the loader that this system works. The fourth field 3. */
     int settled;
+    int unmade;          /* times in a row fork refused it */
+    int unmade_ever;
 } service_t;
 
 /* Each service is exec'd under its own name. argv[0] is chosen by whoever
@@ -176,18 +183,18 @@ static service_t services[] = {
     /* The bring-up workload: everything the boot gate checks runs inside this
      * one, and it ends by exec'ing the shell. A session - when the shell is
      * done, so is the machine. */
-    {"selftest", "/usr/lib/giano/test/SELFTEST.ELF", 0, 0, 1, 0, -1, SVC_STOPPED, 0, 0, 0},
+    {"selftest", "/usr/lib/giano/test/SELFTEST.ELF", 0, 0, 1, 0, -1, SVC_STOPPED, 0, 0, 0, 0, 0},
     /* Exits zero: a clean stop, which must not be restarted. */
-    {"svc-ok", "/usr/lib/giano/test/SVC_OK.ELF", 0, 2, 0, 0, -1, SVC_STOPPED, 0, 0, 0},
+    {"svc-ok", "/usr/lib/giano/test/SVC_OK.ELF", 0, 2, 0, 0, -1, SVC_STOPPED, 0, 0, 0, 0, 0},
     /* Fails every time: restarted twice, then marked FAILED and left alone. */
-    {"svc-flap", "/usr/lib/giano/test/SVC_FLAP.ELF", 0, 2, 0, 0, -1, SVC_STOPPED, 0, 0, 0},
+    {"svc-flap", "/usr/lib/giano/test/SVC_FLAP.ELF", 0, 2, 0, 0, -1, SVC_STOPPED, 0, 0, 0, 0, 0},
     /* Faults instead of exiting. Not restarted: the point is not recovery but
      * that the supervisor is still running to report it, which is only true
      * because the kernel now kills the faulting task instead of halting. */
-    {"svc-crash", "/usr/lib/giano/test/SVC_CRSH.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0, 0},
+    {"svc-crash", "/usr/lib/giano/test/SVC_CRSH.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0, 0, 0, 0},
     /* Randomised churn with a printed seed. A session, not a daemon: it runs a
      * bounded number of rounds and its exit status is the verdict. */
-    {"svc-stress", "/usr/lib/giano/test/SVC_STRS.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 1, 0, 0},
+    {"svc-stress", "/usr/lib/giano/test/SVC_STRS.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 1, 0, 0, 0, 0},
     /* A fork storm, on purpose. What it proves is not its own output but that
      * everything after it still works: init can still start something and the
      * shell can still run a command once a program has taken everything it is
@@ -201,8 +208,8 @@ static service_t services[] = {
      * the TLB quarantine (M-061). Both are what a boot now gates by running it.
      * It does not reach the watermarks; svc-reclaim does, run last in the
      * boot's self-test rather than from here so that nothing runs beside it. */
-    {"svc-press", "/usr/lib/giano/test/SVC_PRES.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0, 0},
-    {"svc-bomb", "/usr/lib/giano/test/SVC_BOMB.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0, 0},
+    {"svc-press", "/usr/lib/giano/test/SVC_PRES.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0, 0, 0, 0},
+    {"svc-bomb", "/usr/lib/giano/test/SVC_BOMB.ELF", 0, 0, 0, 0, -1, SVC_STOPPED, 0, 0, 0, 0, 0},
 };
 
 /* ---- the manifest on the root ------------------------------------------- */
@@ -227,7 +234,7 @@ static int nsvcs = (int)(sizeof(services) / sizeof(services[0]));
  * console's login, so whoever has root's password can repair it. PID 1 with
  * no service has nothing to wait for and ends, and the machine with it. */
 static service_t recovery[] = {
-    {"login", "/usr/bin/login", 0, 8, 0, 0, -1, SVC_STOPPED, 0, 1, 0},
+    {"login", "/usr/bin/login", 0, 8, 0, 0, -1, SVC_STOPPED, 0, 1, 0, 0, 0},
 };
 
 static void run_recovery(void) {
@@ -359,6 +366,7 @@ static void load_manifest(void) {
 }
 
 #define SERVICE_COUNT nsvcs
+#define SPAWN_TRIES 30
 
 static int start_service(service_t *svc) {
     int64_t child = sys3(SYS_fork, 0, 0, 0);
@@ -376,10 +384,21 @@ static int start_service(service_t *svc) {
         sys3(SYS_exit, 127, 0, 0);
     }
     if (child < 0) {
-        say("SVC_SPAWN_FAILED", svc->name, -1, -1);
-        svc->state = SVC_FAILED;
+        svc->unmade++;
+        svc->unmade_ever++;
+        if (svc->unmade == 1) {
+            say("SVC_SPAWN_FAILED", svc->name, -child, -1);
+        }
+        /* Nothing ends when nothing was started, so no exit will bring this one
+         * back: the loop below looks again each second. A login for ever. */
+        svc->state = SVC_WAITING;
+        if (svc->unmade > SPAWN_TRIES && !svc->respawn) {
+            svc->state = SVC_FAILED;
+            say("SVC_FAILED", svc->name, svc->restarts, -1);
+        }
         return -1;
     }
+    svc->unmade = 0;
     svc->pid = child;
     svc->state = SVC_RUNNING;
     if (!svc->settled) {
@@ -415,7 +434,7 @@ static int troubles(void) {
             (svcs[i].respawn && svcs[i].restarts > 0 && svcs[i].restarts >= svcs[i].restart_limit)) {
             return -1;
         }
-        n += svcs[i].restarts;
+        n += svcs[i].restarts + svcs[i].unmade_ever;
     }
     return n;
 }
@@ -429,6 +448,15 @@ static void pause_s(int64_t seconds) {
     t.sec = seconds;
     t.nsec = 0;
     sys3(SYS_nanosleep, (uint64_t)(uintptr_t)&t, 0, 0);
+}
+
+static int count_waiting(void) {
+    int i, n = 0;
+
+    for (i = 0; i < nsvcs; i++) {
+        n += svcs[i].state == SVC_WAITING;
+    }
+    return n;
 }
 
 static service_t *service_by_pid(int64_t pid) {
@@ -497,6 +525,11 @@ static void end_machine(int sig) {
     say("NATIVE_INIT_SHUTDOWN_FAILED", 0, -sys3(SYS_reboot, 0xFEE1DEADu, 0x28121969u, cmd), -1);
 }
 
+#ifdef INIT_TEST
+static void take_end_signals(void) {
+    (void)end_machine;
+}
+#else
 __asm__(".text\nend_restorer:\n    movl $15, %eax\n    syscall\n");
 extern void end_restorer(void);
 
@@ -522,6 +555,8 @@ static void take_end_signals(void) {
         }
     }
 }
+
+#endif
 
 int vibeos_main(int argc, char **argv, char **envp) {
     int i;
@@ -558,14 +593,28 @@ int vibeos_main(int argc, char **argv, char **envp) {
 
     for (;;) {
         int64_t status = 0;
+        /* Something fork refused, the ten seconds' own child among them. */
+        const int again = count_waiting() != 0 || (waiting && timer < 0);
         int64_t gone = sys3(SYS_wait4, (uint64_t)-1,
-                            (uint64_t)(uintptr_t)&status, 0);
+                            (uint64_t)(uintptr_t)&status, again ? 1 /* WNOHANG */ : 0);
         service_t *svc;
         int code;
         int killed;
 
         if (gone == -4) {
             continue;   /* EINTR: a signal, and an end that failed */
+        }
+        if (again && gone <= 0) {
+            pause_s(1);
+            for (i = 0; i < SERVICE_COUNT; i++) {
+                if (svcs[i].state == SVC_WAITING) {
+                    (void)start_service(&svcs[i]);
+                }
+            }
+            if (waiting && timer < 0) {
+                timer = start_timer();
+            }
+            continue;
         }
         if (gone < 0) {
             break;   /* nothing left to wait for */
@@ -574,10 +623,12 @@ int vibeos_main(int argc, char **argv, char **envp) {
             int now = troubles();
 
             timer = -1;
+            waiting = 0;
             if (now < 0) {
                 say("NATIVE_INIT_NOT_SETTLED", 0, -1, -1);
-            } else if (now != before) {
+            } else if (now != before || count_waiting() != 0) {
                 before = now;           /* not yet: from the start again */
+                waiting = 1;
                 timer = start_timer();
             } else {
                 for (i = 0; i < SERVICE_COUNT; i++) {
@@ -642,7 +693,7 @@ int vibeos_main(int argc, char **argv, char **envp) {
          * for; anything else goes down with the machine. */
         live = 0;
         for (i = 0; i < SERVICE_COUNT; i++) {
-            if (svcs[i].state == SVC_RUNNING &&
+            if ((svcs[i].state == SVC_RUNNING || svcs[i].state == SVC_WAITING) &&
                 (!session_over || svcs[i].bounded)) {
                 live++;
             }

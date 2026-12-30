@@ -1,0 +1,15 @@
+# The supervisor's retries (#294), read by test_native_service_supervisor and
+# test_native_service_supervisor_hooks.
+# Target source: user/servicemgr/supervisor.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py user/servicemgr/supervisor.c scripts/dev/cases/services-retry.txt
+
+### a service waiting for its retry is running already
+--- old
+                (supervisor->exited_mask & (1u << i)) != 0 ||
++++ new
+
+### a service that ended is never spawned again
+--- old
+            supervisor->now_ticks >= supervisor->runtime[i].last_transition_ticks) {
++++ new
+            supervisor->now_ticks < supervisor->runtime[i].last_transition_ticks) {
