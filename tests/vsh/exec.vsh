@@ -182,6 +182,15 @@ echo "V:near2 $($vs -c 'func zzqwerty { true }; zzqwrty' 2>&1)"
 echo "V:far $($vs -c 'zzzzqqqqzzzz' 2>&1)"
 echo "V:help $($vs -c 'help' | grep -c history)"
 
+echo kept > unwritten.txt
+try echo lost 1< unwritten.txt 2> /dev/null
+echo "V:unwritten $? $(cat unwritten.txt)"
+alias two = 'echo first; echo second'
+echo "V:two-in-one [$(try two 2> /dev/null)]"
+true > empty.vsh
+echo '# nothing' > comment.vsh
+echo "V:source-empty $($vs -c 'set -e off; false; source empty.vsh; echo $?; false; source comment.vsh; echo $?' | tr '\n' ' ')"
+
 cd /
 rm -rf $work
 echo V:done

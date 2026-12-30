@@ -93,7 +93,7 @@ static char *xstrdup(const char *s) {
 }
 
 /* One write per message: two writers on one console must not split a line. */
-static void put_all(int fd, const char *s, size_t n) {
+static int put_all(int fd, const char *s, size_t n) {
     while (n > 0u) {
         ssize_t w = write(fd, s, n);
 
@@ -101,11 +101,12 @@ static void put_all(int fd, const char *s, size_t n) {
             if (errno == EINTR) {
                 continue;
             }
-            return;
+            return -1;
         }
         s += w;
         n -= (size_t)w;
     }
+    return 0;
 }
 
 static void say_err(const char *a, const char *b) {
@@ -126,7 +127,7 @@ static void say_err(const char *a, const char *b) {
         vsh_sb_puts(&o, "\x1b[0m");
     }
     vsh_sb_putc(&o, '\n');
-    put_all(2, o.b, o.n);
+    (void)put_all(2, o.b, o.n);
     vsh_sb_free(&o);
 }
 
@@ -338,6 +339,16 @@ static void job_line(const job_t *j, const char *state) {
     vsh_sb_putc(&o, '\n');
     put_all(1, o.b, o.n);
     vsh_sb_free(&o);
+}
+
+/* A builtin's answer, and its status: one that nobody received is a failure, as
+ * a program's is (#311). */
+static int put_out(const char *name, const char *s, size_t n) {
+    if (put_all(1, s, n) == 0) {
+        return 0;
+    }
+    say_err(name, strerror(errno));
+    return 1;
 }
 
 static void word_text(const vsh_word_t *w, vsh_sb_t *o) {
@@ -1076,7 +1087,7 @@ static int b_false(int argc, char **argv) {
 
 static int b_echo(int argc, char **argv) {
     vsh_sb_t o = {0, 0, 0};
-    int i = 1, nl = 1;
+    int i = 1, nl = 1, rc;
 
     if (i < argc && strcmp(argv[i], "-n") == 0) {
         nl = 0;
@@ -1092,9 +1103,9 @@ static int b_echo(int argc, char **argv) {
     if (nl) {
         vsh_sb_putc(&o, '\n');
     }
-    put_all(1, o.b, o.n);
+    rc = put_out("echo", o.b, o.n);
     vsh_sb_free(&o);
-    return 0;
+    return rc;
 }
 
 static int b_pwd(int argc, char **argv) {
@@ -1109,8 +1120,7 @@ static int b_pwd(int argc, char **argv) {
     }
     n = strlen(buf);
     buf[n++] = '\n';
-    put_all(1, buf, n);
-    return 0;
+    return put_out("pwd", buf, n);
 }
 
 static int b_cd(int argc, char **argv) {
@@ -1168,11 +1178,9 @@ static int b_alias(int argc, char **argv) {
             vsh_sb_puts(&text, a->text);
             vsh_sb_putc(&text, '\n');
         }
-        if (text.n) {
-            put_all(1, text.b, text.n);
-        }
+        i = text.n ? put_out("alias", text.b, text.n) : 0;
         vsh_sb_free(&text);
-        return 0;
+        return i;
     }
     if (argc < 4 || strcmp(argv[2], "=") != 0) {
         say_err("alias", "takes: alias name = command");
@@ -1734,8 +1742,7 @@ static int b_help(int argc, char **argv) {
 
     (void)argc;
     (void)argv;
-    put_all(1, text, sizeof(text) - 1u);
-    return 0;
+    return put_out("help", text, sizeof(text) - 1u);
 }
 
 static int b_type(int argc, char **argv) {
@@ -1759,7 +1766,7 @@ static int b_type(int argc, char **argv) {
             rc = 1;
         }
         vsh_sb_putc(&o, '\n');
-        put_all(1, o.b, o.n);
+        rc |= put_out("type", o.b, o.n);
         vsh_sb_free(&o);
         vsh_sb_free(&path);
     }
@@ -1860,7 +1867,7 @@ static int command_words(vsh_ctx_t *c, vsh_node_t *cmd, vsh_arena_t *arena,
         vsh_list_t rest = {0, 0, 0};
         const vsh_node_t *parsed = vsh_parse(arena, al->text, err, sizeof(err), 0);
 
-        if (!parsed || parsed->kind != VSH_N_PIPELINE || parsed->a->next) {
+        if (!parsed || parsed->kind != VSH_N_PIPELINE || parsed->a->next || parsed->next) {
             say_err(al->name, "the alias is not one command");
             return -1;
         }
@@ -2406,7 +2413,7 @@ static int line_of(const char *src, size_t pos) {
     return line;
 }
 
-int vsh_run_text(const char *name, const char *src) {
+static int run_text(const char *name, const char *src, int file) {
     char err[128];
     size_t pos = 0;
     const unsigned defined = G.defined;
@@ -2427,11 +2434,18 @@ int vsh_run_text(const char *name, const char *src) {
         vsh_arena_free(&arena);
         return 2;
     }
+    if (file && !script) {
+        G.status = 0;   /* a file with nothing in it did not fail (#313) */
+    }
     (void)run_list(script);
     if (G.defined == defined) {
         vsh_arena_free(&arena);     /* no function is in it, to run later (#308) */
     }
     return G.status;
+}
+
+int vsh_run_text(const char *name, const char *src) {
+    return run_text(name, src, 0);
 }
 
 static int run_file(const char *path) {
@@ -2449,7 +2463,7 @@ static int run_file(const char *path) {
         say_err(path, "cannot read it");
         return 1;
     }
-    rc = vsh_run_text(path, text);
+    rc = run_text(path, text, 1);
     free(text);
     return rc;
 }

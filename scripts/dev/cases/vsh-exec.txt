@@ -146,3 +146,29 @@
     if (G.defined == defined) {
 +++ new
     if (1 || G.defined == defined) {
+
+### a builtin nobody could hear succeeded
+--- old
+    say_err(name, strerror(errno));
+    return 1;
+}
+
+static void word_text(
++++ new
+    say_err(name, strerror(errno));
+    return 0;
+}
+
+static void word_text(
+
+### an alias's second command is dropped
+--- old
+ || parsed->a->next || parsed->next) {
++++ new
+ || parsed->a->next) {
+
+### sourcing nothing answers the failure before it
+--- old
+    if (file && !script) {
++++ new
+    if (0 && file && !script) {

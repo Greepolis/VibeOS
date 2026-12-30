@@ -78,4 +78,7 @@ V:near vsh: histroy: command not found; did you mean history?
 V:near2 vsh: zzqwrty: command not found; did you mean zzqwerty?
 V:far vsh: zzzzqqqqzzzz: command not found
 V:help 1
+V:unwritten 1 kept
+V:two-in-one []
+V:source-empty 0 0 
 V:done
