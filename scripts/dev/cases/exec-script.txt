@@ -55,3 +55,15 @@
         if (w == end || end - w + 1u > icap) {
 +++ new
         if (w == end) {
+
+### a comment is part of the interpreter's name
+--- old
+            if (table[k] == '#' && is_blank(table[k - 1u])) {
++++ new
+            if (0) {
+
+### a # inside a name starts a comment
+--- old
+            if (table[k] == '#' && is_blank(table[k - 1u])) {
++++ new
+            if (table[k] == '#') {

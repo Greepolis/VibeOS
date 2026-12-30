@@ -83,6 +83,10 @@ int test_script(void) {
     NEED(found(t, "noext", 0), "no extension");
     NEED(found(t, "x.", 0), "an empty extension");
     NEED(found(t, "x.none", 0), "an entry with no interpreter");
+    NEED(found(".sh /bin/sh # shell\n", "x.sh", "/bin/sh"), "a comment after the interpreter");
+    NEED(found(".sh /bin/sh\t#shell # two\r\n", "x.sh", "/bin/sh"), "and with a Windows line ending");
+    NEED(found(".sh # none\n", "x.sh", 0), "a comment instead of the interpreter");
+    NEED(found(".sh /opt/c#/run\n", "x.sh", "/opt/c#/run"), "a # inside a name");
     NEED(found(t, "x.s", 0), "a prefix of an extension");
     NEED(found(t, "x.shh", 0), "an extension longer than the entry");
     {

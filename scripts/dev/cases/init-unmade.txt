@@ -39,3 +39,18 @@
             } else if (now != before || count_waiting() != 0) {
 +++ new
             } else if (0) {
+
+### an argument keeps the blanks after it
+--- old
+        while (is_space(*line)) {
+            *line++ = 0;    /* what follows the fifth word is not its end (#327) */
+        }
++++ new
+        if (k == 5) {
+            line = "";
+        }
+
+### a sixth word is dropped without a word
+--- old
+            k = 0;          /* a sixth word: one argument is all a service has */
++++ new

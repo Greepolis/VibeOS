@@ -115,6 +115,11 @@ int vibeos_binfmt_find(const char *table, size_t n, const char *path, char *inte
         while (w < end && is_blank(table[w])) {
             w++;
         }
+        for (k = w; k < end; k++) {
+            if (table[k] == '#' && is_blank(table[k - 1u])) {
+                end = k;    /* a comment; a '#' inside a name is the name's (#326) */
+            }
+        }
         while (end > w && (is_blank(table[end - 1u]) || table[end - 1u] == '\r')) {
             end--;
         }

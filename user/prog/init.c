@@ -334,6 +334,13 @@ static void load_manifest(void) {
                 line++;
             }
         }
+        while (is_space(*line)) {
+            *line++ = 0;    /* what follows the fifth word is not its end (#327) */
+        }
+        if (*line) {
+            k = 0;          /* a sixth word: one argument is all a service has */
+            bad++;
+        }
         if (k == 0) {
             continue;
         }

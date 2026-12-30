@@ -122,6 +122,10 @@ int main(void) {
     r = run("a /bin/a 2 0\nb /bin/b 0 0\n", 0, 0);
     NEED(r == 2 && K.forks == 2 && said("SVC_START") == 2 && !said("FAILED"), "two services, started once each");
 
+    r = run("a /bin/a 2 0 -l  \t \nb /bin/b 2 0 -x # why\nc /bin/c 2 0 one two\nd /bin/d 2 0", 0, 0);
+    NEED(r == 2 && K.forks == 3 && nsvcs == 3 && strcmp(svcs[0].arg, "-l") == 0 && strcmp(svcs[1].arg, "-x") == 0 &&
+         strcmp(svcs[2].name, "d") == 0, "an argument ends at its blank, and a line with two is refused");
+
     r = run("a /bin/a 2 0\n", 1, 0);
     NEED(r == 2 && K.forks == 2 && said("SVC_START a") == 1 && said("SVC_SPAWN_FAILED a 11") == 1,
          "the only service, refused once, is started");
