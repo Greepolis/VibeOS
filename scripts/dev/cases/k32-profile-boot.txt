@@ -8,3 +8,12 @@
         cut.at = cut.end = section_end(&f, body);
 +++ new
         cut.at = cut.end = body.end;
+
+### a list of nothing ends once (k32_profile_nothing)
+--- old
+    if (o->n == 0u && o->cap >= 2u) {      /* a list of nothing ends twice too (#304) */
++++ new
+    if (o->n == 0u) {
+        return out_string(o, zeros);
+    }
+    if (0) {

@@ -1854,6 +1854,32 @@ __declspec(dllimport) uint32_t GetPrivateProfileStringA(const char *, const char
                                                         const char *);
 __declspec(dllimport) uint32_t GetPrivateProfileIntA(const char *, const char *, int32_t, const char *);
 __declspec(dllimport) int32_t WritePrivateProfileStringA(const char *, const char *, const char *, const char *);
+__declspec(dllimport) uint32_t GetPrivateProfileSectionA(const char *, char *, uint32_t, const char *);
+__declspec(dllimport) uint32_t GetPrivateProfileStringW(const uint16_t *, const uint16_t *, const uint16_t *,
+                                                        uint16_t *, uint32_t, const uint16_t *);
+
+/* A list with nothing in it is two zeros where two fit, and one where one does. */
+static const char *profile_nothing_check(void) {
+    static const char ini[] = "C:\\tmp\\nothing.ini", text[] = "[None]\r\n";
+    static const uint16_t wide[] = u"C:\\tmp\\nothing.ini";
+    uint64_t h = CreateFileA(ini, 0x40000000u, 0, 0, 2u, 0x80u, 0);
+    char a[4] = "xxx";
+    uint16_t w[4] = u"xxx";
+    uint32_t n;
+
+    if (h == ~0ull || !WriteFile(h, text, sizeof(text) - 1u, &n, 0) || !CloseHandle(h)) {
+        return "NT_HELLO_FAIL k32_profile_nothing_file\n";
+    }
+    if (GetPrivateProfileSectionA("None", a, 3u, ini) != 0u || a[0] || a[1] || a[2] != 'x' ||
+        GetPrivateProfileStringW(u"None", 0, 0, w, 3u, wide) != 0u || w[0] || w[1] || w[2] != 'x') {
+        return "NT_HELLO_FAIL k32_profile_nothing\n";
+    }
+    a[1] = 'x';
+    if (GetPrivateProfileSectionA("None", a, 1u, ini) != 0u || a[0] || a[1] != 'x') {
+        return "NT_HELLO_FAIL k32_profile_nothing_small\n";
+    }
+    return 0;
+}
 
 /* A profile file: keys added, changed and taken away, and the rest of the text
  * left as it was, a comment and the order of the lines too. */
@@ -1883,7 +1909,7 @@ static const char *profile_check(void) {
             return "NT_HELLO_FAIL k32_profile_text\n";
         }
     }
-    return 0;
+    return profile_nothing_check();
 }
 
 __declspec(dllimport) void *VirtualAlloc(void *, uint64_t, uint32_t, uint32_t);

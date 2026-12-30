@@ -334,8 +334,10 @@ static uint32_t out_string(out_t *o, uint32_t *zeros) {
 }
 
 static uint32_t out_list(out_t *o, uint32_t *zeros) {
-    if (o->n == 0u) {
-        return out_string(o, zeros);
+    if (o->n == 0u && o->cap >= 2u) {      /* a list of nothing ends twice too (#304) */
+        o->buf[0] = o->buf[1] = 0;
+        *zeros = 2;
+        return 0;
     }
     if (o->n + 1u >= o->cap) {
         if (o->cap < 2u) {
