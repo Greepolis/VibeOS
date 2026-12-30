@@ -28,7 +28,8 @@ them (M-364, M-365, M-366).
    desktop from Linux" said; extended later. The desktop and the shell stay
    ours. [ui-design/](ui-design/README.md)'s own `displayd` is set aside, its
    requirements (safe failure, observability) kept as the bar. DE0, the screen
-   and the input devices, is done (2026-12-29); DE1 is next; its `/sys` is there.
+   and the input devices, is done (2026-12-29); DE1 is next: cage and
+   labwc run from Alpine's packages (2026-12-30); building them here is what is left.
 2. **The graphical installer** (user, 2026-12-29) - the same questions in the
    desktop, over the same `giano-install`, which asks nothing and reports each
    step.

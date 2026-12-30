@@ -33,12 +33,12 @@ source for each system call's state.
 | `SCM_CREDENTIALS` | partial | read past on send, never delivered |
 | `memfd_create` | partial | `F_ADD_SEALS` refused |
 | Shared file mappings | partial | refused on FAT with `ENODEV`, so a desktop cannot live on today's boot root |
-| `/dev/dri/card*`, DRM ioctls | **absent** | `kernel/fs/devfs.c` has no display node |
-| `/dev/input/event*`, evdev ioctls | **absent** | PS/2 input goes to the console and the kernel desktop |
+| `/dev/dri/card*`, DRM ioctls | present (DE0) | one card, legacy mode setting, dumb buffers, PRIME (`kernel/abi/files/drm.c`); no atomic |
+| `/dev/input/event*`, evdev ioctls | present (DE0) | the PS/2 keyboard and mouse (`kernel/io/evdev.c`) |
 | `/dev/fb0` | **absent** | the framebuffer is reached only by `kernel/io/gui.c` |
 | VT and KD ioctls (`VT_SETMODE`, `KDSETMODE`) | **absent** | `ioctl` covers the console's modes, size, process group and descriptor requests |
-| `/sys` | **absent** | a directory with nothing mounted ([inventory](../filesystems/hierarchy/inventory.md)) |
-| `AF_NETLINK` | **absent** | `socket` accepts only `AF_UNIX` and `AF_INET` |
+| `/sys` | the screen and the input devices (DE1) | read-only (`kernel/fs/sysfs.c`, [inventory](../filesystems/hierarchy/inventory.md)) |
+| `AF_NETLINK` | device news only | `NETLINK_KOBJECT_UEVENT` opens and stays silent: no device comes or goes after boot (`devnews.c`) |
 | Capabilities, namespaces, `seccomp` | **absent** | `capget`, `capset`, `seccomp` MISSING (L9); `unshare`, `setns` DEFERRED |
 | A persistent root with a real `/usr` | **absent** | F3 (done) and the installer |
 
@@ -99,6 +99,9 @@ need netlink and a faithful sysfs. The proposal is **libudev-zero** with a
 small read-only `/sys` for `drm` and `input` devices, and no `AF_NETLINK` until
 a program in the plan proves it cannot run without it. Hotplug is out of scope
 for the first output and the first input devices.
+
+The program was libudev-zero itself: it opens the netlink socket before it lists
+anything. What it got is a socket with no news (2026-12-30).
 
 ### Seat
 
@@ -219,7 +222,28 @@ another open of the card, draws in it through the descriptor and hands it over, 
 the gate sees it on the screen (`abi-drm-boot.txt`). With this change the program
 has not been run again on Linux.
 
-**Next**: libudev-zero, libseat and the compositor, from pinned sources.
+**cage and labwc run** (2026-12-30), from Alpine Linux's packages: musl like our own
+programs, so what the kernel lacked showed before anything was built here. seatd
+hands out the card and the input devices, wlroots draws with pixman into dumb
+buffers, and a client puts a window on the screen; killed, it leaves the compositor
+running. `scripts/dev/compositor-test.py` fetches the packages, checks their
+signatures, boots an image of its own and looks for the pattern on the screen. It is
+run by hand: nothing of Alpine's is in an image that is shipped.
+
+The client is `tests/linux/wl_pattern.c`, which speaks the protocol over the socket
+with no library. What the first runs found, each fixed:
+
+| Asked for by | What was missing |
+|---|---|
+| libudev-zero, before it lists a device | a netlink socket for device news |
+| libxkbcommon, for the keymap | a shared, read-only mapping of a file on ext4, which was `ENODEV` |
+| wlroots, with every mode and frame | hiding the hardware cursor; the refusal lost the frame |
+
+Host tests `t_devnews`, `t_drm_prime` and the mapping's; sabotage `abi-devnews.txt`,
+`abi-mmap-shown.txt`, `abi-drm-prime.txt`.
+
+**Left of DE1**: the same from pinned sources built here, without Xwayland, Mesa and
+libelogind; libinput's quirks files; and a gate that boots it.
 
 **Stopping at DE5 is a legitimate outcome.** GNOME is the most tightly bound to
 systemd of the three. If it needs an init system Giano OS does not intend to be,
