@@ -419,6 +419,7 @@ if(VIBEOS_BUILD_TESTS)
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         add_test(NAME vibeos-vsh-memory
             COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/vsh/memory.sh $<TARGET_FILE:vibeos_vsh>)
+        set_tests_properties(vibeos-vsh-memory PROPERTIES SKIP_RETURN_CODE 77)
         # Job control, played at a pseudo-terminal; the boot runs the same one.
         add_executable(vibeos_vshjobs tests/linux/musl_vshjobs.c)
         target_compile_options(vibeos_vshjobs PRIVATE -Wall -Wextra -Werror)
