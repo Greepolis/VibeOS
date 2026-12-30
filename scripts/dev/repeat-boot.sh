@@ -42,3 +42,4 @@ echo "clean=$pass/$n"
 if [ "$pass" -lt "$n" ]; then
     echo "failed boots kept as repeat-fail-*-serial.log"
 fi
+[ "$pass" -eq "$n" ]

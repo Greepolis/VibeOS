@@ -33,10 +33,12 @@ def collect(out, meta, suites, logs):
     bad = []
     rows = []
     for run, path in enumerate(logs, 1):
+        said = set()        # suites that said anything of a measurement, a skip too
         with open(path, encoding="utf-8", errors="replace") as f:
             text = f.read()
         for line in re.findall(r"BENCH (suite=[^\r\n]*)", text):
             rec = dict(p.split("=", 1) for p in line.split() if "=" in p)
+            said.add(rec.get("suite"))
             if rec.get("ok") == "skip":
                 continue
             if rec.get("ok") != "1":
@@ -58,6 +60,8 @@ def collect(out, meta, suites, logs):
         for s in suites.split():
             if "BENCH_DONE suite=%s ok=1" % s not in text:
                 bad.append("run_%d:%s_did_not_finish" % (run, s))
+            elif s not in said:
+                bad.append("run_%d:%s_measured_nothing" % (run, s))
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps({"meta": dict(p.split("=", 1) for p in meta.split("|"))}) + "\n")
         for r in rows:
@@ -92,6 +96,8 @@ def medians(rows):
 
 def one(path):
     meta, figures = load(path)
+    if not figures:
+        fail("no_measurements_in:%s" % path)
     print("  ".join("%s=%s" % kv for kv in meta.items()))
     print("%-44s %10s %10s %10s %8s %9s" % ("", "median", "p95", "p99", "spread", "MB/s"))
     for (suite, name, param), rows in figures.items():

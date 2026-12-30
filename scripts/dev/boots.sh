@@ -78,6 +78,8 @@ for i in $(seq 1 "$n"); do
 done
 wait
 
-echo "clean=$(grep -c ': pass$' "$results" 2>/dev/null || echo 0)/$n"
+pass=$(grep -c ': pass$' "$results")
+echo "clean=$pass/$n"
 rm -f "$results"
 echo "--- logs of any failures are in wedge-serial-<id>.log ---"
+[ "$pass" -eq "$n" ]     # a boot that said nothing is not one that passed (#305)

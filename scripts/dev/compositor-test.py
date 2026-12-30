@@ -179,7 +179,9 @@ def fetch(where):
         name = "%s-%s.apk" % (r["P"], r["V"])
         parts = members(get(r["repo"], name))
         control, data = parts[1], b"".join(p[0] for p in parts[2:])
-        if "Q1" + base64.b64encode(hashlib.sha1(control[0]).digest()).decode() != r["C"]:
+        # Alpine's index names a package by SHA-1; its data is held to SHA-256 below.
+        q1 = hashlib.sha1(control[0]).digest()  # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
+        if "Q1" + base64.b64encode(q1).decode() != r["C"]:
             raise SystemExit(name + ": not the package of the index")
         check_signature(parts[0][1], control[0], key, name)
         if "datahash = " + hashlib.sha256(data).hexdigest() not in control[1].decode(errors="replace"):
