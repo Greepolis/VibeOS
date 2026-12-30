@@ -147,6 +147,7 @@ typedef struct {
     int (*list_from)(void *fs, const char *path, uint64_t pos, char *name, uint32_t name_cap,
                      int *out_is_dir, uint64_t *next);
 
+    /* 0, or as mkdir says why not. */
     int (*unlink)(void *fs, const char *path);
     /* 0, -1 for "refused" from a driver that predates errnos, or a negated
      * errno a caller passes on (#282). `as` is the mode and owner it is made

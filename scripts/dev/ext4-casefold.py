@@ -101,7 +101,7 @@ def one_seed(ex, assigned, seed, work, strict=False):
 
     def emit(words, ok=True, err=None):
         if not ok:
-            words = ([b"refuse"] if words[0] in (b"unlink", b"mkdir") else [b"fail", err.encode()]) + words
+            words = [b"fail", err.encode()] + words
         lines.append(b"\t".join(words))
 
     def refused(cf, name):
@@ -137,7 +137,7 @@ def one_seed(ex, assigned, seed, work, strict=False):
         hit = m.find(d, a)
         if refused(cf, a) and op in ("create", "mkdir", "rename"):
             if op == "mkdir":
-                emit([b"mkdir", d + b"/" + a], False)
+                emit([b"mkdir", d + b"/" + a], False, "EINVAL")
             elif op == "create":
                 emit([b"create", d + b"/" + a, b"644"], False, "EINVAL")
             else:
@@ -152,14 +152,14 @@ def one_seed(ex, assigned, seed, work, strict=False):
         elif op == "mkdir":
             if hit or d.count(b"/") > 1:
                 if hit:
-                    emit([b"mkdir", d + b"/" + a], False)
+                    emit([b"mkdir", d + b"/" + a], False, "EEXIST")
                 continue
             emit([b"mkdir", d + b"/" + a])
             ents[m.key(cf, a)] = (a, "d")
             m.dirs[d + b"/" + a] = (cf, {})   # a directory made in a casefolded one is casefolded
         elif op == "unlink":
             if not hit or hit[1] != "f":
-                emit([b"unlink", d + b"/" + a], False)
+                emit([b"unlink", d + b"/" + a], False, "EISDIR" if hit else "ENOENT")
             else:
                 emit([b"unlink", d + b"/" + a])
                 del ents[m.key(cf, a)]

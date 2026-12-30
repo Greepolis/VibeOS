@@ -446,12 +446,9 @@ static int run(char **a, int n) {
         return 0;
     }
     if (strcmp(c, "refuse") == 0 && n >= 2) {
-        /* The next command must be refused, with whatever it says. For unlink
-         * and mkdir, whose operations predate L1 and answer 0 or -1 by
-         * contract (vfs.h): the errno a program sees is decided by the Linux
-         * handler before the filesystem is asked, so the filesystem's part is
-         * only to refuse and change nothing - which the tree compared after it
-         * checks. */
+        /* The next command must be refused, with whatever it says, and change
+         * nothing - which the tree compared after it checks. `fail` asks for the
+         * errno besides. */
         int r = run(a + 1, n - 1);
 
         if (r >= 0) {

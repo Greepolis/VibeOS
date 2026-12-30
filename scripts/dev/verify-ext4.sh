@@ -323,7 +323,7 @@ e2fsck -fn "$L/fs.img" > "$L/fsck.log" 2>&1 \
 
 # mkdir says why it refused (#282): it answered -1 for everything, and the
 # Linux handler turned that into EIO.
-printf 'mkdir\t/dx\nfail\tEEXIST\tmkdir\t/dx\nfail\tENOENT\tmkdir\t/nowhere/dy\nfail\tENOTDIR\tmkdir\t/a/dz\n' > "$L/script.txt"
+printf 'mkdir\t/dx\nfail\tEEXIST\tmkdir\t/dx\nfail\tENOENT\tmkdir\t/nowhere/dy\nfail\tENOTDIR\tmkdir\t/a/dz\nfail\tENOENT\tunlink\t/nobody\nfail\tEISDIR\tunlink\t/dx\n' > "$L/script.txt"
 (cd "$L" && "$EX" apply) > "$L/a3.out" 2> "$L/a3.err" || fail "$(grep -m1 FAIL "$L/a3.err" || head -1 "$L/a3.err")" mkdir_errno_lost
 
 # A directory and a link are born with their owner, high halves included (M-263).

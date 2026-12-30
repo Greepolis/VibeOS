@@ -251,9 +251,7 @@ class Gen:
             name = KNOWN.get(e.errno)
             if name is None:
                 return
-            # unlink and mkdir answer 0 or -1 by contract (vfs.h): the errno is
-            # the Linux handler's to decide, so the driver is only asked to refuse.
-            words = (["refuse"] if words[0] in ("unlink", "mkdir") else ["fail", name]) + words
+            words = ["fail", name] + words
         self.lines.append("\t".join(str(w) for w in words))
         # Everything keyed by the host's inode number forgets the dead after
         # every line, before any later line can make a file. The host gives a

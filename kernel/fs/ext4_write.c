@@ -4505,7 +4505,7 @@ static int remove_name(vibeos_ext2_t *fs, const char *path, int want_dir) {
 }
 
 static int x_unlink(void *fsv, const char *path) {
-    return remove_name((vibeos_ext2_t *)fsv, path, 0) == 0 ? 0 : -1;
+    return remove_name((vibeos_ext2_t *)fsv, path, 0);
 }
 
 static int x_rmdir(void *fsv, const char *path) {

@@ -249,3 +249,9 @@
             if (fresh && bi < fresh_to) {
 +++ new
             if (0 && fresh && bi < fresh_to) {
+
+### unlink says only that it failed
+--- old
+    return remove_name((vibeos_ext2_t *)fsv, path, 0);
++++ new
+    return remove_name((vibeos_ext2_t *)fsv, path, 0) == 0 ? 0 : -1;
