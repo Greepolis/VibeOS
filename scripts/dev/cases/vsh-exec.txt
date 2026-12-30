@@ -29,11 +29,8 @@
 
 ### a builtin's redirection stays in the shell
 --- old
-    if (!forked) {
-        restore_redirs(saved, nsaved);
+    restore_redirs(&saved);
 +++ new
-    if (!forked) {
-        ;
 
 ### a pattern names hidden files
 --- old
@@ -64,3 +61,88 @@
         if (each(user, f->name)) {
 +++ new
         if (0 && each(user, f->name)) {
+
+### a pattern that names nothing runs its commands again
+--- old
+            list_add(c, out, unescaped(c, pat));
++++ new
+            return vsh_expand_word(c, w, out);
+
+### a script reads the shell's own descriptors
+--- old
+            if (private_fd(r->dup_to)) {
++++ new
+            if (0) {
+
+### a script's descriptor lands on the shell's own
+--- old
+            *mine = to;
+            close(r->fd);
++++ new
+            close(to);
+
+### wait takes any word for a pid
+--- old
+            if (end == argv[i] || *end || pid <= 0 || pid > INT_MAX) {
++++ new
+            if (pid < 0 || pid > INT_MAX) {
+
+### an alias's redirections are dropped
+--- old
+        cmd->redirs = redirs_joined(arena, parsed->a->redirs, cmd->redirs);
++++ new
+        (void)redirs_joined(arena, parsed->a->redirs, cmd->redirs);
+
+### an alias's redirections come after the command's
+--- old
+        cmd->redirs = redirs_joined(arena, parsed->a->redirs, cmd->redirs);
++++ new
+        cmd->redirs = redirs_joined(arena, cmd->redirs, parsed->a->redirs);
+
+### an alias's X=1 is dropped
+--- old
+        cmd->assigns = assigns_joined(arena, cmd->assigns, parsed->a->assigns);
++++ new
+        (void)assigns_joined(arena, cmd->assigns, parsed->a->assigns);
+
+### a command's own PATH does not find it
+--- old
+    if (find_program(argv[0], where, &path) != 0) {
++++ new
+    if (find_program(argv[0], 0, &path) != 0) {
+
+### type believes any path
+--- old
+        } else if (find_program(argv[i], 0, &path) == 0 && is_program(path.b)) {
++++ new
+        } else if (find_program(argv[i], 0, &path) == 0) {
+
+### a loop's status is its condition's
+--- old
+        G.status = body;    /* its last turn's, not the condition's */
++++ new
+        (void)body;
+
+### a loop always succeeded
+--- old
+        G.status = body;    /* its last turn's, not the condition's */
++++ new
+        G.status = 0 * body;
+
+### PATH's last entry is not looked at when empty
+--- old
+    for (;;) {      /* the last one too when it is empty, which is here (#307) */
++++ new
+    while (*path) {
+
+### every line read is kept for ever
+--- old
+    if (G.defined == defined) {
++++ new
+    if (0 && G.defined == defined) {
+
+### a function goes with the line that defined it
+--- old
+    if (G.defined == defined) {
++++ new
+    if (1 || G.defined == defined) {

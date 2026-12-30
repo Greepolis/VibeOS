@@ -12,9 +12,9 @@
 
 ### a character is counted in bytes
 --- old
-        w += !is_cont(s[i]);
+        at += (w == 2u && at % cols == cols - 1u) + w;
 +++ new
-        w += !is_cont(s[i]) || 1;
+        at += step;
 
 ### Left stops inside a character
 --- old
@@ -92,10 +92,15 @@
 
 ### a prompt's colours are counted as columns
 --- old
-            s += *s != 0;
+                i++;
+            }
+            i++;
             continue;
 +++ new
-            w += 4u;
+                i++;
+            }
+            i++;
+            at += 4u;
             continue;
 
 ### a directory's name reaches the terminal as it is
@@ -126,9 +131,9 @@
 
 ### a character that recolours the word is printed alone
 --- old
-    if (e->len > 1u && memcmp(was, e->cls, e->len - 1u) != 0) {
+    if (e->len > last && memcmp(was, e->cls, e->len - last) != 0) {
 +++ new
-    if (0 && e->len > 1u && memcmp(was, e->cls, e->len - 1u) != 0) {
+    if (0) {
 
 ### a word being typed is called a mistake
 --- old
@@ -144,9 +149,9 @@
 
 ### a suggestion longer than its row wraps
 --- old
-    while (s[n] && (room > 0u || is_cont(s[n]))) {
+    while (s[n] && (w = char_width(s + n, strlen(s + n), &step)) <= room) {
 +++ new
-    while (s[n]) {
+    while (s[n] && (w = char_width(s + n, strlen(s + n), &step)) < 9u) {
 
 ### a suggestion can drive the terminal
 --- old
@@ -175,9 +180,9 @@
 
 ### the prompt is printed at every key
 --- old
-    if (e->prompt_up && !e->searching && prompt_width(p) < e->cols) {
+    if (e->prompt_up && !e->searching && pw < e->cols) {
 +++ new
-    if (0 && e->prompt_up && !e->searching && prompt_width(p) < e->cols) {
+    if (0) {
 
 ### a cleared screen is thought to hold the prompt
 --- old
@@ -227,3 +232,37 @@
     if (!e->word || e->hurry || e->searching ||
 +++ new
     if (!e->word || e->searching ||
+
+### a name's end already typed is written twice
+--- old
+    rest += !more[k] || !rest[k] ? k : 0u;
++++ new
+
+### a completion cuts off what follows it in the word
+--- old
+    if (finished && !rest[0] && (n == 0u || name[n - 1u] != '/')) {
++++ new
+    if (finished && (n == 0u || name[n - 1u] != '/')) {
+
+### a variable after a completion is quoted
+--- old
+        vsh_sb_puts(&o, rest);      /* as it was written: a $x in it is still one */
++++ new
+        put_quoted(&o, rest);
+
+### a wide character is one column
+--- old
+    return need == 1u ? !is_cont(s[0]) : i < need ? 1u : vibeos_ucs_width(cp);
++++ new
+    return !is_cont(s[0]);
+
+### a wide character is split across the margin
+--- old
+        at += (w == 2u && at % cols == cols - 1u) + w;
++++ new
+        at += w;
+
+### the cursor waits at the margin for a wide character on the next row
+--- old
+        at++;       /* the wide one under the cursor is on the next row */
++++ new

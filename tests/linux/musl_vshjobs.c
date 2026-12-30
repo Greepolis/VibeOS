@@ -246,6 +246,35 @@ static void pipeline(void) {
     prompt("no prompt after the pipeline");
 }
 
+/* The last of a pipeline stops while the first is blocked writing to it (#288). */
+static void later_stage_stops(void) {
+    send_text("yes | sh -c 'kill -STOP $$'\n");
+    expect("Stopped", "a pipeline whose last stage stopped was waited for");
+    prompt("no prompt after a later stage stopped");
+    shell_has_terminal("the shell did not take the terminal back from that pipeline");
+    send_text("kill -KILL %1; wait %1; echo ls-$((5+5))\n");
+    expect("ls-10", "the stopped pipeline could not be ended");
+    prompt("no prompt after ending it");
+}
+
+/* A job seen to end is still there to be waited for (#289). */
+static void done_then_waited(void) {
+    send_text("sh -c 'exit 9' &\n");
+    expect("[1] ", "& did not announce the short job");
+    prompt("no prompt after the short job");
+    send_text("sleep 1\n");
+    expect("Done", "the end of a job was not said");
+    prompt("no prompt after a job's end");
+    send_text("wait %1; echo dw=$?\n");
+    expect("dw=9", "a job said to be done could not be waited for");
+    prompt("no prompt after waiting for it");
+    send_text("true &\n");
+    expect("[1] ", "a finished job kept its number from the next");
+    prompt("no prompt after the last job");
+    send_text("sleep 1\n");
+    prompt("no prompt after its end");
+}
+
 static void loop_interrupted(void) {
     size_t from;
     char saved;
@@ -351,6 +380,8 @@ int main(int argc, char **argv) {
     jobs_is_empty();
     kill_by_job();
     pipeline();
+    later_stage_stops();
+    done_then_waited();
     loop_interrupted();
     background_reader();
     survives_ctrl_c();

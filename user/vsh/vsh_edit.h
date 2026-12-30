@@ -70,6 +70,7 @@ typedef struct {
     size_t rows;            /* the terminal's */
     unsigned char *cls;     /* each byte's colour, as last drawn */
     size_t cls_cap;
+    size_t undrawn;         /* a character still arriving is at undrawn - 1; 0: none */
     int pen;                /* the colour the terminal is writing in */
     const char *ghost;      /* on the screen after the cursor: the rest of a suggestion */
     int hurry;              /* the caller's: more keys are waiting, so suggest nothing yet */

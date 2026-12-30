@@ -70,6 +70,13 @@ echo "V:stderr $(cat /no/such/file 2>&1 | wc -l)"
 cat /no/such/file > e.txt 2>&1 || echo "V:or $?"
 echo "V:captured $(wc -l < e.txt)"
 echo "V:after-redirect"
+# a builtin's saved descriptors are the shell's own
+try echo no 1>&10 2> /dev/null
+echo "V:private $?"
+func inner { try echo no 1>&10 2> /dev/null; echo "V:private-in $?" }
+inner 2> /dev/null
+echo moved > ten.txt 10> eleven.txt 1>&10
+echo "V:ten $(cat eleven.txt)"
 
 # files by pattern, sorted; a quoted one is not a pattern
 mkdir sub
@@ -78,11 +85,36 @@ echo x > sub/a.c
 echo x > sub/.hidden.c
 for p in sub/*.c { echo "V:glob $p" }
 echo "V:quoted" "sub/*.c"
+echo "V:nomatch-once $(echo x >> once; echo sub/no)*" > /dev/null
+set once = $(echo $(echo x >> count; echo sub/none)*)
+echo "V:glob-once $once $(cat count | wc -l)"
+echo V:unescaped sub/none\\*
 for p in sub/*.none { echo "V:nomatch $p" }
 
 # the environment
 X=1 sh -c 'echo "V:env-one $X"'
 sh -c 'echo "V:env-gone [$X]"'
+mkdir tools
+echo '#!/bin/sh' > tools/mytool
+echo 'echo V:own-path' >> tools/mytool
+chmod 755 tools/mytool
+PATH=$work/tools:$PATH mytool
+PATH=$work/tools:$PATH mytool | sed 's/V:own/V:piped/'
+try mytool 2> /dev/null
+echo "V:path-gone $?"
+cp tools/mytool heretool
+PATH=/usr/bin: heretool
+PATH=:/usr/bin heretool
+PATH=/usr/bin::/bin heretool
+set oldpath = $PATH
+set PATH = ""
+echo "V:here $(type heretool)"
+set PATH = $oldpath
+echo 'func kept { echo "V:func-kept $a" }' > def.vsh
+source def.vsh
+echo 'set over = 1' > plain.vsh
+source plain.vsh
+kept
 export Y = exported
 sh -c 'echo "V:env-export $Y"'
 
@@ -91,6 +123,30 @@ alias say = echo V:alias
 say hello
 SAY again
 ECHO V:builtin-case
+mkdir adir
+set -e off
+type ./adir ./no-such /bin/sh/no > said.txt
+echo "V:type $? $(wc -l < said.txt) $(grep -c 'not found' said.txt)"
+echo '#!/bin/sh' > ./prog
+echo "V:type-plain $(type ./prog)"
+chmod 755 ./prog
+echo "V:type-found $(type ./prog)"
+set turn = yes
+while $turn == yes { set turn = no; false }
+echo "V:while-body $?"
+while $turn == yes { false }
+echo "V:while-none $?"
+set turn = 0
+while (test $turn -lt 2) { set turn = $(( $turn + 1 )); true }
+echo "V:while-cond $?"
+set -e on
+alias keep = "echo V:kept > kept.txt"
+keep
+echo "V:alias-redir $(cat kept.txt)"
+keep > other.txt
+echo "V:alias-override $(cat other.txt) $(wc -c < kept.txt)"
+alias withx = 'X=5 sh -c "echo V:alias-env \$X"'
+withx
 echo "V:$(type cd)"
 unalias say
 
@@ -110,6 +166,16 @@ echo "V:andor $($vs -c 'false && echo no; echo b')"
 echo "V:sigpipe $($vs -c 'yes | head -n 1; echo b' | wc -l)"
 try $vs -c 'x=1' 2> parse.txt
 echo "V:bare $?"
+sleep 5 &
+try wait nonsense 2> /dev/null
+echo "V:wait $?"
+try wait 12x 2> /dev/null
+echo "V:wait $?"
+try wait 0 2> /dev/null
+echo "V:wait $?"
+try wait 99999999999999999999 2> /dev/null
+echo "V:wait $?"
+kill %1
 echo "V:hint $(grep -c 'set x = 1' parse.txt)"
 echo "V:near $($vs -c 'histroy' 2>&1)"
 echo "V:near2 $($vs -c 'func zzqwerty { true }; zzqwrty' 2>&1)"

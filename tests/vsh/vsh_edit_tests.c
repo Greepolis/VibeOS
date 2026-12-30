@@ -95,14 +95,19 @@ static void scr_feed(screen_t *s, const char *b, size_t n) {
                 }
                 default: check(0, "the editor sent a sequence the model does not know", 0); break;
             }
-        } else if ((c & 0xC0u) == 0x80u) {
-            /* the rest of a character already placed */
+        } else if ((c & 0xC0u) == 0x80u || c == 0xCC) {
+            /* the rest of a character already placed, or an accent over it */
         } else {
-            if (s->pending) {
+            const int wide = c == 0xE7;     /* the tests' one */
+
+            if (s->pending || (wide && s->col + 1 == s->cols)) {
                 s->col = s->pending = 0;
                 scr_down(s);
             }
             s->cell[s->row][s->col] = (char)c;
+            if (wide) {
+                s->cell[s->row][++s->col] = 1;
+            }
             if (s->col + 1 == s->cols) {
                 s->pending = 1;
             } else {
@@ -159,12 +164,20 @@ static void screen_agrees(rig_t *r, const char *what) {
         want[n++] = p[i];
     }
     at = n;
-    for (i = 0; i < r->e.len && n + 1 < sizeof(want); i++) {
+    for (i = 0; i < r->e.len && n + 3 < sizeof(want); i++) {
+        const unsigned char c = (unsigned char)r->e.b[i];
+
+        if (c == 0xE7 && n % (size_t)r->s.cols == (size_t)r->s.cols - 1u) {
+            want[n++] = ' ';
+        }
         if (i == r->e.pos) {
             at = n;
         }
-        if (((unsigned char)r->e.b[i] & 0xC0u) != 0x80u) {
-            want[n++] = r->e.b[i];
+        if ((c & 0xC0u) != 0x80u && c != 0xCC) {
+            want[n++] = (char)c;
+        }
+        if (c == 0xE7) {
+            want[n++] = 1;
         }
     }
     if (r->e.pos >= r->e.len) {
@@ -399,6 +412,29 @@ static void test_completion(void) {
     start(&r, &h, 40, fake_complete);
     keys(&r, "cat 'my f\t");
     line_is(&r, "cat 'my file' ", 14, "inside an open quote");
+    vsh_edit_end(&r.e);
+
+    /* The cursor inside the word (#295). */
+    start(&r, &h, 40, fake_complete);
+    keys(&r, "cat solo.txt" LEFT LEFT LEFT LEFT LEFT "\t");
+    line_is(&r, "cat solo.txt ", 13, "a whole name is not written twice");
+    vsh_edit_end(&r.e);
+    start(&r, &h, 40, fake_complete);
+    keys(&r, "cat soxy" LEFT LEFT "\t");
+    line_is(&r, "cat solo.txtxy", 12, "what is not the name's stays, and no space cuts it off");
+    screen_agrees(&r, "after a completion inside a word");
+    vsh_edit_end(&r.e);
+    start(&r, &h, 40, fake_complete);
+    keys(&r, "cat dir/$x" LEFT LEFT LEFT LEFT "\t");
+    line_is(&r, "cat dir/$x", 8, "a variable after it is still one");
+    vsh_edit_end(&r.e);
+    start(&r, &h, 40, fake_complete);
+    keys(&r, "cat 'my file'" LEFT LEFT LEFT "\t");
+    line_is(&r, "cat 'my file' ", 14, "inside closed quotes");
+    vsh_edit_end(&r.e);
+    start(&r, &h, 40, fake_complete);
+    keys(&r, "so;ls" LEFT LEFT LEFT "\t");
+    line_is(&r, "solo.txt ;ls", 9, "the next command is not the word");
     vsh_edit_end(&r.e);
 }
 
@@ -648,6 +684,7 @@ static void test_random(void) {
     static const char *const k[] = {
         LEFT, RIGHT, CLEFT, CRIGHT, "\x7f", "\x1b[3~", "\x01", "\x05", UP, DOWN, "\x17", "\x0b",
         "\x15", "\x1b[3;5~", "a", "b c", "-", "xyz", "\xc3\xa9", "lungo ", "0123456789",
+        "\xe7\x95\x8c", "e\xcc\x81",
     };
     unsigned seed;
 

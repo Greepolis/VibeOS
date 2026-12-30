@@ -26,16 +26,38 @@ V:stderr 1
 V:or 1
 V:captured 1
 V:after-redirect
+V:private 1
+V:private-in 1
+V:ten moved
 V:glob sub/a.c
 V:glob sub/b.c
 V:quoted sub/*.c
+V:glob-once sub/none* 1
+V:unescaped sub/none\*
 V:nomatch sub/*.none
 V:env-one 1
 V:env-gone []
+V:own-path
+V:piped-path
+V:path-gone 127
+V:own-path
+V:own-path
+V:own-path
+V:here heretool is heretool
+V:func-kept two words
 V:env-export exported
 V:alias hello
 V:alias again
 V:builtin-case
+V:type 1 3 3
+V:type-plain ./prog not found
+V:type-found ./prog is ./prog
+V:while-body 1
+V:while-none 0
+V:while-cond 0
+V:alias-redir V:kept
+V:alias-override V:kept 0
+V:alias-env 5
 V:cd is a builtin
 V:single $a
 V:back slash C:\Users\vibe
@@ -47,6 +69,10 @@ V:try b
 V:andor b
 V:sigpipe 2
 V:bare 2
+V:wait 2
+V:wait 2
+V:wait 2
+V:wait 2
 V:hint 1
 V:near vsh: histroy: command not found; did you mean history?
 V:near2 vsh: zzqwrty: command not found; did you mean zzqwerty?

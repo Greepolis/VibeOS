@@ -53,7 +53,8 @@ typedef struct alias {
 enum { F_NONE, F_BREAK, F_CONTINUE, F_RETURN, F_EXIT, F_ABORT };
 
 static struct {
-    vsh_arena_t arena;     /* parsed text that outlives its statement */
+    vsh_arena_t arena;     /* the shell's own, as long as it lives */
+    unsigned defined;      /* functions defined so far, each time counted */
     frame_t globals;
     frame_t *top;          /* the running function's, or 0 */
     func_t *funcs;
@@ -163,6 +164,8 @@ typedef struct {
     int state;
     pid_t pgid;
     int own_group;        /* a script's job shares the shell's group */
+    int told;             /* J_DONE, and the user has seen it: kept for `wait` until
+                           * its number is wanted for another (#289) */
     int n;
     pid_t pids[VSH_JOB_PIDS];
     char finished[VSH_JOB_PIDS];
@@ -221,6 +224,11 @@ static void job_update(job_t *j, pid_t pid, int st) {
 
 /* Until it ends or stops. */
 static void job_wait(job_t *j) {
+    /* Any of them: the first to end or stop need not be the first in the line,
+     * and one stopped behind another that is blocked writing to it was waited for
+     * for ever (#288). */
+    int group = j->own_group;
+
     while (j->state == J_RUNNING) {
         int i, st = 0;
         pid_t got;
@@ -231,9 +239,13 @@ static void job_wait(job_t *j) {
             j->state = J_DONE;
             return;
         }
-        got = waitpid(j->pids[i], &st, G.jc ? WUNTRACED : 0);
+        got = waitpid(group ? -j->pgid : j->pids[i], &st, G.jc ? WUNTRACED : 0);
         if (got < 0) {
             if (errno == EINTR) {
+                continue;
+            }
+            if (group) {
+                group = 0;      /* nobody left in it: what became of each, by name */
                 continue;
             }
             j->finished[i] = 1;
@@ -265,7 +277,7 @@ static job_t *job_slot(void) {
     int i;
 
     for (i = 0; i < VSH_MAX_JOBS; i++) {
-        if (g_jobs[i].state == J_FREE) {
+        if (g_jobs[i].state == J_FREE || (g_jobs[i].state == J_DONE && g_jobs[i].told)) {
             return &g_jobs[i];
         }
         if (g_jobs[i].state == J_DONE && (!old || g_jobs[i].seq < old->seq)) {
@@ -730,6 +742,19 @@ static void glob_walk(vsh_ctx_t *c, const char *base, const char *pat, vsh_list_
     }
 }
 
+/* The word a pattern was made from: its escapes gone. Not the word expanded again,
+ * which would run its $(...) twice (#290). */
+static const char *unescaped(vsh_ctx_t *c, const char *pat) {
+    char *out = vsh_strndup(c->arena, pat, strlen(pat)), *to = out;
+
+    for (; *pat; pat++) {
+        pat += *pat == '\\' && pat[1] ? 1 : 0;
+        *to++ = *pat;
+    }
+    *to = 0;
+    return out;
+}
+
 /* A word, then the files it names if it is a pattern; a pattern naming nothing
  * stays what was written. */
 static int expand_glob(vsh_ctx_t *c, const vsh_word_t *w, vsh_list_t *out) {
@@ -751,8 +776,10 @@ static int expand_glob(vsh_ctx_t *c, const vsh_word_t *w, vsh_list_t *out) {
         glob_walk(c, pat[0] == '/' ? "/" : "", pat[0] == '/' ? pat + 1 : pat, out);
         if (out->count > before) {
             qsort(out->items + before, out->count - before, sizeof(*out->items), cmp_str);
-            return 0;
+        } else {
+            list_add(c, out, unescaped(c, pat));
         }
+        return 0;
     }
     return vsh_expand_word(c, w, out);
 }
@@ -768,26 +795,70 @@ static int expand_words(vsh_ctx_t *c, const vsh_word_t *w, vsh_list_t *out) {
 
 /* ---- redirections ---------------------------------------------------------- */
 
-typedef struct {
-    int fd, saved;
-} saved_fd_t;
+/* What a builtin's redirections replaced, to be put back. The copies are the
+ * shell's: a script that names one by its number finds it closed, as it would be
+ * without them (#291). One such list for each builtin or function running. */
+typedef struct saved_fds {
+    struct {
+        int fd, saved;
+    } at[VSH_MAX_REDIRS];
+    int n;
+    struct saved_fds *up;
+} saved_fds_t;
+
+static saved_fds_t *g_saved_fds;
+
+/* Where `fd` is kept as a copy; 0 if it is not one. */
+static int *private_fd(int fd) {
+    saved_fds_t *s;
+    int i;
+
+    for (s = g_saved_fds; s; s = s->up) {
+        for (i = 0; i < s->n; i++) {
+            if (s->at[i].saved == fd) {
+                return &s->at[i].saved;
+            }
+        }
+    }
+    return 0;
+}
 
 /* With `saved`, what each descriptor was goes there, for a builtin that runs
  * in the shell and must leave its descriptors as it found them. */
-static int apply_redirs(vsh_ctx_t *c, const vsh_redir_t *r, saved_fd_t *saved, int *nsaved) {
+static int apply_redirs(vsh_ctx_t *c, const vsh_redir_t *r, saved_fds_t *saved) {
     for (; r; r = r->next) {
-        int src;
+        int src, *mine = private_fd(r->fd);
 
+        if (mine) {     /* the script wants the number: the copy moves out of its way */
+            int to = fcntl(r->fd, F_DUPFD_CLOEXEC, 10);
+
+            if (to < 0) {
+                say_err("redirection", strerror(errno));
+                return -1;
+            }
+            *mine = to;
+            close(r->fd);
+        }
         if (saved) {
-            if (*nsaved >= VSH_MAX_REDIRS) {
+            int copy;
+
+            if (saved->n >= VSH_MAX_REDIRS) {
                 say_err("too many redirections", 0);
                 return -1;
             }
-            saved[*nsaved].fd = r->fd;
-            saved[*nsaved].saved = fcntl(r->fd, F_DUPFD_CLOEXEC, 10);
-            (*nsaved)++;
+            copy = fcntl(r->fd, F_DUPFD_CLOEXEC, 10);
+            if (copy < 0 && errno != EBADF) {   /* open, and could not be put back */
+                say_err("redirection", strerror(errno));
+                return -1;
+            }
+            saved->at[saved->n].fd = r->fd;
+            saved->at[saved->n++].saved = copy;
         }
         if (r->kind == VSH_R_DUP) {
+            if (private_fd(r->dup_to)) {
+                say_err("bad descriptor in redirection", strerror(EBADF));
+                return -1;
+            }
             if (dup2(r->dup_to, r->fd) < 0) {
                 say_err("bad descriptor in redirection", strerror(errno));
                 return -1;
@@ -822,31 +893,42 @@ static int apply_redirs(vsh_ctx_t *c, const vsh_redir_t *r, saved_fd_t *saved, i
     return 0;
 }
 
-static void restore_redirs(const saved_fd_t *saved, int n) {
-    while (n-- > 0) {
-        if (saved[n].saved >= 0) {
-            dup2(saved[n].saved, saved[n].fd);
-            close(saved[n].saved);
+static void restore_redirs(saved_fds_t *s) {
+    while (s->n > 0) {
+        const int fd = s->at[s->n - 1].fd, copy = s->at[s->n - 1].saved;
+
+        if (copy >= 0) {
+            dup2(copy, fd);
+            close(copy);
         } else {
-            close(saved[n].fd);
+            close(fd);
         }
+        s->n--;
     }
 }
 
 /* ---- finding a program ----------------------------------------------------- */
 
-static int find_program(const char *name, vsh_sb_t *out) {
-    const char *path = 0;
-    var_t *v;
+static int is_program(const char *path) {
     struct stat st;
+
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode) && access(path, X_OK) == 0;
+}
+
+/* `path`: the PATH its own line gives it, or 0 for the shell's. A name with a
+ * '/' is where it says it is, there or not: running it says which. */
+static int find_program(const char *name, const char *path, vsh_sb_t *out) {
+    var_t *v;
 
     if (strchr(name, '/')) {
         vsh_sb_puts(out, name);
         return 0;
     }
-    v = var_lookup("PATH");
-    path = v && v->count ? v->items[0] : "/usr/bin";
-    while (*path) {
+    if (!path) {
+        v = var_lookup("PATH");
+        path = v && v->count ? v->items[0] : "/usr/bin";
+    }
+    for (;;) {      /* the last one too when it is empty, which is here (#307) */
         const char *end = strchr(path, ':');
         size_t n = end ? (size_t)(end - path) : strlen(path);
 
@@ -856,7 +938,7 @@ static int find_program(const char *name, vsh_sb_t *out) {
             vsh_sb_putc(out, '/');
         }
         vsh_sb_puts(out, name);
-        if (stat(out->b, &st) == 0 && S_ISREG(st.st_mode) && access(out->b, X_OK) == 0) {
+        if (is_program(out->b)) {
             return 0;
         }
         if (!end) {
@@ -949,12 +1031,21 @@ static void say_not_found(const char *name) {
 static void exec_program(vsh_ctx_t *c, const vsh_node_t *cmd, char **argv) {
     vsh_sb_t path = {0, 0, 0};
     char **env = build_env(c, cmd->assigns);
+    const vsh_assign_t *a;
+    const char *where = 0;
+    size_t i;
 
     if (!env) {
         say_err(c->err, 0);
         _exit(1);
     }
-    if (find_program(argv[0], &path) != 0) {
+    /* `PATH=/tools tool` is found there, not only told of it (#297). */
+    for (a = cmd->assigns; a; a = a->next) {
+        for (i = 0; strcmp(a->name, "PATH") == 0 && !where && env[i]; i++) {
+            where = strncmp(env[i], "PATH=", 5u) == 0 ? env[i] + 5 : 0;
+        }
+    }
+    if (find_program(argv[0], where, &path) != 0) {
         say_not_found(argv[0]);
         _exit(127);
     }
@@ -1217,9 +1308,16 @@ static int b_wait(int argc, char **argv) {
                 rc = wait_one(j);
             }
         } else {
-            pid_t pid = (pid_t)atol(argv[i]);
+            char *end = 0;
+            long pid = strtol(argv[i], &end, 10);
             int k, found = 0;
 
+            /* waitpid takes 0 for any child of the shell's (#292). */
+            if (end == argv[i] || *end || pid <= 0 || pid > INT_MAX) {
+                say_err(argv[i], "not a pid or a %job");
+                rc = 2;
+                continue;
+            }
             for (k = 0; k < VSH_MAX_JOBS && !found; k++) {
                 if (g_jobs[k].state != J_FREE && g_jobs[k].pids[0] == pid) {
                     rc = wait_one(&g_jobs[k]);
@@ -1227,7 +1325,7 @@ static int b_wait(int argc, char **argv) {
                 }
             }
             if (!found) {
-                rc = wait_status(pid);
+                rc = wait_status((pid_t)pid);
             }
         }
     }
@@ -1247,9 +1345,9 @@ static int b_jobs(int argc, char **argv) {
             job_line(j, "Running");
         } else if (j->state == J_STOPPED) {
             job_line(j, "Stopped");
-        } else if (j->state == J_DONE) {
+        } else if (j->state == J_DONE && !j->told) {
             job_line(j, "Done");
-            j->state = J_FREE;
+            j->told = 1;
         }
     }
     return 0;
@@ -1359,7 +1457,7 @@ static int b_kill(int argc, char **argv) {
         if (argv[i][0] == '%') {
             job_t *j = job_from_spec(argv[i]);
 
-            if (!j) {
+            if (!j || j->state == J_DONE) {     /* its group's number may be another's by now */
                 say_err(argv[i], "no such job");
                 rc = 1;
                 continue;
@@ -1514,7 +1612,6 @@ static int begins(void *user, const char *name) {
 vsh_is_t vsh_what_is(const char *name) {
     vsh_sb_t path = {0, 0, 0}, copy = {0, 0, 0};
     vsh_is_t is = VSH_IS_NOTHING;
-    struct stat st;
     size_t i;
 
     if (!name[0]) {
@@ -1526,10 +1623,9 @@ vsh_is_t vsh_what_is(const char *name) {
         }
     }
     if (strchr(name, '/')) {
-        return stat(name, &st) == 0 && S_ISREG(st.st_mode) && access(name, X_OK) == 0 ? VSH_IS_COMMAND
-                                                                                      : VSH_IS_PART;
+        return is_program(name) ? VSH_IS_COMMAND : VSH_IS_PART;
     }
-    if (find_alias(name) || find_func(name) || find_builtin(name) || find_program(name, &path) == 0) {
+    if (find_alias(name) || find_func(name) || find_builtin(name) || find_program(name, 0, &path) == 0) {
         vsh_sb_free(&path);
         return VSH_IS_COMMAND;
     }
@@ -1655,7 +1751,7 @@ static int b_type(int argc, char **argv) {
             vsh_sb_puts(&o, " is a function");
         } else if (find_builtin(argv[i])) {
             vsh_sb_puts(&o, " is a builtin");
-        } else if (find_program(argv[i], &path) == 0) {
+        } else if (find_program(argv[i], 0, &path) == 0 && is_program(path.b)) {
             vsh_sb_puts(&o, " is ");
             vsh_sb_puts(&o, path.b);
         } else {
@@ -1708,9 +1804,41 @@ static int call_func(const func_t *f, int argc, char **argv) {
     return G.status;
 }
 
+/* Copies of `first`, then `rest`. */
+static vsh_redir_t *redirs_joined(vsh_arena_t *arena, const vsh_redir_t *first, const vsh_redir_t *rest) {
+    vsh_redir_t *r = 0;
+
+    if (!first) {
+        first = rest;
+        rest = 0;
+    }
+    if (first) {
+        r = (vsh_redir_t *)vsh_alloc(arena, sizeof(*r));
+        *r = *first;
+        r->next = redirs_joined(arena, first->next, rest);
+    }
+    return r;
+}
+
+static vsh_assign_t *assigns_joined(vsh_arena_t *arena, const vsh_assign_t *first, const vsh_assign_t *rest) {
+    vsh_assign_t *a = 0;
+
+    if (!first) {
+        first = rest;
+        rest = 0;
+    }
+    if (first) {
+        a = (vsh_assign_t *)vsh_alloc(arena, sizeof(*a));
+        *a = *first;
+        a->next = assigns_joined(arena, first->next, rest);
+    }
+    return a;
+}
+
 /* The command's words, its alias applied, ending in a null. 0, or -1 with the
- * status the command ends with in *rc. */
-static int command_words(vsh_ctx_t *c, const vsh_node_t *cmd, vsh_arena_t *arena,
+ * status the command ends with in *rc. The alias's redirections and its X=1 go
+ * into the command, where they would be had it been typed in full (#293). */
+static int command_words(vsh_ctx_t *c, vsh_node_t *cmd, vsh_arena_t *arena,
                          vsh_list_t *words, int *rc) {
     const alias_t *al;
     size_t i;
@@ -1744,6 +1872,8 @@ static int command_words(vsh_ctx_t *c, const vsh_node_t *cmd, vsh_arena_t *arena
             list_add(c, &rest, words->items[i]);
         }
         *words = rest;
+        cmd->redirs = redirs_joined(arena, parsed->a->redirs, cmd->redirs);
+        cmd->assigns = assigns_joined(arena, cmd->assigns, parsed->a->assigns);
     }
     list_add(c, words, 0);
     return 0;
@@ -1753,21 +1883,21 @@ static int command_words(vsh_ctx_t *c, const vsh_node_t *cmd, vsh_arena_t *arena
  * unless this process is a pipeline's child and ends with it. */
 static int run_inside(vsh_ctx_t *c, const vsh_node_t *cmd, const func_t *fn,
                       int (*bi)(int, char **), int argc, char **argv, int forked) {
-    saved_fd_t saved[VSH_MAX_REDIRS];
-    int nsaved = 0, rc;
+    saved_fds_t saved = {.up = g_saved_fds};
+    int rc;
 
     if (cmd->assigns) {
         say_err(argv[0], "X=1 is for a program, not a builtin or a function");
         return 1;
     }
-    if (apply_redirs(c, cmd->redirs, forked ? 0 : saved, &nsaved) != 0) {
-        restore_redirs(saved, forked ? 0 : nsaved);
-        return 1;
-    }
-    rc = fn ? call_func(fn, argc, argv) : bi(argc, argv);
     if (!forked) {
-        restore_redirs(saved, nsaved);
+        g_saved_fds = &saved;
     }
+    rc = apply_redirs(c, cmd->redirs, forked ? 0 : &saved) != 0 ? 1
+         : fn                                                   ? call_func(fn, argc, argv)
+                                                                : bi(argc, argv);
+    restore_redirs(&saved);
+    g_saved_fds = saved.up;
     return rc;
 }
 
@@ -1782,7 +1912,7 @@ static int run_program(vsh_ctx_t *c, const vsh_node_t *cmd, char **argv) {
     }
     if (pid == 0) {
         job_child(0, 1);
-        if (apply_redirs(c, cmd->redirs, 0, 0) != 0) {
+        if (apply_redirs(c, cmd->redirs, 0) != 0) {
             _exit(1);
         }
         exec_program(c, cmd, argv);
@@ -1801,7 +1931,8 @@ static int run_program(vsh_ctx_t *c, const vsh_node_t *cmd, char **argv) {
 }
 
 /* `forked`: this is already a child of a pipeline, so a program replaces it. */
-static int run_command(const vsh_node_t *cmd, int forked) {
+static int run_command(const vsh_node_t *written, int forked) {
+    vsh_node_t full = *written, *cmd = &full;
     vsh_arena_t arena;
     vsh_ctx_t c;
     vsh_list_t words = {0, 0, 0};
@@ -1821,7 +1952,7 @@ static int run_command(const vsh_node_t *cmd, int forked) {
     if (fn || bi) {
         rc = run_inside(&c, cmd, fn, bi, (int)words.count - 1, argv, forked);
     } else if (forked) {
-        if (apply_redirs(&c, cmd->redirs, 0, 0) != 0) {
+        if (apply_redirs(&c, cmd->redirs, 0) != 0) {
             _exit(1);
         }
         exec_program(&c, cmd, argv);
@@ -2058,7 +2189,7 @@ static int run_for(const vsh_node_t *n, int *ran) {
 }
 
 static int run_while(const vsh_node_t *n, int *ran) {
-    int stop = 0;
+    int stop = 0, body = 0;
 
     G.status = 0;
     while (!stop) {
@@ -2075,9 +2206,10 @@ static int run_while(const vsh_node_t *n, int *ran) {
             break;
         }
         run_loop_body(n->b, &stop);
+        body = G.status;
     }
-    if (G.flow == F_NONE && !stop) {
-        G.status = 0;
+    if (G.flow == F_NONE) {
+        G.status = body;    /* its last turn's, not the condition's */
     }
     *ran = 1;
     return G.status;
@@ -2093,6 +2225,7 @@ static void define_func(const vsh_node_t *n) {
         G.funcs = f;
     }
     f->node = n;
+    G.defined++;
 }
 
 static int run_return(const vsh_node_t *n, int *ran) {
@@ -2276,10 +2409,12 @@ static int line_of(const char *src, size_t pos) {
 int vsh_run_text(const char *name, const char *src) {
     char err[128];
     size_t pos = 0;
-    /* Lives as long as the shell: a function defined here runs later. */
-    char *copy = vsh_strndup(&G.arena, src, strlen(src));
-    const vsh_node_t *script = vsh_parse(&G.arena, copy, err, sizeof(err), &pos);
+    const unsigned defined = G.defined;
+    vsh_arena_t arena;
+    const vsh_node_t *script;
 
+    vsh_arena_init(&arena);
+    script = vsh_parse(&arena, vsh_strndup(&arena, src, strlen(src)), err, sizeof(err), &pos);
     if (err[0]) {
         char where[64];
 
@@ -2289,9 +2424,13 @@ int vsh_run_text(const char *name, const char *src) {
         if (G.errexit) {
             G.flow = F_EXIT;
         }
+        vsh_arena_free(&arena);
         return 2;
     }
     (void)run_list(script);
+    if (G.defined == defined) {
+        vsh_arena_free(&arena);     /* no function is in it, to run later (#308) */
+    }
     return G.status;
 }
 
@@ -2347,9 +2486,9 @@ void vsh_reap(void) {
 
     jobs_collect();
     for (i = 0; i < VSH_MAX_JOBS; i++) {
-        if (g_jobs[i].state == J_DONE) {
+        if (g_jobs[i].state == J_DONE && !g_jobs[i].told) {
             job_line(&g_jobs[i], "Done");
-            g_jobs[i].state = J_FREE;
+            g_jobs[i].told = 1;
         }
     }
 }

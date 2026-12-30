@@ -28,6 +28,10 @@ if [ -n "$got" ]; then
     echo "FAIL:exec.vsh $got"
     exit 1
 fi
+if ! got="$(bash tests/vsh/memory.sh "./$BUILD/vibeos_vsh")"; then
+    echo "$got"
+    exit 1
+fi
 jobs="$(timeout 200 "./$BUILD/vibeos_vshjobs" "$PWD/$BUILD/vibeos_vsh" 2>&1 | tail -1)"
 case "$jobs" in
     VSHJOBS_OK*) ;;

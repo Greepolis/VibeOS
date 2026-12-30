@@ -23,9 +23,9 @@
 
 ### a stop is not seen
 --- old
-        got = waitpid(j->pids[i], &st, G.jc ? WUNTRACED : 0);
+        got = waitpid(group ? -j->pgid : j->pids[i], &st, G.jc ? WUNTRACED : 0);
 +++ new
-        got = waitpid(j->pids[i], &st, 0);
+        got = waitpid(group ? -j->pgid : j->pids[i], &st, 0);
 
 ### Ctrl+C ends the program and the loop goes on
 --- old
@@ -46,3 +46,23 @@
                 j->state = J_RUNNING;
 +++ new
                 j->state = J_RUNNING;
+
+### a pipeline is waited for one program at a time
+--- old
+    int group = j->own_group;
++++ new
+    int group = 0;
+
+### a job said to be done is forgotten
+--- old
+            job_line(&g_jobs[i], "Done");
+            g_jobs[i].told = 1;
++++ new
+            job_line(&g_jobs[i], "Done");
+            g_jobs[i].state = J_FREE;
+
+### a job said to be done keeps its number
+--- old
+        if (g_jobs[i].state == J_FREE || (g_jobs[i].state == J_DONE && g_jobs[i].told)) {
++++ new
+        if (g_jobs[i].state == J_FREE) {

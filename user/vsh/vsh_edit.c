@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "vibeos/ucs.h"
 #include "vsh_edit.h"
 
 #define CTRL(x) ((unsigned char)((x) & 0x1f))
@@ -90,32 +91,45 @@ static int is_cont(char c) {
     return ((unsigned char)c & 0xC0u) == 0x80u;
 }
 
-/* Columns: a character is one, whatever UTF-8 spends on it. */
-static size_t width(const char *s, size_t n) {
-    size_t i, w = 0;
+/* The columns of the character at s, and its bytes in *step, at most n. One cut
+ * short is one column, as the mark a terminal draws for it. */
+static size_t char_width(const char *s, size_t n, size_t *step) {
+    const unsigned char c = (unsigned char)s[0];
+    uint32_t cp = c >= 0xF0u ? c & 7u : c >= 0xE0u ? c & 15u : c & 31u;
+    size_t need = c >= 0xF0u ? 4u : c >= 0xE0u ? 3u : c >= 0xC0u ? 2u : 1u, i;
 
-    for (i = 0; i < n; i++) {
-        w += !is_cont(s[i]);
+    for (i = 1; i < need && i < n && is_cont(s[i]); i++) {
+        cp = cp << 6 | ((unsigned char)s[i] & 0x3Fu);
     }
-    return w;
+    *step = i;
+    return need == 1u ? !is_cont(s[0]) : i < need ? 1u : vibeos_ucs_width(cp);
 }
 
-/* A prompt's columns: its colours take none. */
-static size_t prompt_width(const char *s) {
-    size_t w = 0;
+/* The cell after s, printed from cell `at` of rows of `cols`: a wide character
+ * that does not fit at a row's end goes to the next and leaves a cell. Colours
+ * take none. */
+static size_t cells(size_t at, const char *s, size_t n, size_t cols) {
+    size_t i = 0, step;
 
-    while (*s) {
-        if (s[0] == '\x1b' && s[1] == '[') {
-            s += 2;
-            while (*s && *s != 'm') {
-                s++;
+    while (i < n) {
+        size_t w;
+
+        if (s[i] == '\x1b' && i + 1u < n && s[i + 1u] == '[') {
+            while (i < n && s[i] != 'm') {
+                i++;
             }
-            s += *s != 0;
+            i++;
             continue;
         }
-        w += !is_cont(*s++);
+        w = char_width(s + i, n - i, &step);
+        at += (w == 2u && at % cols == cols - 1u) + w;
+        i += step;
     }
-    return w;
+    return at;
+}
+
+static size_t width(const char *s, size_t n) {
+    return cells(0, s, n, (size_t)-1);
 }
 
 /* A name's control characters are shown as '?': a directory's name is anybody's
@@ -485,15 +499,15 @@ static const char *suggestion(vsh_edit_t *e) {
 /* It never wraps: as much as the row has room for. */
 static void put_ghost(vsh_edit_t *e, size_t total) {
     const char *s = suggestion(e);
-    size_t room = e->cols - total % e->cols - 1u, n = 0;
+    size_t room = e->cols - total % e->cols - 1u, n = 0, step, w;
 
     e->ghost = 0;
     if (!s || total % e->cols == 0u || room == 0u) {
         return;
     }
-    while (s[n] && (room > 0u || is_cont(s[n]))) {
-        room -= !is_cont(s[n]);
-        n++;
+    while (s[n] && (w = char_width(s + n, strlen(s + n), &step)) <= room) {
+        room -= w;
+        n += step;
     }
     pen(e, C_COMMENT);
     vsh_sb_putn(&e->out, s, n);
@@ -549,8 +563,14 @@ static size_t put_menu(vsh_edit_t *e) {
             size_t n = 0, w = 0, cut = 0;
             const char *s = k < e->menu.n ? menu_label(e->menu.items[k], &n) : "";
 
-            while (cut < n && (w < widest || is_cont(s[cut]))) {
-                w += !is_cont(s[cut++]);
+            while (cut < n) {
+                size_t step, cw = char_width(s + cut, n - cut, &step);
+
+                if (w + cw > widest) {
+                    break;
+                }
+                w += cw;
+                cut += step;
             }
             if (k < e->menu.n && k == e->menu_at) {
                 vsh_sb_puts(&e->out, "\x1b[0;30;46m");
@@ -596,25 +616,30 @@ static void draw_prompt(vsh_edit_t *e, char *out, size_t cap) {
 
 static void refresh(vsh_edit_t *e) {
     char p[VSH_PROMPT_MAX];
-    size_t total, at, end_row, row;
+    size_t total, at, end_row, row, pw, step;
 
     draw_prompt(e, p, sizeof(p));
+    pw = cells(0, p, strlen(p), e->cols);
     pen(e, C_PLAIN);
     csi(e, e->cursor_row, 'A');
     vsh_sb_putc(&e->out, '\r');
-    if (e->prompt_up && !e->searching && prompt_width(p) < e->cols) {
+    if (e->prompt_up && !e->searching && pw < e->cols) {
         /* Left as it is: printed at every key it flickers, and whoever waits
          * for a prompt sees one that no command has ended at. */
-        csi(e, prompt_width(p), 'C');
+        csi(e, pw, 'C');
         vsh_sb_puts(&e->out, "\x1b[J");
     } else {
         vsh_sb_puts(&e->out, "\x1b[J");
         vsh_sb_puts(&e->out, p);
     }
     e->prompt_up = !e->searching;
+    e->undrawn = 0;
     put_line(e);
-    total = prompt_width(p) + width(e->b, e->len);
-    at = prompt_width(p) + width(e->b, e->pos);
+    total = cells(pw, e->b, e->len, e->cols);
+    at = cells(pw, e->b, e->pos, e->cols);
+    if (e->pos < e->len && at % e->cols == e->cols - 1u && char_width(e->b + e->pos, e->len - e->pos, &step) == 2u) {
+        at++;       /* the wide one under the cursor is on the next row */
+    }
     /* Exactly at the margin a terminal holds the cursor on the last column
      * until the next character: make the wrap happen, so a row count is true. */
     if (total > 0u && total % e->cols == 0u) {
@@ -640,7 +665,7 @@ static void leave_line(vsh_edit_t *e) {
         e->ghost = 0;
     }
     draw_prompt(e, p, sizeof(p));
-    total = prompt_width(p) + width(e->b, e->len);
+    total = cells(cells(0, p, strlen(p), e->cols), e->b, e->len, e->cols);
     csi(e, total / e->cols - e->cursor_row, 'B');
     vsh_sb_puts(&e->out, "\r\n");
     e->cursor_row = 0;
@@ -814,18 +839,62 @@ static void list_names(vsh_edit_t *e, vsh_names_t *l) {
     refresh(e);
 }
 
+/* Where the word that starts at `at` ends: its quotes are the word's. */
+static size_t word_end(const vsh_edit_t *e, size_t at) {
+    char inside = 0;
+
+    for (; at < e->len; at++) {
+        const char c = e->b[at];
+
+        if (inside) {
+            inside = c == inside ? 0 : inside;
+        } else if (c == '\\' && at + 1u < e->len) {
+            at++;
+        } else if (c == '\'' || c == '"') {
+            inside = c;
+        } else if (strchr(" \t;|&()<>", c)) {
+            break;
+        }
+    }
+    return at;
+}
+
+/* `name` for what is typed of it. With the cursor inside a word, what follows and
+ * is the name's own end is not written twice; anything else stays, joined to it
+ * (#295). */
 static void replace_word(vsh_edit_t *e, size_t start, const char *name, int finished) {
     vsh_sb_t o = {0, 0, 0};
-    size_t n = strlen(name);
+    size_t n = strlen(name), end = word_end(e, start), typed, k = 0, at;
+    char *prefix = word_text(e->b + start, e->pos - start), *whole;
+    const char *more, *rest;
+
+    end = end < e->pos ? e->pos : end;
+    whole = word_text(e->b + start, end - start);
+    typed = strlen(prefix);
+    more = typed <= n ? name + typed : "";
+    rest = strncmp(whole, prefix, typed) == 0 ? whole + typed : "";
+    while (more[k] && more[k] == rest[k]) {
+        k++;
+    }
+    rest += !more[k] || !rest[k] ? k : 0u;
 
     vsh_sb_putn(&o, "", 0u);
     put_quoted(&o, name);
-    if (finished && (n == 0u || name[n - 1u] != '/')) {
+    if (finished && !rest[0] && (n == 0u || name[n - 1u] != '/')) {
         vsh_sb_putc(&o, ' ');
     }
-    cut(e, start, e->pos);
+    at = o.n;
+    if (end - e->pos >= strlen(rest) && memcmp(e->b + end - strlen(rest), rest, strlen(rest)) == 0) {
+        vsh_sb_puts(&o, rest);      /* as it was written: a $x in it is still one */
+    } else {
+        put_quoted(&o, rest);
+    }
+    cut(e, start, end);
     insert(e, o.b, o.n);
+    e->pos = start + at;
     vsh_sb_free(&o);
+    free(prefix);
+    free(whole);
     refresh(e);
 }
 
@@ -1080,6 +1149,8 @@ static vsh_ed_result_t search_key(vsh_edit_t *e, unsigned char c) {
 
 void vsh_edit_begin(vsh_edit_t *e, const char *prompt, vsh_hist_t *hist, size_t cols,
                     vsh_complete_fn complete, void *user) {
+    size_t pw;
+
     memset(e, 0, sizeof(*e));
     e->prompt = prompt;
     e->hist = hist;
@@ -1095,8 +1166,9 @@ void vsh_edit_begin(vsh_edit_t *e, const char *prompt, vsh_hist_t *hist, size_t 
      * program's last line without a newline is on it. */
     vsh_sb_puts(&e->out, prompt);
     e->prompt_up = 1;
-    e->cursor_row = prompt_width(prompt) / e->cols;
-    if (prompt_width(prompt) % e->cols == 0u) {
+    pw = cells(0, prompt, strlen(prompt), e->cols);
+    e->cursor_row = pw / e->cols;
+    if (pw % e->cols == 0u) {
         vsh_sb_puts(&e->out, "\r\n");
     }
 }
@@ -1129,7 +1201,7 @@ void vsh_edit_end(vsh_edit_t *e) {
 
 /* A character typed at the end can be printed alone when it changed no colour
  * before it, and the suggestion on the screen, if any, goes on being the one. */
-static int same_but_last(vsh_edit_t *e) {
+static int same_but_last(vsh_edit_t *e, size_t last) {
     unsigned char was[256];
     const char *s;
 
@@ -1139,15 +1211,15 @@ static int same_but_last(vsh_edit_t *e) {
     if (e->len > sizeof(was)) {
         return 0;
     }
-    if (e->len > 1u) {
-        memcpy(was, e->cls, e->len - 1u);
+    if (e->len > last) {
+        memcpy(was, e->cls, e->len - last);
     }
     classify(e);
-    if (e->len > 1u && memcmp(was, e->cls, e->len - 1u) != 0) {
+    if (e->len > last && memcmp(was, e->cls, e->len - last) != 0) {
         return 0;
     }
     s = suggestion(e);
-    if (e->ghost ? s != e->ghost + 1 : s != 0) {
+    if (e->ghost ? s != e->ghost + last : s != 0) {
         return 0;
     }
     e->ghost = s;
@@ -1245,15 +1317,26 @@ vsh_ed_result_t vsh_edit_feed(vsh_edit_t *e, unsigned char c) {
             if (c >= 0x20u) {
                 char one = (char)c;
                 int at_end = e->pos == e->len;
-                size_t total;
+                size_t total, from, step, w, lead;
 
                 insert(e, &one, 1u);
-                total = prompt_width(e->prompt) + width(e->b, e->len);
-                if (at_end && total % e->cols != 0u && same_but_last(e)) {
+                for (from = e->pos - 1u; from > 0u && is_cont(e->b[from]); from--) {
+                }
+                lead = (unsigned char)e->b[from];
+                w = char_width(e->b + from, e->pos - from, &step);
+                if (step < (lead >= 0xF0u ? 4u : lead >= 0xE0u ? 3u : lead >= 0xC0u ? 2u : 1u) &&
+                    from + step == e->pos) {
+                    e->undrawn = e->undrawn ? e->undrawn : from + 1u;
+                    break;      /* drawn when the rest of it has come */
+                }
+                total = cells(cells(0, e->prompt, strlen(e->prompt), e->cols), e->b, e->len, e->cols);
+                if (at_end && w == 1u && from + step == e->len && total % e->cols != 0u &&
+                    (e->undrawn == 0u || e->undrawn == from + 1u) && same_but_last(e, step)) {
+                    e->undrawn = 0;
                     if (e->word) {
                         pen(e, e->cls[e->len - 1u]);
                     }
-                    vsh_sb_putc(&e->out, one);
+                    vsh_sb_putn(&e->out, e->b + from, step);
                     e->cursor_row = total / e->cols;
                 } else {
                     refresh(e);
