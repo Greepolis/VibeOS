@@ -4,6 +4,7 @@ Status: In Progress (native ring-3 init is PID 1 and supervises a manifest of fo
 Last review: 2026-08-29
 
 ## Implemented
+- A service fork refuses is tried again each second, thirty times, and a login for ever (M-387). `tests/kernel/init_tests.c` compiles init.c as it is and answers for the kernel.
 - Init service bootstrap stub in `user/init/init_system.c`.
 - Service startup orchestration integrated with service manager.
 - Start/stop lifecycle controls for core user-space services.

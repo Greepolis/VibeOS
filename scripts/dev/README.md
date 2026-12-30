@@ -26,7 +26,7 @@ are for:
 | Script | Use |
 | --- | --- |
 | `hunt-boot.sh <dir> <n> <regex> [--stop]` | Boot until a signature appears; keep every log that matches *and* every boot that failed, under `.boot-evidence/hunt/`. The general form of the one-off hunts, which were deleted once it existed. |
-| `boots.sh [dir] [n] [parallel]` | Several boots at once, each with its own image and logs - about two and a half times as many boots a minute. Everything the gate checks except the TCP echo. |
+| `boots.sh [dir] [n] [parallel]` | Several boots at once, each with its own image and logs - about two and a half times as many boots a minute. Everything the gate checks except the TCP echo. Exits 1 unless every boot passed, as `repeat-boot.sh` does; `test-runners.py` asks them. |
 | `until-wedge.sh [dir] [n]` | Boot until one wedges and print what it said last. |
 | `bisect-boot.sh <rev> [n] [dir]` | Build another revision, boot it n times, come back. The baseline a criterion has to be checked against. |
 | `ci-apt.sh <package>...` | The apt-get install of every CI job. Gives the runners' mirror four minutes, then asks Ubuntu's archive for what is left. |
