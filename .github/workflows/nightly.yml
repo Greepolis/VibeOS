@@ -1101,6 +1101,53 @@ jobs:
           path: fuzz-artifacts/*
           if-no-files-found: ignore
 
+  desktop:
+    name: Desktop (labwc from pinned sources, a window on the screen)
+    # docs/ui-design/desktop-environments.md, DE1. A program on the kernel, so
+    # it declares no kernel module either.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Install Dependencies
+        timeout-minutes: 30
+        run: |
+          bash scripts/dev/ci-apt.sh ninja-build build-essential musl-tools busybox-static qemu-system-x86 qemu-utils e2fsprogs ovmf mtools gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 pkgconf gperf bison flex fonts-liberation
+
+      - name: Build the boot image
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DVIBEOS_BUILD_TESTS=OFF -DVIBEOS_BUILD_KERNEL_IMAGE=ON
+          cmake --build build --parallel
+          cmake --build build --target vibeos_image
+
+      # Only saves the download: desktop-build.sh holds every archive to its sum.
+      - name: Cache the desktop's sources
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/giano-desktop
+          key: desktop-sources-${{ hashFiles('scripts/dev/desktop-sources.txt') }}
+
+      - name: Build labwc and all it stands on
+        run: bash scripts/dev/desktop-build.sh "$RUNNER_TEMP/desktop"
+
+      - name: Boot it, look at the screen, kill the client
+        run: python3 scripts/dev/compositor-test.py built build "$RUNNER_TEMP/desktop"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: desktop-logs
+          path: |
+            build/compositor-built.*
+            ${{ runner.temp }}/desktop/log/*.log
+          if-no-files-found: warn
+
   corpus-needs:
     name: Corpus (needs against docs/abi/corpus.md, answers against Linux)
     # Measures the corpus programs on Linux, not the kernel, so it declares no

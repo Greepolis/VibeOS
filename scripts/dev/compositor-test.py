@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A compositor on Giano OS, from Alpine Linux's packages (phase DE1 of
-docs/ui-design/desktop-environments.md).
+"""A compositor on Giano OS (phase DE1 of docs/ui-design/desktop-environments.md).
 
+    compositor-test.py built <build dir> <dir>        labwc as desktop-build.sh made it there
     compositor-test.py fetch <dir>                    about 20 MB, from Alpine's mirror
     compositor-test.py run <build dir> <dir> [cage|labwc]
 
-A trial, not a part of the system: it says what the kernel lacks before any time goes
-into building the compositors here. The packages are musl's, as our programs are; they
+built is the one that counts: labwc and seatd from pinned sources, where they will be on
+a disk, /usr and /etc. The other two are the trial that came first, with Alpine Linux's
+packages: it said what the kernel lacked before any time went into building. The packages are musl's, as our programs are; they
 go into <dir> and from there into a disk image of the trial's own, under /alpine.
 Nothing is installed on this machine and nothing reaches an image that is shipped.
 
@@ -17,7 +18,7 @@ mirror too, in the package alpine-keys, over https. Mesa and LLVM, five sixths o
 whole, are left out: under pixman wlroots calls nothing of theirs and only wants the
 names there, so libEGL and libGLESv2 are made here of functions that return 0.
 
-run boots the image with seatd and the compositor, which starts tests/linux/wl_pattern.c.
+Both boot the image with seatd and the compositor, which starts tests/linux/wl_pattern.c.
 Its four colours are looked for on the screen; then it is killed, and the compositor has
 to be there still. Prints compositor=ok, or compositor=FAILED and why; the serial log
 and the screen are left in the build directory as compositor-<name>.log and .ppm."""
@@ -45,6 +46,11 @@ WANTED = ("cage", "labwc", "libudev-zero", "libseat", "seatd", "xkeyboard-config
 LEFT_OUT = ("mesa", "llvm20-libs")
 LIMIT_MB = 60
 FONT = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+BUILT = r"""#!/bin/sh
+export XDG_RUNTIME_DIR=/tmp/xdg HOME=/root WLR_RENDERER=pixman WLR_BACKENDS=drm,libinput LIBSEAT_BACKEND=seatd
+mkdir -p /run $XDG_RUNTIME_DIR; chmod 700 $XDG_RUNTIME_DIR
+al() { p=$1; shift; exec /usr/bin/$p "$@"; }
+"""
 COLOURS = {"ff0000", "00ff00", "0000ff", "ffff00"}
 
 RUN = r"""#!/bin/sh
@@ -192,21 +198,26 @@ def fetch(where):
     return 0
 
 
-def image(build, where, name, tmp):
+def image(build, where, name, tmp, built):
     ins, disk = load("ins", "scripts/make-install-image.py"), load("disk", "scripts/make-boot-disk.py")
     efi, tree, py = os.path.join(build, "artifacts", "efi_root"), os.path.join(tmp, "tree"), sys.executable
     ins.run(py, os.path.join(REPO, "scripts", "make-root-tree.py"), efi, tree, "--production")
-    shutil.copytree(os.path.join(where, "root"), os.path.join(tree, "alpine"), symlinks=True)
+    script = RUN.replace("@COMPOSITOR@", START[name])
+    if built:
+        shutil.copytree(os.path.join(where, "desktop"), tree, symlinks=True, dirs_exist_ok=True)
+        script = BUILT + script[script.index("( SEATD_VTBOUND"):]
+    else:
+        shutil.copytree(os.path.join(where, "root"), os.path.join(tree, "alpine"), symlinks=True)
+        # Alpine's labwc does not start without one, and never starts it here.
+        os.symlink("/alpine/usr/bin/Xwayland", os.path.join(tree, "usr", "bin", "Xwayland"))
     trial = os.path.join(tree, "trial")
     os.makedirs(trial)
-    for f, text in (("run.sh", RUN.replace("@COMPOSITOR@", START[name])), ("client.sh", CLIENT)):
+    for f, text in (("run.sh", script), ("client.sh", CLIENT)):
         with open(os.path.join(trial, f), "w", newline="\n") as out:
             out.write(text)
     subprocess.run(["musl-gcc", "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-o",
                     os.path.join(trial, "wl_pattern"), os.path.join(REPO, "tests", "linux", "wl_pattern.c")],
                    check=True)
-    # Alpine's labwc does not start without one, and never starts it here.
-    os.symlink("/alpine/usr/bin/Xwayland", os.path.join(tree, "usr", "bin", "Xwayland"))
     if name == "labwc":                    # a window's title is drawn, and takes a font
         if not os.path.exists(FONT):
             raise SystemExit("labwc needs a font: " + FONT)
@@ -232,13 +243,13 @@ def colours(path):
     return {c: 100 * seen[c] // (w * h) for c in COLOURS}
 
 
-def run(build, where, name):
+def run(build, where, name, built=False):
     first = load("first_boot", "scripts/dev/verify-first-boot.py")
-    shot, log = (os.path.abspath(os.path.join(build, "compositor-%s.%s" % (name, e))) for e in ("ppm", "log"))
+    shot, log = (os.path.abspath(os.path.join(build, "compositor-%s.%s" % ("built" if built else name, e))) for e in ("ppm", "log"))
     if os.path.exists(shot):
         os.unlink(shot)
     with tempfile.TemporaryDirectory() as tmp:
-        m = first.Machine(image(build, where, name, tmp), tmp)
+        m = first.Machine(image(build, where, name, tmp, built), tmp)
         try:
             m.expect("WL_SHOWN", 120)
             m.monitor.sendall(b"screendump %s\n" % shot.encode())
@@ -265,6 +276,8 @@ def run(build, where, name):
 def main(argv):
     if len(argv) == 3 and argv[1] == "fetch":
         return fetch(argv[2])
+    if len(argv) == 4 and argv[1] == "built":
+        return run(argv[2], argv[3], "labwc", built=True)
     if len(argv) in (4, 5) and argv[1] == "run" and argv[-1 if len(argv) == 5 else 1] in ("run", *START):
         return max(run(argv[2], argv[3], n) for n in (argv[4:] or START))
     print(__doc__)
