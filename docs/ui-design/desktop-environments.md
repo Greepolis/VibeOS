@@ -267,7 +267,8 @@ choice, is the shell as before, and that is the default. Any other name is a fil
 `/usr/share/wayland-sessions`, whose `Exec` it runs, with what the session says going
 to `/run/user/<uid>/session.log`. A session that ends well is a logout. One that fails
 is started again once; a second failure within thirty seconds leaves the user at the
-shell with the last thing it said on the screen.
+shell with the last thing it said on the screen. If `giano-session` itself is killed
+the compositor ends with it (`PR_SET_PDEATHSIG`, added for this).
 
 **The console does not hear a graphic session's keys.** They go to `/dev/input` and
 went to the shell's terminal as well, so a password typed in a window would have been
@@ -286,9 +287,8 @@ In the guest, `compositor-test.py session`: an ordinary user logs in, the window
 the screen, Ctrl+C does nothing to it, the session ends and login asks again; the
 second login's session fails twice and the shell answers.
 
-**Left of DE2**: the desktop in the images that are shipped, with a font; Xwayland; and
-what happens to a compositor whose `giano-session` is killed outright, which today goes
-on with the screen (there is no `PR_SET_PDEATHSIG`).
+**Left of DE2**: the desktop in the images that are shipped, with a font; and
+Xwayland.
 
 **Stopping at DE5 is a legitimate outcome.** GNOME is the most tightly bound to
 systemd of the three. If it needs an init system Giano OS does not intend to be,
