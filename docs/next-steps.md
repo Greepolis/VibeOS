@@ -32,6 +32,10 @@ failure, observability) kept as the bar.
    Wine's Wayland driver is, and gdi32 drawing into shared buffers. Open items
    WO-101 to WO-105.
 3. **KDE Plasma and GNOME** (DE4, DE5), each on what the one before left.
+- **The old name inside the code** (user, 2026-12-31). Nothing a user sees says VibeOS any
+  more; the identifiers (`vibeos_`), `include/vibeos/`, the build targets and the files
+  they make still do, about 45,000 times in 1,270 files. One mechanical change by itself,
+  with nothing else open, so it can be read and undone as one.
 
 ## Later
 
