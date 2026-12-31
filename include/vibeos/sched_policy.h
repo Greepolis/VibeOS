@@ -107,7 +107,7 @@ void vibeos_sched_policy_place(uint32_t slot, uint32_t cpu_mask, vibeos_slot_set
 
 /* A task that was waiting rejoins the runnable set no further ahead than
  * `allowance_ticks` of its own, charged at its weight (M-168), above the
- * lowest runnable of its class -
+ * lowest runnable of its class, or the class's floor if that is higher (M-426) -
  * never raised. Linux places a waking task the same way. This machine charges
  * a task for every tick it holds a core, asleep in a wait's hlt included, so a
  * process that mostly waits builds a history of "running", and new threads

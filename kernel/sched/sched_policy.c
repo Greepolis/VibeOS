@@ -314,6 +314,16 @@ void vibeos_sched_policy_rejoin(uint32_t slot, vibeos_slot_set_t runnable, uint6
     if (!found) {
         return;
     }
+    /* Or above the floor, where that is higher. A waiter back from a hold is a
+     * quantum below the floor, and one allowance above it is the floor exactly:
+     * with some of those about, two waiters that look again all the time were put
+     * back to the floor at each rejoin, no pick was above it, it stopped, and a
+     * task a few ticks ahead of it never ran again. It held another process's
+     * memory, and `pidof` waited for that with /proc and a core of its own
+     * (M-426). */
+    if (g_task[slot].cls < (uint8_t)VIBEOS_SCHED_CLASS_COUNT && lowest < g_floor[g_task[slot].cls]) {
+        lowest = g_floor[g_task[slot].cls];
+    }
     /* In the task's own ticks, weighted as its charge is: what a waiter may
      * stay ahead by is a bound on how long it waits to look again, and a nice
      * 19 task's tick counts for more than a nice 0 one's. Counted in nice-0

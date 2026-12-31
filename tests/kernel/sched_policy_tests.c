@@ -328,6 +328,8 @@ int test_sched_policy(void) {
     vibeos_sched_policy_charge(1, 10ull);
     vibeos_sched_policy_charge(2, 20ull);
     expect(vibeos_sched_policy_pick(0, 0x7ull) == 1, "with its history, the waiter is picked last");
+    vibeos_sched_policy_charge(1, 3ull);      /* above the floor, or the floor would answer (M-426) */
+    vibeos_sched_policy_charge(2, 3ull);
     vibeos_sched_policy_rejoin(0, 0xFull, 5ull);
     expect(vibeos_sched_policy_vruntime(0) == vibeos_sched_policy_vruntime(1) + 5ull * 1024ull,
            "rejoining, it is the lowest of its class plus the allowance - another class is not counted");
@@ -399,6 +401,42 @@ int test_sched_policy(void) {
         }
         expect(got[0] >= 15u && got[1] >= 15u && got[2] >= 15u,
                "tasks sharing a core behind the floor do not take turns");
+    }
+
+    /* M-426: two waiters that look again at every tick, two whose holds end now
+     * and then and that look for no time at all, and a task nine ticks ahead of
+     * them. It is behind them, not shut out. */
+    if (!expect(vibeos_sched_policy_init(SLOTS) == 0, "re-init for the waiters")) { return -1; }
+    {
+        uint32_t i, t, ran = 0;
+
+        for (i = 0; i < 5u; i++) {
+            (void)vibeos_sched_policy_admit(i, VIBEOS_SCHED_NORMAL, 0, 0);
+        }
+        for (i = 0; i < 5u; i++) {
+            vibeos_sched_policy_charge(i, i == 4u ? 114u : 105u);
+        }
+        (void)vibeos_sched_policy_pick(0, 0x1ull);   /* the floor, where the waiters are */
+        for (t = 0; t < 1000u; t++) {
+            uint64_t held = t % 5u == 0u ? 0xCull : 0ull;
+            int who;
+
+            while (held != 0u && (who = vibeos_sched_policy_pick(0, held)) >= 0) {
+                held &= ~(1ull << who);
+                vibeos_sched_policy_rejoin((uint32_t)who, 0x1Full & ~(1ull << who), 5u);
+            }
+            who = vibeos_sched_policy_pick(0, 0x13ull);
+            if (who < 0) {
+                break;
+            }
+            vibeos_sched_policy_charge((uint32_t)who, 1u);
+            if (who == 4) {
+                ran++;
+            } else {
+                vibeos_sched_policy_rejoin((uint32_t)who, 0x1Full & ~(1ull << who), 5u);
+            }
+        }
+        expect(ran >= 200u, "waiters that look again all the time shut a working task out");
     }
 
     /* A slot past the sixty-fourth is one like any other (M-201). */

@@ -1,0 +1,10 @@
+# Waiters rejoin above the floor (M-426), in tests/kernel/sched_policy_tests.c.
+#
+# Target source: kernel/sched/sched_policy.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/sched/sched_policy.c scripts/dev/cases/sched-waiters-floor.txt
+
+### a waiter is put back to the floor at every rejoin
+--- old
+lowest < g_floor[g_task[slot].cls]) {
++++ new
+0) {
