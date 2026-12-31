@@ -26,7 +26,8 @@ again. The second login's session fails twice, and has to leave them at the shel
 the reason.
 
 The other two boot the image with seatd and the compositor, which starts tests/linux/wl_pattern.c.
-Its four colours are looked for on the screen; then it is killed, and the compositor has
+Its four colours are looked for on the screen, and with our own labwc its title too, in
+the letters of the font that is shipped; then it is killed, and the compositor has
 to be there still. Prints compositor=ok, or compositor=FAILED and why; the serial log
 and the screen are left in the build directory as compositor-<name>.log and .ppm."""
 import base64
@@ -71,6 +72,7 @@ kill -0 $p && echo "DE2_ALIVE $(id -un) $XDG_SESSION_TYPE" >&3
 kill $p $LABWC_PID
 """
 COLOURS = {"ff0000", "00ff00", "0000ff", "ffff00"}
+TITLE = "Giano OS"                      # wl_pattern.c's
 
 RUN = r"""#!/bin/sh
 A=/alpine
@@ -239,7 +241,7 @@ def image(build, where, name, tmp, built):
         put(tree, "trial/session.sh", SESSION)
         put(tree, "trial/client.sh", SESSION_CLIENT)
     elif built:
-        shutil.copytree(os.path.join(where, "desktop"), tree, symlinks=True, dirs_exist_ok=True)
+        load("root", "scripts/make-root-tree.py").add_desktop(tree, os.path.join(where, "desktop"))
         script = BUILT + RUN[RUN.index("( SEATD_VTBOUND"):]
     else:
         shutil.copytree(os.path.join(where, "root"), os.path.join(tree, "alpine"), symlinks=True)
@@ -254,7 +256,7 @@ def image(build, where, name, tmp, built):
     subprocess.run(["musl-gcc", "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-o",
                     os.path.join(trial, "wl_pattern"), os.path.join(REPO, "tests", "linux", "wl_pattern.c")],
                    check=True)
-    if name != "cage":                     # a window's title is drawn, and takes a font
+    if name == "labwc" and not built:      # a window's title is drawn, and takes a font
         if not os.path.exists(FONT):
             raise SystemExit("labwc needs a font: " + FONT)
         os.makedirs(os.path.join(tree, "usr", "share", "fonts"), exist_ok=True)
@@ -275,6 +277,29 @@ def colours(path):
     w, h = map(int, head[1].split())
     seen = collections.Counter(px[i:i + 3].hex() for i in range(0, w * h * 3, 3))
     return {c: 100 * seen[c] // (w * h) for c in COLOURS}
+
+
+def says(path, text):
+    """Is the text on the screen, pixel for pixel in the console's font? One colour for
+    the letters and another behind them, whatever they are."""
+    glyphs = load("font", "scripts/dev/make-font.py")
+    font = glyphs.glyphs(glyphs.BDF)
+    with open(path, "rb") as f:
+        head = [f.readline() for _ in range(3)]
+        px = f.read()
+    w, h = map(int, head[1].split())
+    ink, paper = [], []
+    for y in range(16):
+        for x in range(8 * len(text)):
+            on = font[ord(text[x // 8])][y] >> x % 8 & 1
+            (ink if on else paper).append(3 * (y * w + x))
+    for y in range(h - 15):
+        for at in range(3 * y * w, 3 * (y * w + w - 8 * len(text) + 1), 3):
+            i, p = px[at + ink[0]:at + ink[0] + 3], px[at + paper[0]:at + paper[0] + 3]
+            if i != p and all(px[at + o:at + o + 3] == i for o in ink) and \
+                    all(px[at + o:at + o + 3] == p for o in paper):
+                return True
+    return False
 
 
 def log_in(m):
@@ -329,11 +354,15 @@ def run(build, where, name, built=False):
     if min(seen.values()) < least:
         print("compositor=FAILED name=%s the pattern is not on the screen: %s" % (name, seen))
         return 1
+    if (built or name == "session") and not says(shot, TITLE):
+        print("compositor=FAILED name=%s the window's title is not in the font that is shipped" % name)
+        return 1
     print("compositor=ok name=%s each_colour_percent=%s" % (name, sorted(seen.values())))
     return 0
 
 
 def main(argv):
+    os.umask(0o022)     # what is put on the image is read by its user, whoever makes it
     if len(argv) == 3 and argv[1] == "fetch":
         return fetch(argv[2])
     if len(argv) == 4 and argv[1] == "built":

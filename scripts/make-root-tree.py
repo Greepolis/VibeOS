@@ -315,6 +315,29 @@ SEATD_SCRIPT = """\
 SEATD_VTBOUND=0 exec /usr/bin/seatd -g seat -l error
 """
 
+# The desktop's one font is the console's (make-desktop-font.py). Twelve points are
+# sixteen pixels, where it is drawn to the pixel: compositor-test.py reads a title back.
+LABWC_RC = """\
+<?xml version="1.0"?>
+<labwc_config>
+  <theme><font><name>Spleen</name><size>12</size></font></theme>
+</labwc_config>
+"""
+
+
+def add_desktop(out, desktop):
+    """What desktop-build.sh left in a directory, its font and its configuration."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    shutil.copytree(desktop, out, symlinks=True, dirs_exist_ok=True)
+    for d in ("usr/share/fonts", "etc/xdg/labwc", "usr/lib/giano"):
+        os.makedirs(os.path.join(out, d), exist_ok=True)
+    subprocess.run([sys.executable, os.path.join(here, "make-desktop-font.py"),
+                    os.path.join(out, "usr", "share", "fonts", "spleen.ttf")], check=True)
+    for name, text in (("etc/xdg/labwc/rc.xml", LABWC_RC), ("usr/lib/giano/seatd", SEATD_SCRIPT)):
+        with open(os.path.join(out, name), "w", newline="\n") as f:
+            f.write(text)
+
+
 # The accounts (docs/shell/s2.md). The development image's password is
 # "vibeos", for the boot gate and whoever is working on the system; it is a
 # fixture, in the repository, and never reaches a production root, whose
@@ -641,7 +664,7 @@ def make(efi_root, out, marker, production, desktop=None):
         f.write("neon\n")
     with open(os.path.join(out, "etc", "mke2fs.conf"), "w", newline="\n") as f:
         f.write(MKE2FS_CONF)
-    # The font is in the kernel's image, and its licence asks to travel with it.
+    # The font is in the kernel's image, and the desktop's is made from it: its licence asks to travel with it.
     licences = os.path.join(out, "usr", "share", "licenses", "spleen")
     os.makedirs(licences, exist_ok=True)
     shutil.copy2(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "third_party",
@@ -664,9 +687,7 @@ def make(efi_root, out, marker, production, desktop=None):
         with open(os.path.join(out, "etc", "giano", "services"), "w") as f:
             f.write(PRODUCTION_SERVICES + (SEATD_SERVICE if desktop else ""))
     if desktop:
-        shutil.copytree(desktop, out, symlinks=True, dirs_exist_ok=True)
-        with open(os.path.join(out, "usr", "lib", "giano", "seatd"), "w", newline="\n") as f:
-            f.write(SEATD_SCRIPT)
+        add_desktop(out, desktop)
     normalise_modes(out)
 
 

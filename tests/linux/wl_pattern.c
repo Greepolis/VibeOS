@@ -23,7 +23,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { DISPLAY = 1, REGISTRY, COMPOSITOR, SHM, WM_BASE, SURFACE, XDG_SURFACE, TOPLEVEL, POOL, BUFFER, FRAME };
+enum { DISPLAY = 1, REGISTRY, COMPOSITOR, SHM, WM_BASE, DECORATIONS, SURFACE, XDG_SURFACE, TOPLEVEL, DECORATION, POOL, BUFFER, FRAME };
 
 static int g_sock;
 static uint32_t g_msg[256], g_len;                 /* the message being built, in words */
@@ -108,7 +108,8 @@ static void event(uint32_t object, uint32_t op, const uint32_t *a, uint32_t byte
     } else if (object == REGISTRY && op == 0) {
         const uint32_t id = strcmp(text, "wl_compositor") == 0 ? COMPOSITOR
                             : strcmp(text, "wl_shm") == 0      ? SHM
-                            : strcmp(text, "xdg_wm_base") == 0 ? WM_BASE : 0u;
+                            : strcmp(text, "xdg_wm_base") == 0 ? WM_BASE
+                            : strcmp(text, "zxdg_decoration_manager_v1") == 0 ? DECORATIONS : 0u;
 
         if (id != 0u) {
             g_name[id] = a[0];
@@ -242,10 +243,12 @@ int main(int argc, char **argv) {
     begin(DISPLAY, 1);
     u32(REGISTRY);
     send_msg(-1);
-    wait_for(&g_there, 1 << COMPOSITOR | 1 << SHM | 1 << WM_BASE, "a compositor without wl_shm or xdg_wm_base");
+    wait_for(&g_there, 1 << COMPOSITOR | 1 << SHM | 1 << WM_BASE | 1 << DECORATIONS,
+             "a compositor without wl_shm, xdg_wm_base or decorations");
     bind_global("wl_compositor", COMPOSITOR);
     bind_global("wl_shm", SHM);
     bind_global("xdg_wm_base", WM_BASE);
+    bind_global("zxdg_decoration_manager_v1", DECORATIONS);
     begin(COMPOSITOR, 0);
     u32(SURFACE);
     send_msg(-1);
@@ -255,6 +258,16 @@ int main(int argc, char **argv) {
     send_msg(-1);
     begin(XDG_SURFACE, 1);
     u32(TOPLEVEL);
+    send_msg(-1);
+    begin(TOPLEVEL, 2);
+    str("Giano OS");
+    send_msg(-1);
+    begin(DECORATIONS, 1);
+    u32(DECORATION);
+    u32(TOPLEVEL);
+    send_msg(-1);
+    begin(DECORATION, 1);                          /* the compositor draws the title */
+    u32(2);
     send_msg(-1);
     begin(SURFACE, 6);
     send_msg(-1);
