@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """An update (docs/filesystems/hierarchy/f4.md step 6).
 
-    make-update.py <efi_root> <directory> [--key=<file.pem>]
+    make-update.py <efi_root> <directory> [--key=<file.pem>] [--desktop=<dir>]
 
 What giano-update takes: system.img, a system slot as make-install-image.py makes
 it; the kernel, INIT.ELF and GIANO.SIG that go with it; ROOT, which names
 system.img's UUID; and MANIFEST, the signed list of them. A machine believes the
 key its own system was built with, so an update for it is signed with that one.
+--desktop is make-install-image.py's: a system with a desktop keeps it only if its
+update has one.
 """
 
 import importlib.util
@@ -32,7 +34,7 @@ def main(argv):
     os.makedirs(out)
     work = tempfile.mkdtemp(prefix="giano-update-")
     try:
-        esp, system = maker.build_system(efi_root, work, key)
+        esp, system = maker.build_system(efi_root, work, key, maker.desktop_of(argv))
         for name in ("GIANOKR.ELF", "INIT.ELF", "GIANO.SIG", "ROOT"):
             maker.run("mcopy", "-i", esp, "::/EFI/GIANO/A/" + name, os.path.join(out, name))
         shutil.move(system, os.path.join(out, "system.img"))

@@ -13,6 +13,9 @@
 # import into VirtualBox / VMware (UEFI/EFI must be enabled in the VM).
 #
 # Usage: make-vm-images-linux.sh [build_dir]
+#
+# With GIANO_DESKTOP=<dir>, the disk also has the desktop that
+# scripts/dev/desktop-build.sh left in <dir>. The released images do.
 set -uo pipefail
 
 BUILD_DIR="${1:-build}"
@@ -67,7 +70,7 @@ ROOT_TREE="$(mktemp -d)"
 PROD_EFI="$ART/efi_root_production"
 PROD_ESP="$ART/vibeos_esp_production.img"
 rm -rf "$ROOT_TREE" "$PROD_EFI"
-python3 "$SCRIPT_DIR/make-root-tree.py" "$EFI_ROOT" "$ROOT_TREE" --production || exit 1
+python3 "$SCRIPT_DIR/make-root-tree.py" "$EFI_ROOT" "$ROOT_TREE" --production ${GIANO_DESKTOP:+"--desktop=$GIANO_DESKTOP"} || exit 1
 python3 "$SCRIPT_DIR/make-root-tree.py" --esp "$EFI_ROOT" "$PROD_EFI" || exit 1
 PROD_ESP_MB=$(du -sm --apparent-size "$PROD_EFI" | cut -f1)
 PROD_ESP_MB=$(( PROD_ESP_MB + PROD_ESP_MB / 2 + 8 ))

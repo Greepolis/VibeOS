@@ -1116,7 +1116,7 @@ jobs:
       - name: Install Dependencies
         timeout-minutes: 30
         run: |
-          bash scripts/dev/ci-apt.sh ninja-build build-essential musl-tools busybox-static qemu-system-x86 qemu-utils e2fsprogs ovmf mtools gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 pkgconf gperf bison flex fonts-liberation
+          bash scripts/dev/ci-apt.sh ninja-build build-essential musl-tools busybox-static qemu-system-x86 qemu-utils e2fsprogs ovmf mtools gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 pkgconf gperf bison flex
 
       - name: Build the boot image
         run: |
@@ -1141,6 +1141,13 @@ jobs:
 
       - name: Log in to it, and to a session that fails
         run: python3 scripts/dev/compositor-test.py session build "$RUNNER_TEMP/desktop"
+
+      # The disk a release carries, which nothing else builds before one.
+      - name: The released disk, with the desktop on it, must reach a shell
+        run: |
+          set -euo pipefail
+          GIANO_DESKTOP="$RUNNER_TEMP/desktop/desktop" bash scripts/make-vm-images-linux.sh build
+          python3 scripts/dev/verify-first-boot.py build/artifacts/giano.vdi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()

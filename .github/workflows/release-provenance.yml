@@ -25,7 +25,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     outputs:
       hashes: ${{ steps.hash.outputs.hashes }}
     steps:
@@ -52,6 +52,7 @@ jobs:
           # signed image was not the image CI booted (external review,
           # 2026-10-07). Keep this line equal to filesystem-runtime.yml's.
           bash scripts/dev/ci-apt.sh --no-install-recommends ipxe-qemu qemu-system-x86 qemu-utils e2fsprogs ninja-build build-essential clang ovmf xorriso musl-tools busybox-static ntfs-3g exfatprogs mtools gcc-mingw-w64-x86-64-win32
+          bash scripts/dev/ci-apt.sh --no-install-recommends pkgconf gperf bison flex
 
       - name: Build the kernel image
         run: |
@@ -75,9 +76,16 @@ jobs:
           ./build/vibeos_kernel_tests | tail -2
           ./build/vibeos_bootloader_tests | tail -1
 
+      # labwc and all it stands on (docs/ui-design/desktop-environments.md). No cache:
+      # a signed image is built from what was downloaded and held to its sum here.
+      - name: Build the desktop
+        timeout-minutes: 40
+        run: bash scripts/dev/desktop-build.sh "$RUNNER_TEMP/desktop"
+
       - name: Build the importable images
         run: |
           set -euo pipefail
+          export GIANO_DESKTOP="$RUNNER_TEMP/desktop/desktop"
           chmod +x scripts/make-vm-images-linux.sh
           ./scripts/make-vm-images-linux.sh build
 
@@ -106,6 +114,10 @@ jobs:
           glibc="$(sed -n 's/.*glibc (= \([^)]*\)).*/\1/p' <<< "$using")"
           test -n "$glibc"
           python3 scripts/dev/fetch-ubuntu-source.py "$out" "busybox=$version" "glibc=$glibc"
+          # The desktop's programs are static, so its libraries' sources go too: the
+          # archives as they were downloaded, and the script that builds them.
+          mkdir -p "$out/desktop"
+          cp ~/.cache/giano-desktop/* scripts/dev/desktop-build.sh scripts/dev/desktop-sources.txt "$out/desktop/"
           tar -C build/artifacts -cf build/artifacts/third-party-sources.tar third-party-sources
           cat "$out/VERSIONS"
 

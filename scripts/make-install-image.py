@@ -3,6 +3,7 @@
 """An install medium (docs/filesystems/hierarchy/f4.md step 2).
 
     make-install-image.py <efi_root> <out.img> [--auto[=<program>,<argument>]] [--key=<file.pem>]
+                          [--desktop=<dir>]
 
 The medium is a boot disk like any other - an ESP and a production root - whose
 root carries the system it installs in /usr/lib/giano/install:
@@ -26,6 +27,9 @@ The medium starts the guided installation, giano-setup, which asks and then runs
 giano-install. --auto makes the medium's only service `giano-install auto`, so it installs
 onto the first disk it is not using and stops: what the VirtualBox test boots.
 --auto=/usr/bin/giano-reinstall,/dev/vdb runs that instead.
+
+--desktop=<dir> puts in the installed system what scripts/dev/desktop-build.sh left in
+<dir>; the medium itself has none, since the installation is text.
 
 system.img is sized to what it holds, not to the slot: the slot is larger, and
 the filesystem says how much of it is its own. Growing it is resize2fs's,
@@ -85,7 +89,12 @@ def signing_key(efi_root, argv):
     return key
 
 
-def build_system(efi_root, work, key):
+def desktop_of(argv):
+    """The --desktop argument as make-root-tree.py takes it, or no argument at all."""
+    return [a for a in argv if a.startswith("--desktop=")]
+
+
+def build_system(efi_root, work, key, desktop=()):
     """An installed disk's ESP and its system, as images in work."""
     disk = load("make_boot_disk", "make-boot-disk.py")
     py = sys.executable
@@ -96,7 +105,7 @@ def build_system(efi_root, work, key):
     esp = os.path.join(work, "esp.img")
     run(py, os.path.join(HERE, "make_esp_image.py"), esp_tree, esp, str(ESP_MB))
     sys_tree = os.path.join(work, "system")
-    run(py, os.path.join(HERE, "make-root-tree.py"), efi_root, sys_tree, "--production")
+    run(py, os.path.join(HERE, "make-root-tree.py"), efi_root, sys_tree, "--production", *desktop)
     disk.write_manifest(esp, sys_tree)
     with open(os.path.join(sys_tree, "etc", "giano", "mounts"), "a", newline="\n") as f:
         f.write("LABEL=giano-data /home      ext4      rw                               required\n")
@@ -132,7 +141,7 @@ def main(argv):
     py = sys.executable
     work = tempfile.mkdtemp(prefix="vibeos-install-")
     try:
-        esp, system = build_system(efi_root, work, key)
+        esp, system = build_system(efi_root, work, key, desktop_of(argv))
 
         # The medium: a production root that carries both, and its own ESP.
         live_tree = os.path.join(work, "live")
