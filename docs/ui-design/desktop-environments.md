@@ -343,6 +343,19 @@ on the build machine over a real bus, someone outside the group included; `xfce-
 asks Xfce for Shut Down and wants the machine off. Sabotage `session-powerd.txt`. KDE
 Plasma will want more of logind than this: elogind, at DE4.
 
+**Logging in is graphic too** (2026-12-31). Where `/etc/giano/session` names a desktop,
+`login` draws its questions itself, the first boot's new passwords included
+(`user/login/screen.c`): one framebuffer of `/dev/dri/card0`, the console's font, and the
+console's keyboard. The terminal is asked at the same time, and is all there is where the
+screen cannot be taken. A greeter from a package was the alternative: another program to
+trust with the password, and a session of its own to draw one form.
+Then the screen says that the desktop is loading, until the compositor takes it; and
+`giano-splash` (`user/session/giano_splash.c`), which `giano-session` starts beside every
+graphic session, goes on with the same picture on the compositor's background layer, where
+the desktop's own background comes in front of it. Black is what is left between the two,
+a second and a half under QEMU; the picture costs the start two seconds in sixty.
+`xfce-test.py` looks for each of them, and types a wrong password first.
+
 What is missing and only said in the log: the accessibility bus, thumbnails, and
 suspending.
 
