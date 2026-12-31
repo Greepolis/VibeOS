@@ -318,23 +318,30 @@ def cores_now(monitor_path):
     return cores
 
 
-def moving(monitor_path, kernel, samples=4):
+def place(names, rip):
+    """Where a core is. A program's own code is not in the kernel's symbols, and its
+    address is all that says which of its loops goes round (WO-127)."""
+    name, where = names.get(rip, ("?", "?"))
+    return "0x%x" % rip if rip and name.startswith("?") else "%s@%s" % (name, where)
+
+
+def moving(monitor_path, kernel, samples=8):
     """Is the machine stopped, or going round?
 
     One look says where each core is and not whether it leaves: a core reading
     the disk for ever looks like one waiting for the disk. So the clock's tick
-    and each core's place, a few times half a second apart."""
+    and each core's place, a few times a quarter of a second apart."""
     lines, seen = [], []
     syms = kernel_symbols(kernel)
     for _ in range(samples):
         cores = cores_now(monitor_path)
         tick = read_words(monitor_path, syms["g_timer_ticks"], 1) if "g_timer_ticks" in syms else []
         seen.append((tick[0] if tick else 0, cores if isinstance(cores, list) else []))
-        time.sleep(0.5)
+        time.sleep(0.25)
     names = symbolize(kernel, [c["rip"] for _, cores in seen for c in cores if c["rip"]])
     for tick, cores in seen:
         lines.append("[WEDGE] tick=%d " % tick +
-                     " ".join("%d:%s@%s/%x" % ((c["num"],) + names.get(c["rip"], ("?", "?")) + (c["cr3"] or 0,))
+                     " ".join("%d:%s/%x" % (c["num"], place(names, c["rip"]), c["cr3"] or 0)
                               for c in cores))
     return lines
 

@@ -24,7 +24,9 @@ IFS='|' read -r -a expected_reasons <<< "$expected"
 for reason in "${expected_reasons[@]}"; do
   # A production invariant may be detected in the serial evidence even when
   # the boot harness also reports a later-stage wedge (for example, a file
-  # reference underflow can retire the self-test before its final marker).
+  # reference underflow can retire the self-test before its final marker). A boot
+  # that stops later never reaches the check that gives the reason its name, so
+  # the program's own line may be asked for as well (WO-127).
   if [ "$reason" = "file_put_underflow" ]; then
     if [ -f qemu-cli-serial.log ] &&
        grep -Eq '\[MBZ\] MUSTBEZERO total=0x0*[1-9a-f][0-9a-f]* first=file_put_underflow' qemu-cli-serial.log; then
@@ -34,6 +36,7 @@ for reason in "${expected_reasons[@]}"; do
   elif { [ -f qemu-cli-summary.txt ] && grep -Fq "$reason" qemu-cli-summary.txt; } ||
        { [ -f qemu-cli-serial.log ] && grep -Fq "$reason" qemu-cli-serial.log; }; then
     echo "DETECTED: production sabotage triggered $reason"
+    grep -ho 'verdict=guest_[a-z]*' qemu-cli-summary.txt 2>/dev/null | sort -u
     exit 1
   fi
 done
