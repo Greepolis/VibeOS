@@ -6,7 +6,7 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-30 open in 2 registers.
+31 open in 2 registers.
 
 ## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 20
 
@@ -33,7 +33,7 @@ is [next-steps.md](next-steps.md).
 | M-367 | (internal, 2026-12-29, one boot of eleven, three at a time) A parent read an exit status of 0 from a child that had exited with 3: `STRESS_FAIL: child exit ... | open - not explained. Ruled out by reading: a core that keeps old page tables ... |
 | M-412 | (issue #331, 2026-12-30) The signature covers the loader, the kernel and `INIT.ELF`: a root partition changed with the machine off is believed, and so is an ... | open: a design of its own - a signed hash tree over the read-only system slot, ... |
 
-## [Windows personality: open items](implementation_progress/windows_open_items.md) - 10
+## [Windows personality: open items](implementation_progress/windows_open_items.md) - 11
 
 | ID | What | Status |
 |---|---|---|
@@ -47,3 +47,4 @@ is [next-steps.md](next-steps.md).
 | WO-104 | GDI regions, mapping modes, graphics modes and paths are missing (gdi32:gdiobj, clipping, dc, mapping stop at CreateRectRgn, SetMapMode, SetGraphicsMode) | open |
 | WO-105 | Pattern and DIB brushes, ExtCreatePen, DIBs and DIB sections, palettes, fonts and ICM are missing, and nothing is drawn (gdi32:brush, pen, bitmap, path, ... | open |
 | WO-125 | No debug API: DebugActiveProcess, WaitForDebugEvent, ContinueDebugEvent and CREATE with DEBUG_PROCESS are missing, which is what `kernel32:debugger` is about ... | open: it needs NT's debug objects in the kernel, as job objects were |
+| WO-127 | hello.exe went round for ever once (2026-12-30, CI run 52841260344, a boot of the pipe-fault negative control, whose defect is in Linux pipes): after its ... | open: since 2026-12-31 the wedge report prints the address of a program's own ... |

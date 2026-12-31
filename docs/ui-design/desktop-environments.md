@@ -287,8 +287,20 @@ In the guest, `compositor-test.py session`: an ordinary user logs in, the window
 the screen, Ctrl+C does nothing to it, the session ends and login asks again; the
 second login's session fails twice and the shell answers.
 
-**Left of DE2**: the desktop in the images that are shipped, with a font; and
-Xwayland.
+**The font is the console's.** `scripts/make-desktop-font.py` makes a TrueType file of
+Spleen, a rectangle for each run of pixels, so the desktop needs no other font and is
+drawn as the console is. labwc is given it at twelve points, which are sixteen pixels:
+there it is exact, and `compositor-test.py` reads the window's title back from the
+screen, letter by letter.
+
+**The released images carry the desktop.** `make-vm-images-linux.sh` takes it from
+`GIANO_DESKTOP`, `make-install-image.py` and `make-update.py` from `--desktop`; the
+release builds it from the pinned sources and publishes those beside the images, since
+the programs are static. The nightly makes the same disk and logs in to it. A user
+still gets the shell until they ask: `labwc` in `~/.config/giano/session`, or in
+`/etc/giano/session` for everybody.
+
+**Left of DE2**: Xwayland.
 
 **Stopping at DE5 is a legitimate outcome.** GNOME is the most tightly bound to
 systemd of the three. If it needs an init system Giano OS does not intend to be,
