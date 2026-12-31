@@ -262,7 +262,7 @@ if [ -n "$A" ]; then
     done
     # The user's home, whose names are alike but for case, as in every /home:
     # 0x40000000 is +F, beside the extents every directory has.
-    U=$(sed -n '2s/:.*//p' "$A/passwd")
+    U=$(sed -n '/:x:1000:/s/:.*//p' "$A/passwd")    # by its number: accounts of the system's come first
     printf 'mkdir /%s\\nsif /%s mode 040700\\nsif /%s uid 1000\\nsif /%s gid 1000\\nsif /%s flags 0x40080000\\n' \\
         $U $U $U $U $U | debugfs -w -f - ${S}4 >/dev/null 2>&1
     e2fsck -fn ${S}2 >/dev/null 2>&1 || fail system_unclean

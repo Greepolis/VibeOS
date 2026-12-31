@@ -216,9 +216,12 @@ def main():
         assert t.ended() == 0
         assert open(called).read().split() == [d + "/dev/vdb", d + "/answers"], open(called).read()
         kept = {n: open(os.path.join(d, "kept", n)).read() for n in ("passwd", "group", "shadow")}
-        assert kept["passwd"].splitlines()[1] == "anna:x:1000:1000::/home/anna:/usr/bin/vsh", kept
-        assert kept["group"] == "root:x:0:\ninput:x:23:\nseat:x:24:anna\nvideo:x:27:anna\nanna:x:1000:\n", kept
-        for line, who, pw in zip(kept["shadow"].splitlines(), ("root", "anna"), ("correct horse", "battery staple")):
+        assert kept["passwd"].splitlines()[1:] == ["messagebus:x:81:81::/:/bin/false",
+                                                   "anna:x:1000:1000::/home/anna:/usr/bin/vsh"], kept
+        assert kept["group"] == "root:x:0:\ninput:x:23:\nseat:x:24:anna\nvideo:x:27:anna\nmessagebus:x:81:\nanna:x:1000:\n", kept
+        root, bus, anna = kept["shadow"].splitlines()
+        assert bus.startswith("messagebus:!:"), "somebody can log in as the message bus: " + bus
+        for line, who, pw in ((root, "root", "correct horse"), (anna, "anna", "battery staple")):
             name, h = line.split(":")[:2]
             salt = h.split("$")[2]
             want = subprocess.run(["openssl", "passwd", "-6", "-salt", salt, pw], capture_output=True,

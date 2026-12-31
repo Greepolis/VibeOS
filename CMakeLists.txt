@@ -429,6 +429,8 @@ if(VIBEOS_BUILD_TESTS)
         # Restart and Shut Down, asked over a real message bus (DE3).
         add_test(NAME vibeos-powerd COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/scripts/dev/verify-powerd.sh)
         set_tests_properties(vibeos-powerd PROPERTIES SKIP_RETURN_CODE 77)
+        # The guided installation's questions, three seconds: only CI asked them, after a push.
+        add_test(NAME vibeos-setup COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/scripts/dev/verify-setup.sh)
     endif()
 
     # Randomised torture for the memory manager, checked against a reference
