@@ -323,13 +323,14 @@ SEATD_VTBOUND=0 exec /usr/bin/seatd -g seat -l error
 
 # With packages that have it (DE3): the system's message bus, and the one service on it,
 # giano-powerd, which a desktop asks to turn the machine off or start it again. Whoever is
-# in group seat may; the bus's own rule for everybody else is no.
+# in group seat may; the bus's own rule for everybody else is no. What the bus says goes to
+# a file: login is asking for a password on the console just then.
 BUS_SERVICES = "system-bus /usr/lib/giano/system-bus 8 0\npower /usr/bin/giano-powerd 8 0\n"
 BUS_SCRIPT = """\
 #!/bin/sh
 mkdir -p /run/dbus
 /usr/bin/dbus-uuidgen --ensure=/etc/machine-id
-exec /usr/bin/dbus-daemon --config-file=/usr/share/dbus-1/system.conf --nofork --nopidfile
+exec /usr/bin/dbus-daemon --config-file=/usr/share/dbus-1/system.conf --nofork --nopidfile 2> /run/dbus/log
 """
 POWER_POLICY = """\
 <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
