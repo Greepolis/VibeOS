@@ -158,7 +158,7 @@ the GUI step, and belong to its plan once that is written.
 |---|---|---|
 | **DE0** Display and input, **done** 2026-12-29 | `/dev/dri/card0` with one connector, one CRTC and dumb buffers over the GOP framebuffer; evdev for PS/2 keyboard and mouse | A test program in the guest sets a mode, flips two dumb buffers and reads injected key and pointer events; the same program passes on Linux |
 | **DE1** First compositor, **done** 2026-12-30 | Minimal `/sys`, libudev-zero, libseat, cage and then labwc under pixman | A Wayland client commits a known pattern and it is read back; killing the client leaves the compositor running |
-| **DE2** Session selection | Session files, defaults, the failure path, Xwayland | Each of `text` and a bare labwc session starts from its setting; a session made to crash reaches the text console; an X11 client displays |
+| **DE2** Session selection, **done** 2026-12-31 | Session files, defaults, the failure path, Xwayland | Each of `text` and a bare labwc session starts from its setting; a session made to crash reaches the text console; an X11 client displays |
 | **DE3** Xfce | D-Bus, session services, the desktop on the F3 root | The session starts, a terminal opens and runs a command, the session logs out and returns cleanly |
 | **DE4** KDE Plasma | elogind, Mesa llvmpipe, Qt | The same scenario as DE3 |
 | **DE5** GNOME | Whatever DE4 left open, and its service dependencies | The same scenario as DE3, or a written decision not to support it |
@@ -243,10 +243,10 @@ Host tests `t_devnews`, `t_drm_prime` and the mapping's; sabotage `abi-devnews.t
 `abi-mmap-shown.txt`, `abi-drm-prime.txt`.
 
 **labwc is built here** (2026-12-30), by `scripts/dev/desktop-build.sh` from
-twenty-nine pinned sources (`desktop-sources.txt`, each held to its SHA-512): labwc
-0.8.4, wlroots 0.18, seatd and all they stand on, static against musl, without
-Xwayland, Mesa and libelogind. What goes on a disk is two programs and the files they
-read, 14 MB with libinput's quirks and the keyboard layouts. No library is loaded at
+forty-five pinned sources (`desktop-sources.txt`, each held to its SHA-512): labwc
+0.8.4, wlroots 0.18, seatd, Xwayland (since 2026-12-31) and all they stand on, static against musl, without
+Mesa and libelogind. What goes on a disk is four programs and the files they
+read, 19 MB with libinput's quirks and the keyboard layouts. No library is loaded at
 run time, so there is no dynamic loader to find and no version to match.
 `compositor-test.py built` boots it, looks for the client's window on the screen,
 kills the client and asks that labwc be there still; the nightly's *Desktop* job
@@ -300,7 +300,16 @@ the programs are static. The nightly makes the same disk and logs in to it. A us
 still gets the shell until they ask: `labwc` in `~/.config/giano/session`, or in
 `/etc/giano/session` for everybody.
 
-**Left of DE2**: Xwayland.
+**X11 programs run through Xwayland** (2026-12-31), which labwc starts when the first of
+them connects and which draws in memory, as the rest does. The keyboard's layout goes
+to it through `xkbcomp`, a program it runs. `compositor-test.py x11` has a client that
+speaks the protocol by itself (`tests/linux/x11_pattern.c`): its window and its title
+are read back from the screen, and labwc is there after the client is killed. Without
+Xwayland on the disk that test is red. wlroots keeps the path of Xwayland it finds
+while being built, which would have been the builder's: the script gives it the disk's,
+and refuses a program that names the builder's folder.
+
+**DE2 is done.** Next is DE3.
 
 **Stopping at DE5 is a legitimate outcome.** GNOME is the most tightly bound to
 systemd of the three. If it needs an init system Giano OS does not intend to be,
