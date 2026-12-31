@@ -35,6 +35,9 @@
 #ifndef SESSIONS_DIR
 #define SESSIONS_DIR "/usr/share/wayland-sessions"
 #endif
+#ifndef SPLASH
+#define SPLASH "/usr/lib/giano/splash"      /* that the desktop is loading (giano_splash.c) */
+#endif
 #define FAILS_WITHIN 30     /* seconds */
 /* <linux/kd.h>, which musl does not carry. */
 #define KDSKBMODE 0x4B45
@@ -188,12 +191,28 @@ static int last_line(const char *path, char *out, size_t cap) {
     return out[0] != 0;
 }
 
+/* Beside a session, and ended with it. Not being there is no reason to say anything. */
+static pid_t splash(void) {
+    const pid_t me = getpid(), pid = fork();
+
+    if (pid == 0) {
+        signal(SIGTERM, SIG_DFL);
+        signal(SIGHUP, SIG_DFL);
+        (void)prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() == me) {
+            execl(SPLASH, "giano-splash", (char *)0);
+        }
+        _exit(0);
+    }
+    return pid;
+}
+
 /* Runs it to its end. What it says goes to `log`, after what an earlier try said: the
  * screen is its own meanwhile. */
 static int once(char *argv[], const char *log) {
     int status = 0;
     sigset_t two, old;
-    pid_t pid, me;
+    pid_t pid, me, beside;
 
     /* Not between the fork and knowing the child: an end asked for then would be
      * passed on to nobody. */
@@ -226,12 +245,18 @@ static int once(char *argv[], const char *log) {
     }
     g_child = pid;
     sigprocmask(SIG_SETMASK, &old, 0);
+    beside = pid > 0 ? splash() : -1;
     if (pid < 0) {
         status = 0x7F00;
     }
     while (pid > 0 && waitpid(pid, &status, 0) < 0 && errno == EINTR) {
     }
     g_child = 0;
+    if (beside > 0) {
+        kill(beside, SIGTERM);
+        while (waitpid(beside, 0, 0) < 0 && errno == EINTR) {
+        }
+    }
     keyboard(1);
     return status;
 }

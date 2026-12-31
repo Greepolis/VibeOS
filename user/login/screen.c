@@ -21,16 +21,7 @@
 #include <unistd.h>
 
 #include "ask.h"
-#include "vibeos/font.h"
-
-#define GROUND 0x0A0B14u
-#define CARD 0x14162Au
-#define EDGE 0x2C3160u
-#define CYAN 0x19E3FFu
-#define PINK 0xFF4FA3u
-#define TEXT 0xE6E9FFu
-#define DIM 0x8A90B8u
-#define RED 0xFF6B6Bu
+#include "picture.h"
 
 #define CARD_W 560
 #define CARD_H 330
@@ -38,42 +29,12 @@
 #define FIELD_H 48
 #define CELLS 29           /* of a field, at twice the font's size */
 
-static int g_card = -1, g_w, g_h, g_active;
-static uint32_t g_fb, g_pitch, *g_px;
+static int g_card = -1, g_active;
+static picture_t g_pic;
+static uint32_t g_fb;
 static uint64_t g_size;
 static char g_first[64];        /* what the first field holds while the second is asked, */
 static size_t g_first_dots;     /* or how many dots: never a secret itself */
-
-static void fill(int x, int y, int w, int h, uint32_t colour) {
-    int i, k;
-
-    for (i = y < 0 ? 0 : y; i < y + h && i < g_h; i++) {
-        uint32_t *row = g_px + (size_t)i * (g_pitch / 4u);
-
-        for (k = x < 0 ? 0 : x; k < x + w && k < g_w; k++) {
-            row[k] = colour;
-        }
-    }
-}
-
-static void glyph(int x, int y, int scale, uint32_t cp, uint32_t colour) {
-    const uint8_t *rows = vibeos_font_glyph(cp);
-    int r, c;
-
-    for (r = 0; r < (int)VIBEOS_FONT_H_PX; r++) {
-        for (c = 0; c < (int)VIBEOS_FONT_W; c++) {
-            if ((rows[r] >> c) & 1) {
-                fill(x + c * scale, y + r * scale, scale, scale, colour);
-            }
-        }
-    }
-}
-
-static void words(int x, int y, int scale, const char *s, uint32_t colour) {
-    for (; *s; s++, x += (int)VIBEOS_FONT_W * scale) {
-        glyph(x, y, scale, (unsigned char)*s, colour);
-    }
-}
 
 /* What was drawn, onto the screen. */
 static void show(int x, int y, int w, int h) {
@@ -85,11 +46,11 @@ static void show(int x, int y, int w, int h) {
 }
 
 static int left(void) {
-    return (g_w - CARD_W) / 2;
+    return (g_pic.w - CARD_W) / 2;
 }
 
 static int top(void) {
-    return (g_h - CARD_H) / 2 + 40;
+    return picture_top(&g_pic);
 }
 
 static int field_y(int n) {
@@ -97,9 +58,9 @@ static int field_y(int n) {
 }
 
 void screen_close(void) {
-    if (g_px) {
-        (void)munmap(g_px, g_size);
-        g_px = 0;
+    if (g_pic.px) {
+        (void)munmap(g_pic.px, g_size);
+        g_pic.px = 0;
     }
     if (g_card >= 0) {
         close(g_card);          /* its framebuffer goes with it, and the console is back */
@@ -128,18 +89,18 @@ static int take(void) {
     if (ioctl(g_card, DRM_IOCTL_MODE_GETCONNECTOR, &con) != 0 || con.count_modes < 1 || con.count_modes > 64) {
         return 0;
     }
-    g_w = modes[0].hdisplay;
-    g_h = modes[0].vdisplay;
-    if (g_w < 640 || g_h < 480) {
+    g_pic.w = modes[0].hdisplay;
+    g_pic.h = modes[0].vdisplay;
+    if (g_pic.w < 640 || g_pic.h < 480) {
         return 0;               /* no room for the card */
     }
-    c.width = f.width = (uint32_t)g_w;
-    c.height = f.height = (uint32_t)g_h;
+    c.width = f.width = (uint32_t)g_pic.w;
+    c.height = f.height = (uint32_t)g_pic.h;
     if (ioctl(g_card, DRM_IOCTL_MODE_CREATE_DUMB, &c) != 0) {
         return 0;
     }
     m.handle = f.handle = c.handle;
-    f.pitch = g_pitch = c.pitch;
+    f.pitch = g_pic.pitch = c.pitch;
     if (ioctl(g_card, DRM_IOCTL_MODE_MAP_DUMB, &m) != 0) {
         return 0;
     }
@@ -147,9 +108,9 @@ static int take(void) {
     if (px == MAP_FAILED) {
         return 0;
     }
-    g_px = px;
+    g_pic.px = px;
     g_size = c.size;
-    fill(0, 0, g_w, g_h, GROUND);
+    picture_fill(&g_pic, 0, 0, g_pic.w, g_pic.h, GROUND);
     if (ioctl(g_card, DRM_IOCTL_MODE_ADDFB, &f) != 0) {
         return 0;
     }
@@ -193,8 +154,8 @@ static void field(int n, const char *value, size_t dots) {
     const int on = n == g_active;
     size_t len = value ? strlen(value) : dots, i;
 
-    fill(x, y, w, FIELD_H, on ? CYAN : EDGE);
-    fill(x + 2, y + 2, w - 4, FIELD_H - 4, GROUND);
+    picture_fill(&g_pic, x, y, w, FIELD_H, on ? CYAN : EDGE);
+    picture_fill(&g_pic, x + 2, y + 2, w - 4, FIELD_H - 4, GROUND);
     if (len > CELLS - 1) {
         value = value ? value + (len - (CELLS - 1)) : 0;
         len = CELLS - 1;
@@ -203,13 +164,13 @@ static void field(int n, const char *value, size_t dots) {
         const int at = x + 12 + (int)i * 16;
 
         if (value) {
-            glyph(at, y + 8, 2, (unsigned char)value[i] < 0x80 ? (unsigned char)value[i] : '?', TEXT);
+            picture_glyph(&g_pic, at, y + 8, 2, (unsigned char)value[i] < 0x80 ? (unsigned char)value[i] : '?', TEXT);
         } else {
-            fill(at + 3, y + 19, 10, 10, TEXT);
+            picture_fill(&g_pic, at + 3, y + 19, 10, 10, TEXT);
         }
     }
     if (on) {
-        fill(x + 12 + (int)len * 16, y + 10, 3, 28, CYAN);
+        picture_fill(&g_pic, x + 12 + (int)len * 16, y + 10, 3, 28, CYAN);
     }
     show(x, y, w, FIELD_H);
 }
@@ -217,34 +178,26 @@ static void field(int n, const char *value, size_t dots) {
 void screen_message(const char *message) {
     const int x = left() + PAD, y = top() + CARD_H - 34;
 
-    fill(x, y, CARD_W - 2 * PAD, 16, CARD);
-    words(x, y, 1, message ? message : "", RED);
+    picture_fill(&g_pic, x, y, CARD_W - 2 * PAD, 16, CARD);
+    picture_words(&g_pic, x, y, 1, message ? message : "", RED);
     show(x, y, CARD_W - 2 * PAD, 16);
-}
-
-static void ground(void) {
-    const int x = g_w / 2 - 4 * 32, y = top() - 110;
-
-    fill(0, 0, g_w, g_h, GROUND);
-    words(x, y, 4, "Giano", CYAN);
-    words(x + 6 * 32, y, 4, "OS", PINK);
 }
 
 void screen_form(const char *title, const char *label0, const char *label1, const char *message) {
     const int x = left(), y = top();
 
-    ground();
-    fill(x, y, CARD_W, CARD_H, EDGE);
-    fill(x + 1, y + 1, CARD_W - 2, CARD_H - 2, CARD);
-    fill(x, y, CARD_W, 3, CYAN);
-    words(x + PAD, y + 14, 1, title, DIM);
-    words(x + PAD, field_y(0) - 20, 1, label0, TEXT);
-    words(x + PAD, field_y(1) - 20, 1, label1, TEXT);
+    picture_ground(&g_pic);
+    picture_fill(&g_pic, x, y, CARD_W, CARD_H, EDGE);
+    picture_fill(&g_pic, x + 1, y + 1, CARD_W - 2, CARD_H - 2, CARD);
+    picture_fill(&g_pic, x, y, CARD_W, 3, CYAN);
+    picture_words(&g_pic, x + PAD, y + 14, 1, title, DIM);
+    picture_words(&g_pic, x + PAD, field_y(0) - 20, 1, label0, TEXT);
+    picture_words(&g_pic, x + PAD, field_y(1) - 20, 1, label1, TEXT);
     g_active = 0;
     field(0, "", 0);
     field(1, "", 0);
     screen_message(message);
-    show(0, 0, g_w, g_h);
+    show(0, 0, g_pic.w, g_pic.h);
 }
 
 /* Characters, not bytes: one dot a key, whatever the key is. */
@@ -339,14 +292,12 @@ int screen_ask(int n, const char *prompt, int secret, char *buf, size_t cap) {
 }
 
 void screen_loading(int until) {
-    static const char text[] = "Loading the desktop";
     struct pollfd p = {.fd = until, .events = POLLIN};
     struct drm_mode_card_res res = {0};
     uint32_t crtcs[8];
 
-    ground();
-    words((g_w - (int)(sizeof(text) - 1) * 16) / 2, top() + 40, 2, text, TEXT);
-    show(0, 0, g_w, g_h);
+    picture_loading(&g_pic);
+    show(0, 0, g_pic.w, g_pic.h);
     /* The desktop can take the screen from here on, and this draws no more: only who
      * holds it may. */
     (void)ioctl(g_card, DRM_IOCTL_DROP_MASTER, 0);

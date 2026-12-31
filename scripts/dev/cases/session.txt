@@ -54,6 +54,8 @@
 
 ### a session outlives the program that runs it
 --- old
+         * would keep the screen and the next login's keyboard. */
         (void)prctl(PR_SET_PDEATHSIG, SIGTERM);
 +++ new
+         * would keep the screen and the next login's keyboard. */
         (void)0;

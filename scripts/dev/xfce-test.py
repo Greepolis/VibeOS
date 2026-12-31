@@ -151,13 +151,14 @@ def panel_shown(path):
 
 
 def wallpaper_shown(path):
-    """The lowest rows, where there is no icon and no window, are not black."""
+    """The lowest rows, where there is no icon and no window, are not black, nor the
+    dark ground of the picture that says it is loading."""
     try:
         with open(path, "rb") as f:
             low = f.read()[-1280 * 3 * 20:]
     except OSError:
         return False
-    return sum(1 for b in low if b > 8) * 4 > len(low)
+    return sum(1 for b in low if b > 0x20) * 4 > len(low)
 
 
 def nap(m, seconds):
@@ -197,6 +198,8 @@ def session(c, m, shot):
     m.expect("Login incorrect", 60)
     drawn(m, shot, "refused", (b"\xff\x6b\x6b",))
     c.log_in(m)
+    began = time.monotonic()
+    drawn(m, shot, "loading", (b"\x19\xe3\xff" * 100,))      # giano-splash: only its picture has a bar
     m.expect("XF_UP", 180)
     end = time.monotonic() + 120
     while not (panel_shown(shot) and wallpaper_shown(shot)):
@@ -204,6 +207,7 @@ def session(c, m, shot):
             raise RuntimeError("the %s is not on the screen" % ("wallpaper" if panel_shown(shot) else "panel"))
         m.monitor.sendall(b"screendump %s\n" % shot.encode())
         nap(m, 2)
+    print("xfce-up=%ds" % (time.monotonic() - began))
     m.monitor.sendall(b"sendkey meta_l-ret\n")          # what Xfce's own labwc settings open it with
     m.expect("XF_TERMINAL", 120)
     nap(m, 5)                                          # its window takes the keyboard
@@ -218,7 +222,7 @@ def session(c, m, shot):
     m.expect("XF_LEFT", 60)
     m.expect("XF_ALL", 10)
     left = set(re.search(r"XF_LEFT(.*?)XF_ALL", m.text, re.S).group(1).split())
-    ours = {"giano-session", "sh", "ps", "sed", "exe"}      # exe: the sed, before BusyBox has named itself
+    ours = {"giano-session", "splash", "sh", "ps", "sed", "exe"}      # exe: the sed, before BusyBox has named itself
     if not left or left - ours:
         raise RuntimeError("still running after the logout: %s" % sorted(left))
     c.log_in(m)

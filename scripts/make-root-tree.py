@@ -86,6 +86,7 @@ SYSTEM_PROGRAMS = {
     "BCTL.ELF": "usr/bin/giano-bootctl",
     "SETUP.ELF": "usr/bin/giano-setup",
     "SESSION.ELF": "usr/bin/giano-session",
+    "SPLASH.ELF": "usr/lib/giano/splash",
     "POWERD.ELF": "usr/bin/giano-powerd",
     "VERIFY.ELF": "usr/bin/giano-verify",
     "INIT.ELF": "usr/lib/giano/init",
