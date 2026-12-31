@@ -1,0 +1,10 @@
+# /proc's names are not locked (M-427), in tests/kernel/kernel_tests.c.
+#
+# Target source: kernel/fs/vfs.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/fs/vfs.c scripts/dev/cases/vfs-names-by-kernel.txt
+
+### every mount's names are held
+--- old
+    if (g_mlock && !mnt->ops->names_by_kernel) {
++++ new
+    if (g_mlock) {

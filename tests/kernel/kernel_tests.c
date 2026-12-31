@@ -21,6 +21,7 @@
 #include "vibeos/fat_chain.h"
 #include "vibeos/blockdev.h"
 #include "vibeos/partition.h"
+#include "vibeos/procfs.h"
 #include "vibeos/acl.h"
 #include "vibeos/ext2.h"
 #include "vibeos/mbz.h"
@@ -8549,9 +8550,14 @@ static int test_vfs_serializes(void) {
     ops.serialize = 0;
     g_vl_taken = 0;
     (void)vibeos_fs_lookup(&m, "/a", &n);
+    /* Nor are names held that nobody changes through here, /proc's (M-427). */
+    ops.names_by_kernel = 1;
+    g_vl_names_taken = 0;
+    ok = vibeos_fs_unlink(&m, "/c") == 0 && g_vl_names_taken == 0 && vibeos_procfs_ops()->names_by_kernel;
+    ops.names_by_kernel = 0;
     vibeos_fs_set_mount_lock(0, 0);
-    if (g_vl_taken != 0) {
-        fprintf(stderr, "FAIL:vfs_serializes a driver that did not ask was locked\n");
+    if (g_vl_taken != 0 || !ok) {
+        fprintf(stderr, "FAIL:vfs_serializes a driver that did not ask was locked%s\n", ok ? "" : ", its names");
         return 1;
     }
     /* A copy of a mount carries a lock of its own, so two callers would be

@@ -315,14 +315,14 @@ static int names_enter(vibeos_fsmount_t *mnt) {
     if (!fs_count(mnt)) {
         return 0;
     }
-    if (g_mlock) {
+    if (g_mlock && !mnt->ops->names_by_kernel) {
         g_mlock(&mnt->names_word);
     }
     return 1;
 }
 
 static void names_leave(vibeos_fsmount_t *mnt) {
-    if (g_munlock) {
+    if (g_munlock && !mnt->ops->names_by_kernel) {
         g_munlock(&mnt->names_word);
     }
     __atomic_sub_fetch(&mnt->inflight, 1u, __ATOMIC_ACQ_REL);

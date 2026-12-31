@@ -1448,6 +1448,7 @@ static const vibeos_fs_ops_t g_procfs_ops = {
     .list_from = pf_list_from,
     .readlink = pf_readlink,
     .statfs = pf_statfs,
+    .names_by_kernel = 1,
 };
 
 uint32_t vibeos_procfs_node_pid(const vibeos_fsmount_t *mnt, uint64_t node) {

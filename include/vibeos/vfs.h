@@ -281,6 +281,13 @@ typedef struct {
      * read that waits for input would hold the volume meanwhile - nor needed
      * by one that locks itself. */
     int serialize;
+
+    /* Set by a filesystem whose names nobody changes through here: they are
+     * the kernel's own, and come and go whoever holds the lock on a mount's
+     * names. So it is not taken for one: /proc asks about a process for each
+     * name, that may wait for the process's memory, and a holder of a mount's
+     * lock keeps its core meanwhile (M-427). */
+    int names_by_kernel;
 } vibeos_fs_ops_t;
 
 typedef struct {
