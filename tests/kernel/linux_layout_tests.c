@@ -428,11 +428,13 @@ int test_linux_layout(void) {
     FIELD(linux_flock_t, struct flock, l_len);
     FIELD(linux_flock_t, struct flock, l_pid);
 
+    /* getdents, whose record no header has: the host's kernel is asked */
     HOST_FIELD(linux_dirent_t, d_ino);
     HOST_FIELD(linux_dirent_t, d_off);
     HOST_FIELD(linux_dirent_t, d_reclen);
     HOST_FIELD(linux_dirent_t, d_name);
 
+    /* the locks that belong to an open file, and what a lock may be */
     CONST(LINUX_F_OFD_GETLK, F_OFD_GETLK);
     CONST(LINUX_F_OFD_SETLK, F_OFD_SETLK);
     CONST(LINUX_F_OFD_SETLKW, F_OFD_SETLKW);
@@ -462,6 +464,7 @@ int test_linux_layout(void) {
     CONST(VIBEOS_ETIMEDOUT, ETIMEDOUT);
     CONST(VIBEOS_EAFNOSUPPORT, EAFNOSUPPORT);
 
+    /* mmap */
     CONST(LINUX_MAP_SHARED, MAP_SHARED);
     CONST(LINUX_MAP_PRIVATE, MAP_PRIVATE);
     CONST(LINUX_MAP_SHARED_VALIDATE, MAP_SHARED_VALIDATE);
@@ -544,6 +547,7 @@ int test_linux_layout(void) {
     CONST(LINUX_MS_SYNC, MS_SYNC);
     CONST(VIBEOS_ENODEV, ENODEV);
 
+    /* poll and select */
     SIZE(linux_pollfd_t, struct pollfd);
     FIELD(linux_pollfd_t, struct pollfd, fd);
     FIELD(linux_pollfd_t, struct pollfd, events);
@@ -563,6 +567,7 @@ int test_linux_layout(void) {
     SIZE(linux_fd_set_t, __kernel_fd_set);
     FIELD(linux_fd_set_t, __kernel_fd_set, fds_bits);
 
+    /* TCGETS and TCSETS */
     SIZE(linux_termios_t, struct termios);
     FIELD(linux_termios_t, struct termios, c_iflag);
     FIELD(linux_termios_t, struct termios, c_oflag);
@@ -696,6 +701,7 @@ int test_linux_layout(void) {
     FIELD(linux_drm_map_dumb_t, struct drm_mode_map_dumb, handle);
     FIELD(linux_drm_map_dumb_t, struct drm_mode_map_dumb, pad);
     FIELD(linux_drm_map_dumb_t, struct drm_mode_map_dumb, offset);
+    /* a framebuffer, as the first request and the second describe it */
     SIZE(linux_drm_fb_cmd_t, struct drm_mode_fb_cmd);
     FIELD(linux_drm_fb_cmd_t, struct drm_mode_fb_cmd, fb_id);
     FIELD(linux_drm_fb_cmd_t, struct drm_mode_fb_cmd, width);
@@ -847,6 +853,7 @@ int test_linux_layout(void) {
     LIBC_SFIELD(linux_input_id_t, input_id, product);
     LIBC_SFIELD(linux_input_id_t, input_id, version);
 
+    /* a terminal's requests */
     CONST(LINUX_TCGETS, TCGETS);
     CONST(LINUX_TCSETS, TCSETS);
     CONST(LINUX_TCSETSW, TCSETSW);
@@ -908,10 +915,12 @@ int test_linux_layout(void) {
     CONST(VIBEOS_TTY_VMIN, VMIN);
     SIZE(vibeos_tty_modes_t, struct termios);
 
+    /* prlimit64 */
     SIZE(linux_rlimit64_t, struct rlimit64);
     FIELD(linux_rlimit64_t, struct rlimit64, rlim_cur);
     FIELD(linux_rlimit64_t, struct rlimit64, rlim_max);
 
+    /* rt_sigaction */
     SIZE(linux_sigaction_t, struct sigaction);
     FIELD(linux_sigaction_t, struct sigaction, sa_handler);
     FIELD(linux_sigaction_t, struct sigaction, sa_flags);
@@ -1014,6 +1023,7 @@ int test_linux_layout(void) {
     CONST(LINUX_FPX_SW_OFFSET, offsetof(struct _fpstate_64, sw_reserved));
     CONST(LINUX_UC_STRICT_RESTORE_SS, UC_STRICT_RESTORE_SS);
 
+    /* getdents64, by the C library's structure */
     LIBC_FIELD(linux_dirent64_t, d_ino);
     LIBC_FIELD(linux_dirent64_t, d_off);
     LIBC_FIELD(linux_dirent64_t, d_reclen);
