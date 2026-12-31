@@ -68,6 +68,17 @@
     }
     ks_unlock(&g_pty_table_lock);
 
+### a packet has no byte saying what it is
+--- old
+        n = head = p->packet && ring_used(&p->out) > 0u ? 1u : 0u;
++++ new
+        n = head = 0u;
+
+### a new pair keeps the last one's packet mode
+--- old
+    g_pty[i].packet = 0;
++++ new
+
 ### one user can take every pair
 --- old
         i = euid != 0u && mine >= PTY_PER_USER ? PTY_MAX : 0u;

@@ -442,6 +442,43 @@ static int src_next_fd(uint32_t pid, uint32_t from, uint32_t *fd) {
     return r;
 }
 
+static int src_fdinfo(uint32_t pid, uint32_t fd, vibeos_procfs_fdinfo_t *out) {
+    vibeos_procstate_t *ps;
+    vibeos_file_t *f;
+    int s;
+
+    ks_lock(ks_sched_lock(), __func__);
+    s = src_owner(pid);
+    ps = s >= 0 ? linux_ps_hold(s) : 0;
+    ks_unlock(ks_sched_lock());
+    if (!ps) {
+        return -VIBEOS_ESRCH;
+    }
+    ks_lock(&ps->files_lock, __func__);
+    f = vibeos_fdtable_get(&ps->files, fd);
+    if (f) {
+        vibeos_file_get(f);
+        out->pos = __atomic_load_n(&f->pos, __ATOMIC_RELAXED);
+        out->flags = __atomic_load_n(&f->flags, __ATOMIC_ACQUIRE) & ~VIBEOS_O_CLOEXEC;
+        if (vibeos_fdtable_flags(&ps->files, fd) & VIBEOS_FD_CLOEXEC) {
+            out->flags |= VIBEOS_O_CLOEXEC;
+        }
+    }
+    ks_unlock(&ps->files_lock);
+    ks_procstate_put(ps);
+    if (!f) {
+        return -VIBEOS_ENOENT;
+    }
+    out->is_pidfd = f->ops == &vibeos_fops_pidfd;
+    if (out->is_pidfd) {
+        ks_lock(ks_sched_lock(), __func__);
+        out->pid = vibeos_pidfd_slot(f) >= 0 ? (int64_t)f->proc_pid : -1;
+        ks_unlock(ks_sched_lock());
+    }
+    vibeos_file_put(f);
+    return 0;
+}
+
 /* The names maps gives a region, each as long as the field it is copied into:
  * the copy loop reads up to that length, and gcc, which unrolls it, cannot
  * see that it stops at the terminator of a shorter literal. */
@@ -598,6 +635,7 @@ void linux_procfs_bind(vibeos_procfs_t *pf) {
     pf->futexes = linux_futex_events;
     pf->link = src_link;
     pf->next_fd = src_next_fd;
+    pf->fdinfo = src_fdinfo;
     pf->maps = src_maps;
     pf->uptime_ms = src_uptime_ms;
     pf->cpu_time = src_cpu_time;

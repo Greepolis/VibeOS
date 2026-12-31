@@ -2679,6 +2679,19 @@ static long linux_sys_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {
             }
             break;
         }
+        case VIBEOS_IOCTL_GPTPEER: {
+            vibeos_file_t *peer;
+
+            if (f->ops != &vibeos_fops_ptmx) {
+                r = -VIBEOS_ENOTTY;
+                break;
+            }
+            peer = vibeos_pty_open_peer(f, (uint32_t)arg, &r);
+            if (peer) {
+                r = linux_fd_install(peer, (arg & VIBEOS_O_CLOEXEC) ? VIBEOS_FD_CLOEXEC : 0u, 0);
+            }
+            break;
+        }
         case LINUX_FS_IOC_GETFLAGS:
         case LINUX_FS_IOC32_GETFLAGS:
         case LINUX_FS_IOC_SETFLAGS:
@@ -2744,8 +2757,12 @@ static long linux_sys_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {
                  * inside the argument's structure are still the type's to
                  * judge. */
                 const uint32_t dir = r32 >> 30, size = (r32 >> 16) & 0x3FFFu;
+                /* TIOCPKT is older than that numbering, and takes an int. */
+                const int pkt_bad = r32 == VIBEOS_IOCTL_PKT && !linux_ioctl_arg(arg, sizeof(v), 0);
 
-                if (dir != 0u && size != 0u && r32 != VIBEOS_IOCTL_EVIOCGRAB && r32 != VIBEOS_IOCTL_EVIOCREVOKE &&
+                if (pkt_bad) {
+                    r = -VIBEOS_EFAULT;
+                } else if (dir != 0u && size != 0u && r32 != VIBEOS_IOCTL_EVIOCGRAB && r32 != VIBEOS_IOCTL_EVIOCREVOKE &&
                     !linux_ioctl_arg(arg, size, (dir & 2u) != 0u)) {
                     r = -VIBEOS_EFAULT;
                 } else {

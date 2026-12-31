@@ -2,7 +2,7 @@
 # (external review 2026-10-07), proved by t_inotify_ltp in
 # tests/kernel/linux_abi_tests.c.
 #
-#  1. a process may take every instance. Expect "a third instance is past one
+#  1. a process may take every instance. Expect "a ninth instance is past one
 #     process's share: EMFILE".
 #  2. a process may take every watch. Expect "and watches stop at its share:
 #     ENOSPC".

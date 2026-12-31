@@ -31,6 +31,9 @@
 #define VIBEOS_IOCTL_GSID 0x5429u    /* TIOCGSID: whose it is                      */
 #define VIBEOS_IOCTL_GPTN 0x80045430u    /* TIOCGPTN: a master's slave number       */
 #define VIBEOS_IOCTL_SPTLCK 0x40045431u  /* TIOCSPTLCK: lock or unlock the slave    */
+#define VIBEOS_IOCTL_PKT 0x5420u         /* TIOCPKT: packet mode, on or off (an int) */
+#define VIBEOS_IOCTL_GPKT 0x80045438u    /* TIOCGPKT: is it on?                      */
+#define VIBEOS_IOCTL_GPTPEER 0x5441u     /* TIOCGPTPEER: the slave, by its master    */
 /* And a disk's (F3 step 4), as e2fsprogs asks them. */
 #define VIBEOS_IOCTL_BLKROGET 0x125Eu        /* read-only? an int                  */
 #define VIBEOS_IOCTL_BLKRRPART 0x125Fu       /* read the partition table again     */
@@ -113,6 +116,8 @@ extern const vibeos_file_ops_t vibeos_fops_ptmx;
 extern const vibeos_file_ops_t vibeos_fops_pts;
 vibeos_file_t *vibeos_pty_open_master(uint32_t flags, long *err);
 vibeos_file_t *vibeos_pty_open_slave(uint32_t n, uint32_t flags, uint32_t rdev, long *err);
+/* The slave of an open master, opened without its name (TIOCGPTPEER). */
+vibeos_file_t *vibeos_pty_open_peer(const vibeos_file_t *master, uint32_t flags, long *err);
 uint32_t vibeos_pty_master_pending(const vibeos_file_t *f);
 void vibeos_pty_reset(void);
 

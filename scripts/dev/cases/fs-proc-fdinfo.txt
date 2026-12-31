@@ -1,0 +1,16 @@
+# /proc/<pid>/fdinfo, broken. Caught by t_procfs in
+# tests/kernel/linux_abi_tests.c.
+#
+# Target source: kernel/abi/linux/procsrc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/linux/procsrc.c scripts/dev/cases/fs-proc-fdinfo.txt build-gcc-Release
+
+### a descriptor's close-on-exec is not said
+--- old
+            out->flags |= VIBEOS_O_CLOEXEC;
++++ new
+
+### a pidfd names nobody
+--- old
+    out->is_pidfd = f->ops == &vibeos_fops_pidfd;
++++ new
+    out->is_pidfd = 0;

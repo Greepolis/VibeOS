@@ -734,7 +734,7 @@ static void pf_p_mounts(const vibeos_procfs_t *pf, const vibeos_procfs_proc_t *p
 
 #define PF_E_FILE  0u
 #define PF_E_LINK  1u
-#define PF_E_DIR   2u   /* fd/: a link per descriptor */
+#define PF_E_DIR   2u   /* fd/: a link per descriptor; fdinfo/, whose `link` is 1: a file */
 #define PF_E_TASKS 3u   /* task/: a directory per thread */
 
 typedef struct {
@@ -752,6 +752,8 @@ static const pf_pid_entry_t g_pid_files[] = {
     {"cwd", PF_E_LINK, 0777u, VIBEOS_PROCFS_LINK_CWD, 0, 1},
     {"exe", PF_E_LINK, 0777u, VIBEOS_PROCFS_LINK_EXE, 0, 1},
     {"fd", PF_E_DIR, 0500u, 0, 0, 0},
+    /* 0500 as fd, where Linux has 0555 and asks may_inspect at the listing. */
+    {"fdinfo", PF_E_DIR, 0500u, 1u, 0, 0},
     {"futexlog", PF_E_FILE, 0400u, 0, pf_p_futexlog, 1},
     {"maps", PF_E_FILE, 0444u, 0, pf_p_maps, 1},
     {"mounts", PF_E_FILE, 0444u, 0, pf_p_mounts, 0},
@@ -775,6 +777,7 @@ static const pf_pid_entry_t g_pid_files[] = {
 #define PF_K_PID     5u   /* a process's directory */
 #define PF_K_ENTRY   6u   /* g_pid_files[arg] in it */
 #define PF_K_FD      7u   /* descriptor arg's link in its fd directory */
+#define PF_K_FDINFO  8u   /* and its file in fdinfo */
 #define PF_ID(kind, arg, pid) (((uint64_t)(pid) << 32) | ((uint64_t)(arg) << 8) | (uint64_t)(kind))
 
 typedef struct {
@@ -922,7 +925,7 @@ static int pf_parse(const vibeos_procfs_t *pf, const char *path, pf_where_t *w) 
                 if (!pf->next_fd || pf->next_fd(pid, fd, &got) != 0 || got != fd) {
                     return -VIBEOS_ENOENT;
                 }
-                w->kind = PF_K_FD;
+                w->kind = g_pid_files[i].link ? PF_K_FDINFO : PF_K_FD;
                 w->arg = fd;
                 return 0;
             }
@@ -957,6 +960,33 @@ static int pf_parse(const vibeos_procfs_t *pf, const char *path, pf_where_t *w) 
     return -VIBEOS_ENOENT;
 }
 
+/* A descriptor of the process, in Linux's words. The bus daemon finds who a
+ * pidfd it was handed names by reading "Pid:" here. */
+static int pf_fdinfo(const vibeos_procfs_t *pf, uint32_t pid, uint32_t fd, pf_out_t *o) {
+    vibeos_procfs_fdinfo_t info = {0, 0, 0, 0};
+    int r = pf->fdinfo ? pf->fdinfo(pid, fd, &info) : -VIBEOS_ENOENT, bit;
+
+    if (r != 0) {
+        return r;
+    }
+    pf_tag_u(o, "pos", info.pos);
+    pf_str(o, "flags:\t0");
+    for (bit = 30; bit > 0 && (info.flags >> bit) == 0u; bit -= 3) {
+    }
+    for (; bit >= 0; bit -= 3) {
+        pf_char(o, (char)('0' + ((info.flags >> bit) & 7u)));
+    }
+    pf_char(o, '\n');
+    if (info.is_pidfd) {
+        pf_tag(o, "Pid");
+        pf_i(o, info.pid);
+        pf_str(o, "\nNSpid:\t");
+        pf_i(o, info.pid);
+        pf_char(o, '\n');
+    }
+    return 0;
+}
+
 /* The text of a file the parse found, through `o`; -ESRCH if its process has
  * gone since. */
 static int pf_generate(const vibeos_procfs_t *pf, pf_where_t *w, pf_out_t *o) {
@@ -967,6 +997,9 @@ static int pf_generate(const vibeos_procfs_t *pf, pf_where_t *w, pf_out_t *o) {
     if (w->kind == PF_K_ENTRY && g_pid_files[w->arg].type == PF_E_FILE) {
         g_pid_files[w->arg].text(pf, &w->p, o);
         return 0;
+    }
+    if (w->kind == PF_K_FDINFO) {
+        return pf_fdinfo(pf, w->pid, w->arg, o);
     }
     return -VIBEOS_EINVAL;
 }
@@ -1023,6 +1056,9 @@ static int pf_lookup(void *fs, const char *path, vibeos_fs_node_t *out) {
             out->nlink = out->is_dir ? 2u : 1u;
             break;
         }
+        case PF_K_FDINFO:
+            out->mode = VIBEOS_S_IFREG | 0444u;
+            break;
         default:   /* PF_K_FD */
             out->mode = VIBEOS_S_IFLNK | 0700u;
             break;
@@ -1034,6 +1070,7 @@ static long pf_read_at(void *fs, const vibeos_fs_node_t *node, uint64_t off, voi
     const vibeos_procfs_t *pf = (const vibeos_procfs_t *)fs;
     pf_where_t w;
     pf_out_t o;
+    int r;
 
     w.kind = (uint32_t)(node->id & 0xffu);
     w.arg = (uint32_t)((node->id >> 8) & 0xffffffu);
@@ -1054,6 +1091,10 @@ static long pf_read_at(void *fs, const vibeos_fs_node_t *node, uint64_t off, voi
                 return deny;   /* another user's maps: Linux's EACCES */
             }
         }
+    } else if (w.kind == PF_K_FDINFO) {
+        if (pf->may_inspect && (r = pf->may_inspect(w.pid)) != 0) {
+            return r;
+        }
     } else if (w.kind != PF_K_FILE || w.arg >= pf_files(pf)) {
         return -VIBEOS_EINVAL;
     }
@@ -1061,8 +1102,8 @@ static long pf_read_at(void *fs, const vibeos_fs_node_t *node, uint64_t off, voi
     o.cap = len;
     o.skip = off;
     o.len = 0;
-    if (pf_generate(pf, &w, &o) != 0) {
-        return -VIBEOS_EINVAL;
+    if ((r = pf_generate(pf, &w, &o)) != 0) {
+        return r;
     }
     if (o.len <= off) {
         return 0;
@@ -1267,7 +1308,7 @@ static int pf_list(void *fs, const char *path, uint32_t index, char *name, uint3
         }
         return 0;
     }
-    /* fd/: one link for each open descriptor, found from the one after the
+    /* fd/ and fdinfo/: one entry for each open descriptor, found from the one after the
      * last, so a descriptor closed meanwhile is skipped rather than repeated. */
     if (w.kind == PF_K_ENTRY && g_pid_files[w.arg].type == PF_E_DIR) {
         uint32_t fd = 0, at = 0;

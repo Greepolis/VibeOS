@@ -26,8 +26,10 @@
  *                   Linux's file for it, and what /etc/resolv.conf links to
  *   self            a link to the asking process's directory
  *   <pid>/          one per process: stat, statm, status, cmdline, comm,
- *                   maps, mounts, the links exe, cwd and root, and fd/ - a
- *                   link per open descriptor, to what it was opened as
+ *                   maps, mounts, the links exe, cwd and root, fd/ - a
+ *                   link per open descriptor, to what it was opened as -
+ *                   and fdinfo/, a file for each: pos, flags, and the process
+ *                   a pidfd names (no mnt_id or ino)
  *   <pid>/task/     a directory per thread, each the same as <tid>/ - which
  *                   exists for every thread, as on Linux, and is not listed
  *
@@ -106,6 +108,14 @@ typedef struct {
     char op;
 } vibeos_procfs_futex_t;
 
+/* A descriptor, for fdinfo/<fd>. */
+typedef struct {
+    uint64_t pos;
+    uint32_t flags;               /* the open's, with O_CLOEXEC if the descriptor has it */
+    int is_pidfd;
+    int64_t pid;                  /* a pidfd's process; -1 once it was reaped */
+} vibeos_procfs_fdinfo_t;
+
 /* The links a process directory has besides its descriptors. */
 #define VIBEOS_PROCFS_LINK_EXE  0u
 #define VIBEOS_PROCFS_LINK_CWD  1u
@@ -177,6 +187,8 @@ typedef struct {
     long (*link)(uint32_t pid, uint32_t which, uint32_t fd, char *buf, uint32_t cap);
     /* Its lowest open descriptor at or above `from`: 0 and *fd, or negative. */
     int (*next_fd)(uint32_t pid, uint32_t from, uint32_t *fd);
+    /* What fdinfo/<fd> says of one: 0, or a negated errno. */
+    int (*fdinfo)(uint32_t pid, uint32_t fd, vibeos_procfs_fdinfo_t *out);
     /* Its regions that start at or above `after`, in address order: up to
      * `max` of them into `out`, and how many - 0 past the last, negative for
      * no such process. A batch from an address, not one region by index: by

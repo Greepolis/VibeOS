@@ -3633,6 +3633,20 @@ static void t_procdev(void) {
            "/proc/self/fd/N is a link to the file descriptor N was opened on");
     snprintf(want, sizeof(want), "%ld", fd);
     expect(dir_type("/proc/self/fd", want) == 10, "and fd lists it");
+    expect(dir_type("/proc/self/fdinfo", want) == 8, "and fdinfo lists a file for it");
+    expect(SYS3(8 /* lseek */, (uint64_t)fd, 5, 0) == 5 && SYS3(72, (uint64_t)fd, 2 /* F_SETFD */, 1) == 0,
+           "a position and FD_CLOEXEC to see there");
+    snprintf(want, sizeof(want), "/proc/self/fdinfo/%ld", fd);
+    expect(read_whole(want, text, sizeof(text)) > 0 && strcmp(text, "pos:\t5\nflags:\t02000002\n") == 0,
+           "/proc/self/fdinfo/N: the position and the flags, in octal");
+    {
+        long pidfd = SYS2(434 /* pidfd_open */, 171, 0);
+
+        snprintf(want, sizeof(want), "/proc/self/fdinfo/%ld", pidfd);
+        expect(pidfd >= 0 && read_whole(want, text, sizeof(text)) > 0 && strstr(text, "\nPid:\t171\nNSpid:\t171\n"),
+               "a pidfd's names its process");
+        (void)SYS1(3, (uint64_t)pidfd);
+    }
     (void)SYS1(3, (uint64_t)fd);
     snprintf(want, sizeof(want), "/proc/self/fd/%ld", fd);
     expect(link_of(want, text) == -VIBEOS_ENOENT, "a descriptor closed is gone from fd");
@@ -4787,21 +4801,23 @@ static void t_inotify_ltp(void) {
         /* A process's share of instances and of watches (external review,
          * 2026-10-07): past it EMFILE and ENOSPC, as Linux's per-user limits
          * answer, and another process still gets its own. */
-        long i1 = SYS1(294, 0), i2 = SYS1(294, 0), i3, w = 0, other_in;
+        long i1 = SYS1(294, 0), i2 = 0, w = 0, other_in;
         char p[32];
         uint32_t k, made = 0;
         int other = kf_spawn(407, 407);
 
-        i3 = SYS1(294, 0);
-        expect(i1 >= 0 && i2 >= 0 && i3 == -VIBEOS_EMFILE, "a third instance is past one process's share: EMFILE");
+        for (k = 1; k < 20u && i2 >= 0; k++) {
+            i2 = SYS1(294, 0);
+        }
+        expect(i1 >= 0 && k == 9u && i2 == -VIBEOS_EMFILE, "a ninth instance is past one process's share: EMFILE");
         (void)SYS2(83, ustr("/tmp/iw"), 0755);
-        for (k = 0; k < 40u && w >= 0; k++) {
+        for (k = 0; k < 300u && w >= 0; k++) {
             snprintf(p, sizeof(p), "/tmp/iw/%u", k);
             (void)SYS1(3, (uint64_t)tmp_open(p, 0x41, 0644));
             w = SYS3(254, (uint64_t)i1, ustr(p), 0x4);
             made += w >= 0;
         }
-        expect(w == -VIBEOS_ENOSPC && made > 0u && made < 40u, "and watches stop at its share: ENOSPC");
+        expect(w == -VIBEOS_ENOSPC && made == 256u, "and watches stop at its share: ENOSPC");
         kf_set_current(other);
         other_in = SYS1(294, 0);
         expect(other_in >= 0 && SYS3(254, (uint64_t)other_in, ustr("/tmp/iw/0"), 0x4) >= 0,
@@ -5761,7 +5777,7 @@ static void t_futex_share(void) {
  * half a pool together, and the next user still gets theirs (M-266). */
 static void t_user_pool_shares(void) {
     int me = fresh(410), i, k, p[5];
-    long ep[4], ev, s, r = 0, sock[20];
+    long ep[4], ev, s, r = 0, sock[280];
     uint32_t added = 0, n;
     uint64_t arg = kf_ualloc(sizeof(linux_epoll_event_t)), vec, op;
     uint64_t word;
@@ -5798,11 +5814,12 @@ static void t_user_pool_shares(void) {
     }
     for (i = 0, added = 0; i < 4; i++) {
         kf_set_current(p[i]);
-        added += SYS1(294, 0) >= 0;
-        added += SYS1(294, 0) >= 0;
+        for (n = 0; n < 5u; n++) {
+            added += SYS1(294, 0) >= 0;
+        }
     }
     kf_set_current(p[4]);
-    expect(added == 4u && SYS1(294, 0) >= 0, "a user has half of inotify's instances, and another still gets one");
+    expect(added == 16u && SYS1(294, 0) >= 0, "a user has half of inotify's instances, and another still gets one");
 
     /* Not a long: that is 32 bits on Windows, where the suite runs too. */
     word = (kf_ualloc(8192) + 4095u) & ~4095ull;
@@ -5849,13 +5866,13 @@ static void t_user_pool_shares(void) {
     /* Sockets (M-278): local ones, then the network's sixteen. */
     kf_net_up(0x0A00020Fu, 0x0A000202u);
     for (i = 1; i < 3; i++) {
-        uint32_t want = i == 1 ? 16u : 8u;
+        const uint32_t want = i == 1 ? 256u : 8u, each = i == 1 ? 70u : 5u;
 
         for (k = 0, added = 0; k < 4; k++) {
             kf_set_current(p[k]);
-            for (n = 0; n < 5u; n++) {
-                sock[k * 5 + (int)n] = SYS3(41, i, 1, 0);
-                added += sock[k * 5 + (int)n] >= 0;
+            for (n = 0; n < each; n++) {
+                sock[(uint32_t)k * each + n] = SYS3(41, i, 1, 0);
+                added += sock[(uint32_t)k * each + n] >= 0;
             }
         }
         kf_set_current(p[4]);
@@ -5863,8 +5880,8 @@ static void t_user_pool_shares(void) {
         expect(added == want && s >= 0, i == 1 ? "a user's processes hold half of the local sockets together"
                                                : "and half of the network's, and another user still gets one");
         (void)SYS1(3, (uint64_t)s);
-        for (k = 0; k < 20; k++) {
-            kf_set_current(p[k / 5]);
+        for (k = 0; k < (int)(4u * each); k++) {
+            kf_set_current(p[(uint32_t)k / each]);
             if (sock[k] >= 0) {
                 (void)SYS1(3, (uint64_t)sock[k]);
             }
@@ -8555,6 +8572,35 @@ static void t_pty(void) {
            memcmp(kf_uptr(buf), "ac\n", 3) == 0, "the slave's line discipline edits what the master types");
     (void)SYS3(0, (uint64_t)m, buf, 32);
 
+    /* Packet mode, and the slave by its master: what a terminal window uses. */
+    {
+        uint64_t on = kf_ualloc(4);
+        long peer, fl;
+
+        *(uint32_t *)kf_uptr(on) = 1;
+        expect(SYS3(16, (uint64_t)s, VIBEOS_IOCTL_PKT, on) == -VIBEOS_ENOTTY &&
+               SYS3(16, (uint64_t)m, VIBEOS_IOCTL_PKT, 0x1000u) == -VIBEOS_EFAULT &&
+               SYS3(16, (uint64_t)m, VIBEOS_IOCTL_PKT, on) == 0, "TIOCPKT is the master's, from the caller's own memory");
+        *(uint32_t *)kf_uptr(on) = 7;
+        expect(SYS3(16, (uint64_t)m, VIBEOS_IOCTL_GPKT, on) == 0 && *(uint32_t *)kf_uptr(on) == 1u, "and TIOCGPKT says so");
+        expect(SYS3(0, (uint64_t)m, buf, 16) == -VIBEOS_EAGAIN, "nothing written is no packet");
+        expect(SYS3(1, (uint64_t)s, ustr("abc"), 3) == 3, "the slave writes");
+        memset(kf_uptr(buf), 'x', 16);
+        expect(SYS3(0, (uint64_t)m, buf, 1) == 1 && *(char *)kf_uptr(buf) == 0, "a read of one byte has room for the kind alone");
+        expect(SYS3(0, (uint64_t)m, buf, 3) == 3 && memcmp(kf_uptr(buf), "\0ab", 3) == 0 &&
+               SYS3(0, (uint64_t)m, buf, 16) == 2 && memcmp(kf_uptr(buf), "\0c", 2) == 0,
+               "each read of the master: a zero, then as much as fits");
+        *(uint32_t *)kf_uptr(on) = 0;
+        expect(SYS3(16, (uint64_t)m, VIBEOS_IOCTL_PKT, on) == 0 && SYS3(1, (uint64_t)s, ustr("d"), 1) == 1 &&
+               SYS3(0, (uint64_t)m, buf, 16) == 1 && *(char *)kf_uptr(buf) == 'd', "and off, the bytes alone");
+        peer = SYS3(16, (uint64_t)m, VIBEOS_IOCTL_GPTPEER, RW_NB | VIBEOS_O_CLOEXEC);
+        fl = SYS3(72, (uint64_t)peer, 1 /* F_GETFD */, 0);
+        expect(peer >= 3 && fl == 1 && SYS3(1, (uint64_t)peer, ustr("p"), 1) == 1 && SYS3(0, (uint64_t)m, buf, 16) == 1 &&
+               *(char *)kf_uptr(buf) == 'p', "TIOCGPTPEER opens the slave, close-on-exec as asked");
+        (void)SYS1(3, (uint64_t)peer);
+        expect(SYS3(16, (uint64_t)s, VIBEOS_IOCTL_GPTPEER, RW_NB) == -VIBEOS_ENOTTY, "and only from its master");
+    }
+
     /* The session's terminal, and what it is told. */
     vibeos_term_t *pt = (vibeos_term_t *)0;
     {
@@ -8588,6 +8634,8 @@ static void t_pty(void) {
     (void)SYS3(0, (uint64_t)s, buf, 16);
     (void)SYS3(0, (uint64_t)m, buf, 16);
 
+    *(uint32_t *)kf_uptr(un) = 1;
+    (void)SYS3(16, (uint64_t)m, VIBEOS_IOCTL_PKT, un);   /* the next pair in its place must not have it */
     /* The master goes. */
     (void)SYS1(3, (uint64_t)m);
     expect((ks_id(me)->sig_pending & (1ull << VIBEOS_SIGHUP)) != 0u, "the master's close is SIGHUP to the session");
@@ -9905,20 +9953,20 @@ static void t_unix_connect_search(void) {
            "a user who may not search the directory cannot connect to it: EACCES");
 }
 
-/* M-307: the endpoints are 32 and the epoll entries 512 for the whole machine,
+/* M-307: the endpoints are 512 and the epoll entries 512 for the whole machine,
  * and one program could hold them all. */
 static void t_pool_shares(void) {
     int me = fresh(92);
     uint64_t sv = kf_ualloc(8), sa = kf_ualloc(110), ev, attr;   /* ev, attr: after the fresh() that empties the arena */
     char name[4] = "sh?";
     uint8_t *b = (uint8_t *)kf_uptr(sa);
-    long fd[40], ep[20], r = 0, srv, cli;
+    long fd[400], ep[20], r = 0, srv, cli;
     uint32_t n, i, k, added = 0;
     kf_outcome_t how = KF_RETURNED;
 
-    for (n = 0; n < 40u && (fd[n] = SYS3(41, 1, 1, 0)) >= 0; n++) {
+    for (n = 0; n < 399u && (fd[n] = SYS3(41, 1, 1, 0)) >= 0; n++) {
     }
-    expect(n == 24u && fd[n] == -VIBEOS_ENOBUFS, "one process holds three quarters of the local sockets, then ENOBUFS");
+    expect(n == 384u && fd[n] == -VIBEOS_ENOBUFS, "one process holds three quarters of the local sockets, then ENOBUFS");
     ks_id(me)->tgid = 93;
     expect(SYS4(53, 1, 1, 0, sv) == 0, "and another process still gets a pair");
     ks_id(me)->tgid = 92;

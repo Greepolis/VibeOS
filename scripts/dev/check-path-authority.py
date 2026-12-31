@@ -32,6 +32,10 @@ ALLOWED = {
     ("kernel/abi/files/regular.c", "dir_readdir"):
         "the description's own path plus \"/..\", for the parent's inode: the "
         "directory was opened as the caller",
+    ("kernel/abi/files/pty.c", "vibeos_pty_open_peer"):
+        "TIOCGPTPEER: \"/dev/pts/N\" with N the caller's own open master, a name "
+        "the kernel makes; holding the master is the permission, as on Linux, "
+        "where it works with no /dev/pts in reach",
     ("kernel/abi/files/unixsock.c", "ux_node"):
         "the personality walked the socket's name as the caller, asked write "
         "permission, and rewrote the address to the absolute path "

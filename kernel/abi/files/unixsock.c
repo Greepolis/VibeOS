@@ -29,7 +29,10 @@
 
 #include "files_internal.h"
 
-#define UX_MAX       32u
+/* A desktop's programs each hold a connection to the compositor and to the message
+ * bus, two endpoints apiece and more besides, all of one user, who gets half: at 32
+ * Xfce stopped at its fourth program (DE3). A kilobyte each, and a page while used. */
+#define UX_MAX       512u
 #define UX_PER_PROCESS (UX_MAX * 3u / 4u)   /* M-307: the rest are somebody else's */
 #define UX_BACKLOG   8u
 #define UX_RING      4096u          /* one page */
@@ -1142,9 +1145,10 @@ static uint32_t ux_ready(vibeos_file_t *f) {
  * moment by a call in progress is a reference: such a socket is no candidate.
  * Under the lock; what is to be put goes into `drop`. */
 static void ux_gc_locked(vibeos_file_t **drop, uint32_t *ndrop, uint32_t cap) {
-    vibeos_file_t *file_of[UX_MAX];
-    uint32_t inflight[UX_MAX];
-    uint8_t cand[UX_MAX], reached[UX_MAX];
+    /* quota: none - scratch, under the lock: seven kilobytes, and not of a stack. */
+    static vibeos_file_t *file_of[UX_MAX];
+    static uint32_t inflight[UX_MAX];
+    static uint8_t cand[UX_MAX], reached[UX_MAX];
     uint32_t i, j, k, more;
 
     for (i = 0; i < UX_MAX; i++) {
@@ -1235,7 +1239,7 @@ static void ux_gc_locked(vibeos_file_t **drop, uint32_t *ndrop, uint32_t cap) {
 }
 
 static volatile uint32_t g_ux_gc_busy;
-/* Every reference one pass can give back - 16 KiB, a whole kernel stack, so
+/* Every reference one pass can give back - many kernel stacks, so
  * not on one: the busy flag above makes it one pass's at a time. */
 /* quota: none - not a pool anybody fills: the collector's scratch, emptied
  * before the pass that filled it returns. */

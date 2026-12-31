@@ -18,9 +18,9 @@
 
 #include "linux_internal.h"
 
-#define IN_INSTANCES 8u
+#define IN_INSTANCES 32u     /* a desktop's programs have one or two each (DE3) */
 #define IN_QUEUE 32u         /* events an instance holds before IN_Q_OVERFLOW */
-#define IN_WATCHES 128u      /* in every instance together */
+#define IN_WATCHES 1024u     /* in every instance together */
 /* What one process may hold of each: a quarter, so that no process takes
  * every instance or every watch there is (external review, 2026-10-07).
  * Linux bounds them per user with max_user_instances and max_user_watches. */

@@ -36,6 +36,7 @@ typedef struct {
     vibeos_lock_t lock;
     int used;
     int locked;      /* TIOCSPTLCK: the slave cannot be opened yet */
+    int packet;      /* TIOCPKT: each read of the master begins with a byte saying what it is */
     uint32_t masters;
     uint32_t slaves;
     int slave_seen;  /* a slave has been open: its absence is now a hangup */
@@ -190,19 +191,24 @@ static long pty_wait(int nonblock, uint32_t mark) {
     return 1;
 }
 
+/* In packet mode a read's first byte is 0, TIOCPKT_DATA, before what the slave
+ * wrote: the terminal library Xfce's terminal is made of asks for it (DE3). The
+ * packets that would tell of a flush or of stopped output are never sent - no
+ * terminal here stops its output. */
 static long master_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
     pty_t *p = pty_of(f);
-    uint8_t chunk[PTY_CHUNK];
+    uint8_t chunk[PTY_CHUNK] = {0};
 
     if (len == 0u) {
         return 0;
     }
     for (;;) {
-        uint32_t mark = ks_wait_mark(), n = 0;
+        uint32_t mark = ks_wait_mark(), n = 0, head;
         int hung;
         long w;
 
         ks_lock(&p->lock, "pty");
+        n = head = p->packet && ring_used(&p->out) > 0u ? 1u : 0u;
         while (n < PTY_CHUNK && n < len) {
             int c = ring_get(&p->out);
             if (c < 0) {
@@ -219,7 +225,7 @@ static long master_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
                  * void: a read that faulted consumed nothing (#225). Only
                  * as many as the room a writer has left meanwhile. */
                 ks_lock(&p->lock, "pty");
-                while (n > 0u && ring_used(&p->out) < PTY_RING) {
+                while (n > head && ring_used(&p->out) < PTY_RING) {
                     p->out.tail--;
                     p->out.b[p->out.tail % PTY_RING] = chunk[--n];
                 }
@@ -341,6 +347,21 @@ static long master_ioctl(vibeos_file_t *f, uint64_t req, uint64_t arg) {
         p->locked = v != 0u;
         ks_unlock(&p->lock);
         return 0;
+    }
+    if (req == VIBEOS_IOCTL_PKT) {
+        if (vibeos_uaccess_copy(&v, (const void *)(uintptr_t)arg, sizeof(v)) != 0) {
+            return -VIBEOS_EFAULT;
+        }
+        ks_lock(&p->lock, "pty");
+        p->packet = v != 0u;
+        ks_unlock(&p->lock);
+        return 0;
+    }
+    if (req == VIBEOS_IOCTL_GPKT) {
+        ks_lock(&p->lock, "pty");
+        v = (uint32_t)p->packet;
+        ks_unlock(&p->lock);
+        return vibeos_uaccess_copy((void *)(uintptr_t)arg, &v, sizeof(v)) != 0 ? -VIBEOS_EFAULT : 0;
     }
     if (req == VIBEOS_IOCTL_GET_PGRP) {
         /* The master is outside the session it serves, and may ask. */
@@ -514,6 +535,7 @@ vibeos_file_t *vibeos_pty_open_master(uint32_t flags, long *err) {
     }
     g_pty[i].used = 1;
     g_pty[i].locked = 1;
+    g_pty[i].packet = 0;
     g_pty[i].masters = 1;
     g_pty[i].slaves = 0;
     g_pty[i].slave_seen = 0;
@@ -576,6 +598,26 @@ vibeos_file_t *vibeos_pty_open_slave(uint32_t n, uint32_t flags, uint32_t rdev, 
     }
     *err = 0;
     return f;
+}
+
+/* By its name all the same, walked as the kernel: whoever holds the master may,
+ * where /dev/pts cannot be reached included, and the description knows its path
+ * and its node as any other slave's does. The master is held by the caller, so
+ * the number is still its pair's. */
+vibeos_file_t *vibeos_pty_open_peer(const vibeos_file_t *master, uint32_t flags, long *err) {
+    char path[16] = "/dev/pts/";
+    uint32_t n = 9u, id = (uint32_t)master->pty;
+    vibeos_path_t w;
+
+    _Static_assert(PTY_MAX <= 100u, "two digits name a pair");
+    if (id >= 10u) {
+        path[n++] = (char)('0' + id / 10u);
+    }
+    path[n++] = (char)('0' + id % 10u);
+    path[n] = 0;
+    flags &= VIBEOS_O_ACCMODE | VIBEOS_O_NONBLOCK | VIBEOS_O_NOCTTY;
+    *err = vibeos_path_walk("/", "/", path, vibeos_open_walk_flags(flags), &w);
+    return *err != 0 ? 0 : vibeos_open_path(&w, flags, 0u, err);
 }
 
 vibeos_term_t *vibeos_pty_term(const vibeos_file_t *f) {

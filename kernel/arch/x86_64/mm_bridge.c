@@ -282,9 +282,11 @@ static uint32_t hw_page_owners(uint64_t phys) {
  * Static and shared: a per-process pool would waste most of it, and a global
  * one turns "too many regions" into a refusal from mmap - which is what a
  * program can handle - rather than into an allocation failure somewhere less
- * convenient. Sixteen per task is generous for what runs here; the boot gate
- * asserts the count returns to zero. */
-#define VIBEOS_HW_VMA_ENTRIES 2048u
+ * convenient. An address space may hold a quarter: at 2048 that was 512, and a
+ * program of Xfce's, with its hundred libraries of four or five regions each,
+ * was told there was no memory (DE3). The boot gate asserts the count returns
+ * to zero. */
+#define VIBEOS_HW_VMA_ENTRIES 8192u
 /* quota: one in VIBEOS_VMA_POOL_SHARES an address space, enforced in vma.c's
  * vma_alloc (M-127). */
 static vibeos_vma_t g_vma_pool[VIBEOS_HW_VMA_ENTRIES];
