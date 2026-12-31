@@ -266,16 +266,18 @@ static int write_answers(const char *user, const char *root_hash, const char *us
         return 0;
     }
     snprintf(text, sizeof(text),
-             "root:x:0:0:root:/root:/usr/bin/vsh\n%s:x:1000:1000::/home/%s:/usr/bin/vsh\n", user, user);
+             "root:x:0:0:root:/root:/usr/bin/vsh\nmessagebus:x:81:81::/:/bin/false\n"
+             "%s:x:1000:1000::/home/%s:/usr/bin/vsh\n", user, user);
     if (!put("passwd", text, 0644)) {
         return 0;
     }
-    snprintf(text, sizeof(text), "root:x:0:\ninput:x:23:\nseat:x:24:%s\nvideo:x:27:%s\n%s:x:1000:\n", user, user, user);
+    snprintf(text, sizeof(text),
+             "root:x:0:\ninput:x:23:\nseat:x:24:%s\nvideo:x:27:%s\nmessagebus:x:81:\n%s:x:1000:\n", user, user, user);
     if (!put("group", text, 0644)) {
         return 0;
     }
-    snprintf(text, sizeof(text), "root:%s:20000:0:99999:7:::\n%s:%s:20000:0:99999:7:::\n", root_hash, user,
-             user_hash);
+    snprintf(text, sizeof(text), "root:%s:20000:0:99999:7:::\nmessagebus:!:20000:0:99999:7:::\n%s:%s:20000:0:99999:7:::\n",
+             root_hash, user, user_hash);
     return put("shadow", text, 0600);
 }
 

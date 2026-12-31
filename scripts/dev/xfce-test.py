@@ -11,8 +11,9 @@ nothing reaches an image that is shipped.
 
 run makes a production root with both, logs in as an ordinary user at the keyboard and
 asks for what the phase is done by: the panel and the wallpaper are on the screen, a terminal opens and the
-shell in it runs a command, the session logs out well, login asks again, and the next
-login finds none of the session's programs still running. Prints xfce=ok, or xfce=FAILED
+shell in it runs a command, the session logs out well, login asks again, the next
+login finds none of the session's programs still running, and a third asks Xfce for Shut
+Down and the machine goes off. Prints xfce=ok, or xfce=FAILED
 and why; the log and the screen are left in the build directory as xfce.log and .ppm."""
 import importlib.util
 import os
@@ -33,7 +34,10 @@ LIMIT_MB = 200
 NEWER, NEWER_FROM = ("libxfce4windowing", "libdisplay-info"), "v3.24"
 SESSION = r"""#!/bin/sh
 exec > /dev/tty 2>&1
-if [ -e /tmp/second ]; then
+if [ -e /tmp/second ] && [ ! -e /tmp/third ]; then
+    > /tmp/third
+    echo "XF_MAY" $(dbus-send --system --print-reply=literal --dest=org.freedesktop.ConsoleKit \
+        /org/freedesktop/ConsoleKit/Manager org.freedesktop.ConsoleKit.Manager.CanPowerOff 2>&1)
     echo "XF_LEFT" $(ps -o user,comm | sed -n 's/^vibe *//p') "XF_ALL"
     exec sleep 5
 fi
@@ -44,6 +48,16 @@ fi
 export GDK_GL=disable XDG_CONFIG_DIRS=/etc/xdg
 startxfce4 --wayland
 echo "XF_END rc=$?"
+"""
+
+
+# What Xfce itself starts at every login: at the third it asks for Shut Down.
+HALT = r"""#!/bin/sh
+[ -e /tmp/third ] || exit 0
+until pidof xfce4-panel; do sleep 1; done > /dev/null
+sleep 5
+echo XF_HALT > /dev/tty
+exec xfce4-session-logout --halt > /dev/tty 2>&1
 """
 
 
@@ -100,6 +114,9 @@ def image(c, build, desktop, where, tmp):
     c.put(tree, "usr/share/wayland-sessions/trial.desktop",
           "[Desktop Entry]\nName=Trial\nExec=/bin/sh /trial/xfce.sh\nType=Application\n")
     c.put(tree, "trial/xfce.sh", SESSION)
+    c.put(tree, "trial/halt.sh", HALT)
+    c.put(tree, "etc/xdg/autostart/trial.desktop",
+          "[Desktop Entry]\nType=Application\nName=Trial\nExec=/bin/sh /trial/halt.sh\n")
     esp_tree, esp, img = (os.path.join(tmp, n) for n in ("esp-tree", "esp.img", "disk.img"))
     ins.run(py, make_tree, "--esp", efi, esp_tree)
     ins.run(py, os.path.join(HERE, "..", "make_esp_image.py"), esp_tree, esp, "32")
@@ -159,12 +176,20 @@ def session(c, m, shot):
     m.type("xfce4-session-logout --logout\n")
     m.expect("XF_END rc=0", 90)
     c.log_in(m)
+    m.expect("XF_MAY yes", 60)
     m.expect("XF_LEFT", 60)
     m.expect("XF_ALL", 10)
     left = set(re.search(r"XF_LEFT(.*?)XF_ALL", m.text, re.S).group(1).split())
     ours = {"giano-session", "sh", "ps", "sed", "exe"}      # exe: the sed, before BusyBox has named itself
     if not left or left - ours:
         raise RuntimeError("still running after the logout: %s" % sorted(left))
+    c.log_in(m)
+    m.expect("XF_HALT", 180)
+    end = time.monotonic() + 90
+    while m.qemu.poll() is None:
+        if time.monotonic() > end:
+            raise RuntimeError("Shut Down, asked of Xfce, left the machine on")
+        nap(m, 0.5)
 
 
 def run(build, desktop, where):

@@ -86,6 +86,7 @@ SYSTEM_PROGRAMS = {
     "BCTL.ELF": "usr/bin/giano-bootctl",
     "SETUP.ELF": "usr/bin/giano-setup",
     "SESSION.ELF": "usr/bin/giano-session",
+    "POWERD.ELF": "usr/bin/giano-powerd",
     "VERIFY.ELF": "usr/bin/giano-verify",
     "INIT.ELF": "usr/lib/giano/init",
 }
@@ -319,6 +320,36 @@ SEATD_SCRIPT = """\
 mkdir -m 1777 /tmp/.X11-unix    # where every user's X server puts its socket
 SEATD_VTBOUND=0 exec /usr/bin/seatd -g seat -l error
 """
+
+# With packages that have it (DE3): the system's message bus, and the one service on it,
+# giano-powerd, which a desktop asks to turn the machine off or start it again. Whoever is
+# in group seat may; the bus's own rule for everybody else is no.
+BUS_SERVICES = "system-bus /usr/lib/giano/system-bus 8 0\npower /usr/bin/giano-powerd 8 0\n"
+BUS_SCRIPT = """\
+#!/bin/sh
+mkdir -p /run/dbus
+/usr/bin/dbus-uuidgen --ensure=/etc/machine-id
+exec /usr/bin/dbus-daemon --config-file=/usr/share/dbus-1/system.conf --nofork --nopidfile
+"""
+POWER_POLICY = """\
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <policy user="root"><allow own="org.freedesktop.ConsoleKit"/></policy>
+  <policy group="seat"><allow send_destination="org.freedesktop.ConsoleKit"/></policy>
+</busconfig>
+"""
+
+
+def add_bus(out):
+    for name, text in (("usr/lib/giano/system-bus", BUS_SCRIPT),
+                       ("usr/share/dbus-1/system.d/org.giano.power.conf", POWER_POLICY)):
+        os.makedirs(os.path.dirname(os.path.join(out, name)), exist_ok=True)
+        with open(os.path.join(out, name), "w", newline="\n") as f:
+            f.write(text)
+    with open(os.path.join(out, "etc", "giano", "services"), "a", newline="\n") as f:
+        f.write(BUS_SERVICES)
+
 
 # The desktop's one font is the console's (make-desktop-font.py). Twelve points are
 # sixteen pixels, where it is drawn to the pixel: compositor-test.py reads a title back.
@@ -578,17 +609,18 @@ def write_accounts(out, production):
     h = FIRST_BOOT_HASH if production else DEV_PASSWORD_HASH
     user = not production
     with open(os.path.join(out, "etc", "passwd"), "w", newline="\n") as f:
-        f.write("root:x:0:0:root:/root:/usr/bin/vsh\n")
+        # The second is whom the system's message bus runs as: nobody logs in as it.
+        f.write("root:x:0:0:root:/root:/usr/bin/vsh\nmessagebus:x:81:81::/:/bin/false\n")
         if user:
             f.write("%s:x:%d:%d:Giano OS user:/home/%s:/usr/bin/vsh\n" % (USER_NAME, USER_ID, USER_ID, USER_NAME))
     with open(os.path.join(out, "etc", "group"), "w", newline="\n") as f:
         # /dev/input, seatd's socket and /dev/dri. user/setup/giano_setup.c writes them too.
         # The user is in video as well as seat: wlroots opens the screen a second time, itself.
-        f.write("root:x:0:\ninput:x:23:\nseat:x:24:{0}\nvideo:x:27:{0}\n".format(USER_NAME if user else ""))
+        f.write("root:x:0:\ninput:x:23:\nseat:x:24:{0}\nvideo:x:27:{0}\nmessagebus:x:81:\n".format(USER_NAME if user else ""))
         if user:
             f.write("%s:x:%d:\n" % (USER_NAME, USER_ID))
     with open(os.path.join(out, "etc", "shadow"), "w", newline="\n") as f:
-        f.write("root:%s:20000:0:99999:7:::\n" % h)
+        f.write("root:%s:20000:0:99999:7:::\nmessagebus:!:20000:0:99999:7:::\n" % h)
         if user:
             f.write("%s:%s:20000:0:99999:7:::\n" % (USER_NAME, h))
     os.makedirs(os.path.join(out, "home", USER_NAME) if user else os.path.join(out, "home"), exist_ok=True)
@@ -715,6 +747,8 @@ def make(efi_root, out, marker, production, desktop=None, packages=None):
         add_desktop(out, desktop)
     if packages:
         add_packages(out, packages)
+        if production and os.path.exists(os.path.join(out, "usr", "bin", "dbus-daemon")):
+            add_bus(out)
     normalise_modes(out)
 
 

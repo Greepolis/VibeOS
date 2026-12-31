@@ -426,6 +426,9 @@ if(VIBEOS_BUILD_TESTS)
         add_test(NAME vibeos-vsh-jobs COMMAND vibeos_vshjobs $<TARGET_FILE:vibeos_vsh>)
         # Which session a user gets, and the way back to the shell (DE2).
         add_test(NAME vibeos-session COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/scripts/dev/verify-session.sh)
+        # Restart and Shut Down, asked over a real message bus (DE3).
+        add_test(NAME vibeos-powerd COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/scripts/dev/verify-powerd.sh)
+        set_tests_properties(vibeos-powerd PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 
     # Randomised torture for the memory manager, checked against a reference
@@ -866,6 +869,18 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             VERBATIM
         )
         add_custom_target(vibeos_musl_session ALL DEPENDS "${VIBEOS_SESSION_BIN}")
+
+        # giano-powerd (DE3): Restart and Shut Down, for a desktop that asks the bus.
+        set(VIBEOS_POWERD_SRC "${CMAKE_CURRENT_SOURCE_DIR}/user/session/giano_powerd.c")
+        set(VIBEOS_POWERD_BIN "${CMAKE_BINARY_DIR}/musl_powerd")
+        add_custom_command(
+            OUTPUT "${VIBEOS_POWERD_BIN}"
+            COMMAND "${VIBEOS_MUSL_GCC}" -static -O2 -o "${VIBEOS_POWERD_BIN}" ${VIBEOS_POWERD_SRC}
+            DEPENDS ${VIBEOS_POWERD_SRC}
+            COMMENT "Building giano-powerd as a static Linux binary"
+            VERBATIM
+        )
+        add_custom_target(vibeos_musl_powerd ALL DEPENDS "${VIBEOS_POWERD_BIN}")
 
         # vsh (docs/shell/s4.md), the native shell.
         set(VIBEOS_VSH_SRC
