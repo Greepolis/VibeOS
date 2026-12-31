@@ -9,36 +9,27 @@ was decided. What is still open in every register is gathered, generated, in
 
 ## Now
 
-The rebrand and the command line are done (2026-12-29; [roadmap.md](roadmap.md),
-[s4.md](shell/s4.md)). `grep` in colours is left out: the guest's BusyBox has no
-option for it.
+**Xfce, phase DE3** of [desktop-environments.md](ui-design/desktop-environments.md).
+It runs from login to logout and is tried every night (2026-12-31). What is left:
 
-F4, the installation, is done too (2026-12-29;
-[f4.md](filesystems/hierarchy/f4.md)): A/B slots and a data volume, the guided
-installation, signed lists of files, `giano-update`, the way back, and putting a
-system back from the medium. Secure Boot is tried with test keys only. Keyboard,
-time zone and host name join the installation's questions when the system can keep
-them (M-364, M-365, M-366).
+- the wallpaper, which stays black;
+- Restart and Shut Down, greyed in its Log Out dialog: nothing answers for them yet;
+- how a user gets it, since it is in no image that is shipped.
+
+The compositor is labwc, and the desktop and the shell stay ours;
+[ui-design/](ui-design/README.md)'s own `displayd` is set aside, its requirements (safe
+failure, observability) kept as the bar.
 
 ## Next
 
-1. **The GUI** - decided 2026-11-03, and labwc on 2026-12-29 (phases DE0 to DE2
-   of [desktop-environments.md](ui-design/desktop-environments.md)): an existing Wayland compositor on a
-   minimal DRM/KMS (dumb buffers, one output) and evdev, as the README's "a
-   desktop from Linux" said; extended later. The desktop and the shell stay
-   ours. [ui-design/](ui-design/README.md)'s own `displayd` is set aside, its
-   requirements (safe failure, observability) kept as the bar. DE0, the screen
-   and the input devices, is done (2026-12-29), and DE1: labwc, built
-   here from pinned sources, puts a window on the screen (2026-12-30). DE2 is done
-   too (2026-12-31): logging in starts a graphic session and falls back to the console
-   when it fails, X11 programs run through Xwayland, and the shipped images carry it.
-   Xfce on top of it, DE3, runs and is tested every night (2026-12-31); how users get it is next.
-2. **The graphical installer** (user, 2026-12-29) - the same questions in the
+1. **The graphical installer** (user, 2026-12-29) - the same questions in the
    desktop, over the same `giano-install`, which asks nothing and reports each
-   step.
-3. **Windows' window system** - user32 as a client of that compositor, as
+   step. Keyboard, time zone and host name join the questions when the system can
+   keep them (M-364, M-365, M-366).
+2. **Windows' window system** - user32 as a client of that compositor, as
    Wine's Wayland driver is, and gdi32 drawing into shared buffers. Open items
    WO-101 to WO-105.
+3. **KDE Plasma and GNOME** (DE4, DE5), each on what the one before left.
 
 ## Later
 
@@ -49,6 +40,16 @@ them (M-364, M-365, M-366).
 5. The applications that manage the system.
 6. The rest of networking.
 7. System administration (L8).
+8. **Package managers: apt and winget** (user, 2026-12-31). The licences allow both:
+   apt and dpkg are GPL-2 or later, winget's client and its public catalogue are MIT
+   (checked 2026-12-31). Each package keeps a licence of its own.
+   - **apt**, with dpkg, for Linux programs. To decide first: whose packages, and where
+     they go, since the system is on A/B slots that an update replaces whole. It would
+     also be a way to get Xfce, so it may come before the rest of this list.
+   - **winget**, for Windows programs, after item 2: its installers have windows. The
+     client stands on parts of Windows we do not have (WinRT, app packages), so to
+     decide whether to run it or to write one that reads the same catalogue.
+   - Both need name resolution, HTTPS and signature checks to hold (item 6).
 
 ## Proposed by the community, to be placed
 
@@ -56,10 +57,8 @@ Ideas from GitHub Discussions, all accepted as worth doing; each gets a place in
 the order above when its prerequisites are close.
 
 - **Selectable desktop environments** (GNOME, KDE Plasma, Xfce) -
-  [#153](https://github.com/Greepolis/GianoOS/discussions/153). Follows the GUI
-  (item 1): the same DRM/KMS and evdev, plus epoll, eventfd, timerfd, inotify,
-  `SCM_RIGHTS` and memfd at the Linux ABI. Proposed plan:
-  [desktop-environments.md](ui-design/desktop-environments.md).
+  [#153](https://github.com/Greepolis/GianoOS/discussions/153). Under way: it is what
+  "Now" and item 3 do.
 - **ARM64 (AArch64)** - [#154](https://github.com/Greepolis/GianoOS/discussions/154).
   A second architecture, and the test of `kernel/arch`'s boundary.
 - **A native JDK** - [#155](https://github.com/Greepolis/GianoOS/discussions/155).
