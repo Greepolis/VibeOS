@@ -9,7 +9,7 @@
  * One mount a line, fields separated by spaces or tabs, '#' to the end of a
  * line a comment. `what` is UUID=..., LABEL=... or, for a filesystem with no
  * volume, its own name. The root is not a line: the ESP names it
- * (EFI/VIBEOS/ROOT), because this file lives on it.
+ * (EFI/GIANO/ROOT), because this file lives on it.
  *
  * Parsing is all or nothing. A manifest with one bad line is refused whole
  * and the caller falls back to its built-in default, loudly: a typo in one

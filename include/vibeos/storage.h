@@ -219,7 +219,7 @@ int vibeos_storage_scan(vibeos_storage_t *st, vibeos_blockcache_t *cache,
                         uint64_t disk_sectors);
 
 /* Which volume is the root (hierarchy F2 step 2): the one whose UUID the boot
- * names - `spec` is the ESP's EFI/VIBEOS/ROOT, "UUID=<uuid>" and an optional
+ * names - `spec` is the ESP's EFI/GIANO/ROOT, "UUID=<uuid>" and an optional
  * newline, `spec_len` its length or negative when there is no such file. The
  * volume's index, or -1 with `why` saying which refusal: there is no other
  * answer than the named volume - not the first ext4, not a label - because a

@@ -191,9 +191,9 @@ The ESP's production tree is intentionally small:
 
 ```text
 EFI/BOOT/BOOTX64.EFI
-EFI/VIBEOS/<release-id>/kernel.elf
-EFI/VIBEOS/<release-id>/manifest.json
-EFI/VIBEOS/recovery/...
+EFI/GIANO/<release-id>/kernel.elf
+EFI/GIANO/<release-id>/manifest.json
+EFI/GIANO/recovery/...
 ```
 
 Actual paths may retain firmware-required naming, but loader, kernel, hashes,

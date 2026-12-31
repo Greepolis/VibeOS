@@ -253,7 +253,7 @@ void GetSystemTime(void *st) {
 }
 
 /* The name uname gives, as Windows spells one. */
-static const char g_computer[] = "VIBEOS";
+static const char g_computer[] = "GIANO";
 
 BOOL32 GetComputerNameW(uint16_t *buf, uint32_t *size) {
     uint32_t i;

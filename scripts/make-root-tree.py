@@ -150,7 +150,7 @@ if [ ! -e $P/cut ] && [ -x $C ]; then
         # In a subshell: a failed redirection of a special builtin ends a
         # non-interactive shell.
         ( : >> $d ) 2>/dev/null && continue
-        [ "$(dd if=$d bs=11 count=1 2>/dev/null)" = VIBEOS-KLOG ] && continue
+        [ "$(dd if=$d bs=10 count=1 2>/dev/null)" = GIANO-KLOG ] && continue
         D=$d
         break
     done
@@ -203,7 +203,7 @@ if [ "$D" = auto ]; then
     for d in /dev/sd? /dev/vd?; do
         [ -b "$d" ] || continue
         ( : >> "$d" ) 2>/dev/null || continue
-        [ "$(dd if=$d bs=11 count=1 2>/dev/null)" = VIBEOS-KLOG ] && continue
+        [ "$(dd if=$d bs=10 count=1 2>/dev/null)" = GIANO-KLOG ] && continue
         # Only a blank disk (M-305): unattended, nobody is there to say that a
         # partition table, or a filesystem on the whole disk, is nothing they
         # want. Naming the disk is how to install over one.

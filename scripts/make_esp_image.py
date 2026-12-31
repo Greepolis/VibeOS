@@ -297,7 +297,7 @@ def main():
     image = bytearray(total_sectors * SECTOR)
 
     # boot sector
-    image[0:SECTOR] = build_boot_sector(total_sectors, sectors_per_fat, "VIBEOS")
+    image[0:SECTOR] = build_boot_sector(total_sectors, sectors_per_fat, "GIANO")
 
     # FAT tables (two identical copies)
     fat_bytes = bytearray(sectors_per_fat * SECTOR)
@@ -311,7 +311,7 @@ def main():
 
     # root directory region (fixed)
     root_blob = bytearray()
-    root_blob += dir_entry("VIBEOS", False, 0, 0)[:11] + bytes([ATTR_VOLUME]) + bytes(20)
+    root_blob += dir_entry("GIANO", False, 0, 0)[:11] + bytes([ATTR_VOLUME]) + bytes(20)
     taken = set(n.upper() for n, _, _, _ in root_entries if fits_83(n))
     for name, is_dir, fc, size in root_entries:
         root_blob += dir_entries(name, is_dir, fc, size, taken)

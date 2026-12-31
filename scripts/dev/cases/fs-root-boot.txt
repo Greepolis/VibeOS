@@ -1,5 +1,5 @@
 # The root by UUID on the machine (hierarchy F2 step 2): the build writes the
-# root's UUID to the ESP's EFI/VIBEOS/ROOT and the kernel mounts as / the
+# root's UUID to the ESP's EFI/GIANO/ROOT and the kernel mounts as / the
 # volume with that UUID and no other. The gate reads the kernel's [IO] ROOT
 # line.
 #

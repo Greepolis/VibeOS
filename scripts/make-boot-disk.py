@@ -113,7 +113,7 @@ def casefolded(img):
                          " ".join(r.stdout.split())[:300])
 
 
-def name_root(esp, root, where="EFI/VIBEOS"):
+def name_root(esp, root, where="EFI/GIANO"):
     """Write the root's UUID to the ESP, <where>/ROOT, one line
     "UUID=<uuid>" (hierarchy F2 step 2): the kernel mounts as / the volume
     with that UUID and no other. Read with blkid, the same reader a manifest

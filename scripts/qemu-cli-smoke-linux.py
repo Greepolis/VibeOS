@@ -98,7 +98,7 @@ DISK_ARGS = {
 ABSENT_IS_FINE = ("no image", "no such file on this medium")
 
 LOG_DISK_SECTORS = 8192          # 4 MiB, addressed by sector, no filesystem
-LOG_DISK_LABEL = b"VIBEOS-KLOG-1\0\0\0"   # sector 0's first 16 bytes
+LOG_DISK_LABEL = b"GIANO-KLOG-1\0\0\0\0"   # sector 0's first 16 bytes
 REPAIR_DISK_SECTORS = 32768      # 16 MiB: the volume e2fsck repairs (F3 step 4)
 LOG_DISK_ARGS = {
     "virtio": ["-device", "ich9-ahci,id=ahci",

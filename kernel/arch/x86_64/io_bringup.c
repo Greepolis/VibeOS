@@ -355,7 +355,7 @@ static const vibeos_klog_sink_t g_disk_sink = {
  * written its log over whatever that disk held - on a real machine, the
  * user's second drive. A disk is claimed because it says it is a log, not
  * because it is not the boot disk. */
-static const char g_log_label[16] = "VIBEOS-KLOG-1\0\0";
+static const char g_log_label[16] = "GIANO-KLOG-1\0\0\0";
 
 static int hw_disk_is_log(int dev_no) {
     static uint8_t s0[512];
@@ -423,7 +423,7 @@ void hw_logsink_bringup(void) {
             have_prev = (vibeos_logsink_read(0, &prev) == 0);
 
             verdict = "FAILED: write";
-            if (vibeos_logsink_write("VIBEOS boot mark", 16u) == 0) {
+            if (vibeos_logsink_write("GIANO: boot mark", 16u) == 0) {
                 /* Registered only once the medium has taken a line: before
                  * that it would refuse every one, and each refusal is a
                  * must-be-zero. */
@@ -1540,7 +1540,7 @@ void hw_volumes_bringup(void) {
         static char spec[96];
         /* An installed disk has two systems and a name for each one's root: the
          * other's is the wrong one, not a second choice (F4 step 3). */
-        const char *named = g_boot_slot < 0 ? "EFI/VIBEOS/ROOT"
+        const char *named = g_boot_slot < 0 ? "EFI/GIANO/ROOT"
                             : g_boot_slot == 0 ? "EFI/GIANO/A/ROOT" : "EFI/GIANO/B/ROOT";
         long spec_len = vibeos_fs_read_file(&g_bootfs, named, spec, sizeof(spec) - 1u);
         int why = 0;
