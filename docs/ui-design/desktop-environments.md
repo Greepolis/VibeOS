@@ -333,9 +333,18 @@ test looks for the wallpaper, and was red with the older one.
 
 Under VirtualBox it took 75 seconds from login to the panel; 40 since M-423 to M-425.
 
+**Restart and Shut Down answer** (2026-12-31). Xfce asks them of logind or ConsoleKit on
+the system's message bus. init starts that bus, as a user of its own (`messagebus`), and
+`giano-powerd` (`user/session/giano_powerd.c`), which is the part of ConsoleKit they are
+asked of and no more: whether the machine can be turned off or started again, and doing it
+by asking init, as `poweroff` does. The bus lets nobody ask but the users in group `seat`.
+Both are started only where the packages bring a `dbus-daemon`. `verify-powerd.sh` tries it
+on the build machine over a real bus, someone outside the group included; `xfce-test.py`
+asks Xfce for Shut Down and wants the machine off. Sabotage `session-powerd.txt`. KDE
+Plasma will want more of logind than this: elogind, at DE4.
+
 What is missing and only said in the log: the accessibility bus, thumbnails, and
-suspending. Restart and Shut Down are greyed out in the logout window, since they are
-asked of a service (logind or ConsoleKit) that is not there.
+suspending.
 
 Left to do: how users get Xfce.
 

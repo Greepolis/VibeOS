@@ -12,7 +12,6 @@ was decided. What is still open in every register is gathered, generated, in
 **Xfce, phase DE3** of [desktop-environments.md](ui-design/desktop-environments.md).
 It runs from login to logout and is tried every night (2026-12-31). What is left:
 
-- Restart and Shut Down, greyed in its Log Out dialog: nothing answers for them yet;
 - how a user gets it, since it is in no image that is shipped.
 
 The compositor is labwc, and the desktop and the shell stay ours;
