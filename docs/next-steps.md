@@ -32,7 +32,7 @@ them (M-364, M-365, M-366).
    here from pinned sources, puts a window on the screen (2026-12-30). DE2 is done
    too (2026-12-31): logging in starts a graphic session and falls back to the console
    when it fails, X11 programs run through Xwayland, and the shipped images carry it.
-   Next is a desktop on top of it, DE3.
+   Xfce on top of it, DE3, runs and is tested every night (2026-12-31); how users get it is next.
 2. **The graphical installer** (user, 2026-12-29) - the same questions in the
    desktop, over the same `giano-install`, which asks nothing and reports each
    step.

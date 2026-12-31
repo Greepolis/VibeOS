@@ -311,6 +311,26 @@ and refuses a program that names the builder's folder.
 
 **DE2 is done.** Next is DE3.
 
+### DE3, as it stands
+
+**Xfce runs** (2026-12-31), and `xfce-test.py` checks it every night. Its programs are Alpine's own
+packages, signatures checked, laid over a production root beside our labwc:
+`xfce4-session`, the panel, `xfdesktop`, Thunar, the settings service, `xfce4-terminal`
+and D-Bus. An ordinary user logs in, the panel, its menu and the icons are on the
+screen, the terminal opens and our shell in it answers `uname -a` and `ls /`, and Log
+Out in the menu ends the session with nothing left running and login asking again.
+The keyboard is Italian because `startxfce4` reads `/etc/vconsole.conf`.
+
+It asked three things of the kernel (M-417 to M-419): room in tables sized for a
+console, `/proc/<pid>/fdinfo`, and packet mode on pseudo-terminals. Its test found a
+fourth, that programs had no name in `ps` (M-420).
+
+What is missing and only said in the log: the accessibility bus, thumbnails, and
+suspending. Restart and Shut Down are greyed out in the logout window, since they are
+asked of a service (logind or ConsoleKit) that is not there.
+
+Left to do: how users get Xfce.
+
 **Stopping at DE5 is a legitimate outcome.** GNOME is the most tightly bound to
 systemd of the three. If it needs an init system Giano OS does not intend to be,
 this document should record that and the discussion should say so. It should not
