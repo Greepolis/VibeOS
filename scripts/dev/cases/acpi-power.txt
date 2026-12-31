@@ -15,6 +15,12 @@
 +++ new
         at += 1u;
 
+### a power button that is a device's is looked for in PM1
+--- old
+    if (len >= 116u && fadt[88] >= 4u && (ap_ld32(fadt + 112) & (1u << 4)) == 0u) {
++++ new
+    if (len >= 116u && fadt[88] >= 4u) {
+
 ### a register in memory is taken for a port
 --- old
 t[ext] == 1u && 

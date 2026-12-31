@@ -10,6 +10,8 @@
 
 typedef struct {
     uint16_t pm1a, pm1b;    /* the PM1 control registers' ports, 0 for none */
+    uint16_t pm1a_evt, pm1b_evt;   /* the PM1 event blocks' ports: a status register ... */
+    uint8_t pm1_enable;     /* ... and this many bytes on, its enable register; 0: no fixed power button */
     uint16_t smi_cmd;       /* the port that takes `acpi_enable`, 0 for none */
     uint8_t acpi_enable;
     uint64_t dsdt;

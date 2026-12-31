@@ -32,6 +32,13 @@ void vibeos_acpi_power_parse(const uint8_t *fadt, uint32_t len, vibeos_acpi_powe
     out->acpi_enable = fadt[52];
     out->pm1a = ap_register(fadt, len, 64u, 172u);
     out->pm1b = ap_register(fadt, len, 68u, 184u);
+    /* PM1_EVT_LEN at 88, half of it status and half enable. Flag 4 says the power
+     * button is a device of the DSDT's instead, which takes the interpreter. */
+    if (len >= 116u && fadt[88] >= 4u && (ap_ld32(fadt + 112) & (1u << 4)) == 0u) {
+        out->pm1a_evt = ap_register(fadt, len, 56u, 148u);
+        out->pm1b_evt = ap_register(fadt, len, 60u, 160u);
+        out->pm1_enable = out->pm1a_evt != 0u ? (uint8_t)(fadt[88] / 2u) : 0u;
+    }
     /* RESET_REG at 116 and its value at 128, when flag 10 says they are used. */
     if (len >= 129u && (ap_ld32(fadt + 112) & (1u << 10)) != 0u && fadt[116] == 1u &&
         ap_ld32(fadt + 124) == 0u) {

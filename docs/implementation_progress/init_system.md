@@ -82,9 +82,11 @@ registers ACPI's tables named at boot (`kernel/arch/x86_64/power.c`). With `-f`
 the call is made without init. Only the superuser may, as on Linux.
 
 `scripts/dev/verify-first-boot.py` types both commands at a production image
-and wants every volume clean and the machine gone. The power button of a
-machine or a hypervisor is not heard: that is an ACPI event, and reading one
-takes the interpreter this kernel does not have.
+and wants every volume clean and the machine gone. It presses the power
+button too, which asks init for what `poweroff` asks: ten times a second the
+clock's tick looks at the button's bit in ACPI's PM1 status register. A machine
+whose tables make the button a device of its own, as some laptops do, is not
+heard: that takes the interpreter this kernel does not have.
 
 ### Ctrl-C and process groups
 

@@ -1115,6 +1115,9 @@ void vibeos_x86_64_isr_handler(vibeos_x86_64_isr_frame_t *frame) {
                  * machine that is unmapping hard does not wait for a tick.
                  * One batch a tick: this runs with interrupts off. */
                 hw_tlbq_drain_tick();
+                if (g_timer_ticks % (VIBEOS_HW_TIMER_HZ / 10u) == 0u) {
+                    hw_power_button_tick();
+                }
                 if (g_timer_ticks % VIBEOS_HW_TIMER_HZ == 0u) {
                     hw_sched_starvation_check(g_timer_ticks);   /* WO-116 */
                     hw_tsc_calibrate(g_timer_ticks);             /* M-171 */

@@ -59,7 +59,7 @@ def slow_sync(tmp):
 
 
 class Machine:
-    def __init__(self, disk, tmp, env=None, more=()):
+    def __init__(self, disk, tmp, env=None, more=(), memory="512M"):
         code = find(["/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_CODE.fd",
                      "/usr/share/ovmf/OVMF_CODE.fd"])
         tmpl = find(["/usr/share/OVMF/OVMF_VARS_4M.fd", "/usr/share/OVMF/OVMF_VARS.fd",
@@ -75,7 +75,7 @@ class Machine:
                 os.unlink(p)
         # The same accelerator as every gate here: none (CLAUDE.md).
         self.qemu = subprocess.Popen(
-            ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg", "-smp", "2", "-m", "512M", "-display", "none",
+            ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg", "-smp", "2", "-m", memory, "-display", "none",
              "-chardev", "socket,id=s0,path=%s,server=on,wait=off" % ser, "-serial", "chardev:s0",
              "-monitor", "unix:%s,server=on,wait=off" % mon,
              "-drive", "if=pflash,format=raw,readonly=on,file=%s" % code,
@@ -137,7 +137,12 @@ class Machine:
 
     def ends(self, how):
         """The machine ends itself: QEMU goes, a reset included (-no-reboot)."""
-        self.type({"off": "poweroff", "restart": "reboot"}[how] + "\n")
+        if how == "button":
+            self.monitor.sendall(b"system_powerdown\n")     # what a hypervisor's "ACPI shutdown" is
+            self.expect("[POWER] button\n", 30)
+            how = "off"
+        else:
+            self.type({"off": "poweroff", "restart": "reboot"}[how] + "\n")
         self.expect("[FS] SHUTDOWN volumes=0x")
         self.expect("[POWER] %s\n" % how)
         said = self.text[self.text.rfind("[FS] SHUTDOWN"):]
@@ -212,7 +217,7 @@ def run(image, tmp):
     finally:
         m.cut_power()     # no shutdown: what fsync promised is what survives
 
-    for how in ("off", "restart"):
+    for how in ("off", "restart", "button"):
         m = Machine(disk, tmp)
         try:
             m.expect("giano login: ")

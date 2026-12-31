@@ -90,6 +90,8 @@ int vibeos_x86_64_production_root(void);
 #define VIBEOS_POWER_HALT    2
 void vibeos_x86_64_power(int how);
 void vibeos_x86_64_machine_end(int how);
+/* Has the power button been pressed since the last time this was asked? */
+int vibeos_x86_64_power_button(void);
 /* What firmware's FADT says of both, read at boot; `table` gives the length of
  * the DSDT at an address, 0 when there is no such table. */
 void vibeos_x86_64_power_tables(const uint8_t *fadt, uint32_t len, uint64_t (*table)(uint64_t addr));

@@ -2893,6 +2893,29 @@ int hw_task_by_tid(uint32_t tid) {
     return -1;
 }
 
+/* The power button asks init for what `poweroff` asks it: everybody ended, the
+ * volumes let go of, the machine off (M-421). A press before init listens is
+ * kept until it does: SIGUSR2 would end it. */
+void hw_power_button_tick(void) {
+    static int asked;
+    int init;
+
+    if (vibeos_x86_64_power_button()) {
+        asked = 1;
+        vibeos_x86_64_serial_puts("[POWER] button\n");
+    }
+    if (!asked) {
+        return;
+    }
+    hw_spin_lock_named(&g_sched_lock, __func__);
+    init = hw_leader_of(1u);
+    if (init >= 0 && g_tasks[init].ps && g_tasks[init].ps->sig_handler[VIBEOS_SIGUSR2] > SIG_IGN_ADDR) {
+        asked = 0;
+        (void)hw_signal_raise(init, VIBEOS_SIGUSR2);
+    }
+    hw_spin_unlock(&g_sched_lock);
+}
+
 /* One expiry of a process timer (docs/abi/ L2 step 3), from the tick.
  *
  * To the process - its leader if it has one still running, else any thread of

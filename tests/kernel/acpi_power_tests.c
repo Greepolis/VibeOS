@@ -40,6 +40,8 @@ int test_acpi_power(void) {
     put32(t, 40, 0x7FE00000u);
     put32(t, 48, 0xB2u);
     t[52] = 0xF1u;
+    put32(t, 56, 0x600u);
+    t[88] = 4u;
     put32(t, 64, 0x604u);
     put32(t, 112, 1u << 10);
     t[116] = 1u;
@@ -49,6 +51,11 @@ int test_acpi_power(void) {
     expect(p.pm1a == 0x604u && p.pm1b == 0u && p.smi_cmd == 0xB2u && p.acpi_enable == 0xF1u && p.dsdt == 0x7FE00000u,
            "the first version's fields");
     expect(p.reset_port == 0xCF9u && p.reset_value == 0x0Fu, "the reset register");
+    expect(p.pm1a_evt == 0x600u && p.pm1b_evt == 0u && p.pm1_enable == 2u, "the event block, and its enable register");
+    put32(t, 112, 1u << 4);
+    vibeos_acpi_power_parse(t, 129u, &p);
+    expect(p.pm1a_evt == 0u && p.pm1_enable == 0u, "a power button that is a device of its own is not in PM1");
+    put32(t, 112, 1u << 10);
     put32(t, 140, 0x1000u);
     put32(t, 144, 1u);
     t[172] = 1u;
