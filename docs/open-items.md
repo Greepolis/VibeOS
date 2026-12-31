@@ -6,9 +6,9 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-31 open in 2 registers.
+32 open in 2 registers.
 
-## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 20
+## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 21
 
 | ID | What | Status |
 |---|---|---|
@@ -32,6 +32,7 @@ is [next-steps.md](next-steps.md).
 | M-366 | (internal, 2026-12-29, for the guided installation) The computer has no name of its own: `sethostname` is missing (planned for L8) and nothing reads ... | open - asked by `giano-setup` once the name is set at boot |
 | M-367 | (internal, 2026-12-29, one boot of eleven, three at a time) A parent read an exit status of 0 from a child that had exited with 3: `STRESS_FAIL: child exit ... | open - not explained. Ruled out by reading: a core that keeps old page tables ... |
 | M-412 | (issue #331, 2026-12-30) The signature covers the loader, the kernel and `INIT.ELF`: a root partition changed with the machine off is believed, and so is an ... | open: a design of its own - a signed hash tree over the read-only system slot, ... |
+| M-428 | (internal, 2026-12-31: one Xfce start in sixteen) `fork refused reason=too-many-children` for xfce4-session, which then started without xfsettingsd: a desktop ... | open |
 
 ## [Windows personality: open items](implementation_progress/windows_open_items.md) - 11
 
