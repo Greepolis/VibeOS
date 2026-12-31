@@ -1,6 +1,6 @@
 # What scripts/dev/desktop-build.sh builds labwc from: name, address, SHA-512.
 # The versions are Alpine Linux 3.22's, and so are the sums (each package's
-# APKBUILD, checked 2026-12-30), but for labwc, whose sum is of the file downloaded.
+# APKBUILD, checked 2026-12-30 and, for X11, 2026-12-31), but for labwc, whose sum is of the file downloaded.
 meson https://github.com/mesonbuild/meson/releases/download/1.8.1/meson-1.8.1.tar.gz f5e7a6098f73e46b30a5e9b09f4da21c2e9cd8133a2ee6f2894fe1603356dbe29361ff95063ac364828676c56da1675c5d58238abda4329e935bcf216a9a80df
 zlib https://distfiles.alpinelinux.org/distfiles/v3.22/zlib-1.4.tar.gz 13f02285da85956ff722d814695b96807aff7a511ebf4b6d98cf708c353920666093cc18b6653cd7992c8e75c103f7b4baf2de3a105c2db9dcd62bab2c940859
 libffi https://distfiles.alpinelinux.org/distfiles/v3.22/libffi-3.8.3.tar.gz 893b89cb647e2b7384fd75261513124b594637e7c9e228e9797cb9dda70f35516b8797e7240ab4d4c27c9dc64243b76bcf2287f34174572a8a9d738f1f4f0cc4
@@ -30,3 +30,19 @@ hwdata https://distfiles.alpinelinux.org/distfiles/v3.22/hwdata-0.395.tar.gz 3ad
 libdisplay-info https://distfiles.alpinelinux.org/distfiles/v3.22/libdisplay-info-0.2.0.tar.gz ada2f7ff94a5b566475f1acf18356b4bec220673072ad5fb34f8da87156b2180ee9a4fafc9c148d847e8c707c25336dbd832d8c89e505cf97ad2c7cec1459f0b
 wlroots https://distfiles.alpinelinux.org/distfiles/v3.22/wlroots-0.18.2.tar.gz 59b0889f65e9cd914273c87a6547fa865577c34e26ddb178974be665721ac77d7146b0f45f341b64a44eb4b0bd689fab16d7972130eac443260181ff2b5a9ef7
 labwc https://github.com/labwc/labwc/archive/refs/tags/0.8.4.tar.gz 20e45bd274e93cc68b6645ec4dc368fcdc25cc31d0d7d4f35f7f141faec842e09f39e2d511128927fd8d9a6f005faf975d59f7503c64d52ef86d3ce652702279
+xorgproto https://distfiles.alpinelinux.org/distfiles/v3.22/xorgproto-2024.1.tar.gz c2d67a98c5ba9b2f4d0b844c96dab342c497710753a8878b75dbf12ecd64b105c9ee3c5fd11eb91e45960420cf8dd7d02547072a32d5c53e58e009394fe33666
+xtrans https://distfiles.alpinelinux.org/distfiles/v3.22/xtrans-1.5.2.tar.xz 4c4909402cb7df0d69bf2801722de822f7e376d585ff5aa8db8f88be77ed7fb7dfbdc410827069fc5041327e81afeb9d403c6c92e5c1e02d593c829ef6c37536
+xcb-proto https://distfiles.alpinelinux.org/distfiles/v3.22/xcb-proto-1.17.0.tar.xz 34c3795e5a48a66d89b72ee1777fb0bede489d5ec07018e6c9ef3c13bdd60b0358fc2c04a1f0ed0acb5b681aeeb92033db579036e4f5edd967fe56714c03acdf
+libxau https://distfiles.alpinelinux.org/distfiles/v3.22/libXau-1.0.12.tar.xz 4bbe8796f4a14340499d5f75046955905531ea2948944dfc3d6069f8b86c1710042bfc7918d459320557883e6631359d48e6173c69c62ff572314e864ff97c5e
+libxdmcp https://distfiles.alpinelinux.org/distfiles/v3.22/libXdmcp-1.1.5.tar.xz d7a1d70a58b7d34ddd01a91d3ccbc086a36626b7081cfcbb150d24288c6adad612b042ba7ea63a218595afb2ee04384c0f8ba84ee3c6bd29913724b54e898d83
+libxcb https://distfiles.alpinelinux.org/distfiles/v3.22/libxcb-1.17.0.tar.xz 945b1f28e8b407a4d0ebf88c99ef3cbef763fd75e6eaa8e971946e44ce8dbe9b478c56ae85aaaadab7fdb25987e88570d9d4fb9ad2febd6d6bf21d644a0e10d0
+xcb-util-wm https://distfiles.alpinelinux.org/distfiles/v3.22/xcb-util-wm-0.4.2.tar.xz eab6588e6a47d28a3b25ecd13b5018529419db6b49c74458c093699b60a194933be1e1f6f7799abf03344f7ebc7af88586ff2935938d53644bdd5c763a7fa9b0
+libx11 https://distfiles.alpinelinux.org/distfiles/v3.22/libX11-1.8.11.tar.xz 4e2191258039ad0ea7fe5d22b8b0ab5e1d101b20fa4cd0fb44c5e1ac8b2ffbb3a0ad80ac3a67a3803ca30b972476b739a0c244b2ac8b7de6a32b06dc4e2c674b
+libxkbfile https://distfiles.alpinelinux.org/distfiles/v3.22/libxkbfile-1.1.3.tar.xz d80ac41f6fa3a1ffad77ea1f8f9d9542f0bd210d74b263802bc6e6c1594fe325b27f42b5454aeeb36352518963b1ed1fdbbad95d7db3690b2e36d54742b7c236
+xkbcomp https://distfiles.alpinelinux.org/distfiles/v3.22/xkbcomp-1.5.0.tar.xz d8ef4906261251e2600b3650660fbe88ed99a44694f1e59b433e0811f1ab5234c4f2f0b3647fa5372fb0f46b56eac60c0219a762bf1af0ab06226b63e4a6b081
+libfontenc https://distfiles.alpinelinux.org/distfiles/v3.22/libfontenc-1.1.10.tar.xz 5908e6a68cdf2af2078454086f408ccff82d08ca7b9a49213d7a1fd6fbd5682742bd000b354e961d1be0654ab73fd59707bdcb4f1b9e19743e2e8fd1b9806e71
+libxfont2 https://distfiles.alpinelinux.org/distfiles/v3.22/libXfont2-2.0.7.tar.xz f703127df5d5b1093c9b73e019153ed7799523573d52e61d344209f0acfd4df42e11be12bdd1880479c47c2b70de581a4f2ef74e199e9b1ac438f426593d56b0
+libxshmfence https://distfiles.alpinelinux.org/distfiles/v3.22/libxshmfence-1.3.3.tar.xz 2261b840ea621cf4ce31961ec9df17aa2e253b268afe289dfb97c240aee27b9f443fe36de5de52a2e1210b69092efde21871e20556bac9b4f1d8a3ead1b4c498
+libxcvt https://distfiles.alpinelinux.org/distfiles/v3.22/libxcvt-0.1.3.tar.xz 2fecc784375e69b6e8e46608618a5f5a8ad20ecd5229fd093883fe401dd6ea231d8b77c6753756fff01f3040bef2db60a042d40fc349769ef5348e5cd9ed1f28
+libmd https://distfiles.alpinelinux.org/distfiles/v3.22/libmd-1.1.0.tar.xz 5d0da3337038e474fae7377bbc646d17214e72dc848a7aadc157f49333ce7b5ac1456e45d13674bd410ea08477c6115fc4282fed6c8e6a0bf63537a418c0df96
+xwayland https://distfiles.alpinelinux.org/distfiles/v3.22/xwayland-24.1.9.tar.xz 7438a572651dc77c1fd749879abccdc9a245c7b75143668d5561a8e99d41063f042a8eb3f9b931a2a12be1fc3cb9d197eee6794d0702a19e56c20f55acb35a26

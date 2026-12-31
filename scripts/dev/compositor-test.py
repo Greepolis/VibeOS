@@ -3,6 +3,7 @@
 """A compositor on Giano OS (phase DE1 of docs/ui-design/desktop-environments.md).
 
     compositor-test.py built <build dir> <dir>        labwc as desktop-build.sh made it there
+    compositor-test.py x11 <build dir> <dir>          the same, with a program that speaks X11
     compositor-test.py session <build dir> <dir>      the same labwc, by logging in
     compositor-test.py fetch <dir>                    about 20 MB, from Alpine's mirror
     compositor-test.py run <build dir> <dir> [cage|labwc]
@@ -24,6 +25,9 @@ ordinary user at the keyboard. Their first login is a graphic session with the w
 in it, that Ctrl+C does not reach through the console; it ends well and login asks
 again. The second login's session fails twice, and has to leave them at the shell with
 the reason.
+
+x11 is built with tests/linux/x11_pattern.c for its client: labwc starts Xwayland when it
+connects, and its window and title are looked for in the same way.
 
 The other two boot the image with seatd and the compositor, which starts tests/linux/wl_pattern.c.
 Its four colours are looked for on the screen, and with our own labwc its title too, in
@@ -72,7 +76,7 @@ kill -0 $p && echo "DE2_ALIVE $(id -un) $XDG_SESSION_TYPE" >&3
 kill $p $LABWC_PID
 """
 COLOURS = {"ff0000", "00ff00", "0000ff", "ffff00"}
-TITLE = "Giano OS"                      # wl_pattern.c's
+TITLE = {"wl_pattern": "Giano OS", "x11_pattern": "Giano X11"}
 
 RUN = r"""#!/bin/sh
 A=/alpine
@@ -90,7 +94,7 @@ kill $c; wait $c; echo "DE1_END rc=$?"
 """
 # cage ends with its program, which is why the pattern is not that program.
 CLIENT = r"""#!/bin/sh
-/trial/wl_pattern 60 & p=$!
+/trial/@CLIENT@ 60 & p=$!
 sleep 8                                 # the screen is looked at meanwhile
 kill -9 $p; wait $p; echo "DE1_KILLED rc=$?"; > /tmp/killed
 sleep 5
@@ -226,7 +230,7 @@ def put(tree, name, text):
         out.write(text)
 
 
-def image(build, where, name, tmp, built):
+def image(build, where, name, tmp, built, client):
     ins, disk = load("ins", "scripts/make-install-image.py"), load("disk", "scripts/make-boot-disk.py")
     efi, tree, py = os.path.join(build, "artifacts", "efi_root"), os.path.join(tmp, "tree"), sys.executable
     desktop = ["--desktop=" + os.path.join(where, "desktop")] if name == "session" else []
@@ -251,10 +255,10 @@ def image(build, where, name, tmp, built):
     trial = os.path.join(tree, "trial")
     if name != "session":
         put(tree, "trial/run.sh", script.replace("@COMPOSITOR@", START[name]))
-        put(tree, "trial/client.sh", CLIENT)
+        put(tree, "trial/client.sh", CLIENT.replace("@CLIENT@", client))
         put(tree, "etc/giano/services", "sh /usr/bin/sh 0 1 /trial/run.sh\n")
     subprocess.run(["musl-gcc", "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-o",
-                    os.path.join(trial, "wl_pattern"), os.path.join(REPO, "tests", "linux", "wl_pattern.c")],
+                    os.path.join(trial, client), os.path.join(REPO, "tests", "linux", client + ".c")],
                    check=True)
     if name == "labwc" and not built:      # a window's title is drawn, and takes a font
         if not os.path.exists(FONT):
@@ -323,17 +327,18 @@ def in_the_session(m):
     m.expect("ring3): 1000\n", 60)             # the shell, theirs, and its keyboard
 
 
-def run(build, where, name, built=False):
+def run(build, where, name, built=False, client="wl_pattern"):
     first = load("first_boot", "scripts/dev/verify-first-boot.py")
-    shot, log = (os.path.abspath(os.path.join(build, "compositor-%s.%s" % ("built" if built else name, e))) for e in ("ppm", "log"))
+    shot, log = (os.path.abspath(os.path.join(build, "compositor-%s.%s" % (client[:3] if client[0] == "x" else "built" if built else name, e))) for e in ("ppm", "log"))
     if os.path.exists(shot):
         os.unlink(shot)
     with tempfile.TemporaryDirectory() as tmp:
-        m = first.Machine(image(build, where, name, tmp, built), tmp)
+        m = first.Machine(image(build, where, name, tmp, built, client), tmp)
         try:
             if name == "session":
                 log_in(m)
-            m.expect("WL_SHOWN", 120)
+            m.expect("WL_SHOWN" if client == "wl_pattern" else "X11_SHOWN", 120)
+            time.sleep(0 if client == "wl_pattern" else 1)   # said by the X server, not by the compositor
             m.monitor.sendall(b"screendump %s\n" % shot.encode())
             if name == "session":
                 in_the_session(m)
@@ -350,11 +355,11 @@ def run(build, where, name, built=False):
             m.cut_power()
     seen = colours(shot)
     # cage gives its window the screen; labwc's is 640 by 480 with a title.
-    least = 24 if name == "cage" else 6
+    least = 24 if name == "cage" else 6 if client == "wl_pattern" else 3
     if min(seen.values()) < least:
         print("compositor=FAILED name=%s the pattern is not on the screen: %s" % (name, seen))
         return 1
-    if (built or name == "session") and not says(shot, TITLE):
+    if (built or name == "session") and not says(shot, TITLE[client]):
         print("compositor=FAILED name=%s the window's title is not in the font that is shipped" % name)
         return 1
     print("compositor=ok name=%s each_colour_percent=%s" % (name, sorted(seen.values())))
@@ -367,6 +372,8 @@ def main(argv):
         return fetch(argv[2])
     if len(argv) == 4 and argv[1] == "built":
         return run(argv[2], argv[3], "labwc", built=True)
+    if len(argv) == 4 and argv[1] == "x11":
+        return run(argv[2], argv[3], "labwc", built=True, client="x11_pattern")
     if len(argv) == 4 and argv[1] == "session":
         return run(argv[2], argv[3], "session")
     if len(argv) in (4, 5) and argv[1] == "run" and argv[-1 if len(argv) == 5 else 1] in ("run", *START):

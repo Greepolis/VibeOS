@@ -1139,6 +1139,9 @@ jobs:
       - name: Boot it, look at the screen, kill the client
         run: python3 scripts/dev/compositor-test.py built build "$RUNNER_TEMP/desktop"
 
+      - name: The same with a program that speaks X11, through Xwayland
+        run: python3 scripts/dev/compositor-test.py x11 build "$RUNNER_TEMP/desktop"
+
       - name: Log in to it, and to a session that fails
         run: python3 scripts/dev/compositor-test.py session build "$RUNNER_TEMP/desktop"
 

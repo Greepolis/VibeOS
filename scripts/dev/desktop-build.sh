@@ -7,10 +7,11 @@
 #
 # Sources are pinned in scripts/dev/desktop-sources.txt and cached outside the tree
 # (${DESKTOP_CACHE:-~/.cache/giano-desktop}); a file whose SHA-512 differs from the pin
-# is refused. Everything is static against musl, with no Xwayland, no Mesa and no
-# libelogind: wlroots draws with pixman, and seatd hands out the devices.
+# is refused. Everything is static against musl, with no Mesa and no libelogind: wlroots
+# draws with pixman, and seatd hands out the devices. Xwayland is there for the programs
+# that speak X11, and draws in memory too; labwc starts it when one asks.
 #
-#   <out>/desktop/        what goes on a disk: usr/bin/labwc, usr/bin/seatd and the
+#   <out>/desktop/        what goes on a disk: labwc, seatd, Xwayland and xkbcomp, and the
 #                         files they read, for a system where they are in /usr and /etc
 #   <out>/log/<lib>.log   how each was built
 #
@@ -97,8 +98,8 @@ with_configure() {   # source, options
     local s=$1
     shift
     unpack "$s" "$s" &&
-        CC=musl-gcc CPPFLAGS="$INC" CFLAGS=-O2 LDFLAGS="-L$R/usr/lib -static" \
-            PKG_CONFIG_SYSROOT_DIR=$R PKG_CONFIG_LIBDIR=$R/usr/lib/pkgconfig ./configure --host=x86_64-linux-musl --prefix=/usr --libdir=/usr/lib --disable-shared --enable-static "$@" &&
+        CC=musl-gcc CPPFLAGS="$INC" CFLAGS=-O2 LDFLAGS="-L$R/usr/lib ${LINK:--static}" \
+            PKG_CONFIG="pkg-config --static" PKG_CONFIG_SYSROOT_DIR=$R PKG_CONFIG_LIBDIR=$R/usr/lib/pkgconfig:$R/usr/share/pkgconfig ./configure --host=x86_64-linux-musl --prefix=/usr --libdir=/usr/lib --disable-shared --enable-static "$@" &&
         make -j$J && make install DESTDIR="$R" && find "$R/usr/lib" -name '*.la' -delete
 }
 
@@ -107,8 +108,10 @@ with_meson() {       # source, options
     shift
     unpack "$s" "$s" || return 1
     case $s in
-        # The one that is a shared library whatever is asked for.
-        libinput) sed -i 's/shared_library(/library(/' meson.build ;;
+        # The two that are shared libraries whatever is asked for.
+        libinput | libxcvt) find . -name meson.build -exec sed -i 's/shared_library(/library(/' {} + ;;
+        # It would keep the path Xwayland has here, and look for it there on Giano OS.
+        wlroots) sed -i "s|xwayland.get_variable('xwayland')|'/usr/bin/Xwayland'|" xwayland/meson.build ;;
         # labwc has functions of the same two names, and libseat is linked into it.
         seatd) grep -rlwE 'server_(init|finish)' . | xargs sed -i -E 's/\b(server_(init|finish))\b/seatd_\1/g' ;;
     esac
@@ -130,6 +133,15 @@ host_tools() {
         native python3 "$W/meson/meson.py" setup b --prefix="$H" --libdir=lib -Dlibraries=false -Dtests=false \
             -Ddocumentation=false -Ddtd_validation=false &&
         ninja -C b install
+}
+# Theirs name what they stand on for a static link only, or not at all, and meson does not ask.
+xfont2() {
+    with_configure libxfont2 --disable-freetype --disable-fc --disable-devel-docs &&
+        sed -i 's/^Libs:.*/& -lfontenc -lz -lm/' "$R/usr/lib/pkgconfig/xfont2.pc"
+}
+xcb() {
+    with_configure libxcb --disable-devel-docs --without-doxygen &&
+        sed -i 's/^Libs:.*/& -lXau -lXdmcp/' "$R/usr/lib/pkgconfig/xcb.pc"
 }
 glib() {
     with_meson glib -Dtests=false -Dintrospection=disabled -Dselinux=disabled -Dlibmount=disabled -Dnls=disabled \
@@ -177,6 +189,27 @@ step xkbconfig with_meson xkeyboard-config &
 step libdrm with_meson libdrm -Dintel=disabled -Dradeon=disabled -Damdgpu=disabled -Dnouveau=disabled -Dvmwgfx=disabled \
     -Dtests=false -Dman-pages=disabled -Dvalgrind=disabled -Dcairo-tests=disabled -Dudev=false &
 together zlib libffi expat pcre2 mtdev host udev fribidi pixman xkbconfig libdrm
+step xorgproto with_meson xorgproto &
+step xtrans with_configure xtrans --disable-docs &
+step xcbproto with_configure xcb-proto &
+step libmd with_configure libmd &
+step libxcvt with_meson libxcvt &
+together xorgproto xtrans xcbproto libmd libxcvt
+step libxau with_configure libxau &
+step libxdmcp with_configure libxdmcp --disable-docs &
+step libfontenc with_configure libfontenc &
+step libxshmfence with_configure libxshmfence &
+together libxau libxdmcp libfontenc libxshmfence
+step libxfont2 xfont2 &
+step libxcb xcb &
+together libxfont2 libxcb
+step xcbwm with_configure xcb-util-wm &
+step libx11 with_configure libx11 --disable-specs --disable-xf86bigfont --without-xmlto &
+together xcbwm libx11
+step libxkbfile with_configure libxkbfile
+together libxkbfile
+LINK=-static-pie step xkbcomp with_configure xkbcomp --with-xkb-config-root=/usr/share/X11/xkb
+together xkbcomp
 step libxml2 with_configure libxml2 --without-python --without-lzma --without-icu &
 step libpng with_configure libpng &
 step wayland with_meson wayland -Dtests=false -Ddocumentation=false -Ddtd_validation=false &
@@ -195,7 +228,13 @@ together freetype libinput xkbcommon
 step fontconfig with_meson fontconfig -Ddoc=disabled -Dtests=disabled -Dtools=disabled -Dcache-build=disabled -Dnls=disabled &
 step harfbuzz with_meson harfbuzz -Dtests=disabled -Ddocs=disabled -Dcairo=disabled -Dicu=disabled -Dutilities=disabled \
     -Dintrospection=disabled -Dglib=enabled -Dfreetype=enabled &
-step wlroots with_meson wlroots -Dexamples=false -Dxwayland=disabled -Drenderers= -Dallocators= -Dbackends=drm,libinput \
+# Its keymap comes from xkbcomp, a program it runs, by way of a file.
+step xwayland with_meson xwayland "$PIE" -Dglamor=false -Dglx=false -Dxvfb=false -Ddri3=false -Ddrm=false -Dxdmcp=false \
+    -Dsecure-rpc=false -Dsha1=libmd -Dlibdecor=false -Dxwayland_ei=false -Dxselinux=false -Dsystemd_notify=false \
+    -Dinput_thread=false -Dipv6=false -Ddocs=false -Ddevel-docs=false -Ddocs-pdf=false -Dxkb_dir=/usr/share/X11/xkb \
+    -Dxkb_bin_dir=/usr/bin -Dxkb_output_dir=/tmp
+together xwayland
+step wlroots with_meson wlroots -Dexamples=false -Dxwayland=enabled -Drenderers= -Dallocators= -Dbackends=drm,libinput \
     -Dsession=enabled -Dcolor-management=disabled -Dxcb-errors=disabled &
 together fontconfig harfbuzz wlroots
 step cairo with_meson cairo -Dtests=disabled -Dxlib=disabled -Dxcb=disabled -Dgtk_doc=false -Dspectre=disabled \
@@ -204,12 +243,12 @@ together cairo
 step pango with_meson pango -Dintrospection=disabled -Dbuild-testsuite=false -Dbuild-examples=false -Dxft=disabled \
     -Dlibthai=disabled
 together pango
-step labwc with_meson labwc "$PIE" -Dxwayland=disabled -Dsvg=disabled -Dicon=disabled -Dnls=disabled -Dman-pages=disabled
+step labwc with_meson labwc "$PIE" -Dxwayland=enabled -Dsvg=disabled -Dicon=disabled -Dnls=disabled -Dman-pages=disabled
 together labwc
 
 D=$X/desktop
 rm -rf "$D" && mkdir -p "$D/usr/bin" "$D/usr/share/X11" "$D/etc" || exit 1
-for p in labwc seatd; do
+for p in labwc seatd Xwayland xkbcomp; do
     strip -o "$D/usr/bin/$p" "$R/usr/bin/$p" || exit 1
     dyn=$(readelf -d "$D/usr/bin/$p")
     if [[ $dyn != *PIE* || $dyn == *NEEDED* ]] || grep -qaF "$X" "$D/usr/bin/$p"; then

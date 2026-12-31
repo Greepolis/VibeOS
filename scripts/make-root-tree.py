@@ -22,8 +22,8 @@ that file init runs its built-in table, which is the boot gate's self-test -
 two minutes of stress before a prompt, on every boot of every VM image, until
 this flag existed. hierarchy.md: "A production build MUST omit them."
 
---desktop=<dir> adds what scripts/dev/desktop-build.sh left in <dir>: labwc and seatd,
-which init then starts. Which session a user gets is still "text", until
+--desktop=<dir> adds what scripts/dev/desktop-build.sh left in <dir>: labwc, Xwayland
+and seatd, which init then starts. Which session a user gets is still "text", until
 /etc/giano/session or their own ~/.config/giano/session names another.
 
 /lib, /lib64, /bin, /sbin and /usr/sbin are symbolic links into /usr, as the
@@ -312,6 +312,7 @@ boot-good /usr/bin/giano-bootctl 0 3 good
 SEATD_SERVICE = "seatd /usr/lib/giano/seatd 8 0\n"
 SEATD_SCRIPT = """\
 #!/bin/sh
+mkdir -m 1777 /tmp/.X11-unix    # where every user's X server puts its socket
 SEATD_VTBOUND=0 exec /usr/bin/seatd -g seat -l error
 """
 
