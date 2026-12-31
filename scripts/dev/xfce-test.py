@@ -70,11 +70,21 @@ def load(name, path):
 
 def settle(root):
     """What the desktop is told about the system it is on: the console's keyboard, which
-    startxfce4 reads there, and Xfce for whoever has chosen nothing."""
+    startxfce4 reads there, and Xfce for whoever has chosen nothing. And its lower panel
+    stays where it is: Xfce hides it as soon as a window is over it, which looks like a
+    panel that is gone (user, 2026-12-31)."""
     for name, text in (("vconsole.conf", "KEYMAP=it\n"), ("giano/session", "xfce-wayland\n")):
         os.makedirs(os.path.dirname(os.path.join(root, "etc", name)), exist_ok=True)
         with open(os.path.join(root, "etc", name), "w", newline="\n") as f:
             f.write(text)
+    panel = os.path.join(root, "etc", "xdg", "xfce4", "panel", "default.xml")
+    hides, stays = ('name="autohide-behavior" type="uint" value="%d"' % n for n in (1, 0))
+    with open(panel) as f:
+        text = f.read()
+    if hides not in text and stays not in text:
+        raise SystemExit("xfce-test: the lower panel's setting is not where it was")
+    with open(panel, "w", newline="\n") as f:
+        f.write(text.replace(hides, stays))
 
 
 def fetch(where):
