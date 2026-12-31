@@ -504,8 +504,16 @@ def drive_guest_programs(text, state):
     def screen(n, answer):
         try:
             path = state["monitor"] + ".ppm"
-            monitor_command(state["monitor"], "screendump " + path)
-            state["screen"][n] = screen_quarters(path)
+            # The console draws itself again at a tick after the program gave the
+            # screen back, which a busy host may be slow to reach (M-422): looked
+            # at again for ten seconds. One that never comes back is still seen.
+            for _ in range(20):
+                monitor_command(state["monitor"], "screendump " + path)
+                now = screen_quarters(path)
+                if n != 3 or now != state["screen"].get(2):
+                    break
+                time.sleep(0.5)
+            state["screen"][n] = now
             for command in answer:
                 monitor_command(state["monitor"], command)
         except (OSError, ValueError) as exc:

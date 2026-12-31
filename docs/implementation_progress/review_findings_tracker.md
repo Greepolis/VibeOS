@@ -672,6 +672,7 @@ per-call work bounds and double path resolution.
 | M-419 | M | (found 2026-12-31 by Xfce's terminal) A pseudo-terminal's master had no packet mode (`TIOCPKT`) and could not open its slave (`TIOCGPTPEER`): the window opened and no shell started in it | **fixed** (2026-12-31): both; the packets that tell of a flush are not sent (`tty-pty.txt`) |
 | M-420 | L | (found 2026-12-31 by `xfce-test.py`) A process had no name until it gave itself one: `/proc/<pid>/stat` said `()`, so `ps -o comm` and `top` showed nothing, after an exec, a fork and a clone alike | **fixed** (2026-12-31): exec names it by the last part of the path it was given, a child has its parent's (`proc-comm.txt`, `proc-comm-boot.txt`) |
 | M-421 | M | (the user, 2026-12-31) The power button is not heard, nor a hypervisor's "ACPI shutdown": a virtual machine could only be cut off | **fixed** (2026-12-31): the button's bit in PM1's status register is read from the clock's tick and init is asked for a poweroff (`power.c`, `hw_power_button_tick`; `acpi-power.txt`, and `verify-first-boot.py` presses it). M-350 had said this takes ACPI's interpreter: only a button that is a device of the DSDT's does |
+| M-422 | L | (the nightly of 2026-12-31, one boot in five) `de0_console_not_back`: the gate looked at the screen the moment the program had given it back, and the console is drawn at the next tick | **fixed** (2026-12-31): the gate looks again for ten seconds; a console that never comes back is still red (`abi-drm-boot.txt`) |
 
 ## Order of work
 
