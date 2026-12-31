@@ -24,10 +24,10 @@ int vibeos_task_accountable_to(const vibeos_task_t *t, uint32_t parent_pid) {
     if (!t) {
         return 0;
     }
-    if (t->ppid == parent_pid) {
-        return 1;
-    }
-    return t->tgid == parent_pid && t->is_thread;
+    /* A thread's ppid is its creator's parent, which does not answer for it: a
+     * desktop's session was refused a fork for the threads of the programs it had
+     * started (M-428). */
+    return (t->is_thread ? t->tgid : t->ppid) == parent_pid;
 }
 
 void vibeos_task_set_comm(vibeos_task_t *t, const char *src, uint32_t n) {

@@ -209,7 +209,8 @@ int vibeos_task_is_group_leader(const vibeos_task_t *t);
 /* Does `parent_pid` answer for this task? It does when the task is its child, or
  * when it is one of its threads. A thread inherits its creator's *parent* rather
  * than becoming its child, so counting by ppid alone bounds fork and does not
- * bound threads at all (the fork guard's ceiling once did nothing for them). */
+ * bound threads at all (the fork guard's ceiling once did nothing for them). Nor
+ * does that parent answer for them (M-428). */
 int vibeos_task_accountable_to(const vibeos_task_t *t, uint32_t parent_pid);
 
 /* Set the name from `src` (at most 16 bytes, not necessarily terminated): copies up

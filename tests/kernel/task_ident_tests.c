@@ -49,6 +49,7 @@ int test_task_ident(void) {
     vibeos_task_identity_reset(&t);
     t.ppid = 1; t.tgid = 3; t.is_thread = 1;
     if (!expect(vibeos_task_accountable_to(&t, 3), "a thread is accountable to its group")) { return -1; }
+    if (!expect(!vibeos_task_accountable_to(&t, 1), "and not to its group's parent")) { return -1; }
     t.is_thread = 0;
     if (!expect(!vibeos_task_accountable_to(&t, 3),
                 "same tgid without is_thread is the leader itself, not a thread of it")) { return -1; }
