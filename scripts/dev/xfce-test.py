@@ -10,7 +10,7 @@ compositor, its seat and Xwayland are our own. Nothing is installed on this mach
 nothing reaches an image that is shipped.
 
 run makes a production root with both, logs in as an ordinary user at the keyboard and
-asks for what the phase is done by: the panel is on the screen, a terminal opens and the
+asks for what the phase is done by: the panel and the wallpaper are on the screen, a terminal opens and the
 shell in it runs a command, the session logs out well, login asks again, and the next
 login finds none of the session's programs still running. Prints xfce=ok, or xfce=FAILED
 and why; the log and the screen are left in the build directory as xfce.log and .ppm."""
@@ -27,6 +27,10 @@ WANTED = ("labwc", "libudev-zero", "libseat", "seatd", "xkeyboard-config", "xway
           "xfce4-session", "xfce4-panel", "xfdesktop", "xfce4-settings", "xfconf", "thunar", "xfce4-terminal",
           "xfce4-appfinder", "exo", "adwaita-icon-theme", "font-dejavu")
 LIMIT_MB = 200
+# Before 4.20.4 the first drops the word that the workspaces are on a screen when it comes
+# before the screen itself does, as it does here, and xfdesktop then never draws its
+# wallpaper. The second is what the newer one is linked with.
+NEWER, NEWER_FROM = ("libxfce4windowing", "libdisplay-info"), "v3.24"
 SESSION = r"""#!/bin/sh
 exec > /dev/tty 2>&1
 if [ -e /tmp/second ]; then
@@ -62,7 +66,7 @@ def settle(root):
 def fetch(where):
     c = load("compositor", "compositor-test.py")
     c.WANTED, c.LIMIT_MB = WANTED, LIMIT_MB
-    c.fetch(where)
+    c.fetch(where, NEWER, NEWER_FROM)
     # What Alpine's installer would have made on the machine, by the packages' own tools.
     root = os.path.join(os.path.abspath(where), "root")
     share, loaders = os.path.join(root, "usr", "share"), os.path.join(root, "usr/lib/gdk-pixbuf-2.0/2.10.0")
@@ -119,6 +123,16 @@ def panel_shown(path):
     return grey * 4 >= w * 3
 
 
+def wallpaper_shown(path):
+    """The lowest rows, where there is no icon and no window, are not black."""
+    try:
+        with open(path, "rb") as f:
+            low = f.read()[-1280 * 3 * 20:]
+    except OSError:
+        return False
+    return sum(1 for b in low if b > 8) * 4 > len(low)
+
+
 def nap(m, seconds):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -130,9 +144,9 @@ def session(c, m, shot):
     c.log_in(m)
     m.expect("XF_UP", 180)
     end = time.monotonic() + 120
-    while not panel_shown(shot):
+    while not (panel_shown(shot) and wallpaper_shown(shot)):
         if time.monotonic() > end:
-            raise RuntimeError("the panel is not on the screen")
+            raise RuntimeError("the %s is not on the screen" % ("wallpaper" if panel_shown(shot) else "panel"))
         m.monitor.sendall(b"screendump %s\n" % shot.encode())
         nap(m, 2)
     m.monitor.sendall(b"sendkey meta_l-ret\n")          # what Xfce's own labwc settings open it with

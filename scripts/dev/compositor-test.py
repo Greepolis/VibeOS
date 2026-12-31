@@ -52,7 +52,8 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.join(HERE, "..", "..")
-MIRROR = "https://dl-cdn.alpinelinux.org/alpine/v3.22/%s/x86_64/%s"
+MIRROR = "https://dl-cdn.alpinelinux.org/alpine/%s/x86_64/%s"
+RELEASE = "v3.22"
 KEY = "alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub"
 WANTED = ("cage", "labwc", "libudev-zero", "libseat", "seatd", "xkeyboard-config")
 LEFT_OUT = ("mesa", "llvm20-libs")
@@ -188,19 +189,26 @@ def stand_ins(root):
                         "-xc", "-"], input=text.encode(), check=True)
 
 
-def fetch(where):
+def fetch(where, newer=(), release=None):
+    """WANTED and what it needs; then, over them, the packages in newer of a later release."""
     root = os.path.join(where, "root")
     if os.path.exists(root):
         raise SystemExit(root + " is there already")
-    parsed = {r: index(r) for r in ("main", "community")}
-    keys = next(r for r in parsed["main"][1] if r["P"] == "alpine-keys")
-    blob = members(get("main", "alpine-keys-%s.apk" % keys["V"]))
+    base = RELEASE + "/main"
+    parsed = {"%s/%s" % (v, r): index("%s/%s" % (v, r))
+              for v in (RELEASE, release) if v for r in ("main", "community")}
+    keys = next(r for r in parsed[base][1] if r["P"] == "alpine-keys")
+    blob = members(get(base, "alpine-keys-%s.apk" % keys["V"]))
     key = untar(b"".join(p[1] for p in blob[2:])).extractfile("etc/apk/keys/" + KEY).read()
     recs = []
     for repo, (parts, rs) in parsed.items():
         check_signature(parts[0][1], b"".join(p[0] for p in parts[1:]), key, "the index of " + repo)
         recs += [dict(r, repo=repo) for r in rs]
-    need = closure(recs)
+    need = closure([r for r in recs if r["repo"].startswith(RELEASE)])
+    over = [r for r in recs if r["repo"].startswith(str(release) + "/") and r["P"] in newer]
+    if sorted(r["P"] for r in over) != sorted(newer):
+        raise SystemExit("not all in %s: %s" % (release, " ".join(newer)))
+    need += over
     mb = sum(int(r["S"]) for r in need) / 1048576
     print("packages=%d download_mb=%.1f" % (len(need), mb))
     if mb > LIMIT_MB:
