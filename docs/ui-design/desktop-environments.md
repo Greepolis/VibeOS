@@ -325,6 +325,14 @@ It asked three things of the kernel (M-417 to M-419): room in tables sized for a
 console, `/proc/<pid>/fdinfo`, and packet mode on pseudo-terminals. Its test found a
 fourth, that programs had no name in `ps` (M-420).
 
+Its wallpaper stayed black at first, for a reason that is Xfce's: `libxfce4windowing`
+before 4.20.4 drops the word that the workspaces are on a screen when it comes before the
+screen itself does, and `xfdesktop` then never asks for its picture. Alpine 3.22 has
+4.20.3, so that library, and the one it is linked with, are taken from Alpine 3.24. The
+test looks for the wallpaper, and was red with the older one.
+
+Under VirtualBox it took 75 seconds from login to the panel; 40 since M-423 to M-425.
+
 What is missing and only said in the log: the accessibility bus, thumbnails, and
 suspending. Restart and Shut Down are greyed out in the logout window, since they are
 asked of a service (logind or ConsoleKit) that is not there.
