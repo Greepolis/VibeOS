@@ -223,6 +223,7 @@ static long linux_fork_body(const ks_regs_t *frame, uint32_t exit_sig, uint64_t 
     child->robust_head = 0;   /* the child's C library registers its own */
     child->in_vfork = (flags & LINUX_CLONE_VFORK) ? 1u : 0u;
     child->pdeath_sig = 0;
+    vibeos_task_set_comm(child, parent->comm, sizeof(parent->comm));
     child->did_exec = 0;   /* a new tenancy is cleared already; said here for the reader */
     /* Open descriptors are inherited. This is not a refinement: a shell builds
      * a pipeline by creating the pipe, forking, and having the child move an
@@ -470,6 +471,7 @@ static long linux_clone_body(const ks_regs_t *frame,
     child->pgid = parent->pgid;
     child->sid = parent->sid;
     child->pdeath_sig = 0;
+    vibeos_task_set_comm(child, parent->comm, sizeof(parent->comm));   /* until it names itself */
     child->signal_stopped = 0;
     child->sleep_req = 0;
     child->stop_sig = 0;
@@ -1522,6 +1524,21 @@ static long linux_exec_load(int lane, const char *name, char *path, linux_exec_f
     return 0;
 }
 
+/* A program is called by the last part of the name it was started by - "ls" and
+ * not "busybox" through a link, a script by its own (M-420). execveat of a
+ * descriptor alone has no name, and takes the file's. */
+static void linux_exec_comm(vibeos_task_t *t, const char *name, const char *path) {
+    const char *base = name[0] ? name : path;
+    const char *s;
+
+    for (s = base; *s; s++) {
+        if (*s == '/') {
+            base = s + 1;
+        }
+    }
+    vibeos_task_set_comm(t, base, sizeof(t->comm));
+}
+
 static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_uptr,
                           uint64_t argv_uptr, uint64_t envp_uptr, uint64_t atflags) {
     char name[VIBEOS_PATH_MAX];     /* as the caller wrote it: argv[0] if none   */
@@ -1826,6 +1843,7 @@ static long linux_sys_execve(ks_regs_t *frame, uint64_t dirfd, uint64_t path_upt
         t->clear_child_tid = 0;
         t->in_vfork = 0;   /* a vfork parent waiting on this exec goes on */
         t->did_exec = 1;   /* setpgid from the parent is EACCES from now on */
+        linux_exec_comm(t, name, path);
         /* The new image is loaded, and the old address space goes - but only
          * if nobody else is running in there.
          *

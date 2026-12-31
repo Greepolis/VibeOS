@@ -1,0 +1,17 @@
+# A child's name is its parent's (M-420). Caught by t_fork_publishes_a_child in
+# tests/kernel/linux_abi_tests.c.
+#
+# Target source: kernel/abi/linux/proc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/linux/proc.c scripts/dev/cases/proc-comm.txt build-gcc-Release
+
+### a forked child has no name
+--- old
+    vibeos_task_set_comm(child, parent->comm, sizeof(parent->comm));
+    child->did_exec = 0;
++++ new
+    child->did_exec = 0;
+
+### a thread has no name
+--- old
+    vibeos_task_set_comm(child, parent->comm, sizeof(parent->comm));   /* until it names itself */
++++ new

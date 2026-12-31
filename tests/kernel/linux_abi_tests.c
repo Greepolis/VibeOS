@@ -478,6 +478,7 @@ static void t_fork_publishes_a_child(void) {
     uint32_t i;
     long pid;
 
+    (void)SYS2(157, 15 /* PR_SET_NAME */, ustr("parent"));
     pid = SYS0(57);
 
     expect(pid > 0 && pid != 50, "fork returns the child's pid");
@@ -490,6 +491,10 @@ static void t_fork_publishes_a_child(void) {
            "a runnable child");
     expect(child >= 0 && ks_id(child)->ppid == 50 && ks_ps(child) != ks_ps(parent),
            "whose parent is the caller, with a process of its own");
+    expect(child >= 0 && strcmp(ks_id(child)->comm, "parent") == 0, "called as its parent is");
+    pid = sys(56, LINUX_CLONE_VM | LINUX_CLONE_SIGHAND | LINUX_CLONE_THREAD, kf_ualloc(4096) + 4096u, 0, 0, 0, 0, 0);
+    child = pid > 0 ? ks_task_by_tid((uint32_t)pid) : -1;
+    expect(child >= 0 && ks_id(child)->is_thread && strcmp(ks_id(child)->comm, "parent") == 0, "and so is a thread");
     expect(kf_illegal_transitions() == 0, "through legal transitions only");
 }
 

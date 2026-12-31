@@ -1,0 +1,11 @@
+# exec names the program (M-420), on the machine: an exec does not finish on the
+# fake kernel. Read by SIGNAL.ELF.
+#
+# Target source: kernel/abi/linux/proc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-boot.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/linux/proc.c scripts/dev/cases/proc-comm-boot.txt
+
+### a program keeps the name of what started it
+--- old
+        linux_exec_comm(t, name, path);
++++ new
+        (void)linux_exec_comm;

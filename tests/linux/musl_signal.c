@@ -1834,7 +1834,8 @@ static int pty_checks(void) {
  * child of bash was execing `sleep` was dropped with the old image, and
  * `kill -TERM $p; wait $p` answered 0 thirty seconds later instead of 143
  * (2026-12-01). A child blocks SIGTERM, raises it and execs this program
- * again, which asks sigpending() whether it is still there. */
+ * again, which asks sigpending() whether it is still there. And its own name,
+ * which is the last part of the one it was started by: "exe" (M-420). */
 static int exec_pending_check(void) {
     pid_t c = fork();
     int st = 0;
@@ -1880,7 +1881,13 @@ int main(int argc, char **argv) {
     }
     if (argc > 1 && strcmp(argv[1], "pending-check") == 0) {
         sigset_t p;
+        char me[16] = "";
 
+        if (prctl(PR_GET_NAME, me) != 0 || strcmp(me, "exe") != 0) {
+            printf("SIG_FAIL: a program started as /proc/self/exe is called \"%s\"\n", me);
+            fflush(stdout);
+            return 5;
+        }
         sigemptyset(&p);
         return sigpending(&p) == 0 && sigismember(&p, SIGTERM) ? 0 : 3;
     }
