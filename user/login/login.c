@@ -34,6 +34,7 @@
 #include <unistd.h>
 
 #include "ask.h"
+#include "screen.h"
 
 #define PASSWD_FILE "/etc/passwd"
 #define SHADOW_FILE "/etc/shadow"
@@ -42,6 +43,7 @@
 #define BANNER_COLUMNS 56u
 #define THEME_FILE "/etc/giano/theme"
 #define THEMES "/etc/giano/themes/"
+#define SESSION_FILE "/etc/giano/session"
 #define PIO_CMAP 0x4B71          /* linux/kd.h: the console's sixteen colours */
 #define SHADOW_NEW "/etc/shadow.new"
 #define FIRSTBOOT "!firstboot"
@@ -62,6 +64,40 @@ typedef struct {
 
 static struct termios g_sane;
 static int g_have_sane;
+static int g_drawn;             /* the questions are on the screen too */
+static int g_tell = -1;         /* the session's end of a pipe: closed when it is a text one */
+
+/* On the console, of a system whose session is a desktop. Not on the text one's: its
+ * console is where everything else it says is. */
+static void draw(void) {
+    char name[64] = "";
+    struct stat st;
+    FILE *f;
+
+    g_drawn = 0;
+    if (fstat(0, &st) != 0 || !S_ISCHR(st.st_mode) || st.st_rdev != makedev(5, 1)) {
+        return;
+    }
+    f = fopen(SESSION_FILE, "re");
+    if (!f) {
+        return;
+    }
+    (void)!fgets(name, sizeof(name), f);
+    fclose(f);
+    name[strcspn(name, " \t\r\n")] = 0;
+    g_drawn = name[0] && strcmp(name, "text") != 0 && screen_open();
+}
+
+/* What was typed is refused: said where it is asked for. */
+static void refuse(const char *why) {
+    if (g_drawn) {
+        screen_message(why);
+    }
+}
+
+static int ask_secret(int n, const char *prompt, char *buf, size_t cap) {
+    return g_drawn ? screen_ask(n, prompt, 1, buf, cap) : ask_password(prompt, buf, cap);
+}
 
 /* The n-th ':' field of `line`, copied. */
 static int field(const char *line, int n, char *out, size_t cap) {
@@ -225,7 +261,7 @@ static int shadow_store(const char *text, size_t n) {
 static int first_boot_one(void) {
     static char text[SHADOW_MAX], out[SHADOW_MAX];
     char name[32], one[128], two[128], hash[160], prompt[80];
-    const char *at;
+    const char *at, *wrong = 0;
     char *mark;
     size_t n, before;
     ssize_t r;
@@ -278,21 +314,27 @@ static int first_boot_one(void) {
     memcpy(name, at, (size_t)(mark - at));
     name[mark - at] = 0;
     for (;;) {
+        snprintf(prompt, sizeof(prompt), "Choose a password for %s", name);
+        if (g_drawn) {
+            screen_form(prompt, "New password, at least 8 characters", "Again", wrong);
+        }
         snprintf(prompt, sizeof(prompt), "New password for %s: ", name);
-        if (!ask_password(prompt, one, sizeof(one))) {
+        if (!ask_secret(0, prompt, one, sizeof(one))) {
             return -1;
         }
         if (strlen(one) < MIN_PASSWORD) {
+            wrong = "At least 8 characters";
             ask_say("At least 8 characters.\n");
             continue;
         }
-        if (!ask_password("Again: ", two, sizeof(two))) {
+        if (!ask_secret(1, "Again: ", two, sizeof(two))) {
             explicit_bzero(one, sizeof(one));
             return -1;
         }
         if (strcmp(one, two) == 0) {
             break;
         }
+        wrong = "The two differ";
         ask_say("They differ.\n");
     }
     r = ask_new_hash(one, hash, sizeof(hash));
@@ -508,7 +550,9 @@ static void become(const account_t *a) {
         (void)sigprocmask(SIG_SETMASK, &all, 0);
         (void)umask(022);
         for (fd = 3; fd < 256; fd++) {
-            (void)close(fd);
+            if (fd != g_tell) {
+                (void)close(fd);
+            }
         }
     }
     if (setsid() < 0) {
@@ -584,7 +628,17 @@ static void become(const account_t *a) {
     /* The shell or a graphic session (user/session/giano_session.c). On the console
      * only, whose keyboard and screen that is; and a system without it is the shell. */
     if (console) {
+        if (g_tell >= 0) {
+            char at[12];
+
+            snprintf(at, sizeof(at), "%d", g_tell);
+            setenv("GIANO_SCREEN", at, 1);
+        }
         execl("/usr/bin/giano-session", "giano-session", a->shell, (char *)0);
+    }
+    if (g_tell >= 0) {
+        close(g_tell);
+        unsetenv("GIANO_SCREEN");
     }
     execv(a->shell, argv);
     ask_say("login: cannot run the shell\n");
@@ -641,8 +695,21 @@ static void auth_log(const char *what, const char *name) {
     close(fd);
 }
 
+/* The desktop is on its way until it has the screen; a session that is a shell after
+ * all lets go of `from`, and the console is back. */
+static void wait_for_desktop(int from) {
+    char c;
+
+    screen_loading(from);
+    screen_close();
+    while (read(from, &c, 1) < 0 && errno == EINTR) {
+    }
+    close(from);
+}
+
 int main(void) {
     char name[64], password[128];
+    const char *wrong = 0;
 
     if (getuid() != 0) {
         ask_say("login: only root can start a session\n");
@@ -652,6 +719,7 @@ int main(void) {
     (void)setsid();                 /* a service is not a group leader; if it is, it already leads */
     (void)ioctl(0, TIOCSCTTY, 1);
     g_have_sane = tcgetattr(0, &g_sane) == 0;
+    draw();
 
     for (;;) {
         int r = first_boot_one();
@@ -666,7 +734,7 @@ int main(void) {
 
     for (;;) {
         account_t a;
-        int ok;
+        int ok, tell[2] = {-1, -1};
         pid_t child;
 
         /* Whatever the last session left the terminal in. */
@@ -675,32 +743,59 @@ int main(void) {
             (void)tcsetattr(0, TCSAFLUSH, &g_sane);
         }
         theme();
-        ask_say("giano login: ");
+        if (!g_drawn) {
+            draw();
+        }
+        if (g_drawn) {
+            screen_form("Log in", "User name", "Password", wrong);
+        } else {
+            ask_say("giano login: ");
+        }
+        wrong = 0;
         /* End of file ends login, as on Linux: a closed terminal is the end
          * of it. Ctrl+D at the prompt is end of file too, and init starts
          * login again (respawn, M-153) - before that it was the end of the
          * console's logins. */
-        if (!ask_line(name, sizeof(name))) {
+        if (!(g_drawn ? screen_ask(0, "giano login: ", 0, name, sizeof(name)) : ask_line(name, sizeof(name)))) {
             return 0;
         }
         if (!name[0]) {
             continue;
         }
-        if (!ask_password("Password: ", password, sizeof(password))) {
+        if (!ask_secret(1, "Password: ", password, sizeof(password))) {
             return 0;
         }
         ok = check_password(name, password, &a);
         explicit_bzero(password, sizeof(password));
         auth_log(ok ? "accepted" : "failed", name);
         if (!ok) {
+            wrong = "Wrong user name or password";
+            refuse(wrong);
             pause_after_failure();
             ask_say("Login incorrect\n");
             continue;
         }
         g_failures = 0;
+        if (g_drawn && pipe2(tell, O_CLOEXEC) != 0) {
+            tell[0] = tell[1] = -1;
+            screen_close();
+            g_drawn = 0;
+        }
+        g_tell = tell[1];
         child = fork();
         if (child == 0) {
+            if (g_tell >= 0) {
+                (void)fcntl(g_tell, F_SETFD, 0);
+            }
             become(&a);
+        }
+        if (g_tell >= 0) {
+            close(g_tell);
+            g_tell = -1;
+        }
+        if (g_drawn) {
+            wait_for_desktop(tell[0]);
+            g_drawn = 0;
         }
         if (child < 0) {
             ask_say("login: cannot start a session\n");

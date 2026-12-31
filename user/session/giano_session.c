@@ -247,8 +247,16 @@ int main(int argc, char *argv[]) {
     char name[128], path[256], line[1024], type[64], log[256];
     char *words_of[ARGS];
     const char *shell = argc == 2 ? argv[1] : "/bin/sh", *home = getenv("HOME"), *run = getenv("XDG_RUNTIME_DIR");
+    const char *tell = getenv("GIANO_SCREEN");
     long failed_at = -1;
     int own = 0;
+
+    /* login's screen says the desktop is loading until this closes: when a shell
+     * takes this program's place, and not in anything it starts. */
+    if (tell) {
+        (void)fcntl(atoi(tell), F_SETFD, FD_CLOEXEC);
+        unsetenv("GIANO_SCREEN");
+    }
 
     if (home) {
         snprintf(path, sizeof(path), "%s/.config/giano/session", home);

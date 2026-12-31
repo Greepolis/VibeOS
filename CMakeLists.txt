@@ -834,13 +834,16 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
 
         # login (docs/shell/s2.md), against a real C library for its crypt(),
         # and the program that drives it through a pseudo-terminal.
-        set(VIBEOS_LOGIN_SRC "${CMAKE_CURRENT_SOURCE_DIR}/user/login/login.c" "${CMAKE_CURRENT_SOURCE_DIR}/user/login/ask.c")
+        set(VIBEOS_LOGIN_SRC "${CMAKE_CURRENT_SOURCE_DIR}/user/login/login.c" "${CMAKE_CURRENT_SOURCE_DIR}/user/login/ask.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/user/login/screen.c" "${CMAKE_CURRENT_SOURCE_DIR}/kernel/io/font.c")
         set(VIBEOS_ASK_H "${CMAKE_CURRENT_SOURCE_DIR}/user/login/ask.h")
         set(VIBEOS_LOGIN_BIN "${CMAKE_BINARY_DIR}/login_program")
         add_custom_command(
             OUTPUT "${VIBEOS_LOGIN_BIN}"
-            COMMAND "${VIBEOS_MUSL_GCC}" -static -O2 -o "${VIBEOS_LOGIN_BIN}" ${VIBEOS_LOGIN_SRC}
-            DEPENDS ${VIBEOS_LOGIN_SRC} "${VIBEOS_ASK_H}"
+            COMMAND "${VIBEOS_MUSL_GCC}" -static -O2 -Wall -Wextra "-I${CMAKE_CURRENT_SOURCE_DIR}/include"
+                -idirafter /usr/include -idirafter /usr/include/x86_64-linux-gnu -o "${VIBEOS_LOGIN_BIN}" ${VIBEOS_LOGIN_SRC}
+            DEPENDS ${VIBEOS_LOGIN_SRC} "${VIBEOS_ASK_H}" "${CMAKE_CURRENT_SOURCE_DIR}/user/login/screen.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/kernel/io/font_data.h"
             COMMENT "Building login as a static Linux binary"
             VERBATIM
         )

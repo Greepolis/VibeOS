@@ -167,7 +167,35 @@ def nap(m, seconds):
         time.sleep(0.02)
 
 
+def drawn(m, shot, what, colours):
+    """login's own screen: its ground in the corner, and `colours` somewhere on it."""
+    shot = shot.replace("xfce.ppm", what + ".ppm")
+    end = time.monotonic() + 20
+    while True:
+        m.monitor.sendall(b"screendump %s\n" % shot.encode())
+        nap(m, 0.2)
+        try:
+            with open(shot, "rb") as f:
+                px = f.read().split(b"\n", 3)[3]
+        except (IndexError, OSError):
+            px = b""
+        if px[:3] == b"\x0a\x0b\x14" and all(c in px for c in colours):
+            return
+        if time.monotonic() > end:
+            raise RuntimeError("the %s screen is not drawn" % what)
+
+
 def session(c, m, shot):
+    m.expect("giano login: ", 120)
+    drawn(m, shot, "login", (b"\x19\xe3\xff" * 40, b"\x14\x16\x2a" * 40))
+    m.type("vibe\n")
+    m.expect("Password: ", 60)
+    m.type("wrong")
+    nap(m, 1)
+    drawn(m, shot, "password", (b"\x19\xe3\xff" * 40,))
+    m.type("\n")
+    m.expect("Login incorrect", 60)
+    drawn(m, shot, "refused", (b"\xff\x6b\x6b",))
     c.log_in(m)
     m.expect("XF_UP", 180)
     end = time.monotonic() + 120
