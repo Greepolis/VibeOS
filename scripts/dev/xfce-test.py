@@ -148,7 +148,7 @@ def session(c, m, shot):
     m.expect("XF_LEFT", 60)
     m.expect("XF_ALL", 10)
     left = set(re.search(r"XF_LEFT(.*?)XF_ALL", m.text, re.S).group(1).split())
-    ours = {"giano-session", "sh", "ps", "sed"}
+    ours = {"giano-session", "sh", "ps", "sed", "exe"}      # exe: the sed, before BusyBox has named itself
     if not left or left - ours:
         raise RuntimeError("still running after the logout: %s" % sorted(left))
 
