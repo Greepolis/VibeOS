@@ -426,6 +426,8 @@ typedef struct hw_cpu {
      * next hw_wake_parked is to end it; 2 while it is the idle task's hlt, which
      * hw_wait_note ends when a held task has something to look at. */
     uint32_t parked;
+    /* The lock's word that hlt waits for, while it is one (hw_word_wait). */
+    const volatile uint32_t *parked_on;
     /* How often this core has told itself to look in the tick told_tick
      * (hw_tell_self). */
     uint32_t told;
@@ -616,6 +618,8 @@ int hw_lock_try(volatile uint32_t *word, uint64_t since);
 int hw_spin_try_preemptible(hw_lock_t *lock);
 void hw_lock_wait(volatile uint32_t *word, uint64_t since);
 void hw_lock_give(volatile uint32_t *word);
+void hw_word_wait(volatile uint32_t *word, uint32_t held, uint64_t since);
+void hw_word_give(volatile uint32_t *word, uint32_t held);
 void hw_disk_lock(volatile uint32_t *word);
 void hw_disk_unlock(volatile uint32_t *word);
 uint32_t hw_end_parks(void);   /* end the hlt of every other core a waiting task is on: how many */

@@ -449,7 +449,9 @@ const char *ks_user_range_why_name(uint32_t why) {
 enum { MM_OWN = 0, MM_OTHER = 1, MM_EXITING = 2 };
 
 static int mm_lock_wait(vibeos_procstate_t *ps, int other) {
+    const uint64_t since = hw_tsc();
     uint64_t rflags, spins = 0;
+    int said = 0;
 
     /* The caller's interrupt state, restored on acquire. Callers are syscalls,
      * so this is masked - but the spin below must unmask, so it is captured. */
@@ -497,16 +499,21 @@ static int mm_lock_wait(vibeos_procstate_t *ps, int other) {
          * a long one costs this thread and nobody else; a holder that truly
          * never releases leaves its own process stuck and the line in the log
          * naming it. */
-        if (++spins == 200000000ull) {
+        if (!said && hw_tsc() - since > 60u * g_tsc_hz) {
+            said = 1;
             ks_log(VIBEOS_LOG_WARN, 7u, (uint64_t)__atomic_load_n(&ps->mm->mm_busy, __ATOMIC_RELAXED),
                    (uint64_t)hw_current_task(),
                    "mm lock held long (a0 = holder slot + 1, a1 = waiter slot); still waiting");
         }
-        /* And a moment in which one is sure to land. Four cores spun here in
-         * step with their timers never taken, and the holder was a fifth
-         * thread, preempted and waiting for any of them (WO-120): halted with
-         * interrupts on, a core takes its next tick and lets it run. */
-        if ((spins & 0xFFFFu) == 0u) {
+        /* Past a tenth of a millisecond the core is given away until the lock
+         * is let go of: its holder may be reading a file (M-424). */
+        hw_word_wait(&ps->mm->mm_busy, ~0u, since);
+        /* And, where that may not halt, a moment in which one is sure to land.
+         * Four cores spun here in step with their timers never taken, and the
+         * holder was a fifth thread, preempted and waiting for any of them
+         * (WO-120): halted with interrupts on, a core takes its next tick and
+         * lets it run. */
+        if ((++spins & 0xFFFFu) == 0u) {
             __asm__ __volatile__("sti; hlt; cli" ::: "memory");
         }
         if (other == MM_OTHER && hw_current_task() >= 0 && hw_signal_interrupts(hw_current_task())) {
@@ -559,7 +566,7 @@ void ks_mm_unlock_exiting(vibeos_procstate_t *ps, uint64_t was) {
 }
 
 void ks_mm_unlock(vibeos_procstate_t *ps) {
-    __atomic_store_n(&ps->mm->mm_busy, 0u, __ATOMIC_RELEASE);
+    hw_word_give(&ps->mm->mm_busy, ~0u);
 }
 
 vibeos_vmspace_t ks_vm(int slot) { return hw_vm(&g_tasks[slot].proc.as); }

@@ -166,11 +166,27 @@ int hw_current_task(void);
  * bug in whatever the split line was about.
  *
  * The initial APIC id from CPUID leaf 1 is unique per core and valid from the
- * first instruction, with no MSR to set up first. CPUID serializes, which
- * costs something - but this is only reached around serial output, which is
- * orders of magnitude slower than the instruction. */
+ * first instruction, with no MSR to set up first.
+ *
+ * Asked once a core, though. Every lock taken asks, and under a hypervisor CPUID
+ * leaves the guest each time: tens of microseconds, and in VirtualBox over
+ * Hyper-V a good part of the cores' time (M-423). The task register is a core's
+ * own too - each has its TSS - and reading it never leaves the guest. Until a
+ * core has loaded one it is zero, or the firmware's, and CPUID answers. */
+static volatile uint32_t g_tr_cpu[VIBEOS_HW_MAX_CPUS];   /* the id + 1, by TSS */
+
 uint32_t vibeos_x86_64_cpu_id(void) {
     uint32_t eax, ebx, ecx, edx;
+    uint16_t tr;
+
+    __asm__ __volatile__("str %0" : "=r"(tr));
+    if (tr >= VIBEOS_HW_TSS_SEL_FOR(0u) && tr <= VIBEOS_HW_TSS_SEL_FOR(VIBEOS_HW_MAX_CPUS - 1u)) {
+        const uint32_t known = g_tr_cpu[(tr / 8u - 5u) / 2u];
+
+        if (known != 0u) {
+            return known - 1u;
+        }
+    }
     __asm__ __volatile__("cpuid"
                          : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
                          : "a"(1u), "c"(0u));
@@ -376,6 +392,12 @@ int hw_lock_try(volatile uint32_t *word, uint64_t since) {
  * Only a task on its own stack can wait like this (hw_may_switch_here); anybody
  * else goes on spinning. */
 void hw_lock_wait(volatile uint32_t *word, uint64_t since) {
+    hw_word_wait(word, HW_LOCK_HELD, since);
+}
+
+/* The same, for a word that is taken while any bit of `held` is in it: an
+ * address space's lock names its holder rather than a flag. */
+void hw_word_wait(volatile uint32_t *word, uint32_t held, uint64_t since) {
     uint64_t rflags;
 
     hw_tlb_service_flush();   /* the holder may be waiting for this core's */
@@ -385,8 +407,9 @@ void hw_lock_wait(volatile uint32_t *word, uint64_t since) {
     }
     __asm__ __volatile__("pushfq; popq %0; cli" : "=r"(rflags) : : "memory");
     __atomic_add_fetch(&g_lock_sleepers, 1u, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&hw_this_cpu()->parked_on, word, __ATOMIC_RELAXED);
     __atomic_store_n(&hw_this_cpu()->parked, 1u, __ATOMIC_SEQ_CST);
-    if (*word & HW_LOCK_HELD) {
+    if (*word & held) {
         __atomic_add_fetch(&vibeos_task_stats()->lock_sleeps, 1u, __ATOMIC_RELAXED);
         __asm__ __volatile__("sti; hlt; cli" ::: "memory");
     }
@@ -398,11 +421,35 @@ void hw_lock_wait(volatile uint32_t *word, uint64_t since) {
 }
 
 /* The exchange is a full fence, which is what makes one of the two see the
- * other: a sleeper that counted itself reads the word, this reads the count. */
+ * other: a sleeper that counted itself reads the word, this reads the count.
+ *
+ * Only the cores in hlt for this word are told. Every parked core was, whatever
+ * it waited for, and a lock that goes from hand to hand while a desktop starts
+ * was most of what VirtualBox left the guest for: an interrupt sent, one taken,
+ * its end and the next hlt, some sixty microseconds each (M-425). A waiter that
+ * has lost its core is READY, and picked like any other. */
 void hw_lock_give(volatile uint32_t *word) {
-    __atomic_and_fetch(word, ~HW_LOCK_HELD, __ATOMIC_SEQ_CST);
+    hw_word_give(word, HW_LOCK_HELD);
+}
+
+void hw_word_give(volatile uint32_t *word, uint32_t held) {
+    __atomic_and_fetch(word, ~held, __ATOMIC_SEQ_CST);
     if (__atomic_load_n(&g_lock_sleepers, __ATOMIC_RELAXED) != 0u) {
-        hw_end_parks();
+        const uint64_t flags = vibeos_x86_64_irq_save();
+        const hw_cpu_t *me = hw_this_cpu();
+        uint32_t i;
+
+        for (i = 0; i < VIBEOS_HW_MAX_CPUS; i++) {
+            hw_cpu_t *c = &g_cpus[i];
+            uint32_t one = 1u;
+
+            if (c != me && c->online && __atomic_load_n(&c->parked, __ATOMIC_ACQUIRE) == 1u &&
+                __atomic_load_n(&c->parked_on, __ATOMIC_RELAXED) == word &&
+                __atomic_compare_exchange_n(&c->parked, &one, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+                vibeos_x86_64_lapic_ipi_one(c->lapic_id, 0xFDu);
+            }
+        }
+        vibeos_x86_64_irq_restore(flags);
     }
 }
 
@@ -631,6 +678,7 @@ void hw_load_gdt(uint32_t cpu_index) {
         : "rax", "memory");
 
     __asm__ __volatile__("ltr %0" : : "r"(VIBEOS_HW_TSS_SEL_FOR(cpu_index)));
+    g_tr_cpu[cpu_index] = vibeos_x86_64_cpu_id() + 1u;   /* the last time CPUID is asked here */
 
     /* GS.base -> this CPU's block. Must come after the %gs selector load above,
      * which resets the base to zero. IA32_KERNEL_GS_BASE is what ring 3 will

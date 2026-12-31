@@ -3135,8 +3135,22 @@ static int hw_stack_grow(hw_task_t *t, uint64_t fault_va) {
          * for exactly this core (M-107). */
         /* From ring 0 the retry has interrupts off, and the holder may have
          * been taken off its core while it read a file: with nothing held here
-         * the scheduler gets its window, as ks_mm_lock's waiters give it. */
-        ks_breathe();
+         * the scheduler gets its window, as ks_mm_lock's waiters give it.
+         *
+         * And from ring 3 it is not to spin either (M-424). The holder may be
+         * reading a page of a file, and wait for a tick to go on: under
+         * VirtualBox, whose timers run between a guest's exits, a core that
+         * faulted over and over without one kept every core's tick from
+         * coming, and a desktop stood still for a minute at a time. */
+        {
+            const uint64_t since = hw_tsc();
+
+            ks_breathe();
+            while (__atomic_load_n(&ps->mm->mm_busy, __ATOMIC_ACQUIRE) != 0u && hw_may_switch_here() &&
+                   hw_tsc() - since < g_tsc_hz / 1000u) {
+                hw_word_wait(&ps->mm->mm_busy, ~0u, since);
+            }
+        }
         return 1;   /* somebody is changing this address space: fault again */
     }
     region = vibeos_vma_find(&ps->mm->vmas, page_va);
@@ -3185,7 +3199,7 @@ static int hw_stack_grow(hw_task_t *t, uint64_t fault_va) {
         }
         hw_page_put((uint64_t)(uintptr_t)page);   /* the mapping owns it, or nobody does */
     }
-    __atomic_store_n(&ps->mm->mm_busy, 0u, __ATOMIC_RELEASE);
+    hw_word_give(&ps->mm->mm_busy, ~0u);
     if (t->no_memory_at != page_va + 1u) {
         t->oom_until = 0;
     } else if (hw_oom_wait(t)) {
