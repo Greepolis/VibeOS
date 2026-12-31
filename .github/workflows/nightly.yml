@@ -1145,6 +1145,11 @@ jobs:
       - name: Log in to it, and to a session that fails
         run: python3 scripts/dev/compositor-test.py session build "$RUNNER_TEMP/desktop"
 
+      - name: Xfce on it, from Alpine's packages; a terminal, a command, a logout
+        run: |
+          python3 scripts/dev/xfce-test.py fetch "$RUNNER_TEMP/xfce"
+          python3 scripts/dev/xfce-test.py run build "$RUNNER_TEMP/desktop" "$RUNNER_TEMP/xfce"
+
       # The disk a release carries, which nothing else builds before one.
       - name: The released disk, with the desktop on it, must reach a shell
         run: |
@@ -1158,6 +1163,7 @@ jobs:
           name: desktop-logs
           path: |
             build/compositor-*.*
+            build/xfce.*
             ${{ runner.temp }}/desktop/log/*.log
           if-no-files-found: warn
 

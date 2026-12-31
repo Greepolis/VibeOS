@@ -3,7 +3,7 @@
 """The native root's tree, from a build's EFI tree (docs/filesystems/hierarchy/
 hierarchy.md, ext4.md step 4).
 
-    make-root-tree.py <efi_root> <out_dir> [--marker] [--production] [--desktop=<dir>]
+    make-root-tree.py <efi_root> <out_dir> [--marker] [--production] [--desktop=<dir>] [--packages=<dir>]
     make-root-tree.py --esp <efi_root> <out_dir> [--test-images]
 
 The root is "/": the programs go to /usr/bin, and the rest of the EFI tree -
@@ -25,6 +25,10 @@ this flag existed. hierarchy.md: "A production build MUST omit them."
 --desktop=<dir> adds what scripts/dev/desktop-build.sh left in <dir>: labwc, Xwayland
 and seatd, which init then starts. Which session a user gets is still "text", until
 /etc/giano/session or their own ~/.config/giano/session names another.
+
+--packages=<dir> lays a distribution's packages under all that, as xfce-test.py fetch
+leaves Xfce's: a file the system has already stays the system's. /lib apart: the C
+library and its loader are the ones those programs were built against.
 
 /lib, /lib64, /bin, /sbin and /usr/sbin are symbolic links into /usr, as the
 hierarchy requires for the Linux personality's merged /usr (hierarchy.md;
@@ -594,7 +598,27 @@ def write_accounts(out, production):
         f.write("# .extension interpreter\n.vsh /usr/bin/vsh\n.sh %s\n" % sh)
 
 
-def make(efi_root, out, marker, production, desktop=None):
+def lay(src, dst, over):
+    """One tree under another; with `over`, on top of it."""
+    for d, dirs, files in os.walk(src):
+        to = os.path.join(dst, os.path.relpath(d, src))
+        os.makedirs(to, exist_ok=True)
+        for f in files + [x for x in dirs if os.path.islink(os.path.join(d, x))]:
+            t = os.path.join(to, f)
+            if os.path.lexists(t):
+                if not over or os.path.isdir(t):
+                    continue
+                os.unlink(t)        # and not written through, if it is a link
+            shutil.copy2(os.path.join(d, f), t, follow_symlinks=False)
+
+
+def add_packages(out, packages):
+    lay(os.path.join(packages, "lib"), os.path.join(out, "usr", "lib"), True)
+    for d in ("usr", "etc"):
+        lay(os.path.join(packages, d), os.path.join(out, d), False)
+
+
+def make(efi_root, out, marker, production, desktop=None, packages=None):
     ignore = ["*.tmp", "EFI", "startup.nsh"]
     if production:
         ignore.append("corpus")
@@ -689,6 +713,8 @@ def make(efi_root, out, marker, production, desktop=None):
             f.write(PRODUCTION_SERVICES + (SEATD_SERVICE if desktop else ""))
     if desktop:
         add_desktop(out, desktop)
+    if packages:
+        add_packages(out, packages)
     normalise_modes(out)
 
 
@@ -763,8 +789,9 @@ def main():
         if "--slot-a" in sys.argv[1:]:
             make_slotted(args[1], "A")
         return 0
+    trees = dict(a.split("=", 1) for a in sys.argv[1:] if a.startswith(("--desktop=", "--packages=")))
     make(args[0], args[1], "--marker" in sys.argv[1:], "--production" in sys.argv[1:],
-         next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--desktop=")), None))
+         trees.get("--desktop"), trees.get("--packages"))
     return 0
 
 

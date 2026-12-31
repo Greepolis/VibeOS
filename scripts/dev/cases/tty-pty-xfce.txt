@@ -1,0 +1,11 @@
+# Xfce's terminal without packet mode (DE3): its window opens and no shell starts
+# in it. xfce-test.py has to go red.
+#
+# Target source: kernel/abi/files/pty.c
+# Run: XFCE=<dir> DESKTOP=<dir> SABOTAGE_VERIFY="bash scripts/dev/verify-desktop.sh" python3 scripts/dev/sabotage.py kernel/abi/files/pty.c scripts/dev/cases/tty-pty-xfce.txt
+
+### packet mode is refused
+--- old
+    if (req == VIBEOS_IOCTL_PKT) {
++++ new
+    if (req == VIBEOS_IOCTL_PKT && arg == 0u) {
