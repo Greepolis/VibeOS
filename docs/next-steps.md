@@ -12,6 +12,10 @@ was decided. What is still open in every register is gathered, generated, in
 **Xfce, phase DE3** of [desktop-environments.md](ui-design/desktop-environments.md).
 It runs from login to logout and is tried every night (2026-12-31). What is left:
 
+- logging in from a graphic screen: the password, the first one included, is still asked on
+  the console, and the session starts from there;
+- something on the screen while it loads: it is black until the desktop draws itself, which
+  in VirtualBox is long enough to look like a machine that stopped;
 - how a user gets it, since it is in no image that is shipped.
 
 The compositor is labwc, and the desktop and the shell stay ours;
