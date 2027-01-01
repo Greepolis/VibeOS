@@ -543,6 +543,7 @@ static int64_t combo_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
         if (c) {
             *c = (combo_t){.wnd = wnd, .high = 1, .before = -1};
             (void)SetWindowLongPtrW(wnd, 0, (int64_t)(intptr_t)c);
+            (void)user_restyle(wnd, WS_VSCROLL | WS_HSCROLL | WS_BORDER, 0);   /* they are meant for the list */
             if (!kind) {             /* no style is a simple one */
                 (void)user_restyle(wnd, 3u, CBS_SIMPLE);
             }

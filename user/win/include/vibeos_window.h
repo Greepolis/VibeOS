@@ -242,6 +242,11 @@ int user_place(uint64_t wnd, uplace_t *p, int whole);   /* whole: the window's o
  * the thumb is meanwhile. 0 is the horizontal one, 1 the vertical; a control has one of them. */
 typedef struct { int32_t min, max, page, pos, track; uint8_t held, off; } uscroll_t;
 int user_bar(uint64_t wnd, int which, uscroll_t *b, int put);
+/* Whose border is it? The compositor frames what has a title or can be made larger; a child's, a
+ * list's that drops down, a menu's is the program's own. */
+static inline int user_framed(uint32_t style) {
+    return !(style & WS_CHILD) && ((style & WS_CAPTION) == WS_CAPTION || (style & WS_THICKFRAME));
+}
 uint32_t user_bars(uint64_t wnd, urect_t *client, urect_t bar[2]);   /* in the window's coordinates; which there are */
 int user_restyle(uint64_t wnd, uint32_t bits, uint32_t on);          /* unannounced; whether that changed anything */
 void user_drawn(uint64_t wnd, void *canvas, int keep);   /* show it, and give the picture back */

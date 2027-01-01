@@ -1512,6 +1512,8 @@ static void combo_chosen(void) {
     CHECK(told("37") && CB(0x157, 0, 0) == 1 && GetFocus() == g_combo && GetCapture() == CB_PART(2), "opened by the mouse");
     CHECK(GetWindowRect(CB_PART(2), &l) && l.left == r.left && l.top == r.bottom && l.right == r.right && l.bottom - l.top <= 126 && l.bottom - l.top > 100,
           "below it: %d", l.bottom - l.top);
+    CHECK(GetClientRect(g_combo, &l) && l.right == 120, "the bar is the list's only: %d", l.right);
+    CHECK(g_last->wnd == CB_PART(2) && g_last->c->w == 120 && (g_last->c->px[0] & 0xFFFFFFu) == 0x646464u, "which has a line round it: %d", g_last->c->w);
     CHECK(CB(0x15B, 0, 0) == 12, "with what is chosen in sight: %d", CB(0x15B, 0, 0));
     over_list(20, 40);
     CHECK(CB(0x147, 0, 0) == 14 && told(""), "what the mouse is over is marked: %d", CB(0x147, 0, 0));

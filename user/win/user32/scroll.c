@@ -127,7 +127,7 @@ static void ring(uint64_t dc, urect_t *r, int32_t n, uint32_t colour) {
     (void)DeleteObject(b);
 }
 
-/* WM_NCPAINT. A top-level window's frame is the compositor's, and is outside the picture. */
+/* WM_NCPAINT. A frame that is the compositor's is outside the picture. */
 void uh_frame(uint64_t wnd) {
     const uint32_t style = (uint32_t)GetWindowLongPtrW(wnd, GWL_STYLE), ex = (uint32_t)GetWindowLongPtrW(wnd, GWL_EXSTYLE);
     urect_t client, bar[2], r;
@@ -136,7 +136,7 @@ void uh_frame(uint64_t wnd) {
 
     (void)GetWindowRect(wnd, &r);
     (void)OffsetRect(&r, -r.left, -r.top);
-    if (style & WS_CHILD) {
+    if (!user_framed(style)) {
         const int32_t edge = (ex & WS_EX_CLIENTEDGE) ? 2 : 0;
         const int32_t line = (style & (WS_BORDER | WS_DLGFRAME)) || (ex & WS_EX_DLGMODALFRAME) ? 1 : 0;
         const int32_t all = client.left - r.left - edge;

@@ -118,3 +118,8 @@
 blue = c->focus && !c->open && !off;
 +++ new
 blue = c->focus && !off;
+
+### the scroll bar of the list is beside its button as well
+--- old
+            (void)user_restyle(wnd, WS_VSCROLL | WS_HSCROLL | WS_BORDER, 0);   /* they are meant for the list */
++++ new

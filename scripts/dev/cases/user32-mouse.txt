@@ -67,3 +67,9 @@
     return !(style & 0x30u) || (style & (msg < 0x180u ? 0x200u : 0x40u));
 +++ new
     return 1 || (style & (msg < 0x180u ? 0x200u : 0x40u));
+
+### nobody draws the border of a window without a title
+--- old
+            if (user_framed(w->style)) {
++++ new
+            if (!(w->style & WS_CHILD)) {

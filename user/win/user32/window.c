@@ -3811,7 +3811,8 @@ static int64_t def_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int
             r->top += by.top;
             r->right -= by.right;
             r->bottom -= by.bottom;
-            if (!(w->style & WS_CHILD)) {
+            w->deco = (urect_t){0, 0, 0, 0};
+            if (user_framed(w->style)) {
                 w->deco = by;
                 if ((w->ex & WS_EX_CLIENTEDGE) && !(w->style & WS_MINIMIZE)) {
                     w->deco = (urect_t){by.left - 2, by.top - 2, by.right - 2, by.bottom - 2};
