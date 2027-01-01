@@ -28,8 +28,8 @@ failure, observability) kept as the bar.
    Wine's Wayland driver is, and gdi32 drawing into shared buffers. Plan: W9
    of [windows.md](abi/windows.md), five steps; the first three are done
    (2027-01-01): a Windows program has its window on the desktop. Of the fourth,
-   dialogs, buttons, labels, MessageBox, scroll bars, the edit control, lists and combo
-   boxes are done; menus are next. Open items WO-101, WO-103 to WO-105, WO-130, WO-131.
+   the controls, dialogs and menus are done; the clipboard is next (WO-131). Open items
+   WO-101, WO-103 to WO-105, WO-130 to WO-132.
 2. **KDE Plasma and GNOME** (DE4, DE5), each on what the one before left.
 - **The old name inside the code** (user, 2026-12-31). Nothing a user sees says VibeOS any
   more; the identifiers (`vibeos_`), `include/vibeos/`, the build targets and the files
@@ -55,6 +55,26 @@ failure, observability) kept as the bar.
      client stands on parts of Windows we do not have (WinRT, app packages), so to
      decide whether to run it or to write one that reads the same catalogue.
    - Both need name resolution, HTTPS and signature checks to hold (item 6).
+8. **Container images of Giano OS** (user, 2027-01-01), as Ubuntu and Alpine have theirs:
+   `docker run` and one is at its shell. A container runs on its host's kernel, so to
+   decide first which of two things it is:
+   - **the userland alone**: the root volume's files as an image, with `vsh`, bash and our
+     programs on the host's Linux. Small, and what Ubuntu's and Alpine's images are; but our
+     kernel is not in it, and nor is the Windows side, which is that kernel's. To check:
+     which of our programs ask something only our kernel answers.
+   - **the whole system**: QEMU in the image, booting our kernel with its console on the
+     container's terminal. All of Giano OS, larger, and slow where the host lends no KVM.
+
+   **Its strong point is the languages** (user, 2027-01-01): they come with the system,
+   ready in the image, with nothing to install first. They are the community's proposals
+   below: Python (#156), Java (#155), and the HTML/CSS/JS runtime (#157) where there is a
+   screen. So the languages come before the image, Python first: it is the nearest, built
+   against musl as SQLite and Lua are. One image with all of them, or a small one and one
+   for each language, is to decide when their sizes are known.
+
+   Either is built and published by the release, signed as its other files are, with the
+   sources its licences ask for. Running other people's containers *on* Giano OS is another
+   matter: it wants namespaces, cgroups and overlayfs, and comes after item 3.
 
 ## Proposed by the community, to be placed
 
@@ -63,13 +83,14 @@ the order above when its prerequisites are close.
 
 - **Selectable desktop environments** (GNOME, KDE Plasma, Xfce) -
   [#153](https://github.com/Greepolis/GianoOS/discussions/153). Under way: it is what
-  "Now" and item 3 do.
+  "Now" and item 2 do.
 - **ARM64 (AArch64)** - [#154](https://github.com/Greepolis/GianoOS/discussions/154).
   A second architecture, and the test of `kernel/arch`'s boundary.
 - **A native JDK** - [#155](https://github.com/Greepolis/GianoOS/discussions/155).
-  OpenJDK through the Linux ABI first: a demanding compatibility workload.
+  OpenJDK through the Linux ABI first: a demanding compatibility workload. Wanted by item 8.
 - **A native Python** - [#156](https://github.com/Greepolis/GianoOS/discussions/156).
-  CPython built against musl, as SQLite and Lua are in the corpus today.
+  CPython built against musl, as SQLite and Lua are in the corpus today. Wanted by item 8,
+  and the first of the languages.
 - **An HTML/CSS/JS application runtime** -
   [#157](https://github.com/Greepolis/GianoOS/discussions/157). Needs the GUI;
   a distinctive application model of Giano OS's own.

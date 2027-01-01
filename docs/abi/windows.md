@@ -1488,6 +1488,30 @@ and more of `user32-mouse.txt`, `user32-input.txt` and `user32-edit.txt`. In the
 has a combo box: `compositor-test.py windows` opens it, reads its rows off the screen and chooses
 one with the mouse.
 
-Still to come in step 4: menus. Icons are signs drawn by
-MessageBox, since there are no icons yet; a dialog's frame has the buttons the compositor gives
-every window.
+Icons are signs drawn by MessageBox, since there are no icons yet; a dialog's frame has the
+buttons the compositor gives every window.
+
+### Menus and tables of keys (step 4, last part, 2027-01-01)
+
+- **`menu.c`** keeps menus: handles, rows, both kinds of resource, and the accelerators. Any
+  thread may change a menu while another shows it, so nothing outside the file holds a pointer to
+  a row: it asks for a copy.
+- **`menuloop.c`** is how they look and are used: the bar, the windows that pop up (class
+  `#32768`, the compositor's `xdg_popup` as a list is) and the loop that has the mouse and the
+  keys until something is chosen. The focus stays where it was, and losing it ends the menu.
+- **The bar is inside the picture.** The title is the compositor's and the bar is ours: it takes
+  its room in WM_NCCALCSIZE, over more rows where the words do not fit.
+- **Alt is for the menu only alone.** DefWindowProc keeps whether anything came between its press
+  and its release; F10 does the same, and Shift+F10 asks for the menu of the right button.
+- **Destroying a menu destroys what is under it, and not under the lock.** The machine's lock may
+  be taken twice by one thread and the tests' may not, on purpose: the first run stopped there.
+
+What is not as Windows: the title bar's menu is the compositor's, so what a program puts in
+GetSystemMenu is kept and not shown (WO-132); a menu higher than the screen does not scroll;
+AppendMenu's old bitmaps for a check mark are kept and not drawn; the rectangle TrackPopupMenuEx
+is asked not to cover is ignored. The edit control's own menu comes with the clipboard.
+
+The tests use one with the mouse alone and with the keys alone, and read the order of what the
+window is told. The cases are `user32-menu.txt`, `user32-menuloop.txt` and
+`user32-menuwindow.txt`. In the guest, `compositor-test.py windows` goes down the bar into a menu
+in a menu and reads it off the screen, presses Ctrl+O, and chooses from a menu at the pointer.
