@@ -6,6 +6,7 @@
 
 #include "linux_internal.h"
 #include "vibeos/random.h"
+#include "vibeos/vt.h"
 
 /* The computer's name and its NIS domain's: init gives the first at boot, from
  * /etc/hostname (M-366). Changed and read whole, under one lock. */
@@ -46,6 +47,27 @@ static long linux_set_name(char *to, uint64_t uptr, uint64_t len_raw) {
         to[i] = name[i];
     }
     ks_unlock(&g_names_lock);
+    return 0;
+}
+
+void linux_keymap_text(void (*put)(void *o, const char *s, uint32_t n), void *o) {
+    const char *name = vibeos_kbd_layout_name(ks_keyboard_layout(-1));
+    uint32_t n = 0;
+
+    while (name && name[n]) {
+        n++;
+    }
+    put(o, name, n);
+    put(o, "\n", 1u);
+}
+
+int linux_keymap_write(const char *buf, uint32_t len) {
+    int layout = vibeos_kbd_layout_of(buf, len > 0u && buf[len - 1u] == '\n' ? len - 1u : len);
+
+    if (layout < 0) {
+        return -VIBEOS_EINVAL;
+    }
+    (void)ks_keyboard_layout(layout);
     return 0;
 }
 

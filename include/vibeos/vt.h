@@ -108,6 +108,11 @@ void vibeos_vt_cursor_feed(vibeos_vt_cursor_t *cur, char c, uint32_t rows, uint3
 #define VIBEOS_KBD_US 0u
 #define VIBEOS_KBD_IT 1u
 
+/* A layout's name as /etc/vconsole.conf gives it, 0 past the last; and the layout
+ * of a name `n` bytes long, or -1 (M-364). */
+const char *vibeos_kbd_layout_name(uint32_t layout);
+int vibeos_kbd_layout_of(const char *name, uint32_t n);
+
 typedef struct {
     uint8_t e0;           /* the last byte was the extended prefix */
     uint8_t skip;         /* bytes left of Pause, which is six long */

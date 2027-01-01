@@ -422,6 +422,21 @@ static void t_uname_and_clock(void) {
     expect(strcmp(p, "Linux") == 0 && strcmp(p + 4 * 65, "x86_64") == 0,
            "uname says Linux on x86_64");
     expect(strcmp(p + 65, "giano") == 0 && strcmp(p + 5 * 65, "(none)") == 0, "and the names nobody has set");
+    /* The console's keyboard (M-364). */
+    {
+        char text[16];
+        long fd, n;
+
+        n = read_whole("/proc/giano/keymap", text, sizeof(text));
+        expect(n == 3 && memcmp(text, "it\n", 3) == 0, "/proc/giano/keymap names the layout");
+        fd = SYS3(2, ustr("/proc/giano/keymap"), 1, 0);
+        expect(fd >= 0 && SYS3(1, (uint64_t)fd, ustr("us\n"), 3) == 3 && ks_keyboard_layout(-1) == 0, "and takes another");
+        expect(SYS3(1, (uint64_t)fd, ustr("zz"), 2) == -VIBEOS_EINVAL && SYS3(1, (uint64_t)fd, ustr("u"), 1) == -VIBEOS_EINVAL &&
+                   SYS3(1, (uint64_t)fd, ustr("usa"), 3) == -VIBEOS_EINVAL && ks_keyboard_layout(-1) == 0,
+               "but not one there is no table for");
+        expect(SYS3(1, (uint64_t)fd, ustr("it"), 2) == 2 && ks_keyboard_layout(-1) == 1 && SYS1(3, (uint64_t)fd) == 0,
+               "with or without the end of the line");
+    }
     /* The computer's name (M-366). */
     {
         static const char longest[] = "0123456789012345678901234567890123456789012345678901234567890123";

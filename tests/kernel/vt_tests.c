@@ -260,7 +260,9 @@ static int test_input(void) {
 
     /* The Italian layout: the symbol keys move, the letters do not. */
     memset(&k, 0, sizeof(k));
-    k.layout = VIBEOS_KBD_IT;
+    NEED(vibeos_kbd_layout_of("us", 2) == VIBEOS_KBD_US && vibeos_kbd_layout_of("i", 1) < 0 &&
+             vibeos_kbd_layout_of("itt", 3) < 0 && !vibeos_kbd_layout_name(2), "a layout by its name");
+    k.layout = (uint8_t)vibeos_kbd_layout_of("it", 2);
     KEY("a", 0x1E, 0x9E);
     KEY("\x03", 0x1D, 0x2E, 0xAE, 0x9D);           /* Control+C is still ^C */
     KEY("\xc3\xa8", 0x1A, 0x9A);                  /* è */

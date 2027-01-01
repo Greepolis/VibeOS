@@ -1139,6 +1139,8 @@ void hw_load_idt_only(void);
  * What crosses between it and arch_hw.c. */
 extern const vibeos_boot_info_t *g_saved_boot_info;
 extern int g_boot_slot;
+/* The keyboard's layout (keyboard.c), made `set` first unless that is negative. */
+uint32_t hw_keyboard_layout(int set);
 extern volatile uint64_t g_device_stray_irqs;
 extern uint8_t g_disk_init_elf[65536] __attribute__((aligned(16)));
 extern long g_disk_init_len;

@@ -42,8 +42,15 @@ static volatile uint32_t g_tail; /* consumer (read) */
 /* The modifiers, which have to be tracked across keystrokes: the scan code for
  * C is the same whether or not Control is down. */
 /* Italian key caps: the machine this runs on in front of a person has them
- * (S7). Another layout is a field away; a setting for it is the installer's. */
+ * (S7), until init gives it /etc/vconsole.conf's (M-364). */
 static vibeos_kbd_t g_keys = { .layout = VIBEOS_KBD_IT };
+
+uint32_t hw_keyboard_layout(int set) {
+    if (set >= 0) {
+        __atomic_store_n(&g_keys.layout, (uint8_t)set, __ATOMIC_RELAXED);
+    }
+    return __atomic_load_n(&g_keys.layout, __ATOMIC_RELAXED);
+}
 
 /* Two ways a keystroke disappears here, and they are not the same harm.
  *

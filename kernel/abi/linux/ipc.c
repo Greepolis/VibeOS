@@ -992,6 +992,7 @@ static const vibeos_procfs_extra_t g_ipc_files[] = {
     {"sys/fs/mqueue/msgsize_max", linux_mq_msgsize_max_text, linux_mq_msgsize_max_write},
     {"sys/fs/mqueue/queues_max", linux_mq_queues_max_text, linux_mq_queues_max_write},
     {"sys/fs/pipe-max-size", ipc_pipe_max_text, 0},
+    {"giano/keymap", linux_keymap_text, linux_keymap_write},    /* no IPC, but of this kind */
 };
 
 const vibeos_procfs_extra_t *linux_ipc_proc_files(uint32_t *count) {

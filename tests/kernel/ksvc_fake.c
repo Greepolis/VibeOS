@@ -1366,6 +1366,12 @@ void ks_thread_unsuspend(int slot) {
 
 uint64_t ks_ticks(void) { return g_ticks_v; }
 int ks_boot_slot(void) { return 1; }
+uint32_t ks_keyboard_layout(int set) {
+    static uint32_t layout = 1;
+
+    layout = set >= 0 ? (uint32_t)set : layout;
+    return layout;
+}
 uint32_t ks_hz(void) { return 100u; }
 /* A wall clock well past zero, so a realtime reading that forgot it, or an
  * absolute deadline that forgot to take it off again, is off by years rather

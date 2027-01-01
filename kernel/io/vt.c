@@ -335,6 +335,24 @@ static const it_key_t g_it[] = {
     { 0x56u, { "<", ">", "\xc2\xab", "\xc2\xbb" } },
 };
 
+const char *vibeos_kbd_layout_name(uint32_t layout) {
+    return layout == VIBEOS_KBD_US ? "us" : layout == VIBEOS_KBD_IT ? "it" : 0;
+}
+
+int vibeos_kbd_layout_of(const char *name, uint32_t n) {
+    const char *is;
+    uint32_t l, i;
+
+    for (l = 0; (is = vibeos_kbd_layout_name(l)) != 0; l++) {
+        for (i = 0; i < n && is[i] && is[i] == name[i]; i++) {
+        }
+        if (i == n && !is[i]) {
+            return (int)l;
+        }
+    }
+    return -1;
+}
+
 static const char *it_key(const vibeos_kbd_t *k, uint8_t code) {
     uint32_t i;
     int shifted = k->shift_l || k->shift_r;

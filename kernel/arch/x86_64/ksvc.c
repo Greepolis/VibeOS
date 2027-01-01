@@ -306,6 +306,7 @@ void ks_thread_unsuspend(int slot) { hw_thread_unsuspend(slot); }
 
 uint64_t ks_ticks(void) { return g_timer_ticks; }
 int ks_boot_slot(void) { return g_boot_slot; }
+uint32_t ks_keyboard_layout(int set) { return hw_keyboard_layout(set); }
 uint32_t ks_hz(void) { return VIBEOS_HW_TIMER_HZ; }
 uint64_t ks_wall_base_ticks(void) { return g_wall_base_ticks; }
 

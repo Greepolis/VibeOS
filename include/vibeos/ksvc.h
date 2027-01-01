@@ -211,6 +211,9 @@ uint64_t ks_ticks(void);
 /* Which of an installed disk's two systems is running, 0 or 1; -1 on a disk with
  * one (docs/filesystems/hierarchy/f4.md step 3). */
 int ks_boot_slot(void);
+/* The console keyboard's layout, one of vt.h's, made `set` first unless that is
+ * negative. */
+uint32_t ks_keyboard_layout(int set);
 uint32_t ks_hz(void);
 /* How far the wall clock is ahead of ks_ticks(), in ticks: the time since
  * 1970 is ks_ticks() + ks_wall_base_ticks(). 0 when the machine read no
