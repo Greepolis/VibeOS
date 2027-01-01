@@ -145,3 +145,18 @@
         }
 +++ new
         }
+
+### what points at its sender's own is posted
+--- old
+    if (points(msg)) {
+        return 0;
+    }
+    if (q->posts >= POSTED_MAX) {
++++ new
+    if (q->posts >= POSTED_MAX) {
+
+### and sent to somebody who is not waited for
+--- old
+    if (!wait && points(msg)) {
++++ new
+    if (0) {

@@ -323,6 +323,7 @@ static void queue(void) {
     CHECK(!PeekMessageW(&m, 0, 0, 0, 1), "once");
     CHECK(GetMessageW(&m, 0xBAD, 0, 0) == -1 && g_err == UERR_INVALID_WINDOW, "-1 for no window");
     CHECK(!PostMessageW(0xBAD, WM_USER, 0, 0) && g_err == UERR_INVALID_WINDOW, "nobody to post to");
+    CHECK(!PostMessageW(w, 0x0Cu, 0, 1) && g_err == 1159u, "what points at something is not posted");
     CHECK(!PostThreadMessageW(9999, WM_USER, 0, 0) && g_err == UERR_NO_THREAD, "no such thread");
 
     ShowWindow(w, 5);
@@ -500,6 +501,7 @@ static void threads(void) {
     CHECK(!SendMessageTimeoutW(g_other, WM_USER + 10, 0, 0, 0, 1, &r) && r == 0, "nor is what it has not begun");
     CHECK(SendMessageW(g_other, WM_USER + 7, 20, 0) == 42 && g_late == 0, "which it never gets, and is still there");
     CHECK(SendNotifyMessageW(g_other, WM_USER + 7, 1, 0), "told without waiting");
+    CHECK(!SendNotifyMessageW(g_other, 0x0Cu, 0, 1) && g_err == 1159u, "nor sent to who is not waited for");
     for (int i = 0; i < 50 && g_last_wp != 2u; i++) {
         nanosleep(&(struct timespec){0, 2000000}, NULL);
         (void)PeekMessageW(&m, 0, WM_NULL, WM_NULL + 1u, 0);

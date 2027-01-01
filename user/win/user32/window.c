@@ -856,6 +856,26 @@ static void answer_sent(queue_t *q) {
 
 #define SMTO_BLOCK 1u
 
+/* A message of Windows' own that points at something of its sender's. Whoever does not wait for
+ * the answer may be gone from there when it is read, so such a one is refused, as Windows does.
+ * WM_SETTINGCHANGE is not here: programs tell everybody of it that way, with a fixed text. */
+static int points(uint32_t msg) {
+    static const uint16_t all[] = {
+        0x001, 0x00C, 0x00D, 0x024, 0x02B, 0x02C, 0x02D, 0x039, 0x046, 0x047, 0x04A, 0x04E, 0x053, 0x07C, 0x07D,
+        0x081, 0x083, 0x213, 0x214, 0x216, 0x220,                                  /* a window's */
+        0x0B0, 0x0B2, 0x0B3, 0x0B4, 0x0C2, 0x0C4, 0x0CB,                           /* EM_ */
+        0x140, 0x143, 0x145, 0x148, 0x14A, 0x14C, 0x14D, 0x152, 0x158,             /* CB_ */
+        0x180, 0x181, 0x189, 0x18C, 0x18D, 0x18F, 0x191, 0x192, 0x196, 0x198, 0x1A2};   /* LB_ */
+
+    for (uint32_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+        if (all[i] == msg) {
+            uh_error(1159u);         /* ERROR_MESSAGE_SYNC_ONLY */
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* 1 when the message was answered. `ms` is how long to wait, `wait` 0 not at all. */
 static int send(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int wide, int wait, uint32_t flags,
                 uint32_t ms, int64_t *result) {
@@ -863,9 +883,13 @@ static int send(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int wide, i
     queue_t *me, *to;
     sent_t *s, **at;
     int ok;
-    win_t *w = lock_win(wnd);
+    win_t *w;
 
     *result = 0;
+    if (!wait && points(msg)) {
+        return 0;
+    }
+    w = lock_win(wnd);
     if (!w) {
         return 0;
     }
@@ -1016,6 +1040,9 @@ ubool_t ReplyMessage(int64_t result) {
 static int post_to(queue_t *q, uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
     post_t *p;
 
+    if (points(msg)) {
+        return 0;
+    }
     if (q->posts >= POSTED_MAX) {
         uh_error(UERR_QUOTA);
         return 0;
