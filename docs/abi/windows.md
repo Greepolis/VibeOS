@@ -1437,6 +1437,30 @@ mouse go in where the compositor's do, and what is drawn is read pixel by pixel.
 in `user32-controls.txt`, `user32-dialog.txt` and `user32-mouse.txt`. In the guest desk.exe asks
 before it closes, `compositor-test.py windows` reads the question off the screen and answers it.
 
-Still to come in step 4: Edit, ListBox, ComboBox, ScrollBar and menus. Icons are signs drawn by
+### Borders, scroll bars and the edit control (step 4, second part, 2027-01-01)
+
+- **`scroll.c`** draws what is round a window's client area: a child's line or sunken edge, its
+  scroll bars and the corner between them. Above it sits the compositor's frame, which only a
+  top-level window has; so what a window of the program's own draws is called its *skin*, and the
+  picture is exactly that. The mouse there is WM_NC*, and a press on a bar is followed until it
+  is let go, as Windows does. The class ScrollBar and ScrollWindow are in the same file.
+- **`edit.c`** is the class Edit, of one line or of many: selection with the keys and the mouse,
+  words, undo of one step, the limit, passwords, digits only, read only, wrapping, tab stops,
+  its bars. The text is one buffer and the lines are where each begins; a change lays out again
+  the paragraph it is in, and the others move along.
+- **`caret.c`** is the caret: one, drawn by inverting, out of the way while its window is painted.
+- **EM_GETLINE's buffer says its own size** in its first word and gets no zero after the text, so
+  it needed its own conversion between the calls for bytes and those for wide characters.
+
+What is not as Windows: cut and copy reach this program only (WO-131); undo takes back one step and
+then gives it again; a caret's bitmap is ignored; letters that join or run from right to left are
+measured one by one.
+
+The tests write, cut and undo at random four hundred times over twelve seeds and compare every
+line's beginning with that of a control given the same text whole. The cases are
+`user32-scroll.txt`, `user32-edit.txt`, `user32-caret.txt` and more of `user32-mouse.txt`. In the
+guest, desk.exe has a text box: `compositor-test.py windows` writes in it and takes a letter back.
+
+Still to come in step 4: ListBox, ComboBox and menus. Icons are signs drawn by
 MessageBox, since there are no icons yet; a dialog's frame has the buttons the compositor gives
 every window.

@@ -6,7 +6,7 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-31 open in 2 registers.
+32 open in 2 registers.
 
 ## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 17
 
@@ -30,7 +30,7 @@ is [next-steps.md](next-steps.md).
 | M-367 | (internal, 2026-12-29, one boot of eleven, three at a time) A parent read an exit status of 0 from a child that had exited with 3: `STRESS_FAIL: child exit ... | open - not explained. Ruled out by reading: a core that keeps old page tables ... |
 | M-412 | (issue #331, 2026-12-30) The signature covers the loader, the kernel and `INIT.ELF`: a root partition changed with the machine off is believed, and so is an ... | open: a design of its own - a signed hash tree over the read-only system slot, ... |
 
-## [Windows personality: open items](implementation_progress/windows_open_items.md) - 14
+## [Windows personality: open items](implementation_progress/windows_open_items.md) - 15
 
 | ID | What | Status |
 |---|---|---|
@@ -39,7 +39,7 @@ is [next-steps.md](next-steps.md).
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
 | WO-097 | No access tokens: OpenProcessToken fails, AdjustTokenPrivileges has nothing to adjust, SetEntriesInAcl and the ACL API are missing (advapi32:registry stops ... | open (with SEC) |
 | WO-098 | kernel32:console stops at FreeConsole; kernel32:debugger at GetSystemWow64DirectoryW | open: GetSystemWow64DirectoryW answers ERROR_CALL_NOT_IMPLEMENTED since ... |
-| WO-101 | No window system: cursors, icons, menus, accelerators, the controls Edit, ListBox, ComboBox and ScrollBar, hooks, desktops (classes, windows and messages are ... | open: W9 steps 4 and 5 |
+| WO-101 | No window system: cursors, icons, menus, accelerators, the controls ListBox and ComboBox, hooks, desktops (classes, windows and messages are there, and on the ... | open: W9 steps 4 and 5 |
 | WO-103 | SystemParametersInfo and EnumDisplayDevices are missing (user32:sysparams, monitor) | open (with the UI) |
 | WO-104 | GDI has no world transformations, no paths, and no arcs or Bezier curves (regions, clipping and mapping modes are there since 2027-01-01, W9 step 2) | open, in part: the rest when a program asks |
 | WO-105 | GDI has one font in whole multiples of one size, and no ExtCreatePen, palettes of a program's own, compressed DIBs, DIB sections in a file mapping, or ICM ... | open, in part: TrueType in W9 step 5 |
@@ -48,3 +48,4 @@ is [next-steps.md](next-steps.md).
 | WO-128 | A window is known only inside its own process: FindWindow, EnumWindows, SendMessage and a broadcast reach no other program's (W9 step 1, 2027-01-01) | open: by design until a program needs it; each program is a client of the ... |
 | WO-129 | A window procedure read with GetWindowLongPtr or called with CallWindowProc is not told apart by width: Windows gives a handle that converts, here it is the ... | open |
 | WO-130 | A Windows program's keyboard is en-US whatever layout the compositor has, because the keymap comes as a descriptor the display device does not pass on; no ... | open: the keymap first, the cursor in W9 step 5 |
+| WO-131 | No clipboard: what an edit control cuts or copies reaches that program only, and OpenClipboard and its family are missing; it is the compositor's ... | open: after the menus |
