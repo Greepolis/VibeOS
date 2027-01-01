@@ -1273,7 +1273,7 @@ uint32_t nt_pipe_set(vibeos_file_t *f, uint32_t mode, uint32_t nowait) {
 
 /* NtFsControlFile(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock,
  * FsControlCode, InputBuffer, InputBufferLength, OutputBuffer,
- * OutputBufferLength): the pipes' own. A code of a disk's file system is
+ * OutputBufferLength): the pipes' own, and the compositor's one. A code of a disk's file system is
  * refused, as by one that does not have it. */
 static long nt_fs_control_file(uint64_t file, uint64_t event, uint64_t apc, uint64_t ctx, uint64_t iosb_u, uint32_t code,
                                uint64_t in, uint32_t in_len, uint64_t out, uint32_t out_len) {
@@ -1293,7 +1293,9 @@ static long nt_fs_control_file(uint64_t file, uint64_t event, uint64_t apc, uint
         vibeos_file_put(f);
         return NT_STATUS(st);
     }
-    if (!nt_pipe_is(f)) {
+    if (nt_display_is(f) && code == VIBEOS_FSCTL_DISPLAY_SEND) {
+        st = nt_display_send(f, in, in_len, &moved);
+    } else if (!nt_pipe_is(f)) {
         st = VIBEOS_STATUS_INVALID_DEVICE_REQUEST;
     } else {
         switch (code) {

@@ -13,10 +13,10 @@
 
 ### the kernel's own entries reach the program
 --- old
-            if (carry_kind(s->envp[i])) {
+            if (carry_kind(s->envp[i]) || (!ours && !of_the_desktop(s->envp[i]))) {
                 continue;
 +++ new
-            if (0) {
+            if (!ours && !of_the_desktop(s->envp[i])) {
                 continue;
 
 ### the command line is put together from the arguments again
@@ -41,3 +41,15 @@
     return bytes <= VIBEOS_NT_BLOCK_PAGES ? (uint32_t)bytes : 0u;
 +++ new
     return (uint32_t)bytes;
+
+### a program a Linux one starts gets all of its environment
+--- old
+            if (carry_kind(s->envp[i]) || (!ours && !of_the_desktop(s->envp[i]))) {
++++ new
+            if (carry_kind(s->envp[i])) {
+
+### or is not told where the desktop is
+--- old
+    if (ours || desktop) {
++++ new
+    if (ours) {

@@ -73,6 +73,7 @@ uint64_t nt_handle_of_fd(uint32_t fd);
 
 /* An errno a file operation answered, as the NTSTATUS Windows gives for it. */
 uint32_t nt_status_of_errno(long err);
+uint32_t nt_status_of_open(long err);   /* and of a walk to a name (file.c) */
 
 /* ---- the object manager (object.c, W2) --------------------------------------------- */
 
@@ -484,6 +485,17 @@ int nt_slot_is(const vibeos_file_t *f);
 uint32_t nt_slot_rw(vibeos_file_t *f, int write, uint64_t buf, uint32_t len, uint32_t *moved);
 uint32_t nt_slot_query(const vibeos_file_t *f, vibeos_nt_mailslot_info_t *out);
 uint32_t nt_slot_set(const vibeos_file_t *f, int64_t wait);
+/* The compositor's connection (display.c), by the same names. */
+int nt_display_is(const vibeos_file_t *f);
+uint32_t nt_display_name(const nt_name_t *n);
+long nt_display_open(const nt_name_t *name, uint32_t at, uint32_t access, uint32_t attributes,
+                     uint32_t disposition, uint64_t out, uint64_t iosb_u);
+uint32_t nt_display_send(vibeos_file_t *f, uint64_t in, uint32_t in_len, uint32_t *moved);
+/* The file a section of memory alone lives in, to hand to somebody else: the
+ * caller's reference (section.c). */
+uint32_t nt_section_memory(uint64_t h, vibeos_file_t **out);
+/* The root a program's paths are walked from (file.c). */
+void nt_root(char *out, uint32_t cap);
 /* The APC of a call on `f` over when it returns with `st`, for its thread, or
  * its completion for the port `f` is joined to (file.c). */
 void nt_io_told(const vibeos_file_t *f, uint32_t st, uint64_t info, uint64_t apc, uint64_t ctx, uint64_t iosb);

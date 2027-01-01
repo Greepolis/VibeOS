@@ -192,6 +192,21 @@ static const char *carried(const vibeos_nt_start_t *s, char kind) {
     return 0;
 }
 
+/* Of a Linux program's environment, what says where the desktop is: user32 looks there. */
+static int of_the_desktop(const char *e) {
+    static const char *const names[] = {"WAYLAND_DISPLAY=", "XDG_RUNTIME_DIR="};
+    uint32_t n, i;
+
+    for (n = 0; n < 2u; n++) {
+        for (i = 0; names[n][i] && e[i] == names[n][i]; i++) {
+        }
+        if (!names[n][i]) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static uint32_t text_len(const char *s) {
     uint32_t n = 0;
 
@@ -245,6 +260,7 @@ int vibeos_nt_build_blocks(uint8_t *const *pages, uint32_t npages, uint64_t base
     const uint32_t rupp = VIBEOS_NT_BLOCK_PARAMS;
     const uint32_t teb = VIBEOS_NT_BLOCK_TEB;
     const uint32_t strings_end = npages * 4096u;
+    int ours, desktop = 0;
     uint32_t at = rupp + VIBEOS_RUPP_SIZE;
     uint32_t path_at, cmd_at, i;
     long n;
@@ -305,13 +321,18 @@ int vibeos_nt_build_blocks(uint8_t *const *pages, uint32_t npages, uint64_t base
         put32(&b, rupp + VIBEOS_RUPP_WINDOW + 4u * i, v);
     }
     /* And the environment it was given: NAME=value strings and an empty one.
-     * One started by a Linux program has none: that one's PATH is not
-     * Windows'. ntdll moves it to the heap, where it can change. */
-    if (carried(s, VIBEOS_NT_CARRY_FOR)) {
+     * One started by a Linux program gets where the desktop is and no more,
+     * and none without: that one's PATH is not Windows'. ntdll moves it to the
+     * heap, where it can change. */
+    ours = carried(s, VIBEOS_NT_CARRY_FOR) != 0;
+    for (i = 0; !ours && s->envp && s->envp[i]; i++) {
+        desktop |= of_the_desktop(s->envp[i]);
+    }
+    if (ours || desktop) {
         const uint32_t from = at;
 
         for (i = 0; s->envp[i]; i++) {
-            if (carry_kind(s->envp[i])) {
+            if (carry_kind(s->envp[i]) || (!ours && !of_the_desktop(s->envp[i]))) {
                 continue;
             }
             if (put_utf16(&b, &at, strings_end - 2u, s->envp[i]) < 0) {

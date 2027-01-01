@@ -261,7 +261,7 @@ static int nt_fold_eq(const char *a, const char *b, uint32_t n) {
  * program's paths start there and cannot climb out of it; they started at the
  * machine's root, so a chrooted NT program reached the whole filesystem (v7
  * review). */
-static void nt_root(char *out, uint32_t cap) {
+void nt_root(char *out, uint32_t cap) {
     int me = ks_current();
     vibeos_procstate_t *ps = me >= 0 ? ks_ps(me) : 0;
     uint32_t i = 0;
@@ -500,7 +500,7 @@ uint32_t nt_vfs_path(const nt_name_t *n, char *out, uint32_t cap) {
     return VIBEOS_STATUS_SUCCESS;
 }
 
-static uint32_t nt_status_of_open(long err) {
+uint32_t nt_status_of_open(long err) {
     switch (err < 0 ? -err : err) {
         case VIBEOS_ENOENT:  return VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND;
         case VIBEOS_ENOTDIR: return VIBEOS_STATUS_OBJECT_PATH_NOT_FOUND;
@@ -721,7 +721,7 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
         st = VIBEOS_STATUS_OBJECT_NAME_INVALID;
     }
     access = nt_map_access_with(&g_file_type, want);
-    if (st == VIBEOS_STATUS_SUCCESS && keep && (nt_pipe_name(&name) != 0u || nt_slot_name(&name) != 0u)) {
+    if (st == VIBEOS_STATUS_SUCCESS && keep && (nt_pipe_name(&name) != 0u || nt_slot_name(&name) != 0u || nt_display_name(&name) != 0u)) {
         return NT_STATUS(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH);
     }
     if (st == VIBEOS_STATUS_SUCCESS && nt_pipe_name(&name) != 0u) {
@@ -729,6 +729,9 @@ static long nt_file_open_or_create_once(uint64_t out, uint32_t want, uint64_t oa
     }
     if (st == VIBEOS_STATUS_SUCCESS && nt_slot_name(&name) != 0u) {
         return nt_slot_open(&name, nt_slot_name(&name), access, attributes, disposition, options, out, iosb_u);
+    }
+    if (st == VIBEOS_STATUS_SUCCESS && nt_display_name(&name) != 0u) {
+        return nt_display_open(&name, nt_display_name(&name), access, attributes, disposition, out, iosb_u);
     }
     if (st == VIBEOS_STATUS_SUCCESS) {
         st = nt_vfs_path(&name, path, sizeof(path));

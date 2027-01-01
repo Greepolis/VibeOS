@@ -38,6 +38,7 @@
 #define VIBEOS_STATUS_INVALID_PIPE_STATE     0xC00000ADu
 #define VIBEOS_STATUS_ILLEGAL_FUNCTION       0xC00000AFu
 #define VIBEOS_STATUS_PIPE_DISCONNECTED      0xC00000B0u
+#define VIBEOS_STATUS_CONNECTION_REFUSED     0xC0000236u
 #define VIBEOS_STATUS_PIPE_CLOSING           0xC00000B1u
 #define VIBEOS_STATUS_PIPE_CONNECTED         0xC00000B2u
 #define VIBEOS_STATUS_PIPE_LISTENING         0xC00000B3u
@@ -291,6 +292,9 @@ typedef struct {
 #define VIBEOS_FSCTL_PIPE_LISTEN     0x00110008u
 #define VIBEOS_FSCTL_PIPE_PEEK       0x0011400Cu
 #define VIBEOS_FSCTL_PIPE_WAIT       0x00110018u
+/* Our own, in the range Windows leaves to others (CTL_CODE(0x22, 0x801, 0, 0)):
+ * to the compositor, a section or 0 in eight bytes and then the message. */
+#define VIBEOS_FSCTL_DISPLAY_SEND    0x00222004u
 #define VIBEOS_NT_FILE_PIPE       23u
 #define VIBEOS_NT_FILE_COMPLETION 30u   /* FileCompletionInformation: a port and a key */
 #define VIBEOS_NT_FILE_NOTIFY     41u   /* FileIoCompletionNotificationInformation     */

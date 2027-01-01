@@ -16,6 +16,8 @@
 #include "vibeos/nt_layout.h"
 #include "vibeos/ksvc.h"
 #include "vibeos/filelock.h"
+#include "vibeos/fileops.h"
+#include "vibeos/sockops.h"
 #include "vibeos/pipe.h"
 #include "vibeos/ntreg.h"
 #include "vibeos/vfs.h"
@@ -475,6 +477,7 @@ static uint64_t oattr(const char *ascii, uint32_t attributes) {
     uint64_t oa = kf_ualloc(VIBEOS_OA_SIZE);
     uint8_t *p = (uint8_t *)kf_uptr(oa);
 
+    memset(p, 0, VIBEOS_OA_SIZE);   /* what an earlier test left there was a root directory */
     *(uint32_t *)(p + VIBEOS_OA_LENGTH) = VIBEOS_OA_SIZE;
     *(uint32_t *)(p + VIBEOS_OA_ATTRIBUTES) = attributes;
     if (ascii) {
@@ -4114,6 +4117,21 @@ static void t_blocks(void) {
                    ustr_is(pages, base, at + VIBEOS_RUPP_COMMAND_LINE, "\"C:\\a b.exe\" x") &&
                    rd64(rupp + VIBEOS_RUPP_ENVIRONMENT) == 0u && rd16(rupp + VIBEOS_RUPP_WINDOW_TITLE) == 0u,
                "said of another process, it is nothing to this one");
+        {
+            const char *linux_env[] = { "PATH=/usr/bin", "XDG_RUNTIME_DIR=/r", "HOME=/", "WAYLAND_DISPLAY=w", "WAYLAND_DISPLAYS=x", 0 };
+            static const char want[] = "XDG_RUNTIME_DIR=/r\0WAYLAND_DISPLAY=w\0";   /* and the empty one */
+
+            s.envp = linux_env;
+            memset(mem, 0, sizeof(mem));
+            expect(vibeos_nt_build_blocks(pages, vibeos_nt_block_pages(&s), base, &s) == 0 &&
+                       rd64(rupp + VIBEOS_RUPP_ENVIRONMENT) > base && rd64(rupp + VIBEOS_RUPP_ENVIRONMENT_SIZE) == 2u * sizeof(want),
+                   "started by a Linux program it is told where the desktop is");
+            w = (const uint16_t *)(const void *)((const uint8_t *)mem + (rd64(rupp + VIBEOS_RUPP_ENVIRONMENT) - base));
+            for (i = 0; i < sizeof(want) && w[i] == (uint8_t)want[i]; i++) {
+            }
+            expect(i == sizeof(want), "and nothing else of that one's environment");
+            s.envp = env;
+        }
         s.pid = 7;
         {
             static char wide[9000];
@@ -7012,6 +7030,94 @@ static void slot_told(void) {
     (void)pipe_io(1, g_slot_client, "late", 4);
 }
 
+/* ---- the compositor's connection (W9 step 3) ---- */
+
+static long display_send(uint64_t h, uint64_t section, const char *bytes) {
+    char b[64] = { 0 };
+
+    memcpy(b, &section, 8);
+    memcpy(b + 8, bytes, strlen(bytes));
+    return pipe_control(h, VIBEOS_FSCTL_DISPLAY_SEND, b, 8u + (uint32_t)strlen(bytes), 0, 0);
+}
+
+static void t_display(void) {
+    static const char name[] = "\\??\\GianoDisplay\\tmp\\way-0";
+    const long good = ST(VIBEOS_STATUS_SUCCESS);
+    vibeos_sockaddr_t a = { 0 };
+    vibeos_file_t *l, *c = 0;
+    vibeos_cred_t saved;
+    vibeos_uiov_t iov;
+    vibeos_msg_t m = { 0 };
+    uint64_t h = 0, none = 0, sec = 0, image = 0, buf = kf_ualloc(64);
+    char b[16] = { 0 };
+    long err = 0;
+    int me = fresh(77);
+
+    g_pipe_sync = 0x20u;
+    a.family = VIBEOS_SA_UNIX;
+    a.path_len = (uint16_t)strlen("/tmp/way-0");
+    memcpy(a.path, "/tmp/way-0", a.path_len);
+    expect(pipe_join(&h, name, 0x80100000u) == ST(VIBEOS_STATUS_OBJECT_NAME_NOT_FOUND), "no compositor is there");
+    l = vibeos_unix_create(VIBEOS_SOCK_STREAM, 0u, &err);
+    expect(l && lsys(133 /* mknod */, lstr("/tmp/way-0"), 0xC000 | 0755, 0) == 0 && l->ops->sockops->bind(l, &a) == 0,
+           "a socket where the compositor's is");
+    if (!l) {
+        return;
+    }
+    expect(pipe_join(&h, name, 0x80100000u) == ST(VIBEOS_STATUS_CONNECTION_REFUSED), "and nobody at it");
+    expect(l->ops->sockops->listen(l, 4) == 0, "it listens");
+    saved = ks_ps(me)->cred;
+    ks_ps(me)->cred.euid = ks_ps(me)->cred.fsuid = 1000u;
+    expect(pipe_join(&none, name, 0x80100000u) == ST(VIBEOS_STATUS_ACCESS_DENIED), "another user's compositor is theirs");
+    ks_ps(me)->cred = saved;
+    expect(pipe_join(&none, "\\??\\GianoDisplay\\tmp", 0x80100000u) == ST(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH) &&
+               pipe_join(&none, "\\??\\GianoDisplay", 0x80100000u) == ST(VIBEOS_STATUS_OBJECT_NAME_INVALID),
+           "what is no socket is no display");
+    expect(pipe_join(&h, name, 0xC0100000u) == good && l->ops->sockops->accept(l, 77u, &c, &a) == 0 && c, "a connection");
+    if (!c) {
+        return;
+    }
+    expect(pipe_io(1, h, b, 4) == ST(VIBEOS_STATUS_ACCESS_DENIED), "a plain write would end in a signal: refused");
+    expect(sec_create(&sec, 0, 8192, 0x04u, 0x08000000u, 0) == good, "memory of two pages");
+    expect(display_send(h, sec, "hello") == good && g_pipe_info == 5u, "a message with that memory");
+    iov.base = buf;
+    iov.len = 32;
+    m.iov = &iov;
+    m.iovcnt = 1;
+    m.max_rights = 4;
+    expect(c->ops->sockops->recvmsg(c, &m) == 5 && memcmp(kf_uptr(buf), "hello", 5) == 0 && m.nrights == 1u,
+           "both arrive together");
+    if (m.nrights == 1u) {
+        vibeos_file_stat_t ks;
+
+        vibeos_file_stat_clear(&ks);
+        expect(m.rights[0]->ops->stat(m.rights[0], &ks) == 0 && ks.size == 8192u, "and it is the section's own file");
+        vibeos_file_put(m.rights[0]);
+    }
+    expect(display_send(h, 0, "more") == good, "a message alone");
+    m.max_rights = 4;
+    expect(c->ops->sockops->recvmsg(c, &m) == 4 && m.nrights == 0u, "brings nothing with it");
+    expect(sec_create(&image, 0, 4096, 0x02u, 0x08000000u, 0) == good &&
+               display_send(h, image, "x") == ST(VIBEOS_STATUS_SECTION_PROTECTION),
+           "memory its owner may only read is not given to be written");
+    expect(display_send(h, h, "x") == ST(VIBEOS_STATUS_OBJECT_TYPE_MISMATCH), "nor is what is no section");
+    expect(pipe_control(h, VIBEOS_FSCTL_DISPLAY_SEND, b, 8, 0, 0) == ST(VIBEOS_STATUS_INVALID_PARAMETER) &&
+               pipe_control(h, VIBEOS_FSCTL_PIPE_PEEK, 0, 0, b, 16) == ST(VIBEOS_STATUS_INVALID_DEVICE_REQUEST),
+           "a message has bytes, and a display is no pipe");
+    memcpy(kf_uptr(buf), "event", 5);
+    iov.len = 5;
+    m.nrights = m.max_rights = 0;
+    expect(c->ops->sockops->sendmsg(c, &m) == 5 && pipe_io(0, h, b, 16) == good && g_pipe_info == 5u &&
+               memcmp(b, "event", 5) == 0,
+           "what the compositor says is read");
+    vibeos_file_put(c);
+    vibeos_file_put(l);
+    expect(display_send(h, sec, "x") == ST(VIBEOS_STATUS_PIPE_DISCONNECTED), "a compositor gone is said, not signalled");
+    (void)nt(VIBEOS_NT_NR_NtClose, h, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, sec, 0, 0, 0, 0);
+    (void)nt(VIBEOS_NT_NR_NtClose, image, 0, 0, 0, 0);
+}
+
 static void t_mailslots(void) {
     const long good = ST(VIBEOS_STATUS_SUCCESS), bad = ST(VIBEOS_STATUS_INVALID_PARAMETER);
     static const char name[] = "\\??\\mailslot\\t";
@@ -7626,6 +7732,7 @@ int test_nt_abi(void) {
     t_absolute_wait();
     t_pipes();
     t_mailslots();
+    t_display();
     t_long_names();
     t_pipes_not_waited_for();
     t_file_port();

@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The way to the compositor: a connection as its caller, and a section's memory beside a message.
+# Host test: t_display in tests/kernel/nt_abi_tests.c.
+# Target source: kernel/abi/nt/display.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/nt/display.c scripts/dev/cases/nt-display.txt
+
+### anybody reaches another user's compositor
+--- old
+    if (vibeos_cred_may(&who, 0, w.node.mode, w.node.uid, w.node.gid, VIBEOS_MAY_WRITE) != 0) {
++++ new
+    if (0) {
+
+### a file that is no socket is tried
+--- old
+    if ((w.node.mode & VIBEOS_S_IFMT) != VIBEOS_S_IFSOCK) {
++++ new
+    if (0) {
+
+### NtWriteFile is let through
+--- old
+    return nt_device_handle(f, access & ~0x0006u, attributes, out, iosb_u, 1u);
++++ new
+    return nt_device_handle(f, access, attributes, out, iosb_u, 1u);
+
+### a section's refusal is not heard
+--- old
+        if (st != VIBEOS_STATUS_SUCCESS) {
+            return st;
++++ new
+        if (0) {
+            return st;
+
+### the memory stays behind
+--- old
+        m.nrights = 1;
++++ new
+        m.nrights = 0;
+
+### the message goes with the section's number in it
+--- old
+    iov.base = in + sizeof(section);
++++ new
+    iov.base = in;
+
+### a message of no bytes is sent
+--- old
+    if (in_len <= sizeof(section)) {
++++ new
+    if (in_len < sizeof(section)) {

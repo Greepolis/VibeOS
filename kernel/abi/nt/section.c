@@ -246,6 +246,31 @@ static long create_data_section(uint64_t out, uint32_t want, uint64_t oa, uint64
     return r;
 }
 
+uint32_t nt_section_memory(uint64_t h, vibeos_file_t **out) {
+    uint32_t st, shared = 0;
+    vibeos_file_t *f;
+    nt_ob_t *o;
+
+    /* Who gets it reads and writes it, so the handle must do both. */
+    st = nt_handle_ref(h, &g_nt_section_ops, NT_SECTION_MAP_READ | NT_SECTION_MAP_WRITE, &f, 0);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        return st;
+    }
+    *out = 0;
+    nt_ob_lock();
+    o = nt_ob_of(f);
+    if (o && o->u.sec.file) {
+        shared = o->u.sec.data && o->u.sec.shared && o->u.sec.protect == VIBEOS_NT_PAGE_READWRITE;
+        if (shared) {
+            *out = o->u.sec.file;
+            vibeos_file_get(*out);
+        }
+    }
+    nt_ob_unlock();
+    vibeos_file_put(f);
+    return shared ? VIBEOS_STATUS_SUCCESS : VIBEOS_STATUS_SECTION_PROTECTION;
+}
+
 /* NtCreateSection(SectionHandle, DesiredAccess, ObjectAttributes, MaximumSize,
  * SectionPageProtection, AllocationAttributes, FileHandle). */
 static long nt_create_section(uint64_t out, uint64_t want, uint64_t oa, uint64_t max_size,

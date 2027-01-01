@@ -225,6 +225,7 @@ set(VIBEOS_NT_ABI_SOURCES
     kernel/abi/nt/sync.c
     kernel/abi/nt/iocp.c
     kernel/abi/nt/mailslot.c
+    kernel/abi/nt/display.c
     kernel/abi/nt/pipe.c
     kernel/abi/nt/change.c
     kernel/abi/nt/section.c
