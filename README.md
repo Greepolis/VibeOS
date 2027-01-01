@@ -131,12 +131,11 @@ than asserted.
 The live order is [docs/next-steps.md](docs/next-steps.md); everything still
 open is gathered in [docs/open-items.md](docs/open-items.md).
 
-- **Installing it** is done, from the command line: a guided installation onto
-  two system slots and a data volume, `giano-update` for the next version beside
+- **Installing it** is done: a guided installation, on the screen with a mouse or
+  as text, onto two system slots and a data volume, `giano-update` for the next version beside
   the running one, the way back from one that does not start, and putting the
   system back without touching `/home`. All of it from signed files
-  ([f4.md](docs/filesystems/hierarchy/f4.md)). A graphical installer follows the
-  desktop
+  ([f4.md](docs/filesystems/hierarchy/f4.md))
 - **A desktop from Linux**: an existing Wayland compositor on a minimal
   DRM/KMS and evdev, rather than a GUI of our own; the desktop and the shell
   stay ours. labwc already runs from sources built here, on a test image: a session

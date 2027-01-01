@@ -24,14 +24,10 @@ failure, observability) kept as the bar.
 
 ## Next
 
-1. **The graphical installer** (user, 2026-12-29) - the same questions in the
-   desktop, over the same `giano-install`, which asks nothing and reports each
-   step. The text one asks all that the
-   system can keep.
-2. **Windows' window system** - user32 as a client of that compositor, as
+1. **Windows' window system** - user32 as a client of that compositor, as
    Wine's Wayland driver is, and gdi32 drawing into shared buffers. Open items
    WO-101 to WO-105.
-3. **KDE Plasma and GNOME** (DE4, DE5), each on what the one before left.
+2. **KDE Plasma and GNOME** (DE4, DE5), each on what the one before left.
 - **The old name inside the code** (user, 2026-12-31). Nothing a user sees says VibeOS any
   more; the identifiers (`vibeos_`), `include/vibeos/`, the build targets and the files
   they make still do, about 45,000 times in 1,270 files. One mechanical change by itself,
@@ -39,14 +35,14 @@ failure, observability) kept as the bar.
 
 ## Later
 
-4. Security, all of it (isolation, privilege, sandboxing; L9's capabilities,
+3. Security, all of it (isolation, privilege, sandboxing; L9's capabilities,
    seccomp and Landlock), and POSIX ACLs acted on: ext4 stores them since
    2026-11-16 (E4-011), and nothing yet decides a permission by one or gives
    a new file its directory's default list.
-5. The applications that manage the system.
-6. The rest of networking.
-7. System administration (L8).
-8. **Package managers: apt and winget** (user, 2026-12-31). The licences allow both:
+4. The applications that manage the system.
+5. The rest of networking.
+6. System administration (L8).
+7. **Package managers: apt and winget** (user, 2026-12-31). The licences allow both:
    apt and dpkg are GPL-2 or later, winget's client and its public catalogue are MIT
    (checked 2026-12-31). Each package keeps a licence of its own.
    - **apt**, with dpkg, for Linux programs. To decide first: whose packages, and where
