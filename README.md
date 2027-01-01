@@ -15,11 +15,12 @@ It boots through **UEFI**, brings up multiple CPU cores (**SMP**), and runs
 ELF64 programs in **ring 3** through a Linux-compatible system-call ABI.
 
 The project explores kernel architecture, memory management, preemptive
-multitasking, Linux userspace compatibility, filesystems, and TCP/IP networking.
+multitasking, Linux userspace compatibility, filesystems, TCP/IP networking, and
+a graphic desktop on top of them.
 It can be booted and tested with **QEMU + OVMF**, without physical hardware.
 
 > **Project status:** alpha - the first release, `v0.1.0-alpha.1`, boots to
-> a working command line. Experimental and actively developed. This is not a
+> a working command line; the graphic desktop came after it and is on `main`. Experimental and actively developed. This is not a
 > general-purpose replacement for Linux or Windows; see [What runs today](#what-runs-today)
 > for implemented features and [Current Focus](#current-focus) for work in progress.
 
@@ -32,7 +33,8 @@ It can be booted and tested with **QEMU + OVMF**, without physical hardware.
 > terms are sections 15 and 16 of the [LICENSE](LICENSE).
 
 **Key areas:** x86-64 kernel · UEFI boot · SMP · ELF64 · Linux syscall ABI ·
-copy-on-write fork · filesystems · TCP/IP · QEMU
+copy-on-write fork · filesystems · TCP/IP · Wayland desktop · Xfce · Windows
+programs · QEMU
 
 
 ## What runs today
@@ -103,8 +105,7 @@ copy-on-write fork · filesystems · TCP/IP · QEMU
   Giano OS for every implemented area (W1-W8: objects and handles,
   synchronisation, virtual memory and sections, files, threads and APCs and
   exceptions, processes, another process's memory, the registry with hives on
-  the volume). user32 and gdi32 have their objects but no window system yet.
-  A kernel built without the personality holds none of it.
+  the volume). A kernel built without the personality holds none of it.
 - **Verified boot**: the UEFI loader checks the kernel and `INIT.ELF` against
   an Ed25519 signature before running them, and under Secure Boot refuses
   anything unsigned or changed - gated by booting six tampered variants under
@@ -117,14 +118,48 @@ copy-on-write fork · filesystems · TCP/IP · QEMU
   type. FinalCommander, a two-panel file manager, is driven at a
   pseudo-terminal at every boot in both its Linux and its Windows build.
   `Ctrl-C` on the console becomes a real `SIGINT`.
-- **A screen**: a PS/2 mouse on IRQ12 and a framebuffer desktop with a pointer
-  and a window that mirrors the console. The boot gate checks that characters
-  reached the on-screen terminal; the pixels themselves are checked by hand
-  with `scripts/dev/screenshot.py`, so the GUI is not gated.
+- **The console on the screen**: without a desktop, a framebuffer screen with a
+  pointer and a window that mirrors the console.
 
 Everything above is asserted by the boot gate unless it says otherwise: the
-GUI's pixels are not, and the copy-on-write page counts are reported rather
-than asserted.
+console's pixels are checked by hand with `scripts/dev/screenshot.py`, and the
+copy-on-write page counts are reported rather than asserted.
+
+## The Desktop
+
+The desktop is Linux's own software, running on Giano OS's kernel through the
+interfaces it expects: a minimal DRM/KMS for the screen, evdev for the keyboard
+and the mouse, and `/sys` to find them. Everything is drawn in memory; there is
+no GPU driver.
+
+- **Wayland, with labwc**: the compositor is built from pinned sources. Windows
+  are moved, resized and closed, and a program that dies does not take the
+  desktop with it.
+- **X11 programs** run through Xwayland.
+- **Xfce**: the panel and its menu, the icons, the Thunar file manager, the
+  terminal and the settings, from Alpine Linux's packages. Log Out, Restart and
+  Shut Down in its menu do what they say.
+- **Logging in on the screen**: where a desktop is the system's session, the
+  login form is graphic, and a picture is shown while the desktop loads.
+- **Sessions**: each user has one, the shell or a desktop. A desktop that fails
+  twice leaves its user at the shell, with the reason on the screen.
+- **A graphic guided installation**, with the mouse or the keyboard, which asks
+  "Desktop" or "Text only" where its medium has Xfce.
+- **Windows programs in a window**: our own `user32` and `gdi32` are clients of
+  the same compositor. Windows, dialogs, message boxes, buttons, edit controls,
+  lists, combo boxes, scroll bars and menus work; the clipboard, cursors, icons
+  and TrueType fonts are still to come.
+
+The [nightly job](.github/workflows/nightly.yml) starts labwc, an X11 program, a
+Windows program and Xfce, types, clicks, and reads the result back from the
+screen. That is too slow for every push, so the boot gate does not cover it.
+
+**Getting it.** Images built from `main` can carry labwc; the shell stays the
+default until a user puts `labwc` in `~/.config/giano/session`, or an
+administrator in `/etc/giano/session`. **No released image has Xfce yet**: that
+waits for its packages' sources to be published beside it. Which desktops are
+planned, and how each one is checked, is in
+[desktop-environments.md](docs/ui-design/desktop-environments.md).
 
 ## Current Focus
 
@@ -136,10 +171,11 @@ open is gathered in [docs/open-items.md](docs/open-items.md).
   the running one, the way back from one that does not start, and putting the
   system back without touching `/home`. All of it from signed files
   ([f4.md](docs/filesystems/hierarchy/f4.md))
-- **A desktop from Linux**: an existing Wayland compositor on a minimal
-  DRM/KMS and evdev, rather than a GUI of our own; the desktop and the shell
-  stay ours. labwc already runs from sources built here, on a test image: a session
-  to start it from comes next. Then Windows' window system, user32 as a client of it
+- **The desktop**: Xfce runs from login to logout. What is left is a released
+  image that carries it. KDE Plasma and GNOME come later
+- **Windows' window system**: `user32` and `gdi32` as clients of the same
+  compositor. The clipboard is next
+  ([windows.md](docs/abi/windows.md), W9)
 
 ## Build and Test
 
@@ -208,7 +244,7 @@ The ESP image is built by a self-contained FAT16 writer (`scripts/make_esp_image
 **Importing (UEFI is required — Giano OS has no legacy BIOS boot):**
 - **VirtualBox**: New VM → Type *Other/Unknown (64-bit)* → in *Settings → System → Motherboard* tick **Enable EFI**. Then either attach `giano.vdi` as the hard disk, or attach `giano.iso` to the optical drive.
 - **VMware**: create a VM with firmware type **UEFI**, then attach `giano.vmdk` as the disk (or `giano.iso` as a CD/DVD).
-- Output is on the **first serial port** (COM1). Enable a serial port in the VM to see the `[BOOT]`/`[CLI]` console; the Giano OS CLI is serial-only for now.
+- The console is on the VM's screen and on the **first serial port** (COM1). The kernel's own messages (`[BOOT]`/`[CLI]`) are on the serial port: enable one in the VM to read them.
 
 ## Project Structure
 
@@ -268,6 +304,8 @@ Implementation progress is tracked by macro area:
   directory hierarchy and the native root, phase by phase
 - [docs/shell/](docs/shell/README.md) - the shells, the terminal and the
   programs at it
+- [docs/ui-design/desktop-environments.md](docs/ui-design/desktop-environments.md) -
+  the desktops, phase by phase
 - [docs/graphics.md](docs/graphics.md) - the framebuffer path, and what no gate
   would catch if it broke
 - [docs/process_semantics.md](docs/process_semantics.md) - fork, exec, signals
