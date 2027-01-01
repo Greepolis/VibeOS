@@ -540,11 +540,13 @@ static uint32_t upper(uint32_t c) { return (uint32_t)(uintptr_t)CharUpperW((wch 
 
 /* The letter a row is called by: the one behind an &, or else its first. */
 static int called(const wch *s, uint32_t c) {
-    for (uint32_t i = 0; s && s[i]; i++) {
+    uint32_t i = 0;
+
+    while (s && s[i]) {
         if (s[i] == '&' && s[i + 1u] != '&') {
             return upper(s[i + 1u]) == upper(c);
         }
-        i += s[i] == '&';
+        i += s[i] == '&' ? 2u : 1u;   /* two of them are one that is meant */
     }
     return s && s[0] && upper(s[0]) == upper(c);
 }
