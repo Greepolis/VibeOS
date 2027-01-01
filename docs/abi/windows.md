@@ -1318,9 +1318,11 @@ their messages, and are shown to nobody.
 1. **Windows and messages**: classes, the tree of windows, a queue for each thread, sending
    across threads, timers, what has to be painted, DefWindowProc. Done, below.
 2. **A GDI that draws**: bitmaps and DIB sections, regions and clipping, mapping modes, lines,
-   fills, BitBlt, text with one built-in font (WO-104, WO-105).
+   fills, BitBlt, text with one built-in font. Done, below; what is left of WO-104 and WO-105
+   is in their rows.
 3. **On the screen**: the connection to the compositor, which a Windows program has no call to
-   open yet; a surface for each top-level window, keyboard and mouse back as messages.
+   open yet; a surface for each top-level window, which GetDC then draws into, with user32's
+   FillRect and DrawText; keyboard and mouse back as messages.
 4. **Controls**: buttons, labels, edit fields, lists, scroll bars, menus, dialogs, and
    MessageBox, which is the first thing most programs ask (WO-101).
 5. **The rest of the system's face**: SystemParametersInfo, monitors, cursors and icons out of
@@ -1352,4 +1354,27 @@ the host's in `tests/win/window_tests.c`, which therefore runs the file the DLL 
 What is not as Windows: one rectangle stands for the region to paint; a procedure taken from a
 window of the other width is called as it is (WO-129); hooks, menus and dialogs are not there.
 hello.exe makes a window, hears a timer, answers fifty messages from another thread and is
-closed by it, on every boot. Cases: `user32-window.txt`, sixteen, by `verify-window.sh`.
+closed by it, on every boot. Cases: `user32-window.txt`, seventeen, by `verify-window.sh`.
+
+### Done: a GDI that draws (step 2, 2027-01-01)
+
+gdi32 in five files, of which only `machine.c` knows it is on Windows; the host tests are built
+from the other four.
+
+- `raster.c` has the regions and the pixels: regions as bands of rectangles in one form, so equal
+  ones are equal arrays; polygons, ellipses and wide lines as regions; filling, copying and
+  stretching through the 256 raster operations, in 1, 4, 8, 16, 24 and 32 bits.
+  `raster_tests.c` draws by chance from a seed and compares every pixel with a model that shares
+  nothing with it. It found a null brush treated as a hatch on its first run; and a sabotage that
+  went unseen found that the test's own random choices were tied to each other.
+- `dc.c` has the device context: SaveDC and RestoreDC, the eight mapping modes, regions as objects,
+  clipping.
+- `draw.c` has what is drawn: lines, rectangles, ellipses, polygons, regions, BitBlt and StretchBlt,
+  DIB sections and every way in and out of a device-independent bitmap, pattern brushes, text.
+- Text is Spleen, the console's font, at 8 by 16 and its whole multiples, whatever face a program
+  asks for; GetTextFace says so.
+
+What is not as Windows: nothing reaches the screen until step 3 - a screen's DC takes everything
+and reads back black; a pen's dashes are not drawn round a curve; HALFTONE stretches as the other
+modes do. hello.exe draws a rectangle and a line of text into a DIB section on every boot and looks
+for them in the memory. Cases: `gdi32-raster.txt`, `gdi32-api.txt` and `gdi32-dc.txt`, forty.
