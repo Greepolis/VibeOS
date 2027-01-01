@@ -385,6 +385,15 @@ if(VIBEOS_BUILD_TESTS)
             target_link_libraries(vibeos_${t}_tests PRIVATE Threads::Threads)
             add_test(NAME vibeos-${t}-host COMMAND vibeos_${t}_tests)
         endforeach()
+        # And its controls and dialogs, which are drawn with the DLL's own gdi32.
+        add_executable(vibeos_dialog_tests tests/win/dialog_tests.c user/win/user32/window.c user/win/user32/paint.c
+            user/win/user32/controls.c user/win/user32/dialog.c user/win/kernel32/con_input.c user/win/gdi32/gdi32.c
+            user/win/gdi32/dc.c user/win/gdi32/draw.c user/win/gdi32/raster.c kernel/io/font.c)
+        target_include_directories(vibeos_dialog_tests PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/user/win/include)
+        target_compile_options(vibeos_dialog_tests PRIVATE -Wall -Werror)
+        target_link_libraries(vibeos_dialog_tests PRIVATE Threads::Threads)
+        add_test(NAME vibeos-dialog-host COMMAND vibeos_dialog_tests)
         # gdi32's regions and pixels against a model, and all of it as a program sees it.
         add_executable(vibeos_raster_tests tests/win/raster_tests.c user/win/gdi32/raster.c kernel/io/font.c)
         add_executable(vibeos_gdi_tests tests/win/gdi_tests.c user/win/gdi32/gdi32.c user/win/gdi32/dc.c
@@ -1589,12 +1598,12 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             OUTPUT "${VIBEOS_WIN_DIR}/user32.dll" "${VIBEOS_WIN_DIR}/libvibeos_user32.a"
             COMMAND "${VIBEOS_MINGW_GCC}" ${VIBEOS_WIN_FLAGS} -shared
                     -o "${VIBEOS_WIN_DIR}/user32.dll"
-                    "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/window.c" "${VIBEOS_WIN_SRC}/user32/screen.c" "${VIBEOS_WIN_SRC}/user32/paint.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
+                    "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/window.c" "${VIBEOS_WIN_SRC}/user32/screen.c" "${VIBEOS_WIN_SRC}/user32/paint.c" "${VIBEOS_WIN_SRC}/user32/controls.c" "${VIBEOS_WIN_SRC}/user32/dialog.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
                     -e vibeos_user32_main -Wl,--image-base=0x8009000000
                     -L${VIBEOS_WIN_DIR} -lntdll -l:libvibeos_gdi32.a
                     -Wl,--out-implib=${VIBEOS_WIN_DIR}/libvibeos_user32.a
-            DEPENDS "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/window.c" "${VIBEOS_WIN_SRC}/user32/screen.c" "${VIBEOS_WIN_SRC}/user32/paint.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
-                    "${VIBEOS_WIN_SRC}/include/vibeos_screen.h" "${VIBEOS_WIN_SRC}/include/vibeos_window.h" "${VIBEOS_WIN_SRC}/include/vibeos_con_input.h"
+            DEPENDS "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/window.c" "${VIBEOS_WIN_SRC}/user32/screen.c" "${VIBEOS_WIN_SRC}/user32/paint.c" "${VIBEOS_WIN_SRC}/user32/controls.c" "${VIBEOS_WIN_SRC}/user32/dialog.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
+                    "${VIBEOS_WIN_SRC}/include/vibeos_user32.h" "${VIBEOS_WIN_SRC}/include/vibeos_screen.h" "${VIBEOS_WIN_SRC}/include/vibeos_window.h" "${VIBEOS_WIN_SRC}/include/vibeos_con_input.h"
                     "${VIBEOS_WIN_SRC}/include/vibeos_cp1252.h"
                     "${VIBEOS_WIN_SRC}/include/vibeos_ntdll.h" "${VIBEOS_WIN_DIR}/libntdll.a"
                     "${VIBEOS_WIN_DIR}/libvibeos_gdi32.a"

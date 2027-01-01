@@ -128,6 +128,7 @@ _Static_assert(sizeof(uclass_t) == 72 && sizeof(uclassex_t) == 80 && sizeof(umsg
 #define WM_SYSCHAR           0x0106u
 #define WM_SYSCOMMAND        0x0112u
 #define WM_TIMER             0x0113u
+#define WM_CTLCOLORMSGBOX    0x0132u
 #define WM_PARENTNOTIFY      0x0210u
 #define WM_CAPTURECHANGED    0x0215u
 #define WM_KEYUP             0x0101u
@@ -197,6 +198,7 @@ void uh_error(uint32_t e);
 uint64_t uh_dc(uint64_t wnd, const urect_t *only);   /* to draw there, and no further than `only` if it is one */
 void uh_dc_done(uint64_t wnd, uint64_t dc);
 int uh_erase(uint64_t wnd, uint64_t dc, uint64_t brush);   /* the client area, with a class's brush */
+uint64_t uh_ctlcolor(uint32_t msg, uint64_t dc);   /* what DefWindowProc says of a control's colours */
 void uh_screen_size(int32_t w, int32_t h);
 void uh_idle(void);                  /* this thread is about to wait: what it drew is to be seen */
 
@@ -208,6 +210,8 @@ ubool_t user_is_window(uint64_t wnd);
 upoint_t user_screen(void);          /* its size */
 int user_key_held(int32_t vk);       /* as the keyboard is now */
 upoint_t user_cursor(void);
+void user_through(uint64_t wnd, int on);   /* the mouse goes to what is under it */
+uint16_t user_wide(char c);          /* of Windows-1252 */
 
 /* Where a window's client area is in its picture and what of it can be seen: `seen`, without
  * the `n` rectangles of `hidden`, which is the caller's to free. All in the client's own

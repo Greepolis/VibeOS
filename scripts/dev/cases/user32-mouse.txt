@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# What the controls need of windows and messages (docs/abi/windows.md W9 step 4), broken;
+# caught by the host test vibeos-dialog-host.
+#
+# Target source: user/win/user32/window.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/window.c scripts/dev/cases/user32-mouse.txt
+
+### the mouse is for whoever it was in when it was posted
+--- old
+            mouse_taken(q, p);
++++ new
+
+### a child goes on top of those made before it
+--- old
+        link_win(w, (style & WS_CHILD) ? 1u : 0u);
++++ new
+        link_win(w, 0u);
+
+### a class with a number has a name
+--- old
+        a = (uint16_t)v;
++++ new
+        a = atom_add(w);

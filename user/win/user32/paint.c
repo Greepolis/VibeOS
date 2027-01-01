@@ -2,20 +2,129 @@
 /* What user32 draws by itself, on gdi32 (docs/abi/windows.md W9 step 3): the system's
  * colours, rectangles, a class's background and text in a rectangle. */
 
-#include "vibeos_ntdll.h"
-#include "vibeos_window.h"
+#include "vibeos_screen.h"
+#include "vibeos_user32.h"
 
-typedef uint16_t wch;
-
-extern uint64_t CreateSolidBrush(uint32_t colour), SelectObject(uint64_t dc, uint64_t o);
-extern ubool_t DeleteObject(uint64_t o), RestoreDC(uint64_t dc, int32_t n);
 extern ubool_t PatBlt(uint64_t dc, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rop);
 extern ubool_t TextOutW(uint64_t dc, int32_t x, int32_t y, const wch *s, int32_t n);
-extern ubool_t GetTextExtentPoint32W(uint64_t dc, const wch *s, int32_t n, upoint_t *size);
 extern ubool_t GetTextExtentExPointW(uint64_t dc, const wch *s, int32_t n, int32_t most, int32_t *fit, int32_t *ends, upoint_t *size);
 extern uint32_t GetTextColor(uint64_t dc);
-ubool_t GetClientRect(uint64_t wnd, urect_t *r);
-extern int32_t SaveDC(uint64_t dc), IntersectClipRect(uint64_t dc, int32_t l, int32_t t, int32_t r, int32_t b);
+extern int32_t IntersectClipRect(uint64_t dc, int32_t l, int32_t t, int32_t r, int32_t b);
+
+/* ---- device contexts of windows ------------------------------------------------------------ */
+
+/* The screen is gdi32's display DC, which draws nowhere. So does a window's that is not shown,
+ * or with no compositor; any other draws in the window's picture. */
+extern uint64_t CreateDCA(const char *driver, const char *device, const char *port, const void *mode);
+extern ubool_t vibeos_gdi_window(uint64_t dc, void *bits, int32_t stride, const urect_t *seen, const urect_t *hidden, uint32_t n);
+extern void vibeos_gdi_screen(int32_t w, int32_t h);
+
+typedef struct held {
+    struct held *next;
+    uint64_t dc, wnd;
+    uint32_t tid;
+    void *canvas;
+} held_t;
+static held_t *g_held;               /* the contexts nobody has released yet */
+
+static uint64_t window_dc(uint64_t wnd, const urect_t *only) {
+    uint64_t dc = CreateDCA("DISPLAY", 0, 0, 0);
+    held_t *h = dc ? uh_alloc(sizeof(*h)) : 0;
+    uplace_t p;
+
+    if (!h || !user_place(wnd, &p)) {
+        uh_free(h);
+        return dc;
+    }
+    if (only) {
+        p.seen.left = only->left > p.seen.left ? only->left : p.seen.left;
+        p.seen.top = only->top > p.seen.top ? only->top : p.seen.top;
+        p.seen.right = only->right < p.seen.right ? only->right : p.seen.right;
+        p.seen.bottom = only->bottom < p.seen.bottom ? only->bottom : p.seen.bottom;
+    }
+    {
+        canvas_t *c = p.canvas;
+        const int32_t off = (p.y * c->w + p.x) * 4;
+
+        /* The window may have got another size since its picture was taken. */
+        p.seen.right = p.seen.right < c->w - p.x ? p.seen.right : c->w - p.x;
+        p.seen.bottom = p.seen.bottom < c->h - p.y ? p.seen.bottom : c->h - p.y;
+        (void)vibeos_gdi_window(dc, (uint8_t *)c->px + off, c->w * 4, &p.seen, p.hidden, p.n);
+    }
+    uh_free(p.hidden);
+    h->dc = dc;
+    h->wnd = wnd;
+    h->tid = uh_tid();
+    h->canvas = p.canvas;
+    uh_lock();
+    h->next = g_held;
+    g_held = h;
+    uh_unlock();
+    return dc;
+}
+
+static void dc_over(uint64_t dc) {
+    held_t **at, *h;
+
+    uh_lock();
+    for (at = &g_held; (h = *at) != 0 && h->dc != dc; at = &h->next) {
+    }
+    if (h) {
+        *at = h->next;
+    }
+    uh_unlock();
+    if (h) {
+        user_drawn(h->wnd, h->canvas, 0);
+        uh_free(h);
+    }
+}
+
+/* What was drawn through a context a program keeps - CS_OWNDC - is seen here. */
+void uh_idle(void) {
+    const uint32_t me = uh_tid();
+
+    for (uint32_t i = 0;; i++) {
+        uint32_t k = 0;
+        uint64_t wnd = 0;
+        void *canvas = 0;
+
+        uh_lock();
+        for (held_t *h = g_held; h; h = h->next) {
+            if (h->tid == me && k++ == i) {
+                wnd = h->wnd;
+                canvas = h->canvas;
+            }
+        }
+        uh_unlock();
+        if (!canvas) {
+            return;
+        }
+        user_drawn(wnd, canvas, 1);
+    }
+}
+
+uint64_t GetDC(uint64_t wnd) {
+    if (wnd != 0u && !user_is_window(wnd)) {
+        uh_error(UERR_INVALID_WINDOW);
+        return 0;
+    }
+    return window_dc(wnd, 0);
+}
+
+/* The frame is the compositor's: what of it is a program's to draw is the client area. */
+uint64_t GetWindowDC(uint64_t wnd) { return GetDC(wnd); }
+
+int32_t ReleaseDC(uint64_t wnd, uint64_t dc) {
+    (void)wnd;
+    dc_over(dc);
+    return DeleteDC(dc) ? 1 : 0;
+}
+
+uint64_t uh_dc(uint64_t wnd, const urect_t *only) { return window_dc(wnd, only); }
+void uh_dc_done(uint64_t wnd, uint64_t dc) { (void)ReleaseDC(wnd, dc); }
+void uh_screen_size(int32_t w, int32_t h) { vibeos_gdi_screen(w, h); }
+
+/* ---- colours and rectangles ---------------------------------------------------------------- */
 
 #define PATCOPY   0x00F00021u
 #define DSTINVERT 0x00550009u
@@ -74,24 +183,92 @@ ubool_t InvertRect(uint64_t dc, const urect_t *r) {
     return r && PatBlt(dc, r->left, r->top, r->right - r->left, r->bottom - r->top, DSTINVERT);
 }
 
+/* Every other pixel turned over, so that drawing it again takes it away. */
+ubool_t DrawFocusRect(uint64_t dc, const urect_t *r) {
+    if (!r || r->right <= r->left || r->bottom <= r->top) {
+        return 0;
+    }
+    for (int32_t x = r->left; x < r->right; x++) {
+        for (int32_t y = r->top; y < r->bottom; y += r->bottom - r->top > 1 ? r->bottom - r->top - 1 : 1) {
+            if ((x + y) & 1) {
+                (void)PatBlt(dc, x, y, 1, 1, DSTINVERT);
+            }
+        }
+    }
+    for (int32_t y = r->top + 1; y < r->bottom - 1; y++) {
+        for (int32_t x = r->left; x < r->right; x += r->right - r->left > 1 ? r->right - r->left - 1 : 1) {
+            if ((x + y) & 1) {
+                (void)PatBlt(dc, x, y, 1, 1, DSTINVERT);
+            }
+        }
+    }
+    return 1;
+}
+
+/* What a control stands on where its parent does not say: paper to write on, or the dialog's. */
+uint64_t uh_ctlcolor(uint32_t msg, uint64_t dc) {
+    const int32_t i = msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORLISTBOX ? 5 : 15;
+
+    (void)SetTextColor(dc, GetSysColor(i == 5 ? 8 : 18));
+    (void)SetBkColor(dc, GetSysColor(i));
+    return GetSysColorBrush(i);
+}
+
 int uh_erase(uint64_t wnd, uint64_t dc, uint64_t brush) {
     urect_t r;
 
     return GetClientRect(wnd, &r) && FillRect(dc, &r, brush);
 }
 
-/* ---- text -------------------------------------------------------------------------------- */
+ubool_t SetRect(urect_t *r, int32_t left, int32_t top, int32_t right, int32_t bottom) {
+    return r ? (*r = (urect_t){left, top, right, bottom}, 1) : 0;
+}
+ubool_t SetRectEmpty(urect_t *r) { return SetRect(r, 0, 0, 0, 0); }
+ubool_t CopyRect(urect_t *to, const urect_t *r) { return to && r ? (*to = *r, 1) : 0; }
+ubool_t IsRectEmpty(const urect_t *r) { return !r || r->left >= r->right || r->top >= r->bottom; }
+ubool_t EqualRect(const urect_t *a, const urect_t *b) {
+    return a && b && a->left == b->left && a->top == b->top && a->right == b->right && a->bottom == b->bottom;
+}
+ubool_t PtInRect(const urect_t *r, upoint_t p) { return r && p.x >= r->left && p.x < r->right && p.y >= r->top && p.y < r->bottom; }
+ubool_t OffsetRect(urect_t *r, int32_t x, int32_t y) {
+    return r ? SetRect(r, r->left + x, r->top + y, r->right + x, r->bottom + y) : 0;
+}
+ubool_t InflateRect(urect_t *r, int32_t x, int32_t y) {
+    return r ? SetRect(r, r->left - x, r->top - y, r->right + x, r->bottom + y) : 0;
+}
+ubool_t IntersectRect(urect_t *to, const urect_t *a, const urect_t *b) {
+    urect_t r;
 
-#define DT_CENTER     0x001u
-#define DT_RIGHT      0x002u
-#define DT_VCENTER    0x004u
-#define DT_BOTTOM     0x008u
-#define DT_WORDBREAK  0x010u
-#define DT_SINGLELINE 0x020u
-#define DT_EXPANDTABS 0x040u
-#define DT_NOCLIP     0x100u
-#define DT_CALCRECT   0x400u
-#define DT_NOPREFIX   0x800u
+    if (!to) {
+        return 0;
+    }
+    if (IsRectEmpty(a) || IsRectEmpty(b)) {
+        (void)SetRectEmpty(to);
+        return 0;
+    }
+    r = (urect_t){a->left > b->left ? a->left : b->left, a->top > b->top ? a->top : b->top,
+                  a->right < b->right ? a->right : b->right, a->bottom < b->bottom ? a->bottom : b->bottom};
+    *to = IsRectEmpty(&r) ? (urect_t){0, 0, 0, 0} : r;
+    return !IsRectEmpty(to);
+}
+/* The one that holds both; an empty one holds nothing and does not count. */
+ubool_t UnionRect(urect_t *to, const urect_t *a, const urect_t *b) {
+    if (!to || !a || !b) {
+        return 0;
+    }
+    if (IsRectEmpty(a) || IsRectEmpty(b)) {
+        *to = IsRectEmpty(a) ? *b : *a;
+        if (IsRectEmpty(to)) {
+            (void)SetRectEmpty(to);
+        }
+        return !IsRectEmpty(to);
+    }
+    *to = (urect_t){a->left < b->left ? a->left : b->left, a->top < b->top ? a->top : b->top,
+                    a->right > b->right ? a->right : b->right, a->bottom > b->bottom ? a->bottom : b->bottom};
+    return 1;
+}
+
+/* ---- text -------------------------------------------------------------------------------- */
 
 /* The text as it is drawn: & names the letter to underline, and is itself when doubled. */
 static uint32_t plain(wch *to, const wch *s, uint32_t n, uint32_t flags, uint32_t *mark) {
@@ -207,7 +384,7 @@ int32_t DrawTextW(uint64_t dc, const wch *s, int32_t count, urect_t *r, uint32_t
 }
 
 int32_t DrawTextA(uint64_t dc, const char *s, int32_t count, urect_t *r, uint32_t flags) {
-    uint32_t n = 0, got = 0;
+    uint32_t n = 0;
     int32_t high;
     wch *w;
 
@@ -217,8 +394,10 @@ int32_t DrawTextA(uint64_t dc, const char *s, int32_t count, urect_t *r, uint32_
     if (!w) {
         return 0;
     }
-    (void)RtlMultiByteToUnicodeN(w, n * 2u, &got, s, n);
-    high = DrawTextW(dc, w, (int32_t)(got / 2u), r, flags);
+    for (uint32_t i = 0; i < n; i++) {
+        w[i] = user_wide(s[i]);
+    }
+    high = DrawTextW(dc, w, (int32_t)n, r, flags);
     uh_free(w);
     return high;
 }

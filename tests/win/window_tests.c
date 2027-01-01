@@ -14,6 +14,7 @@ uint64_t uh_dc(uint64_t wnd, const urect_t *only) { (void)only; return wnd + 1u;
 void uh_dc_done(uint64_t wnd, uint64_t dc) { (void)wnd, (void)dc; }
 int uh_erase(uint64_t wnd, uint64_t dc, uint64_t brush) { (void)wnd, (void)dc, (void)brush; return 1; }
 void uh_idle(void) {}
+uint64_t uh_ctlcolor(uint32_t msg, uint64_t dc) { (void)dc; return msg; }
 void uh_screen_size(int32_t w, int32_t h) { (void)w, (void)h; }
 int uh_screen_open(void) { return 0; }   /* no compositor: screen_tests.c has one */
 int uh_screen_send(uint64_t s, const void *m, uint32_t n) { (void)s, (void)m, (void)n; return 0; }

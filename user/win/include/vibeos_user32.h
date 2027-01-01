@@ -1,0 +1,156 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* user32's own exports as its other files call them: the controls and the dialogs are
+ * written as a program's would be, on handles and messages (docs/abi/windows.md W9 step 4). */
+#ifndef VIBEOS_USER32_H
+#define VIBEOS_USER32_H
+
+#include "vibeos_window.h"
+
+typedef uint16_t wch;
+typedef int64_t (*dlgproc_t)(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp);
+
+/* window.c */
+int64_t SendMessageW(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp);
+int64_t SendMessageA(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp);
+ubool_t PostMessageW(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp);
+void PostQuitMessage(int32_t code);
+ubool_t GetMessageW(umsg_t *m, uint64_t wnd, uint32_t lo, uint32_t hi);
+ubool_t TranslateMessage(const umsg_t *m);
+int64_t DispatchMessageA(const umsg_t *m);
+int64_t DispatchMessageW(const umsg_t *m);
+int64_t DefWindowProcW(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp);
+uint16_t RegisterClassExW(const uclassex_t *c);
+uint64_t CreateWindowExA(uint32_t ex, const char *cls, const char *name, uint32_t style, int32_t x, int32_t y,
+                         int32_t w, int32_t h, uint64_t parent, uint64_t menu, uint64_t inst, void *param);
+uint64_t CreateWindowExW(uint32_t ex, const wch *cls, const wch *name, uint32_t style, int32_t x, int32_t y,
+                         int32_t w, int32_t h, uint64_t parent, uint64_t menu, uint64_t inst, void *param);
+ubool_t DestroyWindow(uint64_t wnd);
+ubool_t ShowWindow(uint64_t wnd, int32_t cmd);
+ubool_t SetWindowPos(uint64_t wnd, uint64_t after, int32_t x, int32_t y, int32_t cx, int32_t cy, uint32_t flags);
+ubool_t IsWindow(uint64_t wnd);
+ubool_t IsWindowEnabled(uint64_t wnd);
+ubool_t EnableWindow(uint64_t wnd, ubool_t on);
+ubool_t IsChild(uint64_t parent, uint64_t wnd);
+uint64_t GetWindow(uint64_t wnd, uint32_t cmd);
+uint64_t GetParent(uint64_t wnd);
+uint64_t GetAncestor(uint64_t wnd, uint32_t flags);
+uint64_t GetDlgItem(uint64_t wnd, int32_t id);
+int32_t GetDlgCtrlID(uint64_t wnd);
+uint64_t GetFocus(void);
+uint64_t SetFocus(uint64_t wnd);
+uint64_t GetActiveWindow(void);
+uint64_t SetActiveWindow(uint64_t wnd);
+uint64_t GetCapture(void);
+uint64_t SetCapture(uint64_t wnd);
+ubool_t ReleaseCapture(void);
+int16_t GetKeyState(int32_t vk);
+int64_t GetWindowLongPtrW(uint64_t wnd, int32_t index);
+int64_t SetWindowLongPtrW(uint64_t wnd, int32_t index, int64_t v);
+int32_t GetWindowTextW(uint64_t wnd, wch *s, int32_t cap);
+int32_t GetWindowTextA(uint64_t wnd, char *s, int32_t cap);
+int32_t GetWindowTextLengthW(uint64_t wnd);
+ubool_t SetWindowTextW(uint64_t wnd, const wch *s);
+ubool_t SetWindowTextA(uint64_t wnd, const char *s);
+ubool_t GetClientRect(uint64_t wnd, urect_t *r);
+ubool_t GetWindowRect(uint64_t wnd, urect_t *r);
+int32_t MapWindowPoints(uint64_t from, uint64_t to, upoint_t *p, uint32_t n);
+ubool_t AdjustWindowRectEx(urect_t *r, uint32_t style, ubool_t menu, uint32_t ex);
+ubool_t InvalidateRect(uint64_t wnd, const urect_t *r, ubool_t erase);
+ubool_t UpdateWindow(uint64_t wnd);
+uint64_t BeginPaint(uint64_t wnd, upaint_t *ps);
+ubool_t EndPaint(uint64_t wnd, const upaint_t *ps);
+
+/* paint.c */
+uint64_t GetDC(uint64_t wnd);
+int32_t ReleaseDC(uint64_t wnd, uint64_t dc);
+uint32_t GetSysColor(int32_t i);
+uint64_t GetSysColorBrush(int32_t i);
+int32_t FillRect(uint64_t dc, const urect_t *r, uint64_t brush);
+int32_t FrameRect(uint64_t dc, const urect_t *r, uint64_t brush);
+ubool_t DrawFocusRect(uint64_t dc, const urect_t *r);
+int32_t DrawTextW(uint64_t dc, const wch *s, int32_t count, urect_t *r, uint32_t flags);
+
+/* dialog.c */
+uint64_t GetNextDlgTabItem(uint64_t dlg, uint64_t ctl, ubool_t back);
+uint64_t GetNextDlgGroupItem(uint64_t dlg, uint64_t ctl, ubool_t back);
+
+/* gdi32 */
+extern uint64_t CreateSolidBrush(uint32_t colour), SelectObject(uint64_t dc, uint64_t o), CreatePen(int32_t style, int32_t w, uint32_t colour);
+extern uint64_t CreateFontW(int32_t h, int32_t w, int32_t esc, int32_t orient, int32_t weight, uint32_t italic, uint32_t under,
+                            uint32_t strike, uint32_t set, uint32_t out, uint32_t clip, uint32_t quality, uint32_t pitch, const wch *face);
+extern uint64_t GetStockObject(int32_t i), CreateCompatibleDC(uint64_t dc);
+extern ubool_t DeleteObject(uint64_t o), DeleteDC(uint64_t dc), RestoreDC(uint64_t dc, int32_t n);
+extern ubool_t GetTextExtentPoint32W(uint64_t dc, const wch *s, int32_t n, upoint_t *size);
+extern ubool_t Ellipse(uint64_t dc, int32_t l, int32_t t, int32_t r, int32_t b);
+extern ubool_t BitBlt(uint64_t dc, int32_t x, int32_t y, int32_t w, int32_t h, uint64_t from, int32_t sx, int32_t sy, uint32_t rop);
+extern uint32_t SetTextColor(uint64_t dc, uint32_t colour), SetBkColor(uint64_t dc, uint32_t colour);
+extern int32_t SetBkMode(uint64_t dc, int32_t mode), SaveDC(uint64_t dc), GetObjectW(uint64_t o, int32_t n, void *to);
+
+#define WM_SETFONT        0x0030u
+#define WM_GETFONT        0x0031u
+#define WM_DRAWITEM       0x002Bu
+#define WM_NEXTDLGCTL     0x0028u
+#define WM_GETDLGCODE     0x0087u
+#define WM_INITDIALOG     0x0110u
+#define WM_COMMAND        0x0111u
+#define WM_CTLCOLOREDIT   0x0133u
+#define WM_CTLCOLORLISTBOX 0x0134u
+#define WM_CTLCOLORBTN    0x0135u
+#define WM_CTLCOLORDLG    0x0136u
+#define WM_CTLCOLORSTATIC 0x0138u
+#define WM_LBUTTONUP      0x0202u
+#define WM_LBUTTONDBLCLK  0x0203u
+
+#define DLGC_WANTARROWS      0x0001u
+#define DLGC_WANTTAB         0x0002u
+#define DLGC_WANTMESSAGE     0x0004u
+#define DLGC_HASSETSEL       0x0008u
+#define DLGC_DEFPUSHBUTTON   0x0010u
+#define DLGC_UNDEFPUSHBUTTON 0x0020u
+#define DLGC_RADIOBUTTON     0x0040u
+#define DLGC_WANTCHARS       0x0080u
+#define DLGC_STATIC          0x0100u
+#define DLGC_BUTTON          0x2000u
+
+#define WS_GROUP             0x00020000u
+#define WS_TABSTOP           0x00010000u
+#define WS_SYSMENU           0x00080000u
+#define WS_EX_CONTROLPARENT  0x00010000u
+#define BM_GETCHECK 0xF0u
+#define BM_SETCHECK 0xF1u
+#define BM_GETSTATE 0xF2u
+#define BM_SETSTATE 0xF3u
+#define BM_SETSTYLE 0xF4u
+#define BM_CLICK    0xF5u
+#define BM_GETIMAGE 0xF6u
+#define BM_SETIMAGE 0xF7u
+#define GWL_STYLE   (-16)
+#define GWL_EXSTYLE (-20)
+#define GW_CHILD    5u
+#define GW_HWNDNEXT 2u
+
+#define DT_CENTER     0x001u
+#define DT_RIGHT      0x002u
+#define DT_VCENTER    0x004u
+#define DT_BOTTOM     0x008u
+#define DT_WORDBREAK  0x010u
+#define DT_SINGLELINE 0x020u
+#define DT_EXPANDTABS 0x040u
+#define DT_NOCLIP     0x100u
+#define DT_CALCRECT   0x400u
+#define DT_NOPREFIX   0x800u
+
+typedef struct {
+    uint32_t type, id, item, action, state;
+    uint64_t wnd, dc;
+    urect_t r;
+    uint64_t data;
+} udrawitem_t;   /* DRAWITEMSTRUCT */
+_Static_assert(sizeof(udrawitem_t) == 64 && offsetof(udrawitem_t, wnd) == 24, "Windows' layout");
+
+int controls_start(void);            /* registers the classes there are always; once, after user_start */
+wch *user_text(uint64_t wnd);        /* a window's text, the caller's to uh_free; null when there is no memory */
+const void *uh_resource(uint64_t inst, uint32_t type, const void *name, int wide);   /* in a program's image, or null */
+void uh_say(const wch *title, const wch *text);   /* where there is no screen to say it on */
+
+#endif

@@ -1,5 +1,5 @@
 ; What our user32.dll exports (docs/abi/windows.md W8 step 5): every name must be
-; defined in user32.c, window.c or paint.c. A program importing anything else is bound to one of
+; defined in one of this folder's files. A program importing anything else is bound to one of
 ; ntdll's named stubs and says which when it calls it.
 LIBRARY user32.dll
 EXPORTS
@@ -18,22 +18,38 @@ EXPORTS
     CharUpperBuffA
     CharUpperBuffW
     CharUpperW
+    CheckDlgButton
+    CheckRadioButton
     ClientToScreen
     CloseWindow
+    CopyRect
+    CreateDialogIndirectParamA
+    CreateDialogIndirectParamW
+    CreateDialogParamA
+    CreateDialogParamW
     CreateWindowExA
     CreateWindowExW
+    DefDlgProcA
+    DefDlgProcW
     DefWindowProcA
     DefWindowProcW
     DestroyWindow
+    DialogBoxIndirectParamA
+    DialogBoxIndirectParamW
+    DialogBoxParamA
+    DialogBoxParamW
     DispatchMessageA
     DispatchMessageW
+    DrawFocusRect
     DrawTextA
     DrawTextW
     EnableWindow
+    EndDialog
     EndPaint
     EnumChildWindows
     EnumThreadWindows
     EnumWindows
+    EqualRect
     FillRect
     FindWindowA
     FindWindowExA
@@ -58,16 +74,22 @@ EXPORTS
     GetCursorPos
     GetDC
     GetDesktopWindow
+    GetDialogBaseUnits
     GetDlgCtrlID
     GetDlgItem
+    GetDlgItemInt
+    GetDlgItemTextA
+    GetDlgItemTextW
     GetFocus
     GetForegroundWindow
-    GetKeyState
     GetKeyboardLayout
     GetKeyboardState
+    GetKeyState
     GetMessageA
     GetMessageTime
     GetMessageW
+    GetNextDlgGroupItem
+    GetNextDlgTabItem
     GetParent
     GetProcessWindowStation
     GetSysColor
@@ -87,7 +109,9 @@ EXPORTS
     GetWindowTextLengthW
     GetWindowTextW
     GetWindowThreadProcessId
+    InflateRect
     InSendMessage
+    IntersectRect
     InvalidateRect
     InvertRect
     IsCharAlphaA
@@ -98,7 +122,11 @@ EXPORTS
     IsCharUpperA
     IsCharUpperW
     IsChild
+    IsDialogMessageA
+    IsDialogMessageW
+    IsDlgButtonChecked
     IsIconic
+    IsRectEmpty
     IsWindow
     IsWindowEnabled
     IsWindowUnicode
@@ -111,9 +139,16 @@ EXPORTS
     LoadIconW
     LoadStringA
     LoadStringW
+    MapDialogRect
     MapVirtualKeyW
     MapWindowPoints
+    MessageBeep
+    MessageBoxA
+    MessageBoxExA
+    MessageBoxExW
+    MessageBoxW
     MoveWindow
+    OffsetRect
     PeekMessageA
     PeekMessageW
     PostMessageA
@@ -121,6 +156,7 @@ EXPORTS
     PostQuitMessage
     PostThreadMessageA
     PostThreadMessageW
+    PtInRect
     RedrawWindow
     RegisterClassA
     RegisterClassExA
@@ -134,6 +170,8 @@ EXPORTS
     ReleaseDC
     ReplyMessage
     ScreenToClient
+    SendDlgItemMessageA
+    SendDlgItemMessageW
     SendMessageA
     SendMessageTimeoutA
     SendMessageTimeoutW
@@ -144,10 +182,15 @@ EXPORTS
     SetCapture
     SetClassLongPtrA
     SetClassLongPtrW
+    SetDlgItemInt
+    SetDlgItemTextA
+    SetDlgItemTextW
     SetFocus
     SetForegroundWindow
     SetKeyboardState
     SetParent
+    SetRect
+    SetRectEmpty
     SetTimer
     SetWindowLongA
     SetWindowLongPtrA
@@ -160,6 +203,7 @@ EXPORTS
     ToUnicode
     ToUnicodeEx
     TranslateMessage
+    UnionRect
     UnregisterClassA
     UnregisterClassW
     UpdateWindow

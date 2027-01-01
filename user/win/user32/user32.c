@@ -7,14 +7,13 @@
 
 #include "vibeos_ntdll.h"
 #include "vibeos_con_input.h"   /* the en-US keyboard */
-#include "vibeos_window.h"
+#include "vibeos_user32.h"
 #include "vibeos_screen.h"
 
 typedef int32_t BOOL32;
 
 #define ERROR_INVALID_PARAMETER    87u
 #define ERROR_CALL_NOT_IMPLEMENTED 120u
-#define ERROR_INVALID_WINDOW_HANDLE 1400u
 
 /* The handles there is one of. Windows' values are not documented and
  * programs compare them only with each other and with zero. */
@@ -399,114 +398,6 @@ uint64_t GetThreadDesktop(uint32_t tid) {
     return DESKTOP_HANDLE;
 }
 
-/* The screen is gdi32's display DC, which draws nowhere. So does a window's that is not shown,
- * or with no compositor; any other draws in the window's picture. */
-extern uint64_t CreateDCA(const char *driver, const char *device, const char *port, const void *mode);
-extern BOOL32 DeleteDC(uint64_t dc);
-extern BOOL32 vibeos_gdi_window(uint64_t dc, void *bits, int32_t stride, const urect_t *seen, const urect_t *hidden, uint32_t n);
-extern void vibeos_gdi_screen(int32_t w, int32_t h);
-
-typedef struct held {
-    struct held *next;
-    uint64_t dc, wnd;
-    uint32_t tid;
-    void *canvas;
-} held_t;
-static held_t *g_held;               /* the contexts nobody has released yet */
-
-static uint64_t window_dc(uint64_t wnd, const urect_t *only) {
-    uint64_t dc = CreateDCA("DISPLAY", 0, 0, 0);
-    held_t *h = dc ? uh_alloc(sizeof(*h)) : 0;
-    uplace_t p;
-
-    if (!h || !user_place(wnd, &p)) {
-        uh_free(h);
-        return dc;
-    }
-    if (only) {
-        p.seen.left = only->left > p.seen.left ? only->left : p.seen.left;
-        p.seen.top = only->top > p.seen.top ? only->top : p.seen.top;
-        p.seen.right = only->right < p.seen.right ? only->right : p.seen.right;
-        p.seen.bottom = only->bottom < p.seen.bottom ? only->bottom : p.seen.bottom;
-    }
-    {
-        canvas_t *c = p.canvas;
-        const int32_t off = (p.y * c->w + p.x) * 4;
-
-        /* The window may have got another size since its picture was taken. */
-        p.seen.right = p.seen.right < c->w - p.x ? p.seen.right : c->w - p.x;
-        p.seen.bottom = p.seen.bottom < c->h - p.y ? p.seen.bottom : c->h - p.y;
-        (void)vibeos_gdi_window(dc, (uint8_t *)c->px + off, c->w * 4, &p.seen, p.hidden, p.n);
-    }
-    uh_free(p.hidden);
-    h->dc = dc;
-    h->wnd = wnd;
-    h->tid = uh_tid();
-    h->canvas = p.canvas;
-    uh_lock();
-    h->next = g_held;
-    g_held = h;
-    uh_unlock();
-    return dc;
-}
-
-static void dc_over(uint64_t dc) {
-    held_t **at, *h;
-
-    uh_lock();
-    for (at = &g_held; (h = *at) != 0 && h->dc != dc; at = &h->next) {
-    }
-    if (h) {
-        *at = h->next;
-    }
-    uh_unlock();
-    if (h) {
-        user_drawn(h->wnd, h->canvas, 0);
-        uh_free(h);
-    }
-}
-
-/* What was drawn through a context a program keeps - CS_OWNDC - is seen here. */
-void uh_idle(void) {
-    const uint32_t me = uh_tid();
-
-    for (uint32_t i = 0;; i++) {
-        uint32_t k = 0;
-        uint64_t wnd = 0;
-        void *canvas = 0;
-
-        uh_lock();
-        for (held_t *h = g_held; h; h = h->next) {
-            if (h->tid == me && k++ == i) {
-                wnd = h->wnd;
-                canvas = h->canvas;
-            }
-        }
-        uh_unlock();
-        if (!canvas) {
-            return;
-        }
-        user_drawn(wnd, canvas, 1);
-    }
-}
-
-uint64_t GetDC(uint64_t wnd) {
-    if (wnd != 0u && !user_is_window(wnd)) {
-        set_error(ERROR_INVALID_WINDOW_HANDLE);
-        return 0;
-    }
-    return window_dc(wnd, 0);
-}
-
-/* The frame is the compositor's: what of it is a program's to draw is the client area. */
-uint64_t GetWindowDC(uint64_t wnd) { return GetDC(wnd); }
-
-int32_t ReleaseDC(uint64_t wnd, uint64_t dc) {
-    (void)wnd;
-    dc_over(dc);
-    return DeleteDC(dc) ? 1 : 0;
-}
-
 /* Screen metrics of the one display gdi32 describes. */
 #define SM_CXSCREEN 0
 #define SM_CYSCREEN 1
@@ -514,7 +405,13 @@ int32_t ReleaseDC(uint64_t wnd, uint64_t dc) {
 #define SM_CYFULLSCREEN 17
 #define SM_CXVIRTUALSCREEN 78
 #define SM_CYVIRTUALSCREEN 79
-#define SM_CMONITORS 80
+
+/* Windows 10's at 96 dots an inch: scroll bars, the frame, icons, a mouse with a wheel. */
+static const uint8_t g_metrics[][2] = {
+    {2, 17}, {3, 17}, {4, 23}, {5, 1}, {6, 1}, {7, 3}, {8, 3}, {9, 17}, {10, 17}, {11, 32}, {12, 32}, {13, 32}, {14, 32}, {15, 20},
+    {19, 1}, {20, 17}, {21, 17}, {28, 136}, {29, 39}, {30, 36}, {31, 22}, {32, 4}, {33, 4}, {34, 136}, {35, 39}, {36, 4}, {37, 4},
+    {43, 3}, {45, 2}, {46, 2}, {49, 16}, {50, 16}, {51, 23}, {52, 22}, {53, 22}, {54, 19}, {55, 19}, {68, 4}, {69, 4}, {71, 15},
+    {72, 15}, {75, 1}, {80, 1}, {81, 1}, {92, 4}};
 
 int32_t GetSystemMetrics(int32_t index) {
     switch (index) {
@@ -528,9 +425,12 @@ int32_t GetSystemMetrics(int32_t index) {
     case SM_CYVIRTUALSCREEN:
         (void)us_start();
         return user_screen().y;
-    case SM_CMONITORS:
-        return 1;
     default:
+        for (uint32_t i = 0; i < sizeof(g_metrics) / 2u; i++) {
+            if (g_metrics[i][0] == index) {
+                return g_metrics[i][1];
+            }
+        }
         return 0;
     }
 }
@@ -705,6 +605,75 @@ uint64_t LoadCursorW(uint64_t inst, const uint16_t *name) { return own_picture(i
 uint64_t LoadIconA(uint64_t inst, const char *name) { return own_picture(inst, name); }
 uint64_t LoadIconW(uint64_t inst, const uint16_t *name) { return own_picture(inst, name); }
 
+/* A resource's bytes, by number or name, in the program's own image unless another is said. */
+const void *uh_resource(uint64_t inst, uint32_t type, const void *name, int wide) {
+    const uint64_t image = inst ? inst : vibeos_nt_rd64(vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_PEB) + VIBEOS_PEB_IMAGE_BASE);
+    uint16_t up[128];
+    uint64_t info[3] = {type, (uint64_t)(uintptr_t)name, 0};
+    const void *entry = 0;
+    void *data = 0;
+    uint32_t size = 0, n = 0;
+
+    if ((uintptr_t)name >= 0x10000u) {
+        for (; n < 127u; n++) {
+            up[n] = up_w(wide ? ((const uint16_t *)name)[n] : (uint8_t)((const char *)name)[n]);
+            if (!up[n]) {
+                break;
+            }
+        }
+        up[n] = 0;
+        info[1] = (uint64_t)(uintptr_t)up;
+        if (up[0] == '#') {          /* "#12" is the number 12 */
+            info[1] = 0;
+            for (n = 1; up[n] >= '0' && up[n] <= '9'; n++) {
+                info[1] = (info[1] * 10u + (up[n] - '0')) & 0xFFFFu;
+            }
+        }
+    }
+    if (LdrFindResource_U((void *)(uintptr_t)image, info, 3u, &entry) != 0 ||
+        LdrAccessResource((void *)(uintptr_t)image, entry, &data, &size) != 0) {
+        return 0;
+    }
+    return data;
+}
+
+static void say_text(const uint16_t *s) {
+    const uint64_t params = vibeos_nt_rd64(vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_PEB) + VIBEOS_PEB_PROCESS_PARAMS);
+    char out[192];
+    vibeos_nt_iosb_t io;
+    uint32_t n = 0;
+
+    for (; *s || n; s += *s != 0u) {
+        const uint32_t c = *s;
+
+        if (n > sizeof(out) - 3u || !c) {
+            if (NtWriteFile(vibeos_nt_rd64(params + VIBEOS_RUPP_STD_ERROR), 0, 0, 0, &io, out, n, 0, 0) != 0 || !c) {
+                return;
+            }
+            n = 0;
+        }
+        if (c < 0x80u) {
+            out[n++] = (char)c;
+        } else if (c < 0x800u) {
+            out[n++] = (char)(0xC0u | c >> 6);
+            out[n++] = (char)(0x80u | (c & 0x3Fu));
+        } else {                     /* half of a pair is a mark for what cannot be said */
+            const uint32_t v = c >= 0xD800u && c < 0xE000u ? 0xFFFDu : c;
+
+            out[n++] = (char)(0xE0u | v >> 12);
+            out[n++] = (char)(0x80u | (v >> 6 & 0x3Fu));
+            out[n++] = (char)(0x80u | (v & 0x3Fu));
+        }
+    }
+}
+
+void uh_say(const uint16_t *title, const uint16_t *text) {
+    say_text(title);
+    say_text(u": ");
+    say_text(text);
+    say_text(u"\n");
+}
+
 /* ---- what window.c stands on ------------------------------------------------------------- */
 
 static vibeos_rtl_critical_section_t g_lock;
@@ -749,9 +718,6 @@ void uh_wait(uint64_t ev, uint32_t ms) {
 }
 
 void uh_error(uint32_t e) { set_error(e); }
-uint64_t uh_dc(uint64_t wnd, const urect_t *only) { return window_dc(wnd, only); }
-void uh_dc_done(uint64_t wnd, uint64_t dc) { (void)ReleaseDC(wnd, dc); }
-void uh_screen_size(int32_t w, int32_t h) { vibeos_gdi_screen(w, h); }
 
 /* ---- the compositor's socket --------------------------------------------------------------- */
 
@@ -878,7 +844,7 @@ int vibeos_user32_main(uint64_t instance, uint32_t reason, void *reserved) {
     (void)instance;
     (void)reserved;
     if (reason == 1u) {
-        return RtlInitializeCriticalSection(&g_lock) == 0 && user_start();
+        return RtlInitializeCriticalSection(&g_lock) == 0 && user_start() && controls_start();
     }
     if (reason == 3u) {
         user_thread_gone();

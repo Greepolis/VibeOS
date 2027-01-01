@@ -49,15 +49,15 @@
 
 ### a disabled child takes the mouse
 --- old
-        if ((c->style & WS_VISIBLE) && !(c->style & WS_DISABLED) && p->x >= c->r.left
+        if ((c->style & WS_VISIBLE) && !(c->style & WS_DISABLED) && !c->through && p->x >= c->r.left
 +++ new
-        if ((c->style & WS_VISIBLE) && p->x >= c->r.left
+        if ((c->style & WS_VISIBLE) && !c->through && p->x >= c->r.left
 
 ### the mouse is not captured
 --- old
-    held = w->q->capture ? look(w->q->capture) : NULL;
+*held = q->capture ? look(q->capture) : NULL;
 +++ new
-    held = NULL;
+*held = NULL;
 
 ### every step of the mouse is a message
 --- old

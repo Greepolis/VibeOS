@@ -76,7 +76,11 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_TIMER:
-        KillTimer(w, 1);
+        KillTimer(w, wp);
+        if (wp == 2) {
+            say("WIN_ASKS\n", 0, 0);
+            return 0;
+        }
         say("WIN_SHOWN %d by %d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
         return 0;
     case WM_SIZE:
@@ -97,7 +101,13 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_CLOSE:
         say("WIN_CLOSE\n", 0, 0);
-        DestroyWindow(w);
+        SetTimer(w, 2, 1500, NULL);           /* the box is on the screen by then */
+        n = MessageBoxA(w, "Close this window?", "Giano asks", MB_YESNO | MB_ICONQUESTION);
+        KillTimer(w, 2);
+        say("WIN_ANSWER %d\n", n, 0);
+        if (n == IDYES) {
+            DestroyWindow(w);
+        }
         return 0;
     case WM_DESTROY:
         PostQuitMessage(7);

@@ -376,6 +376,7 @@ static int32_t g_told_w;
 
 void uh_screen_size(int32_t w, int32_t h) { g_told_w = w + h; }
 void uh_idle(void) {}
+uint64_t uh_ctlcolor(uint32_t msg, uint64_t dc) { (void)dc; return msg; }
 
 uint64_t uh_dc(uint64_t wnd, const urect_t *only) {
     pen_t *d = calloc(1, sizeof(*d));

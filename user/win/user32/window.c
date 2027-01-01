@@ -52,7 +52,7 @@ typedef struct win {
     wch *text;
     us_t *on;                    /* as the compositor has it, when it is top-level and shown */
     uint32_t text_len;
-    uint8_t wide, erase, need_size, destroying, painted_erase;
+    uint8_t wide, erase, need_size, destroying, painted_erase, through;
     uint32_t extra_len;
     uint8_t extra[];
 } win_t;
@@ -61,6 +61,7 @@ typedef struct post {
     struct post *next;
     umsg_t m;
     int8_t key;                  /* the keyboard's own: 1 down, -1 up */
+    uint64_t top;                /* the mouse's own: the top-level window it was in */
 } post_t;
 
 typedef struct sent {
@@ -169,7 +170,7 @@ static wch *copy_text(const void *s, int wide) {
     uint32_t n = 0;
     wch *w;
 
-    if (!s) {
+    if (IS_NUMBER(s)) {
         return NULL;
     }
     while (wide ? ((const wch *)s)[n] != 0 : ((const char *)s)[n] != 0) {
@@ -242,16 +243,22 @@ uint32_t RegisterWindowMessageW(const wch *name) { return register_name(name, 1)
 uint32_t RegisterClipboardFormatA(const char *name) { return register_name(name, 0); }
 uint32_t RegisterClipboardFormatW(const wch *name) { return register_name(name, 1); }
 
-/* The atom a class is named by: the number itself, or the name's. */
+/* The atom a class is named by: the number itself - "#32770" is one too - or the name's. */
 static uint16_t class_atom(const void *name, int wide, int add) {
     uint16_t a = 0;
+    uint32_t v = 0, i;
     wch *w;
 
     if (IS_NUMBER(name)) {
         return (uint16_t)(uintptr_t)name;
     }
     w = copy_text(name, wide);
-    if (w && w[0] && wlen(w) <= NAME_MAX_W) {
+    for (i = 1; w && w[0] == '#' && w[i] >= '0' && w[i] <= '9' && v < 0x10000u; i++) {
+        v = v * 10u + (uint32_t)(w[i] - '0');
+    }
+    if (w && w[0] == '#' && i > 1u && !w[i] && v && v < ATOM_FIRST) {
+        a = (uint16_t)v;
+    } else if (w && w[0] && wlen(w) <= NAME_MAX_W) {
         a = add ? atom_add(w) : atom_find(w);
     }
     uh_free(w);
@@ -1106,6 +1113,8 @@ static win_t *to_paint(win_t *w, const queue_t *q, uint64_t filter) {
     return NULL;
 }
 
+static int64_t point_lparam(upoint_t p) { return (int64_t)(((uint32_t)p.x & 0xFFFFu) | (uint32_t)p.y << 16); }
+
 /* GetKeyState answers as of the last key the thread took, not as the keyboard is. */
 static void key_taken(queue_t *q, const post_t *p) {
     static const uint8_t both[3] = {0x10, 0x11, 0x12};
@@ -1138,6 +1147,26 @@ static void key_taken(queue_t *q, const post_t *p) {
 /* The next message of this thread, in Windows' order: what was sent is answered first and
  * never seen; then what was posted, the end, a window to paint, a timer. `next` is how long
  * until the first timer, when there is nothing. Called and left with the lock held. */
+static win_t *under(win_t *w, upoint_t *p);
+
+/* Whom the mouse is for is settled when the message is taken: who has the capture then was
+ * decided by the messages before it, which may not have been taken when it was posted. */
+static void mouse_taken(const queue_t *q, post_t *p) {
+    win_t *w = look(p->top), *held = q->capture ? look(q->capture) : NULL;
+    upoint_t at;
+
+    if (!w && !held) {
+        return;
+    }
+    at = origin(held ? held : w, 1);
+    at = (upoint_t){p->m.pt.x - at.x, p->m.pt.y - at.y};
+    w = held ? held : under(w, &at);
+    if (w->q == q) {
+        p->m.wnd = w->self;
+        p->m.lp = point_lparam(at);
+    }
+}
+
 static int take(queue_t *q, umsg_t *m, uint64_t filter, uint32_t lo, uint32_t hi, int remove, uint32_t *next) {
     uint32_t now;
     post_t **at, *p;
@@ -1148,6 +1177,9 @@ static int take(queue_t *q, umsg_t *m, uint64_t filter, uint32_t lo, uint32_t hi
     now = uh_now();
     *next = NO_WAIT_END;
     for (at = &q->post; (p = *at) != NULL; at = &p->next) {
+        if (p->top) {
+            mouse_taken(q, p);
+        }
         if (wanted(p->m.msg, lo, hi) && for_window(filter, p->m.wnd)) {
             *m = p->m;
             if (remove) {
@@ -1838,7 +1870,7 @@ static win_t *under(win_t *w, upoint_t *p) {
     win_t *c;
 
     for (c = w->child; c; c = c->next) {
-        if ((c->style & WS_VISIBLE) && !(c->style & WS_DISABLED) && p->x >= c->r.left && p->x < c->r.right &&
+        if ((c->style & WS_VISIBLE) && !(c->style & WS_DISABLED) && !c->through && p->x >= c->r.left && p->x < c->r.right &&
             p->y >= c->r.top && p->y < c->r.bottom) {
             p->x -= c->client.left;
             p->y -= c->client.top;
@@ -1847,6 +1879,18 @@ static win_t *under(win_t *w, upoint_t *p) {
     }
     return w;
 }
+
+/* Windows asks a label with WM_NCHITTEST each time; the thread that hears the mouse cannot. */
+void user_through(uint64_t wnd, int on) {
+    win_t *w = lock_win(wnd);
+
+    if (w) {
+        w->through = on != 0;
+        uh_unlock();
+    }
+}
+
+uint16_t user_wide(char c) { return to_wide((uint8_t)c); }
 
 /* Whom a mouse message is for, and where in it. */
 static win_t *mouse_for(upoint_t *p) {
@@ -1867,7 +1911,14 @@ static win_t *mouse_for(upoint_t *p) {
     return (w->style & WS_DISABLED) ? NULL : under(w, p);
 }
 
-static int64_t point_lparam(upoint_t p) { return (int64_t)(((uint32_t)p.x & 0xFFFFu) | (uint32_t)p.y << 16); }
+static void post_mouse(const win_t *w, uint32_t msg, uint64_t wp, upoint_t p) {
+    queue_t *q = w->q;
+    post_t **end = q->post_end;
+
+    if (post_to(q, w->self, msg, wp, point_lparam(p))) {
+        (*end)->top = g_under;
+    }
+}
 
 void user_pointer(uint64_t wnd, int32_t x, int32_t y) {
     post_t *last, **at;
@@ -1893,9 +1944,10 @@ void user_pointer(uint64_t wnd, int32_t x, int32_t y) {
         last->m.lp = point_lparam(p);
         last->m.pt = g_cursor;
         last->m.time = uh_now();
+        last->top = g_under;
         return;
     }
-    (void)post_to(w->q, w->self, WM_MOUSEMOVE, g_buttons, point_lparam(p));
+    post_mouse(w, WM_MOUSEMOVE, g_buttons, p);
 }
 
 void user_button(uint32_t code, int down) {
@@ -1932,7 +1984,7 @@ void user_button(uint32_t code, int down) {
             was.at = g_cursor;
         }
     }
-    (void)post_to(w->q, w->self, msg, g_buttons | b[i].extra, point_lparam(p));
+    post_mouse(w, msg, g_buttons | b[i].extra, p);
 }
 
 void user_wheel(int32_t delta, int sideways) {
@@ -2208,8 +2260,8 @@ static uint64_t create_window(ucreate_t *c, int wide) {
     w->ex = c->ex;
     w->need_size = 1;
     w->r = w->client = (urect_t){c->x, c->y, c->x + c->cx, c->y + c->cy};
-    if (parent) {
-        link_win(w, 0);
+    if (parent) {                /* a window goes on top, a child under those made before it */
+        link_win(w, (style & WS_CHILD) ? 1u : 0u);
     }
     wnd = w->self;
     min_max(w, &mm);
@@ -3176,9 +3228,10 @@ static int32_t put_text(const wch *s, uint32_t n, void *out, int32_t cap, int wi
 }
 
 int32_t GetClassNameW(uint64_t wnd, wch *out, int32_t cap) {
-    static const wch number[] = {'#', '3', '2', '7', '6', '9', 0};   /* the desktop's */
+    wch number[7] = {'#'};
     win_t *w = lock_win(wnd);
     const wch *s = number;
+    uint32_t v;
     int32_t n;
 
     if (!w) {
@@ -3186,6 +3239,11 @@ int32_t GetClassNameW(uint64_t wnd, wch *out, int32_t cap) {
     }
     if (w->cls && w->cls->atom >= ATOM_FIRST && w->cls->atom - ATOM_FIRST < ATOMS) {
         s = g_atoms[w->cls->atom - ATOM_FIRST];
+    } else {                     /* a number's; the desktop's has no class here */
+        v = w->cls ? w->cls->atom : 32769u;
+        for (uint32_t k = v > 9999u ? 5u : v > 999u ? 4u : v > 99u ? 3u : v > 9u ? 2u : 1u; k > 0u; k--, v /= 10u) {
+            number[k] = (wch)('0' + v % 10u);
+        }
     }
     n = put_text(s, wlen(s), out, cap, 1);
     uh_unlock();
@@ -3546,6 +3604,9 @@ static int64_t def_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int
             (void)SetFocus(wnd);
         }
         return 0;
+    case WM_CTLCOLORMSGBOX: case WM_CTLCOLORMSGBOX + 1u: case WM_CTLCOLORMSGBOX + 2u: case WM_CTLCOLORMSGBOX + 3u:
+    case WM_CTLCOLORMSGBOX + 4u: case WM_CTLCOLORMSGBOX + 5u: case WM_CTLCOLORMSGBOX + 6u:
+        return (int64_t)uh_ctlcolor(msg, wp);
     case WM_SYSCOMMAND:
         return def_command(wnd, wp);
     case WM_SYSKEYDOWN:

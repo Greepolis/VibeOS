@@ -6,10 +6,12 @@
 
 ### a timer's message goes before what was posted
 --- old
-    for (at = &q->post; (p = *at) != NULL; at = &p->next) {
+            mouse_taken(q, p);
+        }
         if (wanted(
 +++ new
-    for (at = &q->post; (p = *at) != NULL; at = &p->next) {
+            mouse_taken(q, p);
+        }
         if (!q->quit && wanted(
 
 ### the last message taken leaves the queue's end behind

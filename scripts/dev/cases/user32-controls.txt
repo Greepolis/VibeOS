@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Buttons and labels (docs/abi/windows.md W9 step 4), broken; caught by the host test
+# vibeos-dialog-host.
+#
+# Target source: user/win/user32/controls.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/controls.c scripts/dev/cases/user32-controls.txt
+
+### a button let go elsewhere was pressed
+--- old
+            if (inside(wnd, lp)) {
++++ new
+            if (1) {
+
+### a button keeps the mouse
+--- old
+            set_state(wnd, BST_PUSHED | BY_MOUSE, 0);
+            (void)ReleaseCapture();
++++ new
+            set_state(wnd, BST_PUSHED | BY_MOUSE, 0);
+
+### a press with the mouse leaves the focus where it was
+--- old
+        (void)SetFocus(wnd);
+        (void)SetCapture(wnd);
++++ new
+        (void)SetCapture(wnd);
+
+### a round one leaves the others of its group chosen
+--- old
+                (void)SendMessageW(o, BM_SETCHECK, 0, 0);
++++ new
+
+### Tab stops where it did, whichever is chosen
+--- old
+        (void)SetWindowLongPtrW(wnd, GWL_STYLE, check ? style | WS_TABSTOP : style & ~WS_TABSTOP);
++++ new
+
+### the box round a group takes the mouse
+--- old
+        user_through(wnd, type == BS_GROUP);
++++ new
+        user_through(wnd, 0);
+
+### a change is drawn when somebody else draws
+--- old
+            (void)InvalidateRect(wnd, 0, 0);
+            (void)UpdateWindow(wnd);
++++ new
+
+### a label keeps its old text on the screen
+--- old
+        was = DefWindowProcW(wnd, msg, wp, lp);
+        (void)InvalidateRect(wnd, 0, 0);
++++ new
+        was = DefWindowProcW(wnd, msg, wp, lp);
+
+### the frame of a group goes through its title
+--- old
+            (void)FillRect(dc, &t, brush);
+            t.left += 2;
++++ new
+            t.left += 2;
+
+### what is off is written as what is on
+--- old
+    if (!on) {
+        (void)SetTextColor(dc, GetSysColor(COLOR_GRAYTEXT));
+    }
++++ new
+
+### the space bar presses when it goes down and when it comes up
+--- old
+            set_state(wnd, 0, BST_PUSHED | BY_KEY);
++++ new
+            set_state(wnd, 0, BST_PUSHED | BY_KEY);
+            clicked(wnd);
+
+### a program presses a button that is off
+--- old
+        if (!(style & WS_DISABLED)) {
+            (void)SendMessageW(wnd, WM_LBUTTONDOWN, 1, 0);
++++ new
+        {
+            (void)SendMessageW(wnd, WM_LBUTTONDOWN, 1, 0);
