@@ -2148,6 +2148,21 @@ static void menu_keytab(void) {
     (void)DestroyAcceleratorTable(h);
 }
 
+/* A dialog with a menu, of a class there is, and of one there is not. */
+static void menu_dialog(void) {
+    static const uint16_t there[] = {0, 0x80C8, 0, 0, 0, 0, 0, 100, 50, 0xFFFF, 7, 0, 'D', 0};
+    static const uint16_t none[] = {0, 0x80C8, 0, 0, 0, 0, 0, 100, 50, 0xFFFF, 7, 'N', 'o', 0, 'D', 0};
+    int64_t before;
+    uint64_t d;
+
+    g_resource = g_plain;
+    d = CreateDialogIndirectParamW(0, there, 0, dialog, 0);
+    CHECK(d && GetMenuItemCount(GetMenu(d)) == 2, "its template's menu is its");
+    (void)DestroyWindow(d);
+    before = g_blocks;
+    CHECK(!CreateDialogIndirectParamW(0, none, 0, dialog, 0) && g_blocks == before, "one that is not made keeps no menu: %d", (int)(g_blocks - before));
+}
+
 static void menus(void) {
     uint64_t h, sys;
     urect_t c, r;
@@ -2157,6 +2172,7 @@ static void menus(void) {
     menu_keys();
     menu_anywhere();
     menu_keytab();
+    menu_dialog();
     (void)GetClientRect(g_holder, &c);
     CHECK(SetMenu(g_holder, 0) && IsMenu(g_bar) && GetClientRect(g_holder, &r) && r.bottom == c.bottom + 20, "without it there is more room: %d", r.bottom);
     h = CreateMenu();

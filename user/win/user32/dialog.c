@@ -546,7 +546,7 @@ static uint64_t make_dialog(uint64_t inst, const void *from, uint64_t owner, dlg
     item_t w = {0};
     dlg_t *d;
     const wch *cls, *menu;
-    uint64_t wnd, first;
+    uint64_t wnd, first, bar;
     uint32_t count, show;
     urect_t r;
 
@@ -592,7 +592,7 @@ static uint64_t make_dialog(uint64_t inst, const void *from, uint64_t owner, dlg
     r.bottom -= r.top;
     w.x = scale(w.x, d->bx, 4);
     w.y = scale(w.y, d->by, 8);
-    if (!(w.style & WS_CHILD)) {
+    if (!(w.style & WS_CHILD)) {     /* from its owner's corner, unless it says otherwise */
         if (w.style & DS_CENTER) {
             w.x = (user_screen().x - r.right) / 2;
             w.y = (user_screen().y - r.bottom) / 2;
@@ -604,9 +604,12 @@ static uint64_t make_dialog(uint64_t inst, const void *from, uint64_t owner, dlg
             w.y = at.y;
         }
     }
-    wnd = CreateWindowExW(w.ex, cls ? cls : (const wch *)32770, w.title, w.style, w.x, w.y, r.right, r.bottom, owner,
-                          menu ? uh_menu_load(inst, (uint64_t)(uintptr_t)menu, 1) : 0u, inst, 0);
+    bar = menu ? uh_menu_load(inst, (uint64_t)(uintptr_t)menu, 1) : 0u;
+    wnd = CreateWindowExW(w.ex, cls ? cls : (const wch *)32770, w.title, w.style, w.x, w.y, r.right, r.bottom, owner, bar, inst, 0);
     if (!wnd) {
+        if (bar) {
+            uh_menu_gone(bar);       /* nobody's yet; one that went with a window is not found */
+        }
         if (d->font) {
             (void)DeleteObject(d->font);
         }

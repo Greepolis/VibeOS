@@ -122,3 +122,16 @@
     ok = digits && !s[i] && v <= (sign ? 0x7FFFFFFFull + (uint64_t)minus : 0xFFFFFFFFull);
 +++ new
     ok = digits && !s[i];
+
+### a dialog that is not made keeps its menu
+--- old
+        if (bar) {
+            uh_menu_gone(bar);       /* nobody's yet; one that went with a window is not found */
+        }
++++ new
+
+### a template's menu is not the window's
+--- old
+r.right, r.bottom, owner, bar, inst, 0);
++++ new
+r.right, r.bottom, owner, 0, inst, 0);
