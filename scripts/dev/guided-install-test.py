@@ -28,6 +28,8 @@ TARGET_MB = 3072
 
 
 def answer(m, last):
+    m.expect("Enter alone for 1. ")
+    m.type("\n")
     m.expect("Install on which one? ")
     m.type("1\n")
     for who, password in (("root", ROOT_PASSWORD), (USER, USER_PASSWORD)):
@@ -77,6 +79,7 @@ def test(build, tmp):
     # What the host's own tools say of it.
     for part, path, want in ((65, "/etc/shadow", ("Mode:  0600", "User:     0")),
                              (65, "/etc/passwd", ("Mode:  0644", "User:     0")),
+                             (65, "/etc/vconsole.conf", ("Mode:  0644", "User:     0")),
                              (65, "/etc/hostname", ("Mode:  0644", "User:     0")),
                              (65 + 2 * 768, "/" + USER, ("Mode:  0700", "User:  1000", "Flags: 0x40080000"))):
         r = subprocess.run(["debugfs", "-R", "stat " + path, "%s?offset=%d" % (target, part << 20)],

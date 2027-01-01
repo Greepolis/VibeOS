@@ -29,6 +29,7 @@
 #define SETUP_ANSWERS "/run/giano-setup"
 #define SETUP_REINSTALL "/usr/bin/giano-reinstall"
 #define SETUP_SESSION "/usr/lib/giano/install/session"
+#define SETUP_KEYMAP "/proc/giano/keymap"
 #endif
 
 #define BLKGETSIZE64_ 0x80081272ul
@@ -166,13 +167,46 @@ static int ask(const char *prompt, char *out, size_t cap) {
     return ask_line(out, cap);
 }
 
+/* The keyboard, before anything is typed that matters: a password is typed on it.
+ * It is this one from the answer on. 0 when nobody answers. */
+static int ask_keyboard(char *keymap, size_t cap) {
+    static const struct { const char *name, *shown; } key[] = {{"it", "Italian"}, {"us", "English (US)"}};
+    const int keys = (int)(sizeof(key) / sizeof(key[0]));
+    char line[64];
+    int i, pick = -1, fd;
+
+    title(1, "The keyboard");
+    for (i = 0; i < keys; i++) {
+        printf("   %d  %s\n", i + 1, key[i].shown);
+    }
+    while (pick < 0) {
+        if (!ask("Which one? Enter alone for 1. ", line, sizeof(line))) {
+            return 0;
+        }
+        for (i = 0; i < keys; i++) {
+            if ((line[0] == '1' + i && !line[1]) || (i == 0 && !line[0])) {
+                pick = i;
+            }
+        }
+    }
+    snprintf(keymap, cap, "%s", key[pick].name);
+    fd = open(SETUP_KEYMAP, O_WRONLY);
+    if (fd < 0 || write(fd, keymap, strlen(keymap)) < 0) {
+        printf(WARN "The keyboard stays as it is for now: %s." PLAIN "\n", strerror(errno));
+    }
+    if (fd >= 0) {
+        close(fd);
+    }
+    return 1;
+}
+
 static const disk_t *ask_disk(void) {
     char line[64];
     int i;
 
     for (;;) {
         find_disks();
-        title(1, "The disk");
+        title(2, "The disk");
         if (g_disks == 0) {
             printf("No disk to install on: one of %llu GB or more is needed, besides the one\n"
                    "this installation started from.\n", (unsigned long long)(MIN_DISK_MB >> 10));
@@ -287,7 +321,7 @@ static int put(const char *name, const char *text, mode_t mode) {
 }
 
 static int write_answers(const char *user, const char *root_hash, const char *user_hash, const char *computer,
-                         const char *session) {
+                         const char *session, const char *keymap) {
     char text[640];
 
     if (mkdir(SETUP_ANSWERS, 0700) != 0 && errno != EEXIST) {
@@ -295,6 +329,10 @@ static int write_answers(const char *user, const char *root_hash, const char *us
     }
     snprintf(text, sizeof(text), "%s\n", computer);
     if (!put("hostname", text, 0644)) {
+        return 0;
+    }
+    snprintf(text, sizeof(text), "KEYMAP=%s\n", keymap);
+    if (!put("vconsole.conf", text, 0644)) {
         return 0;
     }
     snprintf(text, sizeof(text), "%s\n", session);
@@ -320,6 +358,7 @@ static int write_answers(const char *user, const char *root_hash, const char *us
 static void forget_answers(void) {
     (void)unlink(SETUP_ANSWERS "/hostname");
     (void)unlink(SETUP_ANSWERS "/session");
+    (void)unlink(SETUP_ANSWERS "/vconsole.conf");
     (void)unlink(SETUP_ANSWERS "/passwd");
     (void)unlink(SETUP_ANSWERS "/group");
     (void)unlink(SETUP_ANSWERS "/shadow");
@@ -469,7 +508,7 @@ static int reinstall(const disk_t *disk) {
     char line[64];
     int ok, none = 0;
 
-    title(2, "Summary");
+    title(3, "Summary");
     printf("   Disk    %s, %llu GB: %s\n   Kept    the accounts, their passwords and all of /home\n"
            "   Lost    what else was changed in /etc, /root and /var, and the other version\n"
            "           of the system beside this one\n\n",
@@ -479,7 +518,7 @@ static int reinstall(const disk_t *disk) {
         printf("Nothing was written.\n");
         return 0;
     }
-    title(3, "Reinstalling");
+    title(4, "Reinstalling");
     ok = install(disk->name, 1, &none);
     if (ok && none) {
         printf(WARN "No accounts could be read from the old system." PLAIN " root chooses a password at the\n"
@@ -489,10 +528,10 @@ static int reinstall(const disk_t *disk) {
 }
 
 int main(void) {
-    char user[40], computer[40], root_hash[160], user_hash[160], line[64], session[64] = "";
+    char user[40], computer[40], root_hash[160], user_hash[160], line[64], session[64] = "", keymap[16];
     const disk_t *disk;
     const char *wrong;
-    int ok, none = 0, step = 5, desktop = 0;
+    int ok, none = 0, step = 6, desktop = 0;
 
     (void)signal(SIGINT, SIG_IGN);
     /* The kernel's log leaves the screen to the first program that reads the
@@ -508,6 +547,9 @@ int main(void) {
            WARN "Giano OS is experimental and comes with no warranty." PLAIN " You use it at your own\n"
            "risk: its authors are not liable for lost data or any other damage. Keep a\n"
            "backup of anything you care about.\n");
+    if (!ask_keyboard(keymap, sizeof(keymap))) {
+        return 0;
+    }
     disk = ask_disk();
     if (!disk) {
         return 0;
@@ -518,12 +560,12 @@ int main(void) {
             return ok > 0 ? reinstall(disk) : 0;
         }
     }
-    title(2, "The administrator");
+    title(3, "The administrator");
     printf("root can change everything on the system.\n");
     if (!ask_hash("root", root_hash, sizeof(root_hash))) {
         return 0;
     }
-    title(3, "Your user");
+    title(4, "Your user");
     do {
         if (!ask("Name: ", user, sizeof(user))) {
             return 0;
@@ -536,7 +578,7 @@ int main(void) {
     if (!ask_hash(user, user_hash, sizeof(user_hash))) {
         return 0;
     }
-    title(4, "This computer");
+    title(5, "This computer");
     printf("The name it goes by, on a network too. Enter alone for giano.\n");
     do {
         if (!ask("Computer: ", computer, sizeof(computer))) {
@@ -579,7 +621,7 @@ int main(void) {
         return 0;
     }
     title(step, "Installing");
-    ok = write_answers(user, root_hash, user_hash, computer, session);
+    ok = write_answers(user, root_hash, user_hash, computer, session, keymap);
     if (!ok) {
         printf(WARN "The answers could not be kept: %s." PLAIN "\n", strerror(errno));
     } else {

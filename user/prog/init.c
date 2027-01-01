@@ -285,6 +285,42 @@ static void name_the_computer(void) {
     }
 }
 
+/* The console's keyboard, from KEYMAP= in /etc/vconsole.conf (M-364), where the
+ * desktop reads it too. Without one, or with one the kernel has not, it stays. */
+static void set_the_keyboard(void) {
+    static const char key[] = "KEYMAP=";
+    char text[512];
+    int64_t fd = sys3(SYS_open, (uint64_t)(uintptr_t)"/etc/vconsole.conf", 0, 0), got;
+    int64_t at = 0, n = 0, k;
+
+    if (fd < 0) {
+        return;
+    }
+    got = sys3(SYS_read, (uint64_t)fd, (uint64_t)(uintptr_t)text, sizeof(text));
+    sys3(SYS_close, (uint64_t)fd, 0, 0);
+    while (at < got) {
+        for (k = 0; key[k] && at + k < got && text[at + k] == key[k]; k++) {
+        }
+        if (!key[k]) {
+            at += k;
+            at += at < got && text[at] == '"';
+            while (at + n < got && text[at + n] > ' ' && text[at + n] != '"') {
+                n++;
+            }
+            break;
+        }
+        while (at < got && text[at++] != '\n') {
+        }
+    }
+    fd = n > 0 ? sys3(SYS_open, (uint64_t)(uintptr_t)"/proc/giano/keymap", 1, 0) : -1;
+    if (fd >= 0) {
+        if (sys3(SYS_write, (uint64_t)fd, (uint64_t)(uintptr_t)(text + at), (uint64_t)n) < 0) {
+            say("NATIVE_INIT_KEYMAP unknown", 0, -1, -1);
+        }
+        sys3(SYS_close, (uint64_t)fd, 0, 0);
+    }
+}
+
 static void load_manifest(void) {
     int64_t fd = sys3(SYS_open, (uint64_t)(uintptr_t)"/etc/giano/services", 0, 0);
     int64_t got = 0, n;
@@ -604,6 +640,7 @@ int vibeos_main(int argc, char **argv, char **envp) {
 
     say("NATIVE_INIT_READY", 0, -1, -1);
     name_the_computer();
+    set_the_keyboard();
     load_manifest();
     g_init_pid = sys3(SYS_getpid, 0, 0, 0);
     take_end_signals();

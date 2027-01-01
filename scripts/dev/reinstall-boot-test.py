@@ -66,12 +66,13 @@ def test(build, tmp):
     was = debugfs(system, "cat /etc/passwd")
     passwd = "".join(x + "\n" for x in was.splitlines() if x.startswith("root:")) + USER
     for name, text in (("passwd", passwd), ("hers", "a letter\n"), ("hostname", "studio-1\n"),
-                       ("session", "text\n")):
+                       ("session", "text\n"), ("vconsole.conf", "KEYMAP=us\n")):
         with open(os.path.join(tmp, name), "w") as f:
             f.write(text)
     debugfs(system, "rm /etc/passwd", "write %s/passwd /etc/passwd" % tmp, "write %s/hers /etc/hers" % tmp)
     debugfs(system, "rm /etc/hostname", "write %s/hostname /etc/hostname" % tmp,
             "write %s/session /etc/giano/session" % tmp)
+    debugfs(system, "rm /etc/vconsole.conf", "write %s/vconsole.conf /etc/vconsole.conf" % tmp)
     debugfs(data, "mkdir /anna", "write %s/hers /anna/letter" % tmp)
     # No loader, and no init.
     debugfs(system, "rm /usr/bin/init", "rm /usr/bin/busybox")
@@ -96,6 +97,8 @@ def test(build, tmp):
         raise Failed("the computer lost its name")
     if "text" not in debugfs(system, "cat /etc/giano/session").splitlines():
         raise Failed("the choice between desktop and text was lost")
+    if "KEYMAP=us" not in debugfs(system, "cat /etc/vconsole.conf"):
+        raise Failed("the keyboard's layout was lost")
     if "Mode:  0600" not in debugfs(system, "stat /etc/shadow") or "Mode:  0644" not in debugfs(system, "stat /etc/passwd"):
         raise Failed("the accounts' files have other modes")
     inst.expect_record(disk, (0, slot.TRIAL, 3, slot.EMPTY, 0), "reinstalled")

@@ -91,3 +91,9 @@ n[2] >= 'a' && n[2] <= 'z';
     return ok && name[0];
 +++ new
     return 1;
+
+### the keyboard changes only in the installed system
+--- old
+    if (fd < 0 || write(fd, keymap, strlen(keymap)) < 0) {
++++ new
+    if (fd < 0) {

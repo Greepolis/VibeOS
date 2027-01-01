@@ -27,7 +27,7 @@ PASSWORD = "firstboot1"
 # QEMU's sendkey names keys by where they are on a US keyboard, and the
 # machine's keyboard is Italian since 2026-11-25: '-' is the key a US
 # keyboard calls slash. Letters and digits are where they were.
-KEYS = {" ": "spc", "\n": "ret", "-": "slash", ">": "shift-less", "/": "shift-7"}
+KEYS = {" ": "spc", "\n": "ret", "-": "slash", ">": "shift-less", "/": "shift-7", ".": "dot", "=": "shift-0"}
 KEYS.update((c, "shift-" + c.lower()) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
@@ -227,9 +227,16 @@ def run(image, tmp):
             m.expect("Password: ")
             m.type(PASSWORD + "\n")
             m.expect("#\x1b[0m ")
-            m.type("id -u\n")
-            m.expect("ring3): 0\n")
+            if how == "button":     # the key beside the right Shift, - to an Italian keyboard (M-364)
+                m.type("echo a-b\n")
+                m.expect("ring3): a/b\n")
+            else:
+                m.type("id -u\n")
+                m.expect("ring3): 0\n")
             m.expect("#\x1b[0m ")
+            if how == "restart":    # and the keyboard, from the next one
+                m.type("echo KEYMAP=us > /etc/vconsole.conf\n")
+                m.expect("#\x1b[0m ")
             if how == "off":        # the name it has from the next boot on (M-366)
                 m.type("echo studio-1 > /etc/hostname\n")
                 m.expect("#\x1b[0m ")

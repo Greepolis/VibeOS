@@ -186,8 +186,8 @@ fi
 INSTALL_SCRIPT = """#!/bin/sh
 # giano-install <disk>|auto [<answers>] - written by make-root-tree.py (F4)
 # It asks nothing: giano-setup does, and <answers> is its directory, with the
-# passwd, group and shadow of the system to be, and its hostname and session if
-# it has them. Without it that system has root alone, who chooses a password at
+# passwd, group and shadow of the system to be, and its hostname, session and
+# vconsole.conf if it has them. Without it that system has root alone, who chooses a password at
 # the first boot.
 P=/usr/lib/giano/install
 say() { echo "INSTALL $*"; }
@@ -256,7 +256,7 @@ if [ -n "$A" ]; then
     # Through debugfs: the kernel mounts volumes of the disk it started from.
     # It answers 0 whatever a command came to, so everything is read back.
     L="passwd group shadow"
-    for f in hostname session; do
+    for f in hostname session vconsole.conf; do
         [ ! -s "$A/$f" ] || L="$L $f"
     done
     to() { [ $1 = session ] && echo /etc/giano/session || echo /etc/$1; }
@@ -522,7 +522,7 @@ say done slot=$O
 REINSTALL_SCRIPT = r"""#!/bin/sh
 # giano-reinstall <disk> - written by make-root-tree.py (F4 step 7)
 # From the install medium: puts the medium's system back on a disk that has one,
-# with the accounts, the name and the session it had, and does not write to the
+# with the accounts, the name, the session and the keyboard it had, and does not write to the
 # data volume. What else was changed in /etc is not kept: it may be why the
 # machine does not start.
 P=/usr/lib/giano/install
@@ -551,12 +551,12 @@ have() {
     for f in passwd group shadow; do [ -s $T/etc/$f ] || return 1; done
     grep -q '^root:' $T/etc/passwd && grep -q '^root:' $T/etc/shadow
 }
-dd if=${S}2 bs=1048576 skip=$AT count=1 2>/dev/null | tar -x -C $T etc/passwd etc/group etc/shadow etc/hostname etc/giano/session 2>/dev/null
+dd if=${S}2 bs=1048576 skip=$AT count=1 2>/dev/null | tar -x -C $T etc/passwd etc/group etc/shadow etc/hostname etc/giano/session etc/vconsole.conf 2>/dev/null
 F=aside
 for n in 2 3; do
     have && break
     F=$n
-    for f in passwd group shadow hostname giano/session; do
+    for f in passwd group shadow hostname giano/session vconsole.conf; do
         debugfs -R "cat /etc/$f" $S$n > $T/etc/$f 2>/dev/null
     done
 done
@@ -588,7 +588,7 @@ same $P/system.img ${S}2 || fail system_differs
 say system=ok
 if [ $F != none ]; then
     L="passwd group shadow"
-    for f in hostname giano/session; do
+    for f in hostname giano/session vconsole.conf; do
         [ ! -s $T/etc/$f ] || L="$L $f"
     done
     for f in $L; do
@@ -722,6 +722,9 @@ def make(efi_root, out, marker, production, desktop=None, packages=None):
     # The computer's name, which init gives the kernel.
     with open(os.path.join(out, "etc", "hostname"), "w", newline="\n") as f:
         f.write("giano\n")
+    # The keyboard, which init gives the kernel and a desktop reads for itself.
+    with open(os.path.join(out, "etc", "vconsole.conf"), "w", newline="\n") as f:
+        f.write("KEYMAP=it\n")
     # What login prints before a session's first prompt.
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "banner.txt"), newline=None) as src:
         with open(os.path.join(out, "etc", "giano", "banner"), "w", newline="\n") as f:

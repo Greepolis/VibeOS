@@ -28,6 +28,8 @@ static struct {
 } K;
 static jmp_buf g_out;
 static const char *g_hostname;      /* /etc/hostname; 0: there is none */
+static const char *g_vconsole;      /* /etc/vconsole.conf, the same */
+static char g_keymap[64];           /* what /proc/giano/keymap was given */
 static int g_stays = -1;
 
 int64_t init_test_call(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3) {
@@ -41,17 +43,24 @@ int64_t init_test_call(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3) {
             if (strcmp((const char *)(uintptr_t)a1, "/etc/hostname") == 0) {
                 return g_hostname ? 6 : -2;
             }
+            if (strcmp((const char *)(uintptr_t)a1, "/etc/vconsole.conf") == 0) {
+                return g_vconsole ? 7 : -2;
+            }
+            if (strcmp((const char *)(uintptr_t)a1, "/proc/giano/keymap") == 0) {
+                return a2 == 1 ? 8 : -13;
+            }
             return 5;
         case SYS_sethostname:
             K.named = a2;
             memcpy(K.name, (const void *)(uintptr_t)a1, a2 < sizeof(K.name) ? a2 : sizeof(K.name));
             return 0;
         case SYS_read: {
-            if (a1 == 6) {
-                size_t n = strlen(g_hostname);
+            if (a1 == 6 || a1 == 7) {
+                const char *is = a1 == 6 ? g_hostname : g_vconsole;
+                size_t n = strlen(is);
 
                 n = n < a3 ? n : a3;
-                memcpy((void *)(uintptr_t)a2, g_hostname, n);
+                memcpy((void *)(uintptr_t)a2, is, n);
                 return (int64_t)n;
             }
             size_t left = strlen(K.text) - K.read;
@@ -62,6 +71,10 @@ int64_t init_test_call(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3) {
             return (int64_t)left;
         }
         case SYS_write:
+            if (a1 == 8) {
+                snprintf(g_keymap, sizeof(g_keymap), "%.*s", (int)a3, (const char *)(uintptr_t)a2);
+                return strcmp(g_keymap, "zz") == 0 ? -22 : (int64_t)a3;
+            }
             if (K.outn + a3 < sizeof(K.out)) {
                 memcpy(K.out + K.outn, (const void *)(uintptr_t)a2, a3);
                 K.outn += a3;
@@ -164,6 +177,22 @@ int main(void) {
     (void)run("a /bin/a 2 0\n", 0, 0);
     NEED(K.named == 64, "and no name is longer than the kernel keeps");
     g_hostname = 0;
+    {
+        static const struct { const char *text, *want; } k[] = {
+            {"KEYMAP=us\n", "us"}, {"# no\nFONT=x\nKEYMAP=\"it\"\nKEYMAP=us\n", "it"}, {"KEYMAP=us", "us"},
+            {"XKEYMAP=us\n", ""}, {"KEYMAP=\n", ""}, {"KEYM", ""}, {"", ""}, {"KEYMAP=zz\n", "zz"},
+        };
+        unsigned i;
+
+        for (i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
+            g_vconsole = k[i].text;
+            g_keymap[0] = 0;
+            r = run("a /bin/a 2 0\n", 0, 0);
+            NEED(r == 2 && K.forks == 1 && strcmp(g_keymap, k[i].want) == 0, "the keyboard is vconsole.conf's");
+            NEED(said("KEYMAP unknown") == (strcmp(k[i].want, "zz") == 0), "and one the kernel has not is said");
+        }
+        g_vconsole = 0;
+    }
 
     r = run("a /bin/a 2 0 -l  \t \nb /bin/b 2 0 -x # why\nc /bin/c 2 0 one two\nd /bin/d 2 0", 0, 0);
     NEED(r == 2 && K.forks == 3 && is_service(0, "a", "-l") && is_service(1, "b", "-x") &&

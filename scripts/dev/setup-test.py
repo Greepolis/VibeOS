@@ -43,11 +43,13 @@ echo REINSTALL accounts=$(cat %(d)s/accounts); echo REINSTALL esp=ok; echo REINS
 
 
 class Term:
-    def __init__(self, exe):
+    def __init__(self, exe, keyboard=""):
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.execv(exe, [exe])
         self.all, self.at = "", 0
+        self.until("Enter alone for 1. ")
+        self.say(keyboard)
 
     def until(self, what, limit=10):
         end = time.time() + limit
@@ -133,19 +135,22 @@ def main():
         cc = ["cc", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-fsanitize=address,undefined",
                         "-DSETUP_TEST", '-DSETUP_DEV="%s/dev"' % d, '-DSETUP_INSTALL="%s/install"' % d,
                         '-DSETUP_REINSTALL="%s/reinstall"' % d,
-                        '-DSETUP_ANSWERS="%s/answers"' % d, '-DSETUP_SESSION="%s/session"' % d, "-o", exe,
+                        '-DSETUP_ANSWERS="%s/answers"' % d, '-DSETUP_SESSION="%s/session"' % d,
+                        '-DSETUP_KEYMAP="%s/keymap"' % d, "-o", exe,
                         os.path.join(USER, "setup", "giano_setup.c"), os.path.join(USER, "login", "ask.c"),
                         "-lcrypt"]
         subprocess.run(cc, check=True)
         called = os.path.join(d, "called")
+        keymap = os.path.join(d, "keymap")
+        open(keymap, "w").close()
 
         # Lines that end as Windows ends them are one answer each (#314).
-        r = subprocess.run([exe], input="7\r\n8\r\n", capture_output=True, text=True, timeout=20)
+        r = subprocess.run([exe], input="\r\n7\r\n8\r\n", capture_output=True, text=True, timeout=20)
         assert r.stdout.count("Install on which one? ") == 3, r.stdout
 
         # Refusing at the last question writes nothing.
         t = Term(exe)
-        t.until("no warranty")
+        assert "no warranty" in t.all
         listed = t.until("Install on which one? ")
         assert "sda" in listed and "1 partition" in listed and "vdb" in listed, listed
         assert "sdc" not in listed and "sdaa" not in listed, listed
@@ -161,6 +166,19 @@ def main():
         assert not os.path.exists(called), "installed without the disk's name"
         for secret in ("correct horse", "battery staple"):
             assert secret not in t.all, "a password was echoed"
+
+        # The keyboard is the one chosen before a password is typed on it.
+        assert open(keymap).read() == "it"
+        t = Term(exe, "9")
+        t.until("Enter alone for 1. ")
+        t.say("2")
+        t.until("Install on which one? ")
+        assert open(keymap).read() == "us"
+        t.say("vdb")
+        accounts(t)
+        t.until("start over: ")
+        t.say("no")
+        t.ended()
 
         # The installer is not started when it could not be listened to (#332).
         with open(os.path.join(d, "deaf.c"), "w") as f:
@@ -229,6 +247,7 @@ def main():
                                                    "anna:x:1000:1000::/home/anna:/usr/bin/vsh"], kept
         assert kept["group"] == "root:x:0:\ninput:x:23:\nseat:x:24:anna\nvideo:x:27:anna\nmessagebus:x:81:\nanna:x:1000:\n", kept
         assert open(os.path.join(d, "kept", "hostname")).read() == "giano\n"
+        assert open(os.path.join(d, "kept", "vconsole.conf")).read() == "KEYMAP=it\n"
         root, bus, anna = kept["shadow"].splitlines()
         assert bus.startswith("messagebus:!:"), "somebody can log in as the message bus: " + bus
         for line, who, pw in ((root, "root", "correct horse"), (anna, "anna", "battery staple")):
