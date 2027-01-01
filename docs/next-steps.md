@@ -12,7 +12,9 @@ was decided. What is still open in every register is gathered, generated, in
 **Xfce, phase DE3** of [desktop-environments.md](ui-design/desktop-environments.md).
 It runs from login to logout and is tried every night (2026-12-31). What is left:
 
-how a user gets it, since it is in no image that is shipped. Logging in from a graphic
+how a user gets it. Decided (user, 2027-01-01): one image with Xfce in it, and the
+installation asks "Desktop" or "Text only". Its packages are Alpine's, so a release
+publishes their sources too, as it does the compositor's. Logging in from a graphic
 screen and something to look at while it loads were the other two, and are done (2026-12-31).
 
 The compositor is labwc, and the desktop and the shell stay ours;
@@ -23,8 +25,8 @@ failure, observability) kept as the bar.
 
 1. **The graphical installer** (user, 2026-12-29) - the same questions in the
    desktop, over the same `giano-install`, which asks nothing and reports each
-   step. Keyboard, time zone and host name join the questions when the system can
-   keep them (M-364, M-365, M-366).
+   step. The computer's name is asked (M-366); keyboard and time zone join the
+   questions when the system can keep them (M-364, M-365).
 2. **Windows' window system** - user32 as a client of that compositor, as
    Wine's Wayland driver is, and gdi32 drawing into shared buffers. Open items
    WO-101 to WO-105.

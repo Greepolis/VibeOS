@@ -359,7 +359,8 @@ a second and a half under QEMU; the picture costs the start two seconds in sixty
 What is missing and only said in the log: the accessibility bus, thumbnails, and
 suspending.
 
-Left to do: how users get Xfce.
+Left to do: how users get Xfce. One image with it, and the installation asks "Desktop" or
+"Text only" (user, 2027-01-01).
 
 **Stopping at DE5 is a legitimate outcome.** GNOME is the most tightly bound to
 systemd of the three. If it needs an init system Giano OS does not intend to be,
