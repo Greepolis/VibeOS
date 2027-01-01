@@ -137,7 +137,8 @@ class Screen(Term):
         self.x, self.y = self.W // 2, self.H - 60
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            os.execve(exe, [exe], dict(os.environ, SETUP_SCREEN=self.file))
+            os.environ["SETUP_SCREEN"] = self.file
+            os.execv(exe, [exe])
         self.all, self.at = "", 0
         self.page("The keyboard")
 
