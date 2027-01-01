@@ -39,7 +39,7 @@ is [next-steps.md](next-steps.md).
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
 | WO-097 | No access tokens: OpenProcessToken fails, AdjustTokenPrivileges has nothing to adjust, SetEntriesInAcl and the ACL API are missing (advapi32:registry stops ... | open (with SEC) |
 | WO-098 | kernel32:console stops at FreeConsole; kernel32:debugger at GetSystemWow64DirectoryW | open: GetSystemWow64DirectoryW answers ERROR_CALL_NOT_IMPLEMENTED since ... |
-| WO-101 | No window system: cursors, icons, menus, accelerators, controls, dialogs, hooks, desktops (classes, windows and messages are there, and on the screen, since ... | open: W9 steps 4 and 5 |
+| WO-101 | No window system: cursors, icons, menus, accelerators, the controls Edit, ListBox, ComboBox and ScrollBar, hooks, desktops (classes, windows and messages are ... | open: W9 steps 4 and 5 |
 | WO-103 | SystemParametersInfo and EnumDisplayDevices are missing (user32:sysparams, monitor) | open (with the UI) |
 | WO-104 | GDI has no world transformations, no paths, and no arcs or Bezier curves (regions, clipping and mapping modes are there since 2027-01-01, W9 step 2) | open, in part: the rest when a program asks |
 | WO-105 | GDI has one font in whole multiples of one size, and no ExtCreatePen, palettes of a program's own, compressed DIBs, DIB sections in a file mapping, or ICM ... | open, in part: TrueType in W9 step 5 |

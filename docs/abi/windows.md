@@ -1413,3 +1413,30 @@ labwc, reads a line of its text back from the screen, types, clicks a child and 
 What is not as Windows (WO-130): the keyboard is en-US whatever the compositor's layout is; a
 program is not told of the non-client area or asked for a cursor; a child's border is not drawn;
 a window cannot place itself on the screen, which Wayland gives no client.
+
+### Dialogs, buttons and labels (step 4, first part, 2027-01-01)
+
+- **`controls.c`** has the classes Button (push, default, check, three states, radio, group box,
+  owner drawn) and Static (text, rectangles, frames, owner drawn), and **`dialog.c`** the dialog
+  itself: both kinds of template, from a resource or from memory; Tab, arrows within a group,
+  Enter, Escape and Alt with a letter; the default button, which moves with the focus; modal
+  dialogs, whose owner is off meanwhile; the calls that read and set a control's text, number and
+  check mark; MessageBox.
+- **Whom a mouse message is for** is settled when the program takes it, not when it arrives. A
+  button captures the mouse in answer to the press; the release, already in the queue by then,
+  went to whatever was under the pointer, and the button stayed down.
+- A label and a group box let the mouse through. Windows asks them with WM_NCHITTEST; the thread
+  that hears the mouse cannot ask, so they say so once, when they are made.
+- A child goes under those made before it, a top-level window on top. Classes may be named by a
+  number, as a dialog's `#32770` is.
+- **MessageBox without a screen** writes its text to standard error and returns 0. Nobody could
+  answer it, and a service would wait for ever.
+
+`tests/win/dialog_tests.c` runs the DLL's own files and its own gdi32 on the host: keys and the
+mouse go in where the compositor's do, and what is drawn is read pixel by pixel. Thirty-four cases
+in `user32-controls.txt`, `user32-dialog.txt` and `user32-mouse.txt`. In the guest desk.exe asks
+before it closes, `compositor-test.py windows` reads the question off the screen and answers it.
+
+Still to come in step 4: Edit, ListBox, ComboBox, ScrollBar and menus. Icons are signs drawn by
+MessageBox, since there are no icons yet; a dialog's frame has the buttons the compositor gives
+every window.
