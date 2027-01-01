@@ -12,7 +12,7 @@
 
 ### the data volume is made again
 --- old
-rm -rf $T && mkdir -p $T/etc || fail space
+rm -rf $T && mkdir -p $T/etc/giano || fail space
 +++ new
-rm -rf $T && mkdir -p $T/etc || fail space
+rm -rf $T && mkdir -p $T/etc/giano || fail space
 /usr/bin/mke2fs -q -F -t ext4 -O casefold -L giano-data ${S}4

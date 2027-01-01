@@ -79,3 +79,15 @@ n[2] >= 'a' && n[2] <= 'z';
     if (!in) {
 +++ new
     if (!in && p[0] < 0) {
+
+### whoever asks for text gets the desktop
+--- old
+        if (!desktop) {
++++ new
+        if (!desktop && session[0] == 0) {
+
+### the desktop is offered by a medium that has none
+--- old
+    return ok && name[0];
++++ new
+    return 1;

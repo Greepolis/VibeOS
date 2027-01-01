@@ -28,6 +28,7 @@
 #define SETUP_INSTALL "/usr/bin/giano-install"
 #define SETUP_ANSWERS "/run/giano-setup"
 #define SETUP_REINSTALL "/usr/bin/giano-reinstall"
+#define SETUP_SESSION "/usr/lib/giano/install/session"
 #endif
 
 #define BLKGETSIZE64_ 0x80081272ul
@@ -229,6 +230,20 @@ static const char *bad_computer(const char *n) {
     return i > 32 ? "At most 32 characters." : n[0] == '-' || n[i - 1] == '-' ? "Not a - at either end." : 0;
 }
 
+/* The desktop the system on this medium has: its session's name, 0 for none. */
+static int has_desktop(char *name, size_t cap) {
+    FILE *f = fopen(SETUP_SESSION, "r");
+    int ok = f && fgets(name, (int)cap, f);
+
+    if (f) {
+        fclose(f);
+    }
+    if (ok) {
+        name[strcspn(name, " \t\r\n")] = 0;
+    }
+    return ok && name[0];
+}
+
 static int ask_hash(const char *who, char *hash, size_t cap) {
     char one[128], two[128], prompt[80];
     int ok = 0;
@@ -271,7 +286,8 @@ static int put(const char *name, const char *text, mode_t mode) {
     return close(fd) == 0 && ok;
 }
 
-static int write_answers(const char *user, const char *root_hash, const char *user_hash, const char *computer) {
+static int write_answers(const char *user, const char *root_hash, const char *user_hash, const char *computer,
+                         const char *session) {
     char text[640];
 
     if (mkdir(SETUP_ANSWERS, 0700) != 0 && errno != EEXIST) {
@@ -279,6 +295,10 @@ static int write_answers(const char *user, const char *root_hash, const char *us
     }
     snprintf(text, sizeof(text), "%s\n", computer);
     if (!put("hostname", text, 0644)) {
+        return 0;
+    }
+    snprintf(text, sizeof(text), "%s\n", session);
+    if (session[0] && !put("session", text, 0644)) {
         return 0;
     }
     snprintf(text, sizeof(text),
@@ -299,6 +319,7 @@ static int write_answers(const char *user, const char *root_hash, const char *us
 
 static void forget_answers(void) {
     (void)unlink(SETUP_ANSWERS "/hostname");
+    (void)unlink(SETUP_ANSWERS "/session");
     (void)unlink(SETUP_ANSWERS "/passwd");
     (void)unlink(SETUP_ANSWERS "/group");
     (void)unlink(SETUP_ANSWERS "/shadow");
@@ -468,10 +489,10 @@ static int reinstall(const disk_t *disk) {
 }
 
 int main(void) {
-    char user[40], computer[40], root_hash[160], user_hash[160], line[64];
+    char user[40], computer[40], root_hash[160], user_hash[160], line[64], session[64] = "";
     const disk_t *disk;
     const char *wrong;
-    int ok, none = 0;
+    int ok, none = 0, step = 5, desktop = 0;
 
     (void)signal(SIGINT, SIG_IGN);
     /* The kernel's log leaves the screen to the first program that reads the
@@ -529,17 +550,36 @@ int main(void) {
             printf("%s\n", wrong);
         }
     } while (wrong);
-    title(5, "Summary");
-    printf("   Disk    %s, %llu GB: %s\n   User    %s\n   Name    %s\n   System  Giano OS, with room beside it for its next version\n\n"
+    /* For every user: /etc/giano/session. */
+    if (has_desktop(session, sizeof(session))) {
+        title(step++, "After logging in");
+        printf("   1  Desktop: windows, panels and a mouse\n"
+               "   2  Text only: the command line\n"
+               DIM "Both are installed: /etc/giano/session says which, and can be changed later." PLAIN "\n");
+        do {
+            if (!ask("Which one? ", line, sizeof(line))) {
+                return 0;
+            }
+        } while (strcmp(line, "1") != 0 && strcmp(line, "2") != 0);
+        desktop = line[0] == '1';
+        if (!desktop) {
+            strcpy(session, "text");
+        }
+    } else {
+        session[0] = 0;
+    }
+    title(step++, "Summary");
+    printf("   Disk    %s, %llu GB: %s\n   User    %s\n   Name    %s\n   Start   %s\n   System  Giano OS, with room beside it for its next version\n\n"
            WARN "Everything on %s will be erased." PLAIN "\n",
-           disk->name, (unsigned long long)(disk->bytes >> 30), disk->holds, user, computer, disk->name);
+           disk->name, (unsigned long long)(disk->bytes >> 30), disk->holds, user, computer,
+           desktop ? "the desktop" : "text only", disk->name);
     snprintf(line, sizeof(line), "Type %s to install, anything else to start over: ", disk->name);
     if (!ask(line, line, sizeof(line)) || strcmp(line, disk->name) != 0) {
         printf("Nothing was written.\n");
         return 0;
     }
-    title(6, "Installing");
-    ok = write_answers(user, root_hash, user_hash, computer);
+    title(step, "Installing");
+    ok = write_answers(user, root_hash, user_hash, computer, session);
     if (!ok) {
         printf(WARN "The answers could not be kept: %s." PLAIN "\n", strerror(errno));
     } else {

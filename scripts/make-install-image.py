@@ -3,7 +3,7 @@
 """An install medium (docs/filesystems/hierarchy/f4.md step 2).
 
     make-install-image.py <efi_root> <out.img> [--auto[=<program>,<argument>]] [--key=<file.pem>]
-                          [--desktop=<dir>]
+                          [--desktop=<dir>] [--packages=<dir>]
 
 The medium is a boot disk like any other - an ESP and a production root - whose
 root carries the system it installs in /usr/lib/giano/install:
@@ -29,7 +29,9 @@ onto the first disk it is not using and stops: what the VirtualBox test boots.
 --auto=/usr/bin/giano-reinstall,/dev/vdb runs that instead.
 
 --desktop=<dir> puts in the installed system what scripts/dev/desktop-build.sh left in
-<dir>; the medium itself has none, since the installation is text.
+<dir>, and --packages=<dir> what make-root-tree.py's own option does: Xfce. The medium
+itself has neither, since the installation is text. With Xfce its payload says so in
+`session`, and giano-setup asks whether the system starts the desktop or the shell.
 
 system.img is sized to what it holds, not to the slot: the slot is larger, and
 the filesystem says how much of it is its own. Growing it is resize2fs's,
@@ -47,6 +49,7 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ESP_MB = 32
+DESKTOP = "xfce-wayland"        # the session an installation offers, if the system has it
 SIGNER = os.path.join(HERE, "..", "tools", "boot-sign.py")
 
 
@@ -90,8 +93,8 @@ def signing_key(efi_root, argv):
 
 
 def desktop_of(argv):
-    """The --desktop argument as make-root-tree.py takes it, or no argument at all."""
-    return [a for a in argv if a.startswith("--desktop=")]
+    """--desktop and --packages as make-root-tree.py takes them, or nothing at all."""
+    return [a for a in argv if a.startswith(("--desktop=", "--packages="))]
 
 
 def build_system(efi_root, work, key, desktop=()):
@@ -150,6 +153,9 @@ def main(argv):
         os.makedirs(payload, exist_ok=True)
         shutil.copyfile(esp, os.path.join(payload, "esp.img"))
         shutil.copyfile(system, os.path.join(payload, "system.img"))
+        if os.path.exists(os.path.join(work, "system", "usr", "share", "wayland-sessions", DESKTOP + ".desktop")):
+            with open(os.path.join(payload, "session"), "w", newline="\n") as f:
+                f.write(DESKTOP + "\n")
         run(py, SIGNER, "tree", key, payload, "MANIFEST")
         if not auto:
             with open(os.path.join(live_tree, "etc", "giano", "services"), "w", newline="\n") as f:

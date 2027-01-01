@@ -84,7 +84,7 @@ class Term:
         return os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1])
 
 
-def accounts(t, computer=""):
+def accounts(t, computer="", session=()):
     """Questions 2 and 3, with every answer that has to be refused."""
     t.until("Password for root: ")
     t.say("short")
@@ -112,9 +112,13 @@ def accounts(t, computer=""):
         t.say(bad)
     t.until("Computer: ")
     t.say(computer)
+    for answer in session:
+        t.until("Which one? ")
+        t.say(answer)
 
 
 def main():
+    os.umask(0)     # a private one would hide an answer that setup left readable
     with tempfile.TemporaryDirectory() as d:
         for n in ("dev", "kept"):
             os.mkdir(os.path.join(d, n))
@@ -129,7 +133,7 @@ def main():
         cc = ["cc", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-fsanitize=address,undefined",
                         "-DSETUP_TEST", '-DSETUP_DEV="%s/dev"' % d, '-DSETUP_INSTALL="%s/install"' % d,
                         '-DSETUP_REINSTALL="%s/reinstall"' % d,
-                        '-DSETUP_ANSWERS="%s/answers"' % d, "-o", exe,
+                        '-DSETUP_ANSWERS="%s/answers"' % d, '-DSETUP_SESSION="%s/session"' % d, "-o", exe,
                         os.path.join(USER, "setup", "giano_setup.c"), os.path.join(USER, "login", "ask.c"),
                         "-lcrypt"]
         subprocess.run(cc, check=True)
@@ -235,6 +239,25 @@ def main():
             assert name == who and h == want, "%s's hash is not the password's" % who
         assert "600 %s/answers/shadow" % d in open(os.path.join(d, "modes")).read()
         assert not os.path.exists(os.path.join(d, "answers")), "the hashes were left behind"
+
+        # A system with a desktop: which of the two starts is asked, and only then.
+        assert "Text only" not in t.all and not os.path.exists(os.path.join(d, "kept", "session")), t.all
+        with open(os.path.join(d, "session"), "w") as f:
+            f.write("xfce-wayland\n")
+        for answers, want, shown in ((("", "3", "1"), "xfce-wayland\n", "the desktop"), (("2",), "text\n", "text only")):
+            t = Term(exe)
+            t.until("Install on which one? ")
+            t.say("vdb")
+            accounts(t, "studio-1", answers)
+            assert "Start   " + shown in t.until("start over: ")
+            t.say("vdb")
+            t.until("is installed")
+            t.until("restart. ")
+            t.say("")
+            assert t.ended() == 0
+            assert open(os.path.join(d, "kept", "session")).read() == want
+            assert open(os.path.join(d, "kept", "hostname")).read() == "studio-1\n"
+        os.unlink(os.path.join(d, "session"))
 
         # A disk with a Giano OS: its system can be put back, asked by name.
         with open(os.path.join(d, "dev", "vdb4"), "wb") as f:
