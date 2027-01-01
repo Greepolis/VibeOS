@@ -1,64 +1,165 @@
 ; What our user32.dll exports (docs/abi/windows.md W8 step 5): every name must be
-; defined in user32.c. A program importing anything else is bound to one of
+; defined in user32.c or window.c. A program importing anything else is bound to one of
 ; ntdll's named stubs and says which when it calls it.
 LIBRARY user32.dll
 EXPORTS
+    AdjustWindowRect
+    AdjustWindowRectEx
+    BeginPaint
+    BringWindowToTop
+    CallWindowProcA
+    CallWindowProcW
     CharLowerA
     CharLowerBuffA
     CharLowerBuffW
     CharLowerW
+    CharNextExA
     CharUpperA
     CharUpperBuffA
     CharUpperBuffW
     CharUpperW
+    ClientToScreen
+    CloseWindow
     CreateWindowExA
     CreateWindowExW
+    DefWindowProcA
+    DefWindowProcW
     DestroyWindow
+    DispatchMessageA
+    DispatchMessageW
+    EnableWindow
+    EndPaint
+    EnumChildWindows
+    EnumThreadWindows
+    EnumWindows
+    FindWindowA
+    FindWindowExA
+    FindWindowExW
+    FindWindowW
+    GetActiveWindow
+    GetAncestor
+    GetAsyncKeyState
+    GetCapture
+    GetClassInfoA
+    GetClassInfoExA
+    GetClassInfoExW
+    GetClassInfoW
+    GetClassLongA
+    GetClassLongPtrA
+    GetClassLongPtrW
+    GetClassLongW
+    GetClassNameA
+    GetClassNameW
+    GetClientRect
     GetCursorPos
     GetDC
     GetDesktopWindow
+    GetDlgCtrlID
+    GetDlgItem
+    GetFocus
+    GetForegroundWindow
+    GetKeyState
+    GetKeyboardLayout
+    GetKeyboardState
+    GetMessageA
+    GetMessageTime
+    GetMessageW
+    GetParent
     GetProcessWindowStation
     GetSystemMetrics
     GetThreadDesktop
+    GetUpdateRect
+    GetWindow
     GetWindowDC
+    GetWindowLongA
+    GetWindowLongPtrA
+    GetWindowLongPtrW
+    GetWindowLongW
+    GetWindowRect
+    GetWindowTextA
+    GetWindowTextLengthA
+    GetWindowTextLengthW
+    GetWindowTextW
+    GetWindowThreadProcessId
+    InSendMessage
+    InvalidateRect
     IsCharAlphaA
+    IsCharAlphaNumericW
     IsCharAlphaW
     IsCharLowerA
     IsCharLowerW
     IsCharUpperA
     IsCharUpperW
+    IsChild
+    IsIconic
     IsWindow
+    IsWindowEnabled
+    IsWindowUnicode
+    IsWindowVisible
+    IsZoomed
+    KillTimer
     LoadCursorA
     LoadCursorW
     LoadIconA
     LoadIconW
     LoadStringA
     LoadStringW
+    MapVirtualKeyW
+    MapWindowPoints
+    MoveWindow
+    PeekMessageA
+    PeekMessageW
+    PostMessageA
+    PostMessageW
+    PostQuitMessage
+    PostThreadMessageA
+    PostThreadMessageW
+    RedrawWindow
     RegisterClassA
     RegisterClassExA
     RegisterClassExW
     RegisterClassW
     RegisterClipboardFormatA
     RegisterClipboardFormatW
+    RegisterWindowMessageA
+    RegisterWindowMessageW
+    ReleaseCapture
     ReleaseDC
+    ReplyMessage
+    ScreenToClient
+    SendMessageA
+    SendMessageTimeoutA
+    SendMessageTimeoutW
+    SendMessageW
+    SendNotifyMessageA
+    SendNotifyMessageW
+    SetActiveWindow
+    SetCapture
+    SetClassLongPtrA
+    SetClassLongPtrW
+    SetFocus
+    SetForegroundWindow
+    SetKeyboardState
+    SetParent
+    SetTimer
+    SetWindowLongA
+    SetWindowLongPtrA
+    SetWindowLongPtrW
+    SetWindowLongW
+    SetWindowPos
+    SetWindowTextA
+    SetWindowTextW
+    ShowWindow
+    ToUnicode
+    ToUnicodeEx
+    TranslateMessage
+    UnregisterClassA
+    UnregisterClassW
+    UpdateWindow
+    ValidateRect
+    VkKeyScanW
+    WaitMessage
     wsprintfA
     wsprintfW
     wvsprintfA
     wvsprintfW
-    CharNextExA
-    IsCharAlphaNumericW
-GetForegroundWindow
-FindWindowW
-GetWindow
-GetAncestor
-IsWindowVisible
-IsZoomed
-ShowWindow
-GetWindowThreadProcessId
-SendMessageA
-GetAsyncKeyState
-GetKeyboardLayout
-ToUnicodeEx
-ToUnicode
-VkKeyScanW
-MapVirtualKeyW

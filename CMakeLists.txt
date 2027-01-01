@@ -374,6 +374,15 @@ if(VIBEOS_BUILD_TESTS)
     add_test(NAME vibeos-ntrtl-host COMMAND vibeos_ntrtl_tests)
 
     if(NOT WIN32)
+        # user32's windows and messages (docs/abi/windows.md W9), from the DLL's own file.
+        add_executable(vibeos_window_tests tests/win/window_tests.c user/win/user32/window.c
+            user/win/kernel32/con_input.c)
+        target_include_directories(vibeos_window_tests PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/user/win/include)
+        target_compile_options(vibeos_window_tests PRIVATE -Wall -Werror)
+        find_package(Threads REQUIRED)
+        target_link_libraries(vibeos_window_tests PRIVATE Threads::Threads)
+        add_test(NAME vibeos-window-host COMMAND vibeos_window_tests)
         add_executable(vibeos_init_tests tests/kernel/init_tests.c user/prog/init.c)
         target_compile_definitions(vibeos_init_tests PRIVATE INIT_TEST=1)
         add_test(NAME vibeos-init-host COMMAND vibeos_init_tests)
@@ -1564,11 +1573,12 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             OUTPUT "${VIBEOS_WIN_DIR}/user32.dll" "${VIBEOS_WIN_DIR}/libvibeos_user32.a"
             COMMAND "${VIBEOS_MINGW_GCC}" ${VIBEOS_WIN_FLAGS} -shared
                     -o "${VIBEOS_WIN_DIR}/user32.dll"
-                    "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
+                    "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/window.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
                     -e vibeos_user32_main -Wl,--image-base=0x8009000000
                     -L${VIBEOS_WIN_DIR} -lntdll -l:libvibeos_gdi32.a
                     -Wl,--out-implib=${VIBEOS_WIN_DIR}/libvibeos_user32.a
-            DEPENDS "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
+            DEPENDS "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/window.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
+                    "${VIBEOS_WIN_SRC}/include/vibeos_window.h" "${VIBEOS_WIN_SRC}/include/vibeos_con_input.h"
                     "${VIBEOS_WIN_SRC}/include/vibeos_ntdll.h" "${VIBEOS_WIN_DIR}/libntdll.a"
                     "${VIBEOS_WIN_DIR}/libvibeos_gdi32.a"
             COMMENT "Building our user32.dll with mingw-w64"

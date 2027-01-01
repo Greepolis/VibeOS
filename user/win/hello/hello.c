@@ -2308,7 +2308,80 @@ static int text_equal(const char *a, const char *b) {
     return *a == *b;
 }
 
+/* W9 step 1: a window of its own class, whose timer answers through a message sent to
+ * it from another thread, and which ends the loop by being closed. The host tests have
+ * the rules (tests/win/window_tests.c); here it is the DLL's lock, events and threads. */
+typedef struct {
+    uint32_t style;
+    int64_t (*proc)(uint64_t, uint32_t, uint64_t, int64_t);
+    int32_t cls_extra, wnd_extra;
+    uint64_t instance, icon, cursor, brush;
+    const char *menu, *name;
+} hello_class_t;
+__declspec(dllimport) uint16_t RegisterClassA(const hello_class_t *);
+__declspec(dllimport) int64_t DefWindowProcA(uint64_t, uint32_t, uint64_t, int64_t);
+__declspec(dllimport) int64_t SendMessageA(uint64_t, uint32_t, uint64_t, int64_t);
+__declspec(dllimport) int32_t PostMessageA(uint64_t, uint32_t, uint64_t, int64_t);
+__declspec(dllimport) int32_t GetMessageA(void *, uint64_t, uint32_t, uint32_t);
+__declspec(dllimport) int64_t DispatchMessageA(const void *);
+__declspec(dllimport) void PostQuitMessage(int32_t);
+__declspec(dllimport) uint64_t SetTimer(uint64_t, uint64_t, uint32_t, void *);
+__declspec(dllimport) int32_t IsWindow(uint64_t);
+
+static volatile int32_t g_win_ticks, g_win_sum, g_win_answer;
+
+static int64_t hello_window(uint64_t w, uint32_t m, uint64_t wp, int64_t lp) {
+    if (m == 0x113u) {           /* WM_TIMER */
+        g_win_ticks++;
+        return 0;
+    }
+    if (m == 0x400u) {           /* WM_USER, from the other thread */
+        g_win_sum += (int32_t)wp;
+        return (int64_t)wp + lp;
+    }
+    if (m == 2u) {               /* WM_DESTROY */
+        PostQuitMessage(41);
+    }
+    return DefWindowProcA(w, m, wp, lp);
+}
+
+static uint32_t hello_sender(void *w) {
+    for (int32_t i = 1; i <= 50; i++) {
+        g_win_answer += SendMessageA((uint64_t)(uintptr_t)w, 0x400u, (uint64_t)i, 1000) == 1000 + i;
+    }
+    (void)PostMessageA((uint64_t)(uintptr_t)w, 0x10u /* WM_CLOSE */, 0, 0);
+    return 0;
+}
+
+static const char *window_check(void) {
+    hello_class_t c = {0};
+    uint64_t w, m[6], t;
+    int32_t r;
+
+    c.proc = hello_window;
+    c.name = "HelloWindow";
+    if (!RegisterClassA(&c)) {
+        return "NT_HELLO_FAIL user32_class\n";
+    }
+    w = CreateWindowExA(0, "HelloWindow", "x", 0, 0, 0, 200, 100, 0, 0, 0, 0);
+    if (!w || SetTimer(w, 1, 20, 0) != 1u) {
+        return "NT_HELLO_FAIL user32_window\n";
+    }
+    while (g_win_ticks < 2 && (r = GetMessageA(m, 0, 0, 0)) > 0) {
+        (void)DispatchMessageA(m);
+    }
+    t = (uint64_t)(uintptr_t)CreateThread(0, 0, hello_sender, (void *)(uintptr_t)w, 0, 0);
+    while (t && (r = GetMessageA(m, 0, 0, 0)) > 0) {
+        (void)DispatchMessageA(m);
+    }
+    if (!t || r != 0 || m[2] != 41u || g_win_sum != 1275 || g_win_answer != 50 || IsWindow(w)) {
+        return "NT_HELLO_FAIL user32_messages\n";
+    }
+    return 0;
+}
+
 static const char *user32_gdi32_check(void) {
+    const char *why = window_check();
     char buf[32];
     uint64_t dc, pen, old;
     struct {
@@ -2321,8 +2394,11 @@ static const char *user32_gdi32_check(void) {
         !text_equal(buf, "7  |0002a|123456789AB|ok")) {
         return "NT_HELLO_FAIL user32_wsprintf\n";
     }
-    if (CreateWindowExA(0, "BUTTON", "x", 0, 0, 0, 1, 1, 0, 0, 0, 0) != 0) {
-        return "NT_HELLO_FAIL user32_window\n";
+    if (why) {
+        return why;
+    }
+    if (CreateWindowExA(0, "NoSuchClass", "x", 0, 0, 0, 1, 1, 0, 0, 0, 0) != 0) {
+        return "NT_HELLO_FAIL user32_no_class\n";
     }
     dc = GetDC(0);
     pen = CreatePen(0 /* PS_SOLID */, 3, 0x00123456u);

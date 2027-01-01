@@ -1,0 +1,138 @@
+# user32's windows and messages (user/win/user32/window.c, docs/abi/windows.md W9
+# step 1), broken; caught by the host test vibeos-window-host.
+#
+# Target source: user/win/user32/window.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh" python3 scripts/dev/sabotage.py user/win/user32/window.c scripts/dev/cases/user32-window.txt
+
+### a timer's message goes before what was posted
+--- old
+    for (at = &q->post; (p = *at) != NULL; at = &p->next) {
+        if (wanted(
++++ new
+    for (at = &q->post; (p = *at) != NULL; at = &p->next) {
+        if (!q->quit && wanted(
+
+### the last message taken leaves the queue's end behind
+--- old
+                if (q->post_end == &p->next) {
+                    q->post_end = at;
+                }
++++ new
+
+### a window procedure is called under the lock
+--- old
+        wnd = w->self;
+    }
+    uh_unlock();
+    if (!proc) {
+        return 0;
+    }
+    return want == wide ? proc(wnd, msg, wp, lp) :
++++ new
+        wnd = w->self;
+    }
+    if (!proc) {
+        uh_unlock();
+        return 0;
+    }
+    return want == wide ? proc(wnd, msg, wp, lp) :
+
+### a thread that waits for an answer answers nobody
+--- old
+        if (!(flags & SMTO_BLOCK) && me->sent) {
++++ new
+        if (!(flags & SMTO_BLOCK) && !me) {
+
+### who gave up waiting frees what the other still holds
+--- old
+    s->refs = wait ? 2 : 1;
++++ new
+    s->refs = 1;
+
+### a slot is used again under the same handle
+--- old
+            g_gen[i] = (uint16_t)(g_gen[i] % 0x7FFEu + 1u);
++++ new
+            g_gen[i] = 1u;
+
+### WM_NCDESTROY reaches a parent before its children
+--- old
+        if (!child) {
+            break;
+        }
+        take_away(child);
+    }
+    (void)SendMessageW(wnd, WM_NCDESTROY, 0, 0);
++++ new
+        if (!child) {
+            break;
+        }
+        (void)SendMessageW(wnd, WM_NCDESTROY, 0, 0);
+        take_away(child);
+    }
+    (void)SendMessageW(wnd, WM_NCDESTROY, 0, 0);
+
+### an owned window outlives its owner
+--- old
+        if (!owned) {
+            break;
+        }
+        (void)DestroyWindow(owned);
++++ new
+        break;
+
+### a window above every other goes above a topmost one
+--- old
+        while (*at && ((*at)->ex & WS_EX_TOPMOST)) {
++++ new
+        while (*at && !w->self) {
+
+### a timer's due time is compared as a plain number
+--- old
+    if (first && (int32_t)(now - first->due) >= 0) {
++++ new
+    if (first && now >= first->due) {
+
+### any number posted as WM_TIMER is called
+--- old
+        if (known) {
++++ new
+        if (known || proc) {
+
+### an index past the window's own bytes is read
+--- old
+        if ((uint64_t)(uint32_t)index + n > w->extra_len) {
++++ new
+        if ((uint64_t)(uint32_t)index > w->extra_len) {
+
+### a narrow procedure is given wide text
+--- old
+    return want == wide ? proc(wnd, msg, wp, lp) :
++++ new
+    return want == wide || msg == WM_SETTEXT || msg == WM_NCCREATE ? proc(wnd, msg, wp, lp) :
+
+### a thread's queue outlives it
+--- old
+    uh_event_close(q->ev);
+    uh_free(q);
++++ new
+
+### a class with windows can go
+--- old
+    if (c && c->windows) {
++++ new
+    if (c && !c->c.proc) {
+
+### painting does not wait for what was posted
+--- old
+    answer_sent(q);
+    now = uh_now();
+    *next = NO_WAIT_END;
++++ new
+    answer_sent(q);
+    now = uh_now();
+    *next = NO_WAIT_END;
+    if (wanted(WM_PAINT, lo, hi) && (w = to_paint(look(USER_DESKTOP)->child, q, filter)) != NULL) {
+        *m = (umsg_t){.wnd = w->self, .msg = WM_PAINT};
+        return 1;
+    }

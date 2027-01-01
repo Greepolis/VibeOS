@@ -1,0 +1,198 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* user32's windows and messages (user/win/user32/window.c, docs/abi/windows.md W9):
+ * the structures a program hands over, in Windows' layouts, and what the core needs
+ * from whoever holds it - ntdll in user32.dll, a stand-in in the host tests. */
+#ifndef VIBEOS_WINDOW_H
+#define VIBEOS_WINDOW_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef int32_t ubool_t;
+typedef int64_t (*wndproc_t)(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp);
+typedef void (*timerproc_t)(uint64_t wnd, uint32_t msg, uint64_t id, uint32_t time);
+typedef ubool_t (*enumproc_t)(uint64_t wnd, int64_t lp);
+
+typedef struct { int32_t left, top, right, bottom; } urect_t;
+typedef struct { int32_t x, y; } upoint_t;
+
+/* WNDCLASSEXA and WNDCLASSEXW; WNDCLASSA and W are the part from style to cls_name. */
+typedef struct {
+    uint32_t style;
+    wndproc_t proc;
+    int32_t cls_extra, wnd_extra;
+    uint64_t instance, icon, cursor, brush;
+    const void *menu_name, *cls_name;
+} uclass_t;
+
+typedef struct {
+    uint32_t size, style;
+    wndproc_t proc;
+    int32_t cls_extra, wnd_extra;
+    uint64_t instance, icon, cursor, brush;
+    const void *menu_name, *cls_name;
+    uint64_t icon_small;
+} uclassex_t;
+
+typedef struct {
+    uint64_t wnd;
+    uint32_t msg;
+    uint64_t wp;
+    int64_t lp;
+    uint32_t time;
+    upoint_t pt;
+} umsg_t;   /* MSG */
+
+typedef struct {
+    void *param;
+    uint64_t instance, menu, parent;
+    int32_t cy, cx, y, x;
+    uint32_t style;
+    const void *name, *cls;
+    uint32_t ex;
+} ucreate_t;   /* CREATESTRUCT */
+
+typedef struct {
+    uint64_t wnd, after;
+    int32_t x, y, cx, cy;
+    uint32_t flags;
+} uwinpos_t;   /* WINDOWPOS */
+
+typedef struct {
+    urect_t r[3];
+    uwinpos_t *pos;
+} unccalc_t;   /* NCCALCSIZE_PARAMS */
+
+typedef struct {
+    uint64_t dc;
+    ubool_t erase;
+    urect_t paint;
+    ubool_t restore, inc_update;
+    uint8_t reserved[32];
+} upaint_t;   /* PAINTSTRUCT */
+
+_Static_assert(sizeof(uclass_t) == 72 && sizeof(uclassex_t) == 80 && sizeof(umsg_t) == 48 &&
+                   sizeof(ucreate_t) == 80 && sizeof(uwinpos_t) == 40 && sizeof(unccalc_t) == 56 &&
+                   sizeof(upaint_t) == 72 && offsetof(umsg_t, pt) == 36 && offsetof(ucreate_t, name) == 56,
+               "Windows' layouts");
+
+#define UERR_NOT_ENOUGH_MEMORY    8u
+#define UERR_INVALID_PARAMETER    87u
+#define UERR_INSUFFICIENT_BUFFER  122u
+#define UERR_INVALID_WINDOW       1400u
+#define UERR_TLW_WITH_CHILD       1406u
+#define UERR_NO_CLASS             1407u
+#define UERR_OTHER_THREAD         1408u
+#define UERR_CLASS_EXISTS         1410u
+#define UERR_CLASS_MISSING        1411u
+#define UERR_CLASS_IN_USE         1412u
+#define UERR_INVALID_INDEX        1413u
+#define UERR_NO_THREAD            1444u
+#define UERR_TIMEOUT              1460u
+#define UERR_QUOTA                1816u
+
+#define WM_NULL              0x0000u
+#define WM_CREATE            0x0001u
+#define WM_DESTROY           0x0002u
+#define WM_MOVE              0x0003u
+#define WM_SIZE              0x0005u
+#define WM_ACTIVATE          0x0006u
+#define WM_SETFOCUS          0x0007u
+#define WM_KILLFOCUS         0x0008u
+#define WM_ENABLE            0x000Au
+#define WM_SETTEXT           0x000Cu
+#define WM_GETTEXT           0x000Du
+#define WM_GETTEXTLENGTH     0x000Eu
+#define WM_PAINT             0x000Fu
+#define WM_CLOSE             0x0010u
+#define WM_QUERYENDSESSION   0x0011u
+#define WM_QUIT              0x0012u
+#define WM_QUERYOPEN         0x0013u
+#define WM_ERASEBKGND        0x0014u
+#define WM_SHOWWINDOW        0x0018u
+#define WM_CANCELMODE        0x001Fu
+#define WM_MOUSEACTIVATE     0x0021u
+#define WM_GETMINMAXINFO     0x0024u
+#define WM_WINDOWPOSCHANGING 0x0046u
+#define WM_WINDOWPOSCHANGED  0x0047u
+#define WM_STYLECHANGING     0x007Cu
+#define WM_STYLECHANGED      0x007Du
+#define WM_NCCREATE          0x0081u
+#define WM_NCDESTROY         0x0082u
+#define WM_NCCALCSIZE        0x0083u
+#define WM_NCHITTEST         0x0084u
+#define WM_NCACTIVATE        0x0086u
+#define WM_KEYDOWN           0x0100u
+#define WM_CHAR              0x0102u
+#define WM_SYSKEYDOWN        0x0104u
+#define WM_SYSCHAR           0x0106u
+#define WM_SYSCOMMAND        0x0112u
+#define WM_TIMER             0x0113u
+#define WM_PARENTNOTIFY      0x0210u
+#define WM_CAPTURECHANGED    0x0215u
+#define WM_USER              0x0400u
+
+#define WS_POPUP       0x80000000u
+#define WS_CHILD       0x40000000u
+#define WS_MINIMIZE    0x20000000u
+#define WS_VISIBLE     0x10000000u
+#define WS_DISABLED    0x08000000u
+#define WS_CLIPSIBLINGS 0x04000000u
+#define WS_MAXIMIZE    0x01000000u
+#define WS_CAPTION     0x00C00000u   /* border and dialogue frame together */
+#define WS_BORDER      0x00800000u
+#define WS_DLGFRAME    0x00400000u
+#define WS_THICKFRAME  0x00040000u
+#define WS_EX_DLGMODALFRAME  0x00000001u
+#define WS_EX_NOPARENTNOTIFY 0x00000004u
+#define WS_EX_TOPMOST        0x00000008u
+#define WS_EX_WINDOWEDGE     0x00000100u
+#define WS_EX_CLIENTEDGE     0x00000200u
+#define WS_EX_STATICEDGE     0x00020000u
+#define WS_EX_NOACTIVATE     0x08000000u
+
+#define SWP_NOSIZE       0x0001u
+#define SWP_NOMOVE       0x0002u
+#define SWP_NOZORDER     0x0004u
+#define SWP_NOREDRAW     0x0008u
+#define SWP_NOACTIVATE   0x0010u
+#define SWP_FRAMECHANGED 0x0020u
+#define SWP_SHOWWINDOW   0x0040u
+#define SWP_HIDEWINDOW   0x0080u
+#define SWP_NOSENDCHANGING 0x0400u
+#define SWP_NOCLIENTSIZE 0x0800u     /* in WM_WINDOWPOSCHANGED: what did not change */
+#define SWP_NOCLIENTMOVE 0x1000u
+
+#define CW_USEDEFAULT  ((int32_t)0x80000000u)
+#define HWND_MESSAGE   ((uint64_t)(int64_t)-3)
+#define HWND_BROADCAST 0xFFFFull
+#define PM_REMOVE      1u
+
+#define USER_SCREEN_W 1024
+#define USER_SCREEN_H 768
+#define USER_DESKTOP  0x10010ull     /* slot 0x10, first use: what GetDesktopWindow gives */
+
+/* ---- what the core stands on --------------------------------------------------------- */
+
+void *uh_alloc(size_t n);            /* zeroed, or null */
+void uh_free(void *p);
+void uh_lock(void);                  /* one lock, never held while a program's code runs */
+void uh_unlock(void);
+uint32_t uh_tid(void);
+uint32_t uh_pid(void);
+uint32_t uh_now(void);               /* milliseconds, wrapping */
+uint64_t uh_event(void);             /* an auto-reset event, 0 when there is none to have */
+void uh_event_close(uint64_t ev);
+void uh_wake(uint64_t ev);
+void uh_wait(uint64_t ev, uint32_t ms);   /* until woken or ms have passed; ~0 is for ever */
+void uh_error(uint32_t e);
+uint64_t uh_dc(uint64_t wnd);
+void uh_dc_done(uint64_t wnd, uint64_t dc);
+
+/* ---- what is not an export ------------------------------------------------------------ */
+
+ubool_t user_start(void);            /* the desktop window; once, before anything else */
+void user_thread_gone(void);         /* the calling thread ends: its windows and its queue go */
+ubool_t user_is_window(uint64_t wnd);
+
+#endif

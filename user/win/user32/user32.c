@@ -1,16 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Our user32.dll (docs/abi/windows.md W8 step 5).
  *
- * The part of user32 that needs no window system: wsprintf, the character
- * case functions, and the handles a program asks for before it draws -
- * the desktop window, the process's window station, the screen's device
- * context. There is no window manager under this, so a call that would make a
- * window, a class or a menu fails with ERROR_CALL_NOT_IMPLEMENTED rather than
- * being bound to a stub that ends the process: a program can tell "no windows
- * here" apart from a crash. Exports are named in user32.def. */
+ * wsprintf, the character case functions, strings out of resources, the handles there
+ * is one of, and what window.c - classes, windows, messages - stands on. Nothing is
+ * drawn yet (W9). Exports are named in user32.def. */
 
 #include "vibeos_ntdll.h"
 #include "vibeos_con_input.h"   /* the en-US keyboard */
+#include "vibeos_window.h"
 
 typedef int32_t BOOL32;
 
@@ -20,7 +17,7 @@ typedef int32_t BOOL32;
 
 /* The handles there is one of. Windows' values are not documented and
  * programs compare them only with each other and with zero. */
-#define DESKTOP_WINDOW  0x10010u
+#define DESKTOP_WINDOW  USER_DESKTOP
 #define WINDOW_STATION  0x20u
 #define DESKTOP_HANDLE  0x24u
 
@@ -401,13 +398,12 @@ uint64_t GetThreadDesktop(uint32_t tid) {
     return DESKTOP_HANDLE;
 }
 
-/* The screen is gdi32's display DC; a window's DC is the screen's, since the
- * only window is the desktop. */
+/* The screen is gdi32's display DC, and until something is drawn so is a window's. */
 extern uint64_t CreateDCA(const char *driver, const char *device, const char *port, const void *mode);
 extern BOOL32 DeleteDC(uint64_t dc);
 
 uint64_t GetDC(uint64_t wnd) {
-    if (wnd != 0u && wnd != DESKTOP_WINDOW) {
+    if (wnd != 0u && !user_is_window(wnd)) {
         set_error(ERROR_INVALID_WINDOW_HANDLE);
         return 0;
     }
@@ -429,56 +425,15 @@ int32_t ReleaseDC(uint64_t wnd, uint64_t dc) {
 int32_t GetSystemMetrics(int32_t index) {
     switch (index) {
     case SM_CXSCREEN:
-        return 1024;
+        return USER_SCREEN_W;
     case SM_CYSCREEN:
-        return 768;
+        return USER_SCREEN_H;
     case SM_CMONITORS:
         return 1;
     default:
         return 0;
     }
 }
-
-/* ---- what needs a window system ---------------------------------------------------------- */
-
-/* Each answers failure with ERROR_CALL_NOT_IMPLEMENTED: there is no window
- * manager to register a class with or to put a window on. */
-static uint64_t no_windows(void) {
-    set_error(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-uint16_t RegisterClassA(const void *wc) { (void)wc; return (uint16_t)no_windows(); }
-uint16_t RegisterClassW(const void *wc) { (void)wc; return (uint16_t)no_windows(); }
-uint16_t RegisterClassExA(const void *wc) { (void)wc; return (uint16_t)no_windows(); }
-uint16_t RegisterClassExW(const void *wc) { (void)wc; return (uint16_t)no_windows(); }
-
-uint64_t CreateWindowExA(uint32_t ex, const char *cls, const char *name, uint32_t style, int32_t x,
-                         int32_t y, int32_t w, int32_t h, uint64_t parent, uint64_t menu,
-                         uint64_t inst, void *param) {
-    (void)ex, (void)cls, (void)name, (void)style, (void)x, (void)y, (void)w, (void)h;
-    (void)parent, (void)menu, (void)inst, (void)param;
-    return no_windows();
-}
-
-uint64_t CreateWindowExW(uint32_t ex, const uint16_t *cls, const uint16_t *name, uint32_t style,
-                         int32_t x, int32_t y, int32_t w, int32_t h, uint64_t parent, uint64_t menu,
-                         uint64_t inst, void *param) {
-    (void)ex, (void)cls, (void)name, (void)style, (void)x, (void)y, (void)w, (void)h;
-    (void)parent, (void)menu, (void)inst, (void)param;
-    return no_windows();
-}
-
-BOOL32 DestroyWindow(uint64_t wnd) {
-    (void)wnd;
-    set_error(ERROR_INVALID_WINDOW_HANDLE);
-    return 0;
-}
-
-BOOL32 IsWindow(uint64_t wnd) { return wnd == DESKTOP_WINDOW; }
-
-uint32_t RegisterClipboardFormatA(const char *name) { (void)name; return (uint32_t)no_windows(); }
-uint32_t RegisterClipboardFormatW(const uint16_t *name) { (void)name; return (uint32_t)no_windows(); }
 
 /* A string out of the module's own RT_STRING resources. With size 0 the caller
  * gets a pointer to it, as Windows does. */
@@ -546,11 +501,6 @@ BOOL32 IsCharAlphaNumericW(uint16_t c) {
            (c >= 0xC0u && c <= 0xFFu && c != 0xD7u && c != 0xF7u) || c == 0xAAu || c == 0xB5u || c == 0xBAu;
 }
 
-uint64_t LoadCursorA(uint64_t inst, const char *name) { (void)inst, (void)name; return no_windows(); }
-uint64_t LoadCursorW(uint64_t inst, const uint16_t *name) { (void)inst, (void)name; return no_windows(); }
-uint64_t LoadIconA(uint64_t inst, const char *name) { (void)inst, (void)name; return no_windows(); }
-uint64_t LoadIconW(uint64_t inst, const uint16_t *name) { (void)inst, (void)name; return no_windows(); }
-
 BOOL32 GetCursorPos(void *pt) {
     if (!pt) {
         set_error(ERROR_INVALID_PARAMETER);
@@ -559,71 +509,6 @@ BOOL32 GetCursorPos(void *pt) {
     ((int32_t *)pt)[0] = 0;
     ((int32_t *)pt)[1] = 0;
     return 1;
-}
-
-/* ---- a console program's questions about windows (docs/shell/s7.md step 3) -------------
- * FinalCommander asks which window is in front, to read the modifier keys
- * only while its console is, and sizes its console's window on Alt+F9; crossterm
- * asks the keyboard layout to name a key typed with Ctrl. There is no window
- * system, so there is no window: every answer is the one Windows gives about a
- * window that does not exist - null, zero, FALSE - and each caller checks for
- * it. Keys are what the console's input events say, not a keyboard's state. */
-
-uint64_t GetForegroundWindow(void) {
-    return 0;
-}
-
-uint64_t FindWindowW(const uint16_t *cls, const uint16_t *name) {
-    (void)cls;
-    (void)name;
-    return 0;
-}
-
-uint64_t GetWindow(uint64_t w, uint32_t cmd) {
-    (void)cmd;
-    set_error(ERROR_INVALID_WINDOW_HANDLE);
-    (void)w;
-    return 0;
-}
-
-uint64_t GetAncestor(uint64_t w, uint32_t flags) {
-    (void)w;
-    (void)flags;
-    return 0;
-}
-
-BOOL32 IsWindowVisible(uint64_t w) {
-    (void)w;
-    return 0;
-}
-
-BOOL32 IsZoomed(uint64_t w) {
-    (void)w;
-    return 0;
-}
-
-BOOL32 ShowWindow(uint64_t w, int32_t cmd) {
-    (void)w;
-    (void)cmd;
-    return 0;   /* "was not visible", which is all a missing window can be */
-}
-
-uint32_t GetWindowThreadProcessId(uint64_t w, uint32_t *pid) {
-    (void)w;
-    if (pid) {
-        *pid = 0;
-    }
-    set_error(ERROR_INVALID_WINDOW_HANDLE);
-    return 0;
-}
-
-intptr_t SendMessageA(uint64_t w, uint32_t msg, uintptr_t wp, intptr_t lp) {
-    (void)w;
-    (void)msg;
-    (void)wp;
-    (void)lp;
-    set_error(ERROR_INVALID_WINDOW_HANDLE);
-    return 0;
 }
 
 /* Never down: nothing watches the keyboard but the console. */
@@ -707,9 +592,78 @@ uint32_t MapVirtualKeyW(uint32_t code, uint32_t type) {
     }
 }
 
+/* Windows' own pictures, by number: a handle a program keeps in its class and compares with
+ * zero. None can be drawn, and a program's own are not read from its image (WO-101). */
+static uint64_t own_picture(uint64_t inst, const void *name) {
+    uintptr_t id = (uintptr_t)name;
+
+    if (inst == 0u && id >= 32512u && id < 32768u) {
+        return 0x10000u + id;
+    }
+    set_error(1814u);   /* ERROR_RESOURCE_NAME_NOT_FOUND */
+    return 0;
+}
+
+uint64_t LoadCursorA(uint64_t inst, const char *name) { return own_picture(inst, name); }
+uint64_t LoadCursorW(uint64_t inst, const uint16_t *name) { return own_picture(inst, name); }
+uint64_t LoadIconA(uint64_t inst, const char *name) { return own_picture(inst, name); }
+uint64_t LoadIconW(uint64_t inst, const uint16_t *name) { return own_picture(inst, name); }
+
+/* ---- what window.c stands on ------------------------------------------------------------- */
+
+static vibeos_rtl_critical_section_t g_lock;
+
+static void *heap(void) {
+    return (void *)(uintptr_t)vibeos_nt_rd64(vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_PEB) + VIBEOS_PEB_PROCESS_HEAP);
+}
+
+void *uh_alloc(size_t n) { return RtlAllocateHeap(heap(), 8u /* HEAP_ZERO_MEMORY */, n); }
+
+void uh_free(void *p) {
+    if (p) {
+        (void)RtlFreeHeap(heap(), 0, p);
+    }
+}
+
+void uh_lock(void) { (void)RtlEnterCriticalSection(&g_lock); }
+void uh_unlock(void) { (void)RtlLeaveCriticalSection(&g_lock); }
+uint32_t uh_pid(void) { return (uint32_t)vibeos_nt_rd64(vibeos_nt_teb() + 0x40u); }   /* ClientId */
+uint32_t uh_tid(void) { return (uint32_t)vibeos_nt_rd64(vibeos_nt_teb() + 0x48u); }
+
+uint32_t uh_now(void) {
+    int64_t c = 0, f = 0;
+
+    (void)NtQueryPerformanceCounter(&c, &f);
+    return f > 0 ? (uint32_t)(c / f * 1000 + c % f * 1000 / f) : 0u;
+}
+
+uint64_t uh_event(void) {
+    uint64_t ev = 0;
+
+    return NtCreateEvent(&ev, 0x1F0003u, 0, 1u /* SynchronizationEvent */, 0) == 0 ? ev : 0u;
+}
+
+void uh_event_close(uint64_t ev) { (void)NtClose(ev); }
+void uh_wake(uint64_t ev) { (void)NtSetEvent(ev, 0); }
+
+void uh_wait(uint64_t ev, uint32_t ms) {
+    int64_t t = -(int64_t)ms * 10000;
+
+    (void)NtWaitForSingleObject(ev, 0, ms == 0xFFFFFFFFu ? 0 : &t);
+}
+
+void uh_error(uint32_t e) { set_error(e); }
+uint64_t uh_dc(uint64_t wnd) { return GetDC(wnd); }
+void uh_dc_done(uint64_t wnd, uint64_t dc) { (void)ReleaseDC(wnd, dc); }
+
 int vibeos_user32_main(uint64_t instance, uint32_t reason, void *reserved) {
     (void)instance;
-    (void)reason;
     (void)reserved;
+    if (reason == 1u) {
+        return RtlInitializeCriticalSection(&g_lock) == 0 && user_start();
+    }
+    if (reason == 3u) {
+        user_thread_gone();
+    }
     return 1;
 }
