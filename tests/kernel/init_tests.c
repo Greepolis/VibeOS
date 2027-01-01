@@ -51,8 +51,11 @@ int64_t init_test_call(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3) {
             }
             return 5;
         case SYS_sethostname:
-            K.named = a2;
-            memcpy(K.name, (const void *)(uintptr_t)a1, a2 < sizeof(K.name) ? a2 : sizeof(K.name));
+            for (K.named = 0; K.named < a2; K.named++) {
+                if (K.named < sizeof(K.name)) {
+                    K.name[K.named] = ((const char *)(uintptr_t)a1)[K.named];
+                }
+            }
             return 0;
         case SYS_read: {
             if (a1 == 6 || a1 == 7) {
