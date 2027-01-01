@@ -52,6 +52,8 @@ typedef struct win {
     urect_t deco;                /* how much of the rectangle at each side is the compositor's to draw */
     uscroll_t bar[2];
     wch *text;
+    uint64_t menu[2];            /* its bar, and the one for its title, which the compositor has */
+    int32_t bar_high;
     us_t *on;                    /* as the compositor has it, when it is top-level and shown */
     uint32_t text_len;
     uint8_t wide, erase, need_size, destroying, painted_erase, through, frame, pops;
@@ -649,6 +651,7 @@ ubool_t AdjustWindowRect(urect_t *r, uint32_t style, ubool_t menu) { return Adju
 /* What of a window a point of its client coordinates is in, as WM_NCHITTEST says it. */
 #define HIT_CLIENT 1u
 #define HIT_CORNER 4u
+#define HIT_MENU   5u
 #define HIT_HBAR   6u
 #define HIT_VBAR   7u
 #define HIT_BORDER 18u
@@ -666,6 +669,7 @@ static uint32_t hit(const win_t *w, upoint_t p) {
     const int right = (bars & 2u) && p.x >= cw && p.x < cw + BAR_W, below = (bars & 1u) && p.y >= ch && p.y < ch + BAR_W;
 
     return p.x >= 0 && p.y >= 0 && p.x < cw && p.y < ch ? HIT_CLIENT : right && below ? HIT_CORNER :
+           p.y < 0 && p.y >= -w->bar_high - ((w->ex & WS_EX_CLIENTEDGE) ? 2 : 0) && w->bar_high && p.x >= 0 && p.x < cw + BAR_W ? HIT_MENU :
            right && p.y >= 0 && p.y < ch ? HIT_VBAR : below && p.x >= 0 && p.x < cw ? HIT_HBAR : HIT_BORDER;
 }
 
@@ -1882,6 +1886,40 @@ uint32_t user_bars(uint64_t wnd, urect_t *client, urect_t bar[2]) {
     return which;
 }
 
+uint64_t user_menu(uint64_t wnd, int which, int put, uint64_t h) {
+    win_t *w = lock_win(wnd);
+    uint64_t was;
+
+    if (!w) {
+        return 0;
+    }
+    was = w->menu[which];
+    w->menu[which] = put ? h : was;
+    uh_unlock();
+    return was;
+}
+
+int user_bar_at(uint64_t wnd, urect_t *r) {
+    win_t *w = lock_win(wnd);
+    int there;
+
+    if (!w) {
+        return 0;
+    }
+    {
+        const int32_t edge = (w->ex & WS_EX_CLIENTEDGE) ? 2 : 0;
+        const urect_t s = moved(skin(w), -w->r.left, -w->r.top);
+
+        there = w->bar_high != 0;
+        r->left = s.left;
+        r->right = s.right;
+        r->bottom = w->client.top - w->r.top - edge;
+        r->top = r->bottom - w->bar_high;
+    }
+    uh_unlock();
+    return there;
+}
+
 int user_restyle(uint64_t wnd, uint32_t bits, uint32_t on) {
     win_t *w = lock_win(wnd);
     int other;
@@ -2038,6 +2076,7 @@ static void screen_told(const sent_t *s) {
         focus = w->q->focus;
         uh_unlock();
         if (!s->wp) {
+            uh_menu_end(0);
             if (focus) {
                 (void)SetFocus(0);
             }
@@ -2113,6 +2152,7 @@ void user_through(uint64_t wnd, int on) {
 }
 
 uint16_t user_wide(char c) { return to_wide((uint8_t)c); }
+char user_ansi(uint16_t c) { return (char)to_ansi(c); }
 
 /* Whom a mouse message is for, and where in it. */
 static win_t *mouse_for(upoint_t *p) {
@@ -2271,7 +2311,7 @@ void user_key(uint32_t code, int down) {
         return;
     }
     alt = (g_keys[0x12] & 0x80u) != 0u;
-    sys = (alt && !(g_keys[0x11] & 0x80u)) || vk == 0x12u || !q->focus;
+    sys = (alt && !(g_keys[0x11] & 0x80u)) || vk == 0x12u || vk == 0x79u || !q->focus;   /* F10 is for the menu, as Alt is */
     msg = (down ? WM_KEYDOWN : WM_KEYUP) + (sys ? 4u : 0u);
     lp = 1u | (uint64_t)scan << 16 | (alt ? 1ull << 29 : 0u) | (before ? 1ull << 30 : 0u) | (down ? 0u : 1ull << 31);
     if (post_to(q, to, msg, vk, (int64_t)lp)) {
@@ -2352,6 +2392,17 @@ static void tell_place(uint64_t wnd, int size, int move) {
     }
     if (move) {
         (void)SendMessageW(wnd, WM_MOVE, 0, move_lparam(&c));
+    }
+}
+
+/* A window's menus go with it. Not under the lock: they have it themselves. */
+static void drop_menus(uint64_t wnd) {
+    for (int k = 0; k < 2; k++) {
+        const uint64_t h = user_menu(wnd, k, 1, 0);
+
+        if (h) {
+            uh_menu_gone(h);
+        }
     }
 }
 
@@ -2439,6 +2490,8 @@ static void place_new(ucreate_t *c, int free_place) {
 
 static uint64_t create_window(ucreate_t *c, int wide) {
     win_t *w, *parent = NULL, *owner = NULL;
+    uint64_t bar = 0, bar_of = 0;
+    int wide_cls = 0;
     uint32_t err = 0, style = c->style;
     uminmax_t mm;
     uint64_t wnd;
@@ -2489,10 +2542,14 @@ static uint64_t create_window(ucreate_t *c, int wide) {
     w->q = q;
     w->proc = k->c.proc;
     w->wide = k->wide;
+    wide_cls = k->wide;
+    bar_of = k->c.instance;
     w->instance = c->instance;
     w->id = (style & WS_CHILD) ? c->menu : 0u;
     w->style = style & ~WS_VISIBLE;
     w->ex = c->ex;
+    w->menu[0] = (style & WS_CHILD) ? 0u : c->menu;
+    bar = (style & WS_CHILD) || c->menu ? 0u : k->menu;
     w->need_size = 1;
     w->r = w->client = (urect_t){c->x, c->y, c->x + c->cx, c->y + c->cy};
     if (parent) {                /* a window goes on top, a child under those made before it */
@@ -2501,6 +2558,10 @@ static uint64_t create_window(ucreate_t *c, int wide) {
     wnd = w->self;
     min_max(w, &mm);
     uh_unlock();
+    if (bar) {                       /* its class has one for all of them */
+        c->menu = uh_menu_load(bar_of, bar, wide_cls);
+        (void)user_menu(wnd, 0, 1, c->menu);
+    }
 
     /* From here its procedure is asked, in Windows' order, and may destroy it at any of these. */
     if ((style & WS_THICKFRAME) || !(style & (WS_POPUP | WS_CHILD))) {
@@ -2515,6 +2576,7 @@ static uint64_t create_window(ucreate_t *c, int wide) {
     }
     uh_unlock();
     if (!w || !call_proc(wnd, WM_NCCREATE, 0, (int64_t)(intptr_t)c, wide)) {
+        drop_menus(wnd);
         uh_lock();
         if ((w = look(wnd)) != NULL) {
             free_win(w);
@@ -2609,6 +2671,7 @@ static void take_away(uint64_t wnd) {
         take_away(child);
     }
     (void)SendMessageW(wnd, WM_NCDESTROY, 0, 0);
+    drop_menus(wnd);
     uh_lock();
     w = look(wnd);
     if (w) {
@@ -2705,6 +2768,15 @@ void user_thread_gone(void) {
     if (!q) {
         uh_unlock();
         return;
+    }
+    for (uint32_t i = FIRST_SLOT; i < SLOTS; i++) {
+        if (g_win[i] && g_win[i]->q == q && (g_win[i]->menu[0] || g_win[i]->menu[1])) {
+            const uint64_t wnd = g_win[i]->self;
+
+            uh_unlock();             /* nobody but this thread can take it away */
+            drop_menus(wnd);
+            uh_lock();
+        }
     }
     for (uint32_t i = FIRST_SLOT; i < SLOTS; i++) {
         if (g_win[i] && g_win[i]->q == q) {
@@ -3770,6 +3842,32 @@ static int64_t def_command(uint64_t wnd, uint64_t what) {
     return 0;
 }
 
+/* Alt, or F10, pressed and let go with nothing in between is for the menu; so is Alt with a
+ * letter nobody took, and Shift with F10 for the one of the right button. */
+static int def_key(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
+    static uint64_t alone;           /* the key, and nothing has been pressed since */
+
+    if (msg == WM_SYSKEYDOWN || msg == WM_KEYDOWN) {
+        const int first = (wp == 0x12u || (wp == 0x79u && GetKeyState(0x10) >= 0)) && !(lp & 0x40000000);
+
+        alone = first ? wp : (wp == 0x12u || wp == 0x79u) ? alone : 0u;
+        if (wp == 0x79u && msg == WM_SYSKEYDOWN && GetKeyState(0x10) < 0) {
+            (void)SendMessageW(wnd, WM_CONTEXTMENU, wnd, -1);
+        }
+        return 0;
+    }
+    if (msg == WM_SYSKEYUP || msg == WM_KEYUP) {
+        if (wp == 0x5Du) {
+            (void)SendMessageW(wnd, WM_CONTEXTMENU, wnd, -1);
+        } else if (wp == alone && !g_buttons) {
+            (void)SendMessageW(wnd, WM_SYSCOMMAND, 0xF100u, 0);
+        }
+        alone = 0;
+        return 0;
+    }
+    return 0;
+}
+
 static int64_t def_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int wide) {
     const uwinpos_t *pos = (const uwinpos_t *)(intptr_t)lp;
     static const wch none[1] = {0};
@@ -3778,6 +3876,9 @@ static int64_t def_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int
     int64_t got = 0;
     win_t *w;
 
+    if (msg >= WM_KEYDOWN && msg <= WM_SYSKEYUP && def_key(wnd, msg, wp, lp)) {
+        return 0;
+    }
     switch (msg) {
     case WM_NCCREATE:
         if (lp) {
@@ -3803,7 +3904,22 @@ static int64_t def_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int
         uh_lock();
         w = look(wnd);
         if (w && r) {
+            const int32_t whole = r->right - r->left;
+            int32_t bar = 0;
+
             frame_of(w->style, w->ex, 0, &by);
+            if (w->menu[0] && !(w->style & (WS_CHILD | WS_MINIMIZE))) {
+                const uint64_t h = w->menu[0];
+
+                uh_unlock();         /* the program may be asked how large its own rows are */
+                bar = uh_menu_high(h, wnd, whole - by.left - by.right);
+                uh_lock();
+                if (!(w = look(wnd))) {
+                    uh_unlock();
+                    return 0;
+                }
+            }
+            w->bar_high = bar;
             if (w->style & WS_MINIMIZE) {
                 by = (urect_t){0, 0, 0, r->bottom - r->top};
             }
@@ -3818,6 +3934,7 @@ static int64_t def_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int
                     w->deco = (urect_t){by.left - 2, by.top - 2, by.right - 2, by.bottom - 2};
                 }
             }
+            r->top += bar;
             if (!(w->style & WS_MINIMIZE)) {   /* a bar there is no room for is not there */
                 const int32_t room = r->right - r->left, high = r->bottom - r->top;
 
@@ -3862,6 +3979,8 @@ static int64_t def_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int
     case WM_NCLBUTTONDOWN + 2u:      /* twice is twice */
         if (wp == HIT_VBAR || wp == HIT_HBAR) {
             (void)SendMessageW(wnd, WM_SYSCOMMAND, (wp == HIT_VBAR ? 0xF070u : 0xF080u) | wp, lp);
+        } else if (wp == HIT_MENU) {
+            (void)SendMessageW(wnd, WM_SYSCOMMAND, 0xF090u | wp, lp);
         }
         return 0;
     case WM_SYSCOMMAND:
@@ -3869,10 +3988,38 @@ static int64_t def_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int
             uh_track(wnd, (uint32_t)wp & 0xFu, lp);
             return 0;
         }
+        if ((wp & 0xFFF0u) == 0xF090u || (wp & 0xFFF0u) == 0xF100u) {
+            uh_menu_loop(GetAncestor(wnd, 2), (wp & 0xFFF0u) == 0xF090u, lp);
+            return 0;
+        }
         return def_command(wnd, wp);
     case WM_SYSKEYDOWN:
         if (wp == 0x73u && (lp & 0x20000000)) {   /* Alt and F4 */
             (void)PostMessageW(wnd, WM_SYSCOMMAND, 0xF060u, 0);
+        }
+        return 0;
+    case WM_SYSCHAR:
+        if (wp > 0x20u && (lp & 0x20000000)) {
+            (void)SendMessageW(wnd, WM_SYSCOMMAND, 0xF100u, (int64_t)wp);
+        }
+        return 0;
+    case WM_LBUTTONDOWN + 4u:        /* the right button comes up */
+        {
+            upoint_t p = {(int16_t)lp, (int16_t)(lp >> 16)};
+
+            (void)MapWindowPoints(wnd, 0, &p, 1);
+            (void)SendMessageW(wnd, WM_CONTEXTMENU, wnd, point_lparam(p));
+        }
+        return 0;
+    case WM_CONTEXTMENU:             /* whoever it is in may know */
+        if ((uint32_t)GetWindowLongPtrW(wnd, GWL_STYLE) & WS_CHILD) {
+            (void)SendMessageW(GetParent(wnd), msg, wp, lp);
+        }
+        return 0;
+    case WM_CANCELMODE:
+        uh_menu_end(wnd);
+        if (GetCapture() == wnd) {
+            (void)ReleaseCapture();
         }
         return 0;
     case WM_NCHITTEST:

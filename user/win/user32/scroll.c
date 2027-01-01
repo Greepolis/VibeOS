@@ -134,6 +134,9 @@ void uh_frame(uint64_t wnd) {
     const uint32_t bars = user_bars(wnd, &client, bar);
     const uint64_t dc = GetWindowDC(wnd);
 
+    if (user_bar_at(wnd, &r)) {
+        uh_menu_bar(wnd, dc, &r);
+    }
     (void)GetWindowRect(wnd, &r);
     (void)OffsetRect(&r, -r.left, -r.top);
     if (!user_framed(style)) {

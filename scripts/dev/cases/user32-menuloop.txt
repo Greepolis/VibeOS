@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Menus as they are seen and used (user/win/user32/menuloop.c, docs/abi/windows.md W9 step 4),
+# broken; caught by the host test vibeos-dialog-host.
+#
+# Target source: user/win/user32/menuloop.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/menuloop.c scripts/dev/cases/user32-menuloop.txt
+
+### a bar is always one row high
+--- old
+        if (x && (x + size.x > w || (m.type & (MFT_BREAK | MFT_BARBREAK)))) {
++++ new
+        if (x && w < 0) {
+
+### its owner is not asked how large a row of its own is
+--- old
+        (void)SendMessageW(wnd, WM_MEASUREITEM, 0, (int64_t)(intptr_t)&ask);
++++ new
+        (void)wnd;
+
+### the marked row looks like the others
+--- old
+    hot = (hot || (m.state & MFS_HILITE)) && !(m.type & MFT_SEPARATOR);
++++ new
+    hot = 0;
+
+### what was open under a row stays when another is marked
+--- old
+    close_to(k + 1);
+    g.at[k].sel = i;
++++ new
+    g.at[k].sel = i;
+
+### the keys stop at a line
+--- old
+            if (!(m.type & MFT_SEPARATOR)) {
+                return from;
+            }
++++ new
+            return from;
+
+### one that is off can be chosen
+--- old
+    } else if (!(m.type & MFT_SEPARATOR) && !(m.state & MFS_GRAYED)) {
++++ new
+    } else if (!(m.type & MFT_SEPARATOR)) {
+
+### a press beside it does not end it
+--- old
+        if (k < 0 || (g.bar && !k && g.n > 1 && i == g.at[0].sel)) {   /* beside all of it, or the same word again */
++++ new
+        if (g.bar && !k && g.n > 1 && i == g.at[0].sel) {
+
+### what has more under it does not open as the mouse comes by
+--- old
+            select(k, i);            /* and what it has opens as it comes by */
+            (void)(still() && open_marked(0));
++++ new
+            select(k, i);
+
+### only the first letter of a row calls it
+--- old
+        if (s[i] == '&' && s[i + 1u] != '&') {
++++ new
+        if (0) {
+
+### Esc closes all of it
+--- old
+        if (k) {
+            close_to(k);
+        } else {
+            g.end = 1;
+        }
+        break;
+    case 0x0D:
++++ new
+        g.end = 1;
+        break;
+    case 0x0D:
+
+### Alt leaves no word marked
+--- old
+            select(0, next_row(h, -1, 1));
++++ new
+
+### the other button never chooses
+--- old
+(msg == WM_RBUTTONUP && (g.flags & TPM_RIGHTBUTTON))
++++ new
+(msg == WM_RBUTTONUP && 0)
+
+### the mouse stays taken
+--- old
+        (void)ReleaseCapture();
++++ new
+
+### what was asked to come back is sent as well
+--- old
+    if (flags & TPM_RETURNCMD) {
+        return id;
+    }
++++ new
+
+### nobody hears that it is over
+--- old
+    say(WM_EXITMENULOOP, !bar, 0);
++++ new

@@ -16,6 +16,11 @@ int uh_erase(uint64_t wnd, uint64_t dc, uint64_t brush) { (void)wnd, (void)dc, (
 void uh_idle(void) {}
 uint64_t uh_ctlcolor(uint32_t msg, uint64_t dc) { (void)dc; return msg; }
 void uh_frame(uint64_t wnd) { (void)wnd; }
+uint64_t uh_menu_load(uint64_t inst, uint64_t name, int wide) { (void)inst, (void)name, (void)wide; return 0; }
+void uh_menu_gone(uint64_t h) { (void)h; }
+int32_t uh_menu_high(uint64_t h, uint64_t wnd, int32_t w) { (void)h, (void)wnd, (void)w; return 20; }
+void uh_menu_loop(uint64_t wnd, int mouse, int64_t lp) { (void)wnd, (void)mouse, (void)lp; }
+void uh_menu_end(uint64_t wnd) { (void)wnd; }
 void uh_caret(uint64_t wnd, int on) { (void)wnd, (void)on; }
 void uh_track(uint64_t wnd, uint32_t hit, int64_t lp) { (void)wnd, (void)hit, (void)lp; }
 void uh_screen_size(int32_t w, int32_t h) { (void)w, (void)h; }

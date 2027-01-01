@@ -87,6 +87,32 @@ static void combo(HWND c, int what) {
     }
 }
 
+/* A bar of two words, the first with another menu in it. */
+static HMENU bar(void) {
+    HMENU all = CreateMenu(), file = CreatePopupMenu(), more = CreatePopupMenu(), help = CreatePopupMenu();
+
+    AppendMenuA(more, MF_STRING, 21, "Deeper &one");
+    AppendMenuA(more, MF_STRING | MF_CHECKED, 22, "Deeper &two");
+    AppendMenuA(file, MF_STRING, 11, "&Open a thing\tCtrl+O");
+    AppendMenuA(file, MF_STRING | MF_GRAYED, 12, "&Not now");
+    AppendMenuA(file, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(file, MF_POPUP, (UINT_PTR)more, "&More of them");
+    AppendMenuA(help, MF_STRING, 31, "&About");
+    AppendMenuA(all, MF_POPUP, (UINT_PTR)file, "&File");
+    AppendMenuA(all, MF_POPUP, (UINT_PTR)help, "&Help");
+    return all;
+}
+
+static void context(HWND w, int x, int y) {
+    HMENU h = CreatePopupMenu();
+
+    AppendMenuA(h, MF_STRING, 41, "Row one");
+    AppendMenuA(h, MF_STRING, 42, "Row two");
+    say("WIN_ASKED\n", 0, 0);
+    say("WIN_TOOK %d\n", TrackPopupMenu(h, TPM_RETURNCMD, x, y, 0, w, NULL), 0);
+    DestroyMenu(h);
+}
+
 static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     int n = lstrlenA(g_typed);
 
@@ -122,7 +148,17 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             say("WIN_CHAR %c\n", (int)wp, 0);
         }
         return 0;
+    case WM_CONTEXTMENU:
+        context(w, (short)LOWORD(lp), (short)HIWORD(lp));
+        return 0;
+    case WM_MENUSELECT:
+        say("WIN_MARK %d\n", LOWORD(wp), 0);
+        return 0;
     case WM_COMMAND:
+        if (!lp) {                            /* a menu's, or a key's */
+            say("WIN_MENU %d %d\n", LOWORD(wp), HIWORD(wp));
+            return 0;
+        }
         if (LOWORD(wp) == 6 && HIWORD(wp) == EN_CHANGE) {
             char s[20];
 
@@ -157,6 +193,8 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 void desk_start(void) {
     WNDCLASSA c;
     RECT r = {0, 0, 640, 480};
+    ACCEL open = {FVIRTKEY | FCONTROL, 'O', 11};
+    HACCEL keys = CreateAcceleratorTableA(&open, 1);
     HWND w, c_box;
     MSG m;
 
@@ -173,9 +211,9 @@ void desk_start(void) {
     if (!RegisterClassA(&c)) {
         ExitProcess(1);
     }
-    AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+    AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, TRUE);
     w = CreateWindowExA(0, "GianoDesk", "Giano Win", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
-                        r.right - r.left, r.bottom - r.top, NULL, NULL, c.hInstance, NULL);
+                        r.right - r.left, r.bottom - r.top, NULL, bar(), c.hInstance, NULL);
     CreateWindowExA(0, "GianoButton", "", WS_CHILD | WS_VISIBLE, 220, 200, 200, 80, w, (HMENU)5, c.hInstance, NULL);
     CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 220, 290, 200, 24, w, (HMENU)6, c.hInstance, NULL);
     c_box = CreateWindowExA(0, "COMBOBOX", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | CBS_DROPDOWNLIST, 220, 320, 200, 120, w, (HMENU)7, c.hInstance, NULL);
@@ -188,8 +226,10 @@ void desk_start(void) {
         if (m.message == WM_KEYDOWN && m.wParam == VK_F2) {
             SetFocus(c_box);
         }
-        TranslateMessage(&m);
-        DispatchMessageA(&m);
+        if (!TranslateAcceleratorA(w, keys, &m)) {
+            TranslateMessage(&m);
+            DispatchMessageA(&m);
+        }
     }
     ExitProcess((UINT)m.wParam);
 }

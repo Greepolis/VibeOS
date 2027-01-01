@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Menus and tables of keys (user/win/user32/menu.c, docs/abi/windows.md W9 step 4), broken;
+# caught by the host test vibeos-dialog-host.
+#
+# Target source: user/win/user32/menu.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/menu.c scripts/dev/cases/user32-menu.txt
+
+### a menu goes and what is under it stays
+--- old
+        if (m->row[i].sub) {
+            (void)DestroyMenu(m->row[i].sub);
+        }
+        uh_free(m->row[i].text);
++++ new
+        uh_free(m->row[i].text);
+
+### the mark of the last row is taken for one that is lit
+--- old
+            i.state = flags & (STATES & ~MFS_HILITE);   /* that bit says that it is the last one */
++++ new
+            i.state = flags & STATES;
+
+### the help number of a newer resource is not skipped
+--- old
+                (void)res32(r);      /* the number of its help */
++++ new
+
+### a number is not looked for under a menu
+--- old
+            got = find_row(m, what, 0, deep + 1);
++++ new
+            got = 0;
+
+### before a number that is there, at the end all the same
+--- old
+    place = at ? (uint32_t)(at - in->row) : in->n;
+    for
++++ new
+    place = in->n;
+    for
+
+### the radio mark stays on the one before
+--- old
+            r->state = (r->state & ~MFS_CHECKED) | (k == one ? MFS_CHECKED : 0u);
++++ new
+            r->state |= k == one ? MFS_CHECKED : 0u;
+
+### a removed menu is destroyed too
+--- old
+    if (sub && destroy) {
++++ new
+    if (sub && (destroy || sub)) {
+
+### a key with more held down than it says
+--- old
+key && (k->how & 0x1Cu) == held
++++ new
+key && (k->how & 0x1Cu & held) == (k->how & 0x1Cu)
+
+### the key of a row that is off is sent
+--- old
+    return state == 0xFFFFFFFFu || !(state & MFS_GRAYED);
++++ new
+    (void)state;
+    return 1;
+
+### a command of a key says that it is of a menu
+--- old
+        (void)SendMessageW(wnd, WM_COMMAND, id | 1u << 16, 0);
++++ new
+        (void)SendMessageW(wnd, WM_COMMAND, id, 0);

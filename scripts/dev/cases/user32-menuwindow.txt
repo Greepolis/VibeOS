@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A window and its menu bar (user/win/user32/window.c, docs/abi/windows.md W9 step 4), broken;
+# caught by the host test vibeos-dialog-host.
+#
+# Target source: user/win/user32/window.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/window.c scripts/dev/cases/user32-menuwindow.txt
+
+### the bar takes no room
+--- old
+            r->top += bar;
++++ new
+
+### the class's menu is nobody's
+--- old
+    if (bar) {                       /* its class has one for all of them */
++++ new
+    if (0) {
+
+### a window goes and its menus stay
+--- old
+    (void)SendMessageW(wnd, WM_NCDESTROY, 0, 0);
+    drop_menus(wnd);
++++ new
+    (void)SendMessageW(wnd, WM_NCDESTROY, 0, 0);
+
+### without the focus a menu stays
+--- old
+            uh_menu_end(0);
+            if (focus) {
++++ new
+            if (focus) {
+
+### Alt is for the menu whatever came in between
+--- old
+        } else if (wp == alone && !g_buttons) {
++++ new
+        } else if (wp == 0x12u) {
+
+### the other button asks for nothing
+--- old
+            (void)SendMessageW(wnd, WM_CONTEXTMENU, wnd, point_lparam(p));
++++ new
+
+### Alt with a letter is nothing
+--- old
+            (void)SendMessageW(wnd, WM_SYSCOMMAND, 0xF100u, (int64_t)wp);
++++ new

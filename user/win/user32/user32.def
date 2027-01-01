@@ -5,6 +5,8 @@ LIBRARY user32.dll
 EXPORTS
     AdjustWindowRect
     AdjustWindowRectEx
+    AppendMenuA
+    AppendMenuW
     BeginPaint
     BringWindowToTop
     CallWindowProcA
@@ -19,22 +21,33 @@ EXPORTS
     CharUpperBuffW
     CharUpperW
     CheckDlgButton
+    CheckMenuItem
+    CheckMenuRadioItem
     CheckRadioButton
     ClientToScreen
     CloseWindow
+    CopyAcceleratorTableA
+    CopyAcceleratorTableW
     CopyRect
+    CreateAcceleratorTableA
+    CreateAcceleratorTableW
     CreateCaret
     CreateDialogIndirectParamA
     CreateDialogIndirectParamW
     CreateDialogParamA
     CreateDialogParamW
+    CreateMenu
+    CreatePopupMenu
     CreateWindowExA
     CreateWindowExW
     DefDlgProcA
     DefDlgProcW
     DefWindowProcA
     DefWindowProcW
+    DeleteMenu
+    DestroyAcceleratorTable
     DestroyCaret
+    DestroyMenu
     DestroyWindow
     DialogBoxIndirectParamA
     DialogBoxIndirectParamW
@@ -43,11 +56,14 @@ EXPORTS
     DispatchMessageA
     DispatchMessageW
     DrawFocusRect
+    DrawMenuBar
     DrawTextA
     DrawTextW
+    EnableMenuItem
     EnableScrollBar
     EnableWindow
     EndDialog
+    EndMenu
     EndPaint
     EnumChildWindows
     EnumThreadWindows
@@ -91,6 +107,18 @@ EXPORTS
     GetKeyboardLayout
     GetKeyboardState
     GetKeyState
+    GetMenu
+    GetMenuCheckMarkDimensions
+    GetMenuDefaultItem
+    GetMenuInfo
+    GetMenuItemCount
+    GetMenuItemID
+    GetMenuItemInfoA
+    GetMenuItemInfoW
+    GetMenuItemRect
+    GetMenuState
+    GetMenuStringA
+    GetMenuStringW
     GetMessageA
     GetMessageTime
     GetMessageW
@@ -101,8 +129,10 @@ EXPORTS
     GetScrollInfo
     GetScrollPos
     GetScrollRange
+    GetSubMenu
     GetSysColor
     GetSysColorBrush
+    GetSystemMenu
     GetSystemMetrics
     GetThreadDesktop
     GetUpdateRect
@@ -119,8 +149,13 @@ EXPORTS
     GetWindowTextW
     GetWindowThreadProcessId
     HideCaret
+    HiliteMenuItem
     InflateRect
     InSendMessage
+    InsertMenuA
+    InsertMenuItemA
+    InsertMenuItemW
+    InsertMenuW
     IntersectRect
     InvalidateRect
     InvertRect
@@ -136,6 +171,7 @@ EXPORTS
     IsDialogMessageW
     IsDlgButtonChecked
     IsIconic
+    IsMenu
     IsRectEmpty
     IsWindow
     IsWindowEnabled
@@ -143,20 +179,29 @@ EXPORTS
     IsWindowVisible
     IsZoomed
     KillTimer
+    LoadAcceleratorsA
+    LoadAcceleratorsW
     LoadCursorA
     LoadCursorW
     LoadIconA
     LoadIconW
+    LoadMenuA
+    LoadMenuIndirectA
+    LoadMenuIndirectW
+    LoadMenuW
     LoadStringA
     LoadStringW
     MapDialogRect
     MapVirtualKeyW
     MapWindowPoints
+    MenuItemFromPoint
     MessageBeep
     MessageBoxA
     MessageBoxExA
     MessageBoxExW
     MessageBoxW
+    ModifyMenuA
+    ModifyMenuW
     MoveWindow
     OffsetRect
     PeekMessageA
@@ -178,6 +223,7 @@ EXPORTS
     RegisterWindowMessageW
     ReleaseCapture
     ReleaseDC
+    RemoveMenu
     ReplyMessage
     ScreenToClient
     ScrollWindow
@@ -202,6 +248,12 @@ EXPORTS
     SetFocus
     SetForegroundWindow
     SetKeyboardState
+    SetMenu
+    SetMenuDefaultItem
+    SetMenuInfo
+    SetMenuItemBitmaps
+    SetMenuItemInfoA
+    SetMenuItemInfoW
     SetParent
     SetRect
     SetRectEmpty
@@ -221,6 +273,11 @@ EXPORTS
     ShowWindow
     ToUnicode
     ToUnicodeEx
+    TrackPopupMenu
+    TrackPopupMenuEx
+    TranslateAccelerator
+    TranslateAcceleratorA
+    TranslateAcceleratorW
     TranslateMessage
     UnionRect
     UnregisterClassA

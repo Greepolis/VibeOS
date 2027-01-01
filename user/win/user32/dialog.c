@@ -545,7 +545,7 @@ static uint64_t make_dialog(uint64_t inst, const void *from, uint64_t owner, dlg
     read_t t = {.p = from};
     item_t w = {0};
     dlg_t *d;
-    const wch *cls;
+    const wch *cls, *menu;
     uint64_t wnd, first;
     uint32_t count, show;
     urect_t r;
@@ -568,7 +568,7 @@ static uint64_t make_dialog(uint64_t inst, const void *from, uint64_t owner, dlg
     }
     count = word(&t);
     box(&t, &w);
-    (void)name(&t);                  /* a menu */
+    menu = name(&t);
     cls = name(&t);
     w.title = name(&t);
     if (w.style & DS_SETFONT) {
@@ -587,7 +587,7 @@ static uint64_t make_dialog(uint64_t inst, const void *from, uint64_t owner, dlg
         w.style |= WS_POPUP;
     }
     r = (urect_t){0, 0, scale(w.cx, d->bx, 4), scale(w.cy, d->by, 8)};
-    (void)AdjustWindowRectEx(&r, w.style, 0, w.ex);
+    (void)AdjustWindowRectEx(&r, w.style, menu != 0, w.ex);
     r.right -= r.left;
     r.bottom -= r.top;
     w.x = scale(w.x, d->bx, 4);
@@ -604,7 +604,8 @@ static uint64_t make_dialog(uint64_t inst, const void *from, uint64_t owner, dlg
             w.y = at.y;
         }
     }
-    wnd = CreateWindowExW(w.ex, cls ? cls : (const wch *)32770, w.title, w.style, w.x, w.y, r.right, r.bottom, owner, 0, inst, 0);
+    wnd = CreateWindowExW(w.ex, cls ? cls : (const wch *)32770, w.title, w.style, w.x, w.y, r.right, r.bottom, owner,
+                          menu ? uh_menu_load(inst, (uint64_t)(uintptr_t)menu, 1) : 0u, inst, 0);
     if (!wnd) {
         if (d->font) {
             (void)DeleteObject(d->font);

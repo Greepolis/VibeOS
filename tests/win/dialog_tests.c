@@ -1697,6 +1697,481 @@ static void lists(void) {
     (void)DestroyWindow(g_keeper);
 }
 
+/* ---- menus -------------------------------------------------------------------------------------------- */
+
+typedef struct { uint8_t how; uint16_t key, id; } keyrow_t;
+uint64_t CreateMenu(void), GetSubMenu(uint64_t h, int32_t i), LoadMenuIndirectW(const void *t), LoadMenuW(uint64_t inst, const wch *name);
+uint64_t GetSystemMenu(uint64_t wnd, ubool_t as_new), LoadAcceleratorsW(uint64_t inst, const wch *name), CreateAcceleratorTableW(const keyrow_t *k, int32_t n);
+ubool_t AppendMenuA(uint64_t h, uint32_t flags, uint64_t id, const char *what), InsertMenuW(uint64_t h, uint32_t at, uint32_t flags, uint64_t id, const wch *what);
+ubool_t ModifyMenuW(uint64_t h, uint32_t at, uint32_t flags, uint64_t id, const wch *what), DeleteMenu(uint64_t h, uint32_t at, uint32_t flags);
+ubool_t RemoveMenu(uint64_t h, uint32_t at, uint32_t flags), SetMenu(uint64_t wnd, uint64_t h), EndMenu(void), DestroyAcceleratorTable(uint64_t h);
+ubool_t EnableMenuItem(uint64_t h, uint32_t what, uint32_t flags), CheckMenuRadioItem(uint64_t h, uint32_t a, uint32_t b, uint32_t one, uint32_t flags);
+ubool_t TrackPopupMenu(uint64_t h, uint32_t flags, int32_t x, int32_t y, int32_t zero, uint64_t wnd, const void *r);
+ubool_t GetMenuItemRect(uint64_t wnd, uint64_t h, uint32_t i, urect_t *r), SetMenuDefaultItem(uint64_t h, uint32_t what, uint32_t by_place);
+uint32_t CheckMenuItem(uint64_t h, uint32_t what, uint32_t flags), GetMenuState(uint64_t h, uint32_t what, uint32_t flags), GetMenuItemID(uint64_t h, int32_t i);
+uint32_t GetMenuDefaultItem(uint64_t h, uint32_t by_place, uint32_t flags);
+int32_t GetMenuStringA(uint64_t h, uint32_t what, char *to, int32_t cap, uint32_t flags), GetMenuStringW(uint64_t h, uint32_t what, wch *to, int32_t cap, uint32_t flags);
+int32_t TranslateAcceleratorW(uint64_t wnd, uint64_t h, umsg_t *m), MenuItemFromPoint(uint64_t wnd, uint64_t h, upoint_t p);
+int32_t CopyAcceleratorTableW(uint64_t h, keyrow_t *to, int32_t cap);
+ubool_t GetMenuItemInfoW(uint64_t h, uint32_t what, ubool_t by_place, void *i), SetMenuItemInfoW(uint64_t h, uint32_t what, ubool_t by_place, const void *i);
+
+static uint64_t g_holder, g_bar, g_file, g_more, g_edits;
+static char g_heardm[128];           /* a letter for each message, in order */
+static int g_hm, g_sel_id, g_sel_flags, g_command, g_source, g_context;
+static int64_t g_char_answer;
+static const void *g_resource;
+
+static int64_t holder(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
+    char c = 0;
+
+    switch (msg) {
+    case 0x211u: c = wp ? 'e' : 'E'; break;
+    case 0x116u: c = 'I'; break;
+    case 0x117u: c = 'P'; break;
+    case 0x125u: c = 'U'; break;
+    case 0x212u: c = 'X'; break;
+    case 0x11Fu:
+        g_sel_id = (int)(wp & 0xFFFFu);
+        g_sel_flags = (int)(wp >> 16);
+        break;
+    case 0x120u: return g_char_answer;
+    case WM_COMMAND:
+        c = 'C';
+        g_command = (int)(wp & 0xFFFFu);
+        g_source = (int)(wp >> 16);
+        break;
+    case 0x07Bu: g_context = (int)lp; return 0;
+    case 0x2Cu:
+        ((uint32_t *)(intptr_t)lp)[3] = 30;
+        ((uint32_t *)(intptr_t)lp)[4] = 40;
+        return 1;
+    case WM_DRAWITEM: {
+        const udrawitem_t *i = (const udrawitem_t *)(intptr_t)lp;
+        const uint64_t b = CreateSolidBrush((uint32_t)i->data);
+
+        CHECK(i->type == 1u && !wp, "a menu's");
+        (void)FillRect(i->dc, &i->r, b);
+        (void)DeleteObject(b);
+        return 1;
+    }
+    default: break;
+    }
+    if (c && g_hm < 127) {
+        g_heardm[g_hm++] = c;
+        g_heardm[g_hm] = 0;
+    }
+    return DefWindowProcW(wnd, msg, wp, lp);
+}
+
+static int heard_menu(const char *want) {
+    const int ok = !strcmp(g_heardm, want);
+
+    if (!ok) {
+        printf("heard %s and not %s\n", g_heardm, want);
+    }
+    g_heardm[g_hm = 0] = 0;
+    return ok;
+}
+
+/* The pointer to a row, wherever it is shown; or to a place of the screen. */
+static void to_screen(int32_t x, int32_t y) {
+    const int32_t bar = GetMenu(g_holder) ? 20 : 0;
+    upoint_t o = {0, 0};
+
+    (void)MapWindowPoints(g_holder, 0, &o, 1);
+    uh_lock();
+    user_pointer(g_holder, x - o.x, y - o.y + bar);
+    uh_unlock();
+}
+static void to_row(uint64_t h, uint32_t i) {
+    urect_t r = {0, 0, 0, 0};
+
+    CHECK(GetMenuItemRect(g_holder, h, i, &r), "row %u is there", i);
+    to_screen((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+}
+static uint64_t popup_of(uint64_t h) {
+    for (const us_t *s = g_last; s; s = s->under) {
+        if (s->wnd != g_holder && SendMessageW(s->wnd, 0x1E1u, 0, 0) == (int64_t)h) {
+            return s->wnd;
+        }
+    }
+    return 0;
+}
+
+/* While a menu has the loop, a timer does one thing after another, each when the last was heard. */
+static void (*g_play)(int);
+static void tick(uint64_t wnd, uint32_t msg, uint64_t id, uint32_t time) {
+    (void)wnd, (void)msg, (void)id, (void)time;
+    if (g_step > 60) {
+        CHECK(0, "it went on for ever");
+        (void)EndMenu();
+    }
+    g_play(g_step++);
+}
+static void play(void (*what)(int)) {
+    g_play = what;
+    g_step = 0;
+    (void)SetTimer(g_holder, 77, 10, tick);
+}
+static void played(void) {
+    (void)KillTimer(g_holder, 77);
+    pump(0);
+}
+
+static const uint16_t g_plain[] = {
+    0, 0,
+    0x10, '&', 'F', 'i', 'l', 'e', 0,
+    0, 11, '&', 'O', 'p', 'e', 'n', '\t', 'F', '2', 0,
+    0, 0, 0,
+    0x10, 'M', '&', 'o', 'r', 'e', 0,
+    8, 21, 'A', 0,
+    0x80 | 1, 22, 'B', 0,
+    0x80, 12, 'E', '&', 'x', 'i', 't', 0,
+    0x90, '&', 'E', 'd', 'i', 't', 0,
+    0x80, 31, '&', 'C', 'u', 't', 0};
+
+static void menu_rows(void) {
+    static const uint16_t ex[] = {1, 4, 0, 0,
+                                  0, 0, 0, 0, 5, 0, 1, 'T', 'o', 'p', 0, 0, 0, 0,
+                                  0x200, 0, 8, 0, 9, 0, 0x80, 'x', 0, 0,
+                                  0, 0, 3, 0, 6, 0, 0x80, 'E', 'n', 'd', 0};
+    struct { uint32_t size, mask, type, state, id; uint64_t sub, on, off, data; void *text; uint32_t len; uint64_t bitmap; } i = {.size = 80, .mask = 0x1FFu & ~0x10u};
+    wch s[20];
+    char a[20];
+    uint64_t h = LoadMenuIndirectW(g_plain), sub;
+    int64_t before;
+
+    CHECK(h && GetMenuItemCount(h) == 2 && GetMenuItemCount(GetSubMenu(h, 0)) == 4 && GetMenuItemCount(GetSubMenu(GetSubMenu(h, 0), 2)) == 2, "out of a resource");
+    CHECK(GetMenuStringW(h, 11, s, 20, 0) == 8 && same(s, u"&Open\tF2") && GetMenuStringA(h, 1, a, 4, 0x400) == 3 && !strcmp(a, "&Ed"), "its texts");
+    CHECK(GetMenuState(h, 0, 0x400) == 0x410u && GetMenuState(h, 1, 0x400) == 0x110u && GetMenuState(h, 21, 0) == 8u && GetMenuState(h, 22, 0) == 1u, "its state: %x", GetMenuState(h, 0, 0x400));
+    CHECK(GetMenuState(GetSubMenu(h, 0), 1, 0x400) == 0x800u && GetMenuItemID(h, 0) == 0xFFFFFFFFu && GetMenuItemID(GetSubMenu(h, 0), 3) == 12u, "a line between");
+    sub = GetSubMenu(h, 0);
+    CHECK(DestroyMenu(h) && !IsMenu(h) && !IsMenu(sub) && !DestroyMenu(h), "gone with all under it");
+
+    h = LoadMenuIndirectW(ex);
+    i.text = s;
+    i.len = 20;
+    CHECK(h && GetMenuItemInfoW(h, 9, 0, &i) && i.type == 0x200u && i.state == 8u && i.id == 9u && same(s, u"x") && i.len == 1u, "the newer kind: %x %x", i.type, i.state);
+    CHECK(GetMenuState(h, 6, 0) == 3u && GetMenuItemCount(h) == 2, "and what is behind its menu");
+    (void)DestroyMenu(h);
+
+    h = CreateMenu();
+    CHECK(AppendMenuA(h, 0, 1, "on\xE9") && AppendMenuW(h, 0, 3, u"three") && InsertMenuW(h, 3, 0, 2, u"two") && InsertMenuW(h, 0, 0x400, 9, u"first"), "put");
+    CHECK(GetMenuItemID(h, 0) == 9u && GetMenuItemID(h, 1) == 1u && GetMenuItemID(h, 2) == 2u && GetMenuItemID(h, 3) == 3u && GetMenuStringW(h, 1, s, 20, 0) == 3 && s[2] == 0xE9, "in order");
+    CHECK(CheckMenuItem(h, 2, 8) == 0u && CheckMenuItem(h, 2, 0) == 8u && CheckMenuItem(h, 77, 8) == 0xFFFFFFFFu && EnableMenuItem(h, 0, 0x401) == 0 && EnableMenuItem(h, 9, 0) == 1, "what was before");
+    CHECK(CheckMenuRadioItem(h, 1, 3, 2, 0) && CheckMenuRadioItem(h, 1, 3, 3, 0) && GetMenuState(h, 2, 0) == 0x200u && GetMenuState(h, 3, 0) == 0x208u, "one of them");
+    CHECK(GetMenuDefaultItem(h, 0, 0) == 0xFFFFFFFFu && SetMenuDefaultItem(h, 2, 0) && SetMenuDefaultItem(h, 0, 1) && GetMenuDefaultItem(h, 0, 0) == 9u, "what twice would mean");
+    sub = CreatePopupMenu();
+    (void)AppendMenuW(sub, 0, 50, u"deep");
+    CHECK(AppendMenuW(h, 0x10, sub, u"Sub") && CheckMenuItem(h, 50, 8) == 0u && GetMenuState(sub, 50, 0) == 8u, "found under it");
+    CHECK(ModifyMenuW(h, 50, 0, 51, u"deeper") && GetMenuItemID(sub, 0) == 51u, "and changed");
+    CHECK(RemoveMenu(h, 4, 0x400) && IsMenu(sub) && AppendMenuW(h, 0x10, sub, u"Sub") && DeleteMenu(h, 4, 0x400) && !IsMenu(sub), "taken out, and deleted");
+    CHECK(AppendMenuW(h, 0x10, h, u"itself") && CheckMenuItem(h, 1234, 8) == 0xFFFFFFFFu, "under itself");
+    before = g_blocks;
+    for (int k = 0; k < 700; k++) {
+        CHECK(DestroyMenu(CreatePopupMenu()), "handle %d", k);
+    }
+    CHECK(DestroyMenu(h) && g_blocks < before, "all given back");
+}
+
+static void new_holder(uint32_t ex) {
+    static const uclassex_t c = {.size = sizeof(c), .style = 8u, .proc = holder, .brush = 16, .menu_name = (const wch *)5, .cls_name = u"Holder"};
+    static int there;
+
+    g_resource = g_plain;
+    there = there || RegisterClassExW(&c);
+    g_holder = CreateWindowExW(ex, u"Holder", u"Menus", 0x10CF0000u, 50, 60, 600, 400, 0, 0, 0, 0);
+    in_front(g_holder);
+    pump(0);
+    g_bar = GetMenu(g_holder);
+    g_file = GetSubMenu(g_bar, 0);
+    g_more = GetSubMenu(g_file, 2);
+    g_edits = GetSubMenu(g_bar, 1);
+    g_heardm[g_hm = 0] = 0;
+    g_command = -1;
+}
+
+static void with_the_mouse(int step) {
+    switch (step) {
+    case 0:
+        CHECK(popup_of(g_file) && heard_menu("EIP") && GetCapture() == g_holder && GetFocus() == g_holder, "pressed, it opens");
+        CHECK(GetMenuItemRect(g_holder, g_bar, 0, &(urect_t){0, 0, 0, 0}), "a bar");
+        button(0);
+        break;
+    case 1:
+        CHECK(popup_of(g_file) != 0u, "and stays when let go");
+        to_row(g_file, 0);
+        break;
+    case 2:
+        CHECK(g_sel_id == 11 && (g_sel_flags & 0x80), "marked: %d", g_sel_id);
+        CHECK(px(popup_of(g_file), 5, 5) == 0x3399FFu && px(popup_of(g_file), 5, 30) == 0xF0F0F0u, "and blue: %x", px(popup_of(g_file), 5, 5));
+        to_row(g_file, 2);
+        break;
+    case 3:
+        CHECK(popup_of(g_more) && heard_menu("P"), "what is under it comes");
+        to_row(g_more, 1);
+        break;
+    case 4:
+        button(1);
+        button(0);
+        break;
+    case 5:
+        CHECK(popup_of(g_more) && g_sel_id == 22, "one that is off does nothing");
+        to_row(g_file, 3);
+        break;
+    case 6:
+        CHECK(!popup_of(g_more) && popup_of(g_file) && heard_menu("U"), "left, it closes");
+        to_row(g_bar, 1);
+        break;
+    case 7:
+        CHECK(!popup_of(g_file) && popup_of(g_edits) && heard_menu("UP"), "along the bar");
+        to_row(g_bar, 0);
+        break;
+    case 8:
+        to_row(g_file, 3);
+        break;
+    case 9:
+        button(1);
+        button(0);
+        break;
+    default:
+        CHECK(0, "chosen, it is over");
+        (void)EndMenu();
+    }
+}
+
+static void beside(int step) {
+    if (step == 0) {
+        button(0);
+        to_screen(600, 400);
+    } else if (step == 1) {
+        CHECK(popup_of(g_file) != 0u, "still open");
+        button(1);
+    } else {
+        CHECK(0, "pressed beside it, it is over");
+        (void)EndMenu();
+    }
+}
+
+static void press_bar(uint32_t i) {
+    to_row(g_bar, i);
+    button(1);
+}
+
+static void menu_mouse(void) {
+    urect_t c, r;
+    upoint_t o = {0, 0};
+
+    new_holder(0);
+    CHECK(g_bar && GetWindowRect(g_holder, &r) && GetClientRect(g_holder, &c) && r.bottom - r.top == c.bottom + 31 + 8 + 20, "its class's, twenty high: %d", c.bottom);
+    (void)MapWindowPoints(g_holder, 0, &o, 1);
+    CHECK(GetMenuItemRect(g_holder, g_bar, 1, &r) && r.top == o.y - 20 && r.bottom == o.y && MenuItemFromPoint(g_holder, g_bar, (upoint_t){r.left, r.top}) == 1, "above what is its own");
+    CHECK((g_last->c->px[5 * g_last->c->w + 300] & 0xFFFFFFu) == 0xF0F0F0u, "drawn");
+    play(with_the_mouse);
+    press_bar(0);
+    pump(0);
+    played();
+    CHECK(g_step == 10 && heard_menu("UPUXC") && g_command == 12 && !g_source, "chosen: %d at %d", g_command, g_step);
+    CHECK(!GetCapture() && g_surfaces == 1u && g_sel_flags == 0xFFFF && !g_sel_id, "and nothing of it is left: %u", g_surfaces);
+    play(beside);
+    press_bar(0);
+    pump(0);
+    button(0);
+    played();
+    CHECK(g_step == 2 && heard_menu("EIPUX") && g_surfaces == 1u, "sent away: %d", g_step);
+}
+
+static void with_keys(int step) {
+    switch (step) {
+    case 0:
+        CHECK(!popup_of(g_file) && heard_menu("EI") && g_sel_id == 0 && g_sel_flags == 0x8090, "Alt marks the first word: %x", g_sel_flags);
+        key(DOWN);
+        break;
+    case 1:
+        CHECK(popup_of(g_file) && g_sel_id == 11, "down opens it: %d", g_sel_id);
+        key(DOWN);
+        break;
+    case 2:
+        CHECK(g_sel_id == 2 && !popup_of(g_more), "over the line: %d", g_sel_id);
+        key(RIGHT);
+        break;
+    case 3:
+        CHECK(popup_of(g_more) && g_sel_id == 21, "into what is under it: %d", g_sel_id);
+        key(LEFT);
+        break;
+    case 4:
+        CHECK(!popup_of(g_more) && popup_of(g_file), "and back");
+        key(UP);
+        key(RIGHT);
+        break;
+    case 5:
+        CHECK(popup_of(g_edits) && !popup_of(g_file) && g_sel_id == 31, "to the next word: %d", g_sel_id);
+        key(1);
+        break;
+    case 6:
+        CHECK(!popup_of(g_edits) && GetCapture() == g_holder, "Esc closes one");
+        key(33);                     /* f */
+        break;
+    case 7:
+        CHECK(popup_of(g_file) && g_sel_id == 11, "a letter opens");
+        g_char_answer = 0;
+        key(16);
+        break;
+    case 8:
+        CHECK(popup_of(g_file) != 0u, "one that is nobody's does nothing");
+        key(45);                     /* x */
+        break;
+    default:
+        CHECK(0, "a letter chooses");
+        (void)EndMenu();
+    }
+}
+
+static void gives_up(int step) {
+    if (step == 0) {
+        uh_lock();
+        user_focus(g_holder, 0);
+        uh_unlock();
+    } else {
+        CHECK(0, "without the focus it is over");
+        (void)EndMenu();
+    }
+}
+
+static void enters(int step) {
+    if (step == 0) {
+        CHECK(popup_of(g_edits) != 0u && g_sel_id == 31, "Alt with a letter: %d", g_sel_id);
+        key(28);
+    } else {
+        CHECK(0, "Enter chooses");
+        (void)EndMenu();
+    }
+}
+
+static void menu_keys(void) {
+    play(with_keys);
+    key(56);
+    pump(0);
+    played();
+    CHECK(g_step == 9 && g_command == 12 && g_surfaces == 1u, "with the keys alone: %d at %d", g_command, g_step);
+    (void)heard_menu(g_heardm);
+    play(enters);
+    down(56, 1);
+    key(18);                         /* e */
+    down(56, 0);
+    pump(0);
+    played();
+    CHECK(g_step == 1 && g_command == 31, "%d at %d", g_command, g_step);
+    (void)heard_menu(g_heardm);
+    down(56, 1);
+    down(30, 1);
+    down(30, 0);
+    down(56, 0);
+    pump(0);
+    CHECK(heard_menu("EIX"), "a letter that is nobody's, and Alt with something in between is not Alt alone");
+    play(gives_up);
+    key(68);                         /* F10 */
+    pump(0);
+    played();
+    CHECK(g_step == 1 && heard_menu("EIX"), "gone with the focus: %d", g_step);
+    in_front(g_holder);
+    pump(0);
+}
+
+static uint64_t g_pop;
+static void over_third(int step) {
+    if (step == 0) {
+        urect_t r, w;
+
+        CHECK(popup_of(g_pop) && GetWindowRect(popup_of(g_pop), &w) && w.left == 200 && w.top == 180, "where it was asked for: %d %d", w.left, w.top);
+        CHECK(GetMenuItemRect(g_holder, g_pop, 1, &r) && r.bottom - r.top == 40, "as high as its owner says: %d", r.bottom - r.top);
+        CHECK(px(popup_of(g_pop), 30, 40) == 0x00FF00u, "and drawn by it: %x", px(popup_of(g_pop), 30, 40));
+        CHECK(!TrackPopupMenu(g_pop, 0, 0, 0, 0, g_holder, NULL), "one at a time");
+        to_row(g_pop, 2);
+        uh_lock();
+        user_button(0x111u, 1);
+        user_button(0x111u, 0);
+        uh_unlock();
+    } else {
+        CHECK(0, "the other button may choose as well");
+        (void)EndMenu();
+    }
+}
+
+static void menu_anywhere(void) {
+    g_pop = CreatePopupMenu();
+    (void)AppendMenuW(g_pop, 0, 41, u"One");
+    (void)AppendMenuA(g_pop, 0x100, 42, (const char *)(uintptr_t)0x00FF00u);
+    (void)AppendMenuW(g_pop, 0, 43, u"Three");
+    g_heardm[g_hm = 0] = 0;
+    g_command = -1;
+    play(over_third);
+    CHECK(TrackPopupMenu(g_pop, 0x102, 200, 180, 0, g_holder, NULL) == 43, "its number comes back");
+    played();
+    CHECK(heard_menu("eIPUX") && g_command == -1, "and nobody else hears of it");
+    g_context = 0;
+    to_screen(100, 300);
+    uh_lock();
+    user_button(0x111u, 1);
+    user_button(0x111u, 0);
+    uh_unlock();
+    pump(0);
+    CHECK(g_context == (300 << 16 | 100), "the right button asks for one: %x", g_context);
+    (void)DestroyMenu(g_pop);
+}
+
+static void menu_keytab(void) {
+    static const uint16_t res[] = {1, 0x71, 11, 0, 0x80 | 1 | 8, 'X', 22, 0};
+    const keyrow_t two[2] = {{1 | 4, 'K', 70}, {0, 'q', 71}};
+    keyrow_t back[3];
+    umsg_t m = {.wnd = 0, .msg = WM_KEYDOWN, .wp = 0x71};
+    uint64_t h, t = CreateAcceleratorTableW(two, 2);
+
+    g_resource = res;
+    h = LoadAcceleratorsW(0, (const wch *)3);
+    g_command = -1;
+    CHECK(h && CopyAcceleratorTableW(h, back, 3) == 2 && back[1].how == 9 && back[1].key == 'X' && back[1].id == 22, "out of a resource");
+    CHECK(TranslateAcceleratorW(g_holder, h, &m) == 1 && g_command == 11 && g_source == 1, "a key for a row: %d", g_command);
+    g_command = -1;
+    m.wp = 'X';
+    CHECK(!TranslateAcceleratorW(g_holder, h, &m), "not without Ctrl");
+    down(29, 1);
+    pump(0);
+    CHECK(TranslateAcceleratorW(g_holder, h, &m) == 1 && g_command == -1, "a row that is off is not sent, and the key is taken");
+    m.wp = 0x71;
+    CHECK(!TranslateAcceleratorW(g_holder, h, &m), "nor with it, if it is not said");
+    down(29, 0);
+    pump(0);
+    m = (umsg_t){.msg = WM_CHAR, .wp = 'q'};
+    CHECK(TranslateAcceleratorW(g_holder, t, &m) == 1 && g_command == 71, "a letter, and no menu has it");
+    CHECK(DestroyAcceleratorTable(t) && !DestroyAcceleratorTable(t) && !TranslateAcceleratorW(g_holder, t, &m), "gone");
+    (void)DestroyAcceleratorTable(h);
+}
+
+static void menus(void) {
+    uint64_t h, sys;
+    urect_t c, r;
+
+    menu_rows();
+    menu_mouse();
+    menu_keys();
+    menu_anywhere();
+    menu_keytab();
+    (void)GetClientRect(g_holder, &c);
+    CHECK(SetMenu(g_holder, 0) && IsMenu(g_bar) && GetClientRect(g_holder, &r) && r.bottom == c.bottom + 20, "without it there is more room: %d", r.bottom);
+    h = CreateMenu();
+    for (int i = 0; i < 40; i++) {
+        (void)AppendMenuW(h, 0, 100u + (uint32_t)i, u"Word");
+    }
+    CHECK(SetMenu(g_holder, h) && GetClientRect(g_holder, &r) && r.bottom == c.bottom + 20 - 20 * 4, "more words than fit go on below: %d", r.bottom);
+    CHECK(!SetMenu(g_holder, 0x1234) && GetMenu(g_holder) == h, "no such menu");
+    sys = GetSystemMenu(g_holder, 0);
+    CHECK(sys && GetMenuState(sys, 0xF060u, 0) == 0u && GetSystemMenu(g_holder, 0) == sys, "the title's");
+    (void)DestroyWindow(g_holder);
+    CHECK(!IsMenu(h) && !IsMenu(sys) && IsMenu(g_bar), "its own go with a window");
+    (void)DestroyMenu(g_bar);
+}
+
 static void writing(void) {
     one_line();
     many_lines();
@@ -1748,12 +2223,13 @@ int main(void) {
     scrolled();
     writing();
     lists();
+    menus();
     refused();
     printf("dialog: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail != 0;
 }
 
 const void *uh_resource(uint64_t inst, uint32_t type, const void *name, int wide) {
-    (void)inst, (void)type, (void)name, (void)wide;
-    return NULL;
+    (void)inst, (void)name, (void)wide;
+    return type == 4u || type == 9u ? g_resource : NULL;
 }

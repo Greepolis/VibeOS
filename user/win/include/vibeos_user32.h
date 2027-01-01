@@ -181,6 +181,46 @@ _Static_assert(sizeof(umeasure_t) == 32 && sizeof(udelete_t) == 32 && sizeof(uco
 #define WM_MEASUREITEM 0x002Cu
 #define WM_DELETEITEM  0x002Du
 #define WM_COMPAREITEM 0x0039u
+#define WM_INITMENU        0x0116u
+#define WM_INITMENUPOPUP   0x0117u
+#define WM_MENUSELECT      0x011Fu
+#define WM_MENUCHAR        0x0120u
+#define WM_UNINITMENUPOPUP 0x0125u
+#define WM_MENUCOMMAND     0x0126u
+#define WM_ENTERMENULOOP   0x0211u
+#define WM_EXITMENULOOP    0x0212u
+#define WM_RBUTTONDOWN     0x0204u
+#define WM_RBUTTONUP       0x0205u
+
+/* A row of a menu. Its rectangle is from the corner of what shows it, as last laid out. */
+#define MFT_BITMAP     0x0004u
+#define MFT_BARBREAK   0x0020u
+#define MFT_BREAK      0x0040u
+#define MFT_OWNERDRAW  0x0100u
+#define MFT_RADIOCHECK 0x0200u
+#define MFT_SEPARATOR  0x0800u
+#define MFT_RIGHT      0x4000u
+#define MFS_GRAYED     0x0003u
+#define MFS_CHECKED    0x0008u
+#define MFS_HILITE     0x0080u
+#define MFS_DEFAULT    0x1000u
+typedef struct {
+    uint32_t type, state, id;
+    uint64_t sub, checked, unchecked, bitmap, data;
+    wch *text;
+    urect_t r;
+} mrow_t;
+int user_menu_row(uint64_t h, int32_t i, mrow_t *to);   /* a copy; its text is the caller's to uh_free */
+void user_menu_place(uint64_t h, int32_t i, const urect_t *r);
+uint32_t user_menu_style(uint64_t h, uint64_t *brush);
+uint64_t CreatePopupMenu(void);
+ubool_t IsMenu(uint64_t h);
+ubool_t DestroyMenu(uint64_t h);
+ubool_t AppendMenuW(uint64_t h, uint32_t flags, uint64_t id, const wch *what);
+int32_t GetMenuItemCount(uint64_t h);
+uint64_t GetMenu(uint64_t wnd);
+int menu_start(void);
+extern ubool_t SetViewportOrgEx(uint64_t dc, int32_t x, int32_t y, upoint_t *was);
 int list_start(void);
 int combo_start(void);
 void combo_list(uint64_t wnd, int how);   /* the mouse chose in the list (1), or pressed beside it (0) */

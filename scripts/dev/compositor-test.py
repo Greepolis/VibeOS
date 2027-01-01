@@ -362,7 +362,39 @@ def shoot(m, path):
     time.sleep(0.5)
 
 
-def use_it(m, asked, opened):
+def use_menus(m, menu):
+    """The bar with the keys, down to a menu in a menu; a key for a row; and one at the pointer,
+    which the other button asks for and the mouse chooses from."""
+    for k in ("alt-f", "down", "down", "right"):
+        m.monitor.sendall(b"sendkey %s\n" % k.encode())
+        time.sleep(0.5)
+    m.expect("WIN_MARK 21", 20)
+    time.sleep(1)
+    shoot(m, menu)
+    for k in ("t", "ctrl-o"):
+        m.monitor.sendall(b"sendkey %s\n" % k.encode())
+        time.sleep(0.5)
+    m.expect("WIN_MENU 22 0", 20)
+    m.expect("WIN_MENU 11 1", 20)
+    for c in ("mouse_button 2", "mouse_button 0"):  # the right one, whatever QEMU's help says
+        m.monitor.sendall(b"%s\n" % c.encode())
+        time.sleep(0.5)
+    m.expect("WIN_ASKED", 20)
+    time.sleep(0.5)
+    for _ in range(60):
+        if "WIN_MARK 42" in m.text:
+            break
+        m.monitor.sendall(b"mouse_move 1 4\n")
+        time.sleep(0.15)
+        m.pump()
+    m.expect("WIN_MARK 42", 5)
+    for c in ("mouse_button 1", "mouse_button 0"):
+        m.monitor.sendall(b"%s\n" % c.encode())
+        time.sleep(0.3)
+    m.expect("WIN_TOOK 42", 20)
+
+
+def use_it(m, asked, opened, menu):
     """The program is typed to, clicked and closed with the key labwc has for that. The pointer
     starts at 100, 100 and is moved towards the middle until the child there says it came."""
     for k in ("shift-g", "i"):
@@ -402,6 +434,7 @@ def use_it(m, asked, opened):
         m.monitor.sendall(b"%s\n" % c.encode())
         time.sleep(0.3)
     m.expect("WIN_PICK 1", 20)
+    use_menus(m, menu)
     m.monitor.sendall(b"sendkey alt-f4\n")
     m.expect("WIN_ASKS", 20)
     shoot(m, asked)                                # a message box, which is a dialog of user32's
@@ -412,7 +445,7 @@ def use_it(m, asked, opened):
 def run(build, where, name, built=False, client="wl_pattern"):
     first = load("first_boot", "scripts/dev/verify-first-boot.py")
     shot, log = (os.path.abspath(os.path.join(build, "compositor-%s.%s" % ({"x11_pattern": "x11", "desk.exe": "windows"}[client] if client != "wl_pattern" else "built" if built else name, e))) for e in ("ppm", "log"))
-    asked, opened = shot[:-4] + "-asked.ppm", shot[:-4] + "-list.ppm"
+    asked, opened, menu = (shot[:-4] + e for e in ("-asked.ppm", "-list.ppm", "-menu.ppm"))
     if os.path.exists(shot):
         os.unlink(shot)
     with tempfile.TemporaryDirectory() as tmp:
@@ -428,7 +461,7 @@ def run(build, where, name, built=False, client="wl_pattern"):
             else:
                 if client == "desk.exe":
                     time.sleep(1)                  # the picture first
-                    use_it(m, asked, opened)
+                    use_it(m, asked, opened, menu)
                 m.expect("DE1_KILLED rc=%d" % (7 if client == "desk.exe" else 137), 60)
                 m.expect("DE1_ALIVE", 60)
                 m.expect("DE1_END", 60)
@@ -457,6 +490,9 @@ def run(build, where, name, built=False, client="wl_pattern"):
         return 1
     if client == "desk.exe" and not says(opened, "The third row"):
         print("compositor=FAILED name=%s the combo box's list is not on the screen" % name)
+        return 1
+    if client == "desk.exe" and not (says(menu, "ore of them") and says(menu, "Deeper")):   # not the letters with a line under them
+        print("compositor=FAILED name=%s the menus are not on the screen" % name)
         return 1
     print("compositor=ok name=%s each_colour_percent=%s" % (name, sorted(seen.values())))
     return 0

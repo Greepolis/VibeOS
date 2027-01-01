@@ -134,6 +134,7 @@ _Static_assert(sizeof(uclass_t) == 72 && sizeof(uclassex_t) == 80 && sizeof(umsg
 #define WM_SYSKEYDOWN        0x0104u
 #define WM_SYSCHAR           0x0106u
 #define WM_SYSCOMMAND        0x0112u
+#define WM_CONTEXTMENU       0x007Bu
 #define WM_TIMER             0x0113u
 #define WM_CTLCOLORMSGBOX    0x0132u
 #define WM_PARENTNOTIFY      0x0210u
@@ -247,6 +248,18 @@ int user_bar(uint64_t wnd, int which, uscroll_t *b, int put);
 static inline int user_framed(uint32_t style) {
     return !(style & WS_CHILD) && ((style & WS_CAPTION) == WS_CAPTION || (style & WS_THICKFRAME));
 }
+uint64_t user_menu(uint64_t wnd, int which, int put, uint64_t h);   /* 0 its bar, 1 the one for its title */
+int user_bar_at(uint64_t wnd, urect_t *r);                           /* its menu bar, in the window's coordinates */
+char user_ansi(uint16_t c);
+
+/* menu.c and menuloop.c, for window.c */
+uint64_t uh_menu_load(uint64_t inst, uint64_t name, int wide);
+void uh_menu_gone(uint64_t h);
+int32_t uh_menu_high(uint64_t h, uint64_t wnd, int32_t w);
+void uh_menu_bar(uint64_t wnd, uint64_t dc, const urect_t *r);
+void uh_menu_loop(uint64_t wnd, int mouse, int64_t lp);
+void uh_menu_end(uint64_t wnd);                                      /* of that window, or whoever's it is */
+int uh_menu_on(void);
 uint32_t user_bars(uint64_t wnd, urect_t *client, urect_t bar[2]);   /* in the window's coordinates; which there are */
 int user_restyle(uint64_t wnd, uint32_t bits, uint32_t on);          /* unannounced; whether that changed anything */
 void user_drawn(uint64_t wnd, void *canvas, int keep);   /* show it, and give the picture back */
