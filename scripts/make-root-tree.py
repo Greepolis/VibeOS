@@ -186,7 +186,7 @@ fi
 INSTALL_SCRIPT = """#!/bin/sh
 # giano-install <disk>|auto [<answers>] - written by make-root-tree.py (F4)
 # It asks nothing: giano-setup does, and <answers> is its directory, with the
-# passwd, group and shadow of the system to be. Without it that system has root
+# passwd, group and shadow of the system to be, and its hostname if it has one. Without it that system has root
 # alone, who chooses a password at the first boot.
 P=/usr/lib/giano/install
 say() { echo "INSTALL $*"; }
@@ -254,11 +254,13 @@ say data=ok
 if [ -n "$A" ]; then
     # Through debugfs: the kernel mounts volumes of the disk it started from.
     # It answers 0 whatever a command came to, so everything is read back.
-    for f in passwd group shadow; do
+    L="passwd group shadow"
+    [ ! -s "$A/hostname" ] || L="$L hostname"
+    for f in $L; do
         echo "rm /etc/$f"
         echo "write $A/$f /etc/$f"
     done | debugfs -w -f - ${S}2 >/dev/null 2>&1
-    for f in passwd group shadow; do
+    for f in $L; do
         debugfs -R "cat /etc/$f" ${S}2 2>/dev/null | cmp -s - "$A/$f" || fail account_file:$f
     done
     # The user's home, whose names are alike but for case, as in every /home:
@@ -516,7 +518,7 @@ say done slot=$O
 REINSTALL_SCRIPT = r"""#!/bin/sh
 # giano-reinstall <disk> - written by make-root-tree.py (F4 step 7)
 # From the install medium: puts the medium's system back on a disk that has one,
-# with the accounts it had, and does not write to the data volume. What else was
+# with the accounts and the name it had, and does not write to the data volume. What else was
 # changed in /etc is not kept: it may be why the machine does not start.
 P=/usr/lib/giano/install
 T=/run/giano-reinstall
@@ -544,12 +546,12 @@ have() {
     for f in passwd group shadow; do [ -s $T/etc/$f ] || return 1; done
     grep -q '^root:' $T/etc/passwd && grep -q '^root:' $T/etc/shadow
 }
-dd if=${S}2 bs=1048576 skip=$AT count=1 2>/dev/null | tar -x -C $T etc/passwd etc/group etc/shadow 2>/dev/null
+dd if=${S}2 bs=1048576 skip=$AT count=1 2>/dev/null | tar -x -C $T etc/passwd etc/group etc/shadow etc/hostname 2>/dev/null
 F=aside
 for n in 2 3; do
     have && break
     F=$n
-    for f in passwd group shadow; do
+    for f in passwd group shadow hostname; do
         debugfs -R "cat /etc/$f" $S$n > $T/etc/$f 2>/dev/null
     done
 done
@@ -580,12 +582,14 @@ same() { sync; head -c "$(stat -c %s "$1")" "$2" | cmp -s - "$1"; }
 same $P/system.img ${S}2 || fail system_differs
 say system=ok
 if [ $F != none ]; then
-    for f in passwd group shadow; do
+    L="passwd group shadow"
+    [ ! -s $T/etc/hostname ] || L="$L hostname"
+    for f in $L; do
         echo "rm /etc/$f"
         echo "write $T/etc/$f /etc/$f"
         [ $f = shadow ] || echo "sif /etc/$f mode 0100644"
     done | debugfs -w -f - ${S}2 >/dev/null 2>&1
-    for f in passwd group shadow; do
+    for f in $L; do
         debugfs -R "cat /etc/$f" ${S}2 2>/dev/null | cmp -s - $T/etc/$f || fail account_file:$f
     done
     e2fsck -fn ${S}2 >/dev/null 2>&1 || fail system_unclean
@@ -708,6 +712,9 @@ def make(efi_root, out, marker, production, desktop=None, packages=None):
     write_accounts(out, production)
     with open(os.path.join(out, "etc", "os-release"), "w", newline="\n") as f:
         f.write(OS_RELEASE)
+    # The computer's name, which init gives the kernel.
+    with open(os.path.join(out, "etc", "hostname"), "w", newline="\n") as f:
+        f.write("giano\n")
     # What login prints before a session's first prompt.
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "banner.txt"), newline=None) as src:
         with open(os.path.join(out, "etc", "giano", "banner"), "w", newline="\n") as f:

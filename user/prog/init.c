@@ -41,6 +41,7 @@
 #define SYS_sync   162
 #define SYS_getpid 39
 #define SYS_reboot 169
+#define SYS_sethostname 170
 
 #ifdef INIT_TEST    /* tests/kernel/init_tests.c, which answers for the kernel */
 int64_t init_test_call(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3);
@@ -262,6 +263,26 @@ static int parse_num(const char *t) {
         v = v * 10 + (*t - '0');
     }
     return v;
+}
+
+/* The computer's name, from the first line of /etc/hostname (M-366). Without one
+ * it keeps the kernel's. */
+static void name_the_computer(void) {
+    char name[65];
+    int64_t fd = sys3(SYS_open, (uint64_t)(uintptr_t)"/etc/hostname", 0, 0), got;
+    int64_t n = 0;
+
+    if (fd < 0) {
+        return;
+    }
+    got = sys3(SYS_read, (uint64_t)fd, (uint64_t)(uintptr_t)name, 64);
+    sys3(SYS_close, (uint64_t)fd, 0, 0);
+    while (n < got && name[n] > ' ' && name[n] != 127) {
+        n++;
+    }
+    if (n > 0) {
+        sys3(SYS_sethostname, (uint64_t)(uintptr_t)name, (uint64_t)n, 0);
+    }
 }
 
 static void load_manifest(void) {
@@ -582,6 +603,7 @@ int vibeos_main(int argc, char **argv, char **envp) {
     (void)envp;
 
     say("NATIVE_INIT_READY", 0, -1, -1);
+    name_the_computer();
     load_manifest();
     g_init_pid = sys3(SYS_getpid, 0, 0, 0);
     take_end_signals();

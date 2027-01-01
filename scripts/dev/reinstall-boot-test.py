@@ -65,10 +65,11 @@ def test(build, tmp):
     # A user, a file of theirs, and a change that is not kept.
     was = debugfs(system, "cat /etc/passwd")
     passwd = "".join(x + "\n" for x in was.splitlines() if x.startswith("root:")) + USER
-    for name, text in (("passwd", passwd), ("hers", "a letter\n")):
+    for name, text in (("passwd", passwd), ("hers", "a letter\n"), ("hostname", "studio-1\n")):
         with open(os.path.join(tmp, name), "w") as f:
             f.write(text)
     debugfs(system, "rm /etc/passwd", "write %s/passwd /etc/passwd" % tmp, "write %s/hers /etc/hers" % tmp)
+    debugfs(system, "rm /etc/hostname", "write %s/hostname /etc/hostname" % tmp)
     debugfs(data, "mkdir /anna", "write %s/hers /anna/letter" % tmp)
     # No loader, and no init.
     debugfs(system, "rm /usr/bin/init", "rm /usr/bin/busybox")
@@ -89,6 +90,8 @@ def test(build, tmp):
         raise Failed("the data volume was written to")
     if debugfs(system, "cat /etc/passwd").find(USER) < 0 or "a letter" in debugfs(system, "cat /etc/hers"):
         raise Failed("the new system does not have the accounts, or has more than them")
+    if "studio-1" not in debugfs(system, "cat /etc/hostname"):
+        raise Failed("the computer lost its name")
     if "Mode:  0600" not in debugfs(system, "stat /etc/shadow") or "Mode:  0644" not in debugfs(system, "stat /etc/passwd"):
         raise Failed("the accounts' files have other modes")
     inst.expect_record(disk, (0, slot.TRIAL, 3, slot.EMPTY, 0), "reinstalled")

@@ -23,7 +23,7 @@ _spec = importlib.util.spec_from_file_location("first_boot", os.path.join(HERE, 
 first = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(first)
 
-ROOT_PASSWORD, USER, USER_PASSWORD = "correcthorse", "anna", "batterystaple"
+ROOT_PASSWORD, USER, USER_PASSWORD, COMPUTER = "correcthorse", "anna", "batterystaple", "studio-1"
 TARGET_MB = 3072
 
 
@@ -38,6 +38,8 @@ def answer(m, last):
         m.type(password + "\n")
         m.expect("Again: ")
         m.type(password + "\n")
+    m.expect("Computer: ")
+    m.type(COMPUTER + "\n")
     m.expect("start over: ")
     m.type(last + "\n")
 
@@ -75,6 +77,7 @@ def test(build, tmp):
     # What the host's own tools say of it.
     for part, path, want in ((65, "/etc/shadow", ("Mode:  0600", "User:     0")),
                              (65, "/etc/passwd", ("Mode:  0644", "User:     0")),
+                             (65, "/etc/hostname", ("Mode:  0644", "User:     0")),
                              (65 + 2 * 768, "/" + USER, ("Mode:  0700", "User:  1000", "Flags: 0x40080000"))):
         r = subprocess.run(["debugfs", "-R", "stat " + path, "%s?offset=%d" % (target, part << 20)],
                            capture_output=True, text=True).stdout
@@ -86,7 +89,7 @@ def test(build, tmp):
     m = first.Machine(target, tmp)
     try:
         for who, password, uid in ((USER, USER_PASSWORD, "1000"), ("root", ROOT_PASSWORD, "0")):
-            m.expect("giano login: ")
+            m.expect(COMPUTER + " login: ")
             m.type(who + "\n")
             m.expect("Password: ")
             m.type(password + "\n")

@@ -708,7 +708,7 @@ static void wait_for_desktop(int from) {
 }
 
 int main(void) {
-    char name[64], password[128];
+    char name[64], password[128], computer[65] = "giano", prompt[80];
     const char *wrong = 0;
 
     if (getuid() != 0) {
@@ -743,20 +743,22 @@ int main(void) {
             (void)tcsetattr(0, TCSAFLUSH, &g_sane);
         }
         theme();
+        (void)gethostname(computer, sizeof(computer) - 1u);
+        snprintf(prompt, sizeof(prompt), "%s login: ", computer);
         if (!g_drawn) {
             draw();
         }
         if (g_drawn) {
             screen_form("Log in", "User name", "Password", wrong);
         } else {
-            ask_say("giano login: ");
+            ask_say(prompt);
         }
         wrong = 0;
         /* End of file ends login, as on Linux: a closed terminal is the end
          * of it. Ctrl+D at the prompt is end of file too, and init starts
          * login again (respawn, M-153) - before that it was the end of the
          * console's logins. */
-        if (!(g_drawn ? screen_ask(0, "giano login: ", 0, name, sizeof(name)) : ask_line(name, sizeof(name)))) {
+        if (!(g_drawn ? screen_ask(0, prompt, 0, name, sizeof(name)) : ask_line(name, sizeof(name)))) {
             return 0;
         }
         if (!name[0]) {

@@ -84,7 +84,7 @@ class Term:
         return os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1])
 
 
-def accounts(t):
+def accounts(t, computer=""):
     """Questions 2 and 3, with every answer that has to be refused."""
     t.until("Password for root: ")
     t.say("short")
@@ -107,6 +107,11 @@ def accounts(t):
     t.say("battery staple")
     t.until("Again: ")
     t.say("battery staple")
+    for bad in ("Studio", "my pc", "-a", "a-", "a/b", "a" * 33):
+        t.until("Computer: ")
+        t.say(bad)
+    t.until("Computer: ")
+    t.say(computer)
 
 
 def main():
@@ -219,6 +224,7 @@ def main():
         assert kept["passwd"].splitlines()[1:] == ["messagebus:x:81:81::/:/bin/false",
                                                    "anna:x:1000:1000::/home/anna:/usr/bin/vsh"], kept
         assert kept["group"] == "root:x:0:\ninput:x:23:\nseat:x:24:anna\nvideo:x:27:anna\nmessagebus:x:81:\nanna:x:1000:\n", kept
+        assert open(os.path.join(d, "kept", "hostname")).read() == "giano\n"
         root, bus, anna = kept["shadow"].splitlines()
         assert bus.startswith("messagebus:!:"), "somebody can log in as the message bus: " + bus
         for line, who, pw in ((root, "root", "correct horse"), (anna, "anna", "battery staple")):

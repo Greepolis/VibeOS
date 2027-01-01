@@ -17,6 +17,8 @@ int64_t init_test_call(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3);
 static struct {
     const char *text;       /* /etc/giano/services */
     size_t read;
+    size_t named;           /* how long the name is that the computer was given */
+    char name[80];
     int refuse;             /* so many forks from now fail */
     int64_t next, clock, ends[KIDS];    /* a child's end, 0 for never */
     int64_t life;           /* of every child but `stays`, 0 for ever */
@@ -25,6 +27,7 @@ static struct {
     size_t outn;
 } K;
 static jmp_buf g_out;
+static const char *g_hostname;      /* /etc/hostname; 0: there is none */
 static int g_stays = -1;
 
 int64_t init_test_call(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3) {
@@ -35,8 +38,22 @@ int64_t init_test_call(int64_t nr, uint64_t a1, uint64_t a2, uint64_t a3) {
     }
     switch (nr) {
         case SYS_open:
+            if (strcmp((const char *)(uintptr_t)a1, "/etc/hostname") == 0) {
+                return g_hostname ? 6 : -2;
+            }
             return 5;
+        case SYS_sethostname:
+            K.named = a2;
+            memcpy(K.name, (const void *)(uintptr_t)a1, a2 < sizeof(K.name) ? a2 : sizeof(K.name));
+            return 0;
         case SYS_read: {
+            if (a1 == 6) {
+                size_t n = strlen(g_hostname);
+
+                n = n < a3 ? n : a3;
+                memcpy((void *)(uintptr_t)a2, g_hostname, n);
+                return (int64_t)n;
+            }
             size_t left = strlen(K.text) - K.read;
 
             left = left < a3 ? left : a3;
@@ -135,6 +152,18 @@ int main(void) {
 
     r = run("a /bin/a 2 0\nb /bin/b 0 0\n", 0, 0);
     NEED(r == 2 && K.forks == 2 && said("SVC_START") == 2 && !said("FAILED"), "two services, started once each");
+
+    NEED(K.named == 0, "no /etc/hostname, no name given");
+    g_hostname = "studio-1 \nanother\n";
+    r = run("a /bin/a 2 0\n", 0, 0);
+    NEED(r == 2 && K.forks == 1 && K.named == 8 && memcmp(K.name, "studio-1", 8) == 0, "its first line names the computer");
+    g_hostname = "\n";
+    (void)run("a /bin/a 2 0\n", 0, 0);
+    NEED(K.named == 0, "an empty line does not");
+    g_hostname = "0123456789012345678901234567890123456789012345678901234567890123456789";
+    (void)run("a /bin/a 2 0\n", 0, 0);
+    NEED(K.named == 64, "and no name is longer than the kernel keeps");
+    g_hostname = 0;
 
     r = run("a /bin/a 2 0 -l  \t \nb /bin/b 2 0 -x # why\nc /bin/c 2 0 one two\nd /bin/d 2 0", 0, 0);
     NEED(r == 2 && K.forks == 3 && is_service(0, "a", "-l") && is_service(1, "b", "-x") &&

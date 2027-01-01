@@ -27,7 +27,7 @@ PASSWORD = "firstboot1"
 # QEMU's sendkey names keys by where they are on a US keyboard, and the
 # machine's keyboard is Italian since 2026-11-25: '-' is the key a US
 # keyboard calls slash. Letters and digits are where they were.
-KEYS = {" ": "spc", "\n": "ret", "-": "slash", ">": "shift-less"}
+KEYS = {" ": "spc", "\n": "ret", "-": "slash", ">": "shift-less", "/": "shift-7"}
 KEYS.update((c, "shift-" + c.lower()) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
@@ -217,10 +217,10 @@ def run(image, tmp):
     finally:
         m.cut_power()     # no shutdown: what fsync promised is what survives
 
-    for how in ("off", "restart", "button"):
+    for how, computer in (("off", "giano"), ("restart", "studio-1"), ("button", "studio-1")):
         m = Machine(disk, tmp)
         try:
-            m.expect("giano login: ")
+            m.expect(computer + " login: ")
             if "New password" in m.text:
                 raise RuntimeError("a later boot asked for a password again")
             m.type("root\n")
@@ -230,6 +230,9 @@ def run(image, tmp):
             m.type("id -u\n")
             m.expect("ring3): 0\n")
             m.expect("#\x1b[0m ")
+            if how == "off":        # the name it has from the next boot on (M-366)
+                m.type("echo studio-1 > /etc/hostname\n")
+                m.expect("#\x1b[0m ")
             m.ends(how)
         finally:
             m.cut_power()

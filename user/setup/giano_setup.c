@@ -217,6 +217,18 @@ static const char *bad_name(const char *n) {
            : strcmp(n, "root") == 0 ? "root is there already." : 0;
 }
 
+/* A name a network takes too: letters, digits and dashes (RFC 1123). */
+static const char *bad_computer(const char *n) {
+    size_t i;
+
+    for (i = 0; n[i]; i++) {
+        if (!((n[i] >= 'a' && n[i] <= 'z') || isdigit((unsigned char)n[i]) || n[i] == '-')) {
+            return "Small letters, digits and - only.";
+        }
+    }
+    return i > 32 ? "At most 32 characters." : n[0] == '-' || n[i - 1] == '-' ? "Not a - at either end." : 0;
+}
+
 static int ask_hash(const char *who, char *hash, size_t cap) {
     char one[128], two[128], prompt[80];
     int ok = 0;
@@ -259,10 +271,14 @@ static int put(const char *name, const char *text, mode_t mode) {
     return close(fd) == 0 && ok;
 }
 
-static int write_answers(const char *user, const char *root_hash, const char *user_hash) {
+static int write_answers(const char *user, const char *root_hash, const char *user_hash, const char *computer) {
     char text[640];
 
     if (mkdir(SETUP_ANSWERS, 0700) != 0 && errno != EEXIST) {
+        return 0;
+    }
+    snprintf(text, sizeof(text), "%s\n", computer);
+    if (!put("hostname", text, 0644)) {
         return 0;
     }
     snprintf(text, sizeof(text),
@@ -282,6 +298,7 @@ static int write_answers(const char *user, const char *root_hash, const char *us
 }
 
 static void forget_answers(void) {
+    (void)unlink(SETUP_ANSWERS "/hostname");
     (void)unlink(SETUP_ANSWERS "/passwd");
     (void)unlink(SETUP_ANSWERS "/group");
     (void)unlink(SETUP_ANSWERS "/shadow");
@@ -451,7 +468,7 @@ static int reinstall(const disk_t *disk) {
 }
 
 int main(void) {
-    char user[40], root_hash[160], user_hash[160], line[64];
+    char user[40], computer[40], root_hash[160], user_hash[160], line[64];
     const disk_t *disk;
     const char *wrong;
     int ok, none = 0;
@@ -498,17 +515,31 @@ int main(void) {
     if (!ask_hash(user, user_hash, sizeof(user_hash))) {
         return 0;
     }
-    title(4, "Summary");
-    printf("   Disk    %s, %llu GB: %s\n   User    %s\n   System  Giano OS, with room beside it for its next version\n\n"
+    title(4, "This computer");
+    printf("The name it goes by, on a network too. Enter alone for giano.\n");
+    do {
+        if (!ask("Computer: ", computer, sizeof(computer))) {
+            return 0;
+        }
+        if (!computer[0]) {
+            strcpy(computer, "giano");
+        }
+        wrong = bad_computer(computer);
+        if (wrong) {
+            printf("%s\n", wrong);
+        }
+    } while (wrong);
+    title(5, "Summary");
+    printf("   Disk    %s, %llu GB: %s\n   User    %s\n   Name    %s\n   System  Giano OS, with room beside it for its next version\n\n"
            WARN "Everything on %s will be erased." PLAIN "\n",
-           disk->name, (unsigned long long)(disk->bytes >> 30), disk->holds, user, disk->name);
+           disk->name, (unsigned long long)(disk->bytes >> 30), disk->holds, user, computer, disk->name);
     snprintf(line, sizeof(line), "Type %s to install, anything else to start over: ", disk->name);
     if (!ask(line, line, sizeof(line)) || strcmp(line, disk->name) != 0) {
         printf("Nothing was written.\n");
         return 0;
     }
-    title(5, "Installing");
-    ok = write_answers(user, root_hash, user_hash);
+    title(6, "Installing");
+    ok = write_answers(user, root_hash, user_hash, computer);
     if (!ok) {
         printf(WARN "The answers could not be kept: %s." PLAIN "\n", strerror(errno));
     } else {
