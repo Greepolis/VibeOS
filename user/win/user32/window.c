@@ -13,6 +13,7 @@
  * its handle after every call out, and never kept across one. */
 
 #include "vibeos_window.h"
+#include "vibeos_cp1252.h"
 #include "vibeos_con_input.h"   /* which character a key makes */
 
 #define SLOTS      4096u         /* windows a process may have; Windows gives 10,000 */
@@ -135,22 +136,15 @@ static int same_name(const wch *a, const wch *b) {
     return fold(*a) == fold(*b);
 }
 
-/* Windows-1252's block from 0x80 to 0x9F; everything else is Latin-1's own number. */
-static const wch g_cp1252[32] = {
-    0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D, 0x017D, 0x8F,
-    0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178};
-
-static wch to_wide(uint8_t c) {
-    return c >= 0x80u && c < 0xA0u ? g_cp1252[c - 0x80u] : c;
-}
+static wch to_wide(uint8_t c) { return vibeos_cp1252(c); }
 
 static uint8_t to_ansi(wch c) {
     if (c < 0x80u || (c >= 0xA0u && c < 0x100u)) {
         return (uint8_t)c;
     }
-    for (uint32_t i = 0; i < 32u; i++) {
-        if (g_cp1252[i] == c) {
-            return (uint8_t)(0x80u + i);
+    for (uint32_t i = 0x80u; i < 0xA0u; i++) {
+        if (vibeos_cp1252((uint8_t)i) == c) {
+            return (uint8_t)i;
         }
     }
     return '?';
@@ -800,6 +794,9 @@ static int send(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int wide, i
         ok = s->done;
         *result = s->result;
         s->from = NULL;
+        if (!ok) {               /* lp may be the asker's own stack: nobody is to get it any more */
+            s->wnd = 0;
+        }
         sent_put(s);
     }
     uh_unlock();
@@ -850,7 +847,7 @@ int64_t SendMessageW(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) { retu
 
 static int64_t send_timeout(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, uint32_t flags, uint32_t ms,
                             uint64_t *result, int wide) {
-    int64_t r;
+    int64_t r = 0;
     int ok = send(wnd, msg, wp, lp, wide, 1, flags, ms, &r);
 
     if (result) {
@@ -1624,6 +1621,7 @@ static uint64_t create_window(ucreate_t *c, int wide) {
     urect_t r;
     cls_t *k;
 
+    /* Its class and where it belongs, under the lock; nothing of it exists until both are good. */
     place_new(c, !(style & (WS_CHILD | WS_POPUP)));
     uh_lock();
     q = my_queue();
@@ -1676,6 +1674,7 @@ static uint64_t create_window(ucreate_t *c, int wide) {
     min_max(w, &mm);
     uh_unlock();
 
+    /* From here its procedure is asked, in Windows' order, and may destroy it at any of these. */
     if ((style & WS_THICKFRAME) || !(style & (WS_POPUP | WS_CHILD))) {
         (void)SendMessageW(wnd, WM_GETMINMAXINFO, 0, (int64_t)(intptr_t)&mm);
         c->cx = clamp(c->cx, mm.min_track.x, mm.max_track.x);
@@ -1711,6 +1710,7 @@ static uint64_t create_window(ucreate_t *c, int wide) {
     if (!user_is_window(wnd)) {
         return 0;                /* it destroyed itself in WM_CREATE */
     }
+    /* A top-level window hears where it is when it is shown; a child at once, and its parent of it. */
     if (style & WS_CHILD) {
         tell_place(wnd, 1, 1);
         if (!(c->ex & WS_EX_NOPARENTNOTIFY)) {
@@ -2117,6 +2117,7 @@ ubool_t SetWindowPos(uint64_t wnd, uint64_t after, int32_t x, int32_t y, int32_t
     visible = (w->style & WS_VISIBLE) != 0u;
     uh_unlock();
 
+    /* What is asked, which the procedure may change before it is done. */
     p = (uwinpos_t){wnd, after, x, y, cx < 0 ? 0 : cx, cy < 0 ? 0 : cy, flags};
     if (visible) {
         p.flags &= ~SWP_SHOWWINDOW;
@@ -2139,6 +2140,7 @@ ubool_t SetWindowPos(uint64_t wnd, uint64_t after, int32_t x, int32_t y, int32_t
     if (!w) {
         return 0;
     }
+    /* What really changes: a window that only moves takes its client area along, unasked. */
     was = w->r;
     was_client = w->client;
     c = was_client;
@@ -2162,6 +2164,7 @@ ubool_t SetWindowPos(uint64_t wnd, uint64_t after, int32_t x, int32_t y, int32_t
     if (!w) {
         return 0;
     }
+    /* Done, all at once; what follows only tells of it. */
     w->r = r;
     w->client = c;
     if (!(w->style & (WS_MINIMIZE | WS_MAXIMIZE))) {

@@ -136,3 +136,10 @@
         *m = (umsg_t){.wnd = w->self, .msg = WM_PAINT};
         return 1;
     }
+
+### a message nobody waits for any more is still delivered
+--- old
+            s->wnd = 0;
+        }
++++ new
+        }

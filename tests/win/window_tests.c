@@ -398,7 +398,7 @@ static void queue(void) {
 
         g_n = 0;
         CHECK(BeginPaint(c, &ps) && ps.paint.left == 5 && ps.paint.bottom == 200 && ps.erase && HEARD(c, WM_ERASEBKGND), "cut to the window, to erase");
-        EndPaint(c, &ps);
+        CHECK(EndPaint(c, &ps), "painted");
     }
     g_n = 0;
     InvalidateRect(c, NULL, 0);
@@ -506,6 +506,8 @@ static void many(void) {
 static uint64_t g_main, g_other;
 static volatile int g_ready;
 
+static volatile int g_late;
+
 static int64_t asks_back(uint64_t w, uint32_t m, uint64_t wp, int64_t lp) {
     if (m == WM_USER + 7) {              /* the asker is waiting, and has to answer this */
         return InSendMessage() ? SendMessageW(g_main, WM_USER, wp + 1, 0) : -1;
@@ -514,6 +516,9 @@ static int64_t asks_back(uint64_t w, uint32_t m, uint64_t wp, int64_t lp) {
         ReplyMessage(55);
         g_last_wp = 1234;
         return 66;
+    }
+    if (m == WM_USER + 10) {
+        g_late++;
     }
     if (m == WM_USER + 9) {
         nanosleep(&(struct timespec){0, 80000000}, NULL);
@@ -553,7 +558,8 @@ static void threads(void) {
     CHECK(SendMessageW(g_other, WM_USER + 7, 10, 0) == 22, "asked, asks back, and answers");
     CHECK(SendMessageW(g_other, WM_USER + 8, 0, 0) == 55, "answers before it is done");
     CHECK(!SendMessageTimeoutW(g_other, WM_USER + 9, 0, 0, 0, 20, &r) && g_err == UERR_TIMEOUT, "is not waited for longer than said");
-    CHECK(SendMessageW(g_other, WM_USER + 7, 20, 0) == 42, "and is still there afterwards");
+    CHECK(!SendMessageTimeoutW(g_other, WM_USER + 10, 0, 0, 0, 1, &r) && r == 0, "nor is what it has not begun");
+    CHECK(SendMessageW(g_other, WM_USER + 7, 20, 0) == 42 && g_late == 0, "which it never gets, and is still there");
     CHECK(SendNotifyMessageW(g_other, WM_USER + 7, 1, 0), "told without waiting");
     for (int i = 0; i < 50 && g_last_wp != 2u; i++) {
         nanosleep(&(struct timespec){0, 2000000}, NULL);
