@@ -13,6 +13,7 @@
  * its handle after every call out, and never kept across one. */
 
 #include "vibeos_window.h"
+#include "vibeos_screen.h"
 #include "vibeos_cp1252.h"
 #include "vibeos_con_input.h"   /* which character a key makes */
 
@@ -49,6 +50,7 @@ typedef struct win {
     urect_t r, client;           /* in the parent's client area; the desktop's is the screen */
     urect_t dirty, normal;
     wch *text;
+    us_t *on;                    /* as the compositor has it, when it is top-level and shown */
     uint32_t text_len;
     uint8_t wide, erase, need_size, destroying, painted_erase;
     uint32_t extra_len;
@@ -58,6 +60,7 @@ typedef struct win {
 typedef struct post {
     struct post *next;
     umsg_t m;
+    int8_t key;                  /* the keyboard's own: 1 down, -1 up */
 } post_t;
 
 typedef struct sent {
@@ -67,7 +70,7 @@ typedef struct sent {
     uint32_t msg;
     uint64_t wp;
     int64_t lp, result;
-    uint8_t wide, done, refs;
+    uint8_t wide, done, refs, screen;   /* screen: this file's own, SCREEN_ */
 } sent_t;
 
 typedef struct utimer {
@@ -92,6 +95,8 @@ typedef struct queue {
     uint32_t last_time;
     upoint_t last_pt;
     uint8_t keys[256];
+    umsg_t held;                 /* the key that is down, said again at `again`; no window: none */
+    uint32_t again;
 } queue_t;
 
 static win_t *g_win[SLOTS];
@@ -101,12 +106,19 @@ static cls_t *g_classes;
 static queue_t *g_queues;
 static wch *g_atoms[ATOMS];
 static int32_t g_cascade;
+static upoint_t g_size = {USER_SCREEN_W, USER_SCREEN_H}, g_cursor;
+static uint8_t g_keys[256];      /* down in the high bit, a lock's state in the low */
+static int32_t g_rate = 25, g_delay = 600;
+static uint64_t g_under;         /* the top-level window the pointer is in */
+static uint64_t g_keyed;         /* and the one the keyboard is */
+static uint32_t g_buttons;       /* MK_ as messages have them */
 
 int64_t DefWindowProcW(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp);
 int64_t SendMessageW(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp);
 ubool_t PostMessageW(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp);
 ubool_t DestroyWindow(uint64_t wnd);
 ubool_t ShowWindow(uint64_t wnd, int32_t cmd);
+static uint64_t set_active(uint64_t wnd);
 uint64_t SetFocus(uint64_t wnd);
 ubool_t KillTimer(uint64_t wnd, uint64_t id);
 ubool_t SetWindowPos(uint64_t wnd, uint64_t after, int32_t x, int32_t y, int32_t cx, int32_t cy, uint32_t flags);
@@ -713,6 +725,10 @@ static void sent_put(sent_t *s) {
 }
 
 /* What other threads sent this one. Called and left with the lock held. */
+static void screen_told(const sent_t *s);
+#define SCREEN_ASKED 0x80010000u   /* no program sends it: a message has 16 bits, or is registered below this */
+#define SCREEN_FOCUS 0x80010001u
+
 static void answer_sent(queue_t *q) {
     sent_t *s, *before;
     int64_t r;
@@ -722,7 +738,12 @@ static void answer_sent(queue_t *q) {
         before = q->answering;
         q->answering = s;
         uh_unlock();
-        r = call_proc(s->wnd, s->msg, s->wp, s->lp, s->wide);
+        r = 0;
+        if (s->screen) {
+            screen_told(s);
+        } else {
+            r = call_proc(s->wnd, s->msg, s->wp, s->lp, s->wide);
+        }
         uh_lock();
         q->answering = before;
         if (!s->done) {
@@ -1085,6 +1106,35 @@ static win_t *to_paint(win_t *w, const queue_t *q, uint64_t filter) {
     return NULL;
 }
 
+/* GetKeyState answers as of the last key the thread took, not as the keyboard is. */
+static void key_taken(queue_t *q, const post_t *p) {
+    static const uint8_t both[3] = {0x10, 0x11, 0x12};
+    const uint32_t vk = (uint32_t)p->m.wp & 0xFFu;
+
+    if (!p->key) {
+        return;                  /* a program's own message moves no key */
+    }
+    for (uint32_t i = 0; i < 2u; i++) {
+        uint32_t k = vk;
+
+        if (i) {                 /* and the side of it */
+            uint32_t right = (p->m.lp & 0x1000000) != 0 || (vk == 0x10u && ((p->m.lp >> 16) & 0xFF) == 0x36);
+
+            if (vk < both[0] || vk > both[2]) {
+                break;
+            }
+            k = 0xA0u + (vk - 0x10u) * 2u + right;
+        }
+        if (p->key < 0) {
+            q->keys[k] &= 0x7Fu;
+        } else {
+            q->keys[k] = (uint8_t)((q->keys[k] & 0x80u) ? q->keys[k] : (q->keys[k] ^ 1u) | 0x80u);
+        }
+    }
+    q->keys[0x14] = (uint8_t)((q->keys[0x14] & 0x80u) | (g_keys[0x14] & 1u));   /* the compositor's word */
+    q->keys[0x90] = (uint8_t)((q->keys[0x90] & 0x80u) | (g_keys[0x90] & 1u));
+}
+
 /* The next message of this thread, in Windows' order: what was sent is answered first and
  * never seen; then what was posted, the end, a window to paint, a timer. `next` is how long
  * until the first timer, when there is nothing. Called and left with the lock held. */
@@ -1101,6 +1151,7 @@ static int take(queue_t *q, umsg_t *m, uint64_t filter, uint32_t lo, uint32_t hi
         if (wanted(p->m.msg, lo, hi) && for_window(filter, p->m.wnd)) {
             *m = p->m;
             if (remove) {
+                key_taken(q, p);
                 *at = p->next;
                 if (q->post_end == &p->next) {
                     q->post_end = at;
@@ -1123,6 +1174,19 @@ static int take(queue_t *q, umsg_t *m, uint64_t filter, uint32_t lo, uint32_t hi
         q->quit = remove ? 0 : 1;
         return 1;
     }
+    if (q->held.wnd && (!look(q->held.wnd) || g_rate <= 0)) {
+        q->held.wnd = 0;
+    }
+    if (q->held.wnd && wanted(q->held.msg, lo, hi) && for_window(filter, q->held.wnd)) {
+        if ((int32_t)(now - q->again) >= 0) {
+            *m = q->held;
+            m->time = now;
+            m->pt = q->last_pt;
+            q->again = remove ? now + 1000u / (uint32_t)g_rate : q->again;
+            return 1;
+        }
+        *next = q->again - now;
+    }
     if (wanted(WM_PAINT, lo, hi) && (w = to_paint(look(USER_DESKTOP)->child, q, filter)) != NULL) {
         m->wnd = w->self;
         m->msg = WM_PAINT;
@@ -1143,7 +1207,7 @@ static int take(queue_t *q, umsg_t *m, uint64_t filter, uint32_t lo, uint32_t hi
         }
         return 1;
     }
-    if (first) {
+    if (first && first->due - now < *next) {
         *next = first->due - now;
     }
     return 0;
@@ -1168,6 +1232,7 @@ static int32_t get_message(umsg_t *m, uint64_t wnd, uint32_t lo, uint32_t hi, in
     }
     while (!(got = take(q, m, wnd, lo, hi, remove, &next)) && wait) {
         uh_unlock();
+        uh_idle();
         uh_wait(q->ev, next);
         uh_lock();
     }
@@ -1349,6 +1414,26 @@ static void dirty_all(win_t *w) {
     }
 }
 
+static int apart(const urect_t *a, const urect_t *b) {
+    return a->left >= b->right || b->left >= a->right || a->top >= b->bottom || b->top >= a->bottom;
+}
+
+/* A child was at `r`, and its parent's picture is to be drawn again there. */
+static void uncover(const win_t *w, const urect_t *r) {
+    win_t *p = w->parent;
+
+    if (!p || p->self == USER_DESKTOP || !root_of(p)->on) {
+        return;
+    }
+    add_dirty(p, r);
+    p->erase = 1;
+    for (win_t *c = p->child; c; c = c->next) {
+        if (c != w && (c->style & WS_VISIBLE) && !apart(&c->r, r)) {
+            dirty_all(c);
+        }
+    }
+}
+
 /* One rectangle stands for the region: what is repainted is never less, and can be more. */
 ubool_t InvalidateRect(uint64_t wnd, const urect_t *r, ubool_t erase) {
     win_t *w = lock_win(wnd ? wnd : USER_DESKTOP);
@@ -1363,6 +1448,11 @@ ubool_t InvalidateRect(uint64_t wnd, const urect_t *r, ubool_t erase) {
     } else if (w->parent) {
         add_dirty(w, r);
         w->erase |= erase != 0;
+        for (win_t *c = (w->style & WS_CLIPCHILDREN) || !root_of(w)->on ? NULL : w->child; c; c = c->next) {
+            if ((c->style & WS_VISIBLE) && (!r || !apart(&c->r, r))) {
+                dirty_all(c);    /* it is about to be drawn over */
+            }
+        }
     }
     uh_unlock();
     return 1;
@@ -1400,7 +1490,7 @@ ubool_t GetUpdateRect(uint64_t wnd, urect_t *r, ubool_t erase) {
     }
     uh_unlock();
     if (now) {
-        uint64_t dc = uh_dc(wnd);
+        uint64_t dc = uh_dc(wnd, r);
 
         (void)SendMessageW(wnd, WM_ERASEBKGND, dc, 0);
         uh_dc_done(wnd, dc);
@@ -1464,7 +1554,7 @@ uint64_t BeginPaint(uint64_t wnd, upaint_t *ps) {
     w->dirty = (urect_t){0, 0, 0, 0};
     w->erase = 0;
     uh_unlock();
-    ps->dc = uh_dc(wnd);
+    ps->dc = uh_dc(wnd, &ps->paint);
     ps->erase = erase && !SendMessageW(wnd, WM_ERASEBKGND, ps->dc, 0);
     return ps->dc;
 }
@@ -1474,6 +1564,450 @@ ubool_t EndPaint(uint64_t wnd, const upaint_t *ps) {
         uh_dc_done(wnd, ps->dc);
     }
     return 1;
+}
+
+/* ---- on the screen ------------------------------------------------------------------------- */
+
+/* A window of the desktop's that is shown has a surface, and no other has. Under the lock,
+ * after anything that may change which it is, or its size. */
+static void on_screen(win_t *w) {
+    const uint32_t size = w->style & (WS_MINIMIZE | WS_MAXIMIZE);
+    const int32_t cw = w->client.right - w->client.left, ch = w->client.bottom - w->client.top;
+
+    if (!w->parent || w->parent->self != USER_DESKTOP || !(w->style & WS_VISIBLE)) {
+        us_free(w->on);
+        w->on = NULL;
+        return;
+    }
+    if (!w->on) {
+        w->on = us_new(w->self, w->text, cw, ch, (w->style & WS_CAPTION) == WS_CAPTION, (w->style & WS_THICKFRAME) != 0u,
+                       w->owner ? w->owner->on : NULL);
+    } else if (!(size & WS_MINIMIZE)) {
+        us_resize(w->on, cw, ch);
+    }
+    if (w->on) {
+        us_state(w->on, (size & WS_MINIMIZE) ? US_MINIMIZED : size ? US_MAXIMIZED : US_NORMAL);
+    }
+}
+
+static urect_t meet(urect_t a, urect_t b) {
+    a.left = a.left > b.left ? a.left : b.left;
+    a.top = a.top > b.top ? a.top : b.top;
+    a.right = a.right < b.right ? a.right : b.right;
+    a.bottom = a.bottom < b.bottom ? a.bottom : b.bottom;
+    return a;
+}
+
+static urect_t moved(urect_t r, int32_t x, int32_t y) {
+    return (urect_t){r.left + x, r.top + y, r.right + x, r.bottom + y};
+}
+
+int user_place(uint64_t wnd, uplace_t *p) {
+    win_t *w, *up, *c;
+    uint32_t n = 0;
+    int32_t x = 0, y = 0;
+
+    *p = (uplace_t){0};
+    uh_lock();
+    w = look(wnd);
+    if (!w || !shown(w) || !root_of(w)->on) {
+        uh_unlock();
+        return 0;
+    }
+    for (c = w->child; c; c = c->next) {
+        n++;
+    }
+    for (up = w; up->parent && up->parent->self != USER_DESKTOP; up = up->parent) {
+        for (c = up->parent->child; c != up; c = c->next) {
+            n++;
+        }
+    }
+    p->hidden = n ? uh_alloc(n * sizeof(*p->hidden)) : NULL;
+    if (n && !p->hidden) {
+        uh_unlock();
+        return 0;
+    }
+    p->seen = (urect_t){0, 0, w->client.right - w->client.left, w->client.bottom - w->client.top};
+    for (c = (w->style & WS_CLIPCHILDREN) ? w->child : NULL; c; c = c->next) {
+        if (c->style & WS_VISIBLE) {
+            p->hidden[p->n++] = c->r;
+        }
+    }
+    /* Up to the window of its own, whose client area the picture is. */
+    for (up = w; up->parent && up->parent->self != USER_DESKTOP; up = up->parent) {
+        x += up->client.left;
+        y += up->client.top;
+        p->seen = meet(p->seen, moved((urect_t){0, 0, up->parent->client.right - up->parent->client.left,
+                                                up->parent->client.bottom - up->parent->client.top}, -x, -y));
+        for (c = up->parent->child; c != up; c = c->next) {   /* what is over it */
+            if ((c->style & WS_VISIBLE) && (up->style & WS_CLIPSIBLINGS)) {
+                p->hidden[p->n++] = moved(c->r, -x, -y);
+            }
+        }
+    }
+    p->x = x;
+    p->y = y;
+    p->canvas = us_canvas(up->on);
+    uh_unlock();
+    return p->canvas != NULL;
+}
+
+void user_drawn(uint64_t wnd, void *canvas, int keep) {
+    win_t *w, *up;
+
+    uh_lock();
+    w = look(wnd);
+    up = w ? root_of(w) : NULL;
+    if (up && up->on) {
+        canvas_t *now = us_canvas(up->on);
+
+        if (now == canvas) {     /* a picture of another size is drawn again whole */
+            const upoint_t at = origin(w, 1), from = origin(up, 1);
+            const int32_t x = at.x - from.x, y = at.y - from.y;
+
+            us_touch(up->on, x, y, x + w->client.right - w->client.left, y + w->client.bottom - w->client.top);
+        }
+        canvas_put(now);
+    }
+    if (!keep) {
+        canvas_put(canvas);
+    }
+    uh_unlock();
+}
+
+upoint_t user_screen(void) {
+    upoint_t p;
+
+    uh_lock();
+    p = g_size;
+    uh_unlock();
+    return p;
+}
+
+upoint_t user_cursor(void) {
+    upoint_t p;
+
+    uh_lock();
+    p = g_cursor;
+    uh_unlock();
+    return p;
+}
+
+int user_key_held(int32_t vk) {
+    int k;
+
+    uh_lock();
+    k = vk >= 0 && vk < 256 ? g_keys[vk] : 0;
+    uh_unlock();
+    return k;
+}
+
+void user_screen_size(int32_t w, int32_t h) {
+    win_t *d = look(USER_DESKTOP);
+
+    g_size = (upoint_t){w, h};
+    uh_screen_size(w, h);
+    if (d) {
+        d->r = d->client = (urect_t){0, 0, w, h};
+    }
+}
+
+/* For the window's own thread, before whatever else it does next. */
+static void tell(uint64_t wnd, uint32_t what, uint64_t wp, int64_t lp) {
+    win_t *w = look(wnd);
+    sent_t *s = w && w->q ? uh_alloc(sizeof(*s)) : NULL, **at;
+
+    if (!s) {
+        return;
+    }
+    s->wnd = w->self;
+    s->msg = what;
+    s->wp = wp;
+    s->lp = lp;
+    s->refs = 1;
+    s->screen = 1;
+    for (at = &w->q->sent; *at; at = &(*at)->next) {
+    }
+    *at = s;
+    uh_wake(w->q->ev);
+}
+
+void user_asked(uint64_t wnd, int32_t w, int32_t h, int maximized) {
+    tell(wnd, SCREEN_ASKED, (uint64_t)maximized, (int64_t)((uint64_t)(uint32_t)h << 32 | (uint32_t)w));
+}
+
+void user_focus(uint64_t wnd, int on) {
+    win_t *w = look(wnd);
+
+    if (!on && w && w->q) {
+        w->q->held.wnd = 0;
+    }
+    if (!on) {                   /* what goes up meanwhile is not heard */
+        for (int i = 0; i < 256; i++) {
+            g_keys[i] &= 1u;
+        }
+    }
+    g_keyed = on ? wnd : 0u;
+    tell(wnd, SCREEN_FOCUS, (uint64_t)on, 0);
+}
+
+void user_close(uint64_t wnd) {
+    win_t *w = look(wnd);
+
+    if (w && w->q && !(w->style & WS_DISABLED)) {
+        (void)post_to(w->q, w->self, WM_SYSCOMMAND, 0xF060u, 0);
+    }
+}
+
+void user_locks(int caps, int num) {
+    g_keys[0x14] = (uint8_t)((g_keys[0x14] & 0x80u) | (caps ? 1u : 0u));
+    g_keys[0x90] = (uint8_t)((g_keys[0x90] & 0x80u) | (num ? 1u : 0u));
+}
+
+void user_repeat(int32_t rate, int32_t delay) {
+    g_rate = rate > 1000 ? 1000 : rate;
+    g_delay = delay < 0 ? 0 : delay;
+}
+
+static void screen_told(const sent_t *s) {
+    win_t *w = lock_win(s->wnd);
+    uint32_t flags = SWP_NOZORDER | SWP_NOACTIVATE;
+    uint64_t focus;
+    urect_t r;
+    int iconic;
+
+    if (!w) {
+        return;
+    }
+    iconic = (w->style & WS_MINIMIZE) != 0u;
+    if (s->msg == SCREEN_FOCUS) {
+        focus = w->q->focus;
+        uh_unlock();
+        if (!s->wp) {
+            if (focus) {
+                (void)SetFocus(0);
+            }
+            (void)set_active(0);
+            uh_lock();           /* and down is nothing any more */
+            w = look(s->wnd);
+            for (int i = 0; w && i < 256; i++) {
+                w->q->keys[i] &= 1u;
+            }
+            uh_unlock();
+            return;
+        }
+        if (iconic) {            /* nothing else says that it is back */
+            (void)ShowWindow(s->wnd, 9 /* SW_RESTORE */);
+        }
+        (void)set_active(s->wnd);
+        return;
+    }
+    if (!iconic) {
+        const int32_t cw = (int32_t)(uint32_t)s->lp, ch = (int32_t)(s->lp >> 32);
+
+        r = s->wp || !(w->style & WS_MAXIMIZE) ? w->r : w->normal;
+        if (cw && ch) {          /* the frame is what is around the client area now */
+            r.right = r.left + cw + (w->r.right - w->r.left) - (w->client.right - w->client.left);
+            r.bottom = r.top + ch + (w->r.bottom - w->r.top) - (w->client.bottom - w->client.top);
+        }
+        if (s->wp && !(w->style & WS_MAXIMIZE)) {
+            w->normal = w->r;
+        }
+        if ((s->wp != 0u) != ((w->style & WS_MAXIMIZE) != 0u)) {
+            flags |= SWP_FRAMECHANGED;
+            w->style ^= WS_MAXIMIZE;
+        }
+        uh_unlock();
+        (void)SetWindowPos(s->wnd, 0, r.left, r.top, r.right - r.left, r.bottom - r.top, flags);
+    } else {
+        uh_unlock();
+    }
+    uh_lock();
+    w = look(s->wnd);
+    if (w && w->on) {
+        us_agree(w->on);
+    }
+    uh_unlock();
+}
+
+/* ---- the mouse and the keyboard ---------------------------------------------------------- */
+
+/* The window the pointer is over, down from `w`, whose client area `p` is in and is left in
+ * the one answered's. A window that is disabled lets what is under it have it: its parent. */
+static win_t *under(win_t *w, upoint_t *p) {
+    win_t *c;
+
+    for (c = w->child; c; c = c->next) {
+        if ((c->style & WS_VISIBLE) && !(c->style & WS_DISABLED) && p->x >= c->r.left && p->x < c->r.right &&
+            p->y >= c->r.top && p->y < c->r.bottom) {
+            p->x -= c->client.left;
+            p->y -= c->client.top;
+            return under(c, p);
+        }
+    }
+    return w;
+}
+
+/* Whom a mouse message is for, and where in it. */
+static win_t *mouse_for(upoint_t *p) {
+    win_t *w = look(g_under), *held;
+    upoint_t at;
+
+    if (!w || !w->q) {
+        return NULL;
+    }
+    held = w->q->capture ? look(w->q->capture) : NULL;
+    if (held) {
+        at = origin(held, 1);
+        *p = (upoint_t){g_cursor.x - at.x, g_cursor.y - at.y};
+        return held;
+    }
+    at = origin(w, 1);
+    *p = (upoint_t){g_cursor.x - at.x, g_cursor.y - at.y};
+    return (w->style & WS_DISABLED) ? NULL : under(w, p);
+}
+
+static int64_t point_lparam(upoint_t p) { return (int64_t)(((uint32_t)p.x & 0xFFFFu) | (uint32_t)p.y << 16); }
+
+void user_pointer(uint64_t wnd, int32_t x, int32_t y) {
+    post_t *last, **at;
+    upoint_t o, p;
+    win_t *w = wnd ? look(wnd) : NULL;
+
+    g_under = wnd;
+    if (!w || !w->q) {
+        return;
+    }
+    o = origin(w, 1);
+    g_cursor = w->q->last_pt = (upoint_t){o.x + x, o.y + y};
+    w = mouse_for(&p);
+    if (!w) {
+        return;
+    }
+    w->q->last_pt = g_cursor;
+    for (last = NULL, at = &w->q->post; *at; at = &(*at)->next) {
+        last = *at;
+    }
+    if (last && last->m.msg == WM_MOUSEMOVE && last->m.wnd == w->self) {   /* only where it is now counts */
+        last->m.wp = g_buttons;
+        last->m.lp = point_lparam(p);
+        last->m.pt = g_cursor;
+        last->m.time = uh_now();
+        return;
+    }
+    (void)post_to(w->q, w->self, WM_MOUSEMOVE, g_buttons, point_lparam(p));
+}
+
+void user_button(uint32_t code, int down) {
+    static const struct { uint32_t vk, mk, msg, extra; } b[5] = {
+        {1, 1, WM_LBUTTONDOWN, 0}, {2, 2, WM_LBUTTONDOWN + 3u, 0}, {4, 0x10, WM_LBUTTONDOWN + 6u, 0},
+        {5, 0x20, 0x20Bu, 0x10000u}, {6, 0x40, 0x20Bu, 0x20000u}};
+    static struct { uint64_t wnd; uint32_t i, time; upoint_t at; } was;
+    const uint32_t i = code - 0x110u;   /* left, right, middle and the two at the side */
+    uint32_t msg, now = uh_now();
+    upoint_t p;
+    win_t *w;
+
+    if (i >= 5u) {
+        return;
+    }
+    g_buttons = down ? g_buttons | b[i].mk : g_buttons & ~b[i].mk;
+    g_keys[b[i].vk] = (uint8_t)((g_keys[b[i].vk] & 1u) | (down ? 0x80u : 0u));
+    w = mouse_for(&p);
+    if (!w) {
+        return;
+    }
+    w->q->keys[b[i].vk] = g_keys[b[i].vk];
+    msg = b[i].msg + (down ? 0u : 1u);
+    if (down) {
+        int32_t dx = g_cursor.x - was.at.x, dy = g_cursor.y - was.at.y;
+
+        if (was.wnd == w->self && was.i == i && now - was.time <= 500u && dx > -3 && dx < 3 && dy > -3 && dy < 3) {
+            msg += w->cls && (w->cls->c.style & CS_DBLCLKS) ? 2u : 0u;
+            was.wnd = 0;         /* a third is a first again */
+        } else {
+            was.wnd = w->self;
+            was.i = i;
+            was.time = now;
+            was.at = g_cursor;
+        }
+    }
+    (void)post_to(w->q, w->self, msg, g_buttons | b[i].extra, point_lparam(p));
+}
+
+void user_wheel(int32_t delta, int sideways) {
+    upoint_t p;
+    win_t *w = mouse_for(&p);
+
+    if (w && delta) {
+        (void)post_to(w->q, w->self, sideways ? WM_MOUSEHWHEEL : WM_MOUSEWHEEL,
+                      g_buttons | (((uint32_t)(sideways ? -delta : delta) & 0xFFFFu) << 16), point_lparam(g_cursor));
+    }
+}
+
+/* Linux's number of a key is the scan code of a PC's first 88, by design; the others are
+ * those with E0 in front. What a key is called is the en-US keyboard's, as everywhere here. */
+static uint32_t key_of(uint32_t code, uint32_t *scan, int num) {
+    static const uint8_t vk[89] = {
+        0, 0x1B, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 0xBD, 0xBB, 8, 9, 'Q', 'W', 'E', 'R', 'T', 'Y', 'U',
+        'I', 'O', 'P', 0xDB, 0xDD, 13, 0x11, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 0xBA, 0xDE, 0xC0, 0x10, 0xDC,
+        'Z', 'X', 'C', 'V', 'B', 'N', 'M', 0xBC, 0xBE, 0xBF, 0x10, 0x6A, 0x12, 0x20, 0x14, 0x70, 0x71, 0x72, 0x73, 0x74,
+        0x75, 0x76, 0x77, 0x78, 0x79, 0x90, 0x91, 0x24, 0x26, 0x21, 0x6D, 0x25, 0x0C, 0x27, 0x6B, 0x23, 0x28, 0x22,
+        0x2D, 0x2E, 0, 0, 0xE2, 0x7A, 0x7B};
+    static const uint8_t pad[13] = {0x67, 0x68, 0x69, 0x6D, 0x64, 0x65, 0x66, 0x6B, 0x61, 0x62, 0x63, 0x60, 0x6E};
+    static const struct { uint8_t code, scan, vk; } far[] = {
+        {96, 0x1C, 13}, {97, 0x1D, 0x11}, {98, 0x35, 0x6F}, {99, 0x37, 0x2C}, {100, 0x38, 0x12}, {102, 0x47, 0x24},
+        {103, 0x48, 0x26}, {104, 0x49, 0x21}, {105, 0x4B, 0x25}, {106, 0x4D, 0x27}, {107, 0x4F, 0x23}, {108, 0x50, 0x28},
+        {109, 0x51, 0x22}, {110, 0x52, 0x2D}, {111, 0x53, 0x2E}, {119, 0x45, 0x13}, {125, 0x5B, 0x5B}, {126, 0x5C, 0x5C},
+        {127, 0x5D, 0x5D}};
+
+    if (code < 89u) {
+        *scan = code;
+        return num && code >= 71u && code <= 83u ? pad[code - 71u] : vk[code];
+    }
+    for (size_t i = 0; i < sizeof(far) / sizeof(far[0]); i++) {
+        if (far[i].code == code) {
+            *scan = far[i].scan | 0x100u;
+            return far[i].vk;
+        }
+    }
+    return 0;
+}
+
+void user_key(uint32_t code, int down) {
+    uint32_t scan = 0, vk = key_of(code, &scan, g_keys[0x90] & 1u), msg;
+    const win_t *w = look(g_keyed);
+    queue_t *q = w ? w->q : NULL;
+    int alt, sys, before;
+    uint64_t lp, to;
+
+    if (!vk) {
+        return;
+    }
+    before = (g_keys[vk] & 0x80u) != 0u;
+    g_keys[vk] = (uint8_t)((g_keys[vk] & 1u) | (down ? 0x80u : 0u));
+    to = q ? (q->focus ? q->focus : q->active) : 0u;
+    if (!to) {
+        return;
+    }
+    alt = (g_keys[0x12] & 0x80u) != 0u;
+    sys = (alt && !(g_keys[0x11] & 0x80u)) || vk == 0x12u || !q->focus;
+    msg = (down ? WM_KEYDOWN : WM_KEYUP) + (sys ? 4u : 0u);
+    lp = 1u | (uint64_t)scan << 16 | (alt ? 1ull << 29 : 0u) | (before ? 1ull << 30 : 0u) | (down ? 0u : 1ull << 31);
+    if (post_to(q, to, msg, vk, (int64_t)lp)) {
+        post_t *p = q->post;
+
+        while (p->next) {
+            p = p->next;
+        }
+        p->key = down ? 1 : -1;
+    }
+    if (down && g_rate > 0) {
+        q->held = (umsg_t){.wnd = to, .msg = msg, .wp = vk, .lp = (int64_t)(lp | 1ull << 30)};
+        q->again = uh_now() + (uint32_t)g_delay;
+    } else if (!down && q->held.wp == vk) {
+        q->held.wnd = 0;
+    }
 }
 
 /* ---- making a window ------------------------------------------------------------------------ */
@@ -1495,10 +2029,10 @@ static void min_max(const win_t *w, uminmax_t *m) {
     urect_t by;
 
     frame_of(w->style, w->ex, 0, &by);
-    *m = (uminmax_t){.max_size = {USER_SCREEN_W + by.left + by.right, USER_SCREEN_H + by.left + by.bottom},
+    *m = (uminmax_t){.max_size = {g_size.x + by.left + by.right, g_size.y + by.left + by.bottom},
                      .max_pos = {-by.left, -by.left},
                      .min_track = {(w->style & WS_CAPTION) == WS_CAPTION ? 136 : 2 * by.left, by.top + by.bottom},
-                     .max_track = {USER_SCREEN_W + 12, USER_SCREEN_H + 12}};
+                     .max_track = {g_size.x + 12, g_size.y + 12}};
 }
 
 static int32_t clamp(int32_t v, int32_t lo, int32_t hi) {
@@ -1548,6 +2082,10 @@ static void free_win(win_t *w) {
             g_win[k]->owner = NULL;
         }
     }
+    us_free(w->on);
+    if (w->style & WS_VISIBLE) {
+        uncover(w, &w->r);
+    }
     unlink_win(w);
     g_win[i] = NULL;
     if (w->cls) {
@@ -1584,7 +2122,7 @@ ubool_t user_start(void) {
     d = new_win(0);
     if (d) {
         d->style = WS_VISIBLE | WS_POPUP | WS_CLIPSIBLINGS;
-        d->r = d->client = (urect_t){0, 0, USER_SCREEN_W, USER_SCREEN_H};
+        d->r = d->client = (urect_t){0, 0, g_size.x, g_size.y};
         d->proc = DefWindowProcW;
         d->wide = 1;
     }
@@ -1602,8 +2140,8 @@ static void place_new(ucreate_t *c, int free_place) {
     if (c->cx == CW_USEDEFAULT) {
         c->cx = c->cy = 0;
         if (free_place) {
-            c->cx = USER_SCREEN_W * 3 / 4;
-            c->cy = USER_SCREEN_H * 3 / 4;
+            c->cx = g_size.x * 3 / 4;
+            c->cy = g_size.y * 3 / 4;
         }
     } else if (c->cy == CW_USEDEFAULT) {
         c->cy = 0;
@@ -1621,6 +2159,9 @@ static uint64_t create_window(ucreate_t *c, int wide) {
     urect_t r;
     cls_t *k;
 
+    if (!(style & WS_CHILD) && c->parent != HWND_MESSAGE) {
+        (void)us_start();
+    }
     /* Its class and where it belongs, under the lock; nothing of it exists until both are good. */
     place_new(c, !(style & (WS_CHILD | WS_POPUP)));
     uh_lock();
@@ -2188,6 +2729,14 @@ ubool_t SetWindowPos(uint64_t wnd, uint64_t after, int32_t x, int32_t y, int32_t
         ((p.flags & (SWP_SHOWWINDOW | SWP_FRAMECHANGED)) || !(p.flags & SWP_NOSIZE)) && (w->style & WS_VISIBLE)) {
         dirty_all(w);
     }
+    if (!(p.flags & SWP_NOREDRAW) && (!same_rect(&r, &was) || !(p.flags & SWP_NOZORDER) || (p.flags & SWP_HIDEWINDOW)) &&
+        w->parent && w->parent->self != USER_DESKTOP && root_of(w)->on) {
+        uncover(w, &was);
+        if (w->style & WS_VISIBLE) {
+            dirty_all(w);
+        }
+    }
+    on_screen(w);
     child = (w->style & WS_CHILD) != 0u;
     uh_unlock();
     if (c.right - c.left == was_client.right - was_client.left && c.bottom - c.top == was_client.bottom - was_client.top) {
@@ -2454,6 +3003,7 @@ uint64_t SetParent(uint64_t wnd, uint64_t parent) {
     unlink_win(w);
     w->parent = p;
     link_win(w, 0);
+    on_screen(w);
     uh_unlock();
     if (visible) {
         (void)InvalidateRect(wnd, NULL, 1);
@@ -2907,6 +3457,9 @@ static int64_t set_text(uint64_t wnd, const void *s, int wide) {
         old = w->text;
         w->text = t;
         w->text_len = wlen(t);
+        if (w->on) {
+            us_title(w->on, t);
+        }
     }
     uh_unlock();
     uh_free(old);
@@ -2985,9 +3538,9 @@ static int64_t def_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int
     case WM_ERASEBKGND:          /* 1 when it was: a class without a brush leaves it to the program */
         uh_lock();
         w = look(wnd);
-        got = w && w->cls && w->cls->c.brush;
+        got = w && w->cls ? (int64_t)w->cls->c.brush : 0;
         uh_unlock();
-        return got;
+        return got && uh_erase(wnd, wp, (uint64_t)got);
     case WM_ACTIVATE:
         if ((wp & 0xFFFFu) && !(wp >> 16)) {
             (void)SetFocus(wnd);

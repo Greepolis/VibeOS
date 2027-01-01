@@ -130,6 +130,14 @@ _Static_assert(sizeof(uclass_t) == 72 && sizeof(uclassex_t) == 80 && sizeof(umsg
 #define WM_TIMER             0x0113u
 #define WM_PARENTNOTIFY      0x0210u
 #define WM_CAPTURECHANGED    0x0215u
+#define WM_KEYUP             0x0101u
+#define WM_SYSKEYUP          0x0105u
+#define WM_MOUSEMOVE         0x0200u
+#define WM_LBUTTONDOWN       0x0201u
+#define WM_MOUSEWHEEL        0x020Au
+#define WM_MOUSEHWHEEL       0x020Eu
+#define CS_DBLCLKS           0x0008u
+#define WS_CLIPCHILDREN      0x02000000u
 #define WM_USER              0x0400u
 
 #define WS_POPUP       0x80000000u
@@ -186,13 +194,31 @@ void uh_event_close(uint64_t ev);
 void uh_wake(uint64_t ev);
 void uh_wait(uint64_t ev, uint32_t ms);   /* until woken or ms have passed; ~0 is for ever */
 void uh_error(uint32_t e);
-uint64_t uh_dc(uint64_t wnd);
+uint64_t uh_dc(uint64_t wnd, const urect_t *only);   /* to draw there, and no further than `only` if it is one */
 void uh_dc_done(uint64_t wnd, uint64_t dc);
+int uh_erase(uint64_t wnd, uint64_t dc, uint64_t brush);   /* the client area, with a class's brush */
+void uh_screen_size(int32_t w, int32_t h);
+void uh_idle(void);                  /* this thread is about to wait: what it drew is to be seen */
 
 /* ---- what is not an export ------------------------------------------------------------ */
 
 ubool_t user_start(void);            /* the desktop window; once, before anything else */
 void user_thread_gone(void);         /* the calling thread ends: its windows and its queue go */
 ubool_t user_is_window(uint64_t wnd);
+upoint_t user_screen(void);          /* its size */
+int user_key_held(int32_t vk);       /* as the keyboard is now */
+upoint_t user_cursor(void);
+
+/* Where a window's client area is in its picture and what of it can be seen: `seen`, without
+ * the `n` rectangles of `hidden`, which is the caller's to free. All in the client's own
+ * coordinates; `x` and `y` are where those begin in the picture. Null: nowhere. */
+typedef struct {
+    void *canvas;
+    int32_t x, y;
+    urect_t seen, *hidden;
+    uint32_t n;
+} uplace_t;
+int user_place(uint64_t wnd, uplace_t *p);
+void user_drawn(uint64_t wnd, void *canvas, int keep);   /* show it, and give the picture back */
 
 #endif

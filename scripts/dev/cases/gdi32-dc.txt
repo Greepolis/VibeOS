@@ -6,12 +6,15 @@
 
 ### a saved state shares its region with the one it was made from
 --- old
-    copy->clip = (grgn_t){0, 0, NULL};
+    copy->clip = copy->seen = copy->both = (grgn_t){0, 0, NULL};
+    copy->win = NULL;                /* where it draws is not among what is saved */
     if (!gr_copy(&copy->clip, &dc->clip)) {
         ga_free(copy);
         return 0;
     }
 +++ new
+    copy->seen = copy->both = (grgn_t){0, 0, NULL};
+    copy->win = NULL;
 
 ### a state is restored and those after it are kept
 --- old

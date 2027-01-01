@@ -110,6 +110,8 @@ struct dc {
     uint32_t phase;                  /* how far along its dashes the line at pos is */
     int clipped;                     /* whether there is a region, in device pixels */
     grgn_t clip;
+    gsurf_t *win;                    /* a window's pixels, what of them is seen, and that within clip */
+    grgn_t seen, both;
     dc_t *saved;
     int32_t depth;
 };

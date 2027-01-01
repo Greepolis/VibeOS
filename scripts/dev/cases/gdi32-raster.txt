@@ -98,9 +98,9 @@
 
 ### a copy reads a source past its edge
 --- old
-                if (sx < 0 || sx >= s->w || !(
+                if (sx < s->x0 || sx >= s->w || !(
 +++ new
-                if (sx < 0 || sx > s->w || !(
+                if (sx < s->x0 || sx > s->w || !(
 
 ### a copy turned over is one pixel off
 --- old

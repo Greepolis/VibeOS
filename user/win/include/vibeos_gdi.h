@@ -55,6 +55,7 @@ typedef struct {
     uint32_t mask[3];                /* red, green, blue, past 8 bits */
     uint32_t colours;                /* and to 8 bits, how many pal holds */
     uint32_t pal[256];               /* as COLORREF */
+    int32_t x0, y0;                  /* nothing before these is memory: a window's part that is off its picture */
 } gsurf_t;
 
 int gs_init(gsurf_t *s, void *bits, int32_t w, int32_t h, int32_t stride, uint32_t bpp);   /* the usual masks, black and white */

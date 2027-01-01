@@ -686,18 +686,20 @@ int gr_blt(const gsurf_t *d, const grgn_t *clip, gbox_t to, const gsurf_t *s, gb
         return 1;
     }
     if (s->bits == d->bits) {        /* its own pixels: as they were before the first is written */
-        size_t size = (size_t)(s->stride < 0 ? -(int64_t)s->stride : s->stride) * (size_t)s->h;
-        uint8_t *low = s->stride < 0 ? row_of(s, s->h - 1) : s->bits;
+        const int32_t first = (int32_t)((int64_t)s->x0 * s->bpp / 8), line = (int32_t)(((int64_t)s->w * s->bpp + 7) / 8);
 
-        copy = ga_alloc(size);
+        copy = ga_alloc((size_t)line * (size_t)s->h);
         if (!copy) {
             return 0;
         }
-        for (size_t i = 0; i < size; i++) {
-            copy[i] = low[i];
+        for (int32_t y = s->y0; y < s->h; y++) {   /* a row's own bytes: a window's are among others' */
+            for (int32_t i = first; i < line; i++) {
+                copy[(size_t)y * (size_t)line + (size_t)i] = row_of(s, y)[i];
+            }
         }
         held = *s;
-        held.bits = copy + (s->bits - low);
+        held.bits = copy;
+        held.stride = line;
         s = &held;
     }
     k = ink_of(d, b);
@@ -713,14 +715,14 @@ int gr_blt(const gsurf_t *d, const grgn_t *clip, gbox_t to, const gsurf_t *s, gb
             int64_t sy = upright ? (int64_t)y - whole.t + taking.t : taken((int64_t)y - whole.t, to.h, from.h, from.y);
             uint8_t *row = row_of(d, y);
 
-            if (sy < 0 || sy >= s->h) {
+            if (sy < s->y0 || sy >= s->h) {
                 continue;
             }
             for (int32_t x = r.l; x < r.r; x++) {
                 int64_t sx = level ? (int64_t)x - whole.l + taking.l : taken((int64_t)x - whole.l, to.w, from.w, from.x);
                 uint32_t v, p = 0;
 
-                if (sx < 0 || sx >= s->w || !(uses_pattern(rop) ? ink(d, &k, x, y, &p) : 1)) {
+                if (sx < s->x0 || sx >= s->w || !(uses_pattern(rop) ? ink(d, &k, x, y, &p) : 1)) {
                     continue;
                 }
                 v = gs_get(s, (int32_t)sx, (int32_t)sy);

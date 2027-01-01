@@ -375,14 +375,16 @@ if(VIBEOS_BUILD_TESTS)
 
     if(NOT WIN32)
         # user32's windows and messages (docs/abi/windows.md W9), from the DLL's own file.
-        add_executable(vibeos_window_tests tests/win/window_tests.c user/win/user32/window.c
-            user/win/kernel32/con_input.c)
-        target_include_directories(vibeos_window_tests PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/user/win/include)
-        target_compile_options(vibeos_window_tests PRIVATE -Wall -Werror)
         find_package(Threads REQUIRED)
-        target_link_libraries(vibeos_window_tests PRIVATE Threads::Threads)
-        add_test(NAME vibeos-window-host COMMAND vibeos_window_tests)
+        foreach(t window screen)
+            add_executable(vibeos_${t}_tests tests/win/${t}_tests.c user/win/user32/window.c
+                user/win/user32/screen.c user/win/kernel32/con_input.c)
+            target_include_directories(vibeos_${t}_tests PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/user/win/include)
+            target_compile_options(vibeos_${t}_tests PRIVATE -Wall -Werror)
+            target_link_libraries(vibeos_${t}_tests PRIVATE Threads::Threads)
+            add_test(NAME vibeos-${t}-host COMMAND vibeos_${t}_tests)
+        endforeach()
         # gdi32's regions and pixels against a model, and all of it as a program sees it.
         add_executable(vibeos_raster_tests tests/win/raster_tests.c user/win/gdi32/raster.c kernel/io/font.c)
         add_executable(vibeos_gdi_tests tests/win/gdi_tests.c user/win/gdi32/gdi32.c user/win/gdi32/dc.c
@@ -1587,12 +1589,12 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             OUTPUT "${VIBEOS_WIN_DIR}/user32.dll" "${VIBEOS_WIN_DIR}/libvibeos_user32.a"
             COMMAND "${VIBEOS_MINGW_GCC}" ${VIBEOS_WIN_FLAGS} -shared
                     -o "${VIBEOS_WIN_DIR}/user32.dll"
-                    "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/window.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
+                    "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/window.c" "${VIBEOS_WIN_SRC}/user32/screen.c" "${VIBEOS_WIN_SRC}/user32/paint.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
                     -e vibeos_user32_main -Wl,--image-base=0x8009000000
                     -L${VIBEOS_WIN_DIR} -lntdll -l:libvibeos_gdi32.a
                     -Wl,--out-implib=${VIBEOS_WIN_DIR}/libvibeos_user32.a
-            DEPENDS "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/window.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
-                    "${VIBEOS_WIN_SRC}/include/vibeos_window.h" "${VIBEOS_WIN_SRC}/include/vibeos_con_input.h"
+            DEPENDS "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/window.c" "${VIBEOS_WIN_SRC}/user32/screen.c" "${VIBEOS_WIN_SRC}/user32/paint.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
+                    "${VIBEOS_WIN_SRC}/include/vibeos_screen.h" "${VIBEOS_WIN_SRC}/include/vibeos_window.h" "${VIBEOS_WIN_SRC}/include/vibeos_con_input.h"
                     "${VIBEOS_WIN_SRC}/include/vibeos_cp1252.h"
                     "${VIBEOS_WIN_SRC}/include/vibeos_ntdll.h" "${VIBEOS_WIN_DIR}/libntdll.a"
                     "${VIBEOS_WIN_DIR}/libvibeos_gdi32.a"
@@ -1652,6 +1654,16 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             COMMENT "Building tlsdll.dll with mingw-w64"
             VERBATIM
         )
+        # A program with a window (W9), from mingw's own windows.h.
+        add_custom_command(
+            OUTPUT "${VIBEOS_WIN_DIR}/desk.exe"
+            COMMAND "${VIBEOS_MINGW_GCC}" ${VIBEOS_WIN_FLAGS}
+                    -o "${VIBEOS_WIN_DIR}/desk.exe" "${VIBEOS_WIN_SRC}/desk/desk.c"
+                    -l:libkernel32.a -l:libuser32.a -l:libgdi32.a -e desk_start -Wl,--dynamicbase
+            DEPENDS "${VIBEOS_WIN_SRC}/desk/desk.c"
+            COMMENT "Building desk.exe with mingw-w64"
+            VERBATIM
+        )
         # What calling a function nobody wrote looks like (W2). mingw's import
         # libraries by file name: ld for PE also links against a DLL, and
         # -lkernel32 found the placeholder kernel32.dll in this directory first -
@@ -1692,6 +1704,7 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             DEPENDS "${VIBEOS_WIN_DIR}/shell32.dll"
                     "${VIBEOS_WIN_DIR}/ntdll.dll" "${VIBEOS_WIN_DIR}/msvcrt.dll"
                     "${VIBEOS_WIN_DIR}/hello.exe" "${VIBEOS_WIN_DIR}/stubcall.exe"
+                    "${VIBEOS_WIN_DIR}/desk.exe"
                     "${VIBEOS_WIN_DIR}/tlsdll.dll" "${VIBEOS_WIN_DIR}/winver.exe"
                     "${VIBEOS_WIN_DIR}/kernel32.dll" "${VIBEOS_WIN_DIR}/user32.dll"
                     "${VIBEOS_WIN_DIR}/gdi32.dll" "${VIBEOS_WIN_DIR}/hid.dll"

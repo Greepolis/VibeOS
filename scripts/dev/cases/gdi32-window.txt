@@ -1,0 +1,27 @@
+# gdi32 drawing in a window (user/win/gdi32/dc.c, docs/abi/windows.md W9 step 3), broken;
+# caught by the host test vibeos-gdi-host.
+#
+# Target source: user/win/gdi32/dc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh gdi" python3 scripts/dev/sabotage.py user/win/gdi32/dc.c scripts/dev/cases/gdi32-window.txt
+
+### what is over the window is drawn on
+--- old
+        ok = gr_rect(&one, hidden[i]) && gr_combine(&to, &to, &one, GR_DIFF);
++++ new
+        ok = gr_rect(&one, hidden[i]);
+
+### a program's own region uncovers what is hidden
+--- old
+        t->clip = dc->clipped ? dc->both : dc->seen;
++++ new
+        t->clip = dc->clipped ? dc->clip : dc->seen;
+
+### a restored context draws nowhere
+--- old
+        was->win = dc->win;
++++ new
+
+### what is off the picture is read
+--- old
+    s->x0 = seen->l;
++++ new

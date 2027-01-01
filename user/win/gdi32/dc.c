@@ -4,8 +4,9 @@
 
 #include "gdi.h"
 
-#define SCREEN_W 1024                /* the display user32 describes */
-#define SCREEN_H 768
+static int32_t g_screen_w = 1024, g_screen_h = 768;   /* until user32 knows better */
+#define SCREEN_W g_screen_w
+#define SCREEN_H g_screen_h
 #define SCREEN_MM_W 271              /* at 96 to the inch */
 #define SCREEN_MM_H 203
 
@@ -48,6 +49,9 @@ void gdi_dc_free(dc_t *dc) {
         dc_t *next = dc->saved;
 
         gr_free(&dc->clip);
+        gr_free(&dc->seen);
+        gr_free(&dc->both);
+        ga_free(dc->win);
         ga_free(dc);
         dc = next;
     }
@@ -60,7 +64,8 @@ int32_t SaveDC(uint64_t h) {
         return 0;
     }
     *copy = *dc;
-    copy->clip = (grgn_t){0, 0, NULL};
+    copy->clip = copy->seen = copy->both = (grgn_t){0, 0, NULL};
+    copy->win = NULL;                /* where it draws is not among what is saved */
     if (!gr_copy(&copy->clip, &dc->clip)) {
         ga_free(copy);
         return 0;
@@ -85,6 +90,9 @@ BOOL32 RestoreDC(uint64_t h, int32_t n) {
         dc_t *was = dc->saved;
 
         gr_free(&dc->clip);
+        was->win = dc->win;
+        was->seen = dc->seen;
+        was->both = dc->both;
         *dc = *was;                  /* with its clip, its depth and what was saved before it */
         ga_free(was);
     }
@@ -386,7 +394,7 @@ BOOL32 MoveToEx(uint64_t h, int32_t x, int32_t y, gpoint_t *was) {
 }
 
 int32_t GetDeviceCaps(uint64_t h, int32_t index) {
-    static const struct { int32_t index, value; } caps[] = {
+    const struct { int32_t index, value; } caps[] = {
         {2, 1}, {4, SCREEN_MM_W}, {6, SCREEN_MM_H}, {8, SCREEN_W}, {10, SCREEN_H}, {12, 32}, {14, 1}, {16, -1}, {18, -1},
         {24, -1}, {28, 0x1FF}, {30, 0xFE}, {32, 0xFF}, {34, 0x7807}, {36, 1}, {38, 0x7E99}, {40, 36}, {42, 36}, {44, 51},
         {88, 96}, {90, 96}, {116, 60}, {117, SCREEN_H}, {118, SCREEN_W},
@@ -597,7 +605,38 @@ uint64_t ExtCreateRegion(const void *xform, uint32_t bytes, const void *data) {
 static const gsurf_t *surface(const dc_t *dc) {
     obj_t *o = dc->bitmap ? gdi_lookup(dc->bitmap) : NULL;
 
-    return o ? o->surf : NULL;
+    return o ? o->surf : dc->win;
+}
+
+/* user32's alone: this context draws in a window. `bits` is where its point 0, 0 is, or would
+ * be; `seen` is all of it there is, and the `n` rectangles of `hidden` are somebody else's. */
+int32_t vibeos_gdi_window(uint64_t h, void *bits, int32_t stride, const grect_t *seen, const grect_t *hidden, uint32_t n) {
+    dc_t *dc = gdi_dc(h);
+    gsurf_t *s = dc ? ga_alloc(sizeof(*s)) : NULL;
+    grgn_t to = {0}, one = {0};
+    int ok = s && gs_init(s, bits, seen->r > 0 ? seen->r : 0, seen->b > 0 ? seen->b : 0, stride, 32) && gr_rect(&to, *seen);
+
+    for (uint32_t i = 0; ok && i < n; i++) {
+        ok = gr_rect(&one, hidden[i]) && gr_combine(&to, &to, &one, GR_DIFF);
+        gr_free(&one);
+    }
+    if (!ok) {
+        gr_free(&to);
+        ga_free(s);
+        return 0;
+    }
+    s->x0 = seen->l;
+    s->y0 = seen->t;
+    ga_free(dc->win);
+    gr_free(&dc->seen);
+    dc->win = s;
+    dc->seen = to;
+    return 1;
+}
+
+void vibeos_gdi_screen(int32_t w, int32_t h) {
+    g_screen_w = w;
+    g_screen_h = h;
 }
 
 int gdi_target(uint64_t h, target_t *t) {
@@ -608,8 +647,14 @@ int gdi_target(uint64_t h, target_t *t) {
     }
     t->dc = dc;
     t->s = surface(dc);
-    t->area = dc->bitmap ? (grect_t){0, 0, t->s ? t->s->w : 0, t->s ? t->s->h : 0} : (grect_t){0, 0, SCREEN_W, SCREEN_H};
+    t->area = dc->bitmap || dc->win ? (grect_t){0, 0, t->s ? t->s->w : 0, t->s ? t->s->h : 0} : (grect_t){0, 0, SCREEN_W, SCREEN_H};
     t->clip = dc->clipped ? dc->clip : (grgn_t){1, 1, &t->area};
+    if (dc->win && !dc->bitmap) {
+        if (dc->clipped && !gr_combine(&dc->both, &dc->clip, &dc->seen, GR_AND)) {
+            return 0;
+        }
+        t->clip = dc->clipped ? dc->both : dc->seen;
+    }
     return 1;
 }
 

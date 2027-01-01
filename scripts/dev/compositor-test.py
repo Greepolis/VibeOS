@@ -4,6 +4,7 @@
 
     compositor-test.py built <build dir> <dir>        labwc as desktop-build.sh made it there
     compositor-test.py x11 <build dir> <dir>          the same, with a program that speaks X11
+    compositor-test.py windows <build dir> <dir>      the same, with a Windows program
     compositor-test.py session <build dir> <dir>      the same labwc, by logging in
     compositor-test.py fetch <dir>                    about 20 MB, from Alpine's mirror
     compositor-test.py run <build dir> <dir> [cage|labwc]
@@ -28,6 +29,10 @@ the reason.
 
 x11 is built with tests/linux/x11_pattern.c for its client: labwc starts Xwayland when it
 connects, and its window and title are looked for in the same way.
+
+windows is built with user/win/desk/desk.c for its client: its picture, a text in it that gdi32
+wrote and its title are looked for, then it is typed to, clicked and closed by its frame's
+key, and has to say that it heard of each.
 
 The other two boot the image with seatd and the compositor, which starts tests/linux/wl_pattern.c.
 Its four colours are looked for on the screen, and with our own labwc its title too, in
@@ -77,7 +82,8 @@ kill -0 $p && echo "DE2_ALIVE $(id -un) $XDG_SESSION_TYPE" >&3
 kill $p $LABWC_PID
 """
 COLOURS = {"ff0000", "00ff00", "0000ff", "ffff00"}
-TITLE = {"wl_pattern": "Giano OS", "x11_pattern": "Giano X11"}
+TITLE = {"wl_pattern": "Giano OS", "x11_pattern": "Giano X11", "desk.exe": "Giano Win"}
+SHOWN = {"wl_pattern": "WL_SHOWN", "x11_pattern": "X11_SHOWN", "desk.exe": "WIN_SHOWN"}
 
 RUN = r"""#!/bin/sh
 A=/alpine
@@ -98,6 +104,11 @@ CLIENT = r"""#!/bin/sh
 /trial/@CLIENT@ 60 & p=$!
 sleep 8                                 # the screen is looked at meanwhile
 kill -9 $p; wait $p; echo "DE1_KILLED rc=$?"; > /tmp/killed
+sleep 5
+"""
+# This one is closed by who looks at it.
+CLIENT_WINDOWS = r"""#!/bin/sh
+/trial/desk.exe; echo "DE1_KILLED rc=$?"; > /tmp/killed
 sleep 5
 """
 START = {"cage": "cage -- /bin/sh /trial/client.sh", "labwc": 'labwc -s "/bin/sh /trial/client.sh"'}
@@ -263,11 +274,15 @@ def image(build, where, name, tmp, built, client):
     trial = os.path.join(tree, "trial")
     if name != "session":
         put(tree, "trial/run.sh", script.replace("@COMPOSITOR@", START[name]))
-        put(tree, "trial/client.sh", CLIENT.replace("@CLIENT@", client))
+        put(tree, "trial/client.sh", CLIENT_WINDOWS if client == "desk.exe" else CLIENT.replace("@CLIENT@", client))
         put(tree, "etc/giano/services", "sh /usr/bin/sh 0 1 /trial/run.sh\n")
-    subprocess.run(["musl-gcc", "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-o",
-                    os.path.join(trial, client), os.path.join(REPO, "tests", "linux", client + ".c")],
-                   check=True)
+    if client == "desk.exe":
+        shutil.copyfile(os.path.join(build, "win", client), os.path.join(trial, client))
+        os.chmod(os.path.join(trial, client), 0o755)
+    else:
+        subprocess.run(["musl-gcc", "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-o",
+                        os.path.join(trial, client), os.path.join(REPO, "tests", "linux", client + ".c")],
+                       check=True)
     if name == "labwc" and not built:      # a window's title is drawn, and takes a font
         if not os.path.exists(FONT):
             raise SystemExit("labwc needs a font: " + FONT)
@@ -335,9 +350,31 @@ def in_the_session(m):
     m.expect("ring3): 1000\n", 60)             # the shell, theirs, and its keyboard
 
 
+def use_it(m):
+    """The program is typed to, clicked and closed with the key labwc has for that. The pointer
+    starts at 100, 100 and is moved towards the middle until the child there says it came."""
+    for k in ("shift-g", "i"):
+        m.monitor.sendall(b"sendkey %s\n" % k.encode())
+    m.expect("WIN_CHAR G", 20)
+    m.expect("WIN_CHAR i", 20)
+    for _ in range(300):
+        if "WIN_OVER" in m.text:
+            break
+        m.monitor.sendall(b"mouse_move 9 5\n")
+        time.sleep(0.05)
+        m.pump()
+    m.expect("WIN_OVER 5", 5)
+    for c in ("mouse_button 1", "mouse_button 0"):
+        m.monitor.sendall(b"%s\n" % c.encode())
+        time.sleep(0.3)
+    m.expect("WIN_CLICK 5", 20)
+    m.monitor.sendall(b"sendkey alt-f4\n")
+    m.expect("WIN_CLOSE", 20)
+
+
 def run(build, where, name, built=False, client="wl_pattern"):
     first = load("first_boot", "scripts/dev/verify-first-boot.py")
-    shot, log = (os.path.abspath(os.path.join(build, "compositor-%s.%s" % (client[:3] if client[0] == "x" else "built" if built else name, e))) for e in ("ppm", "log"))
+    shot, log = (os.path.abspath(os.path.join(build, "compositor-%s.%s" % ({"x11_pattern": "x11", "desk.exe": "windows"}[client] if client != "wl_pattern" else "built" if built else name, e))) for e in ("ppm", "log"))
     if os.path.exists(shot):
         os.unlink(shot)
     with tempfile.TemporaryDirectory() as tmp:
@@ -345,13 +382,16 @@ def run(build, where, name, built=False, client="wl_pattern"):
         try:
             if name == "session":
                 log_in(m)
-            m.expect("WL_SHOWN" if client == "wl_pattern" else "X11_SHOWN", 120)
-            time.sleep(0 if client == "wl_pattern" else 1)   # said by the X server, not by the compositor
+            m.expect(SHOWN[client], 120)
+            time.sleep(1 if client == "x11_pattern" else 0)   # said by the X server, not by the compositor
             m.monitor.sendall(b"screendump %s\n" % shot.encode())
             if name == "session":
                 in_the_session(m)
             else:
-                m.expect("DE1_KILLED rc=137", 60)
+                if client == "desk.exe":
+                    time.sleep(1)                  # the picture first
+                    use_it(m)
+                m.expect("DE1_KILLED rc=%d" % (7 if client == "desk.exe" else 137), 60)
                 m.expect("DE1_ALIVE", 60)
                 m.expect("DE1_END", 60)
         except RuntimeError as e:
@@ -370,6 +410,9 @@ def run(build, where, name, built=False, client="wl_pattern"):
     if (built or name == "session") and not says(shot, TITLE[client]):
         print("compositor=FAILED name=%s the window's title is not in the font that is shipped" % name)
         return 1
+    if client == "desk.exe" and not says(shot, "Windows on Giano OS"):
+        print("compositor=FAILED name=%s what gdi32 wrote is not on the screen" % name)
+        return 1
     print("compositor=ok name=%s each_colour_percent=%s" % (name, sorted(seen.values())))
     return 0
 
@@ -382,6 +425,8 @@ def main(argv):
         return run(argv[2], argv[3], "labwc", built=True)
     if len(argv) == 4 and argv[1] == "x11":
         return run(argv[2], argv[3], "labwc", built=True, client="x11_pattern")
+    if len(argv) == 4 and argv[1] == "windows":
+        return run(argv[2], argv[3], "labwc", built=True, client="desk.exe")
     if len(argv) == 4 and argv[1] == "session":
         return run(argv[2], argv[3], "session")
     if len(argv) in (4, 5) and argv[1] == "run" and argv[-1 if len(argv) == 5 else 1] in ("run", *START):

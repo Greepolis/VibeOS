@@ -1,0 +1,140 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* A Windows program with a window (docs/abi/windows.md W9 step 3), as one is written for
+ * Windows: a class, a window with a child, a loop of messages, GDI in WM_PAINT. What
+ * scripts/dev/compositor-test.py starts under labwc: it looks for the picture on the
+ * screen, types, clicks and closes it, and reads what the program says it was told. */
+
+#include <windows.h>
+
+static char g_typed[32];
+static int g_shown;
+
+static void say(const char *format, int a, int b) {
+    char line[80];
+    DWORD n = (DWORD)wsprintfA(line, format, a, b);
+
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), line, n, &n, NULL);
+}
+
+static LRESULT CALLBACK button(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    static int over;
+    PAINTSTRUCT ps;
+    RECT r;
+
+    switch (msg) {
+    case WM_PAINT:
+        BeginPaint(w, &ps);
+        GetClientRect(w, &r);
+        FrameRect(ps.hdc, &r, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        SetBkMode(ps.hdc, TRANSPARENT);
+        DrawTextA(ps.hdc, "Click me", -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        EndPaint(w, &ps);
+        return 0;
+    case WM_MOUSEMOVE:
+        if (!over++) {
+            say("WIN_OVER %d\n", GetDlgCtrlID(w), 0);
+        }
+        return 0;
+    case WM_LBUTTONDOWN:
+        say("WIN_CLICK %d\n", GetDlgCtrlID(w), 0);
+        return 0;
+    default:
+        return DefWindowProcA(w, msg, wp, lp);
+    }
+}
+
+static void paint(HWND w) {
+    static const COLORREF colours[4] = {RGB(255, 0, 0), RGB(0, 255, 0), RGB(0, 0, 255), RGB(255, 255, 0)};
+    PAINTSTRUCT ps;
+    RECT r, q;
+
+    BeginPaint(w, &ps);
+    GetClientRect(w, &r);
+    for (int i = 0; i < 4; i++) {
+        HBRUSH b = CreateSolidBrush(colours[i]);
+
+        q.left = i % 2 ? r.right / 2 : 0;
+        q.right = i % 2 ? r.right : r.right / 2;
+        q.top = i / 2 ? r.bottom / 2 : 0;
+        q.bottom = i / 2 ? r.bottom : r.bottom / 2;
+        FillRect(ps.hdc, &q, b);
+        DeleteObject(b);
+    }
+    TextOutA(ps.hdc, 20, 20, "Windows on Giano OS", 19);
+    TextOutA(ps.hdc, 20, 40, g_typed, lstrlenA(g_typed));
+    EndPaint(w, &ps);
+}
+
+static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    int n = lstrlenA(g_typed);
+
+    switch (msg) {
+    case WM_PAINT:
+        paint(w);
+        if (!g_shown++) {
+            SetTimer(w, 1, 1500, NULL);       /* the compositor shows it a moment later */
+        }
+        return 0;
+    case WM_TIMER:
+        KillTimer(w, 1);
+        say("WIN_SHOWN %d by %d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        return 0;
+    case WM_SIZE:
+        say("WIN_SIZE %d by %d\n", LOWORD(lp), HIWORD(lp));
+        return 0;
+    case WM_ACTIVATE:
+        say("WIN_ACTIVE %d\n", LOWORD(wp) != 0, 0);
+        return DefWindowProcA(w, msg, wp, lp);
+    case WM_CHAR:
+        if (wp >= ' ' && n < (int)sizeof(g_typed) - 1) {
+            g_typed[n] = (char)wp;
+            InvalidateRect(w, NULL, FALSE);
+            say("WIN_CHAR %c\n", (int)wp, 0);
+        }
+        return 0;
+    case WM_LBUTTONDOWN:
+        say("WIN_DOWN %d,%d\n", (short)LOWORD(lp), (short)HIWORD(lp));
+        return 0;
+    case WM_CLOSE:
+        say("WIN_CLOSE\n", 0, 0);
+        DestroyWindow(w);
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage(7);
+        return 0;
+    default:
+        return DefWindowProcA(w, msg, wp, lp);
+    }
+}
+
+void desk_start(void) {
+    WNDCLASSA c;
+    RECT r = {0, 0, 640, 480};
+    HWND w;
+    MSG m;
+
+    SecureZeroMemory(&c, sizeof(c));
+    c.hInstance = GetModuleHandleA(NULL);
+    c.hCursor = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
+    c.lpfnWndProc = button;
+    c.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    c.lpszClassName = "GianoButton";
+    RegisterClassA(&c);
+    c.lpfnWndProc = proc;
+    c.hbrBackground = NULL;
+    c.lpszClassName = "GianoDesk";
+    if (!RegisterClassA(&c)) {
+        ExitProcess(1);
+    }
+    AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+    w = CreateWindowExA(0, "GianoDesk", "Giano Win", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
+                        r.right - r.left, r.bottom - r.top, NULL, NULL, c.hInstance, NULL);
+    CreateWindowExA(0, "GianoButton", "", WS_CHILD | WS_VISIBLE, 220, 200, 200, 80, w, (HMENU)5, c.hInstance, NULL);
+    ShowWindow(w, SW_SHOWDEFAULT);
+    UpdateWindow(w);
+    while (GetMessageA(&m, NULL, 0, 0) > 0) {
+        TranslateMessage(&m);
+        DispatchMessageA(&m);
+    }
+    ExitProcess((UINT)m.wParam);
+}

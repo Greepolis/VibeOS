@@ -453,6 +453,36 @@ static void text(void) {
     close_dc();
 }
 
+extern I vibeos_gdi_window(H, void *, I, const grect_t *, const grect_t *, U);
+
+/* A child five to the left of the edge and ten down in a picture of 40 by 30, which is all the
+ * memory there is, with something over its lower right corner. */
+static void windows(void) {
+    U *px = calloc(40 * 30, 4);
+    H dc = CreateDCA("DISPLAY", NULL, NULL, NULL), red = CreateSolidBrush(RED);
+    grect_t box, seen = {5, 0, 30, 20}, over = {20, 15, 50, 50};
+    H all = CreateRectRgn(-9, -9, 99, 99);
+    U n = 0;
+
+    CHECK(vibeos_gdi_window(dc, px + 10 * 40 - 5, 160, &seen, &over, 1), "draws in a window");
+    (void)SelectObject(dc, red);
+    CHECK(PatBlt(dc, -50, -50, 200, 200, PATCOPY), "over all of it");
+    for (I i = 0; i < 40 * 30; i++) {
+        n += px[i] == 0xFF0000u;
+    }
+    CHECK(n == 25 * 20 - 10 * 5 && px[10 * 40] && px[10 * 40 + 24] && !px[9 * 40] && !px[10 * 40 + 25] && !px[25 * 40 + 15] && px[25 * 40 + 14],
+          "what is drawn is what is seen: %u", n);
+    CHECK(GetPixel(dc, 5, 0) == RED && GetPixel(dc, 4, 0) == 0xFFFFFFFFu && GetPixel(dc, 20, 15) == 0xFFFFFFFFu, "and what is read");
+    CHECK(SelectClipRgn(dc, all) == 2 && PatBlt(dc, 0, 0, 30, 20, PATCOPY) && !px[25 * 40 + 15] && SelectClipRgn(dc, 0), "nor does its own region uncover more");
+    CHECK(SaveDC(dc) == 1 && IntersectClipRect(dc, 0, 0, 8, 8) == 2 && GetClipBox(dc, &box) == 2 && box.l == 5 && box.r == 8, "clipped further");
+    CHECK(PatBlt(dc, 0, 0, 30, 20, WHITENESS) && GetPixel(dc, 7, 7) == WHITE && RestoreDC(dc, 1) && GetPixel(dc, 8, 8) == RED, "and no more");
+    CHECK(BitBlt(dc, 3, 1, 27, 19, dc, 0, 0, SRCCOPY), "scrolled in itself");
+    CHECK(GetPixel(dc, 8, 1) == WHITE && GetPixel(dc, 10, 8) == WHITE && GetPixel(dc, 11, 8) == RED && GetPixel(dc, 7, 0) == WHITE && GetPixel(dc, 7, 8) == RED,
+          "without what is not there");
+    CHECK(DeleteDC(dc) && DeleteObject(red) && DeleteObject(all), "over");
+    free(px);
+}
+
 /* Without memory everything says no, and nothing is lost or left behind. */
 static void starving(void) {
     for (int left = 0; left < 40; left++) {
@@ -488,6 +518,7 @@ int main(void) {
     copies();
     dibs();
     text();
+    windows();
     starving();
     CHECK(g_blocks == 0, "%ld blocks were not given back", g_blocks);
     printf("gdi: %d checks, %d failed\n", g_checks, g_fail);

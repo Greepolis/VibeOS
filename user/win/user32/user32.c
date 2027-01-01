@@ -2,12 +2,13 @@
 /* Our user32.dll (docs/abi/windows.md W8 step 5).
  *
  * wsprintf, the character case functions, strings out of resources, the handles there
- * is one of, and what window.c - classes, windows, messages - stands on. Nothing is
- * drawn yet (W9). Exports are named in user32.def. */
+ * is one of, device contexts of windows, and what window.c - classes, windows, messages -
+ * and screen.c stand on. Exports are named in user32.def. */
 
 #include "vibeos_ntdll.h"
 #include "vibeos_con_input.h"   /* the en-US keyboard */
 #include "vibeos_window.h"
+#include "vibeos_screen.h"
 
 typedef int32_t BOOL32;
 
@@ -398,36 +399,135 @@ uint64_t GetThreadDesktop(uint32_t tid) {
     return DESKTOP_HANDLE;
 }
 
-/* The screen is gdi32's display DC, and until something is drawn so is a window's. */
+/* The screen is gdi32's display DC, which draws nowhere. So does a window's that is not shown,
+ * or with no compositor; any other draws in the window's picture. */
 extern uint64_t CreateDCA(const char *driver, const char *device, const char *port, const void *mode);
 extern BOOL32 DeleteDC(uint64_t dc);
+extern BOOL32 vibeos_gdi_window(uint64_t dc, void *bits, int32_t stride, const urect_t *seen, const urect_t *hidden, uint32_t n);
+extern void vibeos_gdi_screen(int32_t w, int32_t h);
+
+typedef struct held {
+    struct held *next;
+    uint64_t dc, wnd;
+    uint32_t tid;
+    void *canvas;
+} held_t;
+static held_t *g_held;               /* the contexts nobody has released yet */
+
+static uint64_t window_dc(uint64_t wnd, const urect_t *only) {
+    uint64_t dc = CreateDCA("DISPLAY", 0, 0, 0);
+    held_t *h = dc ? uh_alloc(sizeof(*h)) : 0;
+    uplace_t p;
+
+    if (!h || !user_place(wnd, &p)) {
+        uh_free(h);
+        return dc;
+    }
+    if (only) {
+        p.seen.left = only->left > p.seen.left ? only->left : p.seen.left;
+        p.seen.top = only->top > p.seen.top ? only->top : p.seen.top;
+        p.seen.right = only->right < p.seen.right ? only->right : p.seen.right;
+        p.seen.bottom = only->bottom < p.seen.bottom ? only->bottom : p.seen.bottom;
+    }
+    {
+        canvas_t *c = p.canvas;
+        const int32_t off = (p.y * c->w + p.x) * 4;
+
+        /* The window may have got another size since its picture was taken. */
+        p.seen.right = p.seen.right < c->w - p.x ? p.seen.right : c->w - p.x;
+        p.seen.bottom = p.seen.bottom < c->h - p.y ? p.seen.bottom : c->h - p.y;
+        (void)vibeos_gdi_window(dc, (uint8_t *)c->px + off, c->w * 4, &p.seen, p.hidden, p.n);
+    }
+    uh_free(p.hidden);
+    h->dc = dc;
+    h->wnd = wnd;
+    h->tid = uh_tid();
+    h->canvas = p.canvas;
+    uh_lock();
+    h->next = g_held;
+    g_held = h;
+    uh_unlock();
+    return dc;
+}
+
+static void dc_over(uint64_t dc) {
+    held_t **at, *h;
+
+    uh_lock();
+    for (at = &g_held; (h = *at) != 0 && h->dc != dc; at = &h->next) {
+    }
+    if (h) {
+        *at = h->next;
+    }
+    uh_unlock();
+    if (h) {
+        user_drawn(h->wnd, h->canvas, 0);
+        uh_free(h);
+    }
+}
+
+/* What was drawn through a context a program keeps - CS_OWNDC - is seen here. */
+void uh_idle(void) {
+    const uint32_t me = uh_tid();
+
+    for (uint32_t i = 0;; i++) {
+        uint32_t k = 0;
+        uint64_t wnd = 0;
+        void *canvas = 0;
+
+        uh_lock();
+        for (held_t *h = g_held; h; h = h->next) {
+            if (h->tid == me && k++ == i) {
+                wnd = h->wnd;
+                canvas = h->canvas;
+            }
+        }
+        uh_unlock();
+        if (!canvas) {
+            return;
+        }
+        user_drawn(wnd, canvas, 1);
+    }
+}
 
 uint64_t GetDC(uint64_t wnd) {
     if (wnd != 0u && !user_is_window(wnd)) {
         set_error(ERROR_INVALID_WINDOW_HANDLE);
         return 0;
     }
-    return CreateDCA("DISPLAY", 0, 0, 0);
+    return window_dc(wnd, 0);
 }
 
+/* The frame is the compositor's: what of it is a program's to draw is the client area. */
 uint64_t GetWindowDC(uint64_t wnd) { return GetDC(wnd); }
 
 int32_t ReleaseDC(uint64_t wnd, uint64_t dc) {
     (void)wnd;
+    dc_over(dc);
     return DeleteDC(dc) ? 1 : 0;
 }
 
 /* Screen metrics of the one display gdi32 describes. */
 #define SM_CXSCREEN 0
 #define SM_CYSCREEN 1
+#define SM_CXFULLSCREEN 16
+#define SM_CYFULLSCREEN 17
+#define SM_CXVIRTUALSCREEN 78
+#define SM_CYVIRTUALSCREEN 79
 #define SM_CMONITORS 80
 
 int32_t GetSystemMetrics(int32_t index) {
     switch (index) {
     case SM_CXSCREEN:
-        return USER_SCREEN_W;
+    case SM_CXFULLSCREEN:
+    case SM_CXVIRTUALSCREEN:
+        (void)us_start();
+        return user_screen().x;
     case SM_CYSCREEN:
-        return USER_SCREEN_H;
+    case SM_CYFULLSCREEN:
+    case SM_CYVIRTUALSCREEN:
+        (void)us_start();
+        return user_screen().y;
     case SM_CMONITORS:
         return 1;
     default:
@@ -506,16 +606,12 @@ BOOL32 GetCursorPos(void *pt) {
         set_error(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    ((int32_t *)pt)[0] = 0;
-    ((int32_t *)pt)[1] = 0;
+    *(upoint_t *)pt = user_cursor();
     return 1;
 }
 
-/* Never down: nothing watches the keyboard but the console. */
-int16_t GetAsyncKeyState(int32_t vk) {
-    (void)vk;
-    return 0;
-}
+/* As far as the program's own windows are told of the keyboard. */
+int16_t GetAsyncKeyState(int32_t vk) { return (user_key_held(vk) & 0x80) ? (int16_t)-0x8000 : 0; }
 
 /* en-US, the one layout there is. */
 uint64_t GetKeyboardLayout(uint32_t thread) {
@@ -653,8 +749,130 @@ void uh_wait(uint64_t ev, uint32_t ms) {
 }
 
 void uh_error(uint32_t e) { set_error(e); }
-uint64_t uh_dc(uint64_t wnd) { return GetDC(wnd); }
+uint64_t uh_dc(uint64_t wnd, const urect_t *only) { return window_dc(wnd, only); }
 void uh_dc_done(uint64_t wnd, uint64_t dc) { (void)ReleaseDC(wnd, dc); }
+void uh_screen_size(int32_t w, int32_t h) { vibeos_gdi_screen(w, h); }
+
+/* ---- the compositor's socket --------------------------------------------------------------- */
+
+static uint64_t g_display;
+
+static uint32_t environment(const uint16_t *name, uint16_t *to, uint32_t cap) {
+    vibeos_ustring_t n, v = {.MaximumLength = (uint16_t)(cap * 2u), .Buffer = to};
+
+    RtlInitUnicodeString(&n, name);
+    return RtlQueryEnvironmentVariable_U(0, &n, &v) == VIBEOS_STATUS_SUCCESS ? v.Length / 2u : 0u;
+}
+
+static void __attribute__((ms_abi)) listen_to(void *arg) {
+    static uint8_t b[16384];
+
+    (void)arg;
+    for (;;) {
+        vibeos_nt_iosb_t io = {0};
+        NTSTATUS_T st = NtReadFile(g_display, 0, 0, 0, &io, b, sizeof(b), 0, 0);
+        uint32_t n = st == VIBEOS_STATUS_SUCCESS ? (uint32_t)io.information : 0u;
+
+        us_input(b, n);
+        if (n == 0u) {
+            RtlExitUserThread(0);
+        }
+    }
+}
+
+/* $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY, or the latter alone when it is a whole path. */
+int uh_screen_open(void) {
+    static const uint16_t dev[] = u"\\??\\GianoDisplay";
+    uint16_t path[400];
+    uint32_t n = 0, k;
+    vibeos_ustring_t name;
+    struct { uint32_t len; uint64_t root; vibeos_ustring_t *name; uint32_t attributes; void *sd, *qos; } oa = {0};
+    vibeos_nt_iosb_t io = {0};
+    uint64_t thread = 0;
+
+    for (; dev[n]; n++) {
+        path[n] = dev[n];
+    }
+    k = environment(u"WAYLAND_DISPLAY", path + n, 190);
+    if (!k) {
+        return 0;
+    }
+    if (path[n] != '/') {
+        k = environment(u"XDG_RUNTIME_DIR", path + n, 190);
+        if (!k || path[n] != '/') {
+            return 0;
+        }
+        n += k;
+        path[n++] = '/';
+        k = environment(u"WAYLAND_DISPLAY", path + n, 190);
+    }
+    n += k;
+    path[n] = 0;
+    for (k = 0; k < n; k++) {
+        path[k] = path[k] == '/' ? '\\' : path[k];
+    }
+    RtlInitUnicodeString(&name, path);
+    oa.len = sizeof(oa);
+    oa.name = &name;
+    if (NtOpenFile(&g_display, 0x00100001u /* SYNCHRONIZE | FILE_READ_DATA */, &oa, &io, 7u,
+                   0x20u /* FILE_SYNCHRONOUS_IO_NONALERT */) != VIBEOS_STATUS_SUCCESS) {
+        return 0;
+    }
+    if (RtlCreateUserThread(VIBEOS_NT_CURRENT_PROCESS, 0, 0, 0, 0, 0, (void *)(uintptr_t)listen_to, 0, &thread, 0) !=
+        VIBEOS_STATUS_SUCCESS) {
+        (void)NtClose(g_display);
+        return 0;
+    }
+    (void)NtClose(thread);
+    return 1;
+}
+
+int uh_screen_send(uint64_t shared, const void *msg, uint32_t n) {
+    struct { uint64_t shared; uint8_t b[1024]; } out;
+    const uint8_t *from = msg;
+
+    while (n) {
+        vibeos_nt_iosb_t io = {0};
+
+        if (n > sizeof(out.b)) {
+            return 0;
+        }
+        out.shared = shared;
+        for (uint32_t i = 0; i < n; i++) {
+            out.b[i] = from[i];
+        }
+        if (NtFsControlFile(g_display, 0, 0, 0, &io, VIBEOS_FSCTL_DISPLAY_SEND, &out, n + 8u, 0, 0) != VIBEOS_STATUS_SUCCESS ||
+            io.information == 0u || io.information > n) {
+            return 0;
+        }
+        from += io.information;
+        n -= (uint32_t)io.information;
+        shared = 0;
+    }
+    return 1;
+}
+
+uint64_t uh_shared(size_t n, void **at) {
+    int64_t size = (int64_t)n;
+    uint64_t h = 0, base = 0, view = 0;
+
+    if (NtCreateSection(&h, 0xF0007u, 0, &size, VIBEOS_NT_PAGE_READWRITE, 0x08000000u /* SEC_COMMIT */, 0) !=
+        VIBEOS_STATUS_SUCCESS) {
+        return 0;
+    }
+    if (NtMapViewOfSection(h, VIBEOS_NT_CURRENT_PROCESS, &base, 0, 0, 0, &view, 2u /* ViewUnmap */, 0,
+                           VIBEOS_NT_PAGE_READWRITE) != VIBEOS_STATUS_SUCCESS) {
+        (void)NtClose(h);
+        return 0;
+    }
+    *at = (void *)(uintptr_t)base;
+    return h;
+}
+
+void uh_shared_free(uint64_t shared, void *at) {
+    (void)NtUnmapViewOfSection(VIBEOS_NT_CURRENT_PROCESS, (uint64_t)(uintptr_t)at);
+    (void)NtClose(shared);
+}
 
 int vibeos_user32_main(uint64_t instance, uint32_t reason, void *reserved) {
     (void)instance;

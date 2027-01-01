@@ -1,0 +1,112 @@
+# Where a window is on the screen, and the mouse and the keyboard (user/win/user32/window.c,
+# docs/abi/windows.md W9 step 3), broken; caught by the host test vibeos-screen-host.
+#
+# Target source: user/win/user32/window.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh screen" python3 scripts/dev/sabotage.py user/win/user32/window.c scripts/dev/cases/user32-input.txt
+
+### a child is drawn over what is on top of it
+--- old
+            if ((c->style & WS_VISIBLE) && (up->style & WS_CLIPSIBLINGS)) {
++++ new
+            if (0) {
+
+### a child is drawn outside its parent
+--- old
+        p->seen = meet(p->seen, moved((urect_t){0, 0, up->parent->client.right - up->parent->client.left,
+                                                up->parent->client.bottom - up->parent->client.top}, -x, -y));
++++ new
+
+### what a child covered is not drawn again
+--- old
+    add_dirty(p, r);
+    p->erase = 1;
++++ new
+
+### a parent is drawn over its children
+--- old
+                dirty_all(c);    /* it is about to be drawn over */
++++ new
+
+### a hidden window keeps its surface
+--- old
+        us_free(w->on);
+        w->on = NULL;
+        return;
++++ new
+        return;
+
+### the user's size is the whole window's
+--- old
+            r.right = r.left + cw + (w->r.right - w->r.left) - (w->client.right - w->client.left);
++++ new
+            r.right = r.left + cw;
+
+### a child's point is its parent's
+--- old
+            p->x -= c->client.left;
+            p->y -= c->client.top;
++++ new
+
+### a disabled child takes the mouse
+--- old
+        if ((c->style & WS_VISIBLE) && !(c->style & WS_DISABLED) && p->x >= c->r.left
++++ new
+        if ((c->style & WS_VISIBLE) && p->x >= c->r.left
+
+### the mouse is not captured
+--- old
+    held = w->q->capture ? look(w->q->capture) : NULL;
++++ new
+    held = NULL;
+
+### every step of the mouse is a message
+--- old
+    if (last && last->m.msg == WM_MOUSEMOVE
++++ new
+    if (last && last->m.msg == WM_NULL
+
+### a third click is a double one again
+--- old
+            was.wnd = 0;         /* a third is a first again */
++++ new
+
+### GetKeyState is ahead of the messages
+--- old
+    g_keys[vk] = (uint8_t)((g_keys[vk] & 1u) | (down ? 0x80u : 0u));
+    to =
++++ new
+    g_keys[vk] = (uint8_t)((g_keys[vk] & 1u) | (down ? 0x80u : 0u));
+    if (q) {
+        q->keys[vk] = g_keys[vk];
+    }
+    to =
+
+### a key that is held comes once
+--- old
+        if ((int32_t)(now - q->again) >= 0) {
++++ new
+        if (0) {
+
+### a key let go goes on
+--- old
+    } else if (!down && q->held.wp == vk) {
++++ new
+    } else if (0) {
+
+### a key is down for ever when the user goes elsewhere
+--- old
+                w->q->keys[i] &= 1u;
++++ new
+                w->q->keys[i] &= 0xFFu;
+
+### a minimized window does not know that it is back
+--- old
+        if (iconic) {            /* nothing else says that it is back */
++++ new
+        if (0) {
+
+### the last thing a context drew is nobody's to show
+--- old
+            us_touch(up->on, x, y, x + w->client.right - w->client.left, y + w->client.bottom - w->client.top);
++++ new
+            us_touch(up->on, x, y, x + 1, y + 1);

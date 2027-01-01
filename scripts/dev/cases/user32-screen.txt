@@ -1,0 +1,89 @@
+# user32 as a client of a compositor (user/win/user32/screen.c, docs/abi/windows.md W9
+# step 3), broken; caught by the host test vibeos-screen-host.
+#
+# Target source: user/win/user32/screen.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh screen" python3 scripts/dev/sabotage.py user/win/user32/screen.c scripts/dev/cases/user32-screen.txt
+
+### a picture is shown before the last one was
+--- old
+    if (!s->configured || s->waiting || s->frame || !s->touched || g_state != 2) {
++++ new
+    if (!s->configured || s->waiting || !s->touched || g_state != 2) {
+
+### a buffer is written while the compositor reads it
+--- old
+    b->busy = 1;
++++ new
+
+### only one of the two buffers is told what was drawn
+--- old
+    add(&s->buf[0].need, x);
++++ new
+
+### a size is answered before the program has it
+--- old
+    s->waiting = 1;                  /* its thread gives the program the new size first */
++++ new
+    acknowledge(s);
+
+### what was asked is never answered
+--- old
+    if (s->waiting) {
+        acknowledge(s);
++++ new
+    if (s->waiting) {
+        s->waiting = 0;
+
+### a number is used again while the compositor still has it
+--- old
+        g_obj[*id].kind = K_DEAD;
+        g_obj[*id].s = NULL;
++++ new
+        g_first_free = *id < g_first_free ? *id : g_first_free;
+        g_obj[*id].kind = K_FREE;
+        g_obj[*id].s = NULL;
+
+### a number never comes back
+--- old
+            if (g_obj[id].kind == K_DEAD) {
++++ new
+            if (g_obj[id].kind == K_FREE) {
+
+### the memory of a buffer stays
+--- old
+    if (b->shared) {
+        uh_shared_free(b->shared, b->px);
+    }
++++ new
+
+### an event cut in two is read as one
+--- old
+            if (g_have - at < size) {
+                break;
+            }
++++ new
+
+### nobody answers when asked whether it is alive
+--- old
+            begin(g_wm, 3);
+            u32(word(b, 0));
+            out();
++++ new
+
+### a title's pair of surrogates is two characters
+--- old
+            if (c < 0xDC00u && t[i + 1u] >= 0xDC00u && t[i + 1u] < 0xE000u) {
++++ new
+            if (0) {
+
+### a position left of the edge is rounded to it
+--- old
+static int32_t whole(uint32_t v) { return (int32_t)v >= 0 ? (int32_t)v / 256 : -((255 - (int32_t)v) / 256); }
++++ new
+static int32_t whole(uint32_t v) { return (int32_t)(v >> 8); }
+
+### maximized by the user it is asked to be so again
+--- old
+    if (turned) {                    /* somebody pressed the button the compositor drew */
++++ new
+    if (0) {

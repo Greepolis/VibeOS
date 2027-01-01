@@ -1,0 +1,59 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* user32 and the compositor (user/win/user32/screen.c, docs/abi/windows.md W9 step 3): what
+ * window.c asks for, what it is told, and what both need from whoever holds them.
+ *
+ * Every us_ and user_ call here is made with user32's lock held, but for the two that say
+ * otherwise. */
+#ifndef VIBEOS_SCREEN_H
+#define VIBEOS_SCREEN_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* A window's picture, 32 bits a pixel, as 0x00RRGGBB. It is the program's side: what is
+ * shown is a copy, so a drawing that is not finished is not seen half-way through by the
+ * compositor. Whoever draws holds a reference, and a window that changes size gets another. */
+typedef struct {
+    uint32_t refs;
+    int32_t w, h;
+    uint32_t px[];
+} canvas_t;
+
+typedef struct us us_t;              /* a top-level window as the compositor has it */
+
+#define US_NORMAL    0
+#define US_MAXIMIZED 1
+#define US_MINIMIZED 2
+
+int us_start(void);                  /* without the lock: 1 once there is a screen to draw on */
+void us_input(const uint8_t *b, uint32_t n);   /* without the lock: what was read; 0 bytes is the end */
+
+us_t *us_new(uint64_t wnd, const uint16_t *title, int32_t w, int32_t h, int framed, int sizable, us_t *parent);
+void us_free(us_t *s);
+void us_title(us_t *s, const uint16_t *title);
+void us_resize(us_t *s, int32_t w, int32_t h);
+void us_state(us_t *s, int how);
+void us_agree(us_t *s);              /* user_asked was dealt with, whatever came of it */
+void us_touch(us_t *s, int32_t l, int32_t t, int32_t r, int32_t b);   /* drawn there: show it */
+canvas_t *us_canvas(us_t *s);        /* a reference */
+void canvas_put(canvas_t *c);
+
+/* What the compositor says, to window.c. */
+void user_screen_size(int32_t w, int32_t h);
+void user_asked(uint64_t wnd, int32_t w, int32_t h, int maximized);   /* 0 by 0: as it likes */
+void user_close(uint64_t wnd);
+void user_focus(uint64_t wnd, int on);
+void user_locks(int caps, int num);
+void user_repeat(int32_t rate, int32_t delay);                        /* a second; milliseconds */
+void user_key(uint32_t code, int down);                               /* Linux's number */
+void user_pointer(uint64_t wnd, int32_t x, int32_t y);                /* 0: it left */
+void user_button(uint32_t code, int down);
+void user_wheel(int32_t delta, int sideways);                         /* 120 a notch, away from one */
+
+/* From the machine. */
+int uh_screen_open(void);            /* connects, and sees that us_input is called; 1 when it did */
+int uh_screen_send(uint64_t shared, const void *msg, uint32_t n);     /* `shared` or 0 goes beside it */
+uint64_t uh_shared(size_t n, void **at);                              /* memory to hand over, or 0 */
+void uh_shared_free(uint64_t shared, void *at);
+
+#endif

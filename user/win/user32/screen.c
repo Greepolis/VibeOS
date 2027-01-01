@@ -1,0 +1,813 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* user32 as a client of the compositor (docs/abi/windows.md W9 step 3), which speaks
+ * Wayland. Each top-level window is a surface of its client area's size; its frame and
+ * title are the compositor's to draw, so what Windows calls the window's frame is only
+ * counted, never painted.
+ *
+ * A program draws into a canvas of its own memory. What it drew is copied into one of two
+ * buffers the compositor reads, when that one is free and the last picture has been shown:
+ * so a program that draws without pause shows as often as the screen does, and always the
+ * latest.
+ *
+ * Nothing here knows a message or a handle's meaning, and nothing the machine: the host
+ * tests put a compositor of their own at the other end. */
+
+#include "vibeos_screen.h"
+#include "vibeos_window.h"
+
+#define OBJECTS 2048u
+#define MSG_WORDS 256u
+#define TITLE_MAX 160u
+#define START_MS 3000u
+#define SIDE_MAX 16384
+
+enum {
+    K_FREE, K_DEAD, K_DISPLAY, K_REGISTRY, K_SYNC, K_COMPOSITOR, K_SHM, K_WM, K_DECORATIONS, K_SHAPES, K_SEAT,
+    K_OUTPUT, K_POINTER, K_KEYBOARD, K_SHAPE, K_SURFACE, K_XSURFACE, K_TOPLEVEL, K_DECORATION, K_POOL, K_BUFFER, K_FRAME
+};
+
+typedef struct { int32_t l, t, r, b; } box_t;
+
+typedef struct {
+    uint32_t id;
+    uint64_t shared;
+    uint32_t *px;
+    int32_t w, h;
+    int busy;
+    box_t need;                      /* where it is behind the canvas */
+} buf_t;
+
+struct us {
+    us_t *next;
+    uint64_t wnd;
+    uint32_t surface, xsurface, toplevel, decoration, frame;
+    canvas_t *canvas;
+    buf_t buf[2];
+    uint32_t serial;                 /* of what it was asked last */
+    int configured, waiting;         /* waiting: for window.c to have answered it */
+    int32_t ask_w, ask_h;
+    int ask_max, maxed, state, sizable, touched;
+};
+
+static struct { uint8_t kind; us_t *s; } g_obj[OBJECTS];
+static uint32_t g_first_free = 2;
+static us_t *g_all, *g_pointer_on, *g_keys_on;
+static uint32_t g_compositor, g_shm, g_wm, g_decorations, g_shapes, g_pointer, g_keyboard, g_shape;
+static int g_state;                  /* 0 not asked, 1 asking, 2 there, 3 there is none */
+static int g_syncs;
+static uint64_t g_started;
+static uint32_t g_msg[MSG_WORDS], g_len;
+static uint8_t g_in[16384];
+static uint32_t g_have;
+
+/* ---- messages out ------------------------------------------------------------------------- */
+
+static uint32_t object(int kind, us_t *s) {
+    for (uint32_t i = g_first_free; i < OBJECTS; i++) {
+        if (g_obj[i].kind == K_FREE) {
+            g_obj[i].kind = (uint8_t)kind;
+            g_obj[i].s = s;
+            g_first_free = i + 1u;
+            return i;
+        }
+    }
+    return 0;
+}
+
+/* Destroyed here; the number is free again when the compositor says so. */
+static void dead(uint32_t *id) {
+    if (*id) {
+        g_obj[*id].kind = K_DEAD;
+        g_obj[*id].s = NULL;
+        *id = 0;
+    }
+}
+
+static void begin(uint32_t id, uint32_t op) {
+    g_msg[0] = id;
+    g_msg[1] = op;
+    g_len = 2;
+}
+
+static void u32(uint32_t v) {
+    if (g_len < MSG_WORDS) {
+        g_msg[g_len++] = v;
+    }
+}
+
+static void text(const char *s, uint32_t n) {
+    uint8_t *to;
+
+    u32(n + 1u);
+    if (g_len + n / 4u + 1u > MSG_WORDS) {
+        return;
+    }
+    to = (uint8_t *)&g_msg[g_len];
+    for (uint32_t i = 0; i < (n / 4u + 1u) * 4u; i++) {
+        to[i] = i < n ? (uint8_t)s[i] : 0u;
+    }
+    g_len += n / 4u + 1u;
+}
+
+static void over(void);
+
+static void out_with(uint64_t shared) {
+    if (g_state == 1 || g_state == 2) {
+        g_msg[1] |= (g_len * 4u) << 16;
+        if (!uh_screen_send(shared, g_msg, g_len * 4u)) {
+            over();
+        }
+    }
+}
+
+static void out(void) { out_with(0); }
+
+static void request(uint32_t id, uint32_t op) {
+    begin(id, op);
+    out();
+}
+
+static void sync_up(void) {
+    begin(1, 0);
+    u32(object(K_SYNC, NULL));
+    out();
+}
+
+/* ---- the picture -------------------------------------------------------------------------- */
+
+static void add(box_t *to, box_t b) {
+    if (to->r <= to->l) {
+        *to = b;
+        return;
+    }
+    to->l = b.l < to->l ? b.l : to->l;
+    to->t = b.t < to->t ? b.t : to->t;
+    to->r = b.r > to->r ? b.r : to->r;
+    to->b = b.b > to->b ? b.b : to->b;
+}
+
+void canvas_put(canvas_t *c) {
+    if (c && --c->refs == 0u) {
+        uh_free(c);
+    }
+}
+
+canvas_t *us_canvas(us_t *s) {
+    if (s && s->canvas) {
+        s->canvas->refs++;
+        return s->canvas;
+    }
+    return NULL;
+}
+
+static canvas_t *new_canvas(int32_t w, int32_t h, const canvas_t *was) {
+    canvas_t *c = uh_alloc(sizeof(*c) + (size_t)w * (size_t)h * 4u);
+
+    if (!c) {
+        return NULL;
+    }
+    c->refs = 1;
+    c->w = w;
+    c->h = h;
+    for (int32_t y = 0; y < h; y++) {
+        for (int32_t x = 0; x < w; x++) {
+            c->px[(size_t)y * (size_t)w + (size_t)x] =
+                was && x < was->w && y < was->h ? was->px[(size_t)y * (size_t)was->w + (size_t)x] : 0xFFFFFFu;
+        }
+    }
+    return c;
+}
+
+static void drop_buffer(buf_t *b) {
+    if (b->id) {
+        request(b->id, 0);
+        dead(&b->id);
+    }
+    if (b->shared) {
+        uh_shared_free(b->shared, b->px);
+    }
+    *b = (buf_t){0};
+}
+
+static int make_buffer(us_t *s, buf_t *b, int32_t w, int32_t h) {
+    const uint32_t bytes = (uint32_t)w * (uint32_t)h * 4u;
+    uint32_t pool;
+    void *at = NULL;
+
+    b->shared = uh_shared(bytes, &at);
+    if (!b->shared) {
+        return 0;
+    }
+    b->px = at;
+    b->w = w;
+    b->h = h;
+    b->need = (box_t){0, 0, w, h};
+    pool = object(K_POOL, NULL);
+    b->id = object(K_BUFFER, s);
+    if (!pool || !b->id) {
+        g_obj[pool].kind = pool ? K_FREE : g_obj[pool].kind;
+        g_obj[b->id].kind = b->id ? K_FREE : g_obj[b->id].kind;
+        g_first_free = 2;
+        b->id = 0;
+        drop_buffer(b);
+        return 0;
+    }
+    begin(g_shm, 0);
+    u32(pool);
+    u32(bytes);
+    out_with(b->shared);
+    begin(pool, 0);
+    u32(b->id);
+    u32(0);
+    u32((uint32_t)w);
+    u32((uint32_t)h);
+    u32((uint32_t)w * 4u);
+    u32(1);                          /* XRGB8888 */
+    out();
+    request(pool, 1);                /* the buffer keeps the memory */
+    dead(&pool);
+    return 1;
+}
+
+static void show(us_t *s) {
+    const canvas_t *c = s->canvas;
+    buf_t *b = NULL;
+
+    if (!s->configured || s->waiting || s->frame || !s->touched || g_state != 2) {
+        return;
+    }
+    for (int i = 0; i < 2 && !b; i++) {
+        if (!s->buf[i].busy) {
+            b = &s->buf[i];
+        }
+    }
+    if (!b) {
+        return;                      /* when it is given back */
+    }
+    if (b->id && (b->w != c->w || b->h != c->h)) {
+        drop_buffer(b);
+    }
+    if (!b->id && !make_buffer(s, b, c->w, c->h)) {
+        return;
+    }
+    for (int32_t y = b->need.t; y < b->need.b; y++) {
+        for (int32_t x = b->need.l; x < b->need.r; x++) {
+            b->px[(size_t)y * (size_t)c->w + (size_t)x] = c->px[(size_t)y * (size_t)c->w + (size_t)x];
+        }
+    }
+    begin(s->surface, 1);            /* attach */
+    u32(b->id);
+    u32(0);
+    u32(0);
+    out();
+    begin(s->surface, 9);            /* and what of it is new */
+    u32((uint32_t)b->need.l);
+    u32((uint32_t)b->need.t);
+    u32((uint32_t)(b->need.r - b->need.l));
+    u32((uint32_t)(b->need.b - b->need.t));
+    out();
+    s->frame = object(K_FRAME, s);
+    if (s->frame) {
+        begin(s->surface, 3);
+        u32(s->frame);
+        out();
+    }
+    request(s->surface, 6);
+    b->need = (box_t){0, 0, 0, 0};
+    b->busy = 1;
+    s->touched = 0;
+}
+
+void us_touch(us_t *s, int32_t l, int32_t t, int32_t r, int32_t b) {
+    box_t x = {l < 0 ? 0 : l, t < 0 ? 0 : t, r > s->canvas->w ? s->canvas->w : r, b > s->canvas->h ? s->canvas->h : b};
+
+    if (x.r <= x.l || x.b <= x.t) {
+        return;
+    }
+    add(&s->buf[0].need, x);
+    add(&s->buf[1].need, x);
+    s->touched = 1;
+    show(s);
+}
+
+/* ---- a window ----------------------------------------------------------------------------- */
+
+static void limits(us_t *s) {
+    for (uint32_t op = 7; op <= 8u; op++) {   /* the most and the least */
+        begin(s->toplevel, op);
+        u32(s->sizable ? 0u : (uint32_t)s->canvas->w);
+        u32(s->sizable ? 0u : (uint32_t)s->canvas->h);
+        out();
+    }
+}
+
+void us_title(us_t *s, const uint16_t *t) {
+    char u[TITLE_MAX * 3u + 4u];
+    uint32_t n = 0;
+
+    for (uint32_t i = 0; t && t[i] && i < TITLE_MAX; i++) {
+        uint32_t c = t[i];
+
+        if (c >= 0xD800u && c < 0xE000u) {
+            if (c < 0xDC00u && t[i + 1u] >= 0xDC00u && t[i + 1u] < 0xE000u) {
+                c = 0x10000u + ((c - 0xD800u) << 10) + (t[++i] - 0xDC00u);
+            } else {
+                c = 0xFFFDu;
+            }
+        }
+        if (c < 0x80u) {
+            u[n++] = (char)c;
+        } else if (c < 0x800u) {
+            u[n++] = (char)(0xC0u | c >> 6);
+            u[n++] = (char)(0x80u | (c & 0x3Fu));
+        } else {
+            if (c < 0x10000u) {
+                u[n++] = (char)(0xE0u | c >> 12);
+            } else {
+                u[n++] = (char)(0xF0u | c >> 18);
+                u[n++] = (char)(0x80u | (c >> 12 & 0x3Fu));
+            }
+            u[n++] = (char)(0x80u | (c >> 6 & 0x3Fu));
+            u[n++] = (char)(0x80u | (c & 0x3Fu));
+        }
+    }
+    begin(s->toplevel, 2);
+    text(u, n);
+    out();
+}
+
+static int32_t side(int32_t v) { return v < 1 ? 1 : v > SIDE_MAX ? SIDE_MAX : v; }
+
+us_t *us_new(uint64_t wnd, const uint16_t *title, int32_t w, int32_t h, int framed, int sizable, us_t *parent) {
+    us_t *s = g_state == 2 ? uh_alloc(sizeof(*s)) : NULL;
+
+    if (!s) {
+        return NULL;
+    }
+    s->wnd = wnd;
+    s->sizable = sizable;
+    s->canvas = new_canvas(side(w), side(h), NULL);
+    s->surface = object(K_SURFACE, s);
+    s->xsurface = object(K_XSURFACE, s);
+    s->toplevel = object(K_TOPLEVEL, s);
+    if (!s->canvas || !s->surface || !s->xsurface || !s->toplevel) {
+        const uint32_t made[3] = {s->surface, s->xsurface, s->toplevel};
+
+        for (int i = 0; i < 3; i++) {   /* the compositor has heard of none of them */
+            if (made[i]) {
+                g_obj[made[i]].kind = K_FREE;
+            }
+        }
+        g_first_free = 2;
+        canvas_put(s->canvas);
+        uh_free(s);
+        return NULL;
+    }
+    s->next = g_all;
+    g_all = s;
+    begin(g_compositor, 0);
+    u32(s->surface);
+    out();
+    begin(g_wm, 2);
+    u32(s->xsurface);
+    u32(s->surface);
+    out();
+    begin(s->xsurface, 1);
+    u32(s->toplevel);
+    out();
+    us_title(s, title);
+    begin(s->toplevel, 3);           /* what a panel groups it by */
+    text("windows-program", 15);
+    out();
+    if (parent) {
+        begin(s->toplevel, 1);
+        u32(parent->toplevel);
+        out();
+    }
+    if (g_decorations && (s->decoration = object(K_DECORATION, s)) != 0u) {
+        begin(g_decorations, 1);
+        u32(s->decoration);
+        u32(s->toplevel);
+        out();
+        begin(s->decoration, 1);
+        u32(framed ? 2u : 1u);       /* the compositor's, or the program's own, which is none */
+        out();
+    }
+    limits(s);
+    request(s->surface, 6);          /* without a picture: it is asked what size it is to be */
+    us_touch(s, 0, 0, s->canvas->w, s->canvas->h);
+    return s;
+}
+
+void us_free(us_t *s) {
+    us_t **at = &g_all;
+
+    if (!s) {
+        return;
+    }
+    while (*at && *at != s) {
+        at = &(*at)->next;
+    }
+    if (*at) {
+        *at = s->next;
+    }
+    g_pointer_on = g_pointer_on == s ? NULL : g_pointer_on;
+    g_keys_on = g_keys_on == s ? NULL : g_keys_on;
+    if (s->decoration) {
+        request(s->decoration, 0);
+    }
+    request(s->toplevel, 0);
+    request(s->xsurface, 0);
+    request(s->surface, 0);
+    dead(&s->decoration);
+    dead(&s->toplevel);
+    dead(&s->xsurface);
+    dead(&s->surface);
+    dead(&s->frame);
+    drop_buffer(&s->buf[0]);
+    drop_buffer(&s->buf[1]);
+    canvas_put(s->canvas);
+    uh_free(s);
+}
+
+void us_resize(us_t *s, int32_t w, int32_t h) {
+    canvas_t *c;
+
+    w = side(w);
+    h = side(h);
+    if (w == s->canvas->w && h == s->canvas->h) {
+        return;
+    }
+    c = new_canvas(w, h, s->canvas);
+    if (!c) {
+        return;
+    }
+    canvas_put(s->canvas);
+    s->canvas = c;
+    for (int i = 0; i < 2; i++) {
+        if (s->buf[i].id && !s->buf[i].busy) {
+            drop_buffer(&s->buf[i]);
+        }
+    }
+    if (!s->sizable) {
+        limits(s);
+    }
+    us_touch(s, 0, 0, w, h);
+}
+
+void us_state(us_t *s, int how) {
+    if (how == s->state) {
+        return;
+    }
+    if (how == US_MINIMIZED) {
+        request(s->toplevel, 13);
+    } else if (how == US_MAXIMIZED) {
+        request(s->toplevel, 9);
+    } else if (s->state == US_MAXIMIZED) {
+        request(s->toplevel, 10);
+    }
+    s->state = how;
+}
+
+static void acknowledge(us_t *s) {
+    begin(s->xsurface, 4);
+    u32(s->serial);
+    out();
+    s->configured = 1;
+    s->waiting = 0;
+}
+
+void us_agree(us_t *s) {
+    if (s->waiting) {
+        acknowledge(s);
+        us_touch(s, 0, 0, s->canvas->w, s->canvas->h);
+    }
+}
+
+/* ---- what the compositor says ------------------------------------------------------------- */
+
+/* It is gone: what is drawn is drawn nowhere, and the program is not told, as it has no
+ * word for it. */
+static void over(void) {
+    g_state = 3;
+    g_pointer_on = g_keys_on = NULL;
+    if (g_started) {
+        uh_wake(g_started);
+    }
+}
+
+static int is(const uint8_t *s, uint32_t n, const char *want) {
+    uint32_t i = 0;
+
+    while (i < n && want[i] && s[i] == (uint8_t)want[i]) {
+        i++;
+    }
+    return i < n && !want[i] && !s[i];
+}
+
+static uint32_t word(const uint8_t *b, uint32_t i) {
+    b += (size_t)i * 4u;
+    return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+}
+
+static uint32_t bind_to(uint32_t name, const char *iface, uint32_t version, int kind) {
+    uint32_t id = object(kind, NULL), n = 0;
+
+    while (iface[n]) {
+        n++;
+    }
+    begin(2, 0);
+    u32(name);
+    text(iface, n);
+    u32(version);
+    u32(id);
+    out();
+    return id;
+}
+
+static void global(const uint8_t *b, uint32_t words) {
+    static const struct { const char *name; uint32_t most; int kind; uint32_t *id; } want[] = {
+        {"wl_compositor", 4, K_COMPOSITOR, &g_compositor}, {"wl_shm", 1, K_SHM, &g_shm},
+        {"xdg_wm_base", 1, K_WM, &g_wm}, {"wl_seat", 5, K_SEAT, NULL}, {"wl_output", 2, K_OUTPUT, NULL},
+        {"zxdg_decoration_manager_v1", 1, K_DECORATIONS, &g_decorations},
+        {"wp_cursor_shape_manager_v1", 1, K_SHAPES, &g_shapes}};
+    uint32_t n, version;
+
+    if (words < 4u || (n = word(b, 1)) == 0u || n > (words - 3u) * 4u) {
+        return;
+    }
+    version = word(b, 2u + (n + 3u) / 4u);
+    for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+        if (is(b + 8, n, want[i].name) && !(want[i].id && *want[i].id)) {
+            uint32_t id = bind_to(word(b, 0), want[i].name, version < want[i].most ? version : want[i].most, want[i].kind);
+
+            if (want[i].id) {
+                *want[i].id = id;
+            }
+        }
+    }
+}
+
+static void capabilities(uint32_t seat, uint32_t caps) {
+    if ((caps & 1u) && !g_pointer) {
+        g_pointer = object(K_POINTER, NULL);
+        begin(seat, 0);
+        u32(g_pointer);
+        out();
+        if (g_shapes) {
+            g_shape = object(K_SHAPE, NULL);
+            begin(g_shapes, 1);
+            u32(g_shape);
+            u32(g_pointer);
+            out();
+        }
+    }
+    if ((caps & 2u) && !g_keyboard) {
+        g_keyboard = object(K_KEYBOARD, NULL);
+        begin(seat, 1);
+        u32(g_keyboard);
+        out();
+    }
+}
+
+static us_t *of(uint32_t id, int kind) { return id < OBJECTS && g_obj[id].kind == kind ? g_obj[id].s : NULL; }
+
+/* 24.8 fixed point, towards minus infinity. */
+static int32_t whole(uint32_t v) { return (int32_t)v >= 0 ? (int32_t)v / 256 : -((255 - (int32_t)v) / 256); }
+
+static void pointer(uint32_t op, const uint8_t *b, uint32_t n) {
+    if (op == 0u && n >= 4u) {
+        g_pointer_on = of(word(b, 1), K_SURFACE);
+        if (g_shape) {
+            begin(g_shape, 1);       /* an arrow: without a word it is whatever it was */
+            u32(word(b, 0));
+            u32(1);
+            out();
+        }
+        if (g_pointer_on) {
+            user_pointer(g_pointer_on->wnd, whole(word(b, 2)), whole(word(b, 3)));
+        }
+    } else if (op == 1u) {
+        g_pointer_on = NULL;
+        user_pointer(0, 0, 0);
+    } else if (!g_pointer_on) {
+        return;
+    } else if (op == 2u && n >= 3u) {
+        user_pointer(g_pointer_on->wnd, whole(word(b, 1)), whole(word(b, 2)));
+    } else if (op == 3u && n >= 4u) {
+        user_button(word(b, 2), word(b, 3) != 0u);
+    } else if (op == 4u && n >= 3u) {
+        user_wheel((int32_t)(-(int64_t)(int32_t)word(b, 2) * 120 / (15 * 256)), word(b, 1) != 0u);
+    }
+}
+
+static void keyboard(uint32_t op, const uint8_t *b, uint32_t n) {
+    if (op == 1u && n >= 2u) {
+        g_keys_on = of(word(b, 1), K_SURFACE);
+        if (g_keys_on) {
+            user_focus(g_keys_on->wnd, 1);
+        }
+    } else if (op == 2u) {
+        if (g_keys_on) {
+            user_focus(g_keys_on->wnd, 0);
+        }
+        g_keys_on = NULL;
+    } else if (op == 3u && n >= 4u && g_keys_on) {
+        user_key(word(b, 2), word(b, 3) != 0u);
+    } else if (op == 4u && n >= 5u) {
+        user_locks((word(b, 3) & 2u) != 0u, (word(b, 3) & 0x10u) != 0u);
+    } else if (op == 5u && n >= 2u) {
+        user_repeat((int32_t)word(b, 0), (int32_t)word(b, 1));
+    }
+}
+
+static void asked(us_t *s, uint32_t serial) {
+    const int32_t w = s->ask_w, h = s->ask_h;
+    const int turned = s->ask_max != s->maxed;
+
+    s->serial = serial;
+    s->maxed = s->ask_max;
+    if (turned) {                    /* somebody pressed the button the compositor drew */
+        s->state = s->ask_max ? US_MAXIMIZED : US_NORMAL;
+    }
+    if ((w <= 0 || h <= 0 || (w == s->canvas->w && h == s->canvas->h)) && !turned) {
+        acknowledge(s);
+        show(s);
+        return;
+    }
+    s->waiting = 1;                  /* its thread gives the program the new size first */
+    user_asked(s->wnd, w > 0 ? side(w) : 0, h > 0 ? side(h) : 0, s->ask_max);
+}
+
+static void event(uint32_t id, uint32_t op, const uint8_t *b, uint32_t n) {
+    us_t *s = id < OBJECTS ? g_obj[id].s : NULL;
+
+    switch (id < OBJECTS ? g_obj[id].kind : K_FREE) {
+    case K_DISPLAY:
+        if (op == 0u) {
+            over();
+        } else if (op == 1u && n >= 1u && word(b, 0) > 2u && word(b, 0) < OBJECTS) {
+            id = word(b, 0);
+            if (g_obj[id].kind == K_DEAD) {
+                g_obj[id].kind = K_FREE;
+                g_first_free = id < g_first_free ? id : g_first_free;
+            }
+        }
+        break;
+    case K_REGISTRY:
+        if (op == 0u) {
+            global(b, n);
+        }
+        break;
+    case K_SYNC:
+        g_obj[id].kind = K_DEAD;
+        if (++g_syncs == 1) {
+            sync_up();               /* the first brought what there is, the next what that says of itself */
+        } else if (g_syncs == 2) {
+            if (!g_compositor || !g_shm || !g_wm) {
+                over();
+                break;
+            }
+            g_state = 2;
+            uh_wake(g_started);
+        }
+        break;
+    case K_WM:
+        if (op == 0u && n >= 1u) {
+            begin(g_wm, 3);
+            u32(word(b, 0));
+            out();
+        }
+        break;
+    case K_SEAT:
+        if (op == 0u && n >= 1u) {
+            capabilities(id, word(b, 0));
+        }
+        break;
+    case K_OUTPUT:
+        if (op == 1u && n >= 3u && (word(b, 0) & 1u)) {
+            user_screen_size(side((int32_t)word(b, 1)), side((int32_t)word(b, 2)));
+        }
+        break;
+    case K_POINTER:
+        pointer(op, b, n);
+        break;
+    case K_KEYBOARD:
+        keyboard(op, b, n);
+        break;
+    case K_TOPLEVEL:
+        if (op == 0u && n >= 3u) {
+            const uint32_t states = word(b, 2) / 4u;
+
+            s->ask_w = (int32_t)word(b, 0);
+            s->ask_h = (int32_t)word(b, 1);
+            s->ask_max = 0;
+            for (uint32_t i = 0; i < states && 3u + i < n; i++) {
+                s->ask_max |= word(b, 3u + i) == 1u || word(b, 3u + i) == 2u;
+            }
+        } else if (op == 1u) {
+            user_close(s->wnd);
+        }
+        break;
+    case K_XSURFACE:
+        if (op == 0u && n >= 1u) {
+            asked(s, word(b, 0));
+        }
+        break;
+    case K_FRAME:
+        g_obj[id].kind = K_DEAD;
+        g_obj[id].s = NULL;
+        s->frame = 0;
+        show(s);
+        break;
+    case K_BUFFER:
+        for (int i = 0; op == 0u && i < 2; i++) {
+            if (s->buf[i].id == id) {
+                s->buf[i].busy = 0;
+                show(s);
+                break;
+            }
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+void us_input(const uint8_t *b, uint32_t n) {
+    uint32_t at = 0;
+
+    uh_lock();
+    if (n == 0u) {
+        over();
+    }
+    while (n != 0u && g_state != 3) {
+        uint32_t take = sizeof(g_in) - g_have < n ? (uint32_t)sizeof(g_in) - g_have : n;
+
+        for (uint32_t i = 0; i < take; i++) {
+            g_in[g_have + i] = b[i];
+        }
+        g_have += take;
+        b += take;
+        n -= take;
+        for (at = 0; g_state != 3 && g_have - at >= 8u;) {
+            const uint32_t size = word(g_in + at, 1) >> 16;
+
+            if (size < 8u || (size & 3u) || size > sizeof(g_in)) {
+                over();
+                break;
+            }
+            if (g_have - at < size) {
+                break;
+            }
+            event(word(g_in + at, 0), word(g_in + at, 1) & 0xFFFFu, g_in + at + 8, size / 4u - 2u);
+            at += size;
+        }
+        for (uint32_t i = at; i < g_have; i++) {
+            g_in[i - at] = g_in[i];
+        }
+        g_have -= at;
+    }
+    uh_unlock();
+}
+
+int us_start(void) {
+    const uint32_t from = uh_now();
+    int first, there;
+
+    uh_lock();
+    first = g_state == 0;
+    if (first) {
+        g_state = 1;
+        g_started = uh_event();
+        g_obj[1].kind = K_DISPLAY;
+        g_obj[2].kind = K_REGISTRY;
+    }
+    uh_unlock();
+    if (first) {
+        there = uh_screen_open();
+        uh_lock();
+        if (!there || !g_started) {
+            over();
+        }
+        begin(1, 1);
+        u32(2);
+        out();
+        sync_up();
+        uh_unlock();
+    }
+    for (;;) {
+        uint32_t gone = uh_now() - from;
+
+        uh_lock();
+        there = g_state;
+        if (there == 1 && gone >= START_MS) {
+            over();                  /* it took the connection and says nothing */
+        }
+        uh_unlock();
+        if (there != 1 || gone >= START_MS) {
+            return there == 2;
+        }
+        uh_wait(g_started, gone + 50u < START_MS ? 50u : START_MS - gone);   /* others may be waiting too */
+    }
+}

@@ -93,6 +93,9 @@ uint16_t con_char_of_key(uint16_t vk, uint32_t held, int caps) {
             return (uint8_t)(shift ? g_caps[i].shifted : g_caps[i].plain);
         }
     }
+    if (vk >= 0x60u && vk <= 0x6Fu) {   /* the keypad */
+        return (uint8_t)"0123456789*+\0-./"[vk - 0x60u];
+    }
     return 0;
 }
 

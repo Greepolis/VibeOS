@@ -147,3 +147,5 @@ EXPORTS
     TextOutA
     TextOutW
     UnrealizeObject
+    vibeos_gdi_screen
+    vibeos_gdi_window
