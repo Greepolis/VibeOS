@@ -179,13 +179,14 @@ static uint32_t upper(uint32_t c) { return c >= 'a' && c <= 'z' ? c - 32u : c; }
 /* Is `c` the letter a control's text has underlined? */
 static int is_letter_of(uint64_t wnd, uint32_t c) {
     wch *s = user_text(wnd);
+    uint32_t i = 0;
     int is = 0;
 
-    for (uint32_t i = 0; s && s[i] && !is; i++) {
-        if (s[i] == '&' && s[i + 1u]) {
-            i++;
-            is = s[i] != '&' && upper(s[i]) == upper(c);
-        }
+    while (s && s[i] && !is) {
+        const int named = s[i] == '&' && s[i + 1u];
+
+        is = named && s[i + 1u] != '&' && upper(s[i + 1u]) == upper(c);
+        i += named ? 2u : 1u;
     }
     uh_free(s);
     return is;
