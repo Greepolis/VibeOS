@@ -186,9 +186,9 @@ fi
 INSTALL_SCRIPT = """#!/bin/sh
 # giano-install <disk>|auto [<answers>] - written by make-root-tree.py (F4)
 # It asks nothing: giano-setup does, and <answers> is its directory, with the
-# passwd, group and shadow of the system to be, and its hostname, session and
-# vconsole.conf if it has them. Without it that system has root alone, who chooses a password at
-# the first boot.
+# passwd, group and shadow of the system to be, and its hostname, session,
+# vconsole.conf and zone (Europe/Rome) if it has them. Without it that system has
+# root alone, who chooses a password at the first boot.
 P=/usr/lib/giano/install
 say() { echo "INSTALL $*"; }
 fail() { say "failed=$1"; exit 1; }
@@ -267,6 +267,11 @@ if [ -n "$A" ]; then
     for f in $L; do
         debugfs -R "cat $(to $f)" ${S}2 2>/dev/null | cmp -s - "$A/$f" || fail account_file:$f
     done
+    if [ -s "$A/zone" ]; then       # a link, which every C library follows
+        Z=/usr/share/zoneinfo/$(cat "$A/zone")
+        printf 'rm /etc/localtime\\nsymlink /etc/localtime %s\\n' "$Z" | debugfs -w -f - ${S}2 >/dev/null 2>&1
+        debugfs -R "stat /etc/localtime" ${S}2 2>/dev/null | grep -qF "\\"$Z\\"" || fail time_zone
+    fi
     # The user's home, whose names are alike but for case, as in every /home:
     # 0x40000000 is +F, beside the extents every directory has.
     U=$(sed -n '/:x:1000:/s/:.*//p' "$A/passwd")    # by its number: accounts of the system's come first
@@ -286,6 +291,24 @@ say done disk=$D
 # BusyBox's applets that are not BusyBox's to answer for here: login is ours,
 # and init is what the kernel starts.
 NOT_APPLETS = ("login", "init", "linuxrc", "busybox")
+
+
+def add_zones(out, source="/usr/share/zoneinfo"):
+    """The time zones, as compiled by the system this is built on - IANA's database,
+    in the public domain - and UTC, until the installation is told another (M-365)."""
+    if not os.path.exists(os.path.join(source, "zone.tab")):
+        print("make-root-tree: no time zones in %s: UTC alone" % source)
+        return
+    to = os.path.join(out, "usr", "share", "zoneinfo")
+    # posix and right are the same zones again; the last two are that system's own.
+    shutil.copytree(source, to, symlinks=True, dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("posix", "right", "localtime", "posixrules"))
+    for d, dirs, files in os.walk(to):
+        for name in files + dirs:
+            p = os.path.join(d, name)
+            if os.path.islink(p) and not os.path.exists(p):
+                raise SystemExit("make-root-tree: %s is a link to nothing" % p)
+    os.symlink("/usr/share/zoneinfo/Etc/UTC", os.path.join(out, "etc", "localtime"))
 
 
 def busybox_links(out):
@@ -503,6 +526,8 @@ find /etc /root /var -xdev -type f | while IFS= read -r p; do
     owner "$p"
     case $p in /var/*) ;; *) echo "$p" >> $T/carried ;; esac     # /var is still being written
 done >> $T/commands
+# The time zone is a link, the only one of /etc that is the machine's (M-365).
+Z=$(readlink /etc/localtime) && printf 'rm /etc/localtime\nsymlink /etc/localtime %s\n' "$Z" >> $T/commands
 debugfs -w -f $T/commands $D > /dev/null 2>&1
 if [ -f $T/carried ]; then
     while IFS= read -r p; do
@@ -551,7 +576,7 @@ have() {
     for f in passwd group shadow; do [ -s $T/etc/$f ] || return 1; done
     grep -q '^root:' $T/etc/passwd && grep -q '^root:' $T/etc/shadow
 }
-dd if=${S}2 bs=1048576 skip=$AT count=1 2>/dev/null | tar -x -C $T etc/passwd etc/group etc/shadow etc/hostname etc/giano/session etc/vconsole.conf 2>/dev/null
+dd if=${S}2 bs=1048576 skip=$AT count=1 2>/dev/null | tar -x -C $T etc/passwd etc/group etc/shadow etc/hostname etc/giano/session etc/vconsole.conf etc/zone 2>/dev/null
 F=aside
 for n in 2 3; do
     have && break
@@ -559,6 +584,8 @@ for n in 2 3; do
     for f in passwd group shadow hostname giano/session vconsole.conf; do
         debugfs -R "cat /etc/$f" $S$n > $T/etc/$f 2>/dev/null
     done
+    # Where the link of the time zone goes.
+    debugfs -R "stat /etc/localtime" $S$n 2>/dev/null | sed -n 's/^Fast link dest: "\(.*\)"$/\1/p' > $T/etc/zone
 done
 if have; then
     if [ $F != aside ]; then
@@ -599,6 +626,8 @@ if [ $F != none ]; then
     for f in $L; do
         debugfs -R "cat /etc/$f" ${S}2 2>/dev/null | cmp -s - $T/etc/$f || fail account_file:$f
     done
+    [ ! -s $T/etc/zone ] || printf 'rm /etc/localtime\nsymlink /etc/localtime %s\n' "$(cat $T/etc/zone)" |
+        debugfs -w -f - ${S}2 >/dev/null 2>&1
     e2fsck -fn ${S}2 >/dev/null 2>&1 || fail system_unclean
     say accounts=ok
 else
@@ -714,6 +743,7 @@ def make(efi_root, out, marker, production, desktop=None, packages=None):
         if os.path.exists(os.path.join(out, "usr", "bin", target)) and not os.path.lexists(path):
             os.symlink(target, path)
     busybox_links(out)
+    add_zones(out)
     if production and not os.path.exists(os.path.join(out, "usr", "bin", "login")):
         raise SystemExit("make-root-tree: a production root needs login (musl-gcc was not there to build it)")
     write_accounts(out, production)

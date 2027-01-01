@@ -7,6 +7,7 @@
  * giano-install as arguments and files, so that a graphical one can ask them
  * instead and run the same installation. */
 
+#define _GNU_SOURCE         /* strcasestr */
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -30,6 +31,7 @@
 #define SETUP_REINSTALL "/usr/bin/giano-reinstall"
 #define SETUP_SESSION "/usr/lib/giano/install/session"
 #define SETUP_KEYMAP "/proc/giano/keymap"
+#define SETUP_ZONES "/usr/share/zoneinfo/zone.tab"
 #endif
 
 #define BLKGETSIZE64_ 0x80081272ul
@@ -278,6 +280,71 @@ static int has_desktop(char *name, size_t cap) {
     return ok && name[0];
 }
 
+/* The zone a city is in, from zone.tab's third column: "Rome", "new york" or the
+ * whole "America/New_York". Nothing else is taken: what it gives is a path. Names
+ * that only contain what was typed are shown. -1 when this system has no zones. */
+static int find_zone(const char *want, char *zone, size_t cap) {
+    char line[256], is[64], near[512] = "";
+    FILE *f = fopen(SETUP_ZONES, "r");
+    int found = 0;
+    size_t i, n = 0;
+
+    if (!f) {
+        return -1;
+    }
+    snprintf(is, sizeof(is), "%s", want);
+    for (i = 0; is[i]; i++) {
+        is[i] = is[i] == ' ' ? '_' : is[i];
+    }
+    while (!found && is[0] && fgets(line, sizeof(line), f)) {
+        const char *at = line[0] == '#' ? 0 : strchr(line, '\t'), *city;
+        char name[64];
+
+        at = at ? strchr(at + 1, '\t') : 0;
+        if (!at) {
+            continue;
+        }
+        snprintf(name, sizeof(name), "%.*s", (int)strcspn(at + 1, "\t\r\n"), at + 1);
+        city = strrchr(name, '/') ? strrchr(name, '/') + 1 : name;
+        if (strcasecmp(name, is) == 0 || strcasecmp(city, is) == 0) {
+            snprintf(zone, cap, "%s", name);
+            found = 1;
+        } else if (strlen(is) > 2 && strcasestr(name, is) && n + strlen(name) + 3 < sizeof(near)) {
+            n += (size_t)snprintf(near + n, sizeof(near) - n, "%s%s", n ? ", " : "", name);
+        }
+    }
+    fclose(f);
+    if (!found && n > 0) {
+        printf("Not that one, but there is: %s\n", near);
+    }
+    return found;
+}
+
+/* `zone` is "" afterwards on a system without zones, which has UTC alone. */
+static int ask_zone(int step, const char *usual, char *zone, size_t cap) {
+    char line[64], prompt[96];
+
+    zone[0] = 0;
+    if (find_zone("", zone, cap) < 0) {
+        return 1;
+    }
+    title(step, "The time zone");
+    printf("A city whose time is yours: Rome, New York, Tokyo; or UTC.\n");
+    snprintf(prompt, sizeof(prompt), "City (Enter alone for %s): ", usual);
+    while (!zone[0]) {
+        if (!ask(prompt, line, sizeof(line))) {
+            return 0;
+        }
+        if (strcasecmp(line[0] ? line : usual, "UTC") == 0) {
+            snprintf(zone, cap, "Etc/UTC");
+        } else if (find_zone(line[0] ? line : usual, zone, cap) != 1) {
+            zone[0] = 0;
+            printf("No such city in the list. A large one nearby will do.\n");
+        }
+    }
+    return 1;
+}
+
 static int ask_hash(const char *who, char *hash, size_t cap) {
     char one[128], two[128], prompt[80];
     int ok = 0;
@@ -321,7 +388,7 @@ static int put(const char *name, const char *text, mode_t mode) {
 }
 
 static int write_answers(const char *user, const char *root_hash, const char *user_hash, const char *computer,
-                         const char *session, const char *keymap) {
+                         const char *session, const char *keymap, const char *zone) {
     char text[640];
 
     if (mkdir(SETUP_ANSWERS, 0700) != 0 && errno != EEXIST) {
@@ -333,6 +400,10 @@ static int write_answers(const char *user, const char *root_hash, const char *us
     }
     snprintf(text, sizeof(text), "KEYMAP=%s\n", keymap);
     if (!put("vconsole.conf", text, 0644)) {
+        return 0;
+    }
+    snprintf(text, sizeof(text), "%s\n", zone);
+    if (zone[0] && !put("zone", text, 0644)) {
         return 0;
     }
     snprintf(text, sizeof(text), "%s\n", session);
@@ -359,6 +430,7 @@ static void forget_answers(void) {
     (void)unlink(SETUP_ANSWERS "/hostname");
     (void)unlink(SETUP_ANSWERS "/session");
     (void)unlink(SETUP_ANSWERS "/vconsole.conf");
+    (void)unlink(SETUP_ANSWERS "/zone");
     (void)unlink(SETUP_ANSWERS "/passwd");
     (void)unlink(SETUP_ANSWERS "/group");
     (void)unlink(SETUP_ANSWERS "/shadow");
@@ -528,7 +600,7 @@ static int reinstall(const disk_t *disk) {
 }
 
 int main(void) {
-    char user[40], computer[40], root_hash[160], user_hash[160], line[64], session[64] = "", keymap[16];
+    char user[40], computer[40], root_hash[160], user_hash[160], line[64], session[64] = "", keymap[16], zone[64];
     const disk_t *disk;
     const char *wrong;
     int ok, none = 0, step = 6, desktop = 0;
@@ -592,6 +664,10 @@ int main(void) {
             printf("%s\n", wrong);
         }
     } while (wrong);
+    if (!ask_zone(step, strcmp(keymap, "it") == 0 ? "Rome" : "UTC", zone, sizeof(zone))) {
+        return 0;
+    }
+    step += zone[0] != 0;
     /* For every user: /etc/giano/session. */
     if (has_desktop(session, sizeof(session))) {
         title(step++, "After logging in");
@@ -611,17 +687,17 @@ int main(void) {
         session[0] = 0;
     }
     title(step++, "Summary");
-    printf("   Disk    %s, %llu GB: %s\n   User    %s\n   Name    %s\n   Start   %s\n   System  Giano OS, with room beside it for its next version\n\n"
+    printf("   Disk    %s, %llu GB: %s\n   User    %s\n   Name    %s\n   Time    %s\n   Start   %s\n   System  Giano OS, with room beside it for its next version\n\n"
            WARN "Everything on %s will be erased." PLAIN "\n",
            disk->name, (unsigned long long)(disk->bytes >> 30), disk->holds, user, computer,
-           desktop ? "the desktop" : "text only", disk->name);
+           zone[0] ? zone : "UTC", desktop ? "the desktop" : "text only", disk->name);
     snprintf(line, sizeof(line), "Type %s to install, anything else to start over: ", disk->name);
     if (!ask(line, line, sizeof(line)) || strcmp(line, disk->name) != 0) {
         printf("Nothing was written.\n");
         return 0;
     }
     title(step, "Installing");
-    ok = write_answers(user, root_hash, user_hash, computer, session, keymap);
+    ok = write_answers(user, root_hash, user_hash, computer, session, keymap, zone);
     if (!ok) {
         printf(WARN "The answers could not be kept: %s." PLAIN "\n", strerror(errno));
     } else {

@@ -234,6 +234,12 @@ def run(image, tmp):
                 m.type("id -u\n")
                 m.expect("ring3): 0\n")
             m.expect("#\x1b[0m ")
+            if how == "off":        # the time zones are there (M-365)
+                m.type("ln -sf /usr/share/zoneinfo/Asia/Tokyo /etc/localtime\n")
+                m.expect("#\x1b[0m ")
+                m.type("date\n")
+                m.expect(" JST ")
+                m.expect("#\x1b[0m ")
             if how == "restart":    # and the keyboard, from the next one
                 m.type("echo KEYMAP=us > /etc/vconsole.conf\n")
                 m.expect("#\x1b[0m ")

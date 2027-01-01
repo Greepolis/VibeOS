@@ -26,3 +26,9 @@ fail() { [ "$1" = record ] || exit 1; }
 --- old
 cmp -s "$U/ROOT" $E/$R/ROOT && fail already_running
 +++ new
+
+### the time zone goes back to UTC
+--- old
+Z=$(readlink /etc/localtime) && printf
++++ new
+Z=$(readlink /etc/localtime) && : printf

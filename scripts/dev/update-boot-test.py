@@ -143,7 +143,8 @@ def test(build, tmp, keep):
     debugfs(data, "mkdir /new", *("write %s/%s /new/%s" % (new, n, n) for n in os.listdir(new)), write=True)
     a = "%s?offset=%d" % (disk, SLOT[0])
     debugfs(a, "mkdir /etc/mine", "sif /etc/mine mode 040750", "write %s /etc/mine/file" % mark,
-            "sif /etc/mine/file mode 0100640", "sif /etc/mine/file uid 7", "write %s /root/note" % mark, write=True)
+            "sif /etc/mine/file mode 0100640", "sif /etc/mine/file uid 7", "write %s /root/note" % mark,
+            "rm /etc/localtime", "symlink /etc/localtime /usr/share/zoneinfo/Asia/Tokyo", write=True)
     inst.services(disk, tmp, SCRIPT)
     # What must not be possible, first: the system in use takes no writer, and an
     # update with one file changed is not begun.
@@ -177,7 +178,7 @@ def test(build, tmp, keep):
     # The update has everything that was the machine's, and it as it was.
     b = "%s?offset=%d" % (disk, SLOT[1])
     for path, want in (("/etc/mine", "Mode:  0750"), ("/etc/mine/file", "Mode:  0640"), ("/etc/mine/file", "User:     7"),
-                       ("/root/note", "Mode:")):
+                       ("/root/note", "Mode:"), ("/etc/localtime", '"/usr/share/zoneinfo/Asia/Tokyo"')):
         if want not in debugfs(b, "stat " + path):
             raise Failed("%s was not carried over as it was" % path)
     if "/home/try.sh" not in debugfs(b, "cat /etc/giano/services") or MARK not in debugfs(b, "cat /etc/mine/file"):

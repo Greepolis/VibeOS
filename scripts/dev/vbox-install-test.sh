@@ -127,7 +127,7 @@ if [ -n "$GUIDED" ]; then
     answer "$L" "Enter alone for 1. " "" && answer "$L" "Install on which one? " 1 && answer "$L" "Password for root: " correcthorse &&
         answer "$L" "Again: " correcthorse && answer "$L" "Name: " anna &&
         answer "$L" "Password for anna: " batterystaple && answer "$L" "Again: " batterystaple &&
-        answer "$L" "Computer: " "" &&
+        answer "$L" "Computer: " "" && answer "$L" "City (Enter alone for Rome): " "" &&
         answer "$L" "start over: " sdb && answer "$L" "press Enter to restart. " "" || fail guided_install
     sleep 5
     off

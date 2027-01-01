@@ -97,3 +97,23 @@ n[2] >= 'a' && n[2] <= 'z';
     if (fd < 0 || write(fd, keymap, strlen(keymap)) < 0) {
 +++ new
     if (fd < 0) {
+
+### a city there is no zone for is taken as it is typed
+--- old
+            zone[0] = 0;
+            printf("No such city
++++ new
+            snprintf(zone, cap, "%s", line);
+            printf("No such city
+
+### a comment of zone.tab is a zone
+--- old
+line[0] == '#' ? 0 : strchr(line, '\t')
++++ new
+strchr(line, '\t')
+
+### the zone is asked and not written
+--- old
+    if (zone[0] && !put("zone", text, 0644)) {
++++ new
+    if (0) {

@@ -42,6 +42,8 @@ def answer(m, last):
         m.type(password + "\n")
     m.expect("Computer: ")
     m.type(COMPUTER + "\n")
+    m.expect("City (Enter alone for Rome): ")
+    m.type("new york\n")
     m.expect("start over: ")
     m.type(last + "\n")
 
@@ -103,6 +105,9 @@ def test(build, tmp):
                 m.type("giano-verify\n")
                 m.expect("VERIFY ok files=", 60)
             if who != "root":
+                m.type("readlink /etc/localtime\n")
+                m.expect("America/New_York\n")
+                m.expect("\x1b[0m ")
                 m.type("echo hello > note\n")
                 m.type("cat NOTE\n")         # a home's names are alike but for case
                 m.expect("ring3): hello\n")

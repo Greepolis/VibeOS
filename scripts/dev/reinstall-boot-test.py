@@ -29,6 +29,7 @@ _spec = importlib.util.spec_from_file_location("install_boot", os.path.join(HERE
 inst = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(inst)
 slot, Failed = inst.slot, inst.Failed
+ZONE = "/usr/share/zoneinfo/Asia/Tokyo"
 USER = "anna:x:1000:1000::/home/anna:/usr/bin/vsh\n"
 
 
@@ -72,7 +73,8 @@ def test(build, tmp):
     debugfs(system, "rm /etc/passwd", "write %s/passwd /etc/passwd" % tmp, "write %s/hers /etc/hers" % tmp)
     debugfs(system, "rm /etc/hostname", "write %s/hostname /etc/hostname" % tmp,
             "write %s/session /etc/giano/session" % tmp)
-    debugfs(system, "rm /etc/vconsole.conf", "write %s/vconsole.conf /etc/vconsole.conf" % tmp)
+    debugfs(system, "rm /etc/vconsole.conf", "write %s/vconsole.conf /etc/vconsole.conf" % tmp,
+            "rm /etc/localtime", "symlink /etc/localtime " + ZONE)
     debugfs(data, "mkdir /anna", "write %s/hers /anna/letter" % tmp)
     # No loader, and no init.
     debugfs(system, "rm /usr/bin/init", "rm /usr/bin/busybox")
@@ -99,6 +101,8 @@ def test(build, tmp):
         raise Failed("the choice between desktop and text was lost")
     if "KEYMAP=us" not in debugfs(system, "cat /etc/vconsole.conf"):
         raise Failed("the keyboard's layout was lost")
+    if '"%s"' % ZONE not in debugfs(system, "stat /etc/localtime"):
+        raise Failed("the time zone was lost")
     if "Mode:  0600" not in debugfs(system, "stat /etc/shadow") or "Mode:  0644" not in debugfs(system, "stat /etc/passwd"):
         raise Failed("the accounts' files have other modes")
     inst.expect_record(disk, (0, slot.TRIAL, 3, slot.EMPTY, 0), "reinstalled")
