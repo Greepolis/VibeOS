@@ -31,7 +31,8 @@ x11 is built with tests/linux/x11_pattern.c for its client: labwc starts Xwaylan
 connects, and its window and title are looked for in the same way.
 
 windows is built with user/win/desk/desk.c for its client: its picture, a text in it that gdi32
-wrote and its title are looked for, then it is typed to, clicked, written in, closed by its frame's
+wrote and its title are looked for, then it is typed to, clicked, written in, a list of it opened
+and a row chosen with the mouse, closed by its frame's
 key and answered when it asks whether to, and has to say that it heard of each.
 
 The other two boot the image with seatd and the compositor, which starts tests/linux/wl_pattern.c.
@@ -361,7 +362,7 @@ def shoot(m, path):
     time.sleep(0.5)
 
 
-def use_it(m, asked):
+def use_it(m, asked, opened):
     """The program is typed to, clicked and closed with the key labwc has for that. The pointer
     starts at 100, 100 and is moved towards the middle until the child there says it came."""
     for k in ("shift-g", "i"):
@@ -384,6 +385,23 @@ def use_it(m, asked):
         time.sleep(0.3)
     m.expect("WIN_EDIT 2 k", 20)
     m.expect("WIN_EDIT 2 n", 20)
+    for k in ("f2", "down", "f4"):                  # a combo box: its first row, and then its list
+        m.monitor.sendall(b"sendkey %s\n" % k.encode())
+        time.sleep(0.3)
+    m.expect("WIN_DROP", 20)
+    time.sleep(1)
+    shoot(m, opened)
+    for _ in range(100):                           # from the button above it, down to another row
+        if "WIN_ROW" in m.text:
+            break
+        m.monitor.sendall(b"mouse_move 0 5\n")
+        time.sleep(0.15)
+        m.pump()
+    m.expect("WIN_ROW", 5)
+    for c in ("mouse_button 1", "mouse_button 0"):
+        m.monitor.sendall(b"%s\n" % c.encode())
+        time.sleep(0.3)
+    m.expect("WIN_PICK 1", 20)
     m.monitor.sendall(b"sendkey alt-f4\n")
     m.expect("WIN_ASKS", 20)
     shoot(m, asked)                                # a message box, which is a dialog of user32's
@@ -394,7 +412,7 @@ def use_it(m, asked):
 def run(build, where, name, built=False, client="wl_pattern"):
     first = load("first_boot", "scripts/dev/verify-first-boot.py")
     shot, log = (os.path.abspath(os.path.join(build, "compositor-%s.%s" % ({"x11_pattern": "x11", "desk.exe": "windows"}[client] if client != "wl_pattern" else "built" if built else name, e))) for e in ("ppm", "log"))
-    asked = shot[:-4] + "-asked.ppm"
+    asked, opened = shot[:-4] + "-asked.ppm", shot[:-4] + "-list.ppm"
     if os.path.exists(shot):
         os.unlink(shot)
     with tempfile.TemporaryDirectory() as tmp:
@@ -410,7 +428,7 @@ def run(build, where, name, built=False, client="wl_pattern"):
             else:
                 if client == "desk.exe":
                     time.sleep(1)                  # the picture first
-                    use_it(m, asked)
+                    use_it(m, asked, opened)
                 m.expect("DE1_KILLED rc=%d" % (7 if client == "desk.exe" else 137), 60)
                 m.expect("DE1_ALIVE", 60)
                 m.expect("DE1_END", 60)
@@ -436,6 +454,9 @@ def run(build, where, name, built=False, client="wl_pattern"):
     # Its first letter may be under the pointer, which is where the click left it.
     if client == "desk.exe" and not says(asked, "this window?"):
         print("compositor=FAILED name=%s the message box is not on the screen" % name)
+        return 1
+    if client == "desk.exe" and not says(opened, "The third row"):
+        print("compositor=FAILED name=%s the combo box's list is not on the screen" % name)
         return 1
     print("compositor=ok name=%s each_colour_percent=%s" % (name, sorted(seen.values())))
     return 0

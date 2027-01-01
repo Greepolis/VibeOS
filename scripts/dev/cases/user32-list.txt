@@ -116,3 +116,22 @@
     if (said != -1) {
 +++ new
     if (said == -3) {
+
+### its owner is told of rows that were never kept
+--- old
+ && !(style_of(l) & LBS_NODATA)) {
++++ new
+) {
+
+### a combo box's list does not follow the mouse
+--- old
+        if (in && i != l->sel) {
++++ new
+        if (0) {
+
+### a press beside a combo box's list is not heard
+--- old
+            combo_list(combo, 0);
+        } else if (x
++++ new
+        } else if (x

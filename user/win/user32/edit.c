@@ -38,7 +38,7 @@ uint16_t *CharLowerW(uint16_t *s);
 #define VK_CONTROL 0x11
 
 typedef struct {
-    uint64_t wnd, font;
+    uint64_t wnd, font, combo;       /* whose field it is, when it is one's */
     wch *s;                          /* with a zero after it */
     uint32_t n, cap, limit;
     uint32_t *line, lines, line_cap; /* where each begins */
@@ -726,6 +726,9 @@ static int key(edit_t *e, uint32_t vk) {
     const int shift = GetKeyState(VK_SHIFT) < 0, ctrl = GetKeyState(VK_CONTROL) < 0, ro = (style_of(e) & ES_READONLY) != 0u;
     const uint32_t i = line_of(e, e->at);
 
+    if (e->combo && combo_key(e->combo, vk, 0)) {
+        return 1;
+    }
     switch (vk) {
     case 0x25:                       /* left; without Shift a selection ends at that side */
     case 0x27:
@@ -959,6 +962,12 @@ static void gone(edit_t *e) {
     uh_free(e);
 }
 
+/* A combo box makes its field with itself for a parameter. A program's own edit control may
+ * have any parameter there is, so the parent has to be the same one. */
+static uint64_t user_combo(uint64_t wnd, const ucreate_t *c) {
+    return (uint64_t)(uintptr_t)c->param == c->parent && GetDlgCtrlID(wnd) == 1001 ? c->parent : 0u;
+}
+
 static int64_t create(uint64_t wnd, const ucreate_t *c) {
     edit_t *e = uh_alloc(sizeof(*e));
 
@@ -966,6 +975,7 @@ static int64_t create(uint64_t wnd, const ucreate_t *c) {
         return 0;
     }
     e->wnd = wnd;
+    e->combo = user_combo(wnd, c);
     e->limit = 30000;
     e->want_x = -1;
     e->cap = 32;
@@ -991,6 +1001,9 @@ static int64_t wants(const edit_t *e, const umsg_t *m) {
     if ((style & ES_MULTILINE) && !(m && m->msg == WM_KEYDOWN &&
         (m->wp == 9u || m->wp == 0x1Bu || (m->wp == 13u && !(style & ES_WANTRETURN) && GetKeyState(VK_CONTROL) >= 0)))) {
         code |= DLGC_WANTMESSAGE;
+    }
+    if (e->combo && combo_open(e->combo) && m && m->msg == WM_KEYDOWN && (m->wp == 13u || m->wp == 0x1Bu)) {
+        code |= DLGC_WANTMESSAGE;    /* they close the list */
     }
     return code;
 }
@@ -1083,6 +1096,8 @@ static int64_t edit_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
         return 0;
     case WM_KEYDOWN:
         return key(e, (uint32_t)wp) ? 0 : DefWindowProcW(wnd, msg, wp, lp);
+    case WM_SYSKEYDOWN:
+        return e->combo && combo_key(e->combo, (uint32_t)wp, 1) ? 0 : DefWindowProcW(wnd, msg, wp, lp);
     case WM_CHAR:
         character(e, (wch)wp);
         return 0;

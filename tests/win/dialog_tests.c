@@ -36,7 +36,7 @@ uint16_t *CharLowerW(uint16_t *s) {
 }
 ubool_t IsCharAlphaNumericW(uint16_t c) { return (c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z'); }
 
-struct us { canvas_t *c; uint64_t wnd; wch title[64]; us_t *parent; };
+struct us { canvas_t *c; uint64_t wnd; wch title[64]; us_t *parent, *under; };
 static int g_screen = 1;
 static us_t *g_last;                 /* the newest window on the screen */
 static uint32_t g_surfaces;
@@ -64,6 +64,7 @@ us_t *us_new(uint64_t wnd, const uint16_t *title, int32_t w, int32_t h, int fram
     s->parent = parent;
     us_title(s, title);
     g_surfaces++;
+    s->under = g_last;               /* the last one that is still there is the one looked at */
     return g_last = s;
 }
 void canvas_put(canvas_t *c) {
@@ -79,7 +80,12 @@ int us_stands(const us_t *s, int32_t w, int32_t h, const us_by_t *by) { (void)by
 void us_free(us_t *s) {
     if (s) {
         canvas_put(s->c);
-        g_last = g_last == s ? NULL : g_last;
+        for (us_t **at = &g_last; *at; at = &(*at)->under) {
+            if (*at == s) {
+                *at = s->under;
+                break;
+            }
+        }
         g_surfaces--;
         uh_free(s);
     }
@@ -159,9 +165,14 @@ static void pump(uint64_t dlg) {
 
 static uint32_t px(uint64_t ctl, int32_t x, int32_t y) {
     upoint_t p = {x, y};
-    const canvas_t *c = g_last->c;
+    const us_t *s = g_last;
+    const canvas_t *c;
 
-    (void)MapWindowPoints(ctl, g_last->wnd, &p, 1);
+    while (s->under && s->wnd != GetAncestor(ctl, 2)) {
+        s = s->under;
+    }
+    c = s->c;
+    (void)MapWindowPoints(ctl, s->wnd, &p, 1);
     return p.x >= 0 && p.y >= 0 && p.x < c->w && p.y < c->h ? c->px[p.y * c->w + p.x] & 0xFFFFFFu : 0xDEADu;
 }
 static uint32_t count(uint64_t ctl, uint32_t colour, int32_t l, int32_t t, int32_t r, int32_t b) {
@@ -1114,17 +1125,22 @@ static void edit_in_dialog(void) {
 
 static uint32_t g_chosen[6], g_drawn, g_measured, g_deleted, g_state;
 static int64_t g_vkey = -1;
+static char g_cbn[64];             /* by a combo box, one after another */
+static int g_tell;
 
 static int64_t keeper(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
     const uint32_t *d = (const uint32_t *)(intptr_t)lp;
 
     if (msg == WM_COMMAND && (wp & 0xFFFFu) == 7u && (wp >> 16) < 6u) {
         g_chosen[wp >> 16]++;
+    } else if (msg == WM_COMMAND && (wp & 0xFFFFu) == 9u && (wp >> 16) <= 10u && g_tell < 63) {
+        g_cbn[g_tell++] = "0123456789A"[wp >> 16];
+        g_cbn[g_tell] = 0;
     } else if (msg == WM_DRAWITEM) {
         const udrawitem_t *i = (const udrawitem_t *)(intptr_t)lp;
         const uint64_t b = CreateSolidBrush((uint32_t)i->data);
 
-        CHECK(i->type == 2u && i->id == 7u && wp == 7u, "whose it is");
+        CHECK((i->type == 2u && i->id == 7u && wp == 7u) || (i->type == 3u && i->id == 9u && wp == 9u && i->wnd != 0u), "whose it is");
         (void)FillRect(i->dc, &i->r, b);
         (void)DeleteObject(b);
         g_drawn++;
@@ -1425,6 +1441,249 @@ static void list_looks(void) {
     CHECK(LB(0x1A7, 50000, 0) == 0 && LB(0x18B, 0, 0) == 50000 && LB(0x180, 0, 1) == -1, "a list that keeps nothing");
 }
 
+/* ---- combo boxes ------------------------------------------------------------------------------------ */
+
+static uint64_t g_combo;
+ubool_t IsWindowVisible(uint64_t wnd);
+#define CB(m, w, l) ((int32_t)SendMessageW(g_combo, (m), (uint64_t)(int64_t)(w), (int64_t)(intptr_t)(l)))
+#define CB_PART(i) (g_info.part[i])  /* itself, its edit control, its list */
+static struct { uint32_t size, places[9]; uint64_t part[3]; } g_info;
+static int g_had;
+
+static void new_combo(uint32_t style, int w, int h) {
+    (void)DestroyWindow(g_combo);
+    (void)DestroyWindow(g_list);
+    g_list = 0;
+    g_combo = CreateWindowExW(0, u"ComboBox", u"start", WS_CHILD | WS_VISIBLE | style, 20, 30, w, h, g_keeper, 9, 0, 0);
+    in_front(g_keeper);
+    (void)SetFocus(g_keeper);
+    pump(0);
+    g_info.size = sizeof(g_info);
+    CHECK(CB(0x164, 0, &g_info) == 1 && CB_PART(0) == g_combo && CB_PART(2), "its parts");
+    g_cbn[g_tell = 0] = 0;
+}
+
+static void fill_combo(int n) {
+    wch s[4] = u"a0";
+
+    for (int i = 0; i < n; i++) {
+        s[0] = (wch)('a' + i / 10);
+        s[1] = (wch)('0' + i % 10);
+        CHECK(CB(0x143, 0, s) == i, "row %d", i);
+    }
+}
+
+/* What it said since this was last asked, a digit for each: A is 10. */
+static int told(const char *want) {
+    const int ok = !strcmp(g_cbn, want);
+
+    if (!ok) {
+        printf("told %s and not %s\n", g_cbn, want);
+    }
+    g_cbn[g_tell = 0] = 0;
+    return ok;
+}
+
+static int says(const wch *want) {
+    wch got[40] = u"?";
+
+    return GetWindowTextW(g_combo, got, 40) == (int32_t)SendMessageW(g_combo, 0xEu, 0, 0) && same(got, want);
+}
+
+/* In the open list, at a place of its own window. */
+static void over_list(int32_t x, int32_t y) {
+    uh_lock();
+    user_pointer(CB_PART(2), x + 1, y + 1);
+    uh_unlock();
+    pump(0);
+}
+
+static void combo_chosen(void) {
+    urect_t r, l;
+
+    new_combo(3u | WS_VSCROLL, 120, 150);
+    CHECK(GetWindowRect(g_combo, &r) && r.bottom - r.top == 24 && CB(0x154, -1, 0) == 16, "as high as its field: %d", r.bottom - r.top);
+    CHECK(CB(0x152, 0, &l) == 1 && l.bottom - l.top == 150, "and the rest is for the list: %d", l.bottom - l.top);
+    fill_combo(30);
+    CHECK(CB(0x147, 0, 0) == -1 && says(u"") && !CB_PART(1), "nothing chosen");
+    CHECK(CB(0x14E, 12, 0) == 12 && says(u"b2") && told(""), "chosen by the program, which is not told");
+    click(g_combo);
+    pump(0);
+    CHECK(told("37") && CB(0x157, 0, 0) == 1 && GetFocus() == g_combo && GetCapture() == CB_PART(2), "opened by the mouse");
+    CHECK(GetWindowRect(CB_PART(2), &l) && l.left == r.left && l.top == r.bottom && l.right == r.right && l.bottom - l.top <= 126 && l.bottom - l.top > 100,
+          "below it: %d", l.bottom - l.top);
+    CHECK(CB(0x15B, 0, 0) == 12, "with what is chosen in sight: %d", CB(0x15B, 0, 0));
+    over_list(20, 40);
+    CHECK(CB(0x147, 0, 0) == 14 && told(""), "what the mouse is over is marked: %d", CB(0x147, 0, 0));
+    button(1);
+    pump(0);
+    button(0);
+    pump(0);
+    CHECK(told("981") && CB(0x147, 0, 0) == 14 && says(u"b4") && !CB(0x157, 0, 0) && !GetCapture() && !IsWindowVisible(CB_PART(2)), "and chosen when let go");
+    click(g_combo);
+    pump(0);
+    over_list(20, 8);
+    CHECK(CB(0x147, 0, 0) == 14 && CB(0x15B, 0, 0) == 14, "opened again");
+    over_list(20, 24);
+    over_list(20, -200);
+    button(1);
+    pump(0);
+    button(0);
+    pump(0);
+    CHECK(told("7A8") && CB(0x147, 0, 0) == 14 && says(u"b4"), "pressed elsewhere: as it was");
+    (void)CB(0x14F, 1, 0);
+    CHECK(CB(0x157, 0, 0) == 1 && told("7"), "opened by the program");
+    (void)SetFocus(g_keeper);
+    CHECK(!CB(0x157, 0, 0) && told("A84"), "closed when the focus goes");
+    (void)CB(0x144, 14, 0);
+    CHECK(CB(0x147, 0, 0) == -1 && says(u"") && CB(0x146, 0, 0) == 29, "what was chosen is gone");
+    CHECK(CB(0x160, 200, 0) == 200, "wider");
+    (void)CB(0x14F, 1, 0);
+    CHECK(GetWindowRect(CB_PART(2), &l) && l.right - l.left == 200, "the list is: %d", l.right - l.left);
+    (void)CB(0x14F, 0, 0);
+    (void)CB(0x14B, 0, 0);
+    (void)CB(0x143, 0, u"only");
+    (void)CB(0x14F, 1, 0);
+    CHECK(GetWindowRect(CB_PART(2), &l) && l.bottom - l.top == 18, "no higher than its rows: %d", l.bottom - l.top);
+    l.left = (int32_t)GetWindowLongPtrW(CB_PART(2), GWL_STYLE);
+    CHECK(((uint32_t)l.left & WS_POPUP) != 0u, "a window by itself");
+    g_had = (int)g_surfaces;
+    (void)DestroyWindow(g_combo);
+    CHECK(!IsWindow(CB_PART(2)) && (int)g_surfaces == g_had - 1, "and it goes with the rest");
+}
+
+static void combo_keys(void) {
+    new_combo(3u | WS_VSCROLL, 120, 150);
+    fill_combo(30);
+    (void)SetFocus(g_combo);
+    arrow_key(DOWN, 0, 0);
+    CHECK(says(u"a0") && told("391"), "down: the first");
+    arrow_key(DOWN, 0, 0);
+    CHECK(says(u"a1") && told("91"), "and the next");
+    arrow_key(END, 0, 0);
+    CHECK(says(u"c9") && told("91"), "the end");
+    key(48);                         /* b */
+    pump(0);
+    CHECK(says(u"b0") && told("91"), "a letter");
+    arrow_key(62, 0, 0);             /* F4 */
+    CHECK(CB(0x157, 0, 0) == 1 && told("7"), "F4 opens");
+    arrow_key(DOWN, 0, 0);
+    CHECK(says(u"b1") && told("1") && CB(0x157, 0, 0) == 1, "the keys are the list's, and it stays open");
+    CHECK((SendMessageW(g_combo, WM_GETDLGCODE, 27, (int64_t)(intptr_t)&(umsg_t){.msg = WM_KEYDOWN, .wp = 27}) & DLGC_WANTMESSAGE) != 0, "Esc is not the dialog's");
+    arrow_key(1, 0, 0);
+    CHECK(says(u"b0") && told("A8") && !CB(0x157, 0, 0), "Esc: as it was");
+    CHECK((SendMessageW(g_combo, WM_GETDLGCODE, 27, (int64_t)(intptr_t)&(umsg_t){.msg = WM_KEYDOWN, .wp = 27}) & DLGC_WANTMESSAGE) == 0, "but when it is closed");
+    down(56, 1);
+    arrow_key(DOWN, 0, 0);
+    CHECK(CB(0x157, 0, 0) == 1 && told("7"), "Alt and down opens");
+    down(56, 0);
+    pump(0);
+    arrow_key(DOWN, 0, 0);
+    arrow_key(28, 0, 0);
+    CHECK(says(u"b1") && told("198") && !CB(0x157, 0, 0), "Enter: that one");
+    (void)CB(0x155, 1, 0);
+    arrow_key(DOWN, 0, 0);
+    CHECK(CB(0x157, 0, 0) == 1 && CB(0x156, 0, 0) == 1, "the other way of its keys: down opens");
+    (void)CB(0x14F, 0, 0);
+}
+
+static void combo_written(void) {
+    int32_t a = -1, b = -1;
+    urect_t r;
+
+    new_combo(2u | 0x40u, 120, 150);
+    fill_combo(12);
+    CHECK(says(u"start") && CB_PART(1), "its own text");
+    (void)SetFocus(g_combo);
+    CHECK(GetFocus() == CB_PART(1) && told("3") && CB(0x140, &a, &b) >= 0 && a == 0 && b == 5, "the edit control has it, all marked: %d %d", a, b);
+    key(48);
+    pump(0);
+    CHECK(says(u"b") && told("65") && CB(0x147, 0, 0) == -1, "written");
+    (void)CB(0x14E, 3, 0);
+    CHECK(says(u"a3"), "chosen by the program");
+    told("");
+    arrow_key(DOWN, 0, 0);
+    CHECK(says(u"a4") && g_tell && strchr(g_cbn, '1'), "the arrows go through the list");
+    arrow_key(HOME, 0, 0);
+    CHECK(says(u"a4") && CB(0x140, &a, &b) >= 0 && a == 0 && b == 0, "but Home is the field's");
+    g_cbn[g_tell = 0] = 0;
+    arrow_key(62, 0, 0);
+    arrow_key(DOWN, 0, 0);
+    CHECK(says(u"a5"), "open, too");
+    arrow_key(1, 0, 0);
+    CHECK(says(u"a4") && CB(0x147, 0, 0) == 4, "and Esc takes both back");
+    CHECK(CB(0x14D, -1, u"B1") == 11 && says(u"b1") && CB(0x14D, -1, u"zz") == -1 && says(u"b1"), "found by how it begins");
+    (void)SetWindowTextW(g_combo, u"mine");
+    CHECK(CB(0x14D, -1, u"zz") == -1 && says(u"mine"), "and what is not there changes nothing");
+    (void)CB(0x14E, 11, 0);
+    CHECK(CB(0x142, 0, 1 << 16) != -1 && CB(0x140, &a, &b) >= 0 && a == 0 && b == 1, "a part marked");
+    (void)CB(0x141, 3, 0);
+    (void)SetWindowTextW(g_combo, u"");
+    key(48);
+    key(48);
+    key(48);
+    key(48);
+    pump(0);
+    CHECK(says(u"bbb"), "no more than allowed");
+    (void)CB(0x153, -1, 30);
+    CHECK(GetWindowRect(g_combo, &r) && r.bottom - r.top == 38 && GetWindowRect(CB_PART(1), &r) && r.bottom - r.top == 30, "a higher field: %d", r.bottom - r.top);
+    (void)CB(0x14B, 0, 0);
+    CHECK(says(u"") && !CB(0x146, 0, 0), "emptied");
+    (void)EnableWindow(g_combo, 0);
+    CHECK(!IsWindowEnabled(CB_PART(1)), "off with all it has");
+    told("");
+    g_cbn[g_tell = 0] = 0;
+
+    new_combo(1u | WS_VSCROLL, 120, 24 + 5 * 16 + 2);
+    fill_combo(12);
+    CHECK(IsWindowVisible(CB_PART(2)) && GetWindowRect(CB_PART(2), &r) && r.bottom - r.top == 82 && GetParent(CB_PART(2)) == g_combo, "a list that is always there: %d", r.bottom - r.top);
+    click(CB_PART(2));
+    pump(0);
+    CHECK(CB(0x147, 0, 0) == 2 && says(u"a2") && strchr(g_cbn, '1'), "pressed in it: %d %s", CB(0x147, 0, 0), g_cbn);
+    (void)CB(0x14F, 1, 0);
+    CHECK(!CB(0x157, 0, 0), "never opened");
+}
+
+static void combo_looks(void) {
+    uint32_t was;
+
+    new_combo(3u, 120, 150);
+    fill_combo(3);
+    pump(0);
+    CHECK(px(g_combo, 50, 12) == 0xFFFFFFu && px(g_combo, 0, 0) == 0xA0A0A0u && px(g_combo, 110, 3) == 0xF0F0F0u, "a white field and a button: %x %x %x",
+          px(g_combo, 50, 12), px(g_combo, 0, 0), px(g_combo, 110, 3));
+    (void)SetFocus(g_combo);
+    pump(0);
+    CHECK(px(g_combo, 80, 12) == 0x0078D7u && px(g_combo, 0, 0) == 0x0078D7u, "blue with the focus: %x", px(g_combo, 80, 12));
+    (void)CB(0x14F, 1, 0);
+    pump(0);
+    CHECK(px(g_combo, 80, 12) == 0xFFFFFFu, "and not when the list has it");
+    (void)CB(0x14F, 0, 0);
+    new_combo(3u | 0x10u, 120, 150);
+    was = g_drawn;
+    (void)CB(0x143, 0, 0x0000FF);
+    (void)CB(0x143, 0, 0x00FF00);
+    (void)CB(0x14E, 1, 0);
+    pump(0);
+    CHECK(g_drawn > was && px(g_combo, 50, 6) == 0x00FF00u && CB(0x150, 1, 0) == 0x00FF00 && CB(0x154, -1, 0) == 5, "drawn by its owner, as high as it said: %x", px(g_combo, 50, 6));
+    was = g_drawn;
+    (void)CB(0x14F, 1, 0);
+    pump(0);
+    CHECK(g_drawn >= was + 2u && px(CB_PART(2), 50, 3) == 0xFF0000u, "and its list, which is said to be the combo box: %x", px(CB_PART(2), 50, 3));
+    (void)CB(0x14F, 0, 0);
+    (void)DestroyWindow(g_combo);
+    CHECK(g_deleted == 2u, "who hears what went: %u", g_deleted);
+    g_combo = 0;
+}
+
+static void combos(void) {
+    g_deleted = 0;
+    combo_chosen();
+    combo_keys();
+    combo_written();
+    combo_looks();
+}
+
 static void lists(void) {
     list_rows();
     for (uint32_t i = 1; i <= 4u; i++) {
@@ -1432,6 +1691,7 @@ static void lists(void) {
     }
     list_used();
     list_looks();
+    combos();
     (void)DestroyWindow(g_keeper);
 }
 
@@ -1453,15 +1713,17 @@ static void refused(void) {
     CHECK(!CreateDialogIndirectParamW(0, g_t, 0, dialog, 0) && !g_surfaces, "a class that is not there");
     before = g_blocks;
     for (int i = 0, more = 1; more && i < 400; i++) {
-        begin(0, 0x80C80040u | WS_VISIBLE, 2, 100, 50, u"Odd");
+        begin(0, 0x80C80040u | WS_VISIBLE, 5, 100, 50, u"Odd");
         item(PUSH, u"One", 1, TAB_STOP, 2, 2, 50, 14);
         item(LABEL, u"Two", 2, 0, 2, 20, 50, 14);
         item(0x81u, u"Three\r\nfour", 3, WS_BORDER | 4u, 2, 30, 50, 14);
         item(0x83u, u"", 4, WS_BORDER | WS_VSCROLL, 60, 2, 30, 40);
+        item(0x85u, u"", 5, 2u, 60, 42, 30, 40);
         g_alloc_left = i;
         d = CreateDialogIndirectParamW(0, g_t, 0, dialog, 0);
         more = g_alloc_left <= 0;
         g_alloc_left = -1;
+        CHECK(more || (d && GetDlgItem(d, 5)), "all five in the end");
         (void)DestroyWindow(d);
         pump(0);
     }

@@ -66,6 +66,27 @@ static void paint(HWND w) {
     EndPaint(w, &ps);
 }
 
+static int g_row;
+
+static void row(HWND c) {
+    const int now = (int)SendMessageA(c, CB_GETCURSEL, 0, 0);
+
+    if (now != g_row) {
+        say("WIN_ROW %d\n", g_row = now, 0);
+    }
+}
+
+static void combo(HWND c, int what) {
+    if (what == CBN_DROPDOWN) {
+        g_row = (int)SendMessageA(c, CB_GETCURSEL, 0, 0);
+        say("WIN_DROP\n", 0, 0);
+        SetTimer(GetParent(c), 3, 100, NULL);
+    } else if (what == CBN_CLOSEUP) {
+        KillTimer(GetParent(c), 3);
+        say("WIN_PICK %d\n", (int)SendMessageA(c, CB_GETCURSEL, 0, 0), 0);
+    }
+}
+
 static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     int n = lstrlenA(g_typed);
 
@@ -77,6 +98,10 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_TIMER:
+        if (wp == 3) {                        /* the list is open: which row is the mouse over? */
+            row(GetDlgItem(w, 7));
+            return 0;
+        }
         KillTimer(w, wp);
         if (wp == 2) {
             say("WIN_ASKS\n", 0, 0);
@@ -104,6 +129,9 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             n = GetWindowTextA((HWND)lp, s, sizeof(s));
             say("WIN_EDIT %d %c\n", n, n ? s[n - 1] : '-');
         }
+        if (LOWORD(wp) == 7) {
+            combo((HWND)lp, HIWORD(wp));
+        }
         return 0;
     case WM_LBUTTONDOWN:
         say("WIN_DOWN %d,%d\n", (short)LOWORD(lp), (short)HIWORD(lp));
@@ -129,7 +157,7 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 void desk_start(void) {
     WNDCLASSA c;
     RECT r = {0, 0, 640, 480};
-    HWND w;
+    HWND w, c_box;
     MSG m;
 
     SecureZeroMemory(&c, sizeof(c));
@@ -150,9 +178,16 @@ void desk_start(void) {
                         r.right - r.left, r.bottom - r.top, NULL, NULL, c.hInstance, NULL);
     CreateWindowExA(0, "GianoButton", "", WS_CHILD | WS_VISIBLE, 220, 200, 200, 80, w, (HMENU)5, c.hInstance, NULL);
     CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 220, 290, 200, 24, w, (HMENU)6, c.hInstance, NULL);
+    c_box = CreateWindowExA(0, "COMBOBOX", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | CBS_DROPDOWNLIST, 220, 320, 200, 120, w, (HMENU)7, c.hInstance, NULL);
+    SendMessageA(c_box, CB_ADDSTRING, 0, (LPARAM)"The first row");
+    SendMessageA(c_box, CB_ADDSTRING, 0, (LPARAM)"The second row");
+    SendMessageA(c_box, CB_ADDSTRING, 0, (LPARAM)"The third row");
     ShowWindow(w, SW_SHOWDEFAULT);
     UpdateWindow(w);
     while (GetMessageA(&m, NULL, 0, 0) > 0) {
+        if (m.message == WM_KEYDOWN && m.wParam == VK_F2) {
+            SetFocus(c_box);
+        }
         TranslateMessage(&m);
         DispatchMessageA(&m);
     }

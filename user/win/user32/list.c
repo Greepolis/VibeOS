@@ -30,10 +30,6 @@ extern int32_t IntersectClipRect(uint64_t dc, int32_t l, int32_t t, int32_t r, i
 #define LB_ERR      (-1)
 #define LB_ERRSPACE (-2)
 
-typedef struct { uint32_t type, id, item, width, height; uint64_t data; } umeasure_t;
-typedef struct { uint32_t type, id, item; uint64_t wnd, data; } udelete_t;
-typedef struct { uint32_t type, id; uint64_t wnd; uint32_t item1; uint64_t data1; uint32_t item2; uint64_t data2; uint32_t locale; } ucompare_t;
-_Static_assert(sizeof(umeasure_t) == 32 && sizeof(udelete_t) == 32 && sizeof(ucompare_t) == 56, "Windows' layouts");
 
 typedef struct {
     wch *s;                          /* null where the program keeps what it is */
@@ -44,6 +40,7 @@ typedef struct {
 
 typedef struct {
     uint64_t wnd, font;
+    uint64_t combo;                  /* whose list it is, when it is one's */
     row_t *row;
     int32_t n, cap;
     int32_t sel, at, anchor;         /* the one chosen; where the keyboard is; where a range begins */
@@ -51,7 +48,7 @@ typedef struct {
     int32_t high, tab;
     uint32_t bars;                   /* those it was made with: a bar that is hidden loses its style */
     int32_t x, y;                    /* where the mouse was last */
-    uint8_t quiet, focus, drag;
+    uint8_t quiet, focus, drag, busy;
 } list_t;
 
 static list_t *list_of(uint64_t wnd) { return (list_t *)(intptr_t)GetWindowLongPtrW(wnd, 0); }
@@ -61,8 +58,10 @@ static int several(uint32_t style) { return (style & (LBS_MULTIPLESEL | LBS_EXTE
 static int32_t clamp(int64_t v, int32_t lo, int32_t hi) { return v > hi ? (hi < lo ? lo : hi) : v < lo ? lo : (int32_t)v; }
 static uint32_t upper(wch c) { return (uint32_t)(uintptr_t)CharUpperW((wch *)(uintptr_t)c); }
 
+static uint64_t owner_of(const list_t *l) { return l->combo ? l->combo : GetParent(l->wnd); }
+
 static int64_t tell(const list_t *l, uint32_t msg, uint64_t wp, const void *lp) {
-    return SendMessageW(GetParent(l->wnd), msg, wp, (int64_t)(intptr_t)lp);
+    return SendMessageW(owner_of(l), msg, wp, (int64_t)(intptr_t)lp);
 }
 
 static uint32_t id_of(const list_t *l) { return (uint32_t)GetDlgCtrlID(l->wnd); }
@@ -283,7 +282,7 @@ static void paint(list_t *l, uint64_t dc) {
     const urect_t all = room(l);
     uint64_t brush = (uint64_t)tell(l, WM_CTLCOLORLISTBOX, dc, (const void *)(intptr_t)l->wnd);
 
-    brush = brush ? brush : (uint64_t)DefWindowProcW(GetParent(l->wnd), WM_CTLCOLORLISTBOX, dc, (int64_t)l->wnd);
+    brush = brush ? brush : (uint64_t)DefWindowProcW(owner_of(l), WM_CTLCOLORLISTBOX, dc, (int64_t)l->wnd);
     (void)FillRect(dc, &all, brush);
     (void)IntersectClipRect(dc, 0, 0, all.right, all.bottom);
     if (l->font) {
@@ -441,7 +440,7 @@ static int64_t insert(list_t *l, int32_t i, const wch *given) {
 static void drop(list_t *l, int32_t i) {
     const udelete_t d = {2u, id_of(l), (uint32_t)i, l->wnd, l->row[i].data};
 
-    if ((style_of(l) & LIST_DRAWN) || d.data) {
+    if (((style_of(l) & LIST_DRAWN) || d.data) && !(style_of(l) & LBS_NODATA)) {
         (void)tell(l, 0x2Du, d.id, &d);
     }
     uh_free(l->row[i].s);
@@ -555,7 +554,7 @@ static void press(list_t *l, int32_t x, int32_t y, uint32_t keys) {
     int in;
     const int32_t i = at_point(l, x, y, &in);
 
-    (void)SetFocus(wnd);
+    (void)SetFocus(l->combo ? l->combo : wnd);
     if (!in || !IsWindow(wnd) || i >= l->n) {
         return;
     }
@@ -894,6 +893,70 @@ static int64_t message(list_t *l, uint32_t msg, uint64_t wp, int64_t lp) {   /* 
     }
 }
 
+/* A combo box's that is open: it has the mouse, wherever that is. What it is over is chosen
+ * as it goes, and meant when the button comes up. Whether the message is done with. */
+static int dropped(list_t *l, uint32_t msg, uint64_t wp, int64_t lp) {
+    const int32_t x = (int16_t)lp, y = (int16_t)(lp >> 16);
+    const uint64_t combo = l->combo, wnd = l->wnd;
+    upoint_t p = {x, y};
+    urect_t r;
+    int in;
+    const int32_t i = at_point(l, x, y, &in);
+
+    switch (msg) {
+    case WM_MOUSEMOVE:
+        if (in && i != l->sel) {
+            l->at = i;
+            choose(l, i, 0);
+        } else if (!in && (wp & 1u) && l->drag && l->n) {    /* dragged past its edge, it goes along */
+            l->at = clamp(y < 0 ? l->top - 1 : y >= room(l).bottom ? l->top + page(l) : i, 0, l->n - 1);
+            reveal(l, l->at);
+            choose(l, l->at, 0);
+        }
+        l->drag |= in && (wp & 1u);
+        return 1;
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+        (void)GetWindowRect(wnd, &r);
+        (void)MapWindowPoints(wnd, 0, &p, 1);
+        if (p.x < r.left || p.x >= r.right || p.y < r.top || p.y >= r.bottom) {
+            combo_list(combo, 0);
+        } else if (x >= room(l).right && (style_of(l) & WS_VSCROLL)) {
+            l->busy = 1;             /* its bar has the mouse for as long as it is held */
+            uh_track(wnd, 7u, (int64_t)(((uint32_t)p.x & 0xFFFFu) | (uint32_t)p.y << 16));
+            if (list_of(wnd) == l) {
+                l->busy = 0;
+                if (combo_open(combo)) {
+                    (void)SetCapture(wnd);
+                }
+            }
+        }
+        return 1;
+    case WM_LBUTTONUP:
+        l->drag = 0;
+        if (in) {
+            l->at = i;
+            choose(l, i, 0);
+            combo_list(combo, 1);
+        }
+        return 1;
+    case WM_CANCELMODE:
+    case WM_CAPTURECHANGED:
+        if (!l->busy && (uint64_t)lp != wnd) {
+            combo_list(combo, 0);
+        }
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static int same_class(const void *cls, const wch *name) {
+    const wch *s = cls;
+
+    return (uintptr_t)cls >= 0x10000u && compare(s, name) == 0;
+}
+
 static int64_t create(uint64_t wnd, const ucreate_t *c) {
     list_t *l = uh_alloc(sizeof(*l));
 
@@ -902,6 +965,7 @@ static int64_t create(uint64_t wnd, const ucreate_t *c) {
     }
     *l = (list_t){.wnd = wnd, .sel = -1, .anchor = -1, .high = 1, .tab = 8, .column = 1,
                   .bars = c->style & (WS_VSCROLL | WS_HSCROLL), .quiet = (c->style & LBS_NOREDRAW) != 0u};
+    l->combo = same_class(c->cls, u"ComboLBox") ? (uint64_t)(uintptr_t)c->param : 0u;
     (void)SetWindowLongPtrW(wnd, 0, (int64_t)(intptr_t)l);
     return 1;
 }
@@ -935,6 +999,9 @@ static int64_t list_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
     }
     if (msg >= 0x180u && msg <= 0x1B0u) {
         return message(l, msg, wp, lp);
+    }
+    if (l->combo && (style_of(l) & WS_POPUP) && dropped(l, msg, wp, lp)) {
+        return 0;
     }
     switch (msg) {
     case WM_CREATE:
@@ -1027,8 +1094,12 @@ static int64_t list_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
 }
 
 int list_start(void) {
-    const uclassex_t c = {.size = sizeof(c), .style = 0x4000u | CS_DBLCLKS, .proc = list_proc, .wnd_extra = 8,
-                          .cursor = 0x10000u + 32512u, .cls_name = u"ListBox"};
+    uclassex_t c = {.size = sizeof(c), .style = 0x4000u | CS_DBLCLKS, .proc = list_proc, .wnd_extra = 8,
+                    .cursor = 0x10000u + 32512u, .cls_name = u"ListBox"};
 
+    if (!RegisterClassExW(&c)) {
+        return 0;
+    }
+    c.cls_name = u"ComboLBox";
     return RegisterClassExW(&c) != 0u;
 }

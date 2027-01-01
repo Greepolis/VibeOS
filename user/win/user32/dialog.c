@@ -18,7 +18,6 @@
 #define DM_GETDEFID 0x400u
 #define DM_SETDEFID 0x401u
 #define DC_HASDEFID 0x534Bu
-#define EM_SETSEL   0xB1u
 #define RT_DIALOG   5u
 #define IDOK        1
 #define IDCANCEL    2

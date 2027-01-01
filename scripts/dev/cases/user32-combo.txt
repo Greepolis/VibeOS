@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The combo box (user/win/user32/combo.c, docs/abi/windows.md W9 step 4), broken; caught by the
+# host test vibeos-dialog-host.
+#
+# Target source: user/win/user32/combo.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/combo.c scripts/dev/cases/user32-combo.txt
+
+### it stays as high as it was made
+--- old
+    if (kind_of(c) != CBS_SIMPLE && h != whole_high(c)) {
++++ new
+    if (0) {
+
+### the height it was made with is forgotten
+--- old
+            c->drop_h = h - whole_high(c);
++++ new
+
+### the list does not take the mouse
+--- old
+    (void)SetCapture(c->list);
++++ new
+
+### what was chosen is out of sight when it opens
+--- old
+        (void)ask(c, 0x197u, (uint64_t)c->before, 0);
++++ new
+
+### the list is as high as it may be, with one row in it
+--- old
+    h = h > most ? most : h < 18 ? 18 : h;
++++ new
+    h = most;
+
+### Esc keeps what the keys went to
+--- old
+    if (!take && chosen(c) != c->before) {
++++ new
+    if (0) {
+
+### Esc takes back the list and not the field
+--- old
+        agree(c);                    /* the keys had written it in the field */
++++ new
+
+### it stays open when the focus goes
+--- old
+            c->focus = 0;
+            close_up(c, 0, 0);
+            if (combo_of(wnd) == c) {
+                redraw(c);
+                notify(c, CBN_KILLFOCUS);
+            }
+        }
++++ new
+            c->focus = 0;
+            notify(c, CBN_KILLFOCUS);
+        }
+
+### the first key goes to the second row
+--- old
+        if (chosen(c) < 0 && !c->open && ask(c, 0x18Bu, 0, 0) > 0) {
++++ new
+        if (0) {
+
+### Alt and the arrow do not open it
+--- old
+        if (drops && (alt || (c->extended
++++ new
+        if (drops && ((alt & 0) || (c->extended
+
+### Enter and Esc are the dialog's while it is open
+--- old
+        return DLGC_WANTARROWS | DLGC_WANTCHARS | (ours ? DLGC_WANTMESSAGE : 0u);
++++ new
+        return DLGC_WANTARROWS | DLGC_WANTCHARS | (ours ? 0u : 0u);
+
+### the field does not follow the list
+--- old
+                agree(c);
+                notify(c, CBN_SELCHANGE);
++++ new
+                notify(c, CBN_SELCHANGE);
+
+### the list outlives it
+--- old
+        (void)DestroyWindow(c->list);
++++ new
+
+### the owner is asked to draw for the list
+--- old
+        udrawitem_t d = *(const udrawitem_t *)(intptr_t)lp;
+
+        d.type = 3;
++++ new
+        udrawitem_t d = *(const udrawitem_t *)(intptr_t)lp;
+
+### a text that is not there is chosen all the same
+--- old
+        if (got >= 0 || msg == 0x14Eu) {
++++ new
+        if (1) {
+
+### the field cannot be made higher
+--- old
+        c->own_high = 1;
+        fit(c);
++++ new
+        c->own_high = 1;
+
+### its edit control stays on when it is off
+--- old
+            (void)EnableWindow(c->edit, wp != 0u);
++++ new
+
+### it is blue while the list has the keys
+--- old
+blue = c->focus && !c->open && !off;
++++ new
+blue = c->focus && !off;

@@ -173,7 +173,19 @@ _Static_assert(sizeof(udrawitem_t) == 64 && offsetof(udrawitem_t, wnd) == 24, "W
 
 int scroll_start(void);              /* scroll.c's class, for controls_start */
 int edit_start(void);
+typedef struct { uint32_t type, id, item, width, height; uint64_t data; } umeasure_t;
+typedef struct { uint32_t type, id, item; uint64_t wnd, data; } udelete_t;
+typedef struct { uint32_t type, id; uint64_t wnd; uint32_t item1; uint64_t data1; uint32_t item2; uint64_t data2; uint32_t locale; } ucompare_t;
+_Static_assert(sizeof(umeasure_t) == 32 && sizeof(udelete_t) == 32 && sizeof(ucompare_t) == 56, "Windows' layouts");
+#define EM_SETSEL   0xB1u
+#define WM_MEASUREITEM 0x002Cu
+#define WM_DELETEITEM  0x002Du
+#define WM_COMPAREITEM 0x0039u
 int list_start(void);
+int combo_start(void);
+void combo_list(uint64_t wnd, int how);   /* the mouse chose in the list (1), or pressed beside it (0) */
+int combo_key(uint64_t wnd, uint32_t vk, int alt);   /* of an edit control in one: is this key the whole's? */
+int combo_open(uint64_t wnd);
 #define LIST_DRAWN     0x0030u       /* styles of a list: its owner draws it, fixed or each its own height */
 #define LBS_HASSTRINGS 0x0040u
 wch *CharUpperW(wch *s);             /* user32.c; of a character alone, too */
