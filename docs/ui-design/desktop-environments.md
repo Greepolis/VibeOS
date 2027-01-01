@@ -359,8 +359,10 @@ a second and a half under QEMU; the picture costs the start two seconds in sixty
 What is missing and only said in the log: the accessibility bus, thumbnails, and
 suspending.
 
-Left to do: how users get Xfce. One image with it, and the installation asks "Desktop" or
-"Text only" (user, 2027-01-01).
+Left to do: how users get Xfce. One image with it (user, 2027-01-01). `giano-setup` asks
+"Desktop" or "Text only" when the medium's system has Xfce and the answer is
+`/etc/giano/session`, kept by a reinstallation. No released image has it yet: that wants
+the sources of Alpine's packages published beside it.
 
 **Stopping at DE5 is a legitimate outcome.** GNOME is the most tightly bound to
 systemd of the three. If it needs an init system Giano OS does not intend to be,

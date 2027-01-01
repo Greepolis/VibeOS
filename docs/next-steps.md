@@ -12,9 +12,10 @@ was decided. What is still open in every register is gathered, generated, in
 **Xfce, phase DE3** of [desktop-environments.md](ui-design/desktop-environments.md).
 It runs from login to logout and is tried every night (2026-12-31). What is left:
 
-how a user gets it. Decided (user, 2027-01-01): one image with Xfce in it, and the
-installation asks "Desktop" or "Text only". Its packages are Alpine's, so a release
-publishes their sources too, as it does the compositor's. Logging in from a graphic
+how a user gets it: one image with Xfce in it (user, 2027-01-01). The installation asks
+"Desktop" or "Text only" where its medium has Xfce (`make-install-image.py --packages`).
+Left: the released images carry it, and a release publishes its packages' sources, which
+are Alpine's, as it does the compositor's. Logging in from a graphic
 screen and something to look at while it loads were the other two, and are done (2026-12-31).
 
 The compositor is labwc, and the desktop and the shell stay ours;
