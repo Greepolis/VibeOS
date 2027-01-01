@@ -1461,6 +1461,33 @@ line's beginning with that of a control given the same text whole. The cases are
 `user32-scroll.txt`, `user32-edit.txt`, `user32-caret.txt` and more of `user32-mouse.txt`. In the
 guest, desk.exe has a text box: `compositor-test.py windows` writes in it and takes a letter back.
 
-Still to come in step 4: ListBox, ComboBox and menus. Icons are signs drawn by
+### Lists, combo boxes and what pops up (step 4, third part, 2027-01-01)
+
+- **`list.c`** is the class ListBox: one row chosen or many, with the keys, the mouse, Shift and
+  Ctrl; sorted; in columns; drawn by its owner, with rows of one height or each its own; tab
+  stops; a list that keeps nothing but its length.
+- **`combo.c`** is the class ComboBox, in its three forms. Its field is `edit.c`'s and its list is
+  `list.c`'s. The focus stays in the field while the list is open: the list has the mouse, and is
+  sent the keys.
+- **What pops up is the compositor's `xdg_popup`**, placed below its parent or on its right; where
+  there is no room the compositor turns it round, and tells the program where it is. It may be
+  asked for only when its parent's picture is on the screen - before that, the protocol lets the
+  compositor end the connection - so a list opened too early waits. It goes before its parent does.
+  It takes no grab: the keyboard stays with the window, and losing the focus closes it.
+- **A mouse message never said that Shift or Ctrl was down.** Nothing asked until a list wanted a
+  range.
+
+What is not as Windows: no lists of files (LB_DIR, CB_DIR); a press outside the program's own
+windows closes a list because the focus goes, and not by itself.
+
+The list is compared with a model at random, and the combo box by what it tells its parent, in
+order. The dialog that is refused memory at each place had said it had two controls where four were
+written, so the edit control and the list had never been refused any; it has five now, and says so
+if the last is not there. The cases are `user32-list.txt`, `user32-combo.txt`, `user32-popup.txt`
+and more of `user32-mouse.txt`, `user32-input.txt` and `user32-edit.txt`. In the guest, desk.exe
+has a combo box: `compositor-test.py windows` opens it, reads its rows off the screen and chooses
+one with the mouse.
+
+Still to come in step 4: menus. Icons are signs drawn by
 MessageBox, since there are no icons yet; a dialog's frame has the buttons the compositor gives
 every window.
