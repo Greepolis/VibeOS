@@ -1,0 +1,63 @@
+# gdi32's device contexts (user/win/gdi32/dc.c, docs/abi/windows.md W9 step 2),
+# broken; caught by the host test vibeos-gdi-host.
+#
+# Target source: user/win/gdi32/dc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh gdi" python3 scripts/dev/sabotage.py user/win/gdi32/dc.c scripts/dev/cases/gdi32-dc.txt
+
+### a saved state shares its region with the one it was made from
+--- old
+    copy->clip = (grgn_t){0, 0, NULL};
+    if (!gr_copy(&copy->clip, &dc->clip)) {
+        ga_free(copy);
+        return 0;
+    }
++++ new
+
+### a state is restored and those after it are kept
+--- old
+    while (dc->depth >= n) {
++++ new
+    if (dc->depth >= n) {
+
+### half a unit below zero goes away from it
+--- old
+    q = a / b - (a % b < 0);
++++ new
+    q = a / b;
+
+### the longer viewport is kept and the shorter drawn out
+--- old
+    p = x > y ? &dc->ve.x : &dc->ve.y;
++++ new
+    p = x > y ? &dc->ve.y : &dc->ve.x;
+
+### a scale without length is taken
+--- old
+        if (!x || !y) {                                                      \
+            return 0;                                                        \
+        }                                                                    \
+        dc->field = (gpoint_t){sum(x, 0), sum(y, 0)};                        \
++++ new
+        dc->field = (gpoint_t){sum(x, 0), sum(y, 0)};                        \
+
+### as many rectangles as a region's data claims are read
+--- old
+    if (!d || bytes < sizeof(*d) || d->size < sizeof(*d) || d->count > (bytes - sizeof(*d)) / sizeof(*r)) {
++++ new
+    if (!d || bytes < sizeof(*d) || d->size < sizeof(*d)) {
+
+### what is clipped out is what is left
+--- old
+int32_t ExcludeClipRect(uint64_t h, int32_t l, int32_t t, int32_t r, int32_t b) { return clip_rect(h, l, t, r, b, GR_DIFF); }
++++ new
+int32_t ExcludeClipRect(uint64_t h, int32_t l, int32_t t, int32_t r, int32_t b) { return clip_rect(h, l, t, r, b, GR_AND); }
+
+### a region selected is the program's own, and not a copy
+--- old
+    if (!gr_copy(&dc->clip, g)) {
+        return 0;
+    }
+    dc->clipped = 1;
++++ new
+    dc->clip = *g;
+    dc->clipped = 1;

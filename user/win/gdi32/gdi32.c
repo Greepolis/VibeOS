@@ -1,110 +1,24 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Our gdi32.dll (docs/abi/windows.md W8 step 6).
+/* Our gdi32.dll (docs/abi/windows.md W8 step 6, W9 step 2).
  *
- * GDI's objects without a display: pens, brushes, bitmaps, memory device
- * contexts and the stock objects, kept in one handle table, with selection
- * into a DC and GetObject answering what was created. Nothing is drawn - a
- * call that would put pixels anywhere fails with ERROR_CALL_NOT_IMPLEMENTED -
- * but a bitmap holds its bits, so Get/SetBitmapBits round-trip.
+ * GDI's objects: pens, brushes, bitmaps, fonts, regions, device contexts and the stock
+ * ones, kept in one handle table, with selection into a DC and GetObject answering what
+ * was created. What a DC does with them is in dc.c and draw.c.
  *
  * A handle is Windows' shape: the table index in the low 16 bits, the object
  * type in bits 16-22, and 0x00800000 for a stock object, which DeleteObject
  * accepts and ignores. Exports are named in gdi32.def. */
 
-#include "vibeos_ntdll.h"
+#include "gdi.h"
+#include "vibeos_cp1252.h"
 
-typedef int32_t BOOL32;
-
-#define ERROR_INVALID_HANDLE       6u
-#define ERROR_NOT_ENOUGH_MEMORY    8u
-#define ERROR_INVALID_PARAMETER    87u
-#define ERROR_CALL_NOT_IMPLEMENTED 120u
-
-#define OBJ_PEN     1u
-#define OBJ_BRUSH   2u
-#define OBJ_DC      3u
-#define OBJ_PAL     5u
-#define OBJ_FONT    6u
-#define OBJ_BITMAP  7u
-#define OBJ_MEMDC   10u
-
-#define STOCK_FLAG  0x00800000u
-#define TYPE_SHIFT  16u
-
-#define BS_SOLID  0u
-#define BS_NULL   1u
-#define BS_HATCHED 2u
-#define PS_SOLID  0u
-#define PS_NULL   5u
-#define PS_STYLE_MASK 0xFu
-
-#define WHITE_BRUSH   0
-#define LTGRAY_BRUSH  1
-#define GRAY_BRUSH    2
-#define DKGRAY_BRUSH  3
-#define BLACK_BRUSH   4
-#define NULL_BRUSH    5
-#define WHITE_PEN     6
-#define BLACK_PEN     7
-#define NULL_PEN      8
-#define DEFAULT_PALETTE 15
-#define DC_BRUSH      18
-#define DC_PEN        19
-#define STOCK_LAST    19
-#define DEFAULT_BITMAP 20   /* not GetStockObject's: what a memory DC starts with */
-
-#define SLOTS 1024u
-
-typedef struct {
-    uint32_t style;
-    uint32_t color;
-    uint64_t hatch;
-} logbrush_t;   /* LOGBRUSH */
-
-typedef struct {
-    uint32_t style;
-    int32_t width_x;
-    int32_t width_y;
-    uint32_t color;
-} logpen_t;   /* LOGPEN */
-
-typedef struct {
-    int32_t type;
-    int32_t width;
-    int32_t height;
-    int32_t width_bytes;
-    uint16_t planes;
-    uint16_t bpp;
-    uint32_t pad;
-    void *bits;
-} bitmap_t;   /* BITMAP */
-
-typedef struct {
-    uint64_t brush, pen, bitmap, palette;
-    int32_t bk_mode;
-    uint32_t bk_color, text_color;
-    int32_t org_x, org_y;
-    int32_t char_extra;
-} dc_t;
-
-typedef struct {
-    uint32_t type;   /* zero: free */
-    uint16_t gen;
-    union {
-        logbrush_t brush;
-        logpen_t pen;
-        bitmap_t bitmap;
-        dc_t dc;
-    } u;
-} obj_t;
+#define SLOTS 4096u
 
 static obj_t g_obj[SLOTS];
 static obj_t g_stock[DEFAULT_BITMAP + 1];
+static gsurf_t g_dot;                /* the one pixel a memory DC starts with */
+static uint8_t g_dot_bits[4];
 static volatile int g_lock;
-
-static void set_error(uint32_t e) {
-    __asm__ __volatile__("movl %0, %%gs:%c1" : : "r"(e), "i"(VIBEOS_TEB_LAST_ERROR) : "memory");
-}
 
 static void lock(void) {
     while (__sync_lock_test_and_set(&g_lock, 1)) {
@@ -116,22 +30,64 @@ static void unlock(void) { __sync_lock_release(&g_lock); }
 
 /* A null handle is a failure that sets no error, as Windows answers: only a
  * handle that names nothing is ERROR_INVALID_HANDLE. */
-static void bad_handle(uint64_t h) {
+void gdi_bad_handle(uint64_t h) {
     if (h) {
-        set_error(ERROR_INVALID_HANDLE);
+        gh_error(ERROR_INVALID_HANDLE);
     }
 }
 
-static void *heap(void) {
-    return (void *)(uintptr_t)vibeos_nt_rd64(vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_PEB) +
-                                              VIBEOS_PEB_PROCESS_HEAP);
-}
-
-static uint64_t stock_handle(int i) {
+uint64_t gdi_stock(int i) {
     return STOCK_FLAG | ((uint64_t)g_stock[i].type << TYPE_SHIFT) | (uint64_t)(0xF000u + (uint32_t)i);
 }
 
-static void stock_init(void) {
+/* The system palette's twenty, as COLORREF: the first ten and the last ten of its 256. */
+static const uint32_t g_system[20] = {
+    0x000000, 0x000080, 0x008000, 0x008080, 0x800000, 0x800080, 0x808000, 0xC0C0C0, 0xC0DCC0, 0xF0CAA6,
+    0xF0FBFF, 0xA4A0A0, 0x808080, 0x0000FF, 0x00FF00, 0x00FFFF, 0xFF0000, 0xFF00FF, 0xFFFF00, 0xFFFFFF};
+
+/* A COLORREF may be an entry of the DC's palette, and every DC has the system's. */
+uint32_t gdi_colour(uint32_t c) {
+    uint32_t i = c & 0xFFFFu;
+
+    if (c >> 24 != 1u) {
+        return c & 0xFFFFFFu;
+    }
+    return i < 10u ? g_system[i] : i >= 246u && i < 256u ? g_system[i - 236u] : i < 20u ? g_system[i] : 0u;
+}
+
+void gdi_palette(gsurf_t *s) {
+    if (s->bpp == 4u) {              /* the eight dark ones, and the eight light */
+        for (uint32_t i = 0; i < 16u; i++) {
+            s->pal[i] = g_system[i < 8u ? i : i + 4u];
+        }
+        s->colours = 16;
+    } else if (s->bpp == 8u) {
+        for (uint32_t i = 0; i < 256u; i++) {
+            s->pal[i] = i < 10u || i >= 246u ? gdi_colour(0x01000000u | i) : 0u;
+        }
+        s->colours = 256;
+    }
+}
+
+/* A surface with its pixels behind it, all zero, in one block. */
+gsurf_t *gdi_surface(int32_t w, int32_t h, int32_t stride, uint32_t bpp, int bottom_up) {
+    const size_t head = (sizeof(gsurf_t) + 15u) & ~(size_t)15u;
+    gsurf_t *s = ga_alloc(head + (size_t)stride * (size_t)h);
+    uint8_t *bits;
+
+    if (!s) {
+        return NULL;
+    }
+    bits = (uint8_t *)s + head;
+    (void)gs_init(s, bottom_up ? bits + (ptrdiff_t)stride * (h - 1) : bits, w, h, bottom_up ? -stride : stride, bpp);
+    gdi_palette(s);
+    return s;
+}
+
+void gdi_start(void) {
+    static const int32_t fonts[][2] = {{OEM_FIXED_FONT, 16}, {11, 16}, {12, 16}, {SYSTEM_FONT, 16}, {DEVICE_DEFAULT_FONT, 16},
+                                       {SYSTEM_FIXED_FONT, 16}, {DEFAULT_GUI_FONT, -11}};
+    static const char face[] = "Spleen";
     static const uint32_t gray[5] = {0xFFFFFFu, 0xC0C0C0u, 0x808080u, 0x404040u, 0u};
 
     for (int i = 0; i <= BLACK_BRUSH; i++) {
@@ -158,11 +114,24 @@ static void stock_init(void) {
     g_stock[DEFAULT_BITMAP].u.bitmap.width_bytes = 2;
     g_stock[DEFAULT_BITMAP].u.bitmap.planes = 1;
     g_stock[DEFAULT_BITMAP].u.bitmap.bpp = 1;
+    (void)gs_init(&g_dot, g_dot_bits, 1, 1, 2, 1);
+    g_stock[DEFAULT_BITMAP].surf = &g_dot;
+    for (uint32_t i = 0; i < sizeof(fonts) / sizeof(fonts[0]); i++) {
+        logfont_t *l = &g_stock[fonts[i][0]].u.font;
+
+        g_stock[fonts[i][0]].type = OBJ_FONT;
+        l->height = fonts[i][1];
+        l->weight = 400;
+        l->pitch = 0x31;             /* FIXED_PITCH | FF_MODERN */
+        for (uint32_t k = 0; face[k]; k++) {
+            l->face[k] = (wch)face[k];
+        }
+    }
 }
 
 /* The object a handle names, or null. A handle whose type bits disagree
  * with the slot, or whose slot was freed and reused, names nothing. */
-static obj_t *lookup(uint64_t h) {
+obj_t *gdi_lookup(uint64_t h) {
     uint32_t idx = (uint32_t)(h & 0xFFFFu);
     uint32_t type = (uint32_t)(h >> TYPE_SHIFT) & 0x7Fu;
     obj_t *o;
@@ -187,7 +156,7 @@ static obj_t *lookup(uint64_t h) {
 /* A new object of `type`, filled from `init`. The generation is bits 24-30,
  * Windows' uniqueness bits: a GDI handle is 32 bits sign-extended, and
  * programs pass one through an int. */
-static uint64_t add(uint32_t type, const obj_t *init) {
+uint64_t gdi_add(uint32_t type, const obj_t *init) {
     uint64_t h = 0;
 
     lock();
@@ -204,9 +173,19 @@ static uint64_t add(uint32_t type, const obj_t *init) {
     }
     unlock();
     if (!h) {
-        set_error(ERROR_NOT_ENOUGH_MEMORY);
+        gh_error(ERROR_NOT_ENOUGH_MEMORY);
     }
     return h;
+}
+
+obj_t *gdi_typed(uint64_t h, uint32_t type) {
+    obj_t *o = gdi_lookup(h);
+
+    if (!o || o->type != type) {
+        gh_error(ERROR_INVALID_HANDLE);
+        return NULL;
+    }
+    return o;
 }
 
 /* ---- objects ----------------------------------------------------------------------------- */
@@ -215,18 +194,21 @@ uint64_t GetStockObject(int32_t i) {
     if (i < 0 || i > STOCK_LAST || g_stock[i].type == 0u) {
         return 0;
     }
-    return stock_handle(i);
+    return gdi_stock(i);
 }
 
 uint32_t GetObjectType(uint64_t h) {
-    obj_t *o = lookup(h);
+    obj_t *o = gdi_lookup(h);
 
     if (!o) {
-        set_error(ERROR_INVALID_HANDLE);   /* even for null, unlike the rest */
+        gh_error(ERROR_INVALID_HANDLE);   /* even for null, unlike the rest */
         return 0;
     }
     return o->type;
 }
+
+uint64_t CreatePatternBrush(uint64_t bitmap);
+uint64_t CreateDIBPatternBrushPt(const void *packed, uint32_t usage);
 
 uint64_t CreateBrushIndirect(const logbrush_t *lb) {
     obj_t o = {0};
@@ -234,14 +216,23 @@ uint64_t CreateBrushIndirect(const logbrush_t *lb) {
     if (!lb) {
         return 0;
     }
+    if (lb->style == BS_PATTERN) {
+        return CreatePatternBrush(lb->hatch);
+    }
+    if (lb->style == BS_DIBPATTERNPT) {
+        return CreateDIBPatternBrushPt((const void *)(uintptr_t)lb->hatch, lb->color);
+    }
+    if (lb->style > BS_HATCHED) {
+        return 0;
+    }
     o.u.brush = *lb;
     if (lb->style == BS_NULL) {
-        return stock_handle(NULL_BRUSH);   /* Windows hands back the stock one */
+        return gdi_stock(NULL_BRUSH);   /* Windows hands back the stock one */
     }
     if (lb->style != BS_HATCHED) {
         o.u.brush.hatch = 0;
     }
-    return add(OBJ_BRUSH, &o);
+    return gdi_add(OBJ_BRUSH, &o);
 }
 
 uint64_t CreateSolidBrush(uint32_t color) {
@@ -271,7 +262,7 @@ uint64_t CreatePenIndirect(const logpen_t *lp) {
     }
     o.u.pen = *lp;
     if ((lp->style & PS_STYLE_MASK) == PS_NULL) {
-        return stock_handle(NULL_PEN);
+        return gdi_stock(NULL_PEN);
     }
     if ((lp->style & PS_STYLE_MASK) > 6u) {
         o.u.pen.style = PS_SOLID;   /* an unknown style is solid, as Windows does */
@@ -280,7 +271,7 @@ uint64_t CreatePenIndirect(const logpen_t *lp) {
     if (o.u.pen.width_x < 0) {
         o.u.pen.width_x = -o.u.pen.width_x;
     }
-    return add(OBJ_PEN, &o);
+    return gdi_add(OBJ_PEN, &o);
 }
 
 uint64_t CreatePen(int32_t style, int32_t width, uint32_t color) {
@@ -295,11 +286,11 @@ uint64_t CreateBitmap(int32_t w, int32_t h, uint32_t planes, uint32_t bpp, const
     uint64_t r;
 
     if (w < 0 || h < 0 || planes > 32u || bpp > 32u) {
-        set_error(ERROR_INVALID_PARAMETER);
+        gh_error(ERROR_INVALID_PARAMETER);
         return 0;
     }
     if (w == 0 || h == 0) {
-        return stock_handle(DEFAULT_BITMAP);   /* 0x0 is the 1x1 default */
+        return gdi_stock(DEFAULT_BITMAP);   /* 0x0 is the 1x1 default */
     }
     if (bpp != 1u && bpp != 4u && bpp != 8u && bpp != 16u && bpp != 24u && bpp != 32u) {
         bpp = bpp <= 1u ? 1u : bpp <= 4u ? 4u : bpp <= 8u ? 8u : bpp <= 16u ? 16u : bpp <= 24u ? 24u : 32u;
@@ -311,81 +302,141 @@ uint64_t CreateBitmap(int32_t w, int32_t h, uint32_t planes, uint32_t bpp, const
     o.u.bitmap.width_bytes = (int32_t)((((uint32_t)w * bpp + 15u) / 16u) * 2u);   /* WORD-aligned */
     size = (uint64_t)o.u.bitmap.width_bytes * (uint64_t)h;
     if (size > 0x10000000u) {
-        set_error(ERROR_NOT_ENOUGH_MEMORY);
+        gh_error(ERROR_NOT_ENOUGH_MEMORY);
         return 0;
     }
-    o.u.bitmap.bits = RtlAllocateHeap(heap(), 8u /* HEAP_ZERO_MEMORY */, (size_t)size);
-    if (!o.u.bitmap.bits) {
-        set_error(ERROR_NOT_ENOUGH_MEMORY);
+    o.surf = gdi_surface(w, h, o.u.bitmap.width_bytes, bpp, 0);
+    if (!o.surf) {
+        gh_error(ERROR_NOT_ENOUGH_MEMORY);
         return 0;
     }
     if (bits) {
         for (uint64_t i = 0; i < size; i++) {
-            ((uint8_t *)o.u.bitmap.bits)[i] = ((const uint8_t *)bits)[i];
+            o.surf->bits[i] = ((const uint8_t *)bits)[i];
         }
     }
-    r = add(OBJ_BITMAP, &o);
+    r = gdi_add(OBJ_BITMAP, &o);
     if (!r) {
-        RtlFreeHeap(heap(), 0, o.u.bitmap.bits);
+        ga_free(o.surf);
     }
     return r;
 }
 
 uint64_t CreateBitmapIndirect(const bitmap_t *bm) {
     if (!bm) {
-        set_error(ERROR_INVALID_PARAMETER);
+        gh_error(ERROR_INVALID_PARAMETER);
         return 0;
     }
     return CreateBitmap(bm->width, bm->height, bm->planes, bm->bpp, bm->bits);
 }
 
-/* A bitmap's bits, `count` bytes at most; the answer is what was copied. */
-int32_t GetBitmapBits(uint64_t h, int32_t count, void *out) {
-    obj_t *o = lookup(h);
-    int32_t size;
+/* A bitmap's bits from its top row on, `count` bytes at most; the answer is what was copied. */
+static int32_t copy_bits(uint64_t h, int64_t count, void *out, const void *in) {
+    obj_t *o = gdi_lookup(h);
+    int32_t wide, size;
 
     if (!o || o->type != OBJ_BITMAP) {
         return 0;
     }
-    size = o->u.bitmap.width_bytes * o->u.bitmap.height;
-    if (!out) {
+    wide = o->u.bitmap.width_bytes;
+    size = wide * o->u.bitmap.height;
+    if (!out && !in) {
         return size;
     }
-    if (count > size) {
-        count = size;
-    }
-    for (int32_t i = 0; i < count && o->u.bitmap.bits; i++) {
-        ((uint8_t *)out)[i] = ((const uint8_t *)o->u.bitmap.bits)[i];
-    }
-    return count < 0 ? 0 : count;
-}
+    count = count > size ? size : count < 0 ? 0 : count;
+    for (int32_t i = 0; i < count; i++) {
+        uint8_t *at = o->surf->bits + (ptrdiff_t)(i / wide) * o->surf->stride + i % wide;
 
-int32_t SetBitmapBits(uint64_t h, uint32_t count, const void *in) {
-    obj_t *o = lookup(h);
-    uint32_t size;
-
-    if (!o || o->type != OBJ_BITMAP || !in || !o->u.bitmap.bits) {
-        return 0;
-    }
-    size = (uint32_t)(o->u.bitmap.width_bytes * o->u.bitmap.height);
-    if (count > size) {
-        count = size;
-    }
-    for (uint32_t i = 0; i < count; i++) {
-        ((uint8_t *)o->u.bitmap.bits)[i] = ((const uint8_t *)in)[i];
+        if (in) {
+            *at = ((const uint8_t *)in)[i];
+        } else {
+            ((uint8_t *)out)[i] = *at;
+        }
     }
     return (int32_t)count;
 }
 
+int32_t GetBitmapBits(uint64_t h, int32_t count, void *out) { return copy_bits(h, count, out, NULL); }
+int32_t SetBitmapBits(uint64_t h, uint32_t count, const void *in) { return in ? copy_bits(h, count, NULL, in) : 0; }
+
+/* ---- fonts ------------------------------------------------------------------------------- */
+
+uint64_t CreateFontIndirectW(const logfont_t *l) {
+    obj_t o = {0};
+
+    if (!l) {
+        return 0;
+    }
+    o.u.font = *l;
+    return gdi_add(OBJ_FONT, &o);
+}
+
+/* LOGFONTA is the same up to its name. */
+typedef struct { uint8_t same[offsetof(logfont_t, face)]; char face[32]; } logfonta_t;
+
+uint64_t CreateFontIndirectA(const logfonta_t *a) {
+    logfont_t l = {0};
+
+    if (!a) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < sizeof(a->same); i++) {
+        ((uint8_t *)&l)[i] = a->same[i];
+    }
+    for (uint32_t i = 0; i < 31u && a->face[i]; i++) {
+        l.face[i] = vibeos_cp1252((uint8_t)a->face[i]);
+    }
+    return CreateFontIndirectW(&l);
+}
+
+static uint64_t make_font(const int32_t v[5], const uint32_t b[8], const char *a, const wch *w) {
+    logfont_t l = {v[0], v[1], v[2], v[3], v[4], (uint8_t)b[0], (uint8_t)b[1], (uint8_t)b[2], (uint8_t)b[3],
+                   (uint8_t)b[4], (uint8_t)b[5], (uint8_t)b[6], (uint8_t)b[7], {0}};
+
+    for (uint32_t i = 0; i < 31u && (a ? a[i] != 0 : w && w[i]); i++) {
+        l.face[i] = a ? vibeos_cp1252((uint8_t)a[i]) : w[i];
+    }
+    return CreateFontIndirectW(&l);
+}
+
+uint64_t CreateFontA(int32_t h, int32_t w, int32_t esc, int32_t orient, int32_t weight, uint32_t italic, uint32_t under, uint32_t strike,
+                     uint32_t charset, uint32_t out, uint32_t clip, uint32_t quality, uint32_t pitch, const char *face) {
+    return make_font((const int32_t[5]){h, w, esc, orient, weight},
+                     (const uint32_t[8]){italic, under, strike, charset, out, clip, quality, pitch}, face, NULL);
+}
+
+uint64_t CreateFontW(int32_t h, int32_t w, int32_t esc, int32_t orient, int32_t weight, uint32_t italic, uint32_t under, uint32_t strike,
+                     uint32_t charset, uint32_t out, uint32_t clip, uint32_t quality, uint32_t pitch, const wch *face) {
+    return make_font((const int32_t[5]){h, w, esc, orient, weight},
+                     (const uint32_t[8]){italic, under, strike, charset, out, clip, quality, pitch}, NULL, face);
+}
+
+typedef struct {
+    bitmap_t bitmap;
+    uint32_t size;
+    int32_t width, height;
+    uint16_t planes, bpp;
+    uint32_t compression, image, rest[4];
+    uint32_t mask[3];
+    uint64_t section;
+    uint32_t offset;
+} dibsection_t;   /* DIBSECTION */
+
+_Static_assert(sizeof(dibsection_t) == 104 && sizeof(logfont_t) == 92 && sizeof(logfonta_t) == 60 && sizeof(bitmap_t) == 32,
+               "Windows' sizes");
+
 /* GetObject: the object's logical description, as it was created. A null
  * buffer asks for the size. */
-int32_t GetObjectW(uint64_t h, int32_t size, void *out) {
-    obj_t *o = lookup(h);
+static int32_t describe(uint64_t h, int32_t size, void *out, int wide) {
+    obj_t *o = gdi_lookup(h);
+    dibsection_t ds = {0};
+    logfonta_t fa = {0};
+    uint16_t entries = 20;
     const void *src;
     int32_t n;
 
     if (!o) {
-        bad_handle(h);
+        gdi_bad_handle(h);
         return 0;
     }
     switch (o->type) {
@@ -397,24 +448,44 @@ int32_t GetObjectW(uint64_t h, int32_t size, void *out) {
         src = &o->u.pen;
         n = (int32_t)sizeof(logpen_t);
         break;
-    case OBJ_BITMAP: {
-        static bitmap_t bm;   /* the bits pointer is not handed out */
-
-        bm = o->u.bitmap;
-        bm.bits = 0;
-        src = &bm;
-        n = (int32_t)sizeof(bitmap_t);
+    case OBJ_FONT:
+        src = &o->u.font;
+        n = (int32_t)sizeof(logfont_t);
+        if (!wide) {
+            for (uint32_t i = 0; i < sizeof(fa.same); i++) {
+                fa.same[i] = ((const uint8_t *)&o->u.font)[i];
+            }
+            for (uint32_t i = 0; i < 31u; i++) {
+                fa.face[i] = (char)(o->u.font.face[i] < 0x100u ? o->u.font.face[i] : '?');
+            }
+            src = &fa;
+            n = (int32_t)sizeof(fa);
+        }
         break;
-    }
-    case OBJ_PAL: {
-        static const uint16_t entries = 20;
-
+    case OBJ_BITMAP:                 /* the bits of a device's bitmap are not handed out */
+        ds.bitmap = o->u.bitmap;
+        src = &ds;
+        n = (int32_t)sizeof(bitmap_t);
+        if (o->dib && size >= (int32_t)sizeof(ds)) {
+            ds.size = 40;
+            ds.width = ds.bitmap.width;
+            ds.height = ds.bitmap.height;
+            ds.planes = 1;
+            ds.bpp = ds.bitmap.bpp;
+            ds.compression = o->dib == 2u ? 3u : 0u;
+            ds.image = (uint32_t)(ds.bitmap.width_bytes * ds.bitmap.height);
+            for (uint32_t i = 0; i < 3u && o->dib == 2u; i++) {
+                ds.mask[i] = o->surf->mask[i];
+            }
+            n = (int32_t)sizeof(ds);
+        }
+        break;
+    case OBJ_PAL:
         src = &entries;
         n = 2;
         break;
-    }
     default:
-        return 0;   /* a DC has no logical description */
+        return 0;   /* a DC or a region has no logical description */
     }
     if (!out) {
         return n;
@@ -422,31 +493,28 @@ int32_t GetObjectW(uint64_t h, int32_t size, void *out) {
     if (size < n) {
         return 0;   /* a buffer too small for the whole description gets none of it */
     }
-    /* Windows copies under an exception handler and answers ERROR_NOACCESS for
-     * a buffer it cannot write; gdiobj passes a small integer as the buffer on
-     * purpose. Here the kernel is asked to copy, which refuses the same. */
-    if (NtWriteVirtualMemory(VIBEOS_NT_CURRENT_PROCESS, (uint64_t)(uintptr_t)out, src, (uint64_t)n, 0) !=
-        VIBEOS_STATUS_SUCCESS) {
-        set_error(998u);   /* ERROR_NOACCESS */
+    if (!gh_copy_out(out, src, (uint32_t)n)) {
+        gh_error(ERROR_NOACCESS);
         return 0;
     }
     return n;
 }
 
-int32_t GetObjectA(uint64_t h, int32_t size, void *out) { return GetObjectW(h, size, out); }
+int32_t GetObjectW(uint64_t h, int32_t size, void *out) { return describe(h, size, out, 1); }
+int32_t GetObjectA(uint64_t h, int32_t size, void *out) { return describe(h, size, out, 0); }
 
 /* ---- device contexts --------------------------------------------------------------------- */
 
 static uint64_t new_dc(uint32_t type) {
     obj_t o = {0};
+    uint64_t h;
 
-    o.u.dc.brush = stock_handle(WHITE_BRUSH);
-    o.u.dc.pen = stock_handle(BLACK_PEN);
-    o.u.dc.bitmap = stock_handle(DEFAULT_BITMAP);
-    o.u.dc.palette = stock_handle(DEFAULT_PALETTE);
-    o.u.dc.bk_mode = 2;   /* OPAQUE */
-    o.u.dc.bk_color = 0xFFFFFFu;
-    return add(type, &o);
+    o.u.dc = gdi_dc_make(type);
+    h = o.u.dc ? gdi_add(type, &o) : 0u;
+    if (!h) {
+        gdi_dc_free(o.u.dc);
+    }
+    return h;
 }
 
 static int ascii_ieq(const char *a, const char *b) {
@@ -471,7 +539,7 @@ uint64_t CreateDCA(const char *driver, const char *device, const char *port, con
         (device && (ascii_ieq(device, "DISPLAY") || ascii_ieq(device, "\\\\.\\DISPLAY1")))) {
         return new_dc(OBJ_DC);
     }
-    set_error(ERROR_INVALID_PARAMETER);
+    gh_error(ERROR_INVALID_PARAMETER);
     return 0;
 }
 
@@ -490,41 +558,34 @@ uint64_t CreateDCW(const uint16_t *driver, const uint16_t *device, const uint16_
 }
 
 uint64_t CreateCompatibleDC(uint64_t dc) {
-    if (dc && !lookup(dc)) {
+    if (dc && !gdi_lookup(dc)) {
         return 0;
     }
     return new_dc(OBJ_MEMDC);
 }
 
-static dc_t *dc_of(uint64_t h) {
-    obj_t *o = lookup(h);
-
-    if (!o || (o->type != OBJ_DC && o->type != OBJ_MEMDC)) {
-        bad_handle(h);
-        return 0;
-    }
-    return &o->u.dc;
-}
-
 BOOL32 DeleteDC(uint64_t h) {
-    obj_t *o = lookup(h);
+    obj_t *o = gdi_lookup(h);
+    dc_t *dc;
 
     if (!o || (o->type != OBJ_DC && o->type != OBJ_MEMDC) || (h & STOCK_FLAG)) {
         return 0;
     }
     lock();
+    dc = o->u.dc;
     o->type = 0;
     unlock();
+    gdi_dc_free(dc);
     return 1;
 }
 
-/* Is `h` selected into any DC? Windows refuses to delete such an object. */
+/* Is a bitmap selected into any DC? Windows refuses to delete one that is. */
 static int selected(uint64_t h) {
     for (uint32_t i = 1; i < SLOTS; i++) {
         const obj_t *o = &g_obj[i];
 
         if ((o->type == OBJ_DC || o->type == OBJ_MEMDC) &&
-            (o->u.dc.brush == h || o->u.dc.pen == h || o->u.dc.bitmap == h)) {
+            o->u.dc->bitmap == h) {
             return 1;
         }
     }
@@ -532,11 +593,12 @@ static int selected(uint64_t h) {
 }
 
 BOOL32 DeleteObject(uint64_t h) {
-    obj_t *o = lookup(h);
-    void *bits = 0;
+    obj_t *o = gdi_lookup(h);
+    gsurf_t *surf = NULL;
+    grgn_t rgn = {0};
 
     if (!o) {
-        bad_handle(h);
+        gdi_bad_handle(h);
         return 0;
     }
     if (h & STOCK_FLAG) {
@@ -550,27 +612,30 @@ BOOL32 DeleteObject(uint64_t h) {
         unlock();
         return 0;   /* a bitmap in a DC cannot go */
     }
-    if (o->type == OBJ_BITMAP) {
-        bits = o->u.bitmap.bits;
+    surf = o->surf;
+    if (o->type == OBJ_REGION) {
+        rgn = o->u.rgn;
     }
     o->type = 0;   /* a selected pen or brush goes anyway, as on Windows */
     unlock();
-    if (bits) {
-        RtlFreeHeap(heap(), 0, bits);
-    }
+    ga_free(surf);
+    gr_free(&rgn);
     return 1;
 }
 
 /* The previous object of the same kind; a bitmap goes into one DC at a time
  * and only into a memory DC. */
 uint64_t SelectObject(uint64_t dch, uint64_t h) {
-    dc_t *dc = dc_of(dch);
-    obj_t *o = lookup(h);
+    dc_t *dc = gdi_dc(dch);
+    obj_t *o = gdi_lookup(h);
     uint64_t prev = 0;
 
     if (!dc || !o) {
-        bad_handle(dch && h ? 1u : 0u);
+        gdi_bad_handle(dch && h ? 1u : 0u);
         return 0;
+    }
+    if (o->type == OBJ_REGION) {
+        return (uint64_t)(uint32_t)gdi_select_clip(dc, &o->u.rgn);   /* its kind, and no handle */
     }
     lock();
     switch (o->type) {
@@ -582,8 +647,12 @@ uint64_t SelectObject(uint64_t dch, uint64_t h) {
         prev = dc->pen;
         dc->pen = h;
         break;
+    case OBJ_FONT:
+        prev = dc->font;
+        dc->font = h;
+        break;
     case OBJ_BITMAP:
-        if (lookup(dch)->type != OBJ_MEMDC || (h != dc->bitmap && !(h & STOCK_FLAG) && selected(h))) {
+        if (gdi_lookup(dch)->type != OBJ_MEMDC || (h != dc->bitmap && !(h & STOCK_FLAG) && selected(h))) {
             break;
         }
         prev = dc->bitmap;
@@ -597,12 +666,14 @@ uint64_t SelectObject(uint64_t dch, uint64_t h) {
 }
 
 uint64_t GetCurrentObject(uint64_t dch, uint32_t type) {
-    dc_t *dc = dc_of(dch);
+    dc_t *dc = gdi_dc(dch);
 
     if (!dc) {
         return 0;
     }
     switch (type) {
+    case OBJ_FONT:
+        return dc->font;
     case OBJ_BRUSH:
         return dc->brush;
     case OBJ_PEN:
@@ -617,189 +688,23 @@ uint64_t GetCurrentObject(uint64_t dch, uint32_t type) {
 }
 
 uint64_t CreateCompatibleBitmap(uint64_t dch, int32_t w, int32_t h) {
-    obj_t *o = lookup(dch);
+    obj_t *o = gdi_lookup(dch);
     uint32_t bpp = 32;
 
     if (!o || (o->type != OBJ_DC && o->type != OBJ_MEMDC)) {
-        bad_handle(dch);
+        gdi_bad_handle(dch);
         return 0;
     }
     if (o->type == OBJ_MEMDC) {
-        obj_t *bm = lookup(o->u.dc.bitmap);
+        obj_t *bm = gdi_lookup(o->u.dc->bitmap);
 
         bpp = bm ? bm->u.bitmap.bpp : 1u;
     }
     return CreateBitmap(w, h, 1, bpp, 0);
 }
 
-int32_t SetBkMode(uint64_t dch, int32_t mode) {
-    dc_t *dc = dc_of(dch);
-    int32_t prev;
-
-    if (!dc || mode < 1 || mode > 2) {
-        return 0;
-    }
-    prev = dc->bk_mode;
-    dc->bk_mode = mode;
-    return prev;
-}
-
-int32_t GetBkMode(uint64_t dch) {
-    dc_t *dc = dc_of(dch);
-
-    return dc ? dc->bk_mode : 0;
-}
-
-uint32_t SetBkColor(uint64_t dch, uint32_t c) {
-    dc_t *dc = dc_of(dch);
-    uint32_t prev;
-
-    if (!dc) {
-        return 0xFFFFFFFFu;   /* CLR_INVALID */
-    }
-    prev = dc->bk_color;
-    dc->bk_color = c;
-    return prev;
-}
-
-uint32_t SetTextColor(uint64_t dch, uint32_t c) {
-    dc_t *dc = dc_of(dch);
-    uint32_t prev;
-
-    if (!dc) {
-        return 0xFFFFFFFFu;
-    }
-    prev = dc->text_color;
-    dc->text_color = c;
-    return prev;
-}
-
-uint32_t GetBkColor(uint64_t dch) {
-    dc_t *dc = dc_of(dch);
-
-    return dc ? dc->bk_color : 0xFFFFFFFFu;
-}
-
-uint32_t GetTextColor(uint64_t dch) {
-    dc_t *dc = dc_of(dch);
-
-    return dc ? dc->text_color : 0xFFFFFFFFu;
-}
-
-int32_t SetTextCharacterExtra(uint64_t dch, int32_t extra) {
-    dc_t *dc = dc_of(dch);
-    int32_t prev;
-
-    if (!dc) {
-        return (int32_t)0x80000000u;
-    }
-    prev = dc->char_extra;
-    dc->char_extra = extra;
-    return prev;
-}
-
-int32_t GetTextCharacterExtra(uint64_t dch) {
-    dc_t *dc = dc_of(dch);
-
-    return dc ? dc->char_extra : (int32_t)0x80000000u;
-}
-
-BOOL32 SetBrushOrgEx(uint64_t dch, int32_t x, int32_t y, int32_t *prev) {
-    dc_t *dc = dc_of(dch);
-
-    if (!dc) {
-        return 0;
-    }
-    if (prev) {
-        prev[0] = dc->org_x;
-        prev[1] = dc->org_y;
-    }
-    dc->org_x = x;
-    dc->org_y = y;
-    return 1;
-}
-
-BOOL32 GetBrushOrgEx(uint64_t dch, int32_t *pt) {
-    dc_t *dc = dc_of(dch);
-
-    if (!dc || !pt) {
-        return 0;
-    }
-    pt[0] = dc->org_x;
-    pt[1] = dc->org_y;
-    return 1;
-}
-
-/* The display user32 describes: 1024x768, 32 bits. */
-#define HORZRES 8
-#define VERTRES 10
-#define BITSPIXEL 12
-#define PLANES 14
-#define LOGPIXELSX 88
-#define LOGPIXELSY 90
-
-int32_t GetDeviceCaps(uint64_t dch, int32_t index) {
-    obj_t *o = lookup(dch);
-
-    if (!o || (o->type != OBJ_DC && o->type != OBJ_MEMDC)) {
-        return 0;
-    }
-    switch (index) {
-    case HORZRES:
-        return 1024;
-    case VERTRES:
-        return 768;
-    case BITSPIXEL:
-        return 32;
-    case PLANES:
-        return 1;
-    case LOGPIXELSX:
-    case LOGPIXELSY:
-        return 96;
-    default:
-        return 0;
-    }
-}
-
-/* ---- drawing ----------------------------------------------------------------------------- */
-
-static BOOL32 no_drawing(void) {
-    set_error(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
-BOOL32 PatBlt(uint64_t dc, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rop) {
-    (void)dc, (void)x, (void)y, (void)w, (void)h, (void)rop;
-    return no_drawing();
-}
-
-BOOL32 MoveToEx(uint64_t dc, int32_t x, int32_t y, int32_t *prev) {
-    (void)dc, (void)x, (void)y, (void)prev;
-    return no_drawing();
-}
-
-BOOL32 LineTo(uint64_t dc, int32_t x, int32_t y) {
-    (void)dc, (void)x, (void)y;
-    return no_drawing();
-}
-
-uint32_t GetPixel(uint64_t dc, int32_t x, int32_t y) {
-    (void)dc, (void)x, (void)y;
-    set_error(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0xFFFFFFFFu;
-}
-
-int vibeos_gdi32_main(uint64_t instance, uint32_t reason, void *reserved) {
-    (void)instance;
-    (void)reserved;
-    if (reason == 1u) {   /* DLL_PROCESS_ATTACH */
-        stock_init();
-    }
-    return 1;
-}
-
 /* Nothing is realised, so there is nothing to undo; a null handle fails
  * without an error, as Windows answers. */
 BOOL32 UnrealizeObject(uint64_t h) {
-    return lookup(h) != 0;
+    return gdi_lookup(h) != 0;
 }

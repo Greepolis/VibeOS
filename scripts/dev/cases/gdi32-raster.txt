@@ -1,0 +1,144 @@
+# gdi32's regions and pixels (user/win/gdi32/raster.c, docs/abi/windows.md W9
+# step 2), broken; caught by the host test vibeos-raster-host.
+#
+# Target source: user/win/gdi32/raster.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh raster" python3 scripts/dev/sabotage.py user/win/gdi32/raster.c scripts/dev/cases/gdi32-raster.txt
+
+### two bands alike are left as two
+--- old
+        if (i == count) {
+            for (i = 0; i < count; i++) {
++++ new
+        if (i == count + 1u) {
+            for (i = 0; i < count; i++) {
+
+### bands apart are joined as if they touched
+--- old
+    if (count == above && a->b == c->t) {
++++ new
+    if (count == above) {
+
+### a region without memory for its result is spoiled
+--- old
+    if (b->failed) {
+        ga_free(b->g.r);
+        return 0;
+    }
++++ new
+    if (b->failed) {
+        ga_free(b->g.r);
+        out->n = 0;
+        return 0;
+    }
+
+### edges at one place are taken one at a time
+--- old
+        i += edge(p, np, i) == x;
+        j += edge(q, nq, j) == x;
++++ new
+        if (edge(p, np, i) == x) {
+            i++;
+        } else {
+            j++;
+        }
+
+### a row is asked at its top and not at its middle
+--- old
+        const int64_t mid = (2 * (int64_t)y + 1) * s;
++++ new
+        const int64_t mid = 2 * (int64_t)y * s;
+
+### winding is counted without direction
+--- old
+                wind += winding ? at[k].dir : 1;
++++ new
+                wind += 1;
+
+### a polygon is drawn past where it may be
+--- old
+                add_span(&b, imax(from, within.l), y, imin(x, within.r), y + 1);
++++ new
+                add_span(&b, from, y, x, y + 1);
+
+### the lower half of an ellipse is upside down
+--- old
+            row = up < eh - eh / 2 ? eh - 1 - up : -1;
++++ new
+            row = up < eh - eh / 2 ? eh / 2 - up : -1;
+
+### a wide line has no round ends
+--- old
+        ok = gr_round(&one, cap, width, width) && gr_combine(
++++ new
+        ok = gr_rect(&one, cap) && gr_combine(
+
+### a hatch's gaps are always painted
+--- old
+    return on || b->opaque;
++++ new
+    return 1;
+
+### a brush without colour is a hatch to who does not ask for it
+--- old
+    if (!b || b->kind == GB_SOLID || b->kind == GB_NULL) {
++++ new
+    if (!b || b->kind == GB_SOLID) {
+
+### a pattern starts at the corner whatever its origin is
+--- old
+        uint32_t c = gs_get(s, wrap((int64_t)x - b->org_x, s->w), wrap((int64_t)y - b->org_y, s->h));
++++ new
+        uint32_t c = gs_get(s, wrap((int64_t)x, s->w), wrap((int64_t)y, s->h));
+
+### a copy over itself reads what it has written
+--- old
+    if (s->bits == d->bits) {
++++ new
+    if (s->bits == d->bits && !d->bits) {
+
+### a copy reads a source past its edge
+--- old
+                if (sx < 0 || sx >= s->w || !(
++++ new
+                if (sx < 0 || sx > s->w || !(
+
+### a copy turned over is one pixel off
+--- old
+        k = m - 1 - k;
++++ new
+        k = m - k;
+
+### one bit to colours takes them the wrong way round
+--- old
+                    uint32_t c = s->mono ? (v ? back : text) : gs_colour(s, v);
++++ new
+                    uint32_t c = s->mono ? (v ? text : back) : gs_colour(s, v);
+
+### a program's own two colours are taken for the device's
+--- old
+        s->mono = bpp == 1u;
++++ new
+        s->mono = 1;
+
+### a fill ignores the clip past its first rectangle
+--- old
+        for (uint32_t j = 0; !none(w) && j < clip->n && clip->r[j].t < w.b; j++) {
++++ new
+        for (uint32_t j = 0; !none(w) && j < clip->n && j < 1u && clip->r[j].t < w.b; j++) {
+
+### a line draws its last point
+--- old
+    n = end = steep ? ay : ax;
++++ new
+    n = end = (steep ? ay : ax) + 1;
+
+### dashes start again at every line
+--- old
+    *phase += (uint32_t)n;
++++ new
+
+### sixteen bits come back darker than they went
+--- old
+    return (uint32_t)(((uint64_t)v * top + 127u) / 255u) << low;
++++ new
+    return (uint32_t)(((uint64_t)v * top) / 256u) << low;

@@ -383,6 +383,16 @@ if(VIBEOS_BUILD_TESTS)
         find_package(Threads REQUIRED)
         target_link_libraries(vibeos_window_tests PRIVATE Threads::Threads)
         add_test(NAME vibeos-window-host COMMAND vibeos_window_tests)
+        # gdi32's regions and pixels against a model, and all of it as a program sees it.
+        add_executable(vibeos_raster_tests tests/win/raster_tests.c user/win/gdi32/raster.c kernel/io/font.c)
+        add_executable(vibeos_gdi_tests tests/win/gdi_tests.c user/win/gdi32/gdi32.c user/win/gdi32/dc.c
+            user/win/gdi32/draw.c user/win/gdi32/raster.c kernel/io/font.c)
+        foreach(t raster gdi)
+            target_include_directories(vibeos_${t}_tests PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/user/win/include)
+            target_compile_options(vibeos_${t}_tests PRIVATE -Wall -Werror)
+            add_test(NAME vibeos-${t}-host COMMAND vibeos_${t}_tests)
+        endforeach()
         add_executable(vibeos_init_tests tests/kernel/init_tests.c user/prog/init.c)
         target_compile_definitions(vibeos_init_tests PRIVATE INIT_TEST=1)
         add_test(NAME vibeos-init-host COMMAND vibeos_init_tests)
@@ -1553,18 +1563,22 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             COMMENT "Building our advapi32.dll with mingw-w64"
             VERBATIM
         )
-        # gdi32.dll and user32.dll (docs/abi/windows.md W8 steps 5 and 6): GDI's
-        # objects without a display, and the part of user32 that needs no
-        # window system. user32 imports gdi32 for the screen's DC.
+        # gdi32.dll and user32.dll (docs/abi/windows.md W8 steps 5 and 6, W9): GDI with
+        # the system's own font, and user32's windows. user32 imports gdi32 for the
+        # screen's DC.
+        set(VIBEOS_GDI32_SRC "${VIBEOS_WIN_SRC}/gdi32/gdi32.c" "${VIBEOS_WIN_SRC}/gdi32/dc.c"
+            "${VIBEOS_WIN_SRC}/gdi32/draw.c" "${VIBEOS_WIN_SRC}/gdi32/raster.c"
+            "${VIBEOS_WIN_SRC}/gdi32/machine.c" "${CMAKE_CURRENT_SOURCE_DIR}/kernel/io/font.c")
         add_custom_command(
             OUTPUT "${VIBEOS_WIN_DIR}/gdi32.dll" "${VIBEOS_WIN_DIR}/libvibeos_gdi32.a"
             COMMAND "${VIBEOS_MINGW_GCC}" ${VIBEOS_WIN_FLAGS} -shared
                     -o "${VIBEOS_WIN_DIR}/gdi32.dll"
-                    "${VIBEOS_WIN_SRC}/gdi32/gdi32.c" "${VIBEOS_WIN_SRC}/gdi32/gdi32.def"
+                    ${VIBEOS_GDI32_SRC} "${VIBEOS_WIN_SRC}/gdi32/gdi32.def"
                     -e vibeos_gdi32_main -Wl,--image-base=0x8008000000
                     -L${VIBEOS_WIN_DIR} -lntdll
                     -Wl,--out-implib=${VIBEOS_WIN_DIR}/libvibeos_gdi32.a
-            DEPENDS "${VIBEOS_WIN_SRC}/gdi32/gdi32.c" "${VIBEOS_WIN_SRC}/gdi32/gdi32.def"
+            DEPENDS ${VIBEOS_GDI32_SRC} "${VIBEOS_WIN_SRC}/gdi32/gdi32.def" "${VIBEOS_WIN_SRC}/gdi32/gdi.h"
+                    "${VIBEOS_WIN_SRC}/include/vibeos_gdi.h" "${VIBEOS_WIN_SRC}/include/vibeos_cp1252.h"
                     "${VIBEOS_WIN_SRC}/include/vibeos_ntdll.h" "${VIBEOS_WIN_DIR}/libntdll.a"
             COMMENT "Building our gdi32.dll with mingw-w64"
             VERBATIM
@@ -1579,6 +1593,7 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
                     -Wl,--out-implib=${VIBEOS_WIN_DIR}/libvibeos_user32.a
             DEPENDS "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/window.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
                     "${VIBEOS_WIN_SRC}/include/vibeos_window.h" "${VIBEOS_WIN_SRC}/include/vibeos_con_input.h"
+                    "${VIBEOS_WIN_SRC}/include/vibeos_cp1252.h"
                     "${VIBEOS_WIN_SRC}/include/vibeos_ntdll.h" "${VIBEOS_WIN_DIR}/libntdll.a"
                     "${VIBEOS_WIN_DIR}/libvibeos_gdi32.a"
             COMMENT "Building our user32.dll with mingw-w64"

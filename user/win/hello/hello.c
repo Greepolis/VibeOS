@@ -2291,6 +2291,14 @@ static const char *kernel32_check(void) {
  * cannot be made saying so rather than ending the process. */
 __declspec(dllimport) int32_t wsprintfA(char *, const char *, ...);
 __declspec(dllimport) uint64_t GetDC(uint64_t);
+__declspec(dllimport) uint64_t CreateCompatibleDC(uint64_t);
+__declspec(dllimport) uint64_t CreateSolidBrush(uint32_t);
+__declspec(dllimport) uint64_t CreateDIBSection(uint64_t, const void *, uint32_t, void **, uint64_t, uint32_t);
+__declspec(dllimport) int32_t Rectangle(uint64_t, int32_t, int32_t, int32_t, int32_t);
+__declspec(dllimport) int32_t TextOutA(uint64_t, int32_t, int32_t, const char *, int32_t);
+__declspec(dllimport) uint32_t SetTextColor(uint64_t, uint32_t);
+__declspec(dllimport) int32_t SetBkMode(uint64_t, int32_t);
+__declspec(dllimport) int32_t DeleteDC(uint64_t);
 __declspec(dllimport) int32_t ReleaseDC(uint64_t, uint64_t);
 __declspec(dllimport) uint64_t CreateWindowExA(uint32_t, const char *, const char *, uint32_t, int32_t,
                                                int32_t, int32_t, int32_t, uint64_t, uint64_t, uint64_t,
@@ -2380,6 +2388,39 @@ static const char *window_check(void) {
     return 0;
 }
 
+/* A picture in a program's own memory: what gdi32 draws is where the program looks for it. */
+static const char *drawing_check(void) {
+    struct {
+        uint32_t size;
+        int32_t width, height;
+        uint16_t planes, bpp;
+        uint32_t rest[6];
+    } info = {40, 64, -32, 1, 32, {0}};
+    uint32_t *bits = 0, ink = 0;
+    uint64_t dc = CreateCompatibleDC(0), brush = CreateSolidBrush(0x0000FFu), picture, old, was;
+
+    picture = CreateDIBSection(dc, &info, 0, (void **)&bits, 0, 0);
+    if (!dc || !brush || !picture || !bits) {
+        return "NT_HELLO_FAIL gdi32_dib\n";
+    }
+    old = SelectObject(dc, picture);
+    was = SelectObject(dc, brush);
+    if (!Rectangle(dc, 2, 2, 62, 12) || bits[64 * 2 + 2] != 0u || bits[64 * 3 + 3] != 0xFF0000u || bits[64 * 12 + 3] != 0u) {
+        return "NT_HELLO_FAIL gdi32_rectangle\n";
+    }
+    SetTextColor(dc, 0x00FF00u);
+    SetBkMode(dc, 1);
+    if (!TextOutA(dc, 0, 14, "Giano OS", 8)) {
+        return "NT_HELLO_FAIL gdi32_text\n";
+    }
+    for (int i = 64 * 14; i < 64 * 30; i++) {
+        ink += bits[i] == 0x00FF00u;
+    }
+    SelectObject(dc, was);
+    SelectObject(dc, old);
+    return ink > 100u && ink < 700u && DeleteObject(picture) && DeleteObject(brush) && DeleteDC(dc) ? 0 : "NT_HELLO_FAIL gdi32_ink\n";
+}
+
 static const char *user32_gdi32_check(void) {
     const char *why = window_check();
     char buf[32];
@@ -2421,7 +2462,7 @@ static const char *user32_gdi32_check(void) {
     if (!DeleteObject(pen) || GetObjectW(pen, (int32_t)sizeof(lp), &lp) != 0 || ReleaseDC(0, dc) != 1) {
         return "NT_HELLO_FAIL gdi32_delete\n";
     }
-    return 0;
+    return drawing_check();
 }
 
 /* A child that sleeps until something ends it - a thread its parent makes in

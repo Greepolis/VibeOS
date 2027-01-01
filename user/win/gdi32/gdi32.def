@@ -1,8 +1,10 @@
-; What our gdi32.dll exports (docs/abi/windows.md W8 step 6): every name must be
-; defined in gdi32.c. A program importing anything else is bound to one of
+; What our gdi32.dll exports (docs/abi/windows.md W8 step 6, W9 step 2): every name must be
+; defined in one of its files. A program importing anything else is bound to one of
 ; ntdll's named stubs and says which when it calls it.
 LIBRARY gdi32.dll
 EXPORTS
+    BitBlt
+    CombineRgn
     CreateBitmap
     CreateBitmapIndirect
     CreateBrushIndirect
@@ -10,33 +12,138 @@ EXPORTS
     CreateCompatibleDC
     CreateDCA
     CreateDCW
+    CreateDIBPatternBrushPt
+    CreateDIBSection
+    CreateDIBitmap
+    CreateEllipticRgn
+    CreateEllipticRgnIndirect
+    CreateFontA
+    CreateFontIndirectA
+    CreateFontIndirectW
+    CreateFontW
     CreateHatchBrush
+    CreatePatternBrush
     CreatePen
     CreatePenIndirect
+    CreatePolyPolygonRgn
+    CreatePolygonRgn
+    CreateRectRgn
+    CreateRectRgnIndirect
+    CreateRoundRectRgn
     CreateSolidBrush
+    DPtoLP
     DeleteDC
     DeleteObject
+    Ellipse
+    EqualRgn
+    ExcludeClipRect
+    ExtCreateRegion
+    ExtSelectClipRgn
+    ExtTextOutA
+    ExtTextOutW
+    FillRgn
+    FrameRgn
+    GdiFlush
     GetBitmapBits
     GetBkColor
     GetBkMode
     GetBrushOrgEx
+    GetCharWidth32A
+    GetCharWidth32W
+    GetCharWidthA
+    GetCharWidthW
+    GetClipBox
+    GetClipRgn
     GetCurrentObject
+    GetCurrentPositionEx
+    GetDCBrushColor
+    GetDCPenColor
+    GetDIBColorTable
+    GetDIBits
     GetDeviceCaps
+    GetGraphicsMode
+    GetMapMode
     GetObjectA
     GetObjectType
     GetObjectW
     GetPixel
+    GetPolyFillMode
+    GetROP2
+    GetRegionData
+    GetRgnBox
     GetStockObject
+    GetStretchBltMode
+    GetTextAlign
     GetTextCharacterExtra
     GetTextColor
+    GetTextExtentExPointA
+    GetTextExtentExPointW
+    GetTextExtentPoint32A
+    GetTextExtentPoint32W
+    GetTextExtentPointA
+    GetTextExtentPointW
+    GetTextFaceA
+    GetTextFaceW
+    GetTextMetricsA
+    GetTextMetricsW
+    GetViewportExtEx
+    GetViewportOrgEx
+    GetWindowExtEx
+    GetWindowOrgEx
+    IntersectClipRect
+    InvertRgn
+    LPtoDP
     LineTo
     MoveToEx
+    OffsetClipRgn
+    OffsetRgn
+    OffsetViewportOrgEx
+    OffsetWindowOrgEx
+    PaintRgn
     PatBlt
+    PolyPolygon
+    PolyPolyline
+    Polygon
+    Polyline
+    PolylineTo
+    PtInRegion
+    PtVisible
+    RectInRegion
+    RectVisible
+    Rectangle
+    RestoreDC
+    RoundRect
+    SaveDC
+    ScaleViewportExtEx
+    ScaleWindowExtEx
+    SelectClipRgn
     SelectObject
     SetBitmapBits
     SetBkColor
     SetBkMode
     SetBrushOrgEx
+    SetDCBrushColor
+    SetDCPenColor
+    SetDIBColorTable
+    SetDIBits
+    SetDIBitsToDevice
+    SetGraphicsMode
+    SetMapMode
+    SetPixel
+    SetPixelV
+    SetPolyFillMode
+    SetROP2
+    SetRectRgn
+    SetStretchBltMode
+    SetTextAlign
     SetTextCharacterExtra
     SetTextColor
+    SetViewportExtEx
+    SetViewportOrgEx
+    SetWindowExtEx
+    SetWindowOrgEx
+    StretchBlt
+    StretchDIBits
+    TextOutA
+    TextOutW
     UnrealizeObject

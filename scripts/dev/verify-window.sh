@@ -1,25 +1,34 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# user32's windows and messages on the host, with the address and undefined-behaviour
-# sanitizers: what the sabotage cases of user32-window.txt are judged by. Seconds.
+# A part of Windows' window system on the host, with the address and undefined-behaviour
+# sanitizers: what its sabotage cases are judged by. Seconds.
 #
-#     bash scripts/dev/verify-window.sh
+#     bash scripts/dev/verify-window.sh             user32's windows and messages
+#     bash scripts/dev/verify-window.sh raster      gdi32's regions and pixels
+#     bash scripts/dev/verify-window.sh gdi         gdi32 as a program sees it
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
+case "${1:-window}" in
+    window) src="tests/win/window_tests.c user/win/user32/window.c user/win/kernel32/con_input.c" ;;
+    raster) src="tests/win/raster_tests.c user/win/gdi32/raster.c kernel/io/font.c" ;;
+    gdi) src="tests/win/gdi_tests.c user/win/gdi32/gdi32.c user/win/gdi32/dc.c user/win/gdi32/draw.c user/win/gdi32/raster.c kernel/io/font.c" ;;
+    *) echo "FAIL: no such part: $1"; exit 1 ;;
+esac
 d=$(mktemp -d) || exit 1
-trap 'rm -f "$d/w"; rmdir "$d"' EXIT
+trap 'rm -f "$d/w" "$d/log"; rmdir "$d"' EXIT
+# shellcheck disable=SC2086 # a list of files
 if ! gcc -std=gnu11 -g -O1 -Wall -Wextra -Werror -Wno-error=unused-function -Wno-error=unused-variable \
     -fsanitize=address,undefined -fno-sanitize-recover=undefined -Iuser/win/include -Iinclude \
-    tests/win/window_tests.c user/win/user32/window.c user/win/kernel32/con_input.c -lpthread -o "$d/w" 2> "$d.log"; then
-    echo "BUILD_FAILED (see $d.log)"
+    $src -lpthread -o "$d/w" 2> "$d/log"; then
+    echo "BUILD_FAILED"
+    grep -m2 error "$d/log"
     exit 1
 fi
-rm -f "$d.log"
 out=$(timeout -k 5 60 "$d/w" 2>&1)
 rc=$?
 if [ "$rc" != 0 ]; then
     echo "$out" | grep -E '^FAIL|ERROR: |runtime error' | head -2
-    echo "FAIL: window tests ended with status $rc"
+    echo "FAIL: ${1:-window} tests ended with status $rc"
     exit 1
 fi
-echo "window=ok"
+echo "${1:-window}=ok"

@@ -1,0 +1,72 @@
+# gdi32 as a program sees it (user/win/gdi32/draw.c, docs/abi/windows.md W9
+# step 2), broken; caught by the host test vibeos-gdi-host.
+#
+# Target source: user/win/gdi32/draw.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh gdi" python3 scripts/dev/sabotage.py user/win/gdi32/draw.c scripts/dev/cases/gdi32-api.txt
+
+### a figure without a pen is as large as with one
+--- old
+        d.r--;
+        d.b--;
++++ new
+
+### a pen that stays within its frame does not
+--- old
+        if (n.inside) {
++++ new
+        if (n.inside && n.none) {
+
+### a polygon is filled over its outline
+--- old
+            ok = draw_lines(&t, &pen, d + at, (uint32_t)counts[i], 1, &phase);
++++ new
+            ok = draw_lines(&t, &pen, d + at, (uint32_t)counts[i], 1, &phase);
+            fill(&t, &g, &b);
+
+### colours become one bit by the background of where they go
+--- old
+        b.key = gdi_colour(s.dc->bk_color);
++++ new
+
+### a bitmap's bottom row is taken for its top
+--- old
+    s.stride = d->top_down ? d->stride : -d->stride;
+    s.bits = d->top_down ? at : at + (ptrdiff_t)d->stride * (lines - 1);
++++ new
+    s.stride = d->stride;
+    s.bits = at;
+
+### a colour table is read red first
+--- old
+                d->s.pal[i] = at[2] | ((uint32_t)at[1] << 8) | ((uint32_t)at[0] << 16);
++++ new
+                d->s.pal[i] = at[0] | ((uint32_t)at[1] << 8) | ((uint32_t)at[2] << 16);
+
+### a bitmap as large as a program says is believed
+--- old
+    if ((uint64_t)(uint32_t)d->stride * (uint32_t)size_of(h) > DIB_MOST) {
++++ new
+    if (d->stride < 0) {
+
+### the source's rows are counted from the top in a picture that begins at its bottom
+--- old
+        at = (gbox_t){sx, d.top_down ? sy : d.h - sy - sh - (sh < 0), sw, sh};
++++ new
+        at = (gbox_t){sx, sy, sw, sh};
+
+### text that ends at a point begins there
+--- old
+    at.x -= side == TA_RIGHT ? (int32_t)total : side == TA_CENTER ? (int32_t)total / 2 : 0;
++++ new
+    at.x -= side == TA_CENTER ? (int32_t)total / 2 : 0;
+
+### text is not held to its rectangle
+--- old
+            t.clip = cut;
++++ new
+
+### a text goes on from where the last began
+--- old
+        t.dc->pos.x += side == TA_RIGHT ? -went : side == TA_CENTER ? 0 : went;
++++ new
+        (void)went;
