@@ -737,9 +737,9 @@ static void asked(us_t *s, uint32_t serial) {
 static void event(uint32_t id, uint32_t op, const uint8_t *b, uint32_t n) {
     us_t *s = id < OBJECTS ? g_obj[id].s : NULL;
 
-    switch (id < OBJECTS ? g_obj[id].kind : K_FREE) {
+    switch (id < OBJECTS ? g_obj[id].kind : K_FREE) {   /* one of something gone is K_DEAD, and is nothing */
     case K_DISPLAY:
-        if (op == 0u) {
+        if (op == 0u) {              /* an error of ours, and the connection ends with it */
             over();
         } else if (op == 1u && n >= 1u && word(b, 0) > 2u && word(b, 0) < OBJECTS) {
             id = word(b, 0);
@@ -780,7 +780,7 @@ static void event(uint32_t id, uint32_t op, const uint8_t *b, uint32_t n) {
         }
         break;
     case K_OUTPUT:
-        if (op == 1u && n >= 3u && (word(b, 0) & 1u)) {
+        if (op == 1u && n >= 3u && (word(b, 0) & 1u)) {   /* the mode it is in, of those it has */
             user_screen_size(side((int32_t)word(b, 1)), side((int32_t)word(b, 2)));
         }
         break;

@@ -796,9 +796,7 @@ static void character(edit_t *e, wch c) {
             return;
         }
         if (!(style & ES_NUMBER) || (c >= '0' && c <= '9')) {
-            put(e, &c, 1, 1, e->limit);
-        } else {
-            MessageBeep(0);
+            put(e, &c, 1, 1, e->limit);   /* Windows beeps at anything else; here there is no sound */
         }
     }
 }

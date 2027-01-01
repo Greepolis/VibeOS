@@ -655,12 +655,15 @@ static int64_t combo_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
         return key(c, (uint32_t)wp, msg == WM_SYSKEYDOWN) ? 0 : DefWindowProcW(wnd, msg, wp, lp);
     case WM_CHAR:
         return c->edit ? SendMessageW(c->edit, msg, wp, lp) : ask(c, msg, wp, lp);
-    case WM_MOUSEWHEEL:
+    case WM_MOUSEWHEEL: {
+        const int32_t turn = (int16_t)(wp >> 16);
+
         if (c->open) {
             return ask(c, msg, wp, lp);
         }
-        (void)key(c, (int16_t)(wp >> 16) > 0 ? 0x26u : 0x28u, 0);
+        (void)key(c, turn > 0 ? 0x26u : 0x28u, 0);
         return 0;
+    }
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK:
         if (!c->focus) {

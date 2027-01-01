@@ -997,7 +997,7 @@ static int64_t list_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
     if (!l) {
         return DefWindowProcW(wnd, msg, wp, lp);
     }
-    if (msg >= 0x180u && msg <= 0x1B0u) {
+    if (msg >= 0x180u && msg <= 0x1B0u) {   /* LB_ */
         return message(l, msg, wp, lp);
     }
     if (l->combo && (style_of(l) & WS_POPUP) && dropped(l, msg, wp, lp)) {
@@ -1061,7 +1061,7 @@ static int64_t list_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
         return 0;
     case WM_LBUTTONDBLCLK:
         press(l, x, y, (uint32_t)wp);
-        if (list_of(wnd) == l && l->drag) {
+        if (list_of(wnd) == l && l->drag) {   /* its owner may have destroyed it */
             notify(l, LBN_DBLCLK);
         }
         return 0;
