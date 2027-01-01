@@ -7,17 +7,59 @@
 #include "linux_internal.h"
 #include "vibeos/random.h"
 
+/* The computer's name and its NIS domain's: init gives the first at boot, from
+ * /etc/hostname (M-366). Changed and read whole, under one lock. */
+static vibeos_lock_t g_names_lock;
+static char g_node[65] = "giano", g_domain[65] = "(none)";
+
+void linux_node_name(char out[65], int domain) {
+    const char *from = domain ? g_domain : g_node;
+    uint32_t i;
+
+    ks_lock(&g_names_lock, __func__);
+    for (i = 0; i < 65u; i++) {
+        out[i] = from[i];
+    }
+    ks_unlock(&g_names_lock);
+}
+
+/* sethostname() and setdomainname(): `len` bytes, no end among them needed. */
+static long linux_set_name(char *to, uint64_t uptr, uint64_t len_raw) {
+    const int32_t len = (int32_t)len_raw;
+    char name[65] = {0};
+    vibeos_cred_t c;
+    uint32_t i;
+
+    linux_cred(&c);
+    if (c.euid != 0u) {
+        return -VIBEOS_EPERM;
+    }
+    if (len < 0 || len > 64) {
+        return -VIBEOS_EINVAL;
+    }
+    if (len > 0 && (!linux_user_ok(uptr, (uint64_t)len, 0) ||
+                    vibeos_uaccess_copy(name, (const void *)(uintptr_t)uptr, (uint64_t)len) != 0)) {
+        return -VIBEOS_EFAULT;
+    }
+    ks_lock(&g_names_lock, __func__);
+    for (i = 0; i < 65u; i++) {
+        to[i] = name[i];
+    }
+    ks_unlock(&g_names_lock);
+    return 0;
+}
+
 /* uname(): six fixed 65-byte fields, in order. Programs branch on the release
  * string, so it carries a real version number rather than a placeholder. */
 static long linux_sys_uname(uint64_t buf) {
     static const char *const fields[6] = {
         "Linux",            /* sysname: the ABI implemented here, which is    */
                             /* what the question is actually about            */
-        "giano",            /* nodename   */
+        0,                    /* nodename: linux_node_name */
         VIBEOS_LINUX_RELEASE, /* release  */
         "Giano OS",           /* version    */
         "x86_64",           /* machine    */
-        "(none)"            /* domainname */
+        0                     /* domainname, the same */
     };
     /* Built in the kernel and copied out once (M-052): the fields were written
      * into the user's buffer directly, which faults in ring 0 if a sibling
@@ -30,6 +72,11 @@ static long linux_sys_uname(uint64_t buf) {
     for (f = 0; f < 6u; f++) {
         char *dst = dsts[f];
         const char *src = fields[f];
+
+        if (!src) {
+            linux_node_name(dst, f == 5u);
+            continue;
+        }
         for (i = 0; i < 65u; i++) {
             dst[i] = (i < 64u) ? src[i] : 0;
             if (!dst[i]) {
@@ -376,6 +423,8 @@ static long linux_sys_reboot(uint64_t magic1, uint64_t magic2, uint64_t cmd) {
 /* ---- the syscalls this file implements --------------------------------------- */
 #define LINUX_MISC_SYSCALLS(X) \
     X(63,  uname,         UNAME,         PTRS(OUT(0, 6u * 65u)), linux_sys_uname(ARG(0))) \
+    X(170, sethostname,   SETNAME,       NOPTR, linux_set_name(g_node, ARG(0), ARG(1))) \
+    X(171, setdomainname, SETNAME,       NOPTR, linux_set_name(g_domain, ARG(0), ARG(1))) \
     X(99,  sysinfo,       SYSINFO,       PTRS(OUT(0, 112)), linux_sys_sysinfo(ARG(0))) \
     X(201, time,          TIME,          PTRS(OUT_OPT(0, 8)), linux_sys_time(ARG(0))) \
     X(318, getrandom,     GETRANDOM,     PTRS(OUT_BUF(0, 1)), linux_sys_getrandom(ARG(0), ARG(1), ARG(2))) \

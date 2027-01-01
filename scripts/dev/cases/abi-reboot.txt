@@ -8,9 +8,13 @@
 --- old
     if (c.euid != 0u) {
         return -VIBEOS_EPERM;
+    }
+    if ((uint32_t)magic1 != LINUX_RB_MAGIC1 ||
 +++ new
     if (0) {
         return -VIBEOS_EPERM;
+    }
+    if ((uint32_t)magic1 != LINUX_RB_MAGIC1 ||
 
 ### the magic numbers are not asked for
 --- old

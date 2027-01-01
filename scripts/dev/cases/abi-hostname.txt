@@ -1,0 +1,39 @@
+# The computer's name (M-366), in tests/kernel/linux_abi_tests.c.
+#
+# Target source: kernel/abi/linux/misc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh" python3 scripts/dev/sabotage.py kernel/abi/linux/misc.c scripts/dev/cases/abi-hostname.txt
+
+### anybody names the computer
+--- old
+    linux_cred(&c);
+    if (c.euid != 0u) {
+        return -VIBEOS_EPERM;
+    }
+    if (len < 0 || len > 64) {
++++ new
+    linux_cred(&c);
+    if (len < 0 || len > 64) {
+
+### a name longer than uname has room for
+--- old
+    if (len < 0 || len > 64) {
++++ new
+    if (len < 0 || len > 65) {
+
+### the name is taken from wherever the pointer says
+--- old
+    if (len > 0 && (!linux_user_ok(uptr, (uint64_t)len, 0) ||
++++ new
+    if (len > 0 && (0 ||
+
+### what follows the name is part of it
+--- old
+        to[i] = name[i];
++++ new
+        to[i] = name[i] ? name[i] : to[i];
+
+### the domain's name is the computer's
+--- old
+            linux_node_name(dst, f == 5u);
++++ new
+            linux_node_name(dst, 0);

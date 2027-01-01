@@ -408,6 +408,8 @@ static void t_registry_answers(void) {
            g_abi_last_nr == 161u, "chroot is missing, counted and named");
 }
 
+static long read_whole(const char *path, char *text, long cap);
+
 static void t_uname_and_clock(void) {
     uint64_t u, ts;
     const char *p;
@@ -419,6 +421,31 @@ static void t_uname_and_clock(void) {
     p = (const char *)kf_uptr(u);
     expect(strcmp(p, "Linux") == 0 && strcmp(p + 4 * 65, "x86_64") == 0,
            "uname says Linux on x86_64");
+    expect(strcmp(p + 65, "giano") == 0 && strcmp(p + 5 * 65, "(none)") == 0, "and the names nobody has set");
+    /* The computer's name (M-366). */
+    {
+        static const char longest[] = "0123456789012345678901234567890123456789012345678901234567890123";
+        char text[80];
+        long n;
+
+        expect(SYS2(170, ustr("box-and-more"), 3) == 0 && SYS2(171, ustr("home.lan"), 8) == 0 && SYS1(63, u) == 0 &&
+                   strcmp(p + 65, "box") == 0 && strcmp(p + 5 * 65, "home.lan") == 0,
+               "sethostname and setdomainname are what uname reports, as long as they said");
+        n = read_whole("/proc/sys/kernel/hostname", text, sizeof(text));
+        expect(n == 4 && memcmp(text, "box\n", 4) == 0, "/proc/sys/kernel/hostname agrees");
+        n = read_whole("/proc/sys/kernel/domainname", text, sizeof(text));
+        expect(n == 9 && memcmp(text, "home.lan\n", 9) == 0, "and domainname");
+        expect(SYS2(170, ustr(longest), 64) == 0 && SYS1(63, u) == 0 && strcmp(p + 65, longest) == 0,
+               "a name of sixty-four is the longest");
+        expect(SYS2(170, ustr(longest), 65) == -VIBEOS_EINVAL && SYS2(170, ustr("x"), 0xFFFFFFFFu) == -VIBEOS_EINVAL,
+               "one more, or less than none, is EINVAL");
+        expect(SYS2(170, 0xFFFF800000000000ull, 4) == -VIBEOS_EFAULT, "a name in the kernel's memory is EFAULT");
+        expect(SYS2(170, 0, 0) == 0 && SYS1(63, u) == 0 && p[65] == 0, "no name at all is one");
+        expect(SYS2(170, ustr("giano"), 5) == 0 && SYS2(171, ustr("(none)"), 6) == 0 && SYS1(105, 1000) == 0 &&
+                   SYS2(170, ustr("mine"), 4) == -VIBEOS_EPERM && SYS2(171, ustr("mine"), 4) == -VIBEOS_EPERM &&
+                   SYS1(63, u) == 0 && strcmp(p + 65, "giano") == 0,
+               "and only root gives one");
+    }
     expect(SYS2(228, 1, ts) == 0, "clock_gettime");
 }
 
@@ -11281,16 +11308,6 @@ int test_linux_gaps(void) {
         /* fallocate (285): punching a hole. */
         gap(285, sys(285, (uint64_t)fd, 3 /* PUNCH_HOLE|KEEP_SIZE */, 0, 1, 0, 0, 0) == 0,
             "fallocate punching a hole");
-    }
-
-    /* uname (63), L8: sethostname changes what uname reports. */
-    {
-        uint64_t u = 0;
-        fresh(66);
-        u = kf_ualloc(6u * 65u);
-        (void)SYS2(170, ustr("box"), 3);
-        (void)SYS1(63, u);
-        gap(63, strcmp((const char *)kf_uptr(u) + 65, "box") == 0, "uname reports the hostname set");
     }
 
     /* setgroups (116), L2: as many groups as Linux keeps. */

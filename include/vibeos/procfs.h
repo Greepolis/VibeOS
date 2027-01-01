@@ -20,6 +20,7 @@
  *
  *   meminfo, cpuinfo, version, cmdline, uptime, loadavg, mounts (a link to
  *   self/mounts, as in Linux), sys/kernel/pid_max,
+ *   sys/kernel/hostname and domainname, which are read and not written here,
  *   sys/kernel/random/entropy_avail, sys/fs/inotify/max_queued_events,
  *   max_user_instances and max_user_watches
  *   net/pnp         the name server DHCP gave, in resolv.conf's own format:
@@ -149,6 +150,7 @@ typedef struct vibeos_procfs_extra {
 typedef struct {
     void (*mem)(vibeos_procfs_mem_t *out);
     uint64_t pid_max;        /* what /proc/sys/kernel/pid_max says */
+    void (*node_name)(char out[65], int domain);
     vibeos_procfs_cpu_t cpu;
     uint32_t (*cpu_khz)(void);         /* 0 when not yet measured */
     uint32_t (*cpus)(void);            /* online now: the others start after /proc */

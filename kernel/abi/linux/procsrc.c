@@ -643,6 +643,7 @@ void linux_procfs_bind(vibeos_procfs_t *pf) {
     pf->counter = vibeos_lat_line;
     pf->nameserver = src_nameserver;
     pf->entropy_avail = linux_entropy_avail;
+    pf->node_name = linux_node_name;
     linux_inotify_limits(&pf->inotify_queued, &pf->inotify_instances, &pf->inotify_watches);
     pf->extra = linux_ipc_proc_files(&pf->extras);
     pf->boot_line = ks_boot_slot() < 0 ? "" : ks_boot_slot() == 0 ? "giano.slot=a" : "giano.slot=b";

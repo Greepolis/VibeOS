@@ -147,6 +147,24 @@ static void pf_pid_max(const vibeos_procfs_t *pf, pf_out_t *o) {
     pf_char(o, '\n');
 }
 
+static void pf_node_name(const vibeos_procfs_t *pf, pf_out_t *o, int domain) {
+    char name[65];
+
+    if (pf->node_name) {
+        pf->node_name(name, domain);
+        pf_str(o, name);
+        pf_char(o, '\n');
+    }
+}
+
+static void pf_hostname(const vibeos_procfs_t *pf, pf_out_t *o) {
+    pf_node_name(pf, o, 0);
+}
+
+static void pf_domainname(const vibeos_procfs_t *pf, pf_out_t *o) {
+    pf_node_name(pf, o, 1);
+}
+
 /* Linux's taint mask: what made the kernel's word less trustworthy - a module
  * from outside the tree, a warning, a forced unload. None of those exists here,
  * so it is 0. LTP reads it before and after a test that might provoke a warning
@@ -443,6 +461,8 @@ static const pf_file_t g_files[] = {
     {"version", pf_version},
     {"cmdline", pf_cmdline},
     {"sys/kernel/pid_max", pf_pid_max},
+    {"sys/kernel/hostname", pf_hostname},
+    {"sys/kernel/domainname", pf_domainname},
     {"sys/kernel/random/entropy_avail", pf_entropy_avail},
     {"sys/kernel/tainted", pf_tainted},
     {"sys/fs/inotify/max_queued_events", pf_inotify_queued},

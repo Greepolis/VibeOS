@@ -220,6 +220,7 @@
     X(GETTIMEOFDAY,    "gettimeofday",    VIBEOS_CHECK_USER_MEMORY)     X(SETTIMEOFDAY,    "settimeofday",    VIBEOS_CHECK_USER_MEMORY)     X(ADJTIMEX,        "adjtimex",        VIBEOS_CHECK_USER_MEMORY)     X(RESTART,         "restart_syscall", VIBEOS_CHECK_NONE) \
     X(TIMES,           "times",           VIBEOS_CHECK_USER_MEMORY) \
     X(UNAME,           "uname",           VIBEOS_CHECK_USER_MEMORY) \
+    X(SETNAME,         "setname",         VIBEOS_CHECK_USER_MEMORY) \
     X(SYSINFO,         "sysinfo",         VIBEOS_CHECK_USER_MEMORY) \
     X(GETRANDOM,       "getrandom",       VIBEOS_CHECK_USER_MEMORY) \
     X(REBOOT,          "reboot",          VIBEOS_CHECK_NONE) \

@@ -109,6 +109,9 @@ void linux_mask_back(long r);
  * /proc/sys/kernel/random/entropy_avail alike (procsrc.c). */
 uint32_t linux_entropy_avail(void);
 
+/* The computer's name, or its domain's, for uname and /proc/sys/kernel (misc.c). */
+void linux_node_name(char out[65], int domain);
+
 /* Limits (limits.c, L2 step 4): RLIMIT_CPU's two timers for a process that has
  * run `ran` ticks, and whether the caller may have one more task. */
 void linux_rlimit_cpu_arm(uint32_t tgid, const vibeos_procstate_t *ps, uint64_t ran);

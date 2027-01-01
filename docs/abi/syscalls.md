@@ -9,9 +9,9 @@ the registry, not this page; `check.sh` fails while the two differ.
 
 | State | Count | What the kernel answers |
 | --- | --- | --- |
-| done | 243 | through its row |
-| partial | 32 | through its row, with the gap named |
-| missing | 14 | ENOSYS, and the boot gate fails naming the number |
+| done | 246 | through its row |
+| partial | 31 | through its row, with the gap named |
+| missing | 12 | ENOSYS, and the boot gate fails naming the number |
 | deferred | 50 | ENOSYS, and the boot gate fails naming the number |
 | refused | 34 | its errno, counted as refused - expected, never a failure |
 
@@ -26,7 +26,7 @@ Without a row, by phase:
 | L5 - sockets | 0 |
 | L6 - threads and scheduling | 0 |
 | L7 - IPC | 0 |
-| L8 - system administration | 8 |
+| L8 - system administration | 6 |
 | L9 - security | 6 |
 | D - deferred | 50 |
 | R - refused | 34 |
@@ -99,7 +99,7 @@ calls, outside the Linux number space, are listed last.
 | 60 | `exit` | done | - | - | `proc.c` |  |
 | 61 | `wait4` | done | - | - | `proc.c` |  |
 | 62 | `kill` | done | - | - | `sig.c` |  |
-| 63 | `uname` | partial | L8 | - | `misc.c` | fixed answer |
+| 63 | `uname` | done | - | - | `misc.c` |  |
 | 64 | `semget` | done | - | - | `sem.c` |  |
 | 65 | `semop` | done | - | - | `sem.c` |  |
 | 66 | `semctl` | done | - | - | `sem.c` |  |
@@ -206,8 +206,8 @@ calls, outside the Linux number space, are listed last.
 | 167 | `swapon` | missing | L8 | ENOSYS |  |  |
 | 168 | `swapoff` | missing | L8 | ENOSYS |  |  |
 | 169 | `reboot` | done | - | - | `misc.c` |  |
-| 170 | `sethostname` | missing | L8 | ENOSYS |  |  |
-| 171 | `setdomainname` | missing | L8 | ENOSYS |  |  |
+| 170 | `sethostname` | done | - | - | `misc.c` |  |
+| 171 | `setdomainname` | done | - | - | `misc.c` |  |
 | 172 | `iopl` | refused | R | EPERM |  | no raw I/O port access from user space |
 | 173 | `ioperm` | refused | R | EPERM |  | no raw I/O port access from user space |
 | 174 | `create_module` | refused | R | ENOSYS |  | removed or never implemented by Linux itself |
