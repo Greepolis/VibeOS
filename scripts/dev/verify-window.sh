@@ -13,7 +13,7 @@ cd "$(dirname "$0")/../.." || exit 1
 case "${1:-window}" in
     window) src="tests/win/window_tests.c user/win/user32/window.c user/win/user32/screen.c user/win/kernel32/con_input.c" ;;
     screen) src="tests/win/screen_tests.c user/win/user32/window.c user/win/user32/screen.c user/win/kernel32/con_input.c" ;;
-    dialog) src="tests/win/dialog_tests.c user/win/user32/window.c user/win/user32/paint.c user/win/user32/controls.c user/win/user32/scroll.c user/win/user32/caret.c user/win/user32/edit.c user/win/user32/dialog.c user/win/kernel32/con_input.c user/win/gdi32/gdi32.c user/win/gdi32/dc.c user/win/gdi32/draw.c user/win/gdi32/raster.c kernel/io/font.c" ;;
+    dialog) src="tests/win/dialog_tests.c user/win/user32/window.c user/win/user32/paint.c user/win/user32/controls.c user/win/user32/scroll.c user/win/user32/caret.c user/win/user32/edit.c user/win/user32/list.c user/win/user32/dialog.c user/win/kernel32/con_input.c user/win/gdi32/gdi32.c user/win/gdi32/dc.c user/win/gdi32/draw.c user/win/gdi32/raster.c kernel/io/font.c" ;;
     raster) src="tests/win/raster_tests.c user/win/gdi32/raster.c kernel/io/font.c" ;;
     gdi) src="tests/win/gdi_tests.c user/win/gdi32/gdi32.c user/win/gdi32/dc.c user/win/gdi32/draw.c user/win/gdi32/raster.c kernel/io/font.c" ;;
     *) echo "FAIL: no such part: $1"; exit 1 ;;

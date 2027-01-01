@@ -173,6 +173,10 @@ _Static_assert(sizeof(udrawitem_t) == 64 && offsetof(udrawitem_t, wnd) == 24, "W
 
 int scroll_start(void);              /* scroll.c's class, for controls_start */
 int edit_start(void);
+int list_start(void);
+#define LIST_DRAWN     0x0030u       /* styles of a list: its owner draws it, fixed or each its own height */
+#define LBS_HASSTRINGS 0x0040u
+wch *CharUpperW(wch *s);             /* user32.c; of a character alone, too */
 int controls_start(void);            /* registers the classes there are always; once, after user_start */
 wch *user_text(uint64_t wnd);        /* a window's text, the caller's to uh_free; null when there is no memory */
 const void *uh_resource(uint64_t inst, uint32_t type, const void *name, int wide);   /* in a program's image, or null */

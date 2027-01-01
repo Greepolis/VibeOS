@@ -24,7 +24,8 @@
 /* ---- the compositor ----------------------------------------------------------------------- */
 
 enum { T_NONE, T_DISPLAY, T_REGISTRY, T_COMPOSITOR, T_SHM, T_WM, T_SEAT, T_OUTPUT, T_DECOS, T_SHAPES, T_SURFACE, T_XSURFACE,
-       T_TOPLEVEL, T_DECO, T_POINTER, T_KEYBOARD, T_SHAPE, T_POOL, T_BUFFER, T_CALLBACK, T_GONE };
+       T_TOPLEVEL, T_DECO, T_POINTER, T_KEYBOARD, T_SHAPE, T_POOL, T_BUFFER, T_CALLBACK,
+       T_POPUP, T_PLACER, T_GONE };
 #define IDS 4096u
 
 typedef struct {
@@ -75,10 +76,19 @@ static uint32_t born(uint32_t id, int kind) {
     return id;
 }
 
+static int32_t g_push_x, g_push_y;   /* how far from where it is asked for one that pops up is put */
+
 static void configure(uint32_t surface, int32_t w, int32_t h, int max) {
     uint32_t x = g_id[surface].up, t = g_id[x].role;
 
     g_id[x].sent = ++g_serial;
+    if (g_id[t].kind == T_POPUP) {
+        const thing_t *p = &g_id[t];
+
+        SAY(t, 0, (uint32_t)(p->dl + g_push_x), (uint32_t)(p->dt + g_push_y), (uint32_t)p->w, (uint32_t)p->h);
+        SAY(x, 0, g_serial);
+        return;
+    }
     if (max) {
         SAY(t, 0, (uint32_t)w, (uint32_t)h, 4, 1);
     } else {
@@ -183,6 +193,22 @@ static void offer(uint32_t name, const char *iface, uint32_t version) {
     say(2, 0, v, 3u + n);
 }
 
+static void pops(uint32_t xsurface, const uint32_t *v) {
+    const thing_t *p = &g_id[v[2]], *up = &g_id[g_id[v[1]].up];
+    thing_t *t = &g_id[born(v[0], T_POPUP)];
+
+    CHECK(p->kind == T_PLACER && p->w > 0 && p->h > 0 && p->dr > p->dl && p->db > p->dt, "a place that is whole");
+    CHECK(g_id[v[1]].kind == T_XSURFACE && g_id[v[1]].acked, "a parent that is on the screen");
+    CHECK(p->dl >= 0 && p->dt >= 0 && p->dr <= up->w && p->db <= up->h, "beside something in its parent's picture");
+    t->up = xsurface;
+    t->parent = v[1];
+    t->w = p->w;
+    t->h = p->h;
+    t->dl = p->min_w + (p->deco == 7 ? p->dr : p->dl);
+    t->dt = p->max_w + (p->deco == 7 ? p->dt : p->db);
+    g_id[xsurface].role = v[0];
+}
+
 /* What a compositor does with each request, by the kind of thing it is made to: `v` is its
  * arguments as they came, and the numbers are the protocol's opcodes. Each CHECK is an error
  * a real one answers by throwing the client out. */
@@ -228,7 +254,9 @@ static void asked_for(uint32_t id, uint32_t op, const uint32_t *v, uint64_t shar
         break;
     case T_BUFFER: gone(id); break;
     case T_WM:
-        if (op == 2u) {
+        if (op == 1u) {
+            born(v[0], T_PLACER);
+        } else if (op == 2u) {
             g_id[born(v[0], T_XSURFACE)].up = v[1];
             g_id[v[1]].up = v[0];
         } else if (op == 3u) {
@@ -274,15 +302,41 @@ static void asked_for(uint32_t id, uint32_t op, const uint32_t *v, uint64_t shar
         break;
     case T_XSURFACE:
         if (op == 0u) {
-            CHECK(g_id[t->role].kind != T_TOPLEVEL, "and its role after the window");
+            CHECK(g_id[t->role].kind != T_TOPLEVEL && g_id[t->role].kind != T_POPUP, "and its role after the window");
             gone(id);
         } else if (op == 1u) {
             g_id[born(v[0], T_TOPLEVEL)].up = id;
             t->role = v[0];
+        } else if (op == 2u) {
+            pops(id, v);
         } else if (op == 4u) {
             CHECK(v[0] > t->acked && v[0] <= t->sent, "it answers what it was asked: %u", v[0]);
             t->acked = v[0];
         }
+        break;
+    case T_PLACER:                   /* a size, a place to stand beside, its corner, which way, and how far off */
+        if (op == 0u) {
+            gone(id);
+        } else if (op == 1u) {
+            t->w = (int32_t)v[0];
+            t->h = (int32_t)v[1];
+        } else if (op == 2u) {
+            t->dl = (int32_t)v[0];
+            t->dt = (int32_t)v[1];
+            t->dr = t->dl + (int32_t)v[2];
+            t->db = t->dt + (int32_t)v[3];
+        } else if (op == 3u) {
+            t->deco = (int)v[0];
+        } else if (op == 6u) {
+            t->min_w = (int32_t)v[0];
+            t->max_w = (int32_t)v[1];
+        }
+        break;
+    case T_POPUP:
+        for (uint32_t i = 0; i < IDS; i++) {
+            CHECK(op != 0u || g_id[i].kind != T_POPUP || g_id[i].parent != t->up, "what popped up from it goes first");
+        }
+        gone(id);
         break;
     case T_TOPLEVEL:                 /* asking for a state is answered by a configure */
         if (op == 0u) {
@@ -895,6 +949,84 @@ static void ends(void) {
     (void)DestroyWindow(w);
 }
 
+/* Lists and menus: a surface of the compositor's for what pops up, beside its parent's. */
+static uint32_t popped(void) {
+    for (uint32_t i = 0; i < IDS; i++) {
+        if (g_id[i].kind == T_POPUP && g_id[g_id[i].up].acked) {
+            return i;
+        }
+    }
+    return 0;
+}
+
+static uint64_t pop_from(uint64_t owner, int32_t x, int32_t y, int32_t w, int32_t h, const urect_t *by, int right) {
+    upoint_t o = {0, 0};
+    urect_t a = *by;
+    uint64_t p;
+
+    (void)ClientToScreen(owner, &o);
+    p = CreateWindowExW(0x80u, u"blue", u"", WS_POPUP, x + o.x, y + o.y, w, h, owner, 0, 1, NULL);
+    a = (urect_t){a.left + o.x, a.top + o.y, a.right + o.x, a.bottom + o.y};
+    if (right >= 0) {
+        user_popup(p, &a, right);
+    }
+    (void)ShowWindow(p, 8);
+    return p;
+}
+
+static void pops_up(void) {
+    const int before = g_surfaces;
+    const uint64_t kept = g_main;
+    uint32_t t, s;
+    uint64_t a, b;
+    urect_t r, q;
+    upoint_t o = {0, 0};
+
+    g_main = window(u"red", u"parent", 300, 200, WS_TILED);
+    (void)ShowWindow(g_main, 5);
+    run();
+    (void)ClientToScreen(g_main, &o);
+    a = pop_from(g_main, 20, 60, 80, 90, &(urect_t){20, 40, 100, 60}, 0);
+    run();
+    t = popped();
+    CHECK(t && g_id[t].dl == 20 && g_id[t].dt == 60 && g_id[t].w == 80 && g_id[t].h == 90, "below what it belongs to: %d %d", g_id[t].dl, g_id[t].dt);
+    s = g_id[g_id[t].up].up;
+    CHECK(at(s, 0, 0) == BLUE && at(s, 79, 89) == BLUE, "and painted");
+    CHECK(GetWindowRect(a, &r) && r.left == o.x + 20 && r.top == o.y + 60, "where the program thinks it is");
+    g_push_y = -110;                 /* no room below: the compositor turns it up */
+    b = pop_from(a, 80, 10, 50, 50, &(urect_t){0, 10, 80, 30}, 1);
+    run();
+    CHECK(GetWindowRect(b, &q) && q.left == r.left + 80 && q.top == r.top + 10 - 110, "moved, and the program knows: %d", q.top - r.top);
+    g_push_y = 0;
+    g_n = 0;
+    t = g_id[g_id[g_id[s].up].role].kind == T_POPUP ? g_id[g_id[s].up].role : 0u;
+    TELL(t, 1);
+    run();
+    CHECK(heard(a, WM_CANCELMODE) && !heard(b, WM_CANCELMODE), "sent away by the compositor");
+    (void)ShowWindow(g_main, 0);
+    run();
+    CHECK(g_surfaces == before, "none is left without its parent: %d", g_surfaces - before);
+    (void)ShowWindow(g_main, 5);
+    (void)SetWindowPos(a, 0, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    run();                           /* asked for while its parent was not on the screen yet */
+    CHECK(popped() != 0u && g_surfaces == before + 3, "and it is there again with it: %d", g_surfaces - before);
+    (void)DestroyWindow(a);
+    run();
+    a = pop_from(g_main, -30, 250, 40, 40, &(urect_t){0, 0, 1, 1}, -1);   /* a program's own, outside its parent */
+    run();
+    t = popped();
+    CHECK(t && g_id[t].dl == -30 && g_id[t].dt == 250, "where the program put it: %d %d", g_id[t].dl, g_id[t].dt);
+    (void)SetWindowPos(a, 0, o.x + 5, o.y + 5, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    run();
+    t = popped();
+    CHECK(t && g_id[t].dl == 5 && g_id[t].dt == 5 && g_surfaces == before + 2, "and then there: %d %d", g_id[t].dl, g_id[t].dt);
+    CHECK(at(g_id[g_id[t].up].up, 39, 39) == BLUE, "painted again");
+    (void)DestroyWindow(g_main);
+    run();
+    CHECK(g_surfaces == before, "all gone");
+    g_main = kept;
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     CHECK(user_start(), "the desktop");
@@ -904,7 +1036,8 @@ int main(void) {
     frames();
     mouse();
     keys();
-    ends();
+    pops_up();
+    ends();                          /* the connection, too */
     g_stop = 1;
     pthread_join(g_reader, NULL);
     user_thread_gone();

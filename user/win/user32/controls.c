@@ -591,5 +591,5 @@ int controls_start(void) {
             return 0;
         }
     }
-    return scroll_start() && edit_start();
+    return scroll_start() && edit_start() && list_start();
 }

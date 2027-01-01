@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A list one chooses from (docs/abi/windows.md W9 step 4), broken; caught by the host test
+# vibeos-dialog-host.
+#
+# Target source: user/win/user32/list.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/list.c scripts/dev/cases/user32-list.txt
+
+### what is chosen stays at its number when one comes before it
+--- old
+    l->sel += l->sel >= i;
++++ new
+
+### what is chosen stays at its number when one before it goes
+--- old
+    l->sel = l->sel == i ? -1 : l->sel - (l->sel > i);
++++ new
+    l->sel = l->sel == i ? -1 : l->sel;
+
+### capitals come first
+--- old
+    return (int)upper(*a) - (int)upper(*b);
++++ new
+    return (int)*a - (int)*b;
+
+### a search looks at where it starts first
+--- old
+        const int32_t i = (from + k) % l->n;
++++ new
+        const int32_t i = (from + k + l->n - 1) % l->n;
+
+### a whole text is found by its beginning
+--- old
+    return !*s && (!whole || !*t);
++++ new
+    return !*s && (!whole || *s == 0);
+
+### the program is told of its own choice
+--- old
+        choose(l, there ? i : -1, 0);
++++ new
+        choose(l, there ? i : -1, 1);
+
+### its owner is not asked what comes first
+--- old
+            c = tell(l, 0x39u, q.id, &q);
++++ new
+            c = (int64_t)(q.data1 - q.data2);
+
+### its owner is not told of what goes
+--- old
+    while (l->n) {
+        drop(l, l->n - 1);
++++ new
+    while (l->n) {
+
+### a row is cut at the bottom
+--- old
+    if (!(style & (LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWVARIABLE)) && h > l->high && h % l->high) {
++++ new
+    if (0) {
+
+### it scrolls past its end
+--- old
+    top = clamp(top, 0, last_top(l));
+    if
++++ new
+    top = clamp(top, 0, l->n - 1);
+    if
+
+### the keyboard goes out of what is seen
+--- old
+    l->at = i;
+    reveal(l, i);
++++ new
+    l->at = i;
+
+### dragging below it stops at its edge
+--- old
+        (void)SetTimer(l->wnd, 1, 50, 0);
++++ new
+
+### Shift begins a range anew
+--- old
+            choose_range(l, l->anchor, i, 1, 0);
++++ new
+            choose_range(l, i, i, 1, 0);
+
+### Ctrl chooses where it goes
+--- old
+        } else if (!ctrl) {
++++ new
+        } else if (!ctrl || l) {
+
+### it draws though it was told not to
+--- old
+    if (!l->quiet) {
+        (void)InvalidateRect(l->wnd, 0, 0);
+    }
++++ new
+    (void)InvalidateRect(l->wnd, 0, 0);
+
+### rows of their own height are all as high
+--- old
+            l->row[i].high = clamp(m.height, 1, 0xFFFF);
++++ new
+            l->row[i].high = l->high;
+
+### a column before the first seen is at the wrong side
+--- old
+        const int32_t c = d >= 0 ? d / k : -((k - 1 - d) / k);
++++ new
+        const int32_t c = d / k;
+
+### its owner has no say in the keys
+--- old
+    if (said != -1) {
++++ new
+    if (said == -3) {

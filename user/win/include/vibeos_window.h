@@ -127,6 +127,8 @@ _Static_assert(sizeof(uclass_t) == 72 && sizeof(uclassex_t) == 80 && sizeof(umsg
 #define WM_NCACTIVATE        0x0086u
 #define EM_REPLACESEL        0x00C2u
 #define EM_GETLINE           0x00C4u
+#define CB_GETLBTEXT         0x0148u
+#define LB_GETTEXT           0x0189u
 #define WM_KEYDOWN           0x0100u
 #define WM_CHAR              0x0102u
 #define WM_SYSKEYDOWN        0x0104u
@@ -165,6 +167,7 @@ _Static_assert(sizeof(uclass_t) == 72 && sizeof(uclassex_t) == 80 && sizeof(umsg
 #define WS_EX_WINDOWEDGE     0x00000100u
 #define WS_EX_CLIENTEDGE     0x00000200u
 #define WS_EX_STATICEDGE     0x00020000u
+#define WS_EX_TOOLWINDOW     0x00000080u
 #define WS_EX_NOACTIVATE     0x08000000u
 
 #define SWP_NOSIZE       0x0001u
@@ -206,6 +209,7 @@ uint64_t uh_dc(uint64_t wnd, const urect_t *only);   /* to draw there, and no fu
 void uh_dc_done(uint64_t wnd, uint64_t dc);
 int uh_erase(uint64_t wnd, uint64_t dc, uint64_t brush);   /* the client area, with a class's brush */
 uint64_t uh_ctlcolor(uint32_t msg, uint64_t dc);   /* what DefWindowProc says of a control's colours */
+void user_popup(uint64_t wnd, const urect_t *around, int right);   /* before it is shown: what it stands below, or on the right of */
 void uh_caret(uint64_t wnd, int on); /* out of the way while that is painted, and back */
 void uh_frame(uint64_t wnd);         /* its border and its scroll bars, drawn */
 void uh_track(uint64_t wnd, uint32_t hit, int64_t lp);   /* pressed on a scroll bar: until it is let go */

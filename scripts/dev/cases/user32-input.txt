@@ -110,3 +110,22 @@
             us_touch(up->on, s.left, s.top, s.right, s.bottom);
 +++ new
             us_touch(up->on, s.left, s.top, s.left + 1, s.top + 1);
+
+### the program does not know where the compositor put it
+--- old
+        x += up.left - now.left;
+        y += up.top - now.top;
++++ new
+        x = (up.left - now.left) * 0;
+        y = 0;
+
+### a menu is a window like any other
+--- old
+    if (!o || !o->on || (!w->pops &&
++++ new
+    if (1 || !o->on || (!w->pops &&
+
+### one that was put elsewhere is empty
+--- old
+            dirty_all(w);            /* a new picture, with nothing in it */
++++ new

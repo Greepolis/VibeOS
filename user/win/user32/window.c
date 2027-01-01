@@ -54,7 +54,8 @@ typedef struct win {
     wch *text;
     us_t *on;                    /* as the compositor has it, when it is top-level and shown */
     uint32_t text_len;
-    uint8_t wide, erase, need_size, destroying, painted_erase, through, frame;
+    uint8_t wide, erase, need_size, destroying, painted_erase, through, frame, pops;
+    urect_t around;              /* what one that pops up (1 below, 2 on the right) stands beside, on the screen */
     uint32_t extra_len;
     uint8_t extra[];
 } win_t;
@@ -671,6 +672,21 @@ static uint32_t hit(const win_t *w, upoint_t p) {
 /* ---- calling a window procedure ---------------------------------------------------------- */
 
 /* The messages whose lParam is a string: the two kinds of procedure are given their own. */
+int64_t GetWindowLongPtrW(uint64_t wnd, int32_t index);
+
+/* A list's and a combo box's messages that bring a text. */
+static int is_text_of_list(uint32_t msg) {
+    return msg == 0x180u || msg == 0x181u || msg == 0x18Cu || msg == 0x18Fu || msg == 0x1A2u ||
+           msg == 0x143u || msg == 0x14Au || msg == 0x14Cu || msg == 0x14Du || msg == 0x158u;
+}
+
+/* Or what the program draws by itself, and then it is a number. */
+static int rows_are_text(uint64_t wnd, uint32_t msg) {
+    const uint32_t style = (uint32_t)GetWindowLongPtrW(wnd, -16);
+
+    return !(style & 0x30u) || (style & (msg < 0x180u ? 0x200u : 0x40u));
+}
+
 static int64_t call_converted(wndproc_t proc, int to_w, uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
     void *s = (void *)(intptr_t)lp;
     int64_t r;
@@ -679,7 +695,7 @@ static int64_t call_converted(wndproc_t proc, int to_w, uint64_t wnd, uint32_t m
         wp = to_w ? to_wide((uint8_t)wp) : to_ansi((wch)wp);
         return proc(wnd, msg, wp, lp);
     }
-    if ((msg == WM_SETTEXT || msg == EM_REPLACESEL) && s) {
+    if ((msg == WM_SETTEXT || msg == EM_REPLACESEL || (is_text_of_list(msg) && rows_are_text(wnd, msg))) && s) {
         void *t = to_w ? (void *)copy_text(s, 0) : (void *)narrow_text(s);
 
         r = t ? proc(wnd, msg, wp, (int64_t)(intptr_t)t) : 0;
@@ -698,6 +714,24 @@ static int64_t call_converted(wndproc_t proc, int to_w, uint64_t wnd, uint32_t m
         r = proc(wnd, msg, wp, (int64_t)(intptr_t)&c);
         uh_free(name);
         uh_free(cls);
+        return r;
+    }
+    if ((msg == LB_GETTEXT || msg == CB_GETLBTEXT) && s && rows_are_text(wnd, msg)) {
+        const int64_t n = proc(wnd, msg + 1u, wp, 0);    /* how long it is; the caller made room */
+        uint16_t *t = n < 0 ? NULL : uh_alloc((size_t)(n + 1) * sizeof(wch));
+
+        if (!t) {
+            return -1;
+        }
+        r = proc(wnd, msg, wp, (int64_t)(intptr_t)t);
+        for (int64_t i = 0; i <= r && i <= n; i++) {
+            if (to_w) {
+                ((char *)s)[i] = (char)to_ansi(t[i]);
+            } else {
+                ((wch *)s)[i] = to_wide(((const uint8_t *)(const void *)t)[i]);
+            }
+        }
+        uh_free(t);
         return r;
     }
     if (msg == EM_GETLINE && s) {    /* as much as its first word says, and no zero after it */
@@ -1672,14 +1706,51 @@ ubool_t EndPaint(uint64_t wnd, const upaint_t *ps) {
 
 /* A window of the desktop's that is shown has a surface, and no other has. Under the lock,
  * after anything that may change which it is, or its size. */
+static int pops_up(const win_t *w, us_by_t *by) {
+    const win_t *o = w->owner ? root_of(w->owner) : NULL;
+    urect_t a = w->around, s;
+
+    if (!o || !o->on || (!w->pops && !((w->style & WS_POPUP) && !(w->style & (WS_CAPTION | WS_THICKFRAME)) &&
+                                     (w->ex & (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW))))) {
+        return 0;
+    }
+    if (!w->pops) {                  /* a program's own, a hint say: where it put it */
+        a = (urect_t){w->r.left, w->r.top - 1, w->r.left + 1, w->r.top};
+    }
+    s = skin(o);
+    *by = (us_by_t){a.left - s.left, a.top - s.top, a.right - a.left, a.bottom - a.top, w->pops == 2u};
+    return 1;
+}
+
+void user_popup(uint64_t wnd, const urect_t *around, int right) {
+    win_t *w = lock_win(wnd);
+
+    if (w) {
+        w->pops = right ? 2u : 1u;
+        w->around = *around;
+        uh_unlock();
+    }
+}
+
 static void on_screen(win_t *w) {
     const uint32_t size = w->style & (WS_MINIMIZE | WS_MAXIMIZE);
     const urect_t s = skin(w);
     const int32_t cw = s.right - s.left, ch = s.bottom - s.top;
+    us_by_t by;
 
     if (!w->parent || w->parent->self != USER_DESKTOP || !(w->style & WS_VISIBLE)) {
         us_free(w->on);
         w->on = NULL;
+        return;
+    }
+    if (pops_up(w, &by)) {
+        if (w->on && !us_stands(w->on, cw, ch, &by)) {
+            us_free(w->on);
+            w->on = NULL;
+        }
+        if (!w->on && (w->on = us_pop(w->self, cw, ch, root_of(w->owner)->on, &by)) != NULL) {
+            dirty_all(w);            /* a new picture, with nothing in it */
+        }
         return;
     }
     if (!w->on) {
@@ -1908,6 +1979,40 @@ void user_close(uint64_t wnd) {
     }
 }
 
+/* The compositor had the last word on where it is: what it is told of the mouse adds up. */
+void user_placed(uint64_t wnd, int32_t x, int32_t y) {
+    win_t *w = look(wnd);
+
+    if (w && w->owner) {
+        const urect_t up = skin(root_of(w->owner)), now = skin(w);
+
+        x += up.left - now.left;
+        y += up.top - now.top;
+        w->r = moved(w->r, x, y);
+        w->client = moved(w->client, x, y);
+    }
+}
+
+void user_shown(uint64_t wnd) {
+    us_by_t by;
+
+    for (uint32_t i = 0; i < SLOTS; i++) {
+        win_t *w = g_win[i];
+
+        if (w && !w->destroying && (w->style & WS_VISIBLE) && w->owner && root_of(w->owner)->self == wnd && pops_up(w, &by)) {
+            on_screen(w);
+        }
+    }
+}
+
+void user_dismissed(uint64_t wnd) {
+    win_t *w = look(wnd);
+
+    if (w && w->q) {
+        (void)post_to(w->q, w->self, WM_CANCELMODE, 0, 0);
+    }
+}
+
 void user_locks(int caps, int num) {
     g_keys[0x14] = (uint8_t)((g_keys[0x14] & 0x80u) | (caps ? 1u : 0u));
     g_keys[0x90] = (uint8_t)((g_keys[0x90] & 0x80u) | (num ? 1u : 0u));
@@ -2028,6 +2133,11 @@ static win_t *mouse_for(upoint_t *p) {
     return (w->style & WS_DISABLED) ? NULL : under(w, p);
 }
 
+/* What a mouse message says is held: the buttons, and Shift and Ctrl. */
+static uint32_t mouse_keys(void) {
+    return g_buttons | ((g_keys[0x10] & 0x80u) ? 4u : 0u) | ((g_keys[0x11] & 0x80u) ? 8u : 0u);
+}
+
 static void post_mouse(const win_t *w, uint32_t msg, uint64_t wp, upoint_t p) {
     queue_t *q = w->q;
     post_t **end = q->post_end;
@@ -2058,14 +2168,14 @@ void user_pointer(uint64_t wnd, int32_t x, int32_t y) {
         last = *at;
     }
     if (last && last->m.msg == WM_MOUSEMOVE && last->m.wnd == w->self) {   /* only where it is now counts */
-        last->m.wp = last->mouse_wp = g_buttons;
+        last->m.wp = last->mouse_wp = mouse_keys();
         last->m.lp = point_lparam(p);
         last->m.pt = g_cursor;
         last->m.time = uh_now();
         last->top = g_under;
         return;
     }
-    post_mouse(w, WM_MOUSEMOVE, g_buttons, p);
+    post_mouse(w, WM_MOUSEMOVE, mouse_keys(), p);
 }
 
 void user_button(uint32_t code, int down) {
@@ -2102,7 +2212,7 @@ void user_button(uint32_t code, int down) {
             was.at = g_cursor;
         }
     }
-    post_mouse(w, msg, g_buttons | b[i].extra, p);
+    post_mouse(w, msg, mouse_keys() | b[i].extra, p);
 }
 
 void user_wheel(int32_t delta, int sideways) {
@@ -2111,7 +2221,7 @@ void user_wheel(int32_t delta, int sideways) {
 
     if (w && delta) {
         (void)post_to(w->q, w->self, sideways ? WM_MOUSEHWHEEL : WM_MOUSEWHEEL,
-                      g_buttons | (((uint32_t)(sideways ? -delta : delta) & 0xFFFFu) << 16), point_lparam(g_cursor));
+                      mouse_keys() | (((uint32_t)(sideways ? -delta : delta) & 0xFFFFu) << 16), point_lparam(g_cursor));
     }
 }
 

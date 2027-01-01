@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Windows that pop up, as the compositor has them (docs/abi/windows.md W9 step 4), broken; caught by
+# the host test vibeos-screen-host.
+#
+# Target source: user/win/user32/screen.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh screen" python3 scripts/dev/sabotage.py user/win/user32/screen.c scripts/dev/cases/user32-popup.txt
+
+### the place it stands beside may be outside the picture
+--- old
+    in.y = in.y < 0 ? 0 : in.y >= parent->canvas->h ? parent->canvas->h - 1 : in.y;
++++ new
+
+### what was cut off the place is forgotten
+--- old
+         by->right ? by->y - in.y : by->y + by->h - in.y - in.h, 0, 0, 2);
++++ new
+         0, 0, 0, 2);
+
+### it goes after its parent
+--- old
+        if (c->parent == s) {
++++ new
+        if (0) {
+
+### one that lost its parent is taken for shown
+--- old
+    return s->surface && s->popup &&
++++ new
+    return
+
+### the compositor sends it away and nobody hears
+--- old
+            user_dismissed(s->wnd);
++++ new
+
+### another place is the same one
+--- old
+s->by.x == by->x && s->by.y == by->y &&
++++ new
+
+### it is asked for before its parent is on the screen
+--- old
+    if (!parent->xsurface || !parent->shown || !(place
++++ new
+    if (!parent->xsurface || !(place
+
+### nobody says that its parent is there now
+--- old
+        user_shown(s->wnd);
++++ new

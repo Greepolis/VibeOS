@@ -23,7 +23,8 @@
 
 enum {
     K_FREE, K_DEAD, K_DISPLAY, K_REGISTRY, K_SYNC, K_COMPOSITOR, K_SHM, K_WM, K_DECORATIONS, K_SHAPES, K_SEAT,
-    K_OUTPUT, K_POINTER, K_KEYBOARD, K_SHAPE, K_SURFACE, K_XSURFACE, K_TOPLEVEL, K_DECORATION, K_POOL, K_BUFFER, K_FRAME
+    K_OUTPUT, K_POINTER, K_KEYBOARD, K_SHAPE, K_SURFACE, K_XSURFACE, K_TOPLEVEL, K_DECORATION, K_POOL, K_BUFFER, K_FRAME,
+    K_POPUP, K_POSITIONER
 };
 
 typedef struct { int32_t l, t, r, b; } box_t;
@@ -40,13 +41,15 @@ typedef struct {
 struct us {
     us_t *next;
     uint64_t wnd;
-    uint32_t surface, xsurface, toplevel, decoration, frame;
+    uint32_t surface, xsurface, toplevel, popup, decoration, frame;
+    us_t *parent;                    /* of one that pops up, and where beside it */
+    us_by_t by;
     canvas_t *canvas;
     buf_t buf[2];
     uint32_t serial;                 /* of what it was asked last */
     int configured, waiting;         /* waiting: for window.c to have answered it */
     int32_t ask_w, ask_h;
-    int ask_max, maxed, state, sizable, touched;
+    int ask_max, maxed, state, sizable, touched, shown;
 };
 
 static struct { uint8_t kind; us_t *s; } g_obj[OBJECTS];
@@ -233,7 +236,7 @@ static void show(us_t *s) {
     const canvas_t *c = s->canvas;
     buf_t *b = NULL;
 
-    if (!s->configured || s->waiting || s->frame || !s->touched || g_state != 2) {
+    if (!s->surface || !s->configured || s->waiting || s->frame || !s->touched || g_state != 2) {
         return;
     }
     for (int i = 0; i < 2 && !b; i++) {
@@ -276,6 +279,10 @@ static void show(us_t *s) {
     b->need = (box_t){0, 0, 0, 0};
     b->busy = 1;
     s->touched = 0;
+    if (!s->shown) {
+        s->shown = 1;
+        user_shown(s->wnd);
+    }
 }
 
 void us_touch(us_t *s, int32_t l, int32_t t, int32_t r, int32_t b) {
@@ -305,6 +312,9 @@ void us_title(us_t *s, const uint16_t *t) {
     char u[TITLE_MAX * 3u + 4u];
     uint32_t n = 0, i = 0;
 
+    if (!s->toplevel) {
+        return;                      /* nobody reads the title of one that pops up */
+    }
     while (t && i < TITLE_MAX && t[i]) {
         uint32_t c = t[i++];
 
@@ -338,20 +348,20 @@ void us_title(us_t *s, const uint16_t *t) {
 
 static int32_t side(int32_t v) { return v < 1 ? 1 : v > SIDE_MAX ? SIDE_MAX : v; }
 
-us_t *us_new(uint64_t wnd, const uint16_t *title, int32_t w, int32_t h, int framed, int sizable, us_t *parent) {
+/* A surface that has still to be told what it is: `role` gets the number of that. */
+static us_t *surface(uint64_t wnd, int32_t w, int32_t h, int kind, uint32_t *role) {
     us_t *s = g_state == 2 ? uh_alloc(sizeof(*s)) : NULL;
 
     if (!s) {
         return NULL;
     }
     s->wnd = wnd;
-    s->sizable = sizable;
     s->canvas = new_canvas(side(w), side(h), NULL);
     s->surface = object(K_SURFACE, s);
     s->xsurface = object(K_XSURFACE, s);
-    s->toplevel = object(K_TOPLEVEL, s);
-    if (!s->canvas || !s->surface || !s->xsurface || !s->toplevel) {
-        const uint32_t made[3] = {s->surface, s->xsurface, s->toplevel};
+    *role = object(kind, s);
+    if (!s->canvas || !s->surface || !s->xsurface || !*role) {
+        const uint32_t made[3] = {s->surface, s->xsurface, *role};
 
         for (int i = 0; i < 3; i++) {   /* the compositor has heard of none of them */
             if (made[i]) {
@@ -372,6 +382,18 @@ us_t *us_new(uint64_t wnd, const uint16_t *title, int32_t w, int32_t h, int fram
     u32(s->xsurface);
     u32(s->surface);
     out();
+    return s;
+}
+
+us_t *us_new(uint64_t wnd, const uint16_t *title, int32_t w, int32_t h, int framed, int sizable, us_t *parent) {
+    uint32_t role;
+    us_t *s = surface(wnd, w, h, K_TOPLEVEL, &role);
+
+    if (!s) {
+        return NULL;
+    }
+    s->toplevel = role;
+    s->sizable = sizable;
     begin(s->xsurface, 1);
     u32(s->toplevel);
     out();
@@ -379,7 +401,7 @@ us_t *us_new(uint64_t wnd, const uint16_t *title, int32_t w, int32_t h, int fram
     begin(s->toplevel, 3);           /* what a panel groups it by */
     text("windows-program", 15);
     out();
-    if (parent) {
+    if (parent && parent->toplevel) {
         begin(s->toplevel, 1);
         u32(parent->toplevel);
         out();
@@ -399,33 +421,106 @@ us_t *us_new(uint64_t wnd, const uint16_t *title, int32_t w, int32_t h, int fram
     return s;
 }
 
-void us_free(us_t *s) {
-    us_t **at = &g_all;
+static void ask4(uint32_t id, uint32_t op, int32_t a, int32_t b, int32_t c, int32_t d, uint32_t n) {
+    const int32_t v[4] = {a, b, c, d};
 
+    begin(id, op);
+    for (uint32_t i = 0; i < n; i++) {
+        u32((uint32_t)v[i]);
+    }
+    out();
+}
+
+us_t *us_pop(uint64_t wnd, int32_t w, int32_t h, us_t *parent, const us_by_t *by) {
+    uint32_t role, place;
+    us_t *s;
+    us_by_t in = *by;                /* the part of it in the parent's picture: no more may be named */
+
+    if (!parent->xsurface || !parent->shown || !(place = object(K_POSITIONER, NULL))) {
+        return NULL;
+    }
+    s = surface(wnd, w, h, K_POPUP, &role);
     if (!s) {
+        g_obj[place].kind = K_FREE;  /* nobody heard of it */
+        g_first_free = 2;
+        return NULL;
+    }
+    s->popup = role;
+    s->parent = parent;
+    s->by = *by;
+    in.x = in.x < 0 ? 0 : in.x >= parent->canvas->w ? parent->canvas->w - 1 : in.x;
+    in.y = in.y < 0 ? 0 : in.y >= parent->canvas->h ? parent->canvas->h - 1 : in.y;
+    in.w = in.w < 1 ? 1 : in.w > parent->canvas->w - in.x ? parent->canvas->w - in.x : in.w;
+    in.h = in.h < 1 ? 1 : in.h > parent->canvas->h - in.y ? parent->canvas->h - in.y : in.h;
+    begin(g_wm, 1);
+    u32(place);
+    out();
+    ask4(place, 1, s->canvas->w, s->canvas->h, 0, 0, 2);
+    ask4(place, 2, in.x, in.y, in.w, in.h, 4);
+    ask4(place, 3, by->right ? 7 : 6, 0, 0, 0, 1);        /* from its corner above right, or below left */
+    ask4(place, 4, 8, 0, 0, 0, 1);                         /* on to the right and down */
+    ask4(place, 5, by->right ? 4 | 2 : 8 | 1, 0, 0, 0, 1); /* or to the other side, and slid along */
+    ask4(place, 6, by->right ? by->x + by->w - in.x - in.w : by->x - in.x,
+         by->right ? by->y - in.y : by->y + by->h - in.y - in.h, 0, 0, 2);
+    begin(s->xsurface, 2);
+    u32(s->popup);
+    u32(parent->xsurface);
+    u32(place);
+    out();
+    request(place, 0);
+    dead(&place);
+    request(s->surface, 6);
+    us_touch(s, 0, 0, s->canvas->w, s->canvas->h);
+    return s;
+}
+
+int us_stands(const us_t *s, int32_t w, int32_t h, const us_by_t *by) {
+    return s->surface && s->popup && s->canvas->w == side(w) && s->canvas->h == side(h) && s->by.x == by->x && s->by.y == by->y &&
+           s->by.w == by->w && s->by.h == by->h && s->by.right == by->right;
+}
+
+/* What the compositor has of it goes, and first what popped up from it. */
+static void unmake(us_t *s) {
+    if (!s->surface) {
         return;
     }
-    while (*at && *at != s) {
-        at = &(*at)->next;
-    }
-    if (*at) {
-        *at = s->next;
+    for (us_t *c = g_all; c; c = c->next) {
+        if (c->parent == s) {
+            unmake(c);
+            c->parent = NULL;
+        }
     }
     g_pointer_on = g_pointer_on == s ? NULL : g_pointer_on;
     g_keys_on = g_keys_on == s ? NULL : g_keys_on;
     if (s->decoration) {
         request(s->decoration, 0);
     }
-    request(s->toplevel, 0);
+    request(s->popup ? s->popup : s->toplevel, 0);
     request(s->xsurface, 0);
     request(s->surface, 0);
     dead(&s->decoration);
+    dead(&s->popup);
     dead(&s->toplevel);
     dead(&s->xsurface);
     dead(&s->surface);
     dead(&s->frame);
     drop_buffer(&s->buf[0]);
     drop_buffer(&s->buf[1]);
+}
+
+void us_free(us_t *s) {
+    us_t **at = &g_all;
+
+    if (!s) {
+        return;
+    }
+    unmake(s);
+    while (*at && *at != s) {
+        at = &(*at)->next;
+    }
+    if (*at) {
+        *at = s->next;
+    }
     canvas_put(s->canvas);
     uh_free(s);
 }
@@ -449,14 +544,14 @@ void us_resize(us_t *s, int32_t w, int32_t h) {
             drop_buffer(&s->buf[i]);
         }
     }
-    if (!s->sizable) {
+    if (!s->sizable && s->toplevel) {
         limits(s);
     }
     us_touch(s, 0, 0, w, h);
 }
 
 void us_state(us_t *s, int how) {
-    if (how == s->state) {
+    if (how == s->state || !s->toplevel) {
         return;
     }
     if (how == US_MINIMIZED) {
@@ -707,6 +802,13 @@ static void event(uint32_t id, uint32_t op, const uint8_t *b, uint32_t n) {
             }
         } else if (op == 1u) {
             user_close(s->wnd);
+        }
+        break;
+    case K_POPUP:
+        if (op == 0u && n >= 4u) {
+            user_placed(s->wnd, (int32_t)word(b, 0), (int32_t)word(b, 1));
+        } else if (op == 1u) {
+            user_dismissed(s->wnd);
         }
         break;
     case K_XSURFACE:

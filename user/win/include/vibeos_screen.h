@@ -28,7 +28,13 @@ typedef struct us us_t;              /* a top-level window as the compositor has
 int us_start(void);                  /* without the lock: 1 once there is a screen to draw on */
 void us_input(const uint8_t *b, uint32_t n);   /* without the lock: what was read; 0 bytes is the end */
 
+/* Where a window that pops up belongs: beside this place of its parent's picture, below it or
+ * on its right. The compositor turns it to the other side, or along, where there is no room. */
+typedef struct { int32_t x, y, w, h, right; } us_by_t;
+
 us_t *us_new(uint64_t wnd, const uint16_t *title, int32_t w, int32_t h, int framed, int sizable, us_t *parent);
+us_t *us_pop(uint64_t wnd, int32_t w, int32_t h, us_t *parent, const us_by_t *by);   /* one is made there and stays: another place is another one */
+int us_stands(const us_t *s, int32_t w, int32_t h, const us_by_t *by);   /* still there, and so */
 void us_free(us_t *s);
 void us_title(us_t *s, const uint16_t *title);
 void us_resize(us_t *s, int32_t w, int32_t h);
@@ -42,6 +48,9 @@ void canvas_put(canvas_t *c);
 void user_screen_size(int32_t w, int32_t h);
 void user_asked(uint64_t wnd, int32_t w, int32_t h, int maximized);   /* 0 by 0: as it likes */
 void user_close(uint64_t wnd);
+void user_placed(uint64_t wnd, int32_t x, int32_t y);                 /* one that popped up, in its parent's picture */
+void user_shown(uint64_t wnd);                                        /* for the first time: now others can pop up from it */
+void user_dismissed(uint64_t wnd);                                    /* and is not to be seen any more */
 void user_focus(uint64_t wnd, int on);
 void user_locks(int caps, int num);
 void user_repeat(int32_t rate, int32_t delay);                        /* a second; milliseconds */

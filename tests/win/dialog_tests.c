@@ -20,6 +20,9 @@ int gh_copy_out(void *to, const void *from, uint32_t n) { memcpy(to, from, n); r
 
 /* user32.c's, which is not of the host's. */
 uint16_t *CharUpperW(uint16_t *s) {
+    if ((uintptr_t)s < 0x10000u) {
+        return (uintptr_t)s >= 'a' && (uintptr_t)s <= 'z' ? (uint16_t *)((uintptr_t)s - 32u) : s;
+    }
     for (uint16_t *p = s; *p; p++) {
         *p = *p >= 'a' && *p <= 'z' ? (uint16_t)(*p - 32) : *p;
     }
@@ -68,6 +71,11 @@ void canvas_put(canvas_t *c) {
         uh_free(c);
     }
 }
+us_t *us_pop(uint64_t wnd, int32_t w, int32_t h, us_t *parent, const us_by_t *by) {
+    (void)parent, (void)by;
+    return us_new(wnd, 0, w, h, 0, 0, 0);
+}
+int us_stands(const us_t *s, int32_t w, int32_t h, const us_by_t *by) { (void)by; return s->c->w == w && s->c->h == h; }
 void us_free(us_t *s) {
     if (s) {
         canvas_put(s->c);
@@ -1102,6 +1110,331 @@ static void edit_in_dialog(void) {
     g_edit = 0;
 }
 
+/* ---- lists ------------------------------------------------------------------------------------------- */
+
+static uint32_t g_chosen[6], g_drawn, g_measured, g_deleted, g_state;
+static int64_t g_vkey = -1;
+
+static int64_t keeper(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
+    const uint32_t *d = (const uint32_t *)(intptr_t)lp;
+
+    if (msg == WM_COMMAND && (wp & 0xFFFFu) == 7u && (wp >> 16) < 6u) {
+        g_chosen[wp >> 16]++;
+    } else if (msg == WM_DRAWITEM) {
+        const udrawitem_t *i = (const udrawitem_t *)(intptr_t)lp;
+        const uint64_t b = CreateSolidBrush((uint32_t)i->data);
+
+        CHECK(i->type == 2u && i->id == 7u && wp == 7u, "whose it is");
+        (void)FillRect(i->dc, &i->r, b);
+        (void)DeleteObject(b);
+        g_drawn++;
+        g_state |= i->state << 8 * (i->item & 3u);
+        return 1;
+    } else if (msg == 0x2Cu) {
+        ((uint32_t *)(intptr_t)lp)[4] = 10u + 5u * d[2];
+        g_measured++;
+        return 1;
+    } else if (msg == 0x2Du) {
+        g_deleted++;
+        return 1;
+    } else if (msg == 0x2Eu) {
+        return g_vkey;
+    } else if (msg == 0x39u) {       /* by what each is, the greatest first */
+        const uint64_t a = *(const uint64_t *)(intptr_t)(lp + 24), b = *(const uint64_t *)(intptr_t)(lp + 40);
+
+        return a < b ? 1 : a > b ? -1 : 0;
+    }
+    return DefWindowProcW(wnd, msg, wp, lp);
+}
+
+static uint64_t g_keeper, g_list;
+#define LB(m, w, l) ((int32_t)SendMessageW(g_list, (m), (uint64_t)(int64_t)(w), (int64_t)(intptr_t)(l)))
+
+static void new_list(uint32_t style, int w, int h) {
+    if (!g_keeper) {
+        const uclassex_t c = {.size = sizeof(c), .proc = keeper, .brush = 16, .cls_name = u"Keeper"};
+
+        (void)RegisterClassExW(&c);
+        g_keeper = CreateWindowExW(0, u"Keeper", u"Lists", 0x10CF0000u, 0, 0, 600, 400, 0, 0, 0, 0);
+    }
+    (void)DestroyWindow(g_list);
+    g_list = CreateWindowExW(0, u"ListBox", 0, WS_CHILD | WS_VISIBLE | 1u | style, 20, 30, w, h, g_keeper, 7, 0, 0);
+    in_front(g_keeper);
+    (void)SetFocus(g_list);
+    pump(0);
+    memset(g_chosen, 0, sizeof(g_chosen));
+    g_drawn = g_measured = g_deleted = g_state = 0;
+}
+
+static void fill(int n) {
+    wch s[4] = u"a0";
+
+    for (int i = 0; i < n; i++) {
+        s[0] = (wch)('a' + i / 10);
+        s[1] = (wch)('0' + i % 10);
+        (void)LB(0x180, 0, s);
+    }
+}
+
+static int row_is(int i, const wch *s) {
+    wch got[40] = u"?";
+
+    return LB(0x189, i, got) >= 0 && same(got, s);
+}
+
+/* A place of the list's client area, and the button there. */
+static void press_at(int32_t x, int32_t y) {
+    upoint_t p = {x, y};
+
+    (void)MapWindowPoints(g_list, g_keeper, &p, 1);
+    uh_lock();
+    user_pointer(g_keeper, p.x, p.y);
+    user_button(0x110u, 1);
+    uh_unlock();
+    pump(0);
+}
+
+static void to_place(int32_t x, int32_t y) {
+    upoint_t p = {x, y};
+
+    (void)MapWindowPoints(g_list, g_keeper, &p, 1);
+    uh_lock();
+    user_pointer(g_keeper, p.x, p.y);
+    uh_unlock();
+    pump(0);
+}
+
+static void let_go(void) {
+    button(0);
+    pump(0);
+}
+
+static void list_rows(void) {
+    char a[20] = "";
+    uint64_t v = 0;
+    int32_t some[9] = {0};
+
+    new_list(2u, 100, 80);
+    (void)LB(0x180, 0, u"Pear");
+    (void)LB(0x180, 0, u"Apple");
+    CHECK(LB(0x180, 0, u"fig") == 1 && SendMessageA(g_list, 0x180, 0, (int64_t)(intptr_t)"kiwi") == 2 && LB(0x18B, 0, 0) == 4, "sorted");
+    CHECK(row_is(0, u"Apple") && row_is(1, u"fig") && row_is(2, u"kiwi") && row_is(3, u"Pear") && !row_is(4, u"?"), "in that order");
+    CHECK(SendMessageA(g_list, 0x189, 2, (int64_t)(intptr_t)a) == 4 && !strcmp(a, "kiwi") && LB(0x18A, 0, 0) == 5, "in letters of a byte: %s", a);
+    CHECK(LB(0x181, 0, u"zoo") == 0 && row_is(0, u"zoo") && LB(0x181, -1, u"end") == 5 && LB(0x181, 9, u"no") == -1, "put where it is said");
+    CHECK(LB(0x18F, -1, u"F") == 2 && LB(0x18F, 2, u"f") == 2 && LB(0x1A2, -1, u"fi") == -1 && LB(0x1A2, -1, u"FIG") == 2 && LB(0x18F, 4, u"z") == 0, "found");
+    CHECK(LB(0x186, 2, 0) == 2 && LB(0x188, 0, 0) == 2 && LB(0x187, 2, 0) == 1 && !g_chosen[1], "chosen by the program, which is not told");
+    CHECK(LB(0x182, 0, 0) == 5 && LB(0x188, 0, 0) == 1 && LB(0x181, 0, u"a") == 0 && LB(0x188, 0, 0) == 2, "the same one, wherever it is");
+    CHECK(LB(0x182, 2, 0) == 5 && LB(0x188, 0, 0) == -1 && LB(0x182, 5, 0) == -1, "until it is gone");
+    CHECK(LB(0x18C, -1, u"ki") == 2 && LB(0x188, 0, 0) == 2 && LB(0x186, -1, 0) == -1 && LB(0x188, 0, 0) == -1, "by its text");
+    CHECK(LB(0x19A, 1, 77) == 0 && LB(0x199, 1, 0) == 77 && LB(0x199, 9, 0) == -1, "what the program keeps with it");
+    CHECK(LB(0x184, 0, 0) == 0 && LB(0x18B, 0, 0) == 0 && g_deleted == 1u, "emptied, and told of what it kept: %u", g_deleted);
+
+    new_list(2u | 0x10u, 100, 80);   /* drawn by its owner, who says what comes first */
+    for (int i = 0; i < 9; i++) {
+        (void)LB(0x180, 0, i * 5 % 9 + 1);
+    }
+    for (int i = 0; i < 9; i++) {
+        CHECK(LB(0x199, i, 0) == 9 - i, "by its owner's order: %d", i);
+    }
+    CHECK(LB(0x189, 2, &v) == 8 && v == 7u && LB(0x18F, -1, 7) == 2, "numbers, not texts");
+    (void)SendMessageA(g_list, 0x180, 0, 30);
+    CHECK(LB(0x199, 0, 0) == 30, "also from a program of bytes");
+    (void)DestroyWindow(g_list);
+    CHECK(g_deleted == 10u, "told of each that goes: %u", g_deleted);
+
+    new_list(8u, 100, 80);
+    fill(6);
+    (void)LB(0x185, 1, 1);
+    (void)LB(0x185, 1, 4);
+    (void)LB(0x19B, 1, 2 | 3 << 16);
+    (void)LB(0x183, 3, 2);
+    CHECK(LB(0x190, 0, 0) == 2 && LB(0x191, 9, some) == 2 && some[0] == 1 && some[1] == 4 && LB(0x186, 1, 0) == -1, "several: %d %d", some[0], some[1]);
+    CHECK(LB(0x185, 1, -1) == 0 && LB(0x190, 0, 0) == 6 && LB(0x185, 0, -1) == 0 && LB(0x190, 0, 0) == 0 && LB(0x185, 1, 6) == -1, "all, and none");
+}
+
+/* Against a list kept by the test. */
+static void rows_agree(uint32_t seed) {
+    static wch model[300][4];
+    int n = 0, sel = -1, bad = 0;
+
+    new_list(WS_VSCROLL | 0x100u, 100, 80);
+    for (int i = 0; i < 600 && !bad; i++) {
+        wch s[4] = u"x00";
+        int at;
+
+        seed = seed * 1103515245u + 12345u;
+        at = (int)((seed >> 8) % (uint32_t)(n + 1));
+        s[1] = (wch)('0' + (seed >> 20) % 10u);
+        s[2] = (wch)('0' + (seed >> 24) % 10u);
+        if (n && ((seed >> 16) % 5u < 2u || n == 299)) {
+            at %= n;
+            (void)LB(0x182, at, 0);
+            memmove(model[at], model[at + 1], sizeof(model[0]) * (size_t)(n-- - at));
+            sel = sel == at ? -1 : sel - (sel > at);
+        } else {
+            (void)LB(0x181, at, s);
+            memmove(model[at + 1], model[at], sizeof(model[0]) * (size_t)(n++ - at));
+            memcpy(model[at], s, sizeof(s));
+            sel += sel >= at;
+        }
+        if (i % 9 == 0 && n) {
+            sel = (int)((seed >> 12) % (uint32_t)n);
+            (void)LB(0x186, sel, 0);
+        }
+        bad = LB(0x18B, 0, 0) != n || LB(0x188, 0, 0) != sel || LB(0x18E, 0, 0) > (n > 5 ? n - 5 : 0);
+        for (int k = 0; i % 20 == 0 && k < n && !bad; k++) {
+            bad = !row_is(k, model[k]);
+        }
+        CHECK(!bad, "rows differ after %d steps", i);
+    }
+}
+
+static void list_used(void) {
+    int32_t some[9] = {0};
+    urect_t r;
+
+    new_list(WS_VSCROLL, 100, 87);
+    CHECK(GetClientRect(g_list, &r) && r.bottom == 80, "no row is cut: %d", r.bottom);
+    fill(30);
+    CHECK(GetClientRect(g_list, &r) && r.right == 83, "a bar when there are more than fit: %d", r.right);
+    arrow_key(DOWN, 0, 0);
+    CHECK(LB(0x188, 0, 0) == 1 && g_chosen[1] == 1u, "down, and said");
+    arrow_key(109, 0, 0);            /* Page Down */
+    CHECK(LB(0x188, 0, 0) == 4 && LB(0x18E, 0, 0) == 0, "to the last that is seen");
+    arrow_key(109, 0, 0);
+    CHECK(LB(0x188, 0, 0) == 8 && LB(0x18E, 0, 0) == 4, "and a page: %d %d", LB(0x188, 0, 0), LB(0x18E, 0, 0));
+    arrow_key(END, 0, 0);
+    arrow_key(DOWN, 0, 0);
+    CHECK(LB(0x188, 0, 0) == 29 && LB(0x18E, 0, 0) == 25, "the end");
+    key(48);                         /* b */
+    pump(0);
+    CHECK(LB(0x188, 0, 0) == 10 && LB(0x18E, 0, 0) == 10, "to a letter: %d %d", LB(0x188, 0, 0), LB(0x18E, 0, 0));
+    key(48);
+    pump(0);
+    CHECK(LB(0x188, 0, 0) == 11, "and the next with it");
+    (void)SendMessageW(g_list, WM_MOUSEWHEEL, (uint64_t)120 << 16, 0);
+    CHECK(LB(0x18E, 0, 0) == 7 && LB(0x188, 0, 0) == 11, "the wheel scrolls and does not choose");
+    (void)SendMessageW(g_list, 0x115, 7, 0);
+    CHECK(LB(0x18E, 0, 0) == 25, "and so does the bar");
+    (void)LB(0x197, 0, 0);
+    memset(g_chosen, 0, sizeof(g_chosen));
+    press_at(10, 20);
+    CHECK(LB(0x188, 0, 0) == 1 && GetCapture() == g_list, "pressed");
+    to_place(10, 55);
+    CHECK(LB(0x188, 0, 0) == 3, "dragged");
+    to_place(10, 95);
+    for (uint32_t t0 = uh_now(); uh_now() - t0 < 400u;) {
+        umsg_t m;
+
+        (void)GetMessageW(&m, 0, 0, 0);
+        (void)DispatchMessageW(&m);
+    }
+    CHECK(LB(0x18E, 0, 0) >= 5, "below it, it goes on by itself: %d", LB(0x18E, 0, 0));
+    let_go();
+    CHECK(!GetCapture() && g_chosen[1] > 3u, "let go");
+    (void)SendMessageW(g_list, WM_LBUTTONDBLCLK, 1, 10 | 20 << 16);
+    let_go();
+    CHECK(g_chosen[2] == 1u, "twice");
+    CHECK(LB(0x1A9, 0, 10 | 20 << 16) == LB(0x18E, 0, 0) + 1 && LB(0x1A9, 0, 10 | 200 << 16) >> 16 == 1, "what is at a point");
+
+    new_list(0x800u | WS_VSCROLL, 100, 80);
+    fill(5);
+    press_at(10, 20);
+    let_go();
+    down(42, 1);
+    press_at(10, 55);
+    let_go();
+    down(42, 0);
+    CHECK(LB(0x191, 9, some) == 3 && some[0] == 1 && some[2] == 3, "a range with Shift");
+    down(29, 1);
+    press_at(10, 35);
+    let_go();
+    down(29, 0);
+    CHECK(LB(0x191, 9, some) == 2 && some[0] == 1 && some[1] == 3, "one less with Ctrl");
+    press_at(10, 5);
+    to_place(10, 35);
+    let_go();
+    CHECK(LB(0x191, 9, some) == 3 && some[0] == 0 && some[2] == 2, "a range by dragging");
+    arrow_key(DOWN, 0, 1);
+    CHECK(LB(0x190, 0, 0) == 3 && LB(0x19F, 0, 0) == 3, "Ctrl goes and chooses nothing");
+    arrow_key(UP, 0, 0);
+    arrow_key(UP, 1, 0);
+    CHECK(LB(0x191, 9, some) == 2 && some[0] == 1 && some[1] == 2, "one, and then two");
+    new_list(8u, 100, 80);
+    fill(5);
+    press_at(10, 20);
+    let_go();
+    press_at(10, 55);
+    let_go();
+    CHECK(LB(0x191, 9, some) == 2 && some[0] == 1 && some[1] == 3, "each press one more");
+    arrow_key(UP, 0, 0);
+    key(57);
+    pump(0);
+    CHECK(LB(0x191, 9, some) == 3 && some[1] == 2, "and the space bar");
+
+    new_list(0x400u, 100, 80);       /* its owner has a say in the keys */
+    fill(5);
+    g_vkey = 3;
+    arrow_key(DOWN, 0, 0);
+    CHECK(LB(0x188, 0, 0) == 3, "where it is sent");
+    g_vkey = -2;
+    arrow_key(DOWN, 0, 0);
+    CHECK(LB(0x188, 0, 0) == 3, "or nowhere");
+    g_vkey = -1;
+}
+
+static void list_looks(void) {
+    urect_t r;
+
+    new_list(0, 100, 80);
+    fill(3);
+    (void)LB(0x186, 1, 0);
+    pump(0);
+    CHECK(px(g_list, 50, 20) == 0x0078D7u && px(g_list, 50, 8) == 0xFFFFFFu && px(g_list, 50, 40) == 0xFFFFFFu, "the chosen one is blue");
+    CHECK(count(g_list, 0xFFFFFFu, 0, 17, 20, 31) > 20u && count(g_list, 0, 0, 0, 20, 16) > 20u, "with white letters");
+    (void)SendMessageW(g_list, 0x0B, 0, 0);
+    (void)LB(0x186, 2, 0);
+    pump(0);
+    CHECK(px(g_list, 50, 20) == 0x0078D7u, "not seen while it is told not to draw");
+    (void)SendMessageW(g_list, 0x0B, 1, 0);
+    pump(0);
+    CHECK(px(g_list, 50, 20) == 0xFFFFFFu && px(g_list, 50, 40) == 0x0078D7u, "and at once after");
+
+    new_list(0x20u, 100, 80);        /* each its own height: 10, 15, 20, 25 */
+    (void)LB(0x180, 0, 0x0000FF);
+    (void)LB(0x180, 0, 0x00FF00);
+    (void)LB(0x180, 0, 0xFF0000);
+    (void)LB(0x180, 0, 0x00FFFF);
+    (void)LB(0x186, 1, 0);
+    pump(0);
+    CHECK(g_measured == 4u && px(g_list, 5, 9) == 0xFF0000u && px(g_list, 5, 10) == 0x00FF00u && px(g_list, 5, 44) == 0x0000FFu && px(g_list, 5, 45) == 0xFFFF00u, "drawn by its owner, each as high as it said");
+    CHECK((g_state & 0xFF00u) == 0x1100u && !(g_state & 0xFFu), "and which is chosen: %x", g_state);
+    CHECK(LB(0x198, 2, &r) == 1 && r.top == 25 && r.bottom == 45 && LB(0x1A9, 0, 5 | 26 << 16) == 2, "where one is");
+
+    new_list(0x200u | WS_HSCROLL, 100, 16 * 3 + 17);
+    (void)LB(0x195, 40, 0);
+    fill(20);
+    CHECK(LB(0x198, 4, &r) == 1 && r.left == 40 && r.top == 16 && LB(0x1A9, 0, 45 | 20 << 16) == 4, "columns: %d %d", r.left, r.top);
+    arrow_key(RIGHT, 0, 0);
+    arrow_key(RIGHT, 0, 0);
+    CHECK(LB(0x188, 0, 0) == 6 && LB(0x18E, 0, 0) == 3, "across, and scrolled by one: %d %d", LB(0x188, 0, 0), LB(0x18E, 0, 0));
+    arrow_key(END, 0, 0);
+    CHECK(LB(0x188, 0, 0) == 19 && LB(0x18E, 0, 0) == 15, "to the last column: %d", LB(0x18E, 0, 0));
+    CHECK(LB(0x198, 13, &r) == 1 && r.left == -40 && r.top == 16, "one before what is seen: %d %d", r.left, r.top);
+    new_list(0x2000u | 0x10u, 100, 80);
+    CHECK(LB(0x1A7, 50000, 0) == 0 && LB(0x18B, 0, 0) == 50000 && LB(0x180, 0, 1) == -1, "a list that keeps nothing");
+}
+
+static void lists(void) {
+    list_rows();
+    for (uint32_t i = 1; i <= 4u; i++) {
+        rows_agree(i);
+    }
+    list_used();
+    list_looks();
+    (void)DestroyWindow(g_keeper);
+}
+
 static void writing(void) {
     one_line();
     many_lines();
@@ -1124,6 +1457,7 @@ static void refused(void) {
         item(PUSH, u"One", 1, TAB_STOP, 2, 2, 50, 14);
         item(LABEL, u"Two", 2, 0, 2, 20, 50, 14);
         item(0x81u, u"Three\r\nfour", 3, WS_BORDER | 4u, 2, 30, 50, 14);
+        item(0x83u, u"", 4, WS_BORDER | WS_VSCROLL, 60, 2, 30, 40);
         g_alloc_left = i;
         d = CreateDialogIndirectParamW(0, g_t, 0, dialog, 0);
         more = g_alloc_left <= 0;
@@ -1149,6 +1483,7 @@ int main(void) {
     bars();
     scrolled();
     writing();
+    lists();
     refused();
     printf("dialog: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail != 0;

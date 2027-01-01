@@ -49,3 +49,21 @@
 +++ new
     const urect_t s = w->client;
     const int32_t cw = s.right - s.left, ch = s.bottom - s.top;
+
+### the mouse does not say that Shift is down
+--- old
+    return g_buttons | ((g_keys[0x10] & 0x80u) ? 4u : 0u) | ((g_keys[0x11] & 0x80u) ? 8u : 0u);
++++ new
+    return g_buttons | ((g_keys[0x11] & 0x80u) ? 8u : 0u);
+
+### a list's texts are not converted
+--- old
+    if ((msg == WM_SETTEXT || msg == EM_REPLACESEL || (is_text_of_list(msg) && rows_are_text(wnd, msg))) && s) {
++++ new
+    if ((msg == WM_SETTEXT || msg == EM_REPLACESEL) && s) {
+
+### what a list keeps is taken for a text
+--- old
+    return !(style & 0x30u) || (style & (msg < 0x180u ? 0x200u : 0x40u));
++++ new
+    return 1 || (style & (msg < 0x180u ? 0x200u : 0x40u));

@@ -9,7 +9,6 @@ extern ubool_t TextOutW(uint64_t dc, int32_t x, int32_t y, const wch *s, int32_t
 extern ubool_t GetTextExtentExPointW(uint64_t dc, const wch *s, int32_t n, int32_t most, int32_t *fit, int32_t *ends, upoint_t *size);
 extern int32_t IntersectClipRect(uint64_t dc, int32_t l, int32_t t, int32_t r, int32_t b);
 ubool_t IsCharAlphaNumericW(uint16_t c);
-uint16_t *CharUpperW(uint16_t *s);
 uint16_t *CharLowerW(uint16_t *s);
 
 
@@ -696,7 +695,12 @@ static uint32_t word(const edit_t *e, uint32_t at, int on) {
     while (at && !kind(e->s[at - 1u])) {
         at--;
     }
-    for (const int k = at ? kind(e->s[at - 1u]) : 0; at && kind(e->s[at - 1u]) == k; at--) {
+    if (at) {
+        const int k = kind(e->s[at - 1u]);
+
+        while (at && kind(e->s[at - 1u]) == k) {
+            at--;
+        }
     }
     return at;
 }
@@ -991,6 +995,8 @@ static int64_t wants(const edit_t *e, const umsg_t *m) {
     return code;
 }
 
+/* What a program sends beside its EM_ messages, and what the user does. Anything that tells
+ * the parent comes last in its branch: the parent may destroy the control in answer. */
 static int64_t edit_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
     edit_t *e = edit_of(wnd);
     const int32_t x = (int16_t)lp, y = (int16_t)(lp >> 16);
@@ -1048,7 +1054,7 @@ static int64_t edit_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
         ((wch *)(intptr_t)lp)[n] = 0;
         return n;
     case WM_ERASEBKGND:
-        return 1;
+        return 1;                    /* painted whole, at once */
     case WM_PAINT:
         if (wp) {
             paint(e, wp);

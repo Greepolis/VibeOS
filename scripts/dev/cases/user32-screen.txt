@@ -6,7 +6,7 @@
 
 ### a picture is shown before the last one was
 --- old
-    if (!s->configured || s->waiting || s->frame || !s->touched || g_state != 2) {
+    if (!s->surface || !s->configured || s->waiting || s->frame || !s->touched || g_state != 2) {
 +++ new
     if (!s->configured || s->waiting || !s->touched || g_state != 2) {
 
