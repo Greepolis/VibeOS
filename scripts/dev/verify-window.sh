@@ -14,10 +14,13 @@ case "${1:-window}" in
     gdi) src="tests/win/gdi_tests.c user/win/gdi32/gdi32.c user/win/gdi32/dc.c user/win/gdi32/draw.c user/win/gdi32/raster.c kernel/io/font.c" ;;
     *) echo "FAIL: no such part: $1"; exit 1 ;;
 esac
+# clang where there is one, as CI's sanitizer job: it stops at a null pointer plus nothing, which
+# gcc lets pass.
+cc=$(command -v clang || command -v gcc) || exit 1
 d=$(mktemp -d) || exit 1
 trap 'rm -f "$d/w" "$d/log"; rmdir "$d"' EXIT
 # shellcheck disable=SC2086 # a list of files
-if ! gcc -std=gnu11 -g -O1 -Wall -Wextra -Werror -Wno-error=unused-function -Wno-error=unused-variable \
+if ! "$cc" -std=gnu11 -g -O1 -Wall -Wextra -Werror -Wno-error=unused-function -Wno-error=unused-variable \
     -fsanitize=address,undefined -fno-sanitize-recover=undefined -Iuser/win/include -Iinclude \
     $src -lpthread -o "$d/w" 2> "$d/log"; then
     echo "BUILD_FAILED"

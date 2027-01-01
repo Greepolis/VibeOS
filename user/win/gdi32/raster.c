@@ -46,11 +46,13 @@ static void add_span(build_t *b, int32_t l, int32_t t, int32_t r, int32_t bot) {
 
 static void end_band(build_t *b) {
     uint32_t count = b->g.n - b->band, above = b->band - b->last;
-    grect_t *a = b->g.r + b->last, *c = b->g.r + b->band;
+    grect_t *a, *c;
 
     if (count == 0u) {
-        return;
+        return;                      /* and maybe no array either */
     }
+    a = b->g.r + b->last;
+    c = b->g.r + b->band;
     if (count == above && a->b == c->t) {
         uint32_t i = 0;
 
@@ -164,7 +166,7 @@ int gr_combine(grgn_t *out, const grgn_t *p, const grgn_t *q, int op) {
         in_p = pt <= y;
         in_q = qt <= y;
         next = imin(in_p ? p->r[i].b : pt, in_q ? q->r[j].b : qt);
-        merge_band(&b, p->r + i, in_p ? ie - i : 0u, q->r + j, in_q ? je - j : 0u, op, y, next);
+        merge_band(&b, in_p ? p->r + i : NULL, in_p ? ie - i : 0u, in_q ? q->r + j : NULL, in_q ? je - j : 0u, op, y, next);
         y = next;
         if (in_p && p->r[i].b <= y) {
             i = ie;
@@ -325,8 +327,10 @@ int gr_round(grgn_t *out, grect_t r, int32_t ew, int32_t eh) {
     if (ew > ROUND_MAX || eh > ROUND_MAX) {
         return 0;
     }
-    for (int32_t y = r.t; y < r.b; y++) {
-        int32_t row = y - r.t, up = r.b - 1 - y, in = 0, next = y + 1;
+    for (int32_t y = r.t, next; y < r.b; y = next) {
+        int32_t row = y - r.t, up = r.b - 1 - y, in = 0;
+
+        next = y + 1;
 
         if (row >= eh / 2) {
             row = up < eh - eh / 2 ? eh - 1 - up : -1;
@@ -343,7 +347,6 @@ int gr_round(grgn_t *out, grect_t r, int32_t ew, int32_t eh) {
             add_span(&b, r.l + in, y, r.r - in, next);
             end_band(&b);
         }
-        y = next - 1;
     }
     return finish(&b, out);
 }

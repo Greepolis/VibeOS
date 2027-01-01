@@ -368,7 +368,7 @@ static void copying(void) {
             int l = to.w < 0 ? to.x + to.w + 1 : to.x, t = to.h < 0 ? to.y + to.h + 1 : to.y, aw = abs(to.w), ah = abs(to.h);
             int fl = from.w < 0 ? from.x + from.w + 1 : from.x, ft = from.h < 0 ? from.y + from.h + 1 : from.y;
             uint32_t v = was[y * N + x], q = 0, want;
-            int sx = 0, sy = 0, write = c.at[y][x] && from.w && from.h && x >= l && x < l + aw && y >= t && y < t + ah;
+            int sx = 0, sy = 0, write = from.w && from.h && x >= l && x < l + aw && y >= t && y < t + ah && c.at[y][x];
 
             if (write) {
                 sx = (int)(((x - l) + 0.5) * abs(from.w) / aw);
