@@ -1320,9 +1320,9 @@ their messages, and are shown to nobody.
 2. **A GDI that draws**: bitmaps and DIB sections, regions and clipping, mapping modes, lines,
    fills, BitBlt, text with one built-in font. Done, below; what is left of WO-104 and WO-105
    is in their rows.
-3. **On the screen**: the connection to the compositor, which a Windows program has no call to
-   open yet; a surface for each top-level window, which GetDC then draws into, with user32's
-   FillRect and DrawText; keyboard and mouse back as messages.
+3. **On the screen**: the connection to the compositor; a surface for each top-level window,
+   which GetDC then draws into, with user32's FillRect and DrawText; keyboard and mouse back as
+   messages. Done, below; what is left is WO-130.
 4. **Controls**: buttons, labels, edit fields, lists, scroll bars, menus, dialogs, and
    MessageBox, which is the first thing most programs ask (WO-101).
 5. **The rest of the system's face**: SystemParametersInfo, monitors, cursors and icons out of
@@ -1374,7 +1374,42 @@ from the other four.
 - Text is Spleen, the console's font, at 8 by 16 and its whole multiples, whatever face a program
   asks for; GetTextFace says so.
 
-What is not as Windows: nothing reaches the screen until step 3 - a screen's DC takes everything
-and reads back black; a pen's dashes are not drawn round a curve; HALFTONE stretches as the other
+What is not as Windows: the whole screen's DC takes everything and reads back black; a pen's dashes are not drawn round a curve; HALFTONE stretches as the other
 modes do. hello.exe draws a rectangle and a line of text into a DIB section on every boot and looks
 for them in the memory. Cases: `gdi32-raster.txt`, `gdi32-api.txt` and `gdi32-dc.txt`, forty.
+
+### Done: on the screen (step 3, 2027-01-01)
+
+A Windows program's window is a window of the desktop: it is moved, sized, minimised and closed
+by its frame like any other, is drawn into with GDI and hears the keyboard and the mouse.
+
+- **The way there** is a device of ours, `\??\GianoDisplay\<path of a local socket>`
+  (`kernel/abi/nt/display.c`), since Windows has no call for a local socket that carries memory.
+  Opening it connects, as the caller, with the permissions a Linux program would need; NtReadFile
+  reads; NtFsControlFile with `VIBEOS_FSCTL_DISPLAY_SEND` sends, with a section of memory beside
+  the bytes, which the compositor gets as a descriptor. It knows nothing of Wayland.
+- **`screen.c`** speaks the protocol, and nothing else does: a surface for each top-level window
+  that is shown, as large as its client area; the frame asked of the compositor. A program draws
+  into a picture of its own memory, which is copied to one of two shared buffers when one is free
+  and the last frame was shown, so drawing without pause costs one copy a frame, of what changed.
+  A size the user gives is answered once the program has been told of it.
+- **`window.c`** decides where a window is in that picture and what of it can be seen: siblings on
+  top, parents around. What a child uncovers is painted again. Focus is activation; the mouse is
+  hit-tested, captured, and its moves run together; keys have Windows' numbers and repeat as the
+  compositor says.
+- **gdi32** has one more kind of device context, with a window's pixels and its visible region.
+  `paint.c` has FillRect, FrameRect, InvertRect, DrawText, the system's colours and the class
+  brush.
+- A thread of user32's own reads the socket. Without a compositor nothing of this runs: the
+  connection is tried at the first top-level window, and only if `WAYLAND_DISPLAY` is set. That
+  and `XDG_RUNTIME_DIR` are all a program started by a Linux one gets of its environment.
+
+`tests/win/screen_tests.c` puts a compositor of its own at the other end, which refuses what a
+real one would and keeps only the damaged part of each picture. Thirty-four cases in
+`user32-screen.txt`, `user32-input.txt`, `gdi32-window.txt`; the device's seven are in
+`nt-display.txt`. In the guest `compositor-test.py windows` starts `user/win/desk/desk.c` under
+labwc, reads a line of its text back from the screen, types, clicks a child and closes it.
+
+What is not as Windows (WO-130): the keyboard is en-US whatever the compositor's layout is; a
+program is not told of the non-client area or asked for a cursor; a child's border is not drawn;
+a window cannot place itself on the screen, which Wayland gives no client.

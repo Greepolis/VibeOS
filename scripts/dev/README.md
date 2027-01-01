@@ -45,7 +45,7 @@ are for:
 | `verify-session.sh`, `verify-desktop.sh` | `giano-session` on the host: which session it picks, and that every failure ends at the shell with a reason. Two seconds. The second builds and runs `compositor-test.py session`, for a sabotage case. |
 | `verify-powerd.sh` | `giano-powerd` on the host, over a message bus of its own: what a desktop asks to restart or shut down, and that only the group allowed is heard. Six seconds. |
 | `xfce-test.py run <build dir> <desktop> <dir>` | Xfce, from Alpine's packages (`fetch <dir>` gets them), on our labwc: an ordinary user logs in, a terminal opens and runs a command, the session logs out and leaves nothing running, and Shut Down in it turns the machine off. Two minutes. |
-| `compositor-test.py built <build dir> <dir>` | Boots that labwc on an image of the test's own: a window on the screen, its client killed, the compositor still there. Two minutes. `x11` does it with a program that speaks X11, through Xwayland. `session` logs in at the keyboard instead: a graphic session, then one that fails and leaves the shell. `fetch` and `run` do the same with Alpine's cage and labwc. |
+| `compositor-test.py built <build dir> <dir>` | Boots that labwc on an image of the test's own: a window on the screen, its client killed, the compositor still there. Two minutes. `x11` does it with a program that speaks X11, through Xwayland; `windows` with a Windows one, which it also types to, clicks and closes. `session` logs in at the keyboard instead: a graphic session, then one that fails and leaves the shell. `fetch` and `run` do the same with Alpine's cage and labwc. |
 | `de0-on-linux.py <tree> [dir]` | The boot's screen and input test, the same binary, on an unpacked Linux kernel package. |
 | `screenshot.py [dir] [out] [s]` | The screen, since the GUI's pixels are not in any log. |
 
@@ -58,7 +58,7 @@ are for:
 | `verify-host.sh [dir]` | The host suite and short runs of the memory-manager, GUI and file-lock tortures. |
 | `verify-bootloader.sh [dir]` | The loader's host tests alone: the verifier for a sabotage case in `boot/`. |
 | `setup-test.py` | The guided installation's questions through a pseudo-terminal, on the host, with files for disks, and as pages on a screen that is a file. Ten seconds. `verify-setup.sh` is the same for a sabotage case. |
-| `verify-window.sh` | user32's windows and messages on the host, under the sanitizers: what `cases/user32-window.txt` is judged by; with `raster` or `gdi`, gdi32's pixels or all of it (`cases/gdi32-*.txt`). Five seconds. |
+| `verify-window.sh` | user32's windows and messages on the host, under the sanitizers: what `cases/user32-window.txt` is judged by; with `screen`, as a client of a compositor of the test's own (`cases/user32-screen.txt`, `user32-input.txt`); with `raster` or `gdi`, gdi32's pixels or all of it (`cases/gdi32-*.txt`). Five seconds. |
 | `verify-tree-test.py` | `giano-verify` on the host, against a tree signed and then spoiled one thing at a time. Two seconds; `verify-setup.sh verify-tree-test` for a sabotage case. |
 | `guided-install-test.py <dir>` | The guided installation answered on the keyboard in QEMU, then a login as the user it made. Needs e2fsprogs in the image (`corpus-build.sh`). Two minutes. |
 | `install-boot-test.py <dir>` | Install onto a blank disk in QEMU, boot it, give it a second system that does not work and see the machine come back. Two minutes and a half. `verify-install-boot.sh` is the same for a sabotage case. |
