@@ -26,8 +26,7 @@ failure, observability) kept as the bar.
 
 1. **The graphical installer** (user, 2026-12-29) - the same questions in the
    desktop, over the same `giano-install`, which asks nothing and reports each
-   step. The computer's name is asked (M-366); keyboard and time zone join the
-   questions when the system can keep them (M-364, M-365).
+   step. The time zone joins the questions when the system can keep one (M-365).
 2. **Windows' window system** - user32 as a client of that compositor, as
    Wine's Wayland driver is, and gdi32 drawing into shared buffers. Open items
    WO-101 to WO-105.
