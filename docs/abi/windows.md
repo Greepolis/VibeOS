@@ -68,15 +68,15 @@ names the architecture, every user pointer is judged before it is used, and
 | W6 | Processes: `NtCreateUserProcess`, environment, command line, exit codes | `kernel32:process` |
 | W7 | `kernel32` and the console, as far as the tests ask | the rest of `kernel32`'s tests |
 | W8 | advapi32 with the registry in the NT personality, user32 and gdi32 without a window system; the personality optional | `ntdll:reg`, `advapi32:registry`, user32's and gdi32's tests |
+| W9 | The window system: windows and messages, a GDI that draws, each program a client of the compositor | user32's and gdi32's tests; a Windows program in a window of the desktop |
 
 Each step is closed as an L-step is: host tests, sabotage cases, check, six
 boots, and the step's own tests from the oracle.
 
 ## What this plan does not do
 
-No graphics: `user32`, `gdi32` and the window system wait for the user interface
-(the roadmap's third item) - except what W8 does of user32 and gdi32 without a
-window system. The registry was to be a service outside the kernel; W8
+No graphics until W9: the window system waited for the user interface, which is
+there since 2026-12-31. The registry was to be a service outside the kernel; W8
 reversed that (see W8). Originally: no registry in the kernel: when `kernel32`'s tests
 need `advapi32`, the registry is a service of its own. No 32-bit programs (WoW64).
 No driver model. Each of those is a later decision, made when a test or a program
@@ -1301,3 +1301,55 @@ SetMapMode, `gdi32:brush` at CreatePatternBrush, `gdi32:pen` at ExtCreatePen,
 `gdi32:mapping` at SetGraphicsMode, `gdi32:palette` at CreatePalette,
 `gdi32:path` at CreateDIBSection, `gdi32:clipping` at CreateRectRgn,
 `gdi32:icm` at GetICMProfileA. Those are WO-101 to WO-105; W8 is closed.
+
+## W9 (from 2027-01-01): the window system
+
+A Windows program's windows, in the desktop there is. Each program is a client of the
+compositor by itself, as a Linux one is: user32 keeps the windows, the queues and the
+messages inside the process, gdi32 draws into memory, and what reaches the compositor is
+the client area of each top-level window. The title bar is the compositor's. So nothing of
+this is in the kernel, and there is no window server.
+
+What that costs: no message crosses from one process to another, and FindWindow sees only
+its own program's (WO-128). The clipboard and drag and drop go through the compositor,
+later. Without a compositor - the text console, the tests - windows still exist and get
+their messages, and are shown to nobody.
+
+1. **Windows and messages**: classes, the tree of windows, a queue for each thread, sending
+   across threads, timers, what has to be painted, DefWindowProc. Done, below.
+2. **A GDI that draws**: bitmaps and DIB sections, regions and clipping, mapping modes, lines,
+   fills, BitBlt, text with one built-in font (WO-104, WO-105).
+3. **On the screen**: the connection to the compositor, which a Windows program has no call to
+   open yet; a surface for each top-level window, keyboard and mouse back as messages.
+4. **Controls**: buttons, labels, edit fields, lists, scroll bars, menus, dialogs, and
+   MessageBox, which is the first thing most programs ask (WO-101).
+5. **The rest of the system's face**: SystemParametersInfo, monitors, cursors and icons out of
+   the program's image, TrueType fonts (WO-103, WO-105).
+
+Each is closed as W8's were, and measured by Wine's tests of user32 and gdi32.
+
+### Done: windows and messages (step 1, 2027-01-01)
+
+`user/win/user32/window.c`, with the structures in `include/vibeos_window.h`. It names nothing
+of the machine: what it stands on - memory, one lock, the thread's number, a clock, an event to
+wait on - is a dozen `uh_` calls, answered by ntdll in the DLL and by threads and a clock of
+the host's in `tests/win/window_tests.c`, which therefore runs the file the DLL is built from.
+
+- **Classes** by name or atom, in both widths, global or a module's; refused twice, and while a
+  window is of them. Names of classes, registered messages and clipboard formats share one table.
+- **Windows**: creation and its messages in Windows' order, children, owners, popups,
+  message-only windows; a handle has the slot's generation in it, so one that is gone is nobody
+  else's. Destroying tells the parent before its children and takes the children away first.
+- **Messages**: posted, sent, sent from another thread and answered while waiting, with a limit of
+  time, without waiting, ReplyMessage; GetMessage takes what was sent, what was posted, the end,
+  painting and timers in that order, filtered by window and number.
+- **Text** converted for a window of the other width, Windows-1252.
+- **Place**: z-order with topmost windows, minimised, maximised and back, client areas with
+  Windows 10's frame, so AdjustWindowRectEx gives a program the size it wants.
+- No program's code runs under the lock, which the host test's lock would not forgive: it is not
+  recursive.
+
+What is not as Windows: one rectangle stands for the region to paint; a procedure taken from a
+window of the other width is called as it is (WO-129); hooks, menus and dialogs are not there.
+hello.exe makes a window, hears a timer, answers fifty messages from another thread and is
+closed by it, on every boot. Cases: `user32-window.txt`, sixteen, by `verify-window.sh`.

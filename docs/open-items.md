@@ -6,7 +6,7 @@ and closed in its own register, whose row is the record; re-run the script
 after changing one (`static-checks.sh` fails until you do). The order of work
 is [next-steps.md](next-steps.md).
 
-28 open in 2 registers.
+30 open in 2 registers.
 
 ## [Review findings tracker](implementation_progress/review_findings_tracker.md) - 17
 
@@ -30,7 +30,7 @@ is [next-steps.md](next-steps.md).
 | M-367 | (internal, 2026-12-29, one boot of eleven, three at a time) A parent read an exit status of 0 from a child that had exited with 3: `STRESS_FAIL: child exit ... | open - not explained. Ruled out by reading: a core that keeps old page tables ... |
 | M-412 | (issue #331, 2026-12-30) The signature covers the loader, the kernel and `INIT.ELF`: a root partition changed with the machine off is believed, and so is an ... | open: a design of its own - a signed hash tree over the read-only system slot, ... |
 
-## [Windows personality: open items](implementation_progress/windows_open_items.md) - 11
+## [Windows personality: open items](implementation_progress/windows_open_items.md) - 13
 
 | ID | What | Status |
 |---|---|---|
@@ -39,9 +39,11 @@ is [next-steps.md](next-steps.md).
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
 | WO-097 | No access tokens: OpenProcessToken fails, AdjustTokenPrivileges has nothing to adjust, SetEntriesInAcl and the ACL API are missing (advapi32:registry stops ... | open (with SEC) |
 | WO-098 | kernel32:console stops at FreeConsole; kernel32:debugger at GetSystemWow64DirectoryW | open: GetSystemWow64DirectoryW answers ERROR_CALL_NOT_IMPLEMENTED since ... |
-| WO-101 | No window system: classes, windows, messages, cursors, icons, menus, accelerators, desktops (user32:class, static, resource, winstation stop there) | open (with the UI) |
+| WO-101 | No window system: cursors, icons, menus, accelerators, controls, dialogs, hooks, desktops, and nothing on the screen (classes, windows and messages are there ... | open: W9 steps 3 to 5 |
 | WO-103 | SystemParametersInfo and EnumDisplayDevices are missing (user32:sysparams, monitor) | open (with the UI) |
 | WO-104 | GDI regions, mapping modes, graphics modes and paths are missing (gdi32:gdiobj, clipping, dc, mapping stop at CreateRectRgn, SetMapMode, SetGraphicsMode) | open |
 | WO-105 | Pattern and DIB brushes, ExtCreatePen, DIBs and DIB sections, palettes, fonts and ICM are missing, and nothing is drawn (gdi32:brush, pen, bitmap, path, ... | open |
 | WO-125 | No debug API: DebugActiveProcess, WaitForDebugEvent, ContinueDebugEvent and CREATE with DEBUG_PROCESS are missing, which is what `kernel32:debugger` is about ... | open: it needs NT's debug objects in the kernel, as job objects were |
 | WO-127 | hello.exe went round for ever once (2026-12-30, CI run 52841260344, a boot of the pipe-fault negative control, whose defect is in Linux pipes): after its ... | open: since 2026-12-31 the wedge report prints the address of a program's own ... |
+| WO-128 | A window is known only inside its own process: FindWindow, EnumWindows, SendMessage and a broadcast reach no other program's (W9 step 1, 2027-01-01) | open: by design until a program needs it; each program is a client of the ... |
+| WO-129 | A window procedure read with GetWindowLongPtr or called with CallWindowProc is not told apart by width: Windows gives a handle that converts, here it is the ... | open |
