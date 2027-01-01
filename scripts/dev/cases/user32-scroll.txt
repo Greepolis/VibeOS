@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Borders and scroll bars (docs/abi/windows.md W9 step 4), broken; caught by the host test
+# vibeos-dialog-host.
+#
+# Target source: user/win/user32/scroll.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/scroll.c scripts/dev/cases/user32-scroll.txt
+
+### a page beyond the last position
+--- old
+    const int32_t v = b->page > 0 ? (int32_t)((int64_t)b->max - b->page + 1) : b->max;
++++ new
+    const int32_t v = b->max;
+
+### the thumb is as large whatever the page is
+--- old
+    p.size = b->page > 0 ? (int32_t)((int64_t)track * b->page / all) : BAR;
++++ new
+    p.size = all ? BAR : 0;
+
+### an arrow held down says so once
+--- old
+            timer = SetTimer(0, 0, 50, 0);
+            if (user_bar(wnd, vert, &b, 0) && part_at(&b, len, now) == part) {
++++ new
+            if (0) {
+
+### the thumb jumps to the pointer
+--- old
+    grip = now - parts(&b, len).thumb;
++++ new
+
+### nobody is told it was let go
+--- old
+        say(wnd, vert, ctl, 4u, now);   /* SB_THUMBPOSITION */
++++ new
+
+### the mouse is still its after
+--- old
+    if (GetCapture() == wnd) {
+        (void)ReleaseCapture();
+    }
++++ new
+
+### a bar that is off works
+--- old
+    if (steps <= 0 || b->off == 3u || track < 8) {
++++ new
+    if (steps <= 0 || track < 8) {
+
+### a control does not say which it is
+--- old
+                       ctl ? (int64_t)wnd : 0);
++++ new
+                       0);
+
+### a bar stays with nothing to scroll
+--- old
+        (void)ShowScrollBar(wnd, vert, !dead);   /* nothing to scroll: no bar */
++++ new
+
+### a new position is not drawn
+--- old
+        redraw(wnd, vert, ctl);
+    }
+    return b.pos;
++++ new
+    }
+    return b.pos;
+
+### what comes in is taken from the wrong side
+--- old
+                *(dy > 0 ? &left.bottom : &left.top) = dy > 0 ? left.top + dy : left.bottom + dy;
++++ new
+                *(dy < 0 ? &left.bottom : &left.top) = dy < 0 ? left.top - dy : left.bottom - dy;
+
+### what was still to paint is moved unpainted
+--- old
+    if (GetUpdateRect(wnd, 0, 0) || !user_place(wnd, &p, 0)) {
++++ new
+    if (!user_place(wnd, &p, 0)) {
+
+### the corner between two bars is left as it was
+--- old
+    if (bars == 3u) {                /* the corner between them */
++++ new
+    if (0) {

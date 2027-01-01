@@ -72,7 +72,7 @@
 
 ### a title's pair of surrogates is two characters
 --- old
-            if (c < 0xDC00u && t[i + 1u] >= 0xDC00u && t[i + 1u] < 0xE000u) {
+            if (c < 0xDC00u && t[i] >= 0xDC00u && t[i] < 0xE000u) {
 +++ new
             if (0) {
 

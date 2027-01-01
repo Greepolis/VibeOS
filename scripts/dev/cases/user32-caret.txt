@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The caret (docs/abi/windows.md W9 step 4), broken; caught by the host test vibeos-dialog-host.
+#
+# Target source: user/win/user32/caret.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/caret.c scripts/dev/cases/user32-caret.txt
+
+### it does not blink
+--- old
+        light(!g_caret.lit);
++++ new
+
+### it stays when it is somewhere else
+--- old
+        light(0);
+        uh_lock();
+        g_caret.x = x;
++++ new
+        uh_lock();
+        g_caret.x = x;
+
+### it stays after the focus
+--- old
+    light(0);
+    uh_lock();
+    timer = g_caret.timer;
++++ new
+    uh_lock();
+    timer = g_caret.timer;
+
+### painting turns it over
+--- old
+        (void)hide(wnd, on ? -1 : 1);
++++ new
+        (void)on;

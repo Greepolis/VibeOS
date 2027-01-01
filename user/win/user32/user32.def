@@ -23,6 +23,7 @@ EXPORTS
     ClientToScreen
     CloseWindow
     CopyRect
+    CreateCaret
     CreateDialogIndirectParamA
     CreateDialogIndirectParamW
     CreateDialogParamA
@@ -33,6 +34,7 @@ EXPORTS
     DefDlgProcW
     DefWindowProcA
     DefWindowProcW
+    DestroyCaret
     DestroyWindow
     DialogBoxIndirectParamA
     DialogBoxIndirectParamW
@@ -43,6 +45,7 @@ EXPORTS
     DrawFocusRect
     DrawTextA
     DrawTextW
+    EnableScrollBar
     EnableWindow
     EndDialog
     EndPaint
@@ -60,6 +63,8 @@ EXPORTS
     GetAncestor
     GetAsyncKeyState
     GetCapture
+    GetCaretBlinkTime
+    GetCaretPos
     GetClassInfoA
     GetClassInfoExA
     GetClassInfoExW
@@ -92,6 +97,9 @@ EXPORTS
     GetNextDlgTabItem
     GetParent
     GetProcessWindowStation
+    GetScrollInfo
+    GetScrollPos
+    GetScrollRange
     GetSysColor
     GetSysColorBrush
     GetSystemMetrics
@@ -109,6 +117,7 @@ EXPORTS
     GetWindowTextLengthW
     GetWindowTextW
     GetWindowThreadProcessId
+    HideCaret
     InflateRect
     InSendMessage
     IntersectRect
@@ -170,6 +179,8 @@ EXPORTS
     ReleaseDC
     ReplyMessage
     ScreenToClient
+    ScrollWindow
+    ScrollWindowEx
     SendDlgItemMessageA
     SendDlgItemMessageW
     SendMessageA
@@ -180,6 +191,8 @@ EXPORTS
     SendNotifyMessageW
     SetActiveWindow
     SetCapture
+    SetCaretBlinkTime
+    SetCaretPos
     SetClassLongPtrA
     SetClassLongPtrW
     SetDlgItemInt
@@ -191,6 +204,9 @@ EXPORTS
     SetParent
     SetRect
     SetRectEmpty
+    SetScrollInfo
+    SetScrollPos
+    SetScrollRange
     SetTimer
     SetWindowLongA
     SetWindowLongPtrA
@@ -199,6 +215,8 @@ EXPORTS
     SetWindowPos
     SetWindowTextA
     SetWindowTextW
+    ShowCaret
+    ShowScrollBar
     ShowWindow
     ToUnicode
     ToUnicodeEx

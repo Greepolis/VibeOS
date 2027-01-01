@@ -303,14 +303,14 @@ static void limits(us_t *s) {
 
 void us_title(us_t *s, const uint16_t *t) {
     char u[TITLE_MAX * 3u + 4u];
-    uint32_t n = 0;
+    uint32_t n = 0, i = 0;
 
-    for (uint32_t i = 0; t && t[i] && i < TITLE_MAX; i++) {
-        uint32_t c = t[i];
+    while (t && i < TITLE_MAX && t[i]) {
+        uint32_t c = t[i++];
 
         if (c >= 0xD800u && c < 0xE000u) {
-            if (c < 0xDC00u && t[i + 1u] >= 0xDC00u && t[i + 1u] < 0xE000u) {
-                c = 0x10000u + ((c - 0xD800u) << 10) + (t[++i] - 0xDC00u);
+            if (c < 0xDC00u && t[i] >= 0xDC00u && t[i] < 0xE000u) {
+                c = 0x10000u + ((c - 0xD800u) << 10) + (t[i++] - 0xDC00u);
             } else {
                 c = 0xFFFDu;
             }

@@ -18,6 +18,21 @@ void ga_free(void *p) { free(p); }
 void gh_error(uint32_t e) { g_err = e; }
 int gh_copy_out(void *to, const void *from, uint32_t n) { memcpy(to, from, n); return 1; }
 
+/* user32.c's, which is not of the host's. */
+uint16_t *CharUpperW(uint16_t *s) {
+    for (uint16_t *p = s; *p; p++) {
+        *p = *p >= 'a' && *p <= 'z' ? (uint16_t)(*p - 32) : *p;
+    }
+    return s;
+}
+uint16_t *CharLowerW(uint16_t *s) {
+    for (uint16_t *p = s; *p; p++) {
+        *p = *p >= 'A' && *p <= 'Z' ? (uint16_t)(*p + 32) : *p;
+    }
+    return s;
+}
+ubool_t IsCharAlphaNumericW(uint16_t c) { return (c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z'); }
+
 struct us { canvas_t *c; uint64_t wnd; wch title[64]; us_t *parent; };
 static int g_screen = 1;
 static us_t *g_last;                 /* the newest window on the screen */
@@ -570,6 +585,531 @@ static void drawn_box(void) {
     (void)KillTimer(0, timer);
 }
 
+/* ---- borders and scroll bars ---------------------------------------------------------------------- */
+
+int32_t GetScrollPos(uint64_t wnd, int32_t bar);
+ubool_t SetScrollRange(uint64_t wnd, int32_t bar, int32_t lo, int32_t hi, ubool_t draw);
+ubool_t EnableScrollBar(uint64_t wnd, uint32_t bar, uint32_t off);
+int32_t ScrollWindowEx(uint64_t wnd, int32_t dx, int32_t dy, const urect_t *area, const urect_t *clip, uint64_t rgn, urect_t *update, uint32_t flags);
+
+static uint32_t g_said_codes[64], g_says, g_say_msg;
+static int64_t g_say_lp;
+static upaint_t g_ps;
+static int g_follow;                 /* does as a program does: the thumb stays where it was let go */
+
+static int64_t view(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
+    if (msg == 0x114u || msg == 0x115u) {
+        if (g_says < 64u) {
+            g_said_codes[g_says++] = (uint32_t)wp;
+        }
+        g_say_msg = msg;
+        g_say_lp = lp;
+        if (g_follow && (wp & 0xFFFFu) == 4u) {
+            const uscrollinfo_t s = {28, 4, 0, 0, 0, (int32_t)(wp >> 16), 0};
+
+            (void)SetScrollInfo(wnd, 1, &s, 1);
+        }
+        return 0;
+    }
+    if (msg == WM_PAINT) {
+        (void)BeginPaint(wnd, &g_ps);
+        (void)EndPaint(wnd, &g_ps);
+        return 0;
+    }
+    return DefWindowProcW(wnd, msg, wp, lp);
+}
+
+/* The pointer at a place of a window's own coordinates, border and bars and all. */
+static void at_window(uint64_t wnd, int32_t x, int32_t y) {
+    const uint64_t top = GetAncestor(wnd, 2);
+    upoint_t p = {x, y}, o = {0, 0};
+    urect_t r;
+
+    (void)GetWindowRect(wnd, &r);
+    (void)MapWindowPoints(top, 0, &o, 1);
+    p.x += r.left - o.x;
+    p.y += r.top - o.y;
+    uh_lock();
+    user_pointer(top, p.x, p.y);
+    uh_unlock();
+}
+
+static uint64_t g_view;
+static int32_t g_drag_to;
+static uint32_t g_until;
+/* Lets go once enough was said, or takes the thumb somewhere first. */
+static void finger(uint64_t wnd, uint32_t msg, uint64_t id, uint32_t time) {
+    (void)wnd, (void)msg, (void)id, (void)time;
+    if (g_step++ == 0 && g_drag_to) {
+        at_window(g_view, 190, g_drag_to);
+    } else if (g_says >= g_until || g_step > 100) {
+        button(0);
+    }
+}
+
+static void press(int32_t x, int32_t y, int32_t drag_to, uint32_t until) {
+    const uint64_t timer = SetTimer(0, 0, 10, finger);
+
+    g_step = 0;
+    g_says = 0;
+    g_drag_to = drag_to;
+    g_until = until;
+    at_window(g_view, x, y);
+    button(1);
+    pump(0);
+    (void)KillTimer(0, timer);
+    pump(0);
+}
+
+static uint32_t wpx(uint64_t wnd, int32_t x, int32_t y) {   /* of a window's own coordinates */
+    urect_t r;
+
+    (void)GetWindowRect(wnd, &r);
+    (void)MapWindowPoints(0, wnd, (upoint_t *)(void *)&r, 1);
+    return px(wnd, r.left + x, r.top + y);
+}
+
+static void bars(void) {
+    const uclassex_t c = {.size = sizeof(c), .proc = view, .brush = 6, .cls_name = u"View"};
+    uscrollinfo_t s = {28, 7, 0, 99, 20, 30, 0}, t = {28, 0x17, 0, 0, 0, 0, 0};
+    uint64_t top, v, b;
+    urect_t r;
+
+    CHECK(RegisterClassExW(&c), "a class");
+    top = CreateWindowExW(0, u"View", u"Top", 0x10CF0000u, 0, 0, 400, 300, 0, 0, 0, 0);
+    v = g_view = CreateWindowExW(WS_EX_CLIENTEDGE, u"View", u"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL, 10, 20, 200, 120, top, 7, 0, 0);
+    (void)GetClientRect(v, &r);
+    CHECK(r.right == 200 - 4 - 17 && r.bottom == 120 - 4 - 17, "its client area is without them: %d %d", r.right, r.bottom);
+    pump(0);
+    CHECK(wpx(v, 0, 0) == 0x7A7A7Au && wpx(v, 1, 1) == 0xFFFFFFu && wpx(v, 199, 119) == 0x7A7A7Au && wpx(v, 50, 50) == 0xFFFFFFu, "its border");
+    CHECK(wpx(v, 185, 50) == 0xF0F0F0u || wpx(v, 185, 50) == 0xCDCDCDu, "its bar: %06x", wpx(v, 185, 50));
+    CHECK(wpx(v, 185, 105) == 0xF0F0F0u && px(top, 9, 19) == 0xFFFFFFu, "and the corner, and nothing beside it");
+
+    CHECK(SetScrollInfo(v, 1, &s, 1) == 30 && GetScrollPos(v, 1) == 30, "set");
+    CHECK(GetScrollInfo(v, 1, &t) && t.min == 0 && t.max == 99 && t.page == 20 && t.pos == 30 && t.track == 30, "and read");
+    s.pos = 95;
+    s.mask = 4;
+    CHECK(SetScrollInfo(v, 1, &s, 1) == 80, "no further than its last page");
+    s.pos = 30;
+    (void)SetScrollInfo(v, 1, &s, 1);
+    /* 99 high: arrows of 17, 65 between, a thumb of 13 that has 52 to go: at 30 of 80 it is 19 down. */
+    CHECK(wpx(v, 190, 2 + 17 + 18) == 0xF0F0F0u && wpx(v, 190, 2 + 17 + 19) == 0xCDCDCDu && wpx(v, 190, 2 + 17 + 31) == 0xCDCDCDu &&
+          wpx(v, 190, 2 + 17 + 32) == 0xF0F0F0u, "the thumb where it belongs");
+
+    press(190, 2 + 99 - 5, 0, 3);
+    CHECK(g_says == 4u && g_said_codes[0] == 1u && g_said_codes[2] == 1u && g_said_codes[3] == 8u && g_say_msg == 0x115u && !g_say_lp,
+          "an arrow, at once and again, and the end: %u", g_says);
+    press(190, 2 + 17 + 5, 0, 1);
+    CHECK(g_says == 2u && g_said_codes[0] == 2u, "above the thumb is a page back");
+    press(190, 2 + 17 + 60, 0, 1);
+    CHECK(g_says == 2u && g_said_codes[0] == 3u, "and under it one on");
+    press(50, 110, 0, 1);
+    CHECK(g_say_msg == 0x114u && g_says == 2u, "the other bar says the other message");
+    g_follow = 1;
+    press(190, 2 + 17 + 21, 2 + 17 + 21 + 26, 1);
+    g_follow = 0;
+    CHECK(g_says == 3u && g_said_codes[0] == (5u | 69u << 16) && g_said_codes[1] == (4u | 69u << 16), "the thumb goes with the pointer: %x", g_said_codes[0]);
+    CHECK(GetScrollPos(v, 1) == 69 && !GetCapture(), "and stays where the program left it");
+    (void)EnableScrollBar(v, 1, 3);
+    press(190, 2 + 99 - 5, 0, 1);
+    CHECK(!g_says, "one that is off says nothing");
+    press(190, 2 + 17 + 5, 0, 1);
+    CHECK(!g_says, "nor between its arrows");
+    (void)EnableScrollBar(v, 1, 0);
+
+    s = (uscrollinfo_t){28, 3, 0, 9, 10, 0, 0};
+    (void)SetScrollInfo(v, 1, &s, 1);
+    (void)GetClientRect(v, &r);
+    CHECK(r.right == 196 && !(GetWindowLongPtrW(v, GWL_STYLE) & WS_VSCROLL), "nothing to scroll, no bar");
+    s.max = 10;
+    (void)SetScrollInfo(v, 1, &s, 1);
+    (void)GetClientRect(v, &r);
+    CHECK(r.right == 179, "and it is back");
+    s = (uscrollinfo_t){28, 3 | 8, 0, 9, 10, 0, 0};
+    (void)SetScrollInfo(v, 1, &s, 1);
+    (void)GetClientRect(v, &r);
+    CHECK(r.right == 179, "or there, and off, if that is asked");
+    CHECK(DefWindowProcW(v, WM_NCHITTEST, 0, 0) != 1, "a point elsewhere is not in it");
+
+    /* One of its own, which tells its parent which it is. */
+    b = CreateWindowExW(0, u"ScrollBar", u"", WS_CHILD | WS_VISIBLE | 1u, 300, 10, 17, 100, top, 9, 0, 0);
+    (void)SetScrollRange(b, 2, 0, 10, 1);
+    pump(0);
+    g_view = b;
+    press(8, 95, 0, 1);
+    CHECK(g_says == 2u && g_said_codes[0] == 1u && g_say_lp == (int64_t)b && g_say_msg == 0x115u, "a control's");
+    g_says = 0;
+    (void)SendMessageW(b, WM_KEYDOWN, 0x24, 0);
+    CHECK(g_says == 2u && g_said_codes[0] == 6u, "and Home");
+    (void)DestroyWindow(b);
+
+    /* A top-level window's are in its picture, which is larger than its client area by them. */
+    (void)SetWindowLongPtrW(top, GWL_STYLE, GetWindowLongPtrW(top, GWL_STYLE) | WS_VSCROLL);
+    (void)SetWindowPos(top, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    pump(0);
+    (void)GetClientRect(top, &r);
+    CHECK(g_last->c->w == r.right + 17 && g_last->c->h == r.bottom && (px(top, r.right, 30) & 0xC0C0C0u) == 0xC0C0C0u && px(top, r.right, 30) != 0xFFFFFFu,
+          "a window's own: %d %d", g_last->c->w, r.right);
+    (void)DestroyWindow(top);
+}
+
+static void scrolled(void) {
+    uint64_t top = CreateWindowExW(0, u"View", u"Top", 0x10CF0000u, 0, 0, 400, 300, 0, 0, 0, 0), dc, b = CreateSolidBrush(0x0000FF);
+    urect_t up;
+
+    pump(0);
+    dc = GetDC(top);
+    (void)FillRect(dc, &(urect_t){10, 50, 20, 60}, b);
+    (void)ReleaseDC(top, dc);
+    CHECK(px(top, 15, 55) == 0xFF0000u, "a mark");
+    CHECK(ScrollWindowEx(top, 0, -30, 0, 0, 0, &up, 6) == 2, "scrolled");
+    CHECK(px(top, 15, 25) == 0xFF0000u && px(top, 15, 55) != 0xFF0000u && up.top == up.bottom - 30 && up.bottom > 200, "it went along, and the rest is to be drawn");
+    pump(0);
+    CHECK(g_ps.paint.top == up.top && g_ps.paint.bottom == up.bottom, "only that");
+    (void)InvalidateRect(top, &(urect_t){0, 0, 5, 5}, 0);
+    (void)ScrollWindowEx(top, 5, 0, 0, 0, 0, &up, 6);
+    pump(0);
+    CHECK(px(top, 15, 25) == 0xFFFFFFu && g_ps.paint.left == 0 && g_ps.paint.right > 300, "with something still to paint, all of it is");
+    (void)DeleteObject(b);
+    (void)DestroyWindow(top);
+}
+
+/* ---- writing ------------------------------------------------------------------------------------------- */
+
+static uint32_t g_told[8];           /* EN_SETFOCUS, KILLFOCUS, CHANGE, UPDATE, ERRSPACE, MAXTEXT, HSCROLL, VSCROLL */
+static int64_t writer(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
+    static const uint16_t code[8] = {0x100, 0x200, 0x300, 0x400, 0x500, 0x501, 0x601, 0x602};
+
+    for (int i = 0; msg == WM_COMMAND && i < 8; i++) {
+        g_told[i] += (wp >> 16) == code[i];
+    }
+    return DefWindowProcW(wnd, msg, wp, lp);
+}
+
+static uint64_t g_paper, g_edit;
+#define EM(m, w, l) SendMessageW(g_edit, (m), (uint64_t)(int64_t)(w), (int64_t)(intptr_t)(l))
+#define SEL() ((uint32_t)EM(0xB0, 0, 0))
+
+static void new_edit(uint32_t style, uint32_t ex, int w, int h, const wch *text) {
+    if (!g_paper) {
+        const uclassex_t c = {.size = sizeof(c), .proc = writer, .brush = 16, .cls_name = u"Writer"};
+
+        (void)RegisterClassExW(&c);
+        g_paper = CreateWindowExW(0, u"Writer", u"Paper", 0x10CF0000u, 0, 0, 600, 400, 0, 0, 0, 0);
+        in_front(g_paper);
+        pump(0);
+    }
+    (void)DestroyWindow(g_edit);
+    g_told[2] = 0;
+    g_edit = CreateWindowExW(ex, u"Edit", text, WS_CHILD | WS_VISIBLE | style, 20, 30, w, h, g_paper, 5, 0, 0);
+    CHECK(!g_told[2], "being made is no change");
+    (void)SetFocus(g_edit);
+    pump(0);
+    memset(g_told, 0, sizeof(g_told));
+}
+
+static void type(const char *s) {
+    for (; *s; s++) {
+        (void)SendMessageW(g_edit, WM_CHAR, (uint8_t)*s, 1);
+    }
+}
+
+static int reads(const wch *s) {
+    wch got[300];
+
+    (void)GetWindowTextW(g_edit, got, 300);
+    return same(got, s);
+}
+
+static void arrow_key(uint32_t code, int shift, int ctrl) {
+    down(42, shift);
+    down(29, ctrl);
+    key(code);
+    down(29, 0);
+    down(42, 0);
+    pump(0);
+}
+#define LEFT 105
+#define RIGHT 106
+#define UP 103
+#define DOWN 108
+#define HOME 102
+#define END 107
+
+static void one_line(void) {
+    char a[20] = "";
+    upoint_t p;
+
+    new_edit(0x80, WS_EX_CLIENTEDGE, 200, 24, u"abc");
+    CHECK(reads(u"abc") && SEL() == 0 && GetWindowTextLengthW(g_edit) == 3, "begins with its text");
+    arrow_key(END, 0, 0);
+    key(32);                         /* the letter d, from the keyboard */
+    pump(0);
+    CHECK(reads(u"abcd") && SEL() == 0x40004u && g_told[2] == 1u && g_told[3] == 1u && EM(0xB8, 0, 0), "typed, and said");
+    arrow_key(LEFT, 0, 0);
+    arrow_key(LEFT, 1, 0);
+    CHECK(SEL() == 0x30002u, "chosen with Shift: %x", SEL());
+    type("XY");
+    CHECK(reads(u"abXYd") && SEL() == 0x40004u, "in place of what was chosen");
+    type("\b\b\b");
+    CHECK(reads(u"ad"), "taken away");
+    CHECK(EM(0xC7, 0, 0) && reads(u"abXYd"), "and had back, all three");
+    CHECK(EM(0xC7, 0, 0) && reads(u"ad"), "and taken away again");
+    EM(0xCD, 0, 0);
+    CHECK(!EM(0xC6, 0, 0) && !EM(0xC7, 0, 0), "nothing to undo");
+    type("one two");
+    CHECK(reads(u"aone twod") && EM(0xC7, 0, 0) && reads(u"ad"), "what was typed on end is undone as one");
+
+    (void)SetWindowTextW(g_edit, u"one two, three");
+    CHECK(SEL() == 0 && !EM(0xB8, 0, 0) && !EM(0xC6, 0, 0), "new text, as if nothing was");
+    arrow_key(RIGHT, 0, 1);
+    CHECK(SEL() == 0x40004u, "a word on");
+    arrow_key(RIGHT, 0, 1);
+    arrow_key(RIGHT, 0, 1);
+    CHECK(SEL() == 0x90009u, "past a comma: %x", SEL());
+    arrow_key(LEFT, 1, 1);
+    CHECK(SEL() == 0x90007u, "back, choosing: %x", SEL());
+    type("\x03\x1A");
+    (void)SendMessageW(g_edit, 0x300, 0, 0);
+    CHECK(reads(u"one twothree"), "cut");
+    arrow_key(HOME, 0, 0);
+    type("\x16");
+    CHECK(reads(u", one twothree") && SEL() == 0x20002u, "pasted");
+    type("\x01");
+    CHECK(SEL() == 0xE0000u, "all of it");
+    EM(0xB1, -1, 0);
+    CHECK(SEL() == 0xE000Eu, "none of it");
+    EM(0xB1, 2, 5);
+    EM(0xC2, 1, u"1\r\n2");
+    CHECK(reads(u", 1 twothree"), "one line takes one line");
+
+    EM(0xC5, 5, 0);
+    (void)SetWindowTextW(g_edit, u"abcd");
+    EM(0xB1, 4, 4);
+    memset(g_told, 0, sizeof(g_told));
+    type("xy");
+    CHECK(reads(u"abcdx") && g_told[5] == 1u, "no more than the limit, which is said");
+    EM(0xC2, 0, u"program");
+    CHECK(reads(u"abcdxprogram"), "a program may");
+    (void)SendMessageA(g_edit, 0xC2, 0, (int64_t)(intptr_t)"\xE8!");
+    *(uint16_t *)(void *)a = 19;
+    CHECK(reads(u"abcdxprogram\xE8!") && SendMessageA(g_edit, 0xC4, 0, (int64_t)(intptr_t)a) == 14 && !strcmp(a, "abcdxprogram\xE8!"), "in letters of a byte too: %s", a);
+
+    (void)SetWindowTextW(g_edit, u"ab \xD83D\xDE00z");
+    EM(0xB1, 3, 3);
+    arrow_key(RIGHT, 0, 0);
+    CHECK(SEL() == 0x50005u, "a pair is one step");
+    type("\b");
+    CHECK(reads(u"ab z"), "and goes as one");
+
+    (void)SetWindowTextW(g_edit, u"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz");
+    arrow_key(END, 0, 0);
+    p.x = (int16_t)EM(0xD6, 52, 0);
+    CHECK(p.x > 100 && p.x < 200 && (int16_t)EM(0xD6, 0, 0) < 0, "it goes along with the caret: %d", p.x);
+    arrow_key(HOME, 0, 0);
+    CHECK((int16_t)EM(0xD6, 0, 0) == 0, "and back");
+    new_edit(0, 0, 80, 20, u"");
+    type("abcdefghijklmnopq");
+    CHECK(reads(u"abcdefghij") && g_told[5] == 7u, "one that does not scroll is full when it is: %u", g_told[5]);
+    new_edit(0x2000 | 8, 0, 200, 20, u"");
+    type("a1b2");
+    CHECK(reads(u"12"), "digits alone");
+    new_edit(0x800, 0, 200, 20, u"read");
+    type("x\b\x18");
+    arrow_key(111, 0, 0);
+    CHECK(reads(u"read"), "one to be read stays as it is");
+    new_edit(8, 0, 200, 20, u"");
+    type("aBc");
+    CHECK(reads(u"ABC"), "capitals");
+}
+
+/* A text written and cut at random: its lines are those a control has that was given it whole. */
+static void lines_agree(uint32_t style, uint32_t seed) {
+    static const wch part[8][12] = {u"word ", u"\r\n", u"a", u" ", u"longerword", u"\r\n\r\n", u"x\r\ny", u"\t"};
+    static wch text[9000];
+    const uint32_t first = seed;
+    uint64_t other;
+    int bad = 0;
+
+    new_edit(4 | 0x40 | style, 0, 130, 100, u"");
+    for (int i = 0; i < 400 && !bad; i++) {
+        const int32_t n = GetWindowTextLengthW(g_edit);
+        uint32_t from, to;
+
+        seed = seed * 1103515245u + 12345u;
+        from = (seed >> 8) % (uint32_t)(n + 1);
+        to = from + (seed >> 20) % 9u * ((seed >> 4) % 3u == 0u);
+        EM(0xB1, from, to > (uint32_t)n ? (uint32_t)n : to);
+        EM(0xC2, 1, part[(seed >> 16) % 8u]);
+        if (i % 7 == 3) {
+            EM(0xC7, 0, 0);
+        }
+        if (i % 20 == 19 && n < 8000) {
+            (void)GetWindowTextW(g_edit, text, 9000);
+            other = CreateWindowExW(0, u"Edit", text, WS_CHILD | 4 | 0x40 | style, 20, 30, 130, 100, g_paper, 6, 0, 0);
+            bad = EM(0xBA, 0, 0) != SendMessageW(other, 0xBA, 0, 0);
+            for (int64_t k = EM(0xBA, 0, 0); k-- > 0 && !bad;) {
+                bad = EM(0xBB, k, 0) != SendMessageW(other, 0xBB, (uint64_t)k, 0);
+            }
+            (void)DestroyWindow(other);
+        }
+    }
+    CHECK(!bad, "the lines differ from a fresh one's: style %x seed %u", style, first);
+}
+
+static void many_lines(void) {
+    wch got[20] = {19};
+
+    new_edit(4 | 0x40 | 0x80, 0, 200, 5 * 16, u"first\r\n\r\nthird line");
+    CHECK(EM(0xBA, 0, 0) == 3 && EM(0xBB, 1, 0) == 7 && EM(0xBB, 2, 0) == 9 && EM(0xBB, 3, 0) == -1, "three lines");
+    CHECK(EM(0xC9, 8, 0) == 1 && EM(0xC1, 10, 0) == 10 && EM(0xC4, 2, got) == 10 && got[0] == 't', "and what is in them");
+    EM(0xB1, 4, 4);
+    arrow_key(DOWN, 0, 0);
+    CHECK(SEL() == 0x70007u, "down, through a shorter one");
+    arrow_key(DOWN, 0, 0);
+    CHECK(SEL() == (13u | 13u << 16), "to the same place: %x", SEL());
+    arrow_key(UP, 1, 0);
+    CHECK(SEL() == (7u | 13u << 16), "and up, choosing");
+    arrow_key(LEFT, 0, 0);
+    arrow_key(LEFT, 0, 0);
+    CHECK(SEL() == 0x50005u, "a break is one step");
+    type("\r");
+    CHECK(EM(0xBA, 0, 0) == 4 && GetWindowTextLengthW(g_edit) == 21 && EM(0xCE, 0, 0) == 0, "Enter makes one more");
+    type("\r\r\r");
+    CHECK(EM(0xBA, 0, 0) == 7 && EM(0xCE, 0, 0) == 0, "with room for it");
+    arrow_key(END, 0, 1);
+    CHECK(EM(0xCE, 0, 0) == 2, "the last is brought to view: %d", (int)EM(0xCE, 0, 0));
+    EM(0xB6, 0, -1);
+    CHECK(EM(0xCE, 0, 0) == 1, "a program scrolls");
+
+    new_edit(4 | 0x40 | WS_VSCROLL, 0, 81 + 17, 5 * 16, u"aaaa bbbb cccc dddddddddddddd e");
+    CHECK(EM(0xBA, 0, 0) == 4 && EM(0xBB, 1, 0) == 10 && EM(0xBB, 2, 0) == 15 && EM(0xBB, 3, 0) == 25, "broken between words, and a long one where it must: %d %d %d %d",
+          (int)EM(0xBA, 0, 0), (int)EM(0xBB, 1, 0), (int)EM(0xBB, 2, 0), (int)EM(0xBB, 3, 0));
+    EM(0xB1, 0, 0);
+    arrow_key(END, 0, 0);
+    CHECK(SEL() == 0x90009u, "End is in the same line: %x", SEL());
+    (void)SetWindowPos(g_edit, 0, 0, 0, 400, 80, SWP_NOMOVE | SWP_NOZORDER);
+    CHECK(EM(0xBA, 0, 0) == 1, "wider, it is one again");
+    new_edit(4 | 0x40, 0, 200, 80, u"a\rx\nb");
+    EM(0xB1, 2, 3);
+    EM(0xC2, 0, u"");
+    CHECK(EM(0xBA, 0, 0) == 2 && EM(0xBB, 1, 0) == 3, "two halves make a break");
+    new_edit(4, 0, 200, 2 * 16, u"");
+    type("a\rb\rc");
+    CHECK(reads(u"a\r\nbc") && g_told[5] == 1u, "one that does not scroll has the lines it shows");
+    for (uint32_t i = 1; i <= 6u; i++) {
+        lines_agree(0, i);
+        lines_agree(0x80, i);
+    }
+}
+
+static void edit_looks(void) {
+    uint32_t a, b;
+    int32_t x;
+
+    new_edit(0x80, 0, 200, 20, u"abcdef");
+    EM(0xB1, 1, 3);
+    pump(0);
+    x = (int16_t)EM(0xD6, 1, 0);
+    a = count(g_edit, 0x0078D7u, 0, 0, 200, 20);
+    CHECK(x == 8 && a > 150u && a < 256u && px(g_edit, 7, 0) == 0xFFFFFFu && px(g_edit, 8, 0) == 0x0078D7u && px(g_edit, 25, 0) == 0xFFFFFFu, "what is chosen is blue: %u", a);
+    (void)SetFocus(0);
+    pump(0);
+    CHECK(!count(g_edit, 0x0078D7u, 0, 0, 200, 20), "but not without the focus");
+    (void)SetFocus(g_edit);
+    (void)SetWindowTextW(g_edit, u"");
+    pump(0);
+    a = count(g_edit, 0, 0, 0, 200, 20);
+    CHECK(a == 16u && px(g_edit, 0, 3) == 0, "a caret: %u", a);
+    for (uint32_t t0 = uh_now(); uh_now() - t0 < 400u;) {
+        umsg_t m;
+
+        (void)GetMessageW(&m, 0, 0, 0);
+        (void)DispatchMessageW(&m);
+    }
+    CHECK(!count(g_edit, 0, 0, 0, 200, 20), "which blinks");
+    (void)SetWindowTextW(g_edit, u"   ");
+    pump(0);
+    arrow_key(RIGHT, 0, 0);          /* seen from here on, whatever the blinking was at */
+    arrow_key(RIGHT, 0, 0);
+    CHECK(count(g_edit, 0, 0, 0, 200, 20) == 16u && px(g_edit, 16, 3) == 0, "moved, there is one");
+    (void)SetWindowTextW(g_edit, u"");
+    type("i");
+    pump(0);
+    (void)InvalidateRect(g_edit, 0, 1);
+    pump(0);
+    b = count(g_edit, 0, 8, 0, 10, 20);
+    CHECK(b == 16u && px(g_edit, 8, 3) == 0, "and is seen again where one writes, whole: %u", b);
+    (void)SetFocus(0);
+    CHECK(!count(g_edit, 0, 8, 0, 10, 20), "and goes with the focus");
+    new_edit(0xA0, 0, 200, 20, u"");
+    type("ab");
+    (void)SetFocus(0);
+    pump(0);
+    a = count(g_edit, 0, 0, 0, 8, 20);
+    CHECK(a && a == count(g_edit, 0, 8, 0, 16, 20) && reads(u"ab"), "a password is not shown");
+    EM(0xB1, 0, 2);
+    (void)SendMessageW(g_edit, 0x301, 0, 0);
+    (void)SetFocus(g_edit);
+    EM(0xB1, 2, 2);
+    type("\x16");
+    CHECK(!reads(u"abab"), "nor copied");
+    new_edit(2, 0, 200, 20, u"ab");
+    CHECK((int16_t)EM(0xD6, 0, 0) == 184, "on the right");
+    /* The mouse: pressed between two letters, dragged, and twice on a word. */
+    new_edit(0x80, 0, 200, 20, u"one two");
+    point(g_edit, -100 + 10);
+    button(1);
+    point(g_edit, -100 + 30);
+    button(0);
+    pump(0);
+    CHECK(SEL() == 0x40001u && !GetCapture(), "chosen with the mouse: %x", SEL());
+    (void)SendMessageW(g_edit, WM_LBUTTONDBLCLK, 1, 45 | 5 << 16);
+    CHECK(SEL() == 0x70004u, "a word: %x", SEL());
+}
+
+static void edit_in_dialog(void) {
+    uint64_t d;
+
+    begin(0, 0x80C80000u | WS_VISIBLE, 4, 200, 100, u"Ask");
+    item(0x81u, u"text", 5, TAB_STOP | WS_BORDER | 0x80u, 2, 2, 90, 14);
+    item(0x81u, u"", 6, TAB_STOP | WS_BORDER | 4u, 2, 20, 90, 40);
+    item(PUSH, u"OK", 1, TAB_STOP | 1u, 2, 70, 50, 14);
+    item(PUSH, u"Cancel", 2, TAB_STOP, 60, 70, 50, 14);
+    g_init = 1;
+    d = CreateDialogIndirectParamW(0, g_t, 0, dialog, 0);
+    in_front(d);
+    pump(d);
+    g_edit = ID(5);
+    CHECK(GetFocus() == g_edit && SEL() == 0x40000u, "its text is chosen");
+    key(30);
+    pump(d);
+    CHECK(reads(u"a"), "and what is typed replaces it");
+    key(15);
+    pump(d);
+    g_edit = ID(6);
+    CHECK(GetFocus() == g_edit, "Tab leaves it");
+    key(48);
+    pump(d);
+    g_hears = 0;
+    key(28);
+    pump(d);
+    CHECK(heard() == 1 && reads(u"b"), "Enter is the dialog's, of many lines too");
+    key(15);
+    pump(d);
+    CHECK(GetFocus() == ID(1), "and so is Tab");
+    (void)DestroyWindow(d);
+    g_edit = 0;
+}
+
+static void writing(void) {
+    one_line();
+    many_lines();
+    edit_looks();
+    edit_in_dialog();
+    (void)DestroyWindow(g_paper);
+}
+
 /* A control nobody knows, and no memory at any one place: no dialog, and nothing left. */
 static void refused(void) {
     int64_t before;
@@ -579,13 +1119,14 @@ static void refused(void) {
     item(0x99u, u"", 1, 0, 2, 2, 50, 14);
     CHECK(!CreateDialogIndirectParamW(0, g_t, 0, dialog, 0) && !g_surfaces, "a class that is not there");
     before = g_blocks;
-    for (int i = 0; i < 400; i++) {
+    for (int i = 0, more = 1; more && i < 400; i++) {
         begin(0, 0x80C80040u | WS_VISIBLE, 2, 100, 50, u"Odd");
         item(PUSH, u"One", 1, TAB_STOP, 2, 2, 50, 14);
         item(LABEL, u"Two", 2, 0, 2, 20, 50, 14);
+        item(0x81u, u"Three\r\nfour", 3, WS_BORDER | 4u, 2, 30, 50, 14);
         g_alloc_left = i;
         d = CreateDialogIndirectParamW(0, g_t, 0, dialog, 0);
-        i = g_alloc_left > 0 ? 400 : i;
+        more = g_alloc_left <= 0;
         g_alloc_left = -1;
         (void)DestroyWindow(d);
         pump(0);
@@ -605,6 +1146,9 @@ int main(void) {
     looks();
     modal();
     drawn_box();
+    bars();
+    scrolled();
+    writing();
     refused();
     printf("dialog: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail != 0;

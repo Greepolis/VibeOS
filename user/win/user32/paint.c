@@ -27,12 +27,12 @@ typedef struct held {
 } held_t;
 static held_t *g_held;               /* the contexts nobody has released yet */
 
-static uint64_t window_dc(uint64_t wnd, const urect_t *only) {
+static uint64_t window_dc(uint64_t wnd, const urect_t *only, int whole) {
     uint64_t dc = CreateDCA("DISPLAY", 0, 0, 0);
     held_t *h = dc ? uh_alloc(sizeof(*h)) : 0;
     uplace_t p;
 
-    if (!h || !user_place(wnd, &p)) {
+    if (!h || !user_place(wnd, &p, whole)) {
         uh_free(h);
         return dc;
     }
@@ -108,11 +108,11 @@ uint64_t GetDC(uint64_t wnd) {
         uh_error(UERR_INVALID_WINDOW);
         return 0;
     }
-    return window_dc(wnd, 0);
+    return window_dc(wnd, 0, 0);
 }
 
-/* The frame is the compositor's: what of it is a program's to draw is the client area. */
-uint64_t GetWindowDC(uint64_t wnd) { return GetDC(wnd); }
+/* From the window's corner; of a top-level one the frame is the compositor's, and not seen. */
+uint64_t GetWindowDC(uint64_t wnd) { return user_is_window(wnd) ? window_dc(wnd, 0, 1) : GetDC(wnd); }
 
 int32_t ReleaseDC(uint64_t wnd, uint64_t dc) {
     (void)wnd;
@@ -120,7 +120,7 @@ int32_t ReleaseDC(uint64_t wnd, uint64_t dc) {
     return DeleteDC(dc) ? 1 : 0;
 }
 
-uint64_t uh_dc(uint64_t wnd, const urect_t *only) { return window_dc(wnd, only); }
+uint64_t uh_dc(uint64_t wnd, const urect_t *only) { return window_dc(wnd, only, 0); }
 void uh_dc_done(uint64_t wnd, uint64_t dc) { (void)ReleaseDC(wnd, dc); }
 void uh_screen_size(int32_t w, int32_t h) { vibeos_gdi_screen(w, h); }
 
@@ -272,10 +272,10 @@ ubool_t UnionRect(urect_t *to, const urect_t *a, const urect_t *b) {
 
 /* The text as it is drawn: & names the letter to underline, and is itself when doubled. */
 static uint32_t plain(wch *to, const wch *s, uint32_t n, uint32_t flags, uint32_t *mark) {
-    uint32_t k = 0, line = 0;
+    uint32_t k = 0, line = 0, i = 0;
 
     *mark = 0xFFFFFFFFu;
-    for (uint32_t i = 0; i < n; i++) {
+    while (i < n) {
         if (s[i] == '&' && !(flags & DT_NOPREFIX) && i + 1u < n) {
             i++;
             *mark = s[i] == '&' ? *mark : k;
@@ -294,6 +294,7 @@ static uint32_t plain(wch *to, const wch *s, uint32_t n, uint32_t flags, uint32_
         } else {
             to[k++] = s[i];
         }
+        i++;
     }
     return k;
 }

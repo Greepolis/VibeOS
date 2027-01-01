@@ -49,10 +49,12 @@ typedef struct win {
     uint32_t style, ex;
     urect_t r, client;           /* in the parent's client area; the desktop's is the screen */
     urect_t dirty, normal;
+    urect_t deco;                /* how much of the rectangle at each side is the compositor's to draw */
+    uscroll_t bar[2];
     wch *text;
     us_t *on;                    /* as the compositor has it, when it is top-level and shown */
     uint32_t text_len;
-    uint8_t wide, erase, need_size, destroying, painted_erase, through;
+    uint8_t wide, erase, need_size, destroying, painted_erase, through, frame;
     uint32_t extra_len;
     uint8_t extra[];
 } win_t;
@@ -61,7 +63,9 @@ typedef struct post {
     struct post *next;
     umsg_t m;
     int8_t key;                  /* the keyboard's own: 1 down, -1 up */
-    uint64_t top;                /* the mouse's own: the top-level window it was in */
+    uint64_t top;                /* the mouse's own: the top-level window it was in, */
+    uint32_t mouse;              /* and the message as it is for a client area */
+    uint64_t mouse_wp;
 } post_t;
 
 typedef struct sent {
@@ -560,6 +564,12 @@ static win_t *root_of(win_t *w) {
     return w;
 }
 
+/* The part of a window this program draws: all of a child, of any other what the compositor
+ * does not put round it. That is the picture of a top-level window. In the parent's coordinates. */
+static urect_t skin(const win_t *w) {
+    return (urect_t){w->r.left + w->deco.left, w->r.top + w->deco.top, w->r.right - w->deco.right, w->r.bottom - w->deco.bottom};
+}
+
 /* Where a window's client area (or, by `r`, its whole) starts on the screen. */
 static upoint_t origin(const win_t *w, int client) {
     upoint_t p = {0, 0};
@@ -635,6 +645,29 @@ ubool_t AdjustWindowRectEx(urect_t *r, uint32_t style, ubool_t menu, uint32_t ex
 
 ubool_t AdjustWindowRect(urect_t *r, uint32_t style, ubool_t menu) { return AdjustWindowRectEx(r, style, menu, 0); }
 
+/* What of a window a point of its client coordinates is in, as WM_NCHITTEST says it. */
+#define HIT_CLIENT 1u
+#define HIT_CORNER 4u
+#define HIT_HBAR   6u
+#define HIT_VBAR   7u
+#define HIT_BORDER 18u
+
+#define BAR_W 17
+
+static uint32_t bars_of(const win_t *w) {
+    return ((w->style & WS_HSCROLL) && w->r.bottom - w->client.bottom >= BAR_W ? 1u : 0u) |
+           ((w->style & WS_VSCROLL) && w->r.right - w->client.right >= BAR_W ? 2u : 0u);
+}
+
+static uint32_t hit(const win_t *w, upoint_t p) {
+    const int32_t cw = w->client.right - w->client.left, ch = w->client.bottom - w->client.top;
+    const uint32_t bars = bars_of(w);
+    const int right = (bars & 2u) && p.x >= cw && p.x < cw + BAR_W, below = (bars & 1u) && p.y >= ch && p.y < ch + BAR_W;
+
+    return p.x >= 0 && p.y >= 0 && p.x < cw && p.y < ch ? HIT_CLIENT : right && below ? HIT_CORNER :
+           right && p.y >= 0 && p.y < ch ? HIT_VBAR : below && p.x >= 0 && p.x < cw ? HIT_HBAR : HIT_BORDER;
+}
+
 /* ---- calling a window procedure ---------------------------------------------------------- */
 
 /* The messages whose lParam is a string: the two kinds of procedure are given their own. */
@@ -646,7 +679,7 @@ static int64_t call_converted(wndproc_t proc, int to_w, uint64_t wnd, uint32_t m
         wp = to_w ? to_wide((uint8_t)wp) : to_ansi((wch)wp);
         return proc(wnd, msg, wp, lp);
     }
-    if (msg == WM_SETTEXT && s) {
+    if ((msg == WM_SETTEXT || msg == EM_REPLACESEL) && s) {
         void *t = to_w ? (void *)copy_text(s, 0) : (void *)narrow_text(s);
 
         r = t ? proc(wnd, msg, wp, (int64_t)(intptr_t)t) : 0;
@@ -665,6 +698,25 @@ static int64_t call_converted(wndproc_t proc, int to_w, uint64_t wnd, uint32_t m
         r = proc(wnd, msg, wp, (int64_t)(intptr_t)&c);
         uh_free(name);
         uh_free(cls);
+        return r;
+    }
+    if (msg == EM_GETLINE && s) {    /* as much as its first word says, and no zero after it */
+        const uint32_t cap = *(const uint16_t *)s;
+        uint16_t *t = uh_alloc((size_t)(cap + 1u) * sizeof(wch));
+
+        if (!t) {
+            return 0;
+        }
+        *t = (uint16_t)cap;
+        r = proc(wnd, msg, wp, (int64_t)(intptr_t)t);
+        for (uint32_t i = 0; i < cap && (int64_t)i < r; i++) {
+            if (to_w) {
+                ((char *)s)[i] = (char)to_ansi(t[i]);
+            } else {
+                ((wch *)s)[i] = to_wide(((const uint8_t *)(const void *)t)[i]);
+            }
+        }
+        uh_free(t);
         return r;
     }
     if (msg == WM_GETTEXT && s && wp) {
@@ -1162,8 +1214,17 @@ static void mouse_taken(const queue_t *q, post_t *p) {
     at = (upoint_t){p->m.pt.x - at.x, p->m.pt.y - at.y};
     w = held ? held : under(w, &at);
     if (w->q == q) {
+        const uint32_t what = held ? HIT_CLIENT : hit(w, at);
+
         p->m.wnd = w->self;
+        p->m.msg = p->mouse;
+        p->m.wp = p->mouse_wp;
         p->m.lp = point_lparam(at);
+        if (what != HIT_CLIENT) {    /* it is told where, and the place is the screen's */
+            p->m.msg = p->mouse - WM_MOUSEMOVE + WM_NCMOUSEMOVE;
+            p->m.wp = what | (p->mouse_wp & 0xFFFF0000u);
+            p->m.lp = point_lparam(p->m.pt);
+        }
     }
 }
 
@@ -1439,8 +1500,11 @@ static void add_dirty(win_t *w, const urect_t *r) {
 }
 
 static void dirty_all(win_t *w) {
+    const urect_t s = skin(w);
+
     add_dirty(w, NULL);
     w->erase = 1;
+    w->frame = s.left != w->client.left || s.top != w->client.top || s.right != w->client.right || s.bottom != w->client.bottom;
     for (w = w->child; w; w = w->next) {
         dirty_all(w);
     }
@@ -1575,7 +1639,7 @@ ubool_t RedrawWindow(uint64_t wnd, const urect_t *r, uint64_t region, uint32_t f
 
 uint64_t BeginPaint(uint64_t wnd, upaint_t *ps) {
     win_t *w = ps ? lock_win(wnd) : NULL;
-    int erase;
+    int erase, frame;
 
     if (!w) {
         return 0;
@@ -1583,9 +1647,14 @@ uint64_t BeginPaint(uint64_t wnd, upaint_t *ps) {
     *ps = (upaint_t){0};
     ps->paint = w->dirty;
     erase = w->erase;
+    frame = w->frame;
     w->dirty = (urect_t){0, 0, 0, 0};
-    w->erase = 0;
+    w->erase = w->frame = 0;
     uh_unlock();
+    if (frame) {
+        (void)SendMessageW(wnd, WM_NCPAINT, 1, 0);
+    }
+    uh_caret(wnd, 0);
     ps->dc = uh_dc(wnd, &ps->paint);
     ps->erase = erase && !SendMessageW(wnd, WM_ERASEBKGND, ps->dc, 0);
     return ps->dc;
@@ -1594,6 +1663,7 @@ uint64_t BeginPaint(uint64_t wnd, upaint_t *ps) {
 ubool_t EndPaint(uint64_t wnd, const upaint_t *ps) {
     if (ps) {
         uh_dc_done(wnd, ps->dc);
+        uh_caret(wnd, 1);
     }
     return 1;
 }
@@ -1604,7 +1674,8 @@ ubool_t EndPaint(uint64_t wnd, const upaint_t *ps) {
  * after anything that may change which it is, or its size. */
 static void on_screen(win_t *w) {
     const uint32_t size = w->style & (WS_MINIMIZE | WS_MAXIMIZE);
-    const int32_t cw = w->client.right - w->client.left, ch = w->client.bottom - w->client.top;
+    const urect_t s = skin(w);
+    const int32_t cw = s.right - s.left, ch = s.bottom - s.top;
 
     if (!w->parent || w->parent->self != USER_DESKTOP || !(w->style & WS_VISIBLE)) {
         us_free(w->on);
@@ -1634,7 +1705,7 @@ static urect_t moved(urect_t r, int32_t x, int32_t y) {
     return (urect_t){r.left + x, r.top + y, r.right + x, r.bottom + y};
 }
 
-int user_place(uint64_t wnd, uplace_t *p) {
+int user_place(uint64_t wnd, uplace_t *p, int whole) {
     win_t *w, *up, *c;
     uint32_t n = 0;
     int32_t x = 0, y = 0;
@@ -1659,12 +1730,17 @@ int user_place(uint64_t wnd, uplace_t *p) {
         uh_unlock();
         return 0;
     }
-    p->seen = (urect_t){0, 0, w->client.right - w->client.left, w->client.bottom - w->client.top};
+    /* Where the coordinates asked for begin, in those of its client area. */
+    const upoint_t from = whole ? (upoint_t){w->r.left - w->client.left, w->r.top - w->client.top} : (upoint_t){0, 0};
+
+    p->seen = moved(whole ? skin(w) : w->client, -w->client.left - from.x, -w->client.top - from.y);
     for (c = (w->style & WS_CLIPCHILDREN) ? w->child : NULL; c; c = c->next) {
         if (c->style & WS_VISIBLE) {
-            p->hidden[p->n++] = c->r;
+            p->hidden[p->n++] = moved(c->r, -from.x, -from.y);
         }
     }
+    x = from.x;
+    y = from.y;
     /* Up to the window of its own, whose client area the picture is. */
     for (up = w; up->parent && up->parent->self != USER_DESKTOP; up = up->parent) {
         x += up->client.left;
@@ -1677,8 +1753,8 @@ int user_place(uint64_t wnd, uplace_t *p) {
             }
         }
     }
-    p->x = x;
-    p->y = y;
+    p->x = x + up->client.left - skin(up).left;   /* the picture begins where what is ours does */
+    p->y = y + up->client.top - skin(up).top;
     p->canvas = us_canvas(up->on);
     uh_unlock();
     return p->canvas != NULL;
@@ -1694,10 +1770,10 @@ void user_drawn(uint64_t wnd, void *canvas, int keep) {
         canvas_t *now = us_canvas(up->on);
 
         if (now == canvas) {     /* a picture of another size is drawn again whole */
-            const upoint_t at = origin(w, 1), from = origin(up, 1);
-            const int32_t x = at.x - from.x, y = at.y - from.y;
+            const upoint_t at = origin(w, 1);
+            const urect_t from = skin(up), s = moved(skin(w), at.x - w->client.left - from.left, at.y - w->client.top - from.top);
 
-            us_touch(up->on, x, y, x + w->client.right - w->client.left, y + w->client.bottom - w->client.top);
+            us_touch(up->on, s.left, s.top, s.right, s.bottom);
         }
         canvas_put(now);
     }
@@ -1705,6 +1781,47 @@ void user_drawn(uint64_t wnd, void *canvas, int keep) {
         canvas_put(canvas);
     }
     uh_unlock();
+}
+
+int user_bar(uint64_t wnd, int which, uscroll_t *b, int put) {
+    win_t *w = lock_win(wnd);
+
+    if (!w) {
+        return 0;
+    }
+    *(put ? &w->bar[which] : b) = put ? *b : w->bar[which];
+    uh_unlock();
+    return 1;
+}
+
+uint32_t user_bars(uint64_t wnd, urect_t *client, urect_t bar[2]) {
+    win_t *w = lock_win(wnd);
+    uint32_t which;
+    urect_t c;
+
+    *client = bar[0] = bar[1] = (urect_t){0, 0, 0, 0};
+    if (!w) {
+        return 0;
+    }
+    c = *client = moved(w->client, -w->r.left, -w->r.top);
+    which = bars_of(w);
+    uh_unlock();
+    bar[0] = (urect_t){c.left, c.bottom, c.right, c.bottom + BAR_W};
+    bar[1] = (urect_t){c.right, c.top, c.right + BAR_W, c.bottom};
+    return which;
+}
+
+int user_restyle(uint64_t wnd, uint32_t bits, uint32_t on) {
+    win_t *w = lock_win(wnd);
+    int other;
+
+    if (!w) {
+        return 0;
+    }
+    other = (w->style & bits) != on;
+    w->style = (w->style & ~bits) | on;
+    uh_unlock();
+    return other;
 }
 
 upoint_t user_screen(void) {
@@ -1838,9 +1955,9 @@ static void screen_told(const sent_t *s) {
         const int32_t cw = (int32_t)(uint32_t)s->lp, ch = (int32_t)(s->lp >> 32);
 
         r = s->wp || !(w->style & WS_MAXIMIZE) ? w->r : w->normal;
-        if (cw && ch) {          /* the frame is what is around the client area now */
-            r.right = r.left + cw + (w->r.right - w->r.left) - (w->client.right - w->client.left);
-            r.bottom = r.top + ch + (w->r.bottom - w->r.top) - (w->client.bottom - w->client.top);
+        if (cw && ch) {          /* of what this program draws; the frame is round that */
+            r.right = r.left + cw + w->deco.left + w->deco.right;
+            r.bottom = r.top + ch + w->deco.top + w->deco.bottom;
         }
         if (s->wp && !(w->style & WS_MAXIMIZE)) {
             w->normal = w->r;
@@ -1917,20 +2034,21 @@ static void post_mouse(const win_t *w, uint32_t msg, uint64_t wp, upoint_t p) {
 
     if (post_to(q, w->self, msg, wp, point_lparam(p))) {
         (*end)->top = g_under;
+        (*end)->mouse = msg;
+        (*end)->mouse_wp = wp;
     }
 }
 
 void user_pointer(uint64_t wnd, int32_t x, int32_t y) {
     post_t *last, **at;
-    upoint_t o, p;
+    upoint_t p;
     win_t *w = wnd ? look(wnd) : NULL;
 
     g_under = wnd;
     if (!w || !w->q) {
         return;
     }
-    o = origin(w, 1);
-    g_cursor = w->q->last_pt = (upoint_t){o.x + x, o.y + y};
+    g_cursor = w->q->last_pt = (upoint_t){skin(w).left + x, skin(w).top + y};
     w = mouse_for(&p);
     if (!w) {
         return;
@@ -1940,7 +2058,7 @@ void user_pointer(uint64_t wnd, int32_t x, int32_t y) {
         last = *at;
     }
     if (last && last->m.msg == WM_MOUSEMOVE && last->m.wnd == w->self) {   /* only where it is now counts */
-        last->m.wp = g_buttons;
+        last->m.wp = last->mouse_wp = g_buttons;
         last->m.lp = point_lparam(p);
         last->m.pt = g_cursor;
         last->m.time = uh_now();
@@ -2067,7 +2185,12 @@ void user_key(uint32_t code, int down) {
 /* The client area the procedure leaves of `r`, in the same coordinates. */
 static urect_t ask_client(uint64_t wnd, urect_t r) {
     unccalc_t p = {{r, r, r}, NULL};
+    win_t *w = lock_win(wnd);
 
+    if (w) {                     /* one that does not leave it to DefWindowProc has no frame */
+        w->deco = (urect_t){0, 0, 0, 0};
+        uh_unlock();
+    }
     (void)SendMessageW(wnd, WM_NCCALCSIZE, 0, (int64_t)(intptr_t)&p);
     r = p.r[0];
     r.right = r.right < r.left ? r.left : r.right;
@@ -2159,6 +2282,8 @@ static win_t *new_win(uint32_t extra) {
             g_gen[i] = (uint16_t)(g_gen[i] % 0x7FFEu + 1u);
             w->self = ((uint64_t)g_gen[i] << 16) | i;
             w->extra_len = extra;
+            w->bar[0].max = w->bar[1].max = 100;
+            w->bar[0].held = w->bar[1].held = 0xFFu;
             g_win[i] = w;
             return w;
         }
@@ -3576,6 +3701,18 @@ static int64_t def_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int
             r->top += by.top;
             r->right -= by.right;
             r->bottom -= by.bottom;
+            if (!(w->style & WS_CHILD)) {
+                w->deco = by;
+                if ((w->ex & WS_EX_CLIENTEDGE) && !(w->style & WS_MINIMIZE)) {
+                    w->deco = (urect_t){by.left - 2, by.top - 2, by.right - 2, by.bottom - 2};
+                }
+            }
+            if (!(w->style & WS_MINIMIZE)) {   /* a bar there is no room for is not there */
+                const int32_t room = r->right - r->left, high = r->bottom - r->top;
+
+                r->right -= (w->style & WS_VSCROLL) && room >= BAR_W ? BAR_W : 0;
+                r->bottom -= (w->style & WS_HSCROLL) && high > BAR_W ? BAR_W : 0;
+            }
             r->right = r->right < r->left ? r->left : r->right;
             r->bottom = r->bottom < r->top ? r->top : r->bottom;
         }
@@ -3607,7 +3744,20 @@ static int64_t def_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int
     case WM_CTLCOLORMSGBOX: case WM_CTLCOLORMSGBOX + 1u: case WM_CTLCOLORMSGBOX + 2u: case WM_CTLCOLORMSGBOX + 3u:
     case WM_CTLCOLORMSGBOX + 4u: case WM_CTLCOLORMSGBOX + 5u: case WM_CTLCOLORMSGBOX + 6u:
         return (int64_t)uh_ctlcolor(msg, wp);
+    case WM_NCPAINT:
+        uh_frame(wnd);
+        return 0;
+    case WM_NCLBUTTONDOWN:
+    case WM_NCLBUTTONDOWN + 2u:      /* twice is twice */
+        if (wp == HIT_VBAR || wp == HIT_HBAR) {
+            (void)SendMessageW(wnd, WM_SYSCOMMAND, (wp == HIT_VBAR ? 0xF070u : 0xF080u) | wp, lp);
+        }
+        return 0;
     case WM_SYSCOMMAND:
+        if ((wp & 0xFFF0u) == 0xF070u || (wp & 0xFFF0u) == 0xF080u) {
+            uh_track(wnd, (uint32_t)wp & 0xFu, lp);
+            return 0;
+        }
         return def_command(wnd, wp);
     case WM_SYSKEYDOWN:
         if (wp == 0x73u && (lp & 0x20000000)) {   /* Alt and F4 */
@@ -3615,6 +3765,17 @@ static int64_t def_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int
         }
         return 0;
     case WM_NCHITTEST:
+        uh_lock();
+        w = look(wnd);
+        if (w) {
+            const upoint_t o = origin(w, 1), all = origin(w, 0), at = {(int16_t)lp, (int16_t)(lp >> 16)};
+
+            if (at.x >= all.x && at.y >= all.y && at.x < all.x + w->r.right - w->r.left && at.y < all.y + w->r.bottom - w->r.top) {
+                got = hit(w, (upoint_t){at.x - o.x, at.y - o.y});
+            }
+        }
+        uh_unlock();
+        return got;
     case WM_QUERYOPEN:
     case WM_QUERYENDSESSION:
     case WM_NCACTIVATE:

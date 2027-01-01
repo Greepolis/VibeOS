@@ -21,3 +21,31 @@
         a = (uint16_t)v;
 +++ new
         a = atom_add(w);
+
+### a press on a scroll bar is a press on the window
+--- old
+        const uint32_t what = held ? HIT_CLIENT : hit(w, at);
++++ new
+        const uint32_t what = HIT_CLIENT;
+
+### the client area is as large with a bar as without
+--- old
+                r->right -= (w->style & WS_VSCROLL) && room >= BAR_W ? BAR_W : 0;
++++ new
+                (void)room;
+
+### a border is not drawn
+--- old
+    if (frame) {
+        (void)SendMessageW(wnd, WM_NCPAINT, 1, 0);
+    }
++++ new
+    (void)frame;
+
+### a window's own bar is outside its picture
+--- old
+    const urect_t s = skin(w);
+    const int32_t cw = s.right - s.left, ch = s.bottom - s.top;
++++ new
+    const urect_t s = w->client;
+    const int32_t cw = s.right - s.left, ch = s.bottom - s.top;

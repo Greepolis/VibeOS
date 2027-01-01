@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The control one writes in (docs/abi/windows.md W9 step 4), broken; caught by the host test
+# vibeos-dialog-host.
+#
+# Target source: user/win/user32/edit.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/edit.c scripts/dev/cases/user32-edit.txt
+
+### the lines after a change stay where they were
+--- old
+        ok = line_add(&v, &n, &cap, (uint32_t)((int64_t)e->line[i] + delta));
++++ new
+        ok = line_add(&v, &n, &cap, e->line[i]);
+
+### a wrapped paragraph is laid out from its middle
+--- old
+a && !(e->line[a] >= 2u && is_break(e, e->line[a] - 2u)); a--) {
++++ new
+0; a--) {
+
+### a text that ends with a break has no line after it
+--- old
+                ok = ok && line_add(&v, &n, &cap, at);
++++ new
+
+### a line is broken in a word
+--- old
+        at += cut ? cut : fit ? fit : 1u;
++++ new
+        at += fit ? fit : 1u;
+
+### a word longer than the line is never broken
+--- old
+        at += cut ? cut : fit ? fit : 1u;
++++ new
+        at += cut ? cut : k;
+
+### half of a pair is a step
+--- old
+               at + 2u <= e->n && e->s[at] >= 0xD800u && e->s[at] < 0xDC00u ? at + 2u : at + 1u;
++++ new
+               at + 1u;
+
+### what is typed is undone a letter at a time
+--- old
+    if (e->undoable && !less && from == e->put + e->put_n) {
++++ new
+    if (0) {
+
+### what Backspace took is had back a letter of it
+--- old
+        copy(was + less, e->gone, e->gone_n);
+        e->gone_n += less;
++++ new
+        e->gone_n = less;
+
+### the limit holds a program
+--- old
+        put(e, (const wch *)(intptr_t)lp, n, wp != 0u, 0x7FFFFFFEu);
++++ new
+        put(e, (const wch *)(intptr_t)lp, n, wp != 0u, e->limit);
+
+### nobody is told that it is full
+--- old
+    if (over && IsWindow(wnd)) {
++++ new
+    if (0 && over && IsWindow(wnd)) {
+
+### a password can be copied
+--- old
+    wch *s = n && !e->star ? uh_alloc(
++++ new
+    wch *s = n ? uh_alloc(
+
+### a password is shown
+--- old
+    if (e->star) {
+        wch *star
++++ new
+    if (0) {
+        wch *star
+
+### one to be read can be written
+--- old
+        if (ro || (c < ' '
++++ new
+        if ((c < ' '
+
+### up and down forget where they came from
+--- old
+    if (e->want_x < 0) {             /* through a shorter line and out again at the same place */
++++ new
+    if (1) {
+
+### the caret leaves what is seen
+--- old
+    scroll_to(e, left, top);
+    caret(e);
++++ new
+    (void)left, (void)top;
+    caret(e);
+
+### what is chosen is blue without the focus
+--- old
+marked = e->focus || (style & ES_NOHIDESEL);
++++ new
+marked = 1;
+
+### its key in a dialog is the control's
+--- old
+        (m->wp == 9u || m->wp == 0x1Bu ||
++++ new
+        (m->wp == 0x1Bu ||
+
+### a new text can be undone into the old
+--- old
+    if (replace(e, 0, e->n, s, n, 0)) {
++++ new
+    if (replace(e, 0, e->n, s, n, 1)) {

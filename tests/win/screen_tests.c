@@ -183,9 +183,13 @@ static void offer(uint32_t name, const char *iface, uint32_t version) {
     say(2, 0, v, 3u + n);
 }
 
+/* What a compositor does with each request, by the kind of thing it is made to: `v` is its
+ * arguments as they came, and the numbers are the protocol's opcodes. Each CHECK is an error
+ * a real one answers by throwing the client out. */
 static void asked_for(uint32_t id, uint32_t op, const uint32_t *v, uint64_t shared) {
     thing_t *t = &g_id[id < IDS ? id : 0u];
 
+    /* Objects are made by the request that names their number: born() notes what each is. */
     switch (id == 1u ? T_DISPLAY : id == 2u ? T_REGISTRY : t->kind) {
     case T_DISPLAY:
         if (op == 1u) {
@@ -244,7 +248,7 @@ static void asked_for(uint32_t id, uint32_t op, const uint32_t *v, uint64_t shar
             gone(id);
         }
         break;
-    case T_SURFACE:
+    case T_SURFACE:                  /* destroy, attach, damage, frame, commit */
         if (op == 0u) {
             CHECK(g_id[t->up].kind != T_XSURFACE, "a surface goes after its role");
             free(t->px);
@@ -280,7 +284,7 @@ static void asked_for(uint32_t id, uint32_t op, const uint32_t *v, uint64_t shar
             t->acked = v[0];
         }
         break;
-    case T_TOPLEVEL:
+    case T_TOPLEVEL:                 /* asking for a state is answered by a configure */
         if (op == 0u) {
             gone(id);
         } else if (op == 1u) {
@@ -377,12 +381,15 @@ static int32_t g_told_w;
 void uh_screen_size(int32_t w, int32_t h) { g_told_w = w + h; }
 void uh_idle(void) {}
 uint64_t uh_ctlcolor(uint32_t msg, uint64_t dc) { (void)dc; return msg; }
+void uh_frame(uint64_t wnd) { (void)wnd; }
+void uh_caret(uint64_t wnd, int on) { (void)wnd, (void)on; }
+void uh_track(uint64_t wnd, uint32_t hit, int64_t lp) { (void)wnd, (void)hit, (void)lp; }
 
 uint64_t uh_dc(uint64_t wnd, const urect_t *only) {
     pen_t *d = calloc(1, sizeof(*d));
 
     d->only = only ? *only : (urect_t){-9999, -9999, 9999, 9999};
-    if (!user_place(wnd, &d->p)) {
+    if (!user_place(wnd, &d->p, 0)) {
         free(d);
         return 1;
     }

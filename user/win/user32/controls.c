@@ -321,6 +321,8 @@ static int inside(uint64_t wnd, int64_t lp) {
     return GetClientRect(wnd, &r) && x >= 0 && y >= 0 && x < r.right && y < r.bottom;
 }
 
+/* Every kind of button is this one: what it is asked depends on the kind, its state is kept
+ * in the window's extra bytes, and its parent hears of a click and not of what made it. */
 static int64_t button_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
     const uint32_t style = style_of(wnd), type = style & BS_TYPE, state = state_of(wnd);
     int64_t was;
@@ -361,13 +363,13 @@ static int64_t button_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) 
         return 0;
     case WM_GETFONT:
         return GetWindowLongPtrW(wnd, AT_FONT);
-    case WM_SETFOCUS:
+    case WM_SETFOCUS:                /* said only where it was asked for */
         set_state(wnd, 0, BST_FOCUS);
         if (style & BS_NOTIFY) {
             (void)tell_parent(wnd, BN_SETFOCUS);
         }
         return 0;
-    case WM_KILLFOCUS:
+    case WM_KILLFOCUS:               /* one held down is let go, and that is no click */
         set_state(wnd, BST_FOCUS | BST_PUSHED | BY_KEY | BY_MOUSE, 0);
         if (state & BY_MOUSE) {
             (void)ReleaseCapture();
@@ -589,5 +591,5 @@ int controls_start(void) {
             return 0;
         }
     }
-    return 1;
+    return scroll_start() && edit_start();
 }

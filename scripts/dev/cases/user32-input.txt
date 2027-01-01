@@ -37,7 +37,7 @@
 
 ### the user's size is the whole window's
 --- old
-            r.right = r.left + cw + (w->r.right - w->r.left) - (w->client.right - w->client.left);
+            r.right = r.left + cw + w->deco.left + w->deco.right;
 +++ new
             r.right = r.left + cw;
 
@@ -107,6 +107,6 @@
 
 ### the last thing a context drew is nobody's to show
 --- old
-            us_touch(up->on, x, y, x + w->client.right - w->client.left, y + w->client.bottom - w->client.top);
+            us_touch(up->on, s.left, s.top, s.right, s.bottom);
 +++ new
-            us_touch(up->on, x, y, x + 1, y + 1);
+            us_touch(up->on, s.left, s.top, s.left + 1, s.top + 1);

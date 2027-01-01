@@ -121,7 +121,12 @@ _Static_assert(sizeof(uclass_t) == 72 && sizeof(uclassex_t) == 80 && sizeof(umsg
 #define WM_NCDESTROY         0x0082u
 #define WM_NCCALCSIZE        0x0083u
 #define WM_NCHITTEST         0x0084u
+#define WM_NCPAINT           0x0085u
+#define WM_NCMOUSEMOVE       0x00A0u
+#define WM_NCLBUTTONDOWN     0x00A1u
 #define WM_NCACTIVATE        0x0086u
+#define EM_REPLACESEL        0x00C2u
+#define EM_GETLINE           0x00C4u
 #define WM_KEYDOWN           0x0100u
 #define WM_CHAR              0x0102u
 #define WM_SYSKEYDOWN        0x0104u
@@ -151,6 +156,8 @@ _Static_assert(sizeof(uclass_t) == 72 && sizeof(uclassex_t) == 80 && sizeof(umsg
 #define WS_CAPTION     0x00C00000u   /* border and dialogue frame together */
 #define WS_BORDER      0x00800000u
 #define WS_DLGFRAME    0x00400000u
+#define WS_VSCROLL     0x00200000u
+#define WS_HSCROLL     0x00100000u
 #define WS_THICKFRAME  0x00040000u
 #define WS_EX_DLGMODALFRAME  0x00000001u
 #define WS_EX_NOPARENTNOTIFY 0x00000004u
@@ -199,6 +206,9 @@ uint64_t uh_dc(uint64_t wnd, const urect_t *only);   /* to draw there, and no fu
 void uh_dc_done(uint64_t wnd, uint64_t dc);
 int uh_erase(uint64_t wnd, uint64_t dc, uint64_t brush);   /* the client area, with a class's brush */
 uint64_t uh_ctlcolor(uint32_t msg, uint64_t dc);   /* what DefWindowProc says of a control's colours */
+void uh_caret(uint64_t wnd, int on); /* out of the way while that is painted, and back */
+void uh_frame(uint64_t wnd);         /* its border and its scroll bars, drawn */
+void uh_track(uint64_t wnd, uint32_t hit, int64_t lp);   /* pressed on a scroll bar: until it is let go */
 void uh_screen_size(int32_t w, int32_t h);
 void uh_idle(void);                  /* this thread is about to wait: what it drew is to be seen */
 
@@ -222,7 +232,14 @@ typedef struct {
     urect_t seen, *hidden;
     uint32_t n;
 } uplace_t;
-int user_place(uint64_t wnd, uplace_t *p);
+int user_place(uint64_t wnd, uplace_t *p, int whole);   /* whole: the window's own coordinates, with its border and bars */
+
+/* A scroll bar: as SCROLLINFO has it, what of it is held down - 0xFF is nothing - and where
+ * the thumb is meanwhile. 0 is the horizontal one, 1 the vertical; a control has one of them. */
+typedef struct { int32_t min, max, page, pos, track; uint8_t held, off; } uscroll_t;
+int user_bar(uint64_t wnd, int which, uscroll_t *b, int put);
+uint32_t user_bars(uint64_t wnd, urect_t *client, urect_t bar[2]);   /* in the window's coordinates; which there are */
+int user_restyle(uint64_t wnd, uint32_t bits, uint32_t on);          /* unannounced; whether that changed anything */
 void user_drawn(uint64_t wnd, void *canvas, int keep);   /* show it, and give the picture back */
 
 #endif

@@ -31,7 +31,7 @@ x11 is built with tests/linux/x11_pattern.c for its client: labwc starts Xwaylan
 connects, and its window and title are looked for in the same way.
 
 windows is built with user/win/desk/desk.c for its client: its picture, a text in it that gdi32
-wrote and its title are looked for, then it is typed to, clicked, closed by its frame's
+wrote and its title are looked for, then it is typed to, clicked, written in, closed by its frame's
 key and answered when it asks whether to, and has to say that it heard of each.
 
 The other two boot the image with seatd and the compositor, which starts tests/linux/wl_pattern.c.
@@ -278,7 +278,7 @@ def image(build, where, name, tmp, built, client):
         put(tree, "etc/giano/services", "sh /usr/bin/sh 0 1 /trial/run.sh\n")
     if client == "desk.exe":
         shutil.copyfile(os.path.join(build, "win", client), os.path.join(trial, client))
-        os.chmod(os.path.join(trial, client), 0o700)      # root's, who starts it
+        os.chmod(os.path.join(trial, client), 0o700)  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
     else:
         subprocess.run(["musl-gcc", "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-o",
                         os.path.join(trial, client), os.path.join(REPO, "tests", "linux", client + ".c")],
@@ -379,6 +379,11 @@ def use_it(m, asked):
         m.monitor.sendall(b"%s\n" % c.encode())
         time.sleep(0.3)
     m.expect("WIN_CLICK 5", 20)
+    for k in ("shift-o", "k", "backspace", "n"):    # into an edit control, which has the focus now
+        m.monitor.sendall(b"sendkey %s\n" % k.encode())
+        time.sleep(0.3)
+    m.expect("WIN_EDIT 2 k", 20)
+    m.expect("WIN_EDIT 2 n", 20)
     m.monitor.sendall(b"sendkey alt-f4\n")
     m.expect("WIN_ASKS", 20)
     shoot(m, asked)                                # a message box, which is a dialog of user32's

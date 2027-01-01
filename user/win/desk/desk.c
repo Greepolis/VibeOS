@@ -37,6 +37,7 @@ static LRESULT CALLBACK button(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_LBUTTONDOWN:
         say("WIN_CLICK %d\n", GetDlgCtrlID(w), 0);
+        SetFocus(GetDlgItem(GetParent(w), 6));    /* what is typed from here on goes there */
         return 0;
     default:
         return DefWindowProcA(w, msg, wp, lp);
@@ -96,6 +97,14 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             say("WIN_CHAR %c\n", (int)wp, 0);
         }
         return 0;
+    case WM_COMMAND:
+        if (LOWORD(wp) == 6 && HIWORD(wp) == EN_CHANGE) {
+            char s[20];
+
+            n = GetWindowTextA((HWND)lp, s, sizeof(s));
+            say("WIN_EDIT %d %c\n", n, n ? s[n - 1] : '-');
+        }
+        return 0;
     case WM_LBUTTONDOWN:
         say("WIN_DOWN %d,%d\n", (short)LOWORD(lp), (short)HIWORD(lp));
         return 0;
@@ -140,6 +149,7 @@ void desk_start(void) {
     w = CreateWindowExA(0, "GianoDesk", "Giano Win", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
                         r.right - r.left, r.bottom - r.top, NULL, NULL, c.hInstance, NULL);
     CreateWindowExA(0, "GianoButton", "", WS_CHILD | WS_VISIBLE, 220, 200, 200, 80, w, (HMENU)5, c.hInstance, NULL);
+    CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 220, 290, 200, 24, w, (HMENU)6, c.hInstance, NULL);
     ShowWindow(w, SW_SHOWDEFAULT);
     UpdateWindow(w);
     while (GetMessageA(&m, NULL, 0, 0) > 0) {

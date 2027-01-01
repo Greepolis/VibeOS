@@ -70,6 +70,28 @@ int32_t FrameRect(uint64_t dc, const urect_t *r, uint64_t brush);
 ubool_t DrawFocusRect(uint64_t dc, const urect_t *r);
 int32_t DrawTextW(uint64_t dc, const wch *s, int32_t count, urect_t *r, uint32_t flags);
 
+ubool_t InflateRect(urect_t *r, int32_t x, int32_t y);
+ubool_t OffsetRect(urect_t *r, int32_t x, int32_t y);
+ubool_t IntersectRect(urect_t *to, const urect_t *a, const urect_t *b);
+ubool_t IsRectEmpty(const urect_t *r);
+ubool_t SetRectEmpty(urect_t *r);
+uint64_t GetWindowDC(uint64_t wnd);
+ubool_t GetUpdateRect(uint64_t wnd, urect_t *r, ubool_t erase);
+uint64_t SetTimer(uint64_t wnd, uint64_t id, uint32_t ms, timerproc_t proc);
+ubool_t KillTimer(uint64_t wnd, uint64_t id);
+
+/* scroll.c and caret.c */
+typedef struct { uint32_t size, mask; int32_t min, max; uint32_t page; int32_t pos, track; } uscrollinfo_t;
+_Static_assert(sizeof(uscrollinfo_t) == 28, "SCROLLINFO");
+int32_t SetScrollInfo(uint64_t wnd, int32_t bar, const uscrollinfo_t *s, ubool_t draw);
+ubool_t GetScrollInfo(uint64_t wnd, int32_t bar, uscrollinfo_t *s);
+ubool_t CreateCaret(uint64_t wnd, uint64_t bitmap, int32_t w, int32_t h);
+ubool_t DestroyCaret(void);
+ubool_t SetCaretPos(int32_t x, int32_t y);
+ubool_t HideCaret(uint64_t wnd);
+ubool_t ShowCaret(uint64_t wnd);
+ubool_t MessageBeep(uint32_t type);
+
 /* dialog.c */
 uint64_t GetNextDlgTabItem(uint64_t dlg, uint64_t ctl, ubool_t back);
 uint64_t GetNextDlgGroupItem(uint64_t dlg, uint64_t ctl, ubool_t back);
@@ -98,6 +120,7 @@ extern int32_t SetBkMode(uint64_t dc, int32_t mode), SaveDC(uint64_t dc), GetObj
 #define WM_CTLCOLORBTN    0x0135u
 #define WM_CTLCOLORDLG    0x0136u
 #define WM_CTLCOLORSTATIC 0x0138u
+#define WM_CTLCOLORSCROLLBAR 0x0137u
 #define WM_LBUTTONUP      0x0202u
 #define WM_LBUTTONDBLCLK  0x0203u
 
@@ -148,6 +171,8 @@ typedef struct {
 } udrawitem_t;   /* DRAWITEMSTRUCT */
 _Static_assert(sizeof(udrawitem_t) == 64 && offsetof(udrawitem_t, wnd) == 24, "Windows' layout");
 
+int scroll_start(void);              /* scroll.c's class, for controls_start */
+int edit_start(void);
 int controls_start(void);            /* registers the classes there are always; once, after user_start */
 wch *user_text(uint64_t wnd);        /* a window's text, the caller's to uh_free; null when there is no memory */
 const void *uh_resource(uint64_t inst, uint32_t type, const void *name, int wide);   /* in a program's image, or null */
