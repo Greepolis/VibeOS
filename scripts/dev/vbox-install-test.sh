@@ -124,7 +124,7 @@ boot() {
 L="$W/install-serial.log"
 if [ -n "$GUIDED" ]; then
     start || fail startvm
-    answer "$L" "Enter alone for 1. " "" && answer "$L" "Install on which one? " 1 && answer "$L" "Password for root: " correcthorse &&
+    answer "$L" "Press T to answer as text" t && answer "$L" "Enter alone for 1. " "" && answer "$L" "Install on which one? " 1 && answer "$L" "Password for root: " correcthorse &&
         answer "$L" "Again: " correcthorse && answer "$L" "Name: " anna &&
         answer "$L" "Password for anna: " batterystaple && answer "$L" "Again: " batterystaple &&
         answer "$L" "Computer: " "" && answer "$L" "City (Enter alone for Rome): " "" &&

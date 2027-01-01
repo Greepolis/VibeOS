@@ -3,13 +3,16 @@
 """The guided installation, answered on the keyboard in QEMU
 (docs/filesystems/hierarchy/f4.md step 3).
 
-    guided-install-test.py <build dir>
+    guided-install-test.py <build dir> [--screen [--shots=<directory>]]
 
 A machine starts from an install medium with a blank disk beside it. The
 questions are answered, wrong disk name first: that must write nothing. Then the
 installation runs, the machine restarts itself, and the installed disk alone has
 the user who was asked for, with their password, their home and their id. Both
 disks are files in a temporary directory. setup-test.py is the questions alone.
+
+The questions are answered as text, or with --screen as the pages they are on the
+screen, one of them with the mouse; --shots keeps a picture of each.
 """
 import importlib.util
 import os
@@ -27,7 +30,58 @@ ROOT_PASSWORD, USER, USER_PASSWORD, COMPUTER = "correcthorse", "anna", "batterys
 TARGET_MB = 3072
 
 
+class OnScreen:
+    """The pages, each announced on the serial line by its title."""
+    def __init__(self, m, tmp, shots):
+        self.m, self.tmp, self.shots, self.n = m, tmp, shots, 0
+        self.w = self.h = 0
+
+    def picture(self, title):
+        """The screen's size, and the page kept if asked."""
+        self.n += 1
+        path = os.path.join(self.shots or self.tmp, "%02d-%s.ppm" % (self.n, "".join(c for c in title if c.isalnum())))
+        time.sleep(1)
+        self.m.monitor.sendall(b"screendump %s\n" % path.encode())
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            self.m.pump()
+            if os.path.exists(path):
+                with open(path, "rb") as f:
+                    head = f.read(15).split()
+                if len(head) >= 3 and os.path.getsize(path) >= int(head[1]) * int(head[2]) * 3:
+                    self.w, self.h = int(head[1]), int(head[2])
+                    return
+            time.sleep(0.1)
+        raise RuntimeError("no picture of the screen")
+
+    def page(self, title, keys):
+        self.m.expect("[%s]\n" % title)
+        if self.shots or not self.w:
+            self.picture(title)
+        self.m.type(keys)
+
+    def next(self):
+        """The button, with the mouse: from under the card to its right corner (window.c)."""
+        x, y = self.w // 2 + 360 - 32 - 52, self.h // 2 - 125 + 400 - 36
+        for s in ("mouse_move %d %d" % (x - self.w // 2, y - (self.h - 60)), "mouse_button 1", "mouse_button 0"):
+            self.m.monitor.sendall(s.encode() + b"\n")
+            time.sleep(0.5)
+            self.m.pump()
+
+    def answer(self):
+        self.page("The keyboard", "1\n")
+        self.page("The disk", "")
+        self.next()
+        self.page("The administrator", ROOT_PASSWORD + "\n" + ROOT_PASSWORD + "\n")
+        self.page("Your user", "\n".join((USER, USER_PASSWORD, USER_PASSWORD, "")))
+        self.page("This computer", "\x15" + COMPUTER + "\n")
+        self.page("The time zone", "\x15new york\n")
+        self.page("Summary", "vda\n")
+
+
 def answer(m, last):
+    m.expect("Press T to answer as text")
+    m.type("t")
     m.expect("Enter alone for 1. ")
     m.type("\n")
     m.expect("Install on which one? ")
@@ -48,7 +102,7 @@ def answer(m, last):
     m.type(last + "\n")
 
 
-def test(build, tmp):
+def test(build, tmp, screen, shots):
     live, target = os.path.join(tmp, "live.img"), os.path.join(tmp, "target.img")
     subprocess.run([sys.executable, os.path.join(HERE, "..", "make-install-image.py"),
                     os.path.join(build, "artifacts", "efi_root"), live], check=True)
@@ -56,19 +110,29 @@ def test(build, tmp):
         f.truncate(TARGET_MB << 20)
     m = first.Machine(live, tmp, more=(target,))
     try:
-        answer(m, "vda")
+        pages = OnScreen(m, tmp, shots) if screen else None
+        if pages:
+            pages.answer()
+        else:
+            answer(m, "vda")
         m.expect("Nothing was written.")
         with open(target, "rb") as f:
             if any(f.read(1 << 20)):
                 raise RuntimeError("the disk was written before it was named")
-        answer(m, "vdb")
+        if pages:
+            m.type("vdb\n")
+        else:
+            answer(m, "vdb")
         done, at = "Giano OS is installed.", m.at
         end = time.monotonic() + 400
         while done not in m.text[at:] and "The installation failed" not in m.text[at:] and time.monotonic() < end:
             m.pump()
             time.sleep(0.05)
+        if pages:
+            pages.picture("end")
         m.expect(done, 5)
-        m.expect("press Enter to restart. ")
+        if not pages:
+            m.expect("press Enter to restart. ")
         m.type("\n")
         m.expect("[POWER] restart\n")
     finally:
@@ -124,12 +188,14 @@ def test(build, tmp):
 
 
 def main():
-    if len(sys.argv) != 2:
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    shots = "".join(a[8:] for a in sys.argv if a.startswith("--shots="))
+    if len(args) != 1:
         print(__doc__.strip().splitlines()[3].strip())
         return 2
     with tempfile.TemporaryDirectory(prefix="giano-guided-") as tmp:
         try:
-            test(sys.argv[1], tmp)
+            test(args[0], tmp, "--screen" in sys.argv, shots)
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
             print("guided-install=FAILED %s" % e)
             return 1

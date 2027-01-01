@@ -57,7 +57,7 @@ are for:
 | `verify-boot-keep.sh [dir]` | The same, keeping each case's serial log as `.boot-evidence/sab-<n>.log` - the log of a case that went red for the wrong reason is the one to read. |
 | `verify-host.sh [dir]` | The host suite and short runs of the memory-manager, GUI and file-lock tortures. |
 | `verify-bootloader.sh [dir]` | The loader's host tests alone: the verifier for a sabotage case in `boot/`. |
-| `setup-test.py` | The guided installation's questions through a pseudo-terminal, on the host, with files for disks. Three seconds. `verify-setup.sh` is the same for a sabotage case. |
+| `setup-test.py` | The guided installation's questions through a pseudo-terminal, on the host, with files for disks, and as pages on a screen that is a file. Ten seconds. `verify-setup.sh` is the same for a sabotage case. |
 | `verify-tree-test.py` | `giano-verify` on the host, against a tree signed and then spoiled one thing at a time. Two seconds; `verify-setup.sh verify-tree-test` for a sabotage case. |
 | `guided-install-test.py <dir>` | The guided installation answered on the keyboard in QEMU, then a login as the user it made. Needs e2fsprogs in the image (`corpus-build.sh`). Two minutes. |
 | `install-boot-test.py <dir>` | Install onto a blank disk in QEMU, boot it, give it a second system that does not work and see the machine come back. Two minutes and a half. `verify-install-boot.sh` is the same for a sabotage case. |

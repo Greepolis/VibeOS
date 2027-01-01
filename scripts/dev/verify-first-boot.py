@@ -27,7 +27,7 @@ PASSWORD = "firstboot1"
 # QEMU's sendkey names keys by where they are on a US keyboard, and the
 # machine's keyboard is Italian since 2026-11-25: '-' is the key a US
 # keyboard calls slash. Letters and digits are where they were.
-KEYS = {" ": "spc", "\n": "ret", "-": "slash", ">": "shift-less", "/": "shift-7", ".": "dot", "=": "shift-0"}
+KEYS = {" ": "spc", "\n": "ret", "-": "slash", ">": "shift-less", "/": "shift-7", ".": "dot", "=": "shift-0", "\x15": "ctrl-u"}
 KEYS.update((c, "shift-" + c.lower()) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 

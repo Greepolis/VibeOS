@@ -853,12 +853,17 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
 
         # giano-setup (docs/filesystems/hierarchy/f4.md step 3): the guided
         # installation's questions, which are login's too.
-        set(VIBEOS_SETUP_SRC "${CMAKE_CURRENT_SOURCE_DIR}/user/setup/giano_setup.c" "${CMAKE_CURRENT_SOURCE_DIR}/user/login/ask.c")
+        set(VIBEOS_SETUP_SRC "${CMAKE_CURRENT_SOURCE_DIR}/user/setup/giano_setup.c" "${CMAKE_CURRENT_SOURCE_DIR}/user/setup/window.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/user/login/ask.c" "${CMAKE_CURRENT_SOURCE_DIR}/user/login/screen.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/user/login/picture.c" "${CMAKE_CURRENT_SOURCE_DIR}/kernel/io/font.c")
         set(VIBEOS_SETUP_BIN "${CMAKE_BINARY_DIR}/musl_setup")
         add_custom_command(
             OUTPUT "${VIBEOS_SETUP_BIN}"
-            COMMAND "${VIBEOS_MUSL_GCC}" -static -O2 -o "${VIBEOS_SETUP_BIN}" ${VIBEOS_SETUP_SRC}
-            DEPENDS ${VIBEOS_SETUP_SRC} "${VIBEOS_ASK_H}"
+            COMMAND "${VIBEOS_MUSL_GCC}" -static -O2 -Wall -Wextra "-I${CMAKE_CURRENT_SOURCE_DIR}/include"
+                -idirafter /usr/include -idirafter /usr/include/x86_64-linux-gnu -o "${VIBEOS_SETUP_BIN}" ${VIBEOS_SETUP_SRC}
+            DEPENDS ${VIBEOS_SETUP_SRC} "${VIBEOS_ASK_H}" "${CMAKE_CURRENT_SOURCE_DIR}/user/setup/window.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/user/login/screen.h" "${CMAKE_CURRENT_SOURCE_DIR}/user/login/picture.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/kernel/io/font_data.h"
             COMMENT "Building giano-setup as a static Linux binary"
             VERBATIM
         )

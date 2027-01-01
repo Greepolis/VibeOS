@@ -45,6 +45,14 @@ static void show(int x, int y, int w, int h) {
     (void)ioctl(g_card, DRM_IOCTL_MODE_DIRTYFB, &d);
 }
 
+const picture_t *screen_picture(void) {
+    return &g_pic;
+}
+
+void screen_show(int x, int y, int w, int h) {
+    show(x, y, w, h);
+}
+
 static int left(void) {
     return (g_pic.w - CARD_W) / 2;
 }

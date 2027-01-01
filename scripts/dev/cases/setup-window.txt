@@ -1,0 +1,53 @@
+# The guided installation's pages on the screen (user/setup/window.c), driven by
+# setup-test.py through a screen that is a file and a mouse that is a pipe.
+#
+# Target source: user/setup/window.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-setup.sh" python3 scripts/dev/sabotage.py user/setup/window.c scripts/dev/cases/setup-window.txt build-gcc-Release
+
+### a password is drawn as it is typed
+--- old
+    if (f->secret) {
+        for (i = 0;
++++ new
+    if (0) {
+        for (i = 0;
+
+### the list's rows do not hear the mouse
+--- old
+            p->pick = g_first_row + i;
++++ new
+
+### the button does not hear it
+--- old
+        return WINDOW_NEXT;
+    }
+    return p->back
++++ new
+    }
+    return p->back
+
+### a button is pressed when it is let go too
+--- old
+            down = e.value == 1;
++++ new
+            down = 1;
+
+### an arrow is typed
+--- old
+        return c == 'A' ? K_UP : c == 'B' ? K_DOWN : c == 'Z' ? K_BACKWARD : K_NONE;
++++ new
+        return c;
+
+### a page does not say what was wrong
+--- old
+    if (p->wrong) {
+        snprintf(said, sizeof(said), "%s\n", p->wrong);
+        ask_say(said);
+    }
++++ new
+
+### T is not heard
+--- old
+    if (p->text_key && (k == 't' || k == 'T')) {
++++ new
+    if (0) {

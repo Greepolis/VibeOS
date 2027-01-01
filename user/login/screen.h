@@ -6,9 +6,15 @@
 
 #include <stddef.h>
 
+#include "picture.h"
+
 /* The screen taken: 1, or 0 where there is none to draw on and the terminal is all. */
 int screen_open(void);
 void screen_close(void);
+/* Its pixels, and a part of them that was drawn on put on the screen: for who draws
+ * pages of its own (user/setup/window.c). */
+const picture_t *screen_picture(void);
+void screen_show(int x, int y, int w, int h);
 /* A form of two fields, the first being asked. `message` is drawn in red. */
 void screen_form(const char *title, const char *label0, const char *label1, const char *message);
 /* Field `n` of it, asked for with `prompt` on the terminal; a secret is drawn as dots.

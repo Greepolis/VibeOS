@@ -94,9 +94,9 @@ n[2] >= 'a' && n[2] <= 'z';
 
 ### the keyboard changes only in the installed system
 --- old
-    if (fd < 0 || write(fd, keymap, strlen(keymap)) < 0) {
+    const int ok = fd >= 0 && write(fd, keymap, strlen(keymap)) >= 0;
 +++ new
-    if (fd < 0) {
+    const int ok = fd >= 0;
 
 ### a city there is no zone for is taken as it is typed
 --- old
@@ -117,3 +117,20 @@ strchr(line, '\t')
     if (zone[0] && !put("zone", text, 0644)) {
 +++ new
     if (0) {
+
+### the screen's summary takes any name
+--- old
+    if (r == WINDOW_NEXT && strcmp(typed, a->disk.name) != 0) {
++++ new
+    if (0) {
+
+### a system that is put back is asked for new accounts
+--- old
+           : keeps ? 0
++++ new
+           : keeps > 1 ? 0
+
+### the screen takes two passwords that differ
+--- old
+                 : strcmp(one, two) != 0      ? "The two passwords differ."
++++ new

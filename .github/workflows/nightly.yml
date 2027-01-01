@@ -1233,6 +1233,7 @@ jobs:
           set -euo pipefail
           python3 scripts/dev/install-boot-test.py build
           python3 scripts/dev/guided-install-test.py build
+          python3 scripts/dev/guided-install-test.py build --screen
           python3 scripts/dev/update-boot-test.py build
           python3 scripts/dev/reinstall-boot-test.py build
 
