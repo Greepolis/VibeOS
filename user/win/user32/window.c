@@ -1462,6 +1462,28 @@ static int64_t dispatch(const umsg_t *m, int wide) {
 int64_t DispatchMessageA(const umsg_t *m) { return dispatch(m, 0); }
 int64_t DispatchMessageW(const umsg_t *m) { return dispatch(m, 1); }
 
+/* What was posted last goes before the keys and the mouse that wait: in Windows those are
+ * taken when nothing posted is left. Behind them, a letter typed in a hurry came after the
+ * arrow or the Escape that followed it. Under the lock. */
+static void before_input(queue_t *q) {
+    post_t **at = &q->post, **last, *p;
+
+    while (*at && !((*at)->m.msg >= WM_MOUSEMOVE && (*at)->m.msg <= WM_MOUSEHWHEEL) && (*at)->m.msg != WM_KEYDOWN &&
+           (*at)->m.msg != WM_KEYUP && (*at)->m.msg != WM_SYSKEYDOWN && (*at)->m.msg != WM_SYSKEYUP) {
+        at = &(*at)->next;
+    }
+    if (!*at || !(*at)->next) {
+        return;
+    }
+    for (last = at; (*last)->next; last = &(*last)->next) {
+    }
+    p = *last;
+    *last = NULL;
+    q->post_end = last;
+    p->next = *at;
+    *at = p;
+}
+
 /* A key that makes a character posts it behind itself. */
 ubool_t TranslateMessage(const umsg_t *m) {
     uint32_t held = 0;
@@ -1480,8 +1502,8 @@ ubool_t TranslateMessage(const umsg_t *m) {
         held |= (q->keys[0x10] & 0x80u) ? CON_SHIFT : 0u;
         held |= (q->keys[0x11] & 0x80u) ? CON_LEFT_CTRL : 0u;
         c = con_char_of_key((uint16_t)m->wp, held, q->keys[0x14] & 1u);
-        if (c) {
-            (void)post_to(q, m->wnd, m->msg == WM_KEYDOWN ? WM_CHAR : WM_SYSCHAR, c, m->lp);
+        if (c && post_to(q, m->wnd, m->msg == WM_KEYDOWN ? WM_CHAR : WM_SYSCHAR, c, m->lp)) {
+            before_input(q);
         }
     }
     uh_unlock();

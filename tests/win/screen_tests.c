@@ -847,6 +847,26 @@ static void keys(void) {
     h = heard(g_kid, WM_KEYUP);
     CHECK(h && h->wp == 0x10u && ((uint64_t)h->lp >> 30 & 3u) == 3u && GetKeyState(0x10) >= 0, "up again");
     g_n = 0;
+    key(30, 1);                      /* typed faster than the program takes it */
+    key(30, 0);
+    key(103, 1);
+    key(103, 0);
+    key(48, 1);
+    key(48, 0);
+    run();
+    {
+        char order[9];
+        uint32_t k = 0;
+
+        for (uint32_t i = 0; i < g_n && k < 8u; i++) {
+            if (g_heard[i].msg == WM_KEYDOWN || g_heard[i].msg == WM_CHAR) {
+                order[k++] = g_heard[i].msg == WM_CHAR ? (char)g_heard[i].wp : '.';
+            }
+        }
+        order[k] = 0;
+        CHECK(!strcmp(order, ".a..b"), "each letter before the key after it: %s", order);
+    }
+    g_n = 0;
     key(103, 1);
     key(103, 0);
     key(56, 1);
