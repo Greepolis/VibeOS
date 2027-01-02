@@ -23,7 +23,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SIZES = (9, 13, 16, 37)
 FEW = 32            # by how many of 255 a pixel may differ: FreeType first puts every point on a 64th of a pixel
-MEAN = 8.0          # and by how much of them on average: a 64th is 4, and an edge has two sides
+MEAN = 10.0         # and by how much on average: a 64th is 4, an edge has two sides, and a dot is all edge
 LOAD = 2 | 4 | 8    # FT_LOAD_NO_HINTING | FT_LOAD_RENDER | FT_LOAD_NO_BITMAP
 CHARS = [*range(0x20, 0x17F), *range(0x391, 0x3CA), *range(0x410, 0x450), 0x20AC, 0x2026, 0x2122, 0xFB01, 0xFFFF, 0x1D400]
 

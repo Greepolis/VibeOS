@@ -1116,7 +1116,11 @@ jobs:
       - name: Install Dependencies
         timeout-minutes: 30
         run: |
-          bash scripts/dev/ci-apt.sh ninja-build build-essential musl-tools busybox-static qemu-system-x86 qemu-utils e2fsprogs ovmf mtools gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 pkgconf gperf bison flex
+          bash scripts/dev/ci-apt.sh ninja-build build-essential musl-tools busybox-static qemu-system-x86 qemu-utils e2fsprogs ovmf mtools gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 pkgconf gperf bison flex fonts-liberation libfreetype6
+
+      # Somebody else's fonts through somebody else's reader: it must not pass by being absent.
+      - name: Compare Windows programs' TrueType with FreeType's
+        run: python3 scripts/dev/ttf-oracle.py | tee /dev/stderr | grep -q '^ttf=ok'
 
       - name: Build the boot image
         run: |
