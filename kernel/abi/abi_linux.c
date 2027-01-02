@@ -187,7 +187,7 @@ static const vibeos_row_t *linux_lookup(uint64_t nr) {
 /* Const, so it needs no lock: nothing writes it after link time. (The linker
  * files a const struct that holds a function pointer under initialised data,
  * and check-subsystem.py, which reads that, wants the discipline stated.) */
-static const vibeos_abi_t g_linux = { "linux-x86_64", linux_lookup };
+static const vibeos_abi_t g_linux = { "linux-x86_64", linux_lookup, 0 };
 
 const vibeos_abi_t *vibeos_abi_linux(void) {
     return &g_linux;

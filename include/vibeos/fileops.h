@@ -52,6 +52,9 @@ extern const vibeos_file_ops_t vibeos_fops_regular;
 extern const vibeos_file_ops_t vibeos_fops_path;
 extern const vibeos_file_ops_t vibeos_fops_dir;
 extern const vibeos_file_ops_t vibeos_fops_pipe;
+/* A write into what nobody will read: SIGPIPE for the caller, where its personality has
+ * such a thing. */
+void vibeos_files_sigpipe(void);
 extern const vibeos_file_ops_t vibeos_fops_socket;
 extern const vibeos_file_ops_t vibeos_fops_console;
 extern const vibeos_file_ops_t vibeos_fops_pidfd;

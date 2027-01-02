@@ -34,7 +34,7 @@ static const vibeos_row_t *nt_lookup(uint64_t nr) {
     return nr < SERVICES ? g_by_nr[nr] : 0;
 }
 
-static const vibeos_abi_t g_nt_abi = { "nt", nt_lookup };
+static const vibeos_abi_t g_nt_abi = { "nt", nt_lookup, 1 };
 
 const vibeos_abi_t *vibeos_abi_nt(void) {
     return &g_nt_abi;

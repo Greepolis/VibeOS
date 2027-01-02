@@ -613,8 +613,8 @@ static int ux_iov(const vibeos_msg_t *m, uint64_t skip, uint8_t *buf, uint64_t n
 }
 
 static long ux_epipe(uint32_t flags) {
-    if (!(flags & VIBEOS_MSG_NOSIGNAL) && ks_current() >= 0) {
-        (void)ks_signal_raise(ks_current(), VIBEOS_SIGPIPE);
+    if (!(flags & VIBEOS_MSG_NOSIGNAL)) {
+        vibeos_files_sigpipe();
     }
     return -VIBEOS_EPIPE;
 }

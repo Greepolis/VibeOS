@@ -295,6 +295,16 @@ typedef struct {
 /* Our own, in the range Windows leaves to others (CTL_CODE(0x22, 0x801, 0, 0)):
  * to the compositor, a section or 0 in eight bytes and then the message. */
 #define VIBEOS_FSCTL_DISPLAY_SEND    0x00222004u
+/* The same with the end of a new pipe to write into beside it, and the other end's
+ * handle in the output: what somebody else has on the clipboard comes through one. */
+#define VIBEOS_FSCTL_DISPLAY_ASK     0x00222008u
+/* What the compositor says, and the handles of what it sent beside it, in order. */
+#define VIBEOS_FSCTL_DISPLAY_HEAR    0x0022200Cu
+#define VIBEOS_DISPLAY_HANDLES 16u   /* VIBEOS_MSG_RIGHTS_MAX: as many as come with one message */
+typedef struct {
+    uint32_t n, zero;
+    uint64_t h[VIBEOS_DISPLAY_HANDLES];
+} vibeos_display_heard_t;            /* and then the bytes */
 #define VIBEOS_NT_FILE_PIPE       23u
 #define VIBEOS_NT_FILE_COMPLETION 30u   /* FileCompletionInformation: a port and a key */
 #define VIBEOS_NT_FILE_NOTIFY     41u   /* FileIoCompletionNotificationInformation     */

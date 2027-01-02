@@ -7084,7 +7084,6 @@ static void t_display(void) {
     iov.len = 32;
     m.iov = &iov;
     m.iovcnt = 1;
-    m.max_rights = 4;
     expect(c->ops->sockops->recvmsg(c, &m) == 5 && memcmp(kf_uptr(buf), "hello", 5) == 0 && m.nrights == 1u,
            "both arrive together");
     if (m.nrights == 1u) {
@@ -7095,7 +7094,6 @@ static void t_display(void) {
         vibeos_file_put(m.rights[0]);
     }
     expect(display_send(h, 0, "more") == good, "a message alone");
-    m.max_rights = 4;
     expect(c->ops->sockops->recvmsg(c, &m) == 4 && m.nrights == 0u, "brings nothing with it");
     expect(sec_create(&image, 0, 4096, 0x02u, 0x08000000u, 0) == good &&
                display_send(h, image, "x") == ST(VIBEOS_STATUS_SECTION_PROTECTION),
@@ -7106,10 +7104,64 @@ static void t_display(void) {
            "a message has bytes, and a display is no pipe");
     memcpy(kf_uptr(buf), "event", 5);
     iov.len = 5;
-    m.nrights = m.max_rights = 0;
+    m.nrights = 0;
     expect(c->ops->sockops->sendmsg(c, &m) == 5 && pipe_io(0, h, b, 16) == good && g_pipe_info == 5u &&
                memcmp(b, "event", 5) == 0,
            "what the compositor says is read");
+    /* The clipboard's two: a pipe of ours that somebody writes into, and one of theirs. */
+    {
+        struct { vibeos_display_heard_t said; char b[24]; } in;
+        vibeos_file_t *rd, *wr;
+        uint64_t from = 0;
+
+        ks_id(me)->sig_pending = 0;
+        expect(pipe_control(h, VIBEOS_FSCTL_DISPLAY_ASK, "give", 4, &from, 8) == good && g_pipe_info == 4u && from, "asked for");
+        iov.len = 32;
+        m.flags = 0;
+        expect(c->ops->sockops->recvmsg(c, &m) == 4 && m.nrights == 1u && m.rights[0]->pipe_write, "with an end to write into");
+        if (m.nrights == 1u) {
+            memcpy(kf_uptr(buf), "clip", 4);
+            expect(m.rights[0]->ops->write(m.rights[0], buf, 4) == 4, "written");
+            vibeos_file_put(m.rights[0]);
+        }
+        expect(pipe_io(0, from, b, 16) == good && g_pipe_info == 4u && memcmp(b, "clip", 4) == 0, "it is read");
+        expect(pipe_io(0, from, b, 16) != good && pipe_io(1, from, b, 1) == ST(VIBEOS_STATUS_ACCESS_DENIED), "to its end, and only read");
+        (void)nt(VIBEOS_NT_NR_NtClose, from, 0, 0, 0, 0);
+        expect(pipe_control(h, VIBEOS_FSCTL_DISPLAY_ASK, "give", 4, &from, 4) == ST(VIBEOS_STATUS_INVALID_PARAMETER) &&
+                   pipe_control(h, VIBEOS_FSCTL_DISPLAY_HEAR, 0, 0, &in, sizeof(in.said)) == ST(VIBEOS_STATUS_INVALID_PARAMETER),
+               "no room for the answer");
+
+        expect(vibeos_open_pipe(0u, 77u, 0u, &rd, &wr) == 0, "a pipe of somebody's");
+        memcpy(kf_uptr(buf), "send", 4);
+        iov.len = 4;
+        m.flags = 0;
+        m.nrights = 1;
+        m.rights[0] = wr;
+        vibeos_file_get(wr);
+        expect(c->ops->sockops->sendmsg(c, &m) == 4, "sent along");
+        for (uint32_t i = 0; i < m.nrights; i++) {
+            vibeos_file_put(m.rights[i]);
+        }
+        vibeos_file_put(wr);
+        memset(&in, 0, sizeof(in));
+        expect(pipe_control(h, VIBEOS_FSCTL_DISPLAY_HEAR, 0, 0, &in, sizeof(in)) == good && g_pipe_info == 4u &&
+                   in.said.n == 1u && memcmp(in.b, "send", 4) == 0,
+               "heard, with its handle");
+        memcpy(b, "mine", 4);
+        expect(pipe_io(1, in.said.h[0], b, 4) == good && rd->ops->read(rd, buf, 32) == 4 && memcmp(kf_uptr(buf), "mine", 4) == 0 &&
+                   pipe_io(0, in.said.h[0], b, 4) == ST(VIBEOS_STATUS_ACCESS_DENIED),
+               "and only written into");
+        vibeos_file_put(rd);
+        kf_abi(vibeos_abi_nt());
+        expect(pipe_io(1, in.said.h[0], b, 4) == ST(VIBEOS_STATUS_PIPE_BROKEN) && ks_id(me)->sig_pending == 0, "nobody reads any more: said, not signalled");
+        kf_abi(0);
+        (void)nt(VIBEOS_NT_NR_NtClose, in.said.h[0], 0, 0, 0, 0);
+        expect(vibeos_open_pipe(0u, 77u, 0u, &rd, &m.rights[0]) == 0, "another");
+        m.nrights = 1;
+        expect(c->ops->sockops->sendmsg(c, &m) == 4 && m.nrights == 0u && vibeos_pipe_writers(rd->pipe) == 1u, "on its way");
+        expect(pipe_io(0, h, b, 16) == good && vibeos_pipe_writers(rd->pipe) == 0u, "a plain read has no use for it, and closes it");
+        vibeos_file_put(rd);
+    }
     vibeos_file_put(c);
     vibeos_file_put(l);
     expect(display_send(h, sec, "x") == ST(VIBEOS_STATUS_PIPE_DISCONNECTED), "a compositor gone is said, not signalled");

@@ -47,3 +47,30 @@
     if (in_len <= sizeof(section)) {
 +++ new
     if (in_len < sizeof(section)) {
+
+### what is asked for has nobody to write it
+--- old
+    m.nrights = 1;
+    st = display_out(f, &m, moved);
++++ new
+    st = display_out(f, &m, moved);
+
+### no room for the answer's handle is not looked at
+--- old
+    if (in_len == 0u || out_len < sizeof(h)) {
++++ new
+    if (in_len == 0u) {
+
+### what came along is not handed over
+--- old
+    for (i = 0; i < m.nrights; i++) {
+        const int writes
++++ new
+    for (i = m.nrights; i < m.nrights; i++) {
+        const int writes
+
+### a pipe to write into may be read
+--- old
+writes ? DISPLAY_WRITE : DISPLAY_READ, 0u
++++ new
+writes ? DISPLAY_WRITE | DISPLAY_READ : DISPLAY_READ, 0u

@@ -906,7 +906,11 @@ uint32_t ks_seq(int slot) { return g_t[slot].seq; }
 /* The slot's tenancy moves on, as a thread's exit and the next tenant would
  * make it: whatever was keyed by the old one names nobody. */
 void kf_retire(int slot) { g_t[slot].seq++; }
-const vibeos_abi_t *ks_abi(int slot) { (void)slot; return vibeos_abi_linux(); }
+/* Linux's for every task until a test says another: the Linux calls a Windows test
+ * makes to set a file up go through the same dispatch. */
+static const vibeos_abi_t *g_kf_abi;
+void kf_abi(const vibeos_abi_t *abi) { g_kf_abi = abi; }
+const vibeos_abi_t *ks_abi(int slot) { (void)slot; return g_kf_abi ? g_kf_abi : vibeos_abi_linux(); }
 uint64_t ks_cr3(int slot) { (void)slot; return 0; }
 void ks_mark_ready(int slot, const char *where) { g_t[slot].ready_by = where; }
 void ks_mark_aspace(int slot, const char *where) { (void)slot; (void)where; }

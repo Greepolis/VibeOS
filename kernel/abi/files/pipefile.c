@@ -20,6 +20,14 @@ static uint64_t pipe_step(uint64_t left) { return left < PIPE_STEP ? left : PIPE
 /* Both ends of a pipe wait for each other and for nobody else. */
 static uint64_t pipe_name(vibeos_file_t *f) { return KS_NAME_OF((uint32_t)f->pipe); }
 
+void vibeos_files_sigpipe(void) {
+    const int me = ks_current();
+
+    if (me >= 0 && !(ks_abi(me) && ks_abi(me)->no_sigpipe)) {
+        (void)ks_signal_raise(me, VIBEOS_SIGPIPE);
+    }
+}
+
 static long pipe_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
     uint64_t got = 0;
 
@@ -84,9 +92,7 @@ static long pipe_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
          * EPIPE; with no handler the default action ends the process, which is what
          * stops a pipeline from filling memory after its reader has gone. */
         if (st == VIBEOS_PIPE_NO_READER) {
-            if (ks_current() >= 0) {
-                (void)ks_signal_raise(ks_current(), VIBEOS_SIGPIPE);
-            }
+            vibeos_files_sigpipe();
             return written > 0u ? (long)written : -VIBEOS_EPIPE;
         }
         if (st == VIBEOS_PIPE_FAULT) {

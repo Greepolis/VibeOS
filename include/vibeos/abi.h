@@ -343,6 +343,7 @@ long vibeos_abi_check_pointers(const vibeos_row_t *row, const vibeos_call_t *cal
 typedef struct vibeos_abi {
     const char *name;
     const vibeos_row_t *(*lookup)(uint64_t nr);
+    int no_sigpipe;      /* a write nobody will read is an error and no more, as on Windows */
 } vibeos_abi_t;
 
 /* The Linux x86-64 ABI, the first and today only translator. */

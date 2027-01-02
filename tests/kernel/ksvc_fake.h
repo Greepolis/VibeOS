@@ -165,6 +165,7 @@ void kf_on_sched_unlock(void (*fn)(void));
 void kf_on_wait(void (*fn)(void));
 /* A slot's tenancy moves on: what an exit and a reuse do to its sequence. */
 void kf_retire(int slot);
+void kf_abi(const vibeos_abi_t *abi);   /* what every task is, 0 for Linux */
 uint64_t kf_exit_code(void);
 /* The current task runs for `ticks`, in user mode (user != 0) or in the kernel. */
 void kf_cpu(uint32_t ticks, int user);

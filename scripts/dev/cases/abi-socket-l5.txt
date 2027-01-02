@@ -12,13 +12,13 @@
 
 ### MSG_NOSIGNAL is not heard
 --- old
-    if (!(msg_flags & VIBEOS_MSG_NOSIGNAL) && ks_current() >= 0) {
+    if (!(msg_flags & VIBEOS_MSG_NOSIGNAL)) {
 +++ new
-    if (ks_current() >= 0) {
+    if (1) {
 
 ### a broken stream raises no SIGPIPE
 --- old
-        (void)ks_signal_raise(ks_current(), VIBEOS_SIGPIPE);
+        vibeos_files_sigpipe();
 +++ new
         (void)msg_flags;
 

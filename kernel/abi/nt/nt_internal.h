@@ -491,6 +491,8 @@ uint32_t nt_display_name(const nt_name_t *n);
 long nt_display_open(const nt_name_t *name, uint32_t at, uint32_t access, uint32_t attributes,
                      uint32_t disposition, uint64_t out, uint64_t iosb_u);
 uint32_t nt_display_send(vibeos_file_t *f, uint64_t in, uint32_t in_len, uint32_t *moved);
+uint32_t nt_display_ask(vibeos_file_t *f, uint64_t in, uint32_t in_len, uint64_t out, uint32_t out_len, uint32_t *moved);
+uint32_t nt_display_hear(vibeos_file_t *f, uint64_t out, uint32_t out_len, uint32_t *moved);
 /* The file a section of memory alone lives in, to hand to somebody else: the
  * caller's reference (section.c). */
 uint32_t nt_section_memory(uint64_t h, vibeos_file_t **out);

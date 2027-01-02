@@ -112,8 +112,8 @@ static long inet_errno(long r) {
 /* A broken connection: EPIPE, and SIGPIPE unless the call asked for none, as a
  * pipe with no reader raises it (pipefile.c). */
 static long socket_epipe(uint32_t msg_flags) {
-    if (!(msg_flags & VIBEOS_MSG_NOSIGNAL) && ks_current() >= 0) {
-        (void)ks_signal_raise(ks_current(), VIBEOS_SIGPIPE);
+    if (!(msg_flags & VIBEOS_MSG_NOSIGNAL)) {
+        vibeos_files_sigpipe();
     }
     return -VIBEOS_EPIPE;
 }
