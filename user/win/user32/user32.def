@@ -6,6 +6,7 @@ EXPORTS
     AddClipboardFormatListener
     AdjustWindowRect
     AdjustWindowRectEx
+    AdjustWindowRectExForDpi
     AppendMenuA
     AppendMenuW
     BeginPaint
@@ -13,6 +14,10 @@ EXPORTS
     CallWindowProcA
     CallWindowProcW
     ChangeClipboardChain
+    ChangeDisplaySettingsA
+    ChangeDisplaySettingsExA
+    ChangeDisplaySettingsExW
+    ChangeDisplaySettingsW
     CharLowerA
     CharLowerBuffA
     CharLowerBuffW
@@ -84,6 +89,17 @@ EXPORTS
     EndPaint
     EnumChildWindows
     EnumClipboardFormats
+    EnumDisplayDevicesA
+    EnumDisplayDevicesW
+    EnumDisplayMonitors
+    EnumDisplaySettingsA
+    EnumDisplaySettingsExA
+    EnumDisplaySettingsExW
+    EnumDisplaySettingsW
+    EnumPropsA
+    EnumPropsExA
+    EnumPropsExW
+    EnumPropsW
     EnumThreadWindows
     EnumWindows
     EqualRect
@@ -129,6 +145,8 @@ EXPORTS
     GetDlgItemInt
     GetDlgItemTextA
     GetDlgItemTextW
+    GetDpiForSystem
+    GetDpiForWindow
     GetFocus
     GetForegroundWindow
     GetIconInfo
@@ -150,12 +168,16 @@ EXPORTS
     GetMessageA
     GetMessageTime
     GetMessageW
+    GetMonitorInfoA
+    GetMonitorInfoW
     GetNextDlgGroupItem
     GetNextDlgTabItem
     GetOpenClipboardWindow
     GetParent
     GetPriorityClipboardFormat
     GetProcessWindowStation
+    GetPropA
+    GetPropW
     GetScrollInfo
     GetScrollPos
     GetScrollRange
@@ -164,7 +186,9 @@ EXPORTS
     GetSysColorBrush
     GetSystemMenu
     GetSystemMetrics
+    GetSystemMetricsForDpi
     GetThreadDesktop
+    GetThreadDpiAwarenessContext
     GetUpdatedClipboardFormats
     GetUpdateRect
     GetWindow
@@ -204,6 +228,7 @@ EXPORTS
     IsDlgButtonChecked
     IsIconic
     IsMenu
+    IsProcessDPIAware
     IsRectEmpty
     IsWindow
     IsWindowEnabled
@@ -242,6 +267,9 @@ EXPORTS
     MessageBoxW
     ModifyMenuA
     ModifyMenuW
+    MonitorFromPoint
+    MonitorFromRect
+    MonitorFromWindow
     MoveWindow
     OffsetRect
     OpenClipboard
@@ -266,6 +294,8 @@ EXPORTS
     ReleaseDC
     RemoveClipboardFormatListener
     RemoveMenu
+    RemovePropA
+    RemovePropW
     ReplyMessage
     ScreenToClient
     ScrollWindow
@@ -301,11 +331,16 @@ EXPORTS
     SetMenuItemInfoA
     SetMenuItemInfoW
     SetParent
+    SetProcessDPIAware
+    SetProcessDpiAwarenessContext
+    SetPropA
+    SetPropW
     SetRect
     SetRectEmpty
     SetScrollInfo
     SetScrollPos
     SetScrollRange
+    SetThreadDpiAwarenessContext
     SetTimer
     SetWindowLongA
     SetWindowLongPtrA
@@ -318,6 +353,9 @@ EXPORTS
     ShowCursor
     ShowScrollBar
     ShowWindow
+    SystemParametersInfoA
+    SystemParametersInfoForDpi
+    SystemParametersInfoW
     ToUnicode
     ToUnicodeEx
     TrackPopupMenu

@@ -852,6 +852,7 @@ static void button(uint32_t code, int down) { TELL(g_pointer_id, 3, 1, 0, code, 
 
 /* icon.c's half: what the pointer is, said again whenever it comes in. */
 uint64_t SetCursor(uint64_t h) { return h; }
+void uh_props_gone(uint64_t wnd) { (void)wnd; }
 void user_cursor_again(void) { (void)us_cursor(1, NULL, 0, 0, 0, 0); }
 
 static void cursor_pictures(void) {

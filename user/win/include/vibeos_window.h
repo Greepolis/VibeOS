@@ -270,6 +270,7 @@ void uh_clip_thread_gone(void);
 /* menu.c and menuloop.c, for window.c */
 uint64_t uh_menu_load(uint64_t inst, uint64_t name, int wide);
 void uh_menu_gone(uint64_t h);
+void uh_props_gone(uint64_t wnd);    /* system.c: with the lock held */
 int32_t uh_menu_high(uint64_t h, uint64_t wnd, int32_t w);
 void uh_menu_bar(uint64_t wnd, uint64_t dc, const urect_t *r);
 void uh_menu_loop(uint64_t wnd, int mouse, int64_t lp);

@@ -177,6 +177,27 @@ static void desk_second(void) {
     ExitProcess(0);
 }
 
+/* What the machine says of itself, in the structures as Windows' own header lays them out. */
+static int system_says(HWND w) {
+    NONCLIENTMETRICSW n;
+    MONITORINFOEXA m;
+    DEVMODEW d;
+    int good;
+
+    n.cbSize = sizeof(n);
+    m.cbSize = sizeof(m);
+    SecureZeroMemory(&d, sizeof(d));
+    d.dmSize = sizeof(d);
+    good = SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(n), &n, 0) && n.iMenuHeight == GetSystemMetrics(SM_CYMENUSIZE) &&
+           n.lfMessageFont.lfHeight && n.lfMessageFont.lfHeight == n.lfCaptionFont.lfHeight && n.lfMenuFont.lfWeight == FW_NORMAL;
+    good |= (GetMonitorInfoA(MonitorFromWindow(w, MONITOR_DEFAULTTONULL), (MONITORINFO *)&m) && !lstrcmpA(m.szDevice, "\\\\.\\DISPLAY1") &&
+             m.rcMonitor.right == GetSystemMetrics(SM_CXSCREEN)) << 1;
+    good |= (EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &d) && (int)d.dmPelsWidth == GetSystemMetrics(SM_CXSCREEN) && d.dmBitsPerPel == 32 &&
+             (int)d.dmPelsHeight == GetSystemMetrics(SM_CYSCREEN) && d.dmDisplayFrequency == 60 && d.dmSize == sizeof(d)) << 2;
+    good |= (SetPropA(w, "Giano", (HANDLE)7) && RemovePropW(w, L"giano") == (HANDLE)7 && !GetPropA(w, "Giano")) << 3;
+    return good;
+}
+
 static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     int n = lstrlenA(g_typed);
 
@@ -198,6 +219,7 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         say("WIN_SHOWN %d by %d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        say("WIN_SYSTEM %d\n", system_says(w), 0);
         return 0;
     case WM_SIZE:
         say("WIN_SIZE %d by %d\n", LOWORD(lp), HIWORD(lp));

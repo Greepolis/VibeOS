@@ -2517,6 +2517,7 @@ static void free_win(win_t *w) {
         }
     }
     us_free(w->on);
+    uh_props_gone(w->self);
     if (w->style & WS_VISIBLE) {
         uncover(w, &w->r);
     }

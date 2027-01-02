@@ -2750,6 +2750,131 @@ static void icons(void) {
     icon_controls();
 }
 
+/* ---- what the machine is, and properties (system.c) --------------------------------------------- */
+
+ubool_t SystemParametersInfoW(uint32_t what, uint32_t arg, void *to, uint32_t how), SystemParametersInfoA(uint32_t what, uint32_t arg, void *to, uint32_t how);
+uint64_t MonitorFromPoint(upoint_t p, uint32_t flags), MonitorFromWindow(uint64_t wnd, uint32_t flags);
+ubool_t GetMonitorInfoW(uint64_t h, void *to), GetMonitorInfoA(uint64_t h, void *to);
+typedef ubool_t (*monitorproc_t)(uint64_t monitor, uint64_t dc, urect_t *r, int64_t data);
+ubool_t EnumDisplayMonitors(uint64_t dc, const urect_t *only, monitorproc_t proc, int64_t data);
+ubool_t EnumDisplayDevicesW(const wch *of, uint32_t i, void *to, uint32_t flags), EnumDisplaySettingsW(const wch *of, uint32_t i, void *to);
+ubool_t EnumDisplaySettingsA(const char *of, uint32_t i, void *to);
+int32_t ChangeDisplaySettingsW(const void *to, uint32_t flags);
+uint32_t GetDpiForWindow(uint64_t wnd);
+ubool_t SetPropW(uint64_t wnd, const wch *name, uint64_t v), SetPropA(uint64_t wnd, const char *name, uint64_t v);
+uint64_t GetPropW(uint64_t wnd, const wch *name), GetPropA(uint64_t wnd, const char *name), RemovePropW(uint64_t wnd, const wch *name);
+typedef ubool_t (*propproc_t)(uint64_t wnd, const void *name, uint64_t v, uint64_t data);
+int32_t EnumPropsExW(uint64_t wnd, propproc_t proc, uint64_t data), EnumPropsExA(uint64_t wnd, propproc_t proc, uint64_t data);
+int32_t GetSystemMetrics(int32_t i) { return 100 + i; }
+
+static uint32_t at32(const uint8_t *b, uint32_t at) {
+    uint32_t v;
+
+    memcpy(&v, b + at, 4);
+    return v;
+}
+
+static void parameters(void) {
+    uint8_t b[520], a[360];
+    int32_t v = 0;
+    urect_t r;
+
+    CHECK(SystemParametersInfoW(0x68, 0, &v, 0) && v == 3, "three lines a notch");
+    CHECK(SystemParametersInfoW(0x69, 5, 0, 3) && SystemParametersInfoW(0x68, 0, &v, 0) && v == 5, "set by the number");
+    CHECK(SystemParametersInfoW(0x2007, 0, (void *)2, 0) && SystemParametersInfoW(0x2006, 0, &v, 0) && v == 2, "a newer one by the pointer");
+    CHECK(SystemParametersInfoW(0x101B, 0, (void *)1, 0) && SystemParametersInfoW(0x101B, 0, 0, 0) && SystemParametersInfoW(0x101A, 0, &v, 0) && v == 0, "and nothing at all is off");
+    CHECK(!SystemParametersInfoW(0x68, 0, 0, 0), "nowhere to put it");
+    CHECK(!SystemParametersInfoW(0x777, 0, &v, 0) && g_err == 1439u, "one there is not");
+    CHECK(SystemParametersInfoW(0x30, 0, &r, 0) && r.left == 0 && r.right == user_screen().x && r.bottom == user_screen().y, "all of the screen is for windows");
+    memset(b, 0xEE, sizeof(b));
+    b[0] = 504 & 0xFF;
+    b[1] = 504 >> 8;
+    b[2] = b[3] = 0;
+    CHECK(SystemParametersInfoW(0x29, 504, b, 0) && at32(b, 8) == 102u && at32(b, 16) == 130u && at32(b, 116) == 152u && at32(b, 216) == 154u && at32(b, 500) == 192u && b[504] == 0xEE, "sizes between the fonts: %u %u %u", at32(b, 16), at32(b, 116), at32(b, 216));
+    CHECK(at32(b, 24) && at32(b, 24) == at32(b, 124) && at32(b, 24) == at32(b, 224) && at32(b, 24) == at32(b, 316) && at32(b, 24) == at32(b, 408), "five fonts of a height");
+    memset(a, 0xEE, sizeof(a));
+    a[0] = 340 & 0xFF;
+    a[1] = 340 >> 8;
+    a[2] = a[3] = 0;
+    CHECK(SystemParametersInfoA(0x29, 340, a, 0) && at32(a, 84) == 152u && at32(a, 24) == at32(a, 280) && a[340] == 0xEE, "the old size, in narrow letters");
+    a[0] = 12;
+    CHECK(!SystemParametersInfoA(0x29, 12, a, 0) && g_err == 87u, "another is not it");
+}
+
+static int32_t g_monitors;
+static ubool_t monitor_is(uint64_t m, uint64_t dc, urect_t *r, int64_t data) {
+    (void)dc;
+    g_monitors++;
+    CHECK(m == 0x10001u && data == 7 && r->right > 0, "the one there is");
+    return 1;
+}
+
+static void monitors(void) {
+    const uint64_t w = pad(), dc = GetDC(w);
+    const urect_t far = {-50, -50, -10, -10};
+    union { uint8_t b[840]; uint32_t w32[210]; } m;
+
+    CHECK(MonitorFromPoint((upoint_t){5, 5}, 0) == 0x10001u && !MonitorFromPoint((upoint_t){-1, 5}, 0) && MonitorFromPoint((upoint_t){-1, 5}, 2) == 0x10001u, "by a place");
+    CHECK(MonitorFromWindow(w, 0) == 0x10001u && !MonitorFromWindow(0x777u, 0) && MonitorFromWindow(0, 1) == 0x10001u, "by a window");
+    memset(&m, 0xEE, sizeof(m));
+    m.w32[0] = 104;
+    CHECK(GetMonitorInfoW(0x10001u, &m) && m.w32[3] == (uint32_t)user_screen().x && m.w32[8] == (uint32_t)user_screen().y && m.w32[9] == 1u && same((const wch *)(const void *)(m.b + 40), u"\\\\.\\DISPLAY1") && m.b[104] == 0xEE, "what it is");
+    m.w32[0] = 40;
+    m.b[40] = 0xEE;
+    CHECK(GetMonitorInfoA(0x10001u, &m) && m.b[40] == 0xEE && !GetMonitorInfoA(5, &m) && g_err == 1461u, "without its name; another");
+    g_monitors = 0;
+    CHECK(EnumDisplayMonitors(0, 0, monitor_is, 7) && g_monitors == 1 && EnumDisplayMonitors(0, &far, monitor_is, 7) && g_monitors == 1, "each, and none outside");
+    CHECK(EnumDisplayMonitors(dc, 0, monitor_is, 7) && g_monitors == 2, "of a context");
+    m.w32[0] = 840;
+    CHECK(EnumDisplayDevicesW(0, 0, &m, 0) && same((const wch *)(const void *)(m.b + 4), u"\\\\.\\DISPLAY1") && m.w32[81] == 5u && !EnumDisplayDevicesW(0, 1, &m, 0), "the card");
+    CHECK(EnumDisplayDevicesW(u"\\\\.\\DISPLAY1", 0, &m, 0) && same((const wch *)(const void *)(m.b + 68), u"Generic PnP Monitor") && !EnumDisplayDevicesW(u"\\\\.\\DISPLAY2", 0, &m, 0), "what hangs on it");
+    memset(&m, 0xEE, sizeof(m));
+    CHECK(EnumDisplaySettingsW(0, 0xFFFFFFFFu, &m) && m.w32[43] == (uint32_t)user_screen().x && m.w32[42] == 32u && m.w32[46] == 60u && m.b[68] == 220 && m.b[220] == 0xEE && !EnumDisplaySettingsW(0, 1, &m), "its mode");
+    CHECK(ChangeDisplaySettingsW(&m, 0) == 0 && ChangeDisplaySettingsW(0, 0) == 0, "the same is no change");
+    m.w32[43]++;
+    CHECK(ChangeDisplaySettingsW(&m, 0) == -2, "another is none there is");
+    CHECK(EnumDisplaySettingsA(0, 0, &m) && m.w32[27] == (uint32_t)user_screen().x && m.b[36] == 156, "in narrow letters");
+    CHECK(GetDpiForWindow(w) == 96u && !GetDpiForWindow(0x777u), "dots");
+    (void)ReleaseDC(w, dc);
+    (void)DestroyWindow(w);
+}
+
+static uint64_t g_sum;
+static ubool_t each_is(uint64_t wnd, const void *name, uint64_t v, uint64_t data) {
+    g_sum = g_sum * 10u + v;
+    if (data == 1u) {
+        (void)RemovePropW(wnd, name);
+    }
+    if (data == 2u) {
+        CHECK((uintptr_t)name <= 0xFFFFu || !strcmp(name, "One"), "its name in narrow letters");
+    }
+    return data != 3u;
+}
+
+static void properties(void) {
+    const uint64_t a = pad(), b = pad();
+    const int64_t before = g_blocks;
+
+    CHECK(SetPropW(a, u"One", 1) && SetPropW(b, u"One", 5) && SetPropA(a, "one", 2) && SetPropW(a, (const wch *)77, 3), "kept");
+    CHECK(GetPropW(a, u"ONE") == 2u && GetPropA(b, "One") == 5u && GetPropW(a, (const wch *)77) == 3u && !GetPropW(a, u"On") && !GetPropW(a, u"Ones"), "of each window, by name or number");
+    CHECK(g_blocks == before + 3, "set again is no other");
+    CHECK(EnumPropsExA(a, each_is, 2) && g_sum == 23u && EnumPropsExW(a, each_is, 3) == 0 && g_sum == 232u, "told one by one, until enough: %u", (unsigned)g_sum);
+    g_sum = 0;
+    CHECK(EnumPropsExW(a, each_is, 1) && g_sum == 23u && EnumPropsExW(a, each_is, 1) == -1, "each, though it is taken away meanwhile: %u", (unsigned)g_sum);
+    CHECK(!SetPropW(0x777u, u"One", 1) && g_err == 1400u && RemovePropW(b, u"One") == 5u && !RemovePropW(b, u"One"), "taken away");
+    (void)SetPropW(b, u"Left", 1);
+    (void)SetPropW(a, u"Right", 4);
+    (void)DestroyWindow(b);
+    CHECK(GetPropW(a, u"Right") == 4u && !GetPropW(b, u"Left"), "gone with its window, and with no other");
+    (void)DestroyWindow(a);
+}
+
+static void system_of(void) {
+    parameters();
+    monitors();
+    properties();
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     gdi_start();
@@ -2769,6 +2894,7 @@ int main(void) {
     menus();
     clipboard();
     icons();
+    system_of();
     refused();
     printf("dialog: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail != 0;

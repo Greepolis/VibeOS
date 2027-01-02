@@ -412,6 +412,7 @@ def use_clipboard(m):
 def use_it(m, asked, opened, menu):
     """The program is typed to, clicked and closed with the key labwc has for that. The pointer
     starts at 100, 100 and is moved towards the middle until the child there says it came."""
+    m.expect("WIN_SYSTEM 15", 20)
     for k in ("shift-g", "i"):
         m.monitor.sendall(b"sendkey %s\n" % k.encode())
     m.expect("WIN_CHAR G", 20)
