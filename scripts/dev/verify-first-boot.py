@@ -33,7 +33,7 @@ PASSWORD = "firstboot1"
 # QEMU's sendkey names keys by where they are on a US keyboard, and the
 # machine's keyboard is Italian since 2026-11-25: '-' is the key a US
 # keyboard calls slash. Letters and digits are where they were.
-KEYS = {" ": "spc", "\n": "ret", "-": "slash", ">": "shift-less", "/": "shift-7", ".": "dot", "=": "shift-0", "\x15": "ctrl-u"}
+KEYS = {" ": "spc", "\t": "tab", "\n": "ret", "-": "slash", ">": "shift-less", "/": "shift-7", ".": "dot", "=": "shift-0", "\x15": "ctrl-u"}
 KEYS.update((c, "shift-" + c.lower()) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
@@ -234,7 +234,11 @@ def desktop(image, tmp):
             m.expect(asked)
             m.type(PASSWORD + "\n")
         m.expect("giano login: ")
-        m.type("root\n")
+        m.type("roo\t")                                 # Tab: to the password, back, and on
+        m.expect("Password: ")
+        m.type("x\t")
+        m.expect("giano login: ")
+        m.type("t\t")                                   # what was there is there still
         m.expect("Password: ")
         m.type(PASSWORD + "\n")
         end = time.monotonic() + 420

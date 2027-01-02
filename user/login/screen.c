@@ -220,20 +220,25 @@ static size_t characters(const char *s) {
 
 int screen_ask(int n, const char *prompt, int secret, char *buf, size_t cap) {
     static int after_cr;                  /* a CR LF is one end of line (#314) */
+    static int back;                      /* come from the second field: what the first held stays */
     struct termios keys, was;
     const int have = tcgetattr(0, &was) == 0;
     size_t len = 0;
     int escape = 0, ok = 0;
 
     g_active = n;
-    buf[0] = 0;
+    if (n == 0 && back) {
+        len = strlen(buf);
+    }
+    back = 0;
+    buf[len] = 0;
     if (n == 0) {
         g_first[0] = 0;
         g_first_dots = 0;
     } else {
         field(0, g_first_dots ? 0 : g_first, g_first_dots);
     }
-    field(n, "", 0);
+    field(n, secret ? 0 : buf, characters(buf));
     /* The keys one at a time and the echo off, and then the prompt (ask_password). */
     if (have) {
         keys = was;
@@ -271,6 +276,20 @@ int screen_ask(int n, const char *prompt, int secret, char *buf, size_t cap) {
             escape = 1;
             continue;
         }
+        /* Tab goes to the other field. It was typed into the name, which then was
+         * nobody's. */
+        if (c == '\t') {
+            if (n == 0 && len == 0) {
+                continue;
+            }
+            ok = 1;
+            if (n != 0) {
+                back = 1;
+                ok = 2;
+                explicit_bzero(buf, cap);
+            }
+            break;
+        }
         if (c == 8 || c == 127) {
             while (len > 0 && ((unsigned char)buf[len - 1] & 0xC0u) == 0x80u) {
                 len--;
@@ -278,7 +297,7 @@ int screen_ask(int n, const char *prompt, int secret, char *buf, size_t cap) {
             len -= len > 0;
         } else if (c == 21) {
             len = 0;
-        } else if (((unsigned char)c >= ' ' || c == '\t') && len + 1 < cap) {
+        } else if ((unsigned char)c >= ' ' && len + 1 < cap) {
             buf[len++] = c;
             if (!secret) {
                 (void)!write(1, &c, 1);

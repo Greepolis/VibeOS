@@ -327,9 +327,14 @@ static int first_boot_one(void) {
             ask_say("At least 8 characters.\n");
             continue;
         }
-        if (!ask_secret(1, "Again: ", two, sizeof(two))) {
+        r = ask_secret(1, "Again: ", two, sizeof(two));
+        if (!r) {
             explicit_bzero(one, sizeof(one));
             return -1;
+        }
+        if (r == 2) {
+            wrong = 0;
+            continue;
         }
         if (strcmp(one, two) == 0) {
             break;
@@ -764,8 +769,12 @@ int main(void) {
         if (!name[0]) {
             continue;
         }
-        if (!ask_secret(1, "Password: ", password, sizeof(password))) {
+        ok = ask_secret(1, "Password: ", password, sizeof(password));
+        if (!ok) {
             return 0;
+        }
+        if (ok == 2) {
+            continue;
         }
         ok = check_password(name, password, &a);
         explicit_bzero(password, sizeof(password));

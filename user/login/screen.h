@@ -18,7 +18,8 @@ void screen_show(int x, int y, int w, int h);
 /* A form of two fields, the first being asked. `message` is drawn in red. */
 void screen_form(const char *title, const char *label0, const char *label1, const char *message);
 /* Field `n` of it, asked for with `prompt` on the terminal; a secret is drawn as dots.
- * 1, or 0 at end of file. */
+ * 1, 0 at end of file, or 2 where Tab asks for the first field again: the next call for
+ * it goes on from what `buf` still holds. */
 int screen_ask(int n, const char *prompt, int secret, char *buf, size_t cap);
 void screen_message(const char *message);
 /* Until `until` ends or is written to: that the desktop is on its way, for as long as
