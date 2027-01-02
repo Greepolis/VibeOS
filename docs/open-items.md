@@ -42,7 +42,7 @@ is [next-steps.md](next-steps.md).
 | WO-101 | No window system: hooks, desktops (classes, windows and messages are there, and on the screen, since 2027-01-01, W9 steps 1 to 3; buttons, labels, dialogs and ... | open, in part: what programs still miss is taken as they are tried |
 | WO-103 | SystemParametersInfo and EnumDisplayDevices are missing (user32:sysparams, monitor) | open (with the UI) |
 | WO-104 | GDI has no world transformations, no paths, and no arcs or Bezier curves (regions, clipping and mapping modes are there since 2027-01-01, W9 step 2) | open, in part: the rest when a program asks |
-| WO-105 | GDI has one font in whole multiples of one size, and no ExtCreatePen, palettes of a program's own, compressed DIBs, DIB sections in a file mapping, or ICM ... | open, in part: TrueType in W9 step 5 |
+| WO-105 | No ExtCreatePen, palettes of a program's own, compressed DIBs, DIB sections in a file mapping, or ICM (drawing, DIBs and pattern brushes are there since ... | open, in part |
 | WO-125 | No debug API: DebugActiveProcess, WaitForDebugEvent, ContinueDebugEvent and CREATE with DEBUG_PROCESS are missing, which is what `kernel32:debugger` is about ... | open: it needs NT's debug objects in the kernel, as job objects were |
 | WO-127 | hello.exe went round for ever once (2026-12-30, CI run 52841260344, a boot of the pipe-fault negative control, whose defect is in Linux pipes): after its ... | open: since 2026-12-31 the wedge report prints the address of a program's own ... |
 | WO-128 | A window is known only inside its own process: FindWindow, EnumWindows, SendMessage and a broadcast reach no other program's (W9 step 1, 2027-01-01) | open: by design until a program needs it; each program is a client of the ... |

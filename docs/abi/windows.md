@@ -1573,3 +1573,30 @@ as it is the compositor that activates a window and it does not ask.
 The cases are `user32-icon.txt`, `user32-pointer.txt`, `user32-cursor.txt` and `user32-system.txt`.
 In the guest, desk.exe draws two icons, gives its button a cross of its own, and reads the machine
 through the structures of Windows' own header.
+
+### TrueType fonts (step 5, its second part, 2027-01-02)
+
+- **`ttf.c`** reads the file and draws the characters, with no library. A font may come from
+  anybody, so a number in it is read as 0 past the end and every loop has a bound of its own. Each
+  pixel is as dark as the part of it that is covered; there is no hinting.
+- **`fonts.c`** decides which font is meant. Files are looked for in `C:\Windows\Fonts` and
+  `/usr/share/fonts` when a program first asks for one, and mapped, so their pages are every
+  program's. Arial, Times New Roman, Courier New and the other names programs take for granted are
+  given one of the same kind that is here, those with the same widths first. Where there is none,
+  and for the stock fonts, it is the system's own font of pixels as before.
+- **A character the font has not is taken from another that has it**, and a bold or an italic that a
+  family has not is made.
+- **`fontinfo.c`** is what programs ask: measures, lists, glyph numbers, single pictures, the
+  file's tables, and fonts they add from a file or from memory.
+
+The reader is judged by FreeType, not by us: `scripts/dev/ttf-oracle.py` has both draw the same
+characters of real fonts. Glyphs and widths must be equal. A pixel may differ by 32 of 255, as
+FreeType first puts every point on a 64th of a pixel.
+
+What is not as Windows: no hinting and no ClearType, so small letters are softer; no kerning pairs
+are reported; OpenType fonts with PostScript outlines (`.otf`) are refused; of a collection (`.ttc`)
+only the first font is taken; text is not turned (`lfEscapement`); GetGlyphOutline gives no lines
+and curves; the stock fonts stay the system's own.
+
+The cases are `gdi32-ttf.txt`, `gdi32-fonts.txt` and `gdi32-fontinfo.txt`. In the guest, desk.exe
+writes in "Arial" and checks that it is a TrueType font whose letters have widths of their own.
