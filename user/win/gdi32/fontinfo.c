@@ -560,7 +560,7 @@ BOOL32 RemoveFontResourceW(const wch *name) { return RemoveFontResourceExW(name,
 static wch *path_of(const char *name) {
     int32_t n = 0;
 
-    while (name && name[n] && n < 1024) {
+    while (name && n < 1024 && name[n]) {
         n++;
     }
     return name ? gdi_wide(name, n) : NULL;
