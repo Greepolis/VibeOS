@@ -86,7 +86,8 @@ def parse(text):
 
 def read(recipe):
     env = {"PATH": "/usr/bin:/bin", "CARCH": "x86_64", "CTARGET_ARCH": "x86_64", "srcdir": "/nonexistent"}
-    return parse(subprocess.run(["bash", "-c", ASK], cwd=recipe, env=env, check=True, stdout=subprocess.PIPE, text=True).stdout)
+    # Alpine's own shell: one of them has a slip that BusyBox's takes, and bash stops reading there.
+    return parse(subprocess.run(["busybox", "sh", "-c", ASK], cwd=recipe, env=env, check=True, stdout=subprocess.PIPE, text=True).stdout)
 
 
 def download(name, url, want, releases):
