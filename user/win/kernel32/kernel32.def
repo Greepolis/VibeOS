@@ -255,6 +255,9 @@ lstrcmpW
 lstrcmpiA
 lstrcmpiW
 lstrcpyW
+lstrcpyA
+lstrcatA
+lstrcpynA
 lstrlenA
 lstrlenW
 Beep

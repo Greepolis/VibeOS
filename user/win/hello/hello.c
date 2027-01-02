@@ -915,6 +915,9 @@ __declspec(dllimport) uint32_t GetProcessId(uint64_t);
 __declspec(dllimport) uint32_t GetThreadId(uint64_t);
 __declspec(dllimport) uint64_t CreateEventA(const void *, int32_t, int32_t, const char *);
 __declspec(dllimport) int32_t lstrlenA(const char *);
+__declspec(dllimport) char *lstrcpyA(char *, const char *);
+__declspec(dllimport) char *lstrcatA(char *, const char *);
+__declspec(dllimport) char *lstrcpynA(char *, const char *, int32_t);
 __declspec(dllimport) uint32_t TlsAlloc(void);
 __declspec(dllimport) int32_t TlsFree(uint32_t);
 __declspec(dllimport) int32_t DeleteFileA(const char *);
@@ -1560,6 +1563,11 @@ static const char *fiber_check(void) {
     n = TlsAlloc();
     if (lstrlenA((const char *)0xDEADBEEFull) != 0 || lstrlenA("four") != 4 || n == 0u || !TlsFree(n)) {
         return "NT_HELLO_FAIL k32_strlen_tls\n";
+    }
+    name[6] = '!';
+    if (lstrcpyA(name, "one") != name || lstrcatA(name, "two") != name || lstrlenA(name) != 6 ||
+        lstrcpynA(name + 1, "wxyz", 3) != name + 1 || name[0] != 'o' || name[1] != 'w' || name[2] != 'x' || name[3] || name[4] != 'w') {
+        return "NT_HELLO_FAIL k32_strcpy\n";
     }
     if (AllocConsole() || GetLastError() != 5u || !FreeConsole() || FreeConsole() || !AllocConsole()) {
         return "NT_HELLO_FAIL k32_free_console\n";

@@ -100,6 +100,39 @@ uint16_t *lstrcpynW(uint16_t *d, const uint16_t *s, int n) {
     return d;
 }
 
+/* The same three in the ANSI code page, a byte at a time. */
+char *lstrcpyA(char *d, const char *s) {
+    uint32_t i = 0;
+
+    do {
+        d[i] = s[i];
+    } while (s[i++]);
+    return d;
+}
+
+char *lstrcatA(char *d, const char *s) {
+    uint32_t n = 0;
+
+    while (d[n]) {
+        n++;
+    }
+    (void)lstrcpyA(d + n, s);
+    return d;
+}
+
+char *lstrcpynA(char *d, const char *s, int n) {
+    int i;
+
+    if (n <= 0) {
+        return d;
+    }
+    for (i = 0; i + 1 < n && s[i]; i++) {
+        d[i] = s[i];
+    }
+    d[i] = 0;
+    return d;
+}
+
 static uint16_t fold(uint16_t c) {
     return (c >= 'a' && c <= 'z') ? (uint16_t)(c - 32) : c;
 }
