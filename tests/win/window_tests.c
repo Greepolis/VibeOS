@@ -26,6 +26,7 @@ void uh_track(uint64_t wnd, uint32_t hit, int64_t lp) { (void)wnd, (void)hit, (v
 void uh_screen_size(int32_t w, int32_t h) { (void)w, (void)h; }
 int uh_screen_open(void) { return 0; }   /* no compositor: screen_tests.c has one */
 int uh_screen_send(uint64_t s, const void *m, uint32_t n) { (void)s, (void)m, (void)n; return 0; }
+uint64_t uh_screen_ask(const void *m, uint32_t n) { (void)m, (void)n; return 0; }
 uint64_t uh_shared(size_t n, void **at) { (void)n, (void)at; return 0; }
 void uh_shared_free(uint64_t s, void *at) { (void)s, (void)at; }
 

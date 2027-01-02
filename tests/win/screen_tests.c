@@ -25,7 +25,7 @@
 
 enum { T_NONE, T_DISPLAY, T_REGISTRY, T_COMPOSITOR, T_SHM, T_WM, T_SEAT, T_OUTPUT, T_DECOS, T_SHAPES, T_SURFACE, T_XSURFACE,
        T_TOPLEVEL, T_DECO, T_POINTER, T_KEYBOARD, T_SHAPE, T_POOL, T_BUFFER, T_CALLBACK,
-       T_POPUP, T_PLACER, T_GONE };
+       T_POPUP, T_PLACER, T_CLIPS, T_CLIP, T_SOURCE, T_GONE };
 #define IDS 4096u
 
 typedef struct {
@@ -50,6 +50,14 @@ static uint8_t g_out[1 << 20];
 static size_t g_out_n;
 static int g_busy, g_stop, g_manual, g_refuse, g_shared, g_surfaces, g_pongs, g_max_asked;
 static uint32_t g_serial = 100, g_pointer_id, g_keyboard_id, g_wm_id, g_arrow;
+
+/* The clipboard: the program's device, what it set last and with which number, the names it
+ * offers, and what of somebody else's it can have. */
+#define THEIRS 0xFF000000u
+static uint32_t g_clip_id, g_source_id, g_sets, g_set_serial, g_named, g_offers, g_offers_gone, g_last_gone;
+static char g_names[8][64], g_asked[64];
+static const char *g_answer;
+static int g_silent, g_with[8], g_withs;
 static pthread_t g_reader;
 
 static void say(uint32_t id, uint32_t op, const uint32_t *v, uint32_t n) {
@@ -167,7 +175,7 @@ static void bind_one(const uint32_t *v) {
     uint32_t at = 2u + (v[1] + 3u) / 4u, id = v[at + 1u];
     static const struct { const char *n; int kind; } all[] = {
         {"wl_compositor", T_COMPOSITOR}, {"wl_shm", T_SHM}, {"xdg_wm_base", T_WM}, {"wl_seat", T_SEAT},
-        {"wl_output", T_OUTPUT}, {"zxdg_decoration_manager_v1", T_DECOS}, {"wp_cursor_shape_manager_v1", T_SHAPES}};
+        {"wl_output", T_OUTPUT}, {"wl_data_device_manager", T_CLIPS}, {"zxdg_decoration_manager_v1", T_DECOS}, {"wp_cursor_shape_manager_v1", T_SHAPES}};
 
     for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
         if (!strcmp(name, all[i].n)) {
@@ -214,6 +222,13 @@ static void pops(uint32_t xsurface, const uint32_t *v) {
  * a real one answers by throwing the client out. */
 static void asked_for(uint32_t id, uint32_t op, const uint32_t *v, uint64_t shared) {
     thing_t *t = &g_id[id < IDS ? id : 0u];
+
+    if (id >= THEIRS) {
+        CHECK(op == 2u && id < THEIRS + g_offers, "an offer is let go of");
+        g_offers_gone++;
+        g_last_gone = id;
+        return;
+    }
 
     /* Objects are made by the request that names their number: born() notes what each is. */
     switch (id == 1u ? T_DISPLAY : id == 2u ? T_REGISTRY : t->kind) {
@@ -364,6 +379,28 @@ static void asked_for(uint32_t id, uint32_t op, const uint32_t *v, uint64_t shar
             g_keyboard_id = born(v[0], T_KEYBOARD);
         }
         break;
+    case T_CLIPS:
+        if (op == 0u) {
+            born(v[0], T_SOURCE);
+            g_named = 0;
+        } else {
+            CHECK(g_id[v[1]].kind == T_SEAT, "the clipboard of a seat");
+            g_clip_id = born(v[0], T_CLIP);
+        }
+        break;
+    case T_SOURCE:
+        if (op == 0u && g_named < 8u) {
+            snprintf(g_names[g_named++], 64, "%.63s", (const char *)&v[1]);
+        } else if (op == 1u) {
+            gone(id);
+        }
+        break;
+    case T_CLIP:
+        CHECK(op == 1u && (!v[0] || g_id[v[0]].kind == T_SOURCE) && v[1], "what is there from now on, and since when");
+        g_source_id = v[0];
+        g_set_serial = v[1];
+        g_sets++;
+        break;
     case T_SHAPES: born(v[0], T_SHAPE); break;
     case T_SHAPE: g_arrow = v[1]; break;
     default: CHECK(0, "a request %u to %u, which is a %d", op, id, t->kind); break;
@@ -385,15 +422,43 @@ int uh_screen_send(uint64_t shared, const void *msg, uint32_t n) {
     return 1;
 }
 
+uint64_t uh_screen_ask(const void *msg, uint32_t n) {
+    uint32_t v[64];
+    int p[2];
+
+    CHECK(g_held, "what is asked for is asked for under the lock");
+    memcpy(v, msg, n);
+    CHECK(v[0] >= THEIRS && (v[1] & 0xFFFFu) == 1u && v[1] >> 16 == n, "an offer is asked for its text");
+    snprintf(g_asked, sizeof(g_asked), "%.63s", (const char *)&v[3]);
+    if (pipe(p) != 0) {
+        return 0;
+    }
+    if (g_silent) {                  /* keeps the pipe, and says nothing */
+        g_silent = p[1];
+        g_skew += 5000u;
+    } else {
+        CHECK(write(p[1], g_answer, strlen(g_answer)) == (ssize_t)strlen(g_answer), "the text");
+        close(p[1]);
+    }
+    return (uint64_t)p[0];
+}
+
 static void *reader(void *arg) {
     static uint8_t b[1 << 20];
     unsigned seed = 7;
 
     while (!g_stop) {
         size_t n, k;
+        uint64_t with[8];
+        uint32_t withs;
 
         pthread_mutex_lock(&g_wire);
         n = g_out_n;
+        withs = n ? (uint32_t)g_withs : 0u;
+        for (uint32_t i = 0; i < withs; i++) {
+            with[i] = (uint64_t)g_with[i];
+            g_withs--;
+        }
         memcpy(b, g_out, n);
         g_out_n = 0;
         for (uint32_t i = 0; n && i < IDS; i++) {
@@ -404,7 +469,7 @@ static void *reader(void *arg) {
         for (size_t at = 0; at < n; at += k) {   /* as a socket may cut it */
             k = (size_t)(rand_r(&seed) % 40) + 1u;
             k = k > n - at ? n - at : k;
-            us_input(b + at, (uint32_t)k);
+            us_input(b + at, (uint32_t)k, with, at ? 0u : withs);
         }
         pthread_mutex_lock(&g_wire);
         g_busy = 0;
@@ -513,10 +578,18 @@ typedef struct { uint64_t wnd, wp; int64_t lp; uint32_t msg; } heard_t;
 static heard_t g_heard[512];
 static uint32_t g_n;
 static int g_close_stays;
+uint64_t SetClipboardData(uint32_t, uint64_t), GetClipboardData(uint32_t);
+static const char *g_late;           /* what is given when it is asked for */
 
 static int64_t proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
     if (g_n < 512u) {
         g_heard[g_n++] = (heard_t){wnd, wp, lp, msg};
+    }
+    if (msg == 0x305u && g_late) {   /* WM_RENDERFORMAT */
+        const uint64_t h = uh_global(strlen(g_late) + 1u);
+
+        strcpy((char *)(uintptr_t)h, g_late);
+        CHECK(SetClipboardData((uint32_t)wp, h) == h, "given when asked");
     }
     if (msg == WM_CLOSE && g_close_stays) {
         return 0;
@@ -917,6 +990,184 @@ static void keys(void) {
     CHECK(GetActiveWindow() == g_main && GetFocus() == g_main, "and comes back");
 }
 
+/* ---- the clipboard ---------------------------------------------------------------------------- */
+
+ubool_t OpenClipboard(uint64_t), CloseClipboard(void), EmptyClipboard(void), IsClipboardFormatAvailable(uint32_t);
+ubool_t AddClipboardFormatListener(uint64_t), RemoveClipboardFormatListener(uint64_t);
+uint64_t GetClipboardOwner(void);
+uint32_t EnumClipboardFormats(uint32_t), GetClipboardSequenceNumber(void);
+
+static uint64_t given(const char *s) {
+    const uint64_t h = uh_global(strlen(s) + 1u);
+
+    strcpy((char *)(uintptr_t)h, s);
+    return h;
+}
+
+static void copies(uint64_t wnd, uint32_t fmt, const char *s) {
+    CHECK(OpenClipboard(wnd) && EmptyClipboard(), "opened");
+    (void)SetClipboardData(fmt, s ? given(s) : 0u);
+    CHECK(CloseClipboard(), "and closed");
+    settle();
+}
+
+static void say_text(uint32_t id, uint32_t op, const char *s) {
+    uint32_t v[20] = {(uint32_t)strlen(s) + 1u};
+
+    memcpy(&v[1], s, v[0]);
+    say(id, op, v, 1u + (v[0] + 3u) / 4u);
+}
+
+/* Another offer, of these names, and it is what is there. */
+static uint32_t theirs(const char *const *names, int pick) {
+    uint32_t id;
+
+    pthread_mutex_lock(&g_wire);
+    id = THEIRS + g_offers++;
+    SAY(g_clip_id, 0, id);
+    for (; *names; names++) {
+        say_text(id, 0, *names);
+    }
+    if (pick) {
+        SAY(g_clip_id, 5, id);
+    }
+    pthread_mutex_unlock(&g_wire);
+    settle();
+    return id;
+}
+
+/* Somebody pastes: what they read. */
+static const char *pasted(uint32_t from, const char *name) {
+    static char b[200];
+    size_t n = 0;
+    ssize_t k;
+    int p[2];
+
+    memset(b, 0, sizeof(b));
+    CHECK(pipe(p) == 0, "a pipe");
+    pthread_mutex_lock(&g_wire);
+    say_text(from, 1, name);
+    g_with[g_withs++] = p[1];
+    pthread_mutex_unlock(&g_wire);
+    settle();
+    for (int i = 0; i < 200 && g_threads; i++) {   /* the owner may be asked, and that is this thread */
+        run();
+        nanosleep(&(struct timespec){0, 500000}, NULL);
+    }
+    while ((k = read(p[0], b + n, sizeof(b) - 1u - n)) > 0) {
+        n += (size_t)k;
+    }
+    close(p[0]);
+    return b;
+}
+
+static int is_wide(uint64_t h, const uint16_t *s) {
+    const uint16_t *t = (const uint16_t *)(uintptr_t)h;
+    size_t i = 0;
+
+    while (t && t[i] && t[i] == s[i]) {
+        i++;
+    }
+    return t && !t[i] && !s[i];
+}
+
+/* What a program sets before anybody has touched it waits for that. */
+static void clip_early(void) {
+    copies(0, 1, "early");
+    CHECK(!g_sets && IsClipboardFormatAvailable(13), "nothing was done yet to take it with: %u", g_sets);
+}
+
+static void clip_theirs(void) {
+    static const char *const text[] = {"image/png", "text/plain", "text/plain;charset=utf-8", NULL}, *const plain[] = {"UTF8_STRING", NULL},
+                            *const none[] = {"image/png", NULL};
+    const uint32_t seq = GetClipboardSequenceNumber();
+    uint32_t id, gone_, f = 0, n = 0;
+    uint64_t h;
+
+    CHECK(AddClipboardFormatListener(g_main) && !AddClipboardFormatListener(g_main), "who hears of changes does so once");
+    g_n = 0;
+    g_answer = "caff\303\250 \360\237\230\200\nuno\r\ndue \377\300\201\355\240\200.";
+    id = theirs(text, 1);
+    gone_ = g_offers_gone;
+    run();
+    CHECK(heard(g_main, 0x31D) && GetClipboardSequenceNumber() != seq && !GetClipboardOwner(), "somebody else's is there");
+    CHECK(OpenClipboard(g_main), "opened");
+    while ((f = EnumClipboardFormats(f)) != 0u) {
+        n |= 1u << f;
+    }
+    CHECK(n == (1u << 13 | 1u << 1 | 1u << 7 | 1u << 16) && !g_asked[0], "text in its forms, and nobody was asked for it: %x", n);
+    h = GetClipboardData(1);
+    CHECK(h && !strcmp((const char *)(uintptr_t)h, "caff\350 ??\r\nuno\r\ndue \?\?\?\?."), "as Windows writes it: %s", h ? (const char *)(uintptr_t)h : "");
+    CHECK(!strcmp(g_asked, "text/plain;charset=utf-8"), "asked for the best it has: %s", g_asked);
+    CHECK(is_wide(GetClipboardData(13), u"caff\u00e8 \U0001F600\r\nuno\r\ndue \uFFFD\uFFFD\uFFFD\uFFFD."), "and in full");
+    h = GetClipboardData(7);
+    CHECK(h && ((const uint8_t *)(uintptr_t)h)[4] == 0x8Au && GetClipboardData(13) == GetClipboardData(13), "in the old one, and once it is here it stays");
+    g_answer = "new\303.";
+    (void)theirs(plain, 1);
+    CHECK(g_last_gone == id && g_offers_gone == gone_ + 1u, "the offer before is let go of");
+    CHECK(is_wide(GetClipboardData(13), u"caff\u00e8 \U0001F600\r\nuno\r\ndue \uFFFD\uFFFD\uFFFD\uFFFD."), "while it is open it does not change");
+    (void)CloseClipboard();
+    CHECK(OpenClipboard(0) && is_wide(GetClipboardData(13), u"new\uFFFD.") && !strcmp(g_asked, "UTF8_STRING"), "and then it does");
+    (void)CloseClipboard();
+    (void)theirs(text, 1);
+    g_silent = 1;
+    CHECK(OpenClipboard(0) && !GetClipboardData(13), "nobody is waited for without end");
+    (void)CloseClipboard();
+    close(g_silent);
+    g_silent = 0;
+    (void)theirs(none, 1);
+    CHECK(!IsClipboardFormatAvailable(13) && !IsClipboardFormatAvailable(1), "a picture is no text");
+    id = theirs(text, 0);            /* dragged over a window, and off it */
+    TELL(g_clip_id, 1, 5, g_s, 0, 0, id);
+    TELL(g_clip_id, 2, 0);
+    settle();
+    CHECK(g_last_gone == id && !IsClipboardFormatAvailable(13), "what is dragged is not the clipboard");
+    CHECK(RemoveClipboardFormatListener(g_main) && !RemoveClipboardFormatListener(g_main), "and who listened does not any more");
+}
+
+static void clip_ours(void) {
+    const char *mine[8];
+    uint32_t was, seq, sets = g_sets;
+
+    key(30, 1);
+    key(30, 0);
+    settle();
+    g_serial += 5u;
+    TELL(g_keyboard_id, 3, g_serial, 0, 30, 1);
+    TELL(g_keyboard_id, 3, g_serial, 0, 30, 0);
+    settle();
+    copies(g_main, 1, "perch\351\r\nno\r");
+    was = g_source_id;
+    CHECK(g_sets == sets + 1u && was && g_set_serial == g_serial, "the desktop is told, with the number of the last key");
+    CHECK(g_named == 4u && !strcmp(g_names[0], "text/plain;charset=utf-8") && !strncmp(g_names[3], "application/x-giano-clipboard-", 30), "that it is text, and ours");
+    CHECK(!strcmp(pasted(was, "UTF8_STRING"), "perch\303\251\nno\r"), "somebody reads it: %s", pasted(was, "UTF8_STRING"));
+    seq = GetClipboardSequenceNumber();
+    for (uint32_t i = 0; i < 4u; i++) {
+        mine[i] = g_names[i];
+    }
+    mine[4] = NULL;
+    (void)theirs(mine, 1);
+    CHECK(GetClipboardSequenceNumber() == seq && GetClipboardOwner() == g_main, "our own coming back is no news");
+    copies(g_main, 0x201, NULL);
+    CHECK(g_named == 1u && g_source_id != was, "what others could not read is not offered as text");
+    TELL(was, 2, 0);
+    settle();
+    CHECK(g_id[was].kind != T_SOURCE && GetClipboardOwner() == g_main, "the one before goes, and nothing with it");
+    /* Put off until somebody wants it. */
+    g_late = "late";
+    copies(g_main, 1, NULL);
+    g_n = 0;
+    CHECK(!heard(g_main, 0x305) && !strcmp(pasted(g_source_id, "text/plain"), "late") && heard(g_main, 0x305), "made when it is asked for");
+    g_n = 0;
+    CHECK(!strcmp(pasted(g_source_id, "text/plain"), "late") && !heard(g_main, 0x305), "once");
+    g_late = NULL;
+    TELL(g_source_id, 2, 0);
+    settle();
+    run();
+    CHECK(heard(g_main, 0x307) && !GetClipboardOwner() && !IsClipboardFormatAvailable(1), "somebody else took it: the owner is told");
+    CHECK(OpenClipboard(g_main) && EmptyClipboard() && CloseClipboard() && !g_source_id, "emptied, nobody has it");
+}
+
 static void ends(void) {
     uint64_t popup, w;
     uint32_t s;
@@ -1052,20 +1303,39 @@ static void pops_up(void) {
     g_main = kept;
 }
 
+static int descriptors(void) {
+    int n = 0;
+
+    for (int fd = 0; fd < 256; fd++) {
+        n += fcntl(fd, F_GETFD) >= 0;
+    }
+    return n;
+}
+
 int main(void) {
+    const int open_ = descriptors();
+
     setvbuf(stdout, NULL, _IONBF, 0);
     CHECK(user_start(), "the desktop");
+    clip_early();
     appears();
+    copies(0, 1, "early");
+    CHECK(!g_sets, "nor with a window there that nobody has touched: %u", g_sets);
     children();
     sizes();
     frames();
     mouse();
     keys();
+    CHECK(g_sets == 1u, "what was set early was taken with the first thing done: %u", g_sets);
+    clip_ours();
+    clip_theirs();
     pops_up();
     ends();                          /* the connection, too */
     g_stop = 1;
     pthread_join(g_reader, NULL);
     user_thread_gone();
+    CHECK(descriptors() == open_, "every pipe was closed: %d, %d", descriptors(), open_);
+    CHECK(!g_threads && !g_globals, "nor of the clipboard: %d, %lld", g_threads, (long long)g_globals);
     CHECK(g_blocks < 9, "what is left is the desktop, the classes and the names: %lld", (long long)g_blocks);
     printf("screen: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail != 0;

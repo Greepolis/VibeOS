@@ -52,6 +52,9 @@ static canvas_t *picture(int32_t w, int32_t h) {
     return c;
 }
 int us_start(void) { return g_screen; }
+static int g_clip_said = -1;         /* what was last said of the clipboard */
+void us_clip_set(int what) { g_clip_said = what; }
+uint64_t us_clip_ask(void) { return 0; }
 us_t *us_new(uint64_t wnd, const uint16_t *title, int32_t w, int32_t h, int framed, int sizable, us_t *parent) {
     us_t *s = uh_alloc(sizeof(*s));
 
@@ -2223,6 +2226,198 @@ static void refused(void) {
     CHECK(g_blocks - before < 8 && !g_surfaces, "nothing is left: %lld", (long long)(g_blocks - before));
 }
 
+/* ---- the clipboard, within a program -------------------------------------------------------------- */
+
+int32_t CountClipboardFormats(void), GetPriorityClipboardFormat(const uint32_t *list, int32_t n);
+int32_t GetClipboardFormatNameW(uint32_t fmt, wch *to, int32_t cap), GetClipboardFormatNameA(uint32_t fmt, char *to, int32_t cap);
+uint32_t EnumClipboardFormats(uint32_t after), GetClipboardSequenceNumber(void), RegisterClipboardFormatW(const wch *name);
+uint64_t GetClipboardOwner(void), GetOpenClipboardWindow(void), SetClipboardViewer(uint64_t wnd), GetClipboardViewer(void);
+ubool_t GetUpdatedClipboardFormats(uint32_t *list, uint32_t cap, uint32_t *n), ChangeClipboardChain(uint64_t gone, uint64_t next);
+
+static int g_asked_one, g_asked_all, g_emptied, g_drawn_clip, g_chain;
+
+static uint64_t block(const void *s, size_t n) {
+    const uint64_t h = uh_global(n);
+
+    memcpy((void *)(uintptr_t)h, s, n);
+    return h;
+}
+
+static int64_t clipper(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
+    g_asked_one += msg == 0x305u;
+    g_asked_all += msg == 0x306u;
+    g_emptied += msg == 0x307u;
+    g_drawn_clip += msg == 0x308u;
+    g_chain += msg == 0x30Du;
+    if (msg == 0x305u) {
+        (void)SetClipboardData((uint32_t)wp, block(u"made", 10));
+    } else if (msg == 0x306u) {      /* as Windows' own example has it */
+        CHECK(OpenClipboard(wnd) && GetClipboardOwner() == wnd, "it can still open it");
+        (void)SetClipboardData(CF_UNICODETEXT, block(u"all", 8));
+        (void)CloseClipboard();
+    }
+    return DefWindowProcW(wnd, msg, wp, lp);
+}
+
+static void *other_clip(void *arg) {
+    const int *leaves = arg;
+
+    if (!*leaves) {
+        CHECK(!OpenClipboard(0) && g_err == 5u && !CloseClipboard() && g_err == 1418u, "one has it open at a time");
+    } else {
+        CHECK(OpenClipboard(0), "nobody has it");
+        user_thread_gone();
+    }
+    return NULL;
+}
+
+static void in_thread(int leaves) {
+    pthread_t t;
+
+    CHECK(pthread_create(&t, NULL, other_clip, &leaves) == 0 && pthread_join(t, NULL) == 0, "a thread");
+}
+
+static void clip_rules(uint64_t a, uint64_t b) {
+    const uint32_t pick[] = {2, 1, 13}, never[] = {2, 3};
+    uint32_t list[8], n = 0;
+    wch name[20];
+    char narrow[4];
+
+    g_err = 0;
+    CHECK(!CloseClipboard() && g_err == 1418u && !EmptyClipboard() && !GetClipboardData(13) && !EnumClipboardFormats(0), "not open");
+    CHECK(!SetClipboardData(13, 64) && g_err == 1418u && !OpenClipboard(99999) && g_err == 1400u, "nor put into, nor for no window");
+    CHECK(OpenClipboard(a) && OpenClipboard(a) && !OpenClipboard(b) && g_err == 5u && GetOpenClipboardWindow() == a, "for one window");
+    in_thread(0);
+    CHECK(EmptyClipboard() && GetClipboardOwner() == a && CloseClipboard() && g_clip_said == 0, "empty, it has an owner");
+    CHECK(!CountClipboardFormats() && !GetPriorityClipboardFormat(pick, 3), "and nothing in it");
+    in_thread(1);
+    CHECK(OpenClipboard(b) && EmptyClipboard(), "a thread that ends leaves it to others");
+    (void)SetClipboardData(13, block(u"\u00e9\u20ac\u2592", 8));
+    (void)SetClipboardData(13, block(u"\u00e9\u20ac\u2592", 8));
+    CHECK(!SetClipboardData(0, 64) && g_err == 87u, "no format");
+    CHECK(EnumClipboardFormats(0) == 13u && !EnumClipboardFormats(13) && !g_err, "one, and the end is no failure");
+    CHECK(CloseClipboard() && g_clip_said == 2 && CountClipboardFormats() == 4, "text is there in four ways");
+    CHECK(GetPriorityClipboardFormat(pick, 3) == 1 && GetPriorityClipboardFormat(never, 2) == -1, "the first of those it knows");
+    CHECK(!GetUpdatedClipboardFormats(list, 2, &n) && n == 4u && g_err == 122u && GetUpdatedClipboardFormats(list, 8, &n) && list[0] == 13u, "listed");
+    CHECK(OpenClipboard(0) && !memcmp((void *)(uintptr_t)GetClipboardData(1), "\xe9\x80?", 4), "in Windows-1252");
+    CHECK(!memcmp((void *)(uintptr_t)GetClipboardData(7), "\x82?\xb1", 4), "in code page 437");
+    CHECK(*(uint32_t *)(uintptr_t)GetClipboardData(16) == 0x409u && !GetClipboardData(2), "and its language");
+    (void)EmptyClipboard();
+    (void)SetClipboardData(7, block("a\x82\x01", 2));   /* without its zero */
+    (void)CloseClipboard();
+    CHECK(OpenClipboard(0) && same((const wch *)(uintptr_t)GetClipboardData(13), u"a\u00e9"), "back from it, as far as the memory goes");
+    CHECK(EmptyClipboard() && CloseClipboard() && !g_globals, "emptied, all of it is given back: %lld", (long long)g_globals);
+    n = RegisterClipboardFormatW(u"Rich Text");
+    CHECK(GetClipboardFormatNameW(n, name, 20) == 9 && same(name, u"Rich Text") && GetClipboardFormatNameA(n, narrow, 4) == 3 && !strcmp(narrow, "Ric"), "what it is called");
+    CHECK(!GetClipboardFormatNameW(13, name, 20), "Windows' own have no name");
+    (void)OpenClipboard(a);
+    (void)SetClipboardData(n, block("x", 1));
+    CHECK(CloseClipboard() && g_clip_said == 1 && CountClipboardFormats() == 1, "what is no text is no text");
+}
+
+static void clip_put_off(uint64_t a, uint64_t b) {
+    uint32_t seq;
+
+    (void)OpenClipboard(a);
+    (void)EmptyClipboard();
+    (void)SetClipboardData(13, 0);
+    (void)CloseClipboard();
+    seq = GetClipboardSequenceNumber();
+    g_asked_one = 0;
+    (void)OpenClipboard(0);
+    CHECK(!strcmp((const char *)(uintptr_t)GetClipboardData(1), "made") && g_asked_one == 1, "made when it is asked for, in another form");
+    CHECK(same((const wch *)(uintptr_t)GetClipboardData(13), u"made") && g_asked_one == 1, "once");
+    (void)CloseClipboard();
+    CHECK(GetClipboardSequenceNumber() == seq && GetClipboardOwner() == a, "which is no change");
+    g_drawn_clip = g_chain = 0;
+    CHECK(!SetClipboardViewer(b) && GetClipboardViewer() == b && g_drawn_clip == 1, "who looks is told at once");
+    CHECK(!ChangeClipboardChain(a, 0) && g_chain == 1, "and passes on who goes");
+    g_emptied = 0;
+    (void)OpenClipboard(a);
+    (void)EmptyClipboard();
+    (void)SetClipboardData(13, 0);
+    (void)SetClipboardData(0x201, 0);
+    (void)CloseClipboard();
+    pump(0);
+    CHECK(g_emptied == 1 && g_drawn_clip == 2, "the owner is told that its own goes, the viewer of what is there now");
+    CHECK(ChangeClipboardChain(b, 0) && !GetClipboardViewer(), "no more");
+    (void)OpenClipboard(b);
+    (void)DestroyWindow(b);
+    CHECK(!GetOpenClipboardWindow() && OpenClipboard(a) && CloseClipboard(), "a window that goes does not keep it open");
+    g_asked_all = 0;
+    (void)DestroyWindow(a);
+    CHECK(g_asked_all == 1 && !GetClipboardOwner() && !IsClipboardFormatAvailable(0x201), "one that goes makes what it put off, and what it does not is gone");
+    (void)OpenClipboard(0);
+    CHECK(same((const wch *)(uintptr_t)GetClipboardData(13), u"all"), "the rest stays");
+    (void)EmptyClipboard();
+    (void)CloseClipboard();
+    CHECK(!g_globals, "and is given back: %lld", (long long)g_globals);
+}
+
+static uint32_t g_letter;
+static void letter(uint64_t wnd, uint32_t msg, uint64_t id, uint32_t time) {
+    (void)wnd, (void)msg, (void)time;
+    (void)KillTimer(0, id);
+    key(g_letter);
+    key(1);                          /* what cannot be chosen leaves it open */
+}
+
+static void choose(uint32_t code) {
+    g_letter = code;
+    (void)SetTimer(0, 0, 10, letter);
+    (void)SendMessageW(g_edit, WM_CONTEXTMENU, g_edit, -1);
+    pump(0);
+}
+
+static void edit_menus(void) {
+    if (!IsWindow(g_paper)) {
+        g_paper = CreateWindowExW(0, u"Writer", u"Paper", 0x10CF0000u, 0, 0, 600, 400, 0, 0, 0, 0);
+    }
+    in_front(g_paper);
+    pump(0);
+    new_edit(0x80, 0, 200, 20, u"one");
+    choose(25);
+    CHECK(reads(u"one"), "nothing to paste");
+    choose(30);
+    CHECK(SEL() == 0x30000u, "all of it is chosen from the menu: %x", SEL());
+    choose(46);
+    CHECK(reads(u"one") && IsClipboardFormatAvailable(13), "copied");
+    choose(20);
+    CHECK(reads(u""), "cut");
+    choose(25);
+    choose(25);
+    CHECK(reads(u"oneone"), "pasted");
+    choose(22);
+    CHECK(reads(u"one"), "undone");
+    new_edit(0x880, 0, 200, 20, u"read");
+    EM(0xB1, 0, 2);
+    choose(20);
+    choose(32);
+    choose(25);
+    CHECK(reads(u"read"), "one that is only read stays as it is");
+    (void)DestroyWindow(g_edit);
+    (void)OpenClipboard(0);
+    CHECK(same((const wch *)(uintptr_t)GetClipboardData(13), u"one"), "what was copied stays when the control goes");
+    (void)EmptyClipboard();
+    (void)CloseClipboard();
+    (void)DestroyWindow(g_paper);
+}
+
+static void clipboard(void) {
+    const uclassex_t c = {.size = sizeof(c), .proc = clipper, .cls_name = u"Clipper"};
+    uint64_t a, b;
+
+    (void)OpenClipboard(0);
+    (void)EmptyClipboard();
+    (void)CloseClipboard();
+    CHECK(RegisterClassExW(&c), "a class");
+    a = CreateWindowExW(0, u"Clipper", u"a", 0x80000000u, 0, 0, 40, 40, 0, 0, 0, 0);
+    b = CreateWindowExW(0, u"Clipper", u"b", 0x80000000u, 0, 0, 40, 40, 0, 0, 0, 0);
+    clip_rules(a, b);
+    clip_put_off(a, b);
+    edit_menus();
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     gdi_start();
@@ -2240,6 +2435,7 @@ int main(void) {
     writing();
     lists();
     menus();
+    clipboard();
     refused();
     printf("dialog: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail != 0;

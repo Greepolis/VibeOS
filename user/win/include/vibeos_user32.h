@@ -216,6 +216,16 @@ uint32_t user_menu_style(uint64_t h, uint64_t *brush);
 uint64_t CreatePopupMenu(void);
 ubool_t IsMenu(uint64_t h);
 ubool_t DestroyMenu(uint64_t h);
+ubool_t TrackPopupMenu(uint64_t h, uint32_t flags, int32_t x, int32_t y, int32_t zero, uint64_t wnd, const void *r);
+
+/* The clipboard (clip.c). */
+#define CF_UNICODETEXT 13u
+ubool_t OpenClipboard(uint64_t wnd);
+ubool_t CloseClipboard(void);
+ubool_t EmptyClipboard(void);
+uint64_t SetClipboardData(uint32_t fmt, uint64_t h);
+uint64_t GetClipboardData(uint32_t fmt);
+ubool_t IsClipboardFormatAvailable(uint32_t fmt);
 ubool_t AppendMenuW(uint64_t h, uint32_t flags, uint64_t id, const wch *what);
 int32_t GetMenuItemCount(uint64_t h);
 uint64_t GetMenu(uint64_t wnd);

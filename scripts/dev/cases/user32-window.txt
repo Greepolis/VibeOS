@@ -64,6 +64,7 @@
         }
         take_away(child);
     }
+    uh_clip_leaves(wnd, 1);
     (void)SendMessageW(wnd, WM_NCDESTROY, 0, 0);
 +++ new
         if (!child) {

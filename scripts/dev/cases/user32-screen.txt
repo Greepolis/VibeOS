@@ -87,3 +87,48 @@ static int32_t whole(uint32_t v) { return (int32_t)(v >> 8); }
     if (turned) {                    /* somebody pressed the button the compositor drew */
 +++ new
     if (0) {
+
+### the clipboard is taken with no number of the user's
+--- old
+    if (what < 0 || !g_clip || !g_serial) {
++++ new
+    if (what < 0 || !g_clip) {
+
+### our own coming back is taken for somebody else's
+--- old
+        if (!(o && o->ours) && !g_settling && g_clip_due < 0) {
++++ new
+        if (!g_settling && g_clip_due < 0) {
+
+### the offer before is kept
+--- old
+        drop_offer(&g_selected);
++++ new
+
+### what was dragged over is kept
+--- old
+    } else if (op == 2u || op == 4u) {
+        drop_offer(&g_dragged);
++++ new
+    } else if (op == 2u || op == 4u) {
+
+### the first text it has is taken, not the best
+--- old
+(!o->text || o->text > i + 1u)
++++ new
+(!o->text)
+
+### a source called off is kept
+--- old
+        request(id, 1);
+        if (id == g_source) {
++++ new
+        if (id == g_source) {
+
+### the one before being called off takes ours away
+--- old
+        if (id == g_source) {
+            g_source = 0;
++++ new
+        if (1) {
+            g_source = 0;

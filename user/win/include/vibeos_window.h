@@ -206,6 +206,13 @@ void uh_event_close(uint64_t ev);
 void uh_wake(uint64_t ev);
 void uh_wait(uint64_t ev, uint32_t ms);   /* until woken or ms have passed; ~0 is for ever */
 void uh_error(uint32_t e);
+int uh_thread(void (*run)(void *), void *arg);       /* 1 when it was begun */
+uint32_t uh_read(uint64_t h, void *b, uint32_t n);   /* of a pipe: 0 is the end, or that it is broken */
+uint32_t uh_write(uint64_t h, const void *b, uint32_t n);
+void uh_close(uint64_t h);
+uint64_t uh_global(size_t n);        /* kernel32's GlobalAlloc: zeroed, and the handle is the address */
+size_t uh_global_size(uint64_t h);
+void uh_global_free(uint64_t h);
 uint64_t uh_dc(uint64_t wnd, const urect_t *only);   /* to draw there, and no further than `only` if it is one */
 void uh_dc_done(uint64_t wnd, uint64_t dc);
 int uh_erase(uint64_t wnd, uint64_t dc, uint64_t brush);   /* the client area, with a class's brush */
@@ -251,6 +258,11 @@ static inline int user_framed(uint32_t style) {
 uint64_t user_menu(uint64_t wnd, int which, int put, uint64_t h);   /* 0 its bar, 1 the one for its title */
 int user_bar_at(uint64_t wnd, urect_t *r);                           /* its menu bar, in the window's coordinates */
 char user_ansi(uint16_t c);
+void user_tell(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp);   /* posted, with the lock held */
+
+/* clip.c, for window.c */
+void uh_clip_leaves(uint64_t wnd, int ask);
+void uh_clip_thread_gone(void);
 
 /* menu.c and menuloop.c, for window.c */
 uint64_t uh_menu_load(uint64_t inst, uint64_t name, int wide);

@@ -26,7 +26,7 @@ typedef struct us us_t;              /* a top-level window as the compositor has
 #define US_MINIMIZED 2
 
 int us_start(void);                  /* without the lock: 1 once there is a screen to draw on */
-void us_input(const uint8_t *b, uint32_t n);   /* without the lock: what was read; 0 bytes is the end */
+void us_input(const uint8_t *b, uint32_t n, const uint64_t *with, uint32_t k);   /* without the lock: what was read, and the handles that came along; 0 bytes is the end */
 
 /* Where a window that pops up belongs: beside this place of its parent's picture, below it or
  * on its right. The compositor turns it to the other side, or along, where there is no room. */
@@ -43,6 +43,32 @@ void us_agree(us_t *s);              /* user_asked was dealt with, whatever came
 void us_touch(us_t *s, int32_t l, int32_t t, int32_t r, int32_t b);   /* drawn there: show it */
 canvas_t *us_canvas(us_t *s);        /* a reference */
 void canvas_put(canvas_t *c);
+
+/* The clipboard: that there is something of ours, and a handle to read somebody else's text
+ * from, in UTF-8, or 0. */
+#define US_CLIP_EMPTY 0
+#define US_CLIP_OTHER 1              /* nothing that others could paste */
+#define US_CLIP_TEXT  2
+void us_clip_set(int what);
+uint64_t us_clip_ask(void);
+
+/* One character as UTF-8: how many bytes. */
+static inline uint32_t us_utf8(uint32_t c, char *to) {
+    const uint32_t more = c < 0x80u ? 0u : c < 0x800u ? 1u : c < 0x10000u ? 2u : 3u;
+    static const uint8_t k_first[4] = {0, 0xC0, 0xE0, 0xF0};
+
+    for (uint32_t i = more; i; i--) {
+        to[i] = (char)(0x80u | (c & 0x3Fu));
+        c >>= 6;
+    }
+    to[0] = (char)(k_first[more] | c);
+    return more + 1u;
+}
+
+/* To clip.c: what somebody else put there, or that nobody has anything there; and somebody
+ * reads ours, from this pipe, which is its own from here. */
+void user_clip_theirs(int text);
+void user_clip_wanted(uint64_t pipe);
 
 /* What the compositor says, to window.c. */
 void user_screen_size(int32_t w, int32_t h);
@@ -62,6 +88,7 @@ void user_wheel(int32_t delta, int sideways);                         /* 120 a n
 /* From the machine. */
 int uh_screen_open(void);            /* connects, and sees that us_input is called; 1 when it did */
 int uh_screen_send(uint64_t shared, const void *msg, uint32_t n);     /* `shared` or 0 goes beside it */
+uint64_t uh_screen_ask(const void *msg, uint32_t n);                  /* with the end of a new pipe beside it: the other end, or 0 */
 uint64_t uh_shared(size_t n, void **at);                              /* memory to hand over, or 0 */
 void uh_shared_free(uint64_t shared, void *at);
 

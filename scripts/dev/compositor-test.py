@@ -93,10 +93,11 @@ export XKB_CONFIG_ROOT=$A/usr/share/X11/xkb FONTCONFIG_FILE=$A/etc/fonts/fonts.c
 export WLR_RENDERER=pixman WLR_BACKENDS=drm,libinput LIBSEAT_BACKEND=seatd
 mkdir -p /run $XDG_RUNTIME_DIR; chmod 700 $XDG_RUNTIME_DIR
 al() { p=$1; shift; exec $A/lib/ld-musl-x86_64.so.1 --library-path $A/usr/lib:$A/lib $A/usr/bin/$p "$@"; }
+stty -isig                              # Ctrl+C is the desktop's: giano-session turns the keyboard off
 ( SEATD_VTBOUND=0 al seatd ) &
 i=0; while [ ! -S /run/seatd.sock ] && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done
 ( al @COMPOSITOR@ ) & c=$!
-i=0; while [ ! -e /tmp/killed ] && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done
+i=0; while [ ! -e /tmp/killed ] && [ $i -lt 120 ]; do sleep 1; i=$((i+1)); done
 sleep 1; kill -0 $c && echo "DE1_ALIVE"
 kill $c; wait $c; echo "DE1_END rc=$?"
 """
@@ -266,7 +267,7 @@ def image(build, where, name, tmp, built, client):
         put(tree, "trial/client.sh", SESSION_CLIENT)
     elif built:
         load("root", "scripts/make-root-tree.py").add_desktop(tree, os.path.join(where, "desktop"))
-        script = BUILT + RUN[RUN.index("( SEATD_VTBOUND"):]
+        script = BUILT + RUN[RUN.index("stty -isig"):]
     else:
         shutil.copytree(os.path.join(where, "root"), os.path.join(tree, "alpine"), symlinks=True)
         script = RUN
@@ -394,6 +395,20 @@ def use_menus(m, menu):
     m.expect("WIN_TOOK 42", 20)
 
 
+def use_clipboard(m):
+    """Copied in one program and pasted in another, and back, through the compositor. What the
+    control holds is chosen, so that what is pasted takes its place."""
+    for keys, said in ((("ctrl-a", "ctrl-c", "ctrl-n"), "WIN2_SHOWN"), (("ctrl-v",), "WIN2_EDIT 2 n"),
+                       (("x",), "WIN2_EDIT 3 x"), (("ctrl-a", "ctrl-x"), "WIN2_EDIT 0 -"), (("f3",), None),
+                       (("ctrl-v",), "WIN_EDIT 3 x")):
+        for k in keys:
+            m.monitor.sendall(b"sendkey %s\n" % k.encode())
+            time.sleep(0.5)
+        if said:
+            m.expect(said, 30)
+        time.sleep(0.5)
+
+
 def use_it(m, asked, opened, menu):
     """The program is typed to, clicked and closed with the key labwc has for that. The pointer
     starts at 100, 100 and is moved towards the middle until the child there says it came."""
@@ -417,6 +432,7 @@ def use_it(m, asked, opened, menu):
         time.sleep(0.3)
     m.expect("WIN_EDIT 2 k", 20)
     m.expect("WIN_EDIT 2 n", 20)
+    use_clipboard(m)
     for k in ("f2", "down", "f4"):                  # a combo box: its first row, and then its list
         m.monitor.sendall(b"sendkey %s\n" % k.encode())
         time.sleep(0.3)

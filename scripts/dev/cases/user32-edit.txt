@@ -67,9 +67,9 @@ a && !(e->line[a] >= 2u && is_break(e, e->line[a] - 2u)); a--) {
 
 ### a password can be copied
 --- old
-    wch *s = n && !e->star ? uh_alloc(
+    const uint64_t h = n && !e->star ? uh_global(
 +++ new
-    wch *s = n ? uh_alloc(
+    const uint64_t h = n ? uh_global(
 
 ### a password is shown
 --- old
@@ -122,3 +122,20 @@ marked = 1;
     if (e->combo && combo_key(e->combo, vk, 0)) {
 +++ new
     if (0) {
+
+### the menu lets a text that is only read be cut
+--- old
+    const int ro = (style_of(e) & ES_READONLY) != 0u, chosen = e->from != e->at;
++++ new
+    const int ro = 0, chosen = e->from != e->at;
+
+### the menu's first choice does nothing
+--- old
+        (void)SendMessageW(wnd, id, 0, 0);   /* to nobody, if it has gone meanwhile */
++++ new
+
+### what is copied goes no further than the control
+--- old
+        done = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, h) != 0u;
++++ new
+        done = EmptyClipboard() && h == 0u;

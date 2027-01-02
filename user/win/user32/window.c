@@ -250,6 +250,36 @@ uint32_t RegisterWindowMessageW(const wch *name) { return register_name(name, 1)
 uint32_t RegisterClipboardFormatA(const char *name) { return register_name(name, 0); }
 uint32_t RegisterClipboardFormatW(const wch *name) { return register_name(name, 1); }
 
+/* Of one that was registered: those Windows numbers have no name to give. */
+static int32_t format_name(uint32_t fmt, void *to, int32_t cap, int wide) {
+    const wch *name;
+    int32_t n = 0;
+
+    uh_lock();
+    name = fmt >= ATOM_FIRST && fmt < ATOM_FIRST + ATOMS ? g_atoms[fmt - ATOM_FIRST] : NULL;
+    if (!name || cap <= 0) {
+        uh_error(UERR_INVALID_PARAMETER);
+    } else {
+        for (; n < cap - 1 && name[n]; n++) {
+            if (wide) {
+                ((wch *)to)[n] = name[n];
+            } else {
+                ((char *)to)[n] = user_ansi(name[n]);
+            }
+        }
+        if (wide) {
+            ((wch *)to)[n] = 0;
+        } else {
+            ((char *)to)[n] = 0;
+        }
+    }
+    uh_unlock();
+    return n;
+}
+
+int32_t GetClipboardFormatNameA(uint32_t fmt, char *to, int32_t cap) { return format_name(fmt, to, cap, 0); }
+int32_t GetClipboardFormatNameW(uint32_t fmt, wch *to, int32_t cap) { return format_name(fmt, to, cap, 1); }
+
 /* The atom a class is named by: the number itself - "#32770" is one too - or the name's. */
 static uint16_t class_atom(const void *name, int wide, int add) {
     uint16_t a = 0;
@@ -2058,6 +2088,14 @@ void user_focus(uint64_t wnd, int on) {
     tell(wnd, SCREEN_FOCUS, (uint64_t)on, 0);
 }
 
+void user_tell(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
+    win_t *w = look(wnd);
+
+    if (w && w->q) {
+        (void)post_to(w->q, w->self, msg, wp, lp);
+    }
+}
+
 void user_close(uint64_t wnd) {
     win_t *w = look(wnd);
 
@@ -2715,6 +2753,7 @@ static void take_away(uint64_t wnd) {
         }
         take_away(child);
     }
+    uh_clip_leaves(wnd, 1);
     (void)SendMessageW(wnd, WM_NCDESTROY, 0, 0);
     drop_menus(wnd);
     uh_lock();
@@ -2808,6 +2847,7 @@ void user_thread_gone(void) {
     post_t *p;
     utimer_t *t;
 
+    uh_clip_thread_gone();
     uh_lock();
     q = queue_of(uh_tid());
     if (!q) {
@@ -2815,11 +2855,12 @@ void user_thread_gone(void) {
         return;
     }
     for (uint32_t i = FIRST_SLOT; i < SLOTS; i++) {
-        if (g_win[i] && g_win[i]->q == q && (g_win[i]->menu[0] || g_win[i]->menu[1])) {
+        if (g_win[i] && g_win[i]->q == q) {
             const uint64_t wnd = g_win[i]->self;
 
             uh_unlock();             /* nobody but this thread can take it away */
             drop_menus(wnd);
+            uh_clip_leaves(wnd, 0);
             uh_lock();
         }
     }

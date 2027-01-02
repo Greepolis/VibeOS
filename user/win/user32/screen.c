@@ -24,7 +24,7 @@
 enum {
     K_FREE, K_DEAD, K_DISPLAY, K_REGISTRY, K_SYNC, K_COMPOSITOR, K_SHM, K_WM, K_DECORATIONS, K_SHAPES, K_SEAT,
     K_OUTPUT, K_POINTER, K_KEYBOARD, K_SHAPE, K_SURFACE, K_XSURFACE, K_TOPLEVEL, K_DECORATION, K_POOL, K_BUFFER, K_FRAME,
-    K_POPUP, K_POSITIONER
+    K_POPUP, K_POSITIONER, K_CLIPS, K_CLIP, K_SOURCE, K_SETTLED
 };
 
 typedef struct { int32_t l, t, r, b; } box_t;
@@ -62,6 +62,19 @@ static uint64_t g_started;
 static uint32_t g_msg[MSG_WORDS], g_len;
 static uint8_t g_in[16384];
 static uint32_t g_have;
+static uint64_t g_with[32];          /* handles that came along, for the events that bring one, in order */
+static uint32_t g_withs;
+
+/* The clipboard. An offer is made by the compositor, and numbered by it. */
+#define OFFERS    8u
+#define THEIR_IDS 0xFF000000u
+typedef struct { uint32_t id; uint8_t text, ours; } offer_t;   /* text: which of k_text it has, from 1 */
+static const char *const k_text[3] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain"};
+static offer_t g_offer[OFFERS];
+static uint32_t g_seat, g_clips, g_clip, g_source, g_selected, g_dragged, g_serial;
+static int g_clip_due = -1, g_settling;
+static char g_mark[40];              /* among what is offered: so we know our own when it comes back */
+static uint32_t g_marks;
 
 /* ---- messages out ------------------------------------------------------------------------- */
 
@@ -84,6 +97,15 @@ static void dead(uint32_t *id) {
         g_obj[*id].s = NULL;
         *id = 0;
     }
+}
+
+static uint32_t length(const char *s) {
+    uint32_t n = 0;
+
+    while (s[n]) {
+        n++;
+    }
+    return n;
 }
 
 static void begin(uint32_t id, uint32_t op) {
@@ -325,24 +347,9 @@ void us_title(us_t *s, const uint16_t *t) {
                 c = 0xFFFDu;
             }
         }
-        if (c < 0x80u) {
-            u[n++] = (char)c;
-        } else if (c < 0x800u) {
-            u[n++] = (char)(0xC0u | c >> 6);
-            u[n++] = (char)(0x80u | (c & 0x3Fu));
-        } else {
-            if (c < 0x10000u) {
-                u[n++] = (char)(0xE0u | c >> 12);
-            } else {
-                u[n++] = (char)(0xF0u | c >> 18);
-                u[n++] = (char)(0x80u | (c >> 12 & 0x3Fu));
-            }
-            u[n++] = (char)(0x80u | (c >> 6 & 0x3Fu));
-            u[n++] = (char)(0x80u | (c & 0x3Fu));
-        }
+        n += us_utf8(c, u + n);
     }
-    begin(s->toplevel, 2);
-    text(u, n);
+    begin(s->toplevel, 2);    text(u, n);
     out();
 }
 
@@ -606,14 +613,11 @@ static uint32_t word(const uint8_t *b, uint32_t i) {
 }
 
 static uint32_t bind_to(uint32_t name, const char *iface, uint32_t version, int kind) {
-    uint32_t id = object(kind, NULL), n = 0;
+    uint32_t id = object(kind, NULL);
 
-    while (iface[n]) {
-        n++;
-    }
     begin(2, 0);
     u32(name);
-    text(iface, n);
+    text(iface, length(iface));
     u32(version);
     u32(id);
     out();
@@ -623,9 +627,10 @@ static uint32_t bind_to(uint32_t name, const char *iface, uint32_t version, int 
 static void global(const uint8_t *b, uint32_t words) {
     static const struct { const char *name; uint32_t most; int kind; uint32_t *id; } want[] = {
         {"wl_compositor", 4, K_COMPOSITOR, &g_compositor}, {"wl_shm", 1, K_SHM, &g_shm},
-        {"xdg_wm_base", 1, K_WM, &g_wm}, {"wl_seat", 5, K_SEAT, NULL}, {"wl_output", 2, K_OUTPUT, NULL},
+        {"xdg_wm_base", 1, K_WM, &g_wm}, {"wl_seat", 5, K_SEAT, &g_seat}, {"wl_output", 2, K_OUTPUT, NULL},
         {"zxdg_decoration_manager_v1", 1, K_DECORATIONS, &g_decorations},
-        {"wp_cursor_shape_manager_v1", 1, K_SHAPES, &g_shapes}};
+        {"wp_cursor_shape_manager_v1", 1, K_SHAPES, &g_shapes},
+        {"wl_data_device_manager", 1, K_CLIPS, &g_clips}};
     uint32_t n, version;
 
     if (words < 4u || (n = word(b, 1)) == 0u || n > (words - 3u) * 4u) {
@@ -670,9 +675,171 @@ static us_t *of(uint32_t id, int kind) { return id < OBJECTS && g_obj[id].kind =
 /* 24.8 fixed point, towards minus infinity. */
 static int32_t whole(uint32_t v) { return (int32_t)v >= 0 ? (int32_t)v / 256 : -((255 - (int32_t)v) / 256); }
 
+/* ---- the clipboard ------------------------------------------------------------------------ */
+
+static uint64_t take_handle(void) {
+    const uint64_t h = g_withs ? g_with[0] : 0u;
+
+    if (g_withs) {
+        g_withs--;
+        for (uint32_t i = 0; i < g_withs; i++) {
+            g_with[i] = g_with[i + 1u];
+        }
+    }
+    return h;
+}
+
+/* Ours is there from now on. It takes the number of something the user did, and waits for
+ * one: a program that nobody has touched does not take the clipboard from who uses it. */
+static void clip_out(void) {
+    const int what = g_clip_due;
+    uint32_t at = 0;
+
+    if (what < 0 || !g_clip || !g_serial) {
+        return;
+    }
+    g_clip_due = -1;
+    g_source = what == US_CLIP_EMPTY ? 0u : object(K_SOURCE, NULL);   /* the last one is called off, and goes then */
+    if (g_source) {
+        static const char k_what[] = "application/x-giano-clipboard-";
+        uint64_t v = (uint64_t)uh_pid() << 24 | (++g_marks & 0xFFFFFFu);
+
+        begin(g_clips, 0);
+        u32(g_source);
+        out();
+        for (; k_what[at]; at++) {
+            g_mark[at] = k_what[at];
+        }
+        for (; v && at < sizeof(g_mark) - 1u; v >>= 6) {
+            g_mark[at++] = (char)('0' + (v & 0x3Fu));
+        }
+        g_mark[at] = 0;
+        for (uint32_t i = 0; i < 4u; i++) {
+            const char *name = i < 3u ? k_text[i] : g_mark;
+
+            if (i == 3u || what == US_CLIP_TEXT) {
+                begin(g_source, 0);
+                text(name, length(name));
+                out();
+            }
+        }
+    }
+    begin(g_clip, 1);
+    u32(g_source);
+    u32(g_serial);
+    out();
+    begin(1, 0);                     /* what is said until this is answered was said before it */
+    u32(object(K_SETTLED, NULL));
+    out();
+    g_settling++;
+}
+
+void us_clip_set(int what) {
+    g_clip_due = what;
+    clip_out();
+}
+
+static offer_t *offer_of(uint32_t id) {
+    for (uint32_t i = 0; i < OFFERS; i++) {
+        if (g_offer[i].id == id) {
+            return &g_offer[i];
+        }
+    }
+    return NULL;
+}
+
+static void drop_offer(uint32_t *id) {
+    offer_t *o = *id ? offer_of(*id) : NULL;
+
+    if (o) {
+        request(o->id, 2);
+        *o = (offer_t){0};
+    }
+    *id = 0;
+}
+
+uint64_t us_clip_ask(void) {
+    const offer_t *o = g_selected ? offer_of(g_selected) : NULL;
+
+    if (!o || !o->text || g_state != 2) {
+        return 0;
+    }
+    begin(o->id, 1);
+    text(k_text[o->text - 1u], length(k_text[o->text - 1u]));
+    g_msg[1] |= (g_len * 4u) << 16;
+    return uh_screen_ask(g_msg, g_len * 4u);
+}
+
+static void used(uint32_t serial) {
+    g_serial = serial;
+    clip_out();
+}
+
+/* The number of something of the clipboard's, from what the compositor says. */
+static void clip(uint32_t op, const uint8_t *b, uint32_t n) {
+    const offer_t *o;
+    offer_t *room;
+
+    if (op == 0u && n >= 1u) {       /* one is coming: what of, it says next */
+        room = offer_of(0);
+        if (room) {
+            *room = (offer_t){.id = word(b, 0)};
+        } else {
+            request(word(b, 0), 2);
+        }
+    } else if (op == 1u && n >= 5u) {   /* something dragged over a window of ours: nobody here takes it */
+        drop_offer(&g_dragged);
+        g_dragged = word(b, 4);
+    } else if (op == 2u || op == 4u) {
+        drop_offer(&g_dragged);
+    } else if (op == 5u && n >= 1u) {
+        drop_offer(&g_selected);
+        g_selected = word(b, 0);
+        o = g_selected ? offer_of(g_selected) : NULL;
+        if (!(o && o->ours) && !g_settling && g_clip_due < 0) {
+            user_clip_theirs(o && o->text);
+        }
+    }
+}
+
+static void offered(offer_t *o, const uint8_t *b, uint32_t n) {
+    const uint32_t len = n ? word(b, 0) : 0u;
+
+    if (!len || len > (n - 1u) * 4u) {
+        return;
+    }
+    for (uint32_t i = 3; i--;) {
+        if (is(b + 4, len, k_text[i]) && (!o->text || o->text > i + 1u)) {
+            o->text = (uint8_t)(i + 1u);
+        }
+    }
+    o->ours |= g_mark[0] && is(b + 4, len, g_mark);
+}
+
+static void source(uint32_t id, uint32_t op) {
+    uint64_t pipe;
+
+    if (op == 1u) {
+        pipe = take_handle();
+        if (pipe && id == g_source) {
+            user_clip_wanted(pipe);
+        } else if (pipe) {
+            uh_close(pipe);
+        }
+    } else if (op == 2u) {           /* somebody else's is there now */
+        request(id, 1);
+        if (id == g_source) {
+            g_source = 0;
+            user_clip_theirs(0);
+        }
+        dead(&id);
+    }
+}
+
 static void pointer(uint32_t op, const uint8_t *b, uint32_t n) {
     if (op == 0u && n >= 4u) {
         g_pointer_on = of(word(b, 1), K_SURFACE);
+        used(word(b, 0));
         if (g_shape) {
             begin(g_shape, 1);       /* an arrow: without a word it is whatever it was */
             u32(word(b, 0));
@@ -690,6 +857,7 @@ static void pointer(uint32_t op, const uint8_t *b, uint32_t n) {
     } else if (op == 2u && n >= 3u) {
         user_pointer(g_pointer_on->wnd, whole(word(b, 1)), whole(word(b, 2)));
     } else if (op == 3u && n >= 4u) {
+        used(word(b, 0));
         user_button(word(b, 2), word(b, 3) != 0u);
     } else if (op == 4u && n >= 3u) {
         user_wheel((int32_t)(-(int64_t)(int32_t)word(b, 2) * 120 / (15 * 256)), word(b, 1) != 0u);
@@ -697,8 +865,15 @@ static void pointer(uint32_t op, const uint8_t *b, uint32_t n) {
 }
 
 static void keyboard(uint32_t op, const uint8_t *b, uint32_t n) {
-    if (op == 1u && n >= 2u) {
+    if (op == 0u) {                  /* what the keys are is known here: its map is not read */
+        const uint64_t map = take_handle();
+
+        if (map) {
+            uh_close(map);
+        }
+    } else if (op == 1u && n >= 2u) {
         g_keys_on = of(word(b, 1), K_SURFACE);
+        used(word(b, 0));
         if (g_keys_on) {
             user_focus(g_keys_on->wnd, 1);
         }
@@ -708,6 +883,7 @@ static void keyboard(uint32_t op, const uint8_t *b, uint32_t n) {
         }
         g_keys_on = NULL;
     } else if (op == 3u && n >= 4u && g_keys_on) {
+        used(word(b, 0));
         user_key(word(b, 2), word(b, 3) != 0u);
     } else if (op == 4u && n >= 5u) {
         user_locks((word(b, 3) & 2u) != 0u, (word(b, 3) & 0x10u) != 0u);
@@ -737,6 +913,14 @@ static void asked(us_t *s, uint32_t serial) {
 static void event(uint32_t id, uint32_t op, const uint8_t *b, uint32_t n) {
     us_t *s = id < OBJECTS ? g_obj[id].s : NULL;
 
+    if (id >= THEIR_IDS) {
+        offer_t *o = op == 0u ? offer_of(id) : NULL;
+
+        if (o) {
+            offered(o, b, n);
+        }
+        return;
+    }
     switch (id < OBJECTS ? g_obj[id].kind : K_FREE) {   /* one of something gone is K_DEAD, and is nothing */
     case K_DISPLAY:
         if (op == 0u) {              /* an error of ours, and the connection ends with it */
@@ -757,6 +941,12 @@ static void event(uint32_t id, uint32_t op, const uint8_t *b, uint32_t n) {
     case K_SYNC:
         g_obj[id].kind = K_DEAD;
         if (++g_syncs == 1) {
+            if (g_clips && g_seat && (g_clip = object(K_CLIP, NULL)) != 0u) {
+                begin(g_clips, 1);
+                u32(g_clip);
+                u32(g_seat);
+                out();
+            }
             sync_up();               /* the first brought what there is, the next what that says of itself */
         } else if (g_syncs == 2) {
             if (!g_compositor || !g_shm || !g_wm) {
@@ -789,6 +979,16 @@ static void event(uint32_t id, uint32_t op, const uint8_t *b, uint32_t n) {
         break;
     case K_KEYBOARD:
         keyboard(op, b, n);
+        break;
+    case K_CLIP:
+        clip(op, b, n);
+        break;
+    case K_SOURCE:
+        source(id, op);
+        break;
+    case K_SETTLED:
+        g_obj[id].kind = K_DEAD;
+        g_settling--;
         break;
     case K_TOPLEVEL:
         if (op == 0u && n >= 3u) {
@@ -836,10 +1036,17 @@ static void event(uint32_t id, uint32_t op, const uint8_t *b, uint32_t n) {
     }
 }
 
-void us_input(const uint8_t *b, uint32_t n) {
+void us_input(const uint8_t *b, uint32_t n, const uint64_t *with, uint32_t k) {
     uint32_t at = 0;
 
     uh_lock();
+    for (uint32_t i = 0; i < k; i++) {
+        if (g_withs < sizeof(g_with) / sizeof(g_with[0])) {
+            g_with[g_withs++] = with[i];
+        } else {
+            uh_close(with[i]);
+        }
+    }
     if (n == 0u) {
         over();
     }
@@ -869,6 +1076,9 @@ void us_input(const uint8_t *b, uint32_t n) {
             g_in[i - at] = g_in[i];
         }
         g_have -= at;
+    }
+    while (g_state == 3 && g_withs) {
+        uh_close(take_handle());
     }
     uh_unlock();
 }

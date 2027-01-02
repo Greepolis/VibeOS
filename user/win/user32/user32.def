@@ -3,6 +3,7 @@
 ; ntdll's named stubs and says which when it calls it.
 LIBRARY user32.dll
 EXPORTS
+    AddClipboardFormatListener
     AdjustWindowRect
     AdjustWindowRectEx
     AppendMenuA
@@ -11,6 +12,7 @@ EXPORTS
     BringWindowToTop
     CallWindowProcA
     CallWindowProcW
+    ChangeClipboardChain
     CharLowerA
     CharLowerBuffA
     CharLowerBuffW
@@ -25,10 +27,12 @@ EXPORTS
     CheckMenuRadioItem
     CheckRadioButton
     ClientToScreen
+    CloseClipboard
     CloseWindow
     CopyAcceleratorTableA
     CopyAcceleratorTableW
     CopyRect
+    CountClipboardFormats
     CreateAcceleratorTableA
     CreateAcceleratorTableW
     CreateCaret
@@ -59,6 +63,7 @@ EXPORTS
     DrawMenuBar
     DrawTextA
     DrawTextW
+    EmptyClipboard
     EnableMenuItem
     EnableScrollBar
     EnableWindow
@@ -66,6 +71,7 @@ EXPORTS
     EndMenu
     EndPaint
     EnumChildWindows
+    EnumClipboardFormats
     EnumThreadWindows
     EnumWindows
     EqualRect
@@ -92,6 +98,12 @@ EXPORTS
     GetClassNameA
     GetClassNameW
     GetClientRect
+    GetClipboardData
+    GetClipboardFormatNameA
+    GetClipboardFormatNameW
+    GetClipboardOwner
+    GetClipboardSequenceNumber
+    GetClipboardViewer
     GetComboBoxInfo
     GetCursorPos
     GetDC
@@ -124,7 +136,9 @@ EXPORTS
     GetMessageW
     GetNextDlgGroupItem
     GetNextDlgTabItem
+    GetOpenClipboardWindow
     GetParent
+    GetPriorityClipboardFormat
     GetProcessWindowStation
     GetScrollInfo
     GetScrollPos
@@ -135,6 +149,7 @@ EXPORTS
     GetSystemMenu
     GetSystemMetrics
     GetThreadDesktop
+    GetUpdatedClipboardFormats
     GetUpdateRect
     GetWindow
     GetWindowDC
@@ -167,6 +182,7 @@ EXPORTS
     IsCharUpperA
     IsCharUpperW
     IsChild
+    IsClipboardFormatAvailable
     IsDialogMessageA
     IsDialogMessageW
     IsDlgButtonChecked
@@ -204,6 +220,7 @@ EXPORTS
     ModifyMenuW
     MoveWindow
     OffsetRect
+    OpenClipboard
     PeekMessageA
     PeekMessageW
     PostMessageA
@@ -223,6 +240,7 @@ EXPORTS
     RegisterWindowMessageW
     ReleaseCapture
     ReleaseDC
+    RemoveClipboardFormatListener
     RemoveMenu
     ReplyMessage
     ScreenToClient
@@ -242,6 +260,8 @@ EXPORTS
     SetCaretPos
     SetClassLongPtrA
     SetClassLongPtrW
+    SetClipboardData
+    SetClipboardViewer
     SetDlgItemInt
     SetDlgItemTextA
     SetDlgItemTextW

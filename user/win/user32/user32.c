@@ -719,6 +719,55 @@ void uh_wait(uint64_t ev, uint32_t ms) {
 
 void uh_error(uint32_t e) { set_error(e); }
 
+typedef struct { void (*run)(void *); void *arg; } thread_t;
+
+static void __attribute__((ms_abi)) begun(void *arg) {
+    const thread_t t = *(thread_t *)arg;
+
+    uh_free(arg);
+    t.run(t.arg);
+    RtlExitUserThread(0);
+}
+
+int uh_thread(void (*run)(void *), void *arg) {
+    thread_t *t = uh_alloc(sizeof(*t));
+    uint64_t h = 0;
+
+    if (!t) {
+        return 0;
+    }
+    t->run = run;
+    t->arg = arg;
+    if (RtlCreateUserThread(VIBEOS_NT_CURRENT_PROCESS, 0, 0, 0, 0, 0, (void *)(uintptr_t)begun, t, &h, 0) != VIBEOS_STATUS_SUCCESS) {
+        uh_free(t);
+        return 0;
+    }
+    (void)NtClose(h);
+    return 1;
+}
+
+uint32_t uh_read(uint64_t h, void *b, uint32_t n) {
+    vibeos_nt_iosb_t io = {0};
+
+    return NtReadFile(h, 0, 0, 0, &io, b, n, 0, 0) == VIBEOS_STATUS_SUCCESS ? (uint32_t)io.information : 0u;
+}
+
+uint32_t uh_write(uint64_t h, const void *b, uint32_t n) {
+    vibeos_nt_iosb_t io = {0};
+
+    return NtWriteFile(h, 0, 0, 0, &io, b, n, 0, 0) == VIBEOS_STATUS_SUCCESS ? (uint32_t)io.information : 0u;
+}
+
+void uh_close(uint64_t h) { (void)NtClose(h); }
+
+uint64_t uh_global(size_t n) { return (uint64_t)(uintptr_t)uh_alloc(n); }
+size_t uh_global_size(uint64_t h) {
+    const size_t n = RtlSizeHeap(heap(), 0, (void *)(uintptr_t)h);
+
+    return n == (size_t)-1 ? 0u : n;
+}
+void uh_global_free(uint64_t h) { uh_free((void *)(uintptr_t)h); }
+
 /* ---- the compositor's socket --------------------------------------------------------------- */
 
 static uint64_t g_display;
@@ -731,15 +780,15 @@ static uint32_t environment(const uint16_t *name, uint16_t *to, uint32_t cap) {
 }
 
 static void __attribute__((ms_abi)) listen_to(void *arg) {
-    static uint8_t b[16384];
+    static struct { vibeos_display_heard_t with; uint8_t b[16384]; } in;
 
     (void)arg;
     for (;;) {
         vibeos_nt_iosb_t io = {0};
-        NTSTATUS_T st = NtReadFile(g_display, 0, 0, 0, &io, b, sizeof(b), 0, 0);
+        NTSTATUS_T st = NtFsControlFile(g_display, 0, 0, 0, &io, VIBEOS_FSCTL_DISPLAY_HEAR, 0, 0, &in, sizeof(in));
         uint32_t n = st == VIBEOS_STATUS_SUCCESS ? (uint32_t)io.information : 0u;
 
-        us_input(b, n);
+        us_input(in.b, n, in.with.h, n ? in.with.n : 0u);
         if (n == 0u) {
             RtlExitUserThread(0);
         }
@@ -816,6 +865,14 @@ int uh_screen_send(uint64_t shared, const void *msg, uint32_t n) {
         shared = 0;
     }
     return 1;
+}
+
+uint64_t uh_screen_ask(const void *msg, uint32_t n) {
+    vibeos_nt_iosb_t io = {0};
+    uint64_t h = 0;
+
+    return NtFsControlFile(g_display, 0, 0, 0, &io, VIBEOS_FSCTL_DISPLAY_ASK, (void *)(uintptr_t)msg, n, &h, sizeof(h)) ==
+                   VIBEOS_STATUS_SUCCESS ? h : 0u;
 }
 
 uint64_t uh_shared(size_t n, void **at) {

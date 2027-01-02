@@ -10,6 +10,7 @@ extern ubool_t GetTextExtentExPointW(uint64_t dc, const wch *s, int32_t n, int32
 extern int32_t IntersectClipRect(uint64_t dc, int32_t l, int32_t t, int32_t r, int32_t b);
 ubool_t IsCharAlphaNumericW(uint16_t c);
 uint16_t *CharLowerW(uint16_t *s);
+ubool_t ClientToScreen(uint64_t wnd, upoint_t *p);
 
 
 #define ES_CENTER      0x0001u
@@ -52,8 +53,6 @@ typedef struct {
     wch star;
     uint8_t changed, focus, drag, undoable;
 } edit_t;
-
-static wch *g_clip;                  /* what was cut or copied last, within this program (WO-131) */
 
 static edit_t *edit_of(uint64_t wnd) { return (edit_t *)(intptr_t)GetWindowLongPtrW(wnd, 0); }
 static uint32_t style_of(const edit_t *e) { return (uint32_t)GetWindowLongPtrW(e->wnd, GWL_STYLE); }
@@ -628,33 +627,44 @@ static void set_text(edit_t *e, const wch *s, int tell) {
 
 static int clip_copy(const edit_t *e) {
     const uint32_t n = high(e) - low(e);
-    wch *s = n && !e->star ? uh_alloc((n + 1u) * sizeof(wch)) : 0, *was;
+    const uint64_t h = n && !e->star ? uh_global((n + 1u) * sizeof(wch)) : 0u;
+    int done = 0;
 
-    if (!s) {
+    if (!h) {
         return 0;
     }
-    copy(s, e->s + low(e), n);
-    uh_lock();
-    was = g_clip;
-    g_clip = s;
-    uh_unlock();
-    uh_free(was);
-    return 1;
+    copy((wch *)(uintptr_t)h, e->s + low(e), n);
+    if (OpenClipboard(e->wnd)) {
+        done = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, h) != 0u;
+        (void)CloseClipboard();
+    }
+    if (!done) {
+        uh_global_free(h);
+    }
+    return done;
 }
 
 static void clip_paste(edit_t *e) {
-    uint32_t n = 0;
+    const uint64_t wnd = e->wnd;
+    uint32_t n = 0, most;
     wch *s = 0;
+    uint64_t h;
 
-    uh_lock();
-    while (g_clip && g_clip[n]) {
-        n++;
+    if (!OpenClipboard(wnd)) {
+        return;
     }
-    s = n ? uh_alloc((n + 1u) * sizeof(wch)) : 0;
-    if (s) {
-        copy(s, g_clip, n);
+    h = GetClipboardData(CF_UNICODETEXT);
+    if (h && IsWindow(wnd)) {        /* who was asked for it may have done anything */
+        most = (uint32_t)(uh_global_size(h) / sizeof(wch));
+        while (n < most && ((const wch *)(uintptr_t)h)[n]) {
+            n++;
+        }
+        s = n ? uh_alloc((n + 1u) * sizeof(wch)) : 0;
+        if (s) {
+            copy(s, (const wch *)(uintptr_t)h, n);
+        }
     }
-    uh_unlock();
+    (void)CloseClipboard();
     if (s) {
         put(e, s, n, 1, e->limit);
         uh_free(s);
@@ -664,6 +674,38 @@ static void clip_paste(edit_t *e) {
 static void clear(edit_t *e) {
     if (e->from != e->at) {
         put(e, 0, 0, 1, e->limit);
+    }
+}
+
+/* The right button's, or the menu key's: then `at` is -1 and it stands by the caret. */
+static void edit_menu(edit_t *e, int64_t at) {
+    static const struct { uint16_t id; const wch *text; } k_rows[] = {
+        {0x304, u"&Undo"}, {0, 0}, {0x300, u"Cu&t"}, {0x301, u"&Copy"}, {0x302, u"&Paste"}, {0x303, u"&Delete"}, {0, 0},
+        {1, u"Select &All"}};
+    const uint64_t wnd = e->wnd, h = CreatePopupMenu();
+    const int ro = (style_of(e) & ES_READONLY) != 0u, chosen = e->from != e->at;
+    const int can[] = {!ro && e->undoable, 1, !ro && chosen && !e->star, chosen && !e->star,
+                       !ro && IsClipboardFormatAvailable(CF_UNICODETEXT), !ro && chosen, 1, e->n != 0u};
+    upoint_t p = {(int16_t)at, (int16_t)((uint64_t)at >> 16)};
+    uint32_t id;
+
+    for (uint32_t i = 0; h && i < sizeof(k_rows) / sizeof(k_rows[0]); i++) {
+        (void)AppendMenuW(h, !k_rows[i].text ? MFT_SEPARATOR : can[i] ? 0u : MFS_GRAYED, k_rows[i].id, k_rows[i].text);
+    }
+    if (at == -1) {
+        p = place(e, e->at);
+        p.y += e->high;
+        (void)ClientToScreen(wnd, &p);
+    }
+    (void)SetFocus(wnd);
+    id = h ? (uint32_t)TrackPopupMenu(h, 0x100u /* TPM_RETURNCMD */, p.x, p.y, 0, wnd, 0) : 0u;
+    if (h) {
+        (void)DestroyMenu(h);
+    }
+    if (id == 1u) {
+        (void)SendMessageW(wnd, 0xB1u, 0, -1);
+    } else if (id) {
+        (void)SendMessageW(wnd, id, 0, 0);   /* to nobody, if it has gone meanwhile */
     }
 }
 
@@ -1132,6 +1174,9 @@ static int64_t edit_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
     case 0x114:
     case 0x115:
         scroll_bar(e, msg == 0x115u, (uint32_t)wp & 0xFFFFu);
+        return 0;
+    case WM_CONTEXTMENU:
+        edit_menu(e, lp);
         return 0;
     case 0x300:                      /* WM_CUT, and what follows it */
     case 0x301:

@@ -1,0 +1,119 @@
+# The clipboard within a program (user/win/user32/clip.c, docs/abi/windows.md W9 step 4),
+# broken; caught by the host test vibeos-dialog-host.
+#
+# Target source: user/win/user32/clip.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/clip.c scripts/dev/cases/user32-clip.txt
+
+### two windows have it open at once
+--- old
+    ok = !g_open || g_open_wnd == wnd;
++++ new
+    ok = 1;
+
+### who did not open it closes it
+--- old
+    if (g_open && g_open_tid == uh_tid()) {
+        return 1;
+    }
+    uh_error(ERROR_NOT_OPEN);
++++ new
+    if (g_open) {
+        return 1;
+    }
+    uh_error(ERROR_NOT_OPEN);
+
+### a thread that ends keeps it
+--- old
+    if (g_open && g_open_tid == uh_tid()) {
+        closed();
+    }
++++ new
+    if (0) {
+        closed();
+    }
+
+### a window that goes keeps it
+--- old
+    if (g_open && g_open_wnd == wnd) {
+        closed();
+    }
++++ new
+    if (0) {
+        closed();
+    }
+
+### the owner is not told that its own goes
+--- old
+        (void)SendMessageW(was, WM_DESTROYCLIPBOARD, 0, 0);
++++ new
+
+### text is there in one form
+--- old
+        if (has_text()) {
+            add_made();
+        }
+        us_clip_set(
++++ new
+        us_clip_set(
+
+### a format set twice is kept twice
+--- old
+        if (i->h && i->h != h && is_memory(fmt)) {
++++ new
+        if (0) {
+
+### text without its zero is read on
+--- old
+    while (n < most && (fmt
++++ new
+    while ((n < most || n < 64u) && (fmt
+
+### the old code page is the new one
+--- old
+    return fmt == CF_OEMTEXT ? (c < 0x80u ? c : k_oem[c - 0x80u]) : user_wide((char)c);
++++ new
+    (void)fmt;
+    return user_wide((char)c);
+
+### what was put off is never asked for
+--- old
+    if (i && !i->made && !i->h && g_owner) {
++++ new
+    if (0) {
+
+### giving what was put off is a change
+--- old
+        if (!late) {
+            forget_if(1);
++++ new
+        if (1) {
+            forget_if(1);
+
+### a window goes without making what it put off
+--- old
+        (void)SendMessageW(wnd, WM_RENDERALLFORMATS, 0, 0);
++++ new
+
+### and what it did not make is still listed
+--- old
+            if (!i->h && !i->made) {
+                *at = i->next;
++++ new
+            if (0) {
+                *at = i->next;
+
+### no more formats is a failure
+--- old
+        uh_error(0);                 /* no more of them is no failure */
++++ new
+
+### a viewer is not told
+--- old
+        user_tell(g_viewer, WM_DRAWCLIPBOARD, g_owner, 0);
++++ new
+
+### a program's own format is offered as text
+--- old
+has_text() ? US_CLIP_TEXT : US_CLIP_OTHER);
++++ new
+US_CLIP_TEXT);

@@ -4,11 +4,13 @@
 #ifndef VIBEOS_TEST_USER_MACHINE_H
 #define VIBEOS_TEST_USER_MACHINE_H
 
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "../../user/win/include/vibeos_screen.h"
 #include "../../user/win/include/vibeos_window.h"
@@ -86,4 +88,55 @@ void uh_wait(uint64_t ev, uint32_t ms) {
     }
 }
 void uh_error(uint32_t e) { g_err = e; }
+
+/* Threads, pipes, and the memory a program gives away, which knows its size. */
+typedef struct { void (*run)(void *); void *arg; } begun_t;
+static int g_threads;
+static void *begun(void *arg) {
+    const begun_t t = *(begun_t *)arg;
+
+    free(arg);
+    t.run(t.arg);
+    __sync_fetch_and_sub(&g_threads, 1);
+    return NULL;
+}
+int uh_thread(void (*run)(void *), void *arg) {
+    begun_t *t = malloc(sizeof(*t));
+    pthread_t h;
+
+    *t = (begun_t){run, arg};
+    __sync_fetch_and_add(&g_threads, 1);
+    return pthread_create(&h, NULL, begun, t) == 0 && pthread_detach(h) == 0;
+}
+uint32_t uh_read(uint64_t h, void *b, uint32_t n) {
+    const ssize_t r = read((int)h, b, n);
+
+    return r > 0 ? (uint32_t)r : 0u;
+}
+uint32_t uh_write(uint64_t h, const void *b, uint32_t n) {
+    const ssize_t r = write((int)h, b, n);
+
+    return r > 0 ? (uint32_t)r : 0u;
+}
+static int g_closed;
+void uh_close(uint64_t h) {
+    __sync_fetch_and_add(&g_closed, 1);
+    if (close((int)h) != 0) {
+        printf("FAIL: closed what is not open, %d\n", (int)h);
+        exit(1);
+    }
+}
+static int64_t g_globals;
+uint64_t uh_global(size_t n) {
+    size_t *p = calloc(1, n + 16u);
+
+    *p = n;
+    __sync_fetch_and_add(&g_globals, 1);
+    return (uint64_t)(uintptr_t)p + 16u;
+}
+size_t uh_global_size(uint64_t h) { return *(size_t *)(uintptr_t)(h - 16u); }
+void uh_global_free(uint64_t h) {
+    __sync_fetch_and_sub(&g_globals, 1);
+    free((void *)(uintptr_t)(h - 16u));
+}
 #endif

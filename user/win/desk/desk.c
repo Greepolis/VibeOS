@@ -67,6 +67,7 @@ static void paint(HWND w) {
 }
 
 static int g_row;
+static HWND g_had;
 
 static void row(HWND c) {
     const int now = (int)SendMessageA(c, CB_GETCURSEL, 0, 0);
@@ -113,6 +114,66 @@ static void context(HWND w, int x, int y) {
     DestroyMenu(h);
 }
 
+/* Another program, for what goes between two of them: this one again, with one word. */
+static void second(void) {
+    STARTUPINFOA s;
+    PROCESS_INFORMATION p;
+    char line[MAX_PATH + 16];
+    DWORD n = GetModuleFileNameA(NULL, line, MAX_PATH);
+
+    lstrcpyA(line + n, " paste");
+    SecureZeroMemory(&s, sizeof(s));
+    s.cb = sizeof(s);
+    if (CreateProcessA(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &s, &p)) {
+        CloseHandle(p.hThread);
+        CloseHandle(p.hProcess);
+    } else {
+        say("WIN_ALONE %d\n", (int)GetLastError(), 0);
+    }
+}
+
+/* One control to write in, and F3 to be out of the way. */
+static LRESULT CALLBACK proc2(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    char s[20];
+    int n;
+
+    if (msg == WM_SETFOCUS) {
+        SetFocus(GetDlgItem(w, 6));
+    } else if (msg == WM_TIMER) {
+        KillTimer(w, wp);
+        say("WIN2_SHOWN\n", 0, 0);
+    } else if (msg == WM_COMMAND && HIWORD(wp) == EN_CHANGE) {
+        n = GetWindowTextA((HWND)lp, s, sizeof(s));
+        say("WIN2_EDIT %d %c\n", n, n ? s[n - 1] : '-');
+    }
+    return DefWindowProcA(w, msg, wp, lp);
+}
+
+static void desk_second(void) {
+    WNDCLASSA c;
+    HWND w;
+    MSG m;
+
+    SecureZeroMemory(&c, sizeof(c));
+    c.hInstance = GetModuleHandleA(NULL);
+    c.lpfnWndProc = proc2;
+    c.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    c.lpszClassName = "GianoSecond";
+    RegisterClassA(&c);
+    w = CreateWindowExA(0, "GianoSecond", "Giano Two", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 300, 120, NULL, NULL, c.hInstance, NULL);
+    CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 20, 20, 200, 24, w, (HMENU)6, c.hInstance, NULL);
+    ShowWindow(w, SW_SHOWDEFAULT);
+    SetTimer(w, 1, 1500, NULL);
+    while (GetMessageA(&m, NULL, 0, 0) > 0) {
+        if (m.message == WM_KEYDOWN && m.wParam == VK_F3) {
+            ShowWindow(w, SW_MINIMIZE);
+        }
+        TranslateMessage(&m);
+        DispatchMessageA(&m);
+    }
+    ExitProcess(0);
+}
+
 static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     int n = lstrlenA(g_typed);
 
@@ -140,7 +201,15 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_ACTIVATE:
         say("WIN_ACTIVE %d\n", LOWORD(wp) != 0, 0);
-        return DefWindowProcA(w, msg, wp, lp);
+        if (!LOWORD(wp)) {
+            g_had = GetFocus();               /* as a program does that has more than one control */
+            return DefWindowProcA(w, msg, wp, lp);
+        }
+        DefWindowProcA(w, msg, wp, lp);
+        if (IsWindow(g_had)) {
+            SetFocus(g_had);
+        }
+        return 0;
     case WM_CHAR:
         if (wp >= ' ' && n < (int)sizeof(g_typed) - 1) {
             g_typed[n] = (char)wp;
@@ -157,6 +226,9 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND:
         if (!lp) {                            /* a menu's, or a key's */
             say("WIN_MENU %d %d\n", LOWORD(wp), HIWORD(wp));
+            if (LOWORD(wp) == 13) {
+                second();
+            }
             return 0;
         }
         if (LOWORD(wp) == 6 && HIWORD(wp) == EN_CHANGE) {
@@ -193,11 +265,15 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 void desk_start(void) {
     WNDCLASSA c;
     RECT r = {0, 0, 640, 480};
-    ACCEL open = {FVIRTKEY | FCONTROL, 'O', 11};
-    HACCEL keys = CreateAcceleratorTableA(&open, 1);
+    ACCEL all[2] = {{FVIRTKEY | FCONTROL, 'O', 11}, {FVIRTKEY | FCONTROL, 'N', 13}};
+    HACCEL keys = CreateAcceleratorTableA(all, 2);
     HWND w, c_box;
     MSG m;
+    const char *line = GetCommandLineA();
 
+    if (lstrlenA(line) > 6 && !lstrcmpA(line + lstrlenA(line) - 6, " paste")) {
+        desk_second();
+    }
     SecureZeroMemory(&c, sizeof(c));
     c.hInstance = GetModuleHandleA(NULL);
     c.hCursor = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
