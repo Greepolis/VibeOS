@@ -1546,3 +1546,30 @@ goes with the program that copied it, as on any Wayland desktop with nobody to k
 The cases are `user32-clip.txt`, `user32-clipdesk.txt`, `nt-sigpipe.txt`, `unixsock-read.txt` and
 more of `user32-screen.txt`, `user32-edit.txt`, `user32-input.txt` and `nt-display.txt`. In the
 guest, `compositor-test.py windows` copies in one program, pastes in another, and brings it back.
+
+### Icons, cursors and the machine (step 5, its first part, 2027-01-02)
+
+- **`icon.c`** keeps every picture as 32-bit colours with how much each covers, whatever it came
+  as: out of a program's resources or a file, from two bitmaps, from bits. Every size in it is
+  compared with how many bytes there are, as a file may come from anybody. Windows' own icons are
+  drawn here, by number.
+- **The standard cursors are the compositor's shapes**, so they are the ones of the user's theme. A
+  program's own is a picture on a surface of its own; a hidden one is no surface. A compositor
+  without shapes is given an arrow. It is all said again each time the pointer comes in.
+- **WM_SETCURSOR goes to the window the pointer is over**, when the message is taken and only for
+  the machine's own; DefWindowProc asks the parents first and then sets the class' cursor.
+- **`system.c`** is SystemParametersInfo, the one monitor and its one mode, 96 dots an inch, and the
+  properties of a window. What is set is set for the program that set it.
+
+The test's icon and bitmap were written by Windows. Its icon has zeros where the mask belongs; asked
+to draw it, Windows draws it black there, and so does this.
+
+What is not as Windows: a pixel that turns over what is below it, in an old cursor, is black; an
+icon kept as a PNG is passed over for the next size, and there is none where all are; cursors do not
+move (ANI); a program cannot move the pointer or hold it in a place, which the compositor lets
+nobody do (SetCursorPos and ClipCursor succeed and change nothing); WM_MOUSEACTIVATE is not sent,
+as it is the compositor that activates a window and it does not ask.
+
+The cases are `user32-icon.txt`, `user32-pointer.txt`, `user32-cursor.txt` and `user32-system.txt`.
+In the guest, desk.exe draws two icons, gives its button a cross of its own, and reads the machine
+through the structures of Windows' own header.
