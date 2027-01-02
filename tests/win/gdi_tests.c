@@ -29,6 +29,7 @@ void ga_free(void *p) {
     g_blocks -= p != NULL;
     free(p);
 }
+uint32_t gh_fonts(const uint16_t *name, uint32_t from) { (void)name; (void)from; return 0; }
 void gh_error(uint32_t e) { g_err = e; }
 int gh_copy_out(void *to, const void *from, uint32_t n) {
     if ((uintptr_t)to < 65536u) {

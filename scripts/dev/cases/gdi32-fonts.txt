@@ -1,0 +1,97 @@
+# Which font is meant, and what is written with it (user/win/gdi32/fonts.c, docs/abi/windows.md
+# W9 step 5), broken; caught by the host test vibeos-font-host.
+#
+# Target source: user/win/gdi32/fonts.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh font" python3 scripts/dev/sabotage.py user/win/gdi32/fonts.c scripts/dev/cases/gdi32-fonts.txt
+
+### a font taken away stays
+--- old
+            g_faces[i]->gone = 1;
++++ new
+            g_faces[i]->gone = 0;
+
+### the same bytes are added again and again
+--- old
+    return i == n;
++++ new
+    return i == n && n == 0u;
+
+### the machine's are looked for each time
+--- old
+            __atomic_store_n(&g_looked, 1, __ATOMIC_RELEASE);
++++ new
+            __atomic_store_n(&g_looked, 0, __ATOMIC_RELEASE);
+
+### names are told apart by their letters' size
+--- old
+static wch low(wch c) { return c >= 'A' && c <= 'Z' ? (wch)(c + 32u) : c; }
++++ new
+static wch low(wch c) { return c; }
+
+### the weight is no matter
+--- old
+    return 2u * off + (f->t.italic
++++ new
+    return 0u * off + (f->t.italic
+
+### the slant is no matter
+--- old
+(f->t.italic && !l->italic ? 5000u : !f->t.italic && l->italic ? 1500u : 0u);
++++ new
+(f->t.italic && !l->italic ? 0u : 0u);
+
+### a name that is not here is not replaced
+--- old
+    f = f ? f : stand_in(l, kind);
++++ new
+    f = f ? f : stand_in(l, SANS);
+
+### the system's own is looked for among the files
+--- old
+    if (kind == OURS) {
+        return 0;
+    }
++++ new
+
+### a cell's height is an em's
+--- old
+    r->high = cell < 0 ? -cell : part_of(
++++ new
+    r->high = cell < 0 ? -cell : 2 * part_of(
+
+### a bold made here is not wider
+--- old
+    return part_of(ttf_advance(f, g), r->wide, f->em) + (r->thick != 0);
++++ new
+    return part_of(ttf_advance(f, g), r->wide, f->em);
+
+### another font is not asked for a character
+--- old
+&& (g = ttf_glyph(&g_faces[i]->t, c)) != 0u) {
++++ new
+&& (g = ttf_glyph(&g_faces[i]->t, c)) > 99u) {
+
+### an edge is not mixed
+--- old
+            if (much == 255u || hard || d->bpp <= 8u) {
++++ new
+            if (much || hard || d->bpp <= 8u) {
+
+### it is mixed for who wants none of it
+--- old
+            if (much == 255u || hard || d->bpp <= 8u) {
++++ new
+            if (much == 255u || (hard && !much) || d->bpp <= 8u) {
+
+### what is cut away is drawn
+--- old
+ px >= d->w || !gr_has(clip, (int32_t)px, (int32_t)py)) {
++++ new
+ px >= d->w || !clip) {
+
+### a kept picture is anyone's of that place
+--- old
+    if (k->m && k->f == f && k->glyph == g && k->wide == r->wide && k->high == r->high
++++ new
+    if (k->m && k->f == f
+

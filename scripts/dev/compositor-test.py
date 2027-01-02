@@ -285,9 +285,10 @@ def image(build, where, name, tmp, built, client):
         subprocess.run(["musl-gcc", "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-o",
                         os.path.join(trial, client), os.path.join(REPO, "tests", "linux", client + ".c")],
                        check=True)
-    if name == "labwc" and not built:      # a window's title is drawn, and takes a font
+    # A window's title is drawn and takes a font, and so does a Windows program that asks for Arial.
+    if (name == "labwc" and not built) or client == "desk.exe":
         if not os.path.exists(FONT):
-            raise SystemExit("labwc needs a font: " + FONT)
+            raise SystemExit(name + " needs a font: " + FONT)
         os.makedirs(os.path.join(tree, "usr", "share", "fonts"), exist_ok=True)
         shutil.copyfile(FONT, os.path.join(tree, "usr", "share", "fonts", "sans.ttf"))
     esp_tree, esp, img = (os.path.join(tmp, n) for n in ("esp-tree", "esp.img", "disk.img"))
@@ -413,6 +414,7 @@ def use_it(m, asked, opened, menu):
     """The program is typed to, clicked and closed with the key labwc has for that. The pointer
     starts at 100, 100 and is moved towards the middle until the child there says it came."""
     m.expect("WIN_SYSTEM 15", 20)
+    m.expect("WIN_FONT 7", 20)
     for k in ("shift-g", "i"):
         m.monitor.sendall(b"sendkey %s\n" % k.encode())
     m.expect("WIN_CHAR G", 20)

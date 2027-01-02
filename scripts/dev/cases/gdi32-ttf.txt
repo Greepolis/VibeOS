@@ -1,0 +1,95 @@
+# gdi32's reading of a TrueType file and its pictures (user/win/gdi32/ttf.c, docs/abi/windows.md
+# W9 step 5), broken; caught by the host test vibeos-font-host with the sanitizers.
+#
+# Target source: user/win/gdi32/ttf.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh font" python3 scripts/dev/sabotage.py user/win/gdi32/ttf.c scripts/dev/cases/gdi32-ttf.txt
+
+### a byte past the file is read
+--- old
+static uint32_t rd8(const ttf_t *f, uint32_t at) { return at < f->n ? f->b[at] : 0u; }
++++ new
+static uint32_t rd8(const ttf_t *f, uint32_t at) { return f->b[at]; }
+
+### a number half past the file is read
+--- old
+return at < f->n && f->n - at >= 2u ? (uint32_t)
++++ new
+return at < f->n ? (uint32_t)
+
+### the map of the larger planes is passed over
+--- old
+            good = 4;
++++ new
+            good = 0;
+
+### a stretch of characters begins where it likes
+--- old
+        if (c < start) {
++++ new
+        if (c > 0xFFFFu) {
+
+### what is added to a listed glyph is added to none as well
+--- old
+        return g ? (g + delta) & 0xFFFFu : 0u;
++++ new
+        return (g + delta + 1u) & 0xFFFFu;
+
+### the widths end with the table
+--- old
+glyph < f->wide_glyphs ? glyph : f->wide_glyphs - 1u;
++++ new
+glyph;
+
+### a character may be made of itself
+--- old
+        if (++o->pieces > PIECES || at >= f->n) {
++++ new
+        if (at >= f->n) {
+
+### a line may end after its last point
+--- old
+        if (end >= count || (i && end < before)) {
++++ new
+        if (i && end < before) {
+
+### half a character's size is its whole
+--- old
+            u.a = u.d = rds16(f, at);
++++ new
+            u.a = u.d = 2 * rds16(f, at);
+
+### a part is put at twice its place
+--- old
+        to = turned(t, x * 64, y * 64);
++++ new
+        to = turned(t, x * 128, y * 64);
+
+### two points off the line have none between them
+--- old
+                const point_t mid = between(off, q);
++++ new
+                const point_t mid = off;
+
+### a pixel an edge crosses is all in
+--- old
+        const int32_t c = l >> 8, on = dy * (256 - (l & 255));
++++ new
+        const int32_t c = l >> 8, on = dy * 256;
+
+### it does not lean
+--- old
+    const turn_t as_it_is = {16384, 0, lean ? 3482 : 0, 16384, 0, 0};
++++ new
+    const turn_t as_it_is = {16384, 0, lean ? 1 : 0, 16384, 0, 0};
+
+### a picture is as large as the file says
+--- old
+&& (r - l) * (b - t) <= AREA_MAX) {
++++ new
+&& (r - l) * (b - t) != 0) {
+
+### the name has no end
+--- old
+    n = !cap ? 0u : n < cap ? n : cap - 1u;
++++ new
+    n = !cap ? 0u : n < cap ? n : cap;

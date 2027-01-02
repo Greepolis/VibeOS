@@ -388,7 +388,7 @@ if(VIBEOS_BUILD_TESTS)
         # And its controls and dialogs, which are drawn with the DLL's own gdi32.
         add_executable(vibeos_dialog_tests tests/win/dialog_tests.c user/win/user32/window.c user/win/user32/paint.c
             user/win/user32/controls.c user/win/user32/scroll.c user/win/user32/caret.c user/win/user32/edit.c user/win/user32/list.c user/win/user32/combo.c user/win/user32/menu.c user/win/user32/menuloop.c user/win/user32/clip.c user/win/user32/icon.c user/win/user32/system.c user/win/user32/dialog.c user/win/kernel32/con_input.c user/win/gdi32/gdi32.c
-            user/win/gdi32/dc.c user/win/gdi32/draw.c user/win/gdi32/raster.c kernel/io/font.c)
+            user/win/gdi32/dc.c user/win/gdi32/draw.c user/win/gdi32/ttf.c user/win/gdi32/fonts.c user/win/gdi32/fontinfo.c user/win/gdi32/raster.c kernel/io/font.c)
         target_include_directories(vibeos_dialog_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/user/win/include)
         target_compile_options(vibeos_dialog_tests PRIVATE -Wall -Werror)
@@ -397,8 +397,11 @@ if(VIBEOS_BUILD_TESTS)
         # gdi32's regions and pixels against a model, and all of it as a program sees it.
         add_executable(vibeos_raster_tests tests/win/raster_tests.c user/win/gdi32/raster.c kernel/io/font.c)
         add_executable(vibeos_gdi_tests tests/win/gdi_tests.c user/win/gdi32/gdi32.c user/win/gdi32/dc.c
-            user/win/gdi32/draw.c user/win/gdi32/raster.c kernel/io/font.c)
-        foreach(t raster gdi)
+            user/win/gdi32/draw.c user/win/gdi32/ttf.c user/win/gdi32/fonts.c user/win/gdi32/fontinfo.c user/win/gdi32/raster.c kernel/io/font.c)
+        # Its TrueType fonts, with one made in the test and the machine's with their bytes changed.
+        add_executable(vibeos_font_tests tests/win/font_tests.c user/win/gdi32/gdi32.c user/win/gdi32/dc.c
+            user/win/gdi32/draw.c user/win/gdi32/ttf.c user/win/gdi32/fonts.c user/win/gdi32/fontinfo.c user/win/gdi32/raster.c kernel/io/font.c)
+        foreach(t raster gdi font)
             target_include_directories(vibeos_${t}_tests PRIVATE
                 ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/user/win/include)
             target_compile_options(vibeos_${t}_tests PRIVATE -Wall -Werror)
@@ -1578,7 +1581,7 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
         # the system's own font, and user32's windows. user32 imports gdi32 for the
         # screen's DC.
         set(VIBEOS_GDI32_SRC "${VIBEOS_WIN_SRC}/gdi32/gdi32.c" "${VIBEOS_WIN_SRC}/gdi32/dc.c"
-            "${VIBEOS_WIN_SRC}/gdi32/draw.c" "${VIBEOS_WIN_SRC}/gdi32/raster.c"
+            "${VIBEOS_WIN_SRC}/gdi32/draw.c" "${VIBEOS_WIN_SRC}/gdi32/ttf.c" "${VIBEOS_WIN_SRC}/gdi32/fonts.c" "${VIBEOS_WIN_SRC}/gdi32/fontinfo.c" "${VIBEOS_WIN_SRC}/gdi32/raster.c"
             "${VIBEOS_WIN_SRC}/gdi32/machine.c" "${CMAKE_CURRENT_SOURCE_DIR}/kernel/io/font.c")
         add_custom_command(
             OUTPUT "${VIBEOS_WIN_DIR}/gdi32.dll" "${VIBEOS_WIN_DIR}/libvibeos_gdi32.a"
@@ -1588,7 +1591,8 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
                     -e vibeos_gdi32_main -Wl,--image-base=0x8008000000
                     -L${VIBEOS_WIN_DIR} -lntdll
                     -Wl,--out-implib=${VIBEOS_WIN_DIR}/libvibeos_gdi32.a
-            DEPENDS ${VIBEOS_GDI32_SRC} "${VIBEOS_WIN_SRC}/gdi32/gdi32.def" "${VIBEOS_WIN_SRC}/gdi32/gdi.h"
+            DEPENDS ${VIBEOS_GDI32_SRC} "${VIBEOS_WIN_SRC}/gdi32/gdi32.def" "${VIBEOS_WIN_SRC}/gdi32/gdi.h" "${VIBEOS_WIN_SRC}/gdi32/fonts.h"
+                    "${VIBEOS_WIN_SRC}/include/vibeos_ttf.h"
                     "${VIBEOS_WIN_SRC}/include/vibeos_gdi.h" "${VIBEOS_WIN_SRC}/include/vibeos_cp1252.h"
                     "${VIBEOS_WIN_SRC}/include/vibeos_ntdll.h" "${VIBEOS_WIN_DIR}/libntdll.a"
             COMMENT "Building our gdi32.dll with mingw-w64"

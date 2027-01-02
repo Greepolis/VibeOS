@@ -45,6 +45,34 @@ static LRESULT CALLBACK button(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     }
 }
 
+static int CALLBACK one_more(const LOGFONTA *l, const TEXTMETRICA *m, DWORD type, LPARAM n) {
+    (void)l;
+    (void)m;
+    *(int *)n += type == TRUETYPE_FONTTYPE;
+    return 1;
+}
+
+/* A name every program knows, which here is a font of the machine's that stands in for it. */
+static int g_font;
+static void font_says(HDC dc) {
+    HFONT f = CreateFontA(-28, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, "Arial");
+    HGDIOBJ old = SelectObject(dc, f);
+    LOGFONTA all = {0};
+    TEXTMETRICA m;
+    SIZE narrow, wide;
+    int good, n = 0;
+
+    all.lfCharSet = DEFAULT_CHARSET;
+    TextOutA(dc, 110, 66, "TrueType: Arial", 15);
+    good = GetTextMetricsA(dc, &m) && (m.tmPitchAndFamily & TMPF_TRUETYPE) && m.tmHeight > 28;
+    good |= (GetTextExtentPoint32A(dc, "i", 1, &narrow) && GetTextExtentPoint32A(dc, "W", 1, &wide) && 2 * narrow.cx < wide.cx) << 1;
+    EnumFontFamiliesExA(dc, &all, one_more, (LPARAM)&n, 0);
+    good |= (n > 0) << 2;
+    g_font = good;
+    SelectObject(dc, old);
+    DeleteObject(f);
+}
+
 static void paint(HWND w) {
     static const COLORREF colours[4] = {RGB(255, 0, 0), RGB(0, 255, 0), RGB(0, 0, 255), RGB(255, 255, 0)};
     PAINTSTRUCT ps;
@@ -66,6 +94,7 @@ static void paint(HWND w) {
     TextOutA(ps.hdc, 20, 40, g_typed, lstrlenA(g_typed));
     DrawIcon(ps.hdc, 20, 70, LoadIconA(NULL, (LPCSTR)IDI_EXCLAMATION));
     DrawIcon(ps.hdc, 60, 70, LoadIconA(NULL, (LPCSTR)IDI_ASTERISK));
+    font_says(ps.hdc);
     EndPaint(w, &ps);
 }
 
@@ -220,6 +249,7 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         say("WIN_SHOWN %d by %d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
         say("WIN_SYSTEM %d\n", system_says(w), 0);
+        say("WIN_FONT %d\n", g_font, 0);
         return 0;
     case WM_SIZE:
         say("WIN_SIZE %d by %d\n", LOWORD(lp), HIWORD(lp));

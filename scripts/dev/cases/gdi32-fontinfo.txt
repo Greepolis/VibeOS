@@ -1,0 +1,77 @@
+# What a program asks about a font (user/win/gdi32/fontinfo.c, docs/abi/windows.md W9 step 5),
+# broken; caught by the host test vibeos-font-host.
+#
+# Target source: user/win/gdi32/fontinfo.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh font" python3 scripts/dev/sabotage.py user/win/gdi32/fontinfo.c scripts/dev/cases/gdi32-fontinfo.txt
+
+### one width for all is said the other way round
+--- old
+(t->fixed ? 0x30u : t->serif ? 0x11u : 0x21u));
++++ new
+(t->fixed ? 0x31u : t->serif ? 0x10u : 0x20u));
+
+### the room after a character is forgotten
+--- old
+        out[i].c = gdi_logical(dc, all, 0) - out[i].a - (int32_t)out[i].b;
++++ new
+        out[i].c = gdi_logical(dc, all, 0) - (int32_t)out[i].b;
+
+### the names are not behind the structure
+--- old
+    for (uint32_t i = 0; i < 4u && all <= cap; i++) {
++++ new
+    for (uint32_t i = 0; i < 4u && all < 9u; i++) {
+
+### a glyph that is none is the first
+--- old
+        out[i] = (wch)(!g && (flags & 1u) ? 0xFFFFu : g);
++++ new
+        out[i] = (wch)(!g && (flags & 2u) ? 0xFFFFu : g);
+
+### a row in bits ends with its byte
+--- old
+    stride = how == 1u ? ((uint32_t)m->w + 31u) / 32u * 4u : ((uint32_t)m->w + 3u) & ~3u;
++++ new
+    stride = how == 1u ? ((uint32_t)m->w + 7u) / 8u : ((uint32_t)m->w + 3u) & ~3u;
+
+### it is written where there is no room
+--- old
+    if (to && how && cap >= size) {
++++ new
+    if (to && how && cap + 999u >= size) {
+
+### sixty-five grays are two hundred and fifty-six
+--- old
+(uint8_t)((v * levels + 127u) / 255u);
++++ new
+(uint8_t)(v + 0u * levels);
+
+### a table is named the other way round
+--- old
+ttf_part(&f.r.face->t, __builtin_bswap32(table))
++++ new
+ttf_part(&f.r.face->t, table)
+
+### each style is a family
+--- old
+        before = g->family;
++++ new
+        before = g_own;
+
+### it goes on when it is told to stop
+--- old
+    for (uint32_t i = 0; going && (g = gf_face(i)) != NULL; i++) {
++++ new
+    for (uint32_t i = 0; (going || i < 9u) && (g = gf_face(i)) != NULL; i++) {
+
+### a program's bytes stay the program's
+--- old
+    added = own ? gf_add(own, n, id) : 0u;
++++ new
+    added = own ? gf_add(b, n, id) : 0u;
+
+### a file's name has two ways to be written
+--- old
+        const uint32_t c = *name == '/' ? '\\' : 
++++ new
+        const uint32_t c = *name == '/' ? '/' : 

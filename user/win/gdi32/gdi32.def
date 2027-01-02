@@ -3,6 +3,11 @@
 ; ntdll's named stubs and says which when it calls it.
 LIBRARY gdi32.dll
 EXPORTS
+    AddFontMemResourceEx
+    AddFontResourceA
+    AddFontResourceExA
+    AddFontResourceExW
+    AddFontResourceW
     BitBlt
     CombineRgn
     CreateBitmap
@@ -35,6 +40,12 @@ EXPORTS
     DeleteDC
     DeleteObject
     Ellipse
+    EnumFontFamiliesA
+    EnumFontFamiliesExA
+    EnumFontFamiliesExW
+    EnumFontFamiliesW
+    EnumFontsA
+    EnumFontsW
     EqualRgn
     ExcludeClipRect
     ExtCreateRegion
@@ -48,6 +59,9 @@ EXPORTS
     GetBkColor
     GetBkMode
     GetBrushOrgEx
+    GetCharABCWidthsA
+    GetCharABCWidthsI
+    GetCharABCWidthsW
     GetCharWidth32A
     GetCharWidth32W
     GetCharWidthA
@@ -61,11 +75,21 @@ EXPORTS
     GetDIBColorTable
     GetDIBits
     GetDeviceCaps
+    GetFontData
+    GetFontLanguageInfo
+    GetGlyphIndicesA
+    GetGlyphIndicesW
+    GetGlyphOutlineA
+    GetGlyphOutlineW
     GetGraphicsMode
+    GetKerningPairsA
+    GetKerningPairsW
     GetMapMode
     GetObjectA
     GetObjectType
     GetObjectW
+    GetOutlineTextMetricsA
+    GetOutlineTextMetricsW
     GetPixel
     GetPolyFillMode
     GetROP2
@@ -75,12 +99,16 @@ EXPORTS
     GetStretchBltMode
     GetTextAlign
     GetTextCharacterExtra
+    GetTextCharset
+    GetTextCharsetInfo
     GetTextColor
     GetTextExtentExPointA
+    GetTextExtentExPointI
     GetTextExtentExPointW
     GetTextExtentPoint32A
     GetTextExtentPoint32W
     GetTextExtentPointA
+    GetTextExtentPointI
     GetTextExtentPointW
     GetTextFaceA
     GetTextFaceW
@@ -111,6 +139,11 @@ EXPORTS
     RectInRegion
     RectVisible
     Rectangle
+    RemoveFontMemResourceEx
+    RemoveFontResourceA
+    RemoveFontResourceExA
+    RemoveFontResourceExW
+    RemoveFontResourceW
     RestoreDC
     RoundRect
     SaveDC
@@ -146,6 +179,7 @@ EXPORTS
     StretchDIBits
     TextOutA
     TextOutW
+    TranslateCharsetInfo
     UnrealizeObject
     vibeos_gdi_screen
     vibeos_gdi_window

@@ -15,6 +15,7 @@
 void gdi_start(void);
 void *ga_alloc(size_t n) { return calloc(1, n); }
 void ga_free(void *p) { free(p); }
+uint32_t gh_fonts(const uint16_t *name, uint32_t from) { (void)name; (void)from; return 0; }
 void gh_error(uint32_t e) { g_err = e; }
 int gh_copy_out(void *to, const void *from, uint32_t n) { memcpy(to, from, n); return 1; }
 

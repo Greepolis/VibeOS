@@ -5,6 +5,7 @@
 
 #include "gdi.h"
 #include "vibeos/font.h"
+#include "fonts.h"
 #include "vibeos_cp1252.h"
 
 static int32_t least(int32_t a, int32_t b) { return a < b ? a : b; }
@@ -816,20 +817,24 @@ uint64_t CreateDIBPatternBrushPt(const void *packed, uint32_t usage) {
 
 /* ---- text ---------------------------------------------------------------------------------- */
 
-/* One font, of one size, and its whole multiples: the nearest to what is asked for, as Windows
- * takes a raster font. Others come with TrueType (WO-105). */
-typedef struct { gfont_t f; int32_t ascent; int under, strike, fixed; } face_t;
-
-static face_t face_of(const dc_t *dc) {
-    const obj_t *o = gdi_lookup(dc->font);
-    const logfont_t *l = o && o->type == OBJ_FONT ? &o->u.font : NULL;
+face_t gdi_face_for(const dc_t *dc, const logfont_t *l) {
     face_t v = {.f = {8, 16, 0, 0, 0}, .ascent = 12};
     int32_t k = 1, cell;
 
     if (!l) {
         return v;
     }
+    v.under = l->underline != 0u;
+    v.strike = l->strike != 0u;
     cell = size_of(gdi_scale(l->height, dc->ve.y, dc->we.y));
+    if (gf_real(&v.r, l, l->height < 0 ? -cell : cell, size_of(gdi_scale(l->width, dc->ve.x, dc->we.x)))) {
+        v.ascent = v.r.ascent;
+        v.f.h = v.r.ascent + v.r.descent;
+        v.f.w = v.r.average;
+        v.f.bold = l->weight >= 600 || v.r.face->t.weight >= 600u;
+        v.f.italic = l->italic || v.r.face->t.italic;
+        return v;
+    }
     cell = cell > 4096 ? 4096 : cell;
     if (l->height < 0) {
         cell = (cell * 16 + 6) / 13;   /* the character's height, without what is above it */
@@ -846,34 +851,51 @@ static face_t face_of(const dc_t *dc) {
     v.ascent = 12 * k;
     v.f.bold = l->weight >= 600;
     v.f.italic = l->italic != 0u;
-    v.under = l->underline != 0u;
-    v.strike = l->strike != 0u;
     return v;
 }
 
-static int32_t to_logical(const dc_t *dc, int32_t v, int down) {
+face_t gdi_face_of(const dc_t *dc) {
+    const obj_t *o = gdi_lookup(dc->font);
+
+    return gdi_face_for(dc, o && o->type == OBJ_FONT ? &o->u.font : NULL);
+}
+
+int32_t gdi_logical(const dc_t *dc, int32_t v, int down) {
     return size_of(down ? gdi_scale(v, dc->we.y, dc->ve.y) : gdi_scale(v, dc->we.x, dc->ve.x));
 }
 
-static int32_t advance(const dc_t *dc, const face_t *f) { return f->f.w + gdi_scale(dc->char_extra, dc->ve.x, dc->we.x); }
+#define HALF 0xFFFFFFFFu             /* the second of a pair, which has been drawn */
+
+/* The character at a place. The system's own font has none of those that take a pair, and leaves
+ * a room for each half. */
+static uint32_t char_at(const face_t *f, const wch *s, uint32_t n, uint32_t i, int numbers) {
+    const uint32_t c = s[i];
+
+    if (!f->r.face) {
+        return c;
+    }
+    if (numbers) {
+        return GF_GLYPH | c;
+    }
+    if (c >= 0xDC00u && c < 0xE000u && i && s[i - 1u] >= 0xD800u && s[i - 1u] < 0xDC00u) {
+        return HALF;
+    }
+    return c >= 0xD800u && c < 0xDC00u && i + 1u < n && s[i + 1u] >= 0xDC00u && s[i + 1u] < 0xE000u
+               ? 0x10000u + ((c - 0xD800u) << 10) + (s[i + 1u] - 0xDC00u) : c;
+}
+
+static int32_t advance(const dc_t *dc, const face_t *f, uint32_t c) {
+    return c == HALF ? 0 : (f->r.face ? gf_width(&f->r, c) : f->f.w) + gdi_scale(dc->char_extra, dc->ve.x, dc->we.x);
+}
 
 /* Bytes as Windows-1252 into UTF-16; what is returned is freed. */
-static wch *wide_of(const char *s, int32_t n) {
+wch *gdi_wide(const char *s, int32_t n) {
     wch *w = n >= 0 && (s || !n) ? ga_alloc(((size_t)n + 1u) * sizeof(*w)) : NULL;
 
     for (int32_t i = 0; w && i < n; i++) {
         w[i] = vibeos_cp1252((uint8_t)s[i]);
     }
     return w;
-}
-
-static int32_t length_a(const char *s) {
-    int32_t n = 0;
-
-    while (s && s[n]) {
-        n++;
-    }
-    return n;
 }
 
 #define TA_UPDATECP 1u
@@ -883,6 +905,7 @@ static int32_t length_a(const char *s) {
 #define TA_BASELINE 24u
 #define ETO_OPAQUE  2u
 #define ETO_CLIPPED 4u
+#define ETO_GLYPH_INDEX 0x10u
 
 BOOL32 ExtTextOutW(uint64_t h, int32_t x, int32_t y, uint32_t options, const grect_t *r, const wch *s, uint32_t n, const int32_t *dx) {
     grgn_t cut = {0}, one = {0};
@@ -892,6 +915,7 @@ BOOL32 ExtTextOutW(uint64_t h, int32_t x, int32_t y, uint32_t options, const gre
     gpoint_t at;
     target_t t;
     uint32_t side, up;
+    const int numbers = (options & ETO_GLYPH_INDEX) != 0u;
     face_t f;
 
     if (!gdi_target(h, &t)) {
@@ -900,13 +924,13 @@ BOOL32 ExtTextOutW(uint64_t h, int32_t x, int32_t y, uint32_t options, const gre
     if (n > 0x100000u || (n && !s) || ((options & (ETO_OPAQUE | ETO_CLIPPED)) && !r && n == 0u)) {
         return wrong();
     }
-    f = face_of(t.dc);
+    f = gdi_face_of(t.dc);
     f.f.colour = gdi_colour(t.dc->text_color);
     back = (gbrush_t){.colour = gdi_colour(t.dc->bk_color)};
     at = t.dc->align & TA_UPDATECP ? t.dc->pos : (gpoint_t){x, y};
     at = (gpoint_t){gdi_x(t.dc, at.x), gdi_y(t.dc, at.y)};
     for (uint32_t i = 0; i < n; i++) {
-        total += dx ? gdi_scale(dx[i], t.dc->ve.x, t.dc->we.x) : advance(t.dc, &f);
+        total += dx ? gdi_scale(dx[i], t.dc->ve.x, t.dc->we.x) : advance(t.dc, &f, char_at(&f, s, n, i, numbers));
     }
     total = total > GR_MAX ? GR_MAX : total < 0 ? 0 : total;
     side = t.dc->align & TA_CENTER;
@@ -940,16 +964,20 @@ BOOL32 ExtTextOutW(uint64_t h, int32_t x, int32_t y, uint32_t options, const gre
         gr_fill_rect(t.s, &t.clip, (grect_t){at.x, at.y, at.x + (int32_t)total, at.y + f.f.h}, &back, ROP_PATCOPY);
     }
     for (uint32_t i = 0, px = (uint32_t)at.x; i < n; i++) {
-        uint32_t c = s[i];
+        const uint32_t c = char_at(&f, s, n, i, numbers);
 
         /* Half a pair takes the place of one character, and the other half is not drawn. */
-        if (c != ' ' && !(c >= 0xDC00u && c < 0xE000u)) {
+        if (f.r.face) {
+            if (c != HALF) {
+                gf_put(&f.r, t.s, &t.clip, (int32_t)px, at.y + f.ascent, c, f.f.colour);
+            }
+        } else if (c != ' ' && !(c >= 0xDC00u && c < 0xE000u)) {
             gr_glyph(t.s, &t.clip, (int32_t)px, at.y, vibeos_font_glyph(c), &f.f);
         }
-        px += (uint32_t)(dx ? gdi_scale(dx[i], t.dc->ve.x, t.dc->we.x) : advance(t.dc, &f));
+        px += (uint32_t)(dx ? gdi_scale(dx[i], t.dc->ve.x, t.dc->we.x) : advance(t.dc, &f, c));
     }
     for (int i = 0; i < 2; i++) {
-        int32_t k = f.f.h / 16, line = at.y + (i ? f.f.h / 2 : f.ascent + k);
+        int32_t k = f.f.h < 32 ? 1 : f.f.h / 16, line = at.y + (i ? f.f.h / 2 : f.ascent + k);
 
         back.colour = f.f.colour;
         if (i ? f.strike : f.under) {
@@ -961,7 +989,7 @@ BOOL32 ExtTextOutW(uint64_t h, int32_t x, int32_t y, uint32_t options, const gre
 }
 
 BOOL32 ExtTextOutA(uint64_t h, int32_t x, int32_t y, uint32_t options, const grect_t *r, const char *s, uint32_t n, const int32_t *dx) {
-    wch *w = n <= 0x100000u ? wide_of(s, (int32_t)n) : NULL;
+    wch *w = n <= 0x100000u ? gdi_wide(s, (int32_t)n) : NULL;
     BOOL32 ok = w ? ExtTextOutW(h, x, y, options, r, w, n, dx) : wrong();
 
     ga_free(w);
@@ -972,142 +1000,72 @@ BOOL32 TextOutW(uint64_t h, int32_t x, int32_t y, const wch *s, int32_t n) { ret
 BOOL32 TextOutA(uint64_t h, int32_t x, int32_t y, const char *s, int32_t n) { return n >= 0 ? ExtTextOutA(h, x, y, 0, NULL, s, (uint32_t)n, NULL) : 0; }
 
 /* How far a text goes: all of it, how much of it is within `most`, and where each one ends. */
-BOOL32 GetTextExtentExPointW(uint64_t h, const wch *s, int32_t n, int32_t most, int32_t *fit, int32_t *ends, gpoint_t *size) {
+static BOOL32 extent(uint64_t h, const wch *s, int32_t n, int32_t most, int32_t *fit, int32_t *ends, gpoint_t *size, int numbers) {
     dc_t *dc = gdi_dc(h);
-    int32_t step, in = 0;
+    int32_t in = 0;
+    int64_t far = 0;
+    int full = 0;
     face_t f;
 
     if (!dc || n < 0 || !size || (n && !s)) {
         return 0;
     }
-    f = face_of(dc);
-    step = advance(dc, &f);
+    f = gdi_face_of(dc);
     for (int32_t i = 0; i < n; i++) {
-        int32_t end = to_logical(dc, (int32_t)(((int64_t)i + 1) * step), 0);
+        int32_t end;
 
-        if (fit && end > most) {
-            break;
-        }
-        in++;
-        if (ends) {
+        far += advance(dc, &f, char_at(&f, s, (uint32_t)n, (uint32_t)i, numbers));
+        end = gdi_logical(dc, far > GR_MAX ? GR_MAX : (int32_t)far, 0);
+        full = full || (fit && end > most);
+        in += !full;
+        if (ends && !full) {
             ends[i] = end;
         }
     }
     if (fit) {
         *fit = in;
     }
-    *size = (gpoint_t){to_logical(dc, (int32_t)((int64_t)n * step), 0), to_logical(dc, f.f.h, 1)};
+    *size = (gpoint_t){gdi_logical(dc, far > GR_MAX ? GR_MAX : (int32_t)far, 0), gdi_logical(dc, f.f.h, 1)};
     return 1;
 }
 
-/* One byte is one character, so the same text is as long either way. */
+BOOL32 GetTextExtentExPointW(uint64_t h, const wch *s, int32_t n, int32_t most, int32_t *fit, int32_t *ends, gpoint_t *size) {
+    return extent(h, s, n, most, fit, ends, size, 0);
+}
+BOOL32 GetTextExtentExPointI(uint64_t h, const wch *s, int32_t n, int32_t most, int32_t *fit, int32_t *ends, gpoint_t *size) {
+    return extent(h, s, n, most, fit, ends, size, 1);
+}
+BOOL32 GetTextExtentPointI(uint64_t h, const wch *s, int32_t n, gpoint_t *size) { return extent(h, s, n, 0, NULL, NULL, size, 1); }
+
 BOOL32 GetTextExtentExPointA(uint64_t h, const char *s, int32_t n, int32_t most, int32_t *fit, int32_t *ends, gpoint_t *size) {
-    return GetTextExtentExPointW(h, (const wch *)(const void *)s, n, most, fit, ends, size);
+    wch *w = gdi_wide(s, n);
+    const BOOL32 ok = w && extent(h, w, n, most, fit, ends, size, 0);
+
+    ga_free(w);
+    return ok;
 }
 BOOL32 GetTextExtentPoint32W(uint64_t h, const wch *s, int32_t n, gpoint_t *size) { return GetTextExtentExPointW(h, s, n, 0, NULL, NULL, size); }
 BOOL32 GetTextExtentPoint32A(uint64_t h, const char *s, int32_t n, gpoint_t *size) { return GetTextExtentExPointA(h, s, n, 0, NULL, NULL, size); }
 BOOL32 GetTextExtentPointW(uint64_t h, const wch *s, int32_t n, gpoint_t *size) { return GetTextExtentPoint32W(h, s, n, size); }
 BOOL32 GetTextExtentPointA(uint64_t h, const char *s, int32_t n, gpoint_t *size) { return GetTextExtentPoint32A(h, s, n, size); }
 
-static BOOL32 widths(uint64_t h, uint32_t first, uint32_t last, int32_t *out) {
+static BOOL32 widths(uint64_t h, uint32_t first, uint32_t last, int32_t *out, int bytes) {
     dc_t *dc = gdi_dc(h);
     face_t f;
 
     if (!dc || !out || last < first || last - first > 0xFFFFu) {
         return 0;
     }
-    f = face_of(dc);
+    f = gdi_face_of(dc);
     for (uint32_t i = 0; i <= last - first; i++) {
-        out[i] = to_logical(dc, f.f.w, 0);
+        const uint32_t c = bytes ? vibeos_cp1252((uint8_t)(first + i)) : first + i;
+
+        out[i] = gdi_logical(dc, f.r.face ? gf_width(&f.r, c) : f.f.w, 0);
     }
     return 1;
 }
 
-BOOL32 GetCharWidth32W(uint64_t h, uint32_t first, uint32_t last, int32_t *out) { return widths(h, first, last, out); }
-BOOL32 GetCharWidth32A(uint64_t h, uint32_t first, uint32_t last, int32_t *out) { return widths(h, first, last, out); }
-BOOL32 GetCharWidthW(uint64_t h, uint32_t first, uint32_t last, int32_t *out) { return widths(h, first, last, out); }
-BOOL32 GetCharWidthA(uint64_t h, uint32_t first, uint32_t last, int32_t *out) { return widths(h, first, last, out); }
-
-typedef struct {
-    int32_t height, ascent, descent, internal, external, average, widest, weight, overhang, aspect_x, aspect_y;
-} metrics_t;   /* what TEXTMETRICA and TEXTMETRICW begin with */
-
-typedef struct {
-    metrics_t m;
-    wch first, last, missing, space;
-    uint8_t italic, underlined, struck, pitch, charset;
-} metricsw_t;
-
-typedef struct {
-    metrics_t m;
-    uint8_t first, last, missing, space, italic, underlined, struck, pitch, charset;
-} metricsa_t;
-
-static int metrics(uint64_t h, metrics_t *m, face_t *f) {
-    dc_t *dc = gdi_dc(h);
-
-    if (!dc) {
-        return 0;
-    }
-    *f = face_of(dc);
-    *m = (metrics_t){.height = to_logical(dc, f->f.h, 1), .ascent = to_logical(dc, f->ascent, 1),
-                     .descent = to_logical(dc, f->f.h - f->ascent, 1), .internal = to_logical(dc, 3 * (f->f.h / 16), 1),
-                     .average = to_logical(dc, f->f.w, 0), .widest = to_logical(dc, f->f.w, 0), .weight = f->f.bold ? 700 : 400,
-                     .aspect_x = 96, .aspect_y = 96};
-    return 1;
-}
-
-/* The pitch: no "variable pitch" bit, which is set for the fonts that have one width to each
- * character; and FF_MODERN. */
-BOOL32 GetTextMetricsW(uint64_t h, metricsw_t *out) {
-    metrics_t m;
-    face_t f;
-
-    if (!out || !metrics(h, &m, &f)) {
-        return 0;
-    }
-    *out = (metricsw_t){.m = m, .first = 0x20, .last = 0xFFFD, .missing = '?', .space = ' ', .italic = (uint8_t)f.f.italic,
-                        .underlined = (uint8_t)f.under, .struck = (uint8_t)f.strike, .pitch = 0x30};
-    return 1;
-}
-
-BOOL32 GetTextMetricsA(uint64_t h, metricsa_t *out) {
-    metrics_t m;
-    face_t f;
-
-    if (!out || !metrics(h, &m, &f)) {
-        return 0;
-    }
-    *out = (metricsa_t){.m = m, .first = 0x20, .last = 0xFF, .missing = '?', .space = ' ', .italic = (uint8_t)f.f.italic,
-                        .underlined = (uint8_t)f.under, .struck = (uint8_t)f.strike, .pitch = 0x30};
-    return 1;
-}
-
-static const char g_face[] = "Spleen";
-
-/* With what ends it, when there is somewhere to put it; without, how much room it takes. */
-int32_t GetTextFaceW(uint64_t h, int32_t cap, wch *out) {
-    int32_t n = length_a(g_face) + 1;
-
-    if (!gdi_dc(h) || (out && cap < 1)) {
-        return 0;
-    }
-    n = out ? least(n, cap) : n;
-    for (int32_t i = 0; out && i < n; i++) {
-        out[i] = i + 1 < n ? (wch)g_face[i] : 0u;
-    }
-    return n;
-}
-
-int32_t GetTextFaceA(uint64_t h, int32_t cap, char *out) {
-    int32_t n = length_a(g_face) + 1;
-
-    if (!gdi_dc(h) || (out && cap < 1)) {
-        return 0;
-    }
-    n = out ? least(n, cap) : n;
-    for (int32_t i = 0; out && i < n; i++) {
-        out[i] = (char)(i + 1 < n ? g_face[i] : 0);
-    }
-    return n;
-}
+BOOL32 GetCharWidth32W(uint64_t h, uint32_t first, uint32_t last, int32_t *out) { return widths(h, first, last, out, 0); }
+BOOL32 GetCharWidth32A(uint64_t h, uint32_t first, uint32_t last, int32_t *out) { return widths(h, first, last, out, 1); }
+BOOL32 GetCharWidthW(uint64_t h, uint32_t first, uint32_t last, int32_t *out) { return widths(h, first, last, out, 0); }
+BOOL32 GetCharWidthA(uint64_t h, uint32_t first, uint32_t last, int32_t *out) { return widths(h, first, last, out, 1); }
