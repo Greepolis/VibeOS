@@ -592,7 +592,7 @@ static void box_looks(uint64_t wnd, uint32_t msg, uint64_t id, uint32_t time) {
 
     (void)wnd, (void)msg, (void)id, (void)time;
     if (g_step++ == 0) {
-        CHECK(px(d, 32, 20) == 0xE81123u && px(d, 2, 2) == 0xFFFFFFu, "a red sign on white: %06x", px(d, 32, 20));
+        CHECK(px(d, 32, 20) == 0xC42B1Cu && px(d, 2, 2) == 0xFFFFFFu, "a red sign on white: %06x", px(d, 32, 20));
         CHECK(count(d, 0, 64, 16, g_last->c->w, 48) > 30u && !count(d, 0, 0, 0, 16, 48), "its text beside it");
         CHECK(px(ID(1), 0, 0) == 0x0078D7u, "its button");
         (void)EndDialog(d, 1);
@@ -2418,6 +2418,338 @@ static void clipboard(void) {
     edit_menus();
 }
 
+/* ---- icons and cursors (icon.c) --------------------------------------------------------------- */
+
+typedef struct { int32_t icon; uint32_t hx, hy; uint64_t mask, colour; } iconinfo_t;
+uint64_t LoadCursorW(uint64_t inst, const wch *name), LoadIconW(uint64_t inst, const wch *name), LoadBitmapW(uint64_t inst, const wch *name);
+uint64_t LoadImageA(uint64_t inst, const char *name, uint32_t type, int32_t w, int32_t h, uint32_t flags);
+uint64_t CreateIconFromResourceEx(const uint8_t *b, uint32_t n, ubool_t icon, uint32_t version, int32_t w, int32_t h, uint32_t flags);
+int32_t LookupIconIdFromDirectoryEx(const uint8_t *dir, ubool_t icon, int32_t w, int32_t h, uint32_t flags);
+uint64_t CreateIconIndirect(const iconinfo_t *i), CopyImage(uint64_t h, uint32_t type, int32_t w, int32_t hh, uint32_t flags), GetCursor(void);
+uint64_t CreateCursor(uint64_t inst, int32_t hx, int32_t hy, int32_t w, int32_t h, const uint8_t *a, const uint8_t *x);
+uint64_t CreateIcon(uint64_t inst, int32_t w, int32_t h, uint8_t planes, uint8_t bpp, const uint8_t *a, const uint8_t *x);
+ubool_t DestroyIcon(uint64_t h), DestroyCursor(uint64_t h), GetIconInfo(uint64_t h, iconinfo_t *i);
+int32_t ShowCursor(ubool_t on);
+extern uint64_t CreateBitmap(int32_t w, int32_t h, uint32_t planes, uint32_t bpp, const void *bits);
+extern uint32_t GetPixel(uint64_t dc, int32_t x, int32_t y);
+
+/* Sixteen by sixteen, its left half red with a blue top, nothing on the right; and a bitmap of
+ * four by three, black but for its first and last pixels. Both were written by Windows
+ * (System.Drawing), not by anything here. It leaves 128 zeros between the icon's colours and
+ * its mask, so that Windows itself draws the right half black: what it is drawn as is compared
+ * with that, and the rest is done with one that has them taken out. */
+static const char k_ico[] =
+    "0000010001001010100000000000A8010000160000002800000010000000200000000100040000000000C000000000000000000000000000000000"
+    "0000000000000000008000008000000080800080000000800080008080000080808000C0C0C0000000FF0000FF000000FFFF00FF000000FF00FF00"
+    "FFFF0000FFFFFF00999999990000000099999999000000009999999900000000999999990000000099999999000000009999999900000000999999"
+    "990000000099999999000000009999999900000000999999990000000099999999000000009999999900000000CCCCCCCC00000000CCCCCCCC0000"
+    "0000CCCCCCCC00000000CCCCCCCC000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    "0000000000000000000000000000000000000000000000000000000000FF000000FF000000FF000000FF000000FF000000FF000000FF000000FF00"
+    "0000FF000000FF000000FF000000FF000000FF000000FF000000FF000000FF0000";
+static const char k_bmp[] =
+    "424D5A0000000000000036000000280000000400000003000000010018000000000000000000C40E0000C40E000000000000000000000000000000"
+    "0000000000FF000000000000000000000000000000FF000000000000000000";
+static uint8_t g_raw[512], g_ico[512], g_bmp[128], g_group[20];
+static const struct { uint32_t type, id; const uint8_t *b; uint32_t from, n; } g_parts[] = {
+    {14, 7, g_group, 0, 20}, {3, 41, g_ico, 22, 296}, {2, 9, g_bmp, 14, 76}};
+
+static uint32_t hex(const char *s, uint8_t *to) {
+    uint32_t n = 0, v = 0;
+
+    for (; s[2u * n] && sscanf(s + 2u * n, "%2x", &v) == 1; n++) {
+        to[n] = (uint8_t)v;
+    }
+    return n;
+}
+
+const void *uh_resource_of(uint64_t inst, uint32_t type, const void *name, int wide, uint32_t *size) {
+    (void)inst, (void)wide;
+    for (uint32_t i = 0; i < 3u; i++) {
+        if (g_parts[i].type == type && (uintptr_t)name == g_parts[i].id) {
+            *size = g_parts[i].n;
+            return g_parts[i].b + g_parts[i].from;
+        }
+    }
+    *size = 0;
+    return NULL;
+}
+
+void *uh_file(const void *name, int wide, uint32_t *size) {
+    const int ico = !wide && !strcmp(name, "a.ico");
+    uint8_t *b = uh_alloc(446u);
+
+    *size = ico ? 318u : 90u;
+    memcpy(b, ico ? g_ico : g_bmp, *size);
+    return b;
+}
+
+static struct { uint32_t shape, first; int32_t w, h, hx, hy; int times, none, no_shapes; } g_cursor_as;
+int us_cursor(uint32_t shape, const uint32_t *px_, int32_t w, int32_t h, int32_t hx, int32_t hy) {
+    CHECK(g_held, "the compositor is told under the lock");
+    if (shape && g_cursor_as.no_shapes) {
+        return 0;
+    }
+    g_cursor_as.shape = shape;
+    g_cursor_as.first = px_ ? px_[0] : 0u;
+    g_cursor_as.none = !shape && !px_;
+    g_cursor_as.w = w;
+    g_cursor_as.h = h;
+    g_cursor_as.hx = hx;
+    g_cursor_as.hy = hy;
+    g_cursor_as.times++;
+    return 1;
+}
+
+#define ID_(n) ((const wch *)(uintptr_t)(n))
+static int64_t g_set_answer;
+static uint32_t g_set_asked, g_set_last;
+static int64_t pad_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
+    if (msg == WM_SETCURSOR) {
+        g_set_asked++;
+        g_set_last = (uint32_t)lp;
+        if (g_set_answer) {
+            return g_set_answer;
+        }
+    }
+    return DefWindowProcW(wnd, msg, wp, lp);
+}
+
+static uint64_t pad(void) {          /* white, and a cross for a pointer */
+    static int made;
+    const uclassex_t c = {.size = sizeof(c), .proc = pad_proc, .brush = 6, .cursor = OWN_CURSOR + 32515u, .cls_name = u"Pad"};
+    uint64_t w;
+
+    if (!made++) {
+        CHECK(RegisterClassExW(&c), "a class");
+    }
+    w = CreateWindowExW(0, u"Pad", u"", 0x80000000u | WS_VISIBLE, 0, 0, 200, 120, 0, 0, 0, 0);
+    (void)UpdateWindow(w);
+    return w;
+}
+
+static void loaded_icons(void) {
+    const uint64_t w = pad(), dc = GetDC(w), i = LoadIconW(5, ID_(7)), f = LoadImageA(0, "a.ico", 1, 0, 0, 0x10);
+    uint64_t c;
+    iconinfo_t about = {0};
+
+    CHECK(i && i == LoadIconW(5, ID_(7)) && DestroyIcon(i) && i == LoadIconW(5, ID_(7)), "an icon out of the program, the same one each time");
+    CHECK(DrawIconEx(dc, 0, 0, i, 0, 0, 0, 0, 3), "drawn");
+    CHECK(px(w, 0, 0) == 0x0000FFu && px(w, 15, 7) == 0x0000FFu && px(w, 15, 8) == 0xFF0000u && px(w, 0, 31) == 0xFF0000u, "thirty-two wide, the top blue: %06x %06x", px(w, 0, 0), px(w, 0, 31));
+    CHECK(px(w, 16, 0) == 0xFFFFFFu && px(w, 31, 31) == 0xFFFFFFu, "and what it does not cover is as it was");
+    CHECK(f && f != i && DrawIconEx(dc, 50, 0, f, 0, 0, 0, 0, 3) && px(w, 50, 0) == 0x0000FFu && px(w, 57, 15) == 0xFF0000u && px(w, 58, 0) == 0xFFFFFFu && px(w, 50, 16) == 0xFFFFFFu, "out of a file, as big as it is");
+    CHECK(DrawIconEx(dc, 100, 0, f, 8, 4, 0, GetSysColorBrush(13), 3) && px(w, 100, 0) == 0x0000FFu && px(w, 103, 3) == 0xFF0000u && px(w, 104, 0) == 0x0078D7u && px(w, 108, 0) == 0xFFFFFFu, "another size, on a brush");
+    CHECK(DrawIconEx(dc, 120, 0, f, 0, 0, 0, 0, 1) && px(w, 120, 0) == 0u && px(w, 130, 0) == 0xFFFFFFu, "its mask alone");
+    CHECK(GetIconInfo(f, &about) && about.icon && about.hx == 8u && about.mask && about.colour, "what it is made of");
+    c = CreateIconIndirect(&about);
+    CHECK(c && DrawIconEx(dc, 50, 40, c, 0, 0, 0, 0, 3) && px(w, 50, 40) == 0x0000FFu && px(w, 57, 55) == 0xFF0000u && px(w, 58, 40) == 0xFFFFFFu, "and made of it again");
+    (void)DeleteObject(about.mask);
+    (void)DeleteObject(about.colour);
+    CHECK(CopyImage(c, 1, 0, 0, 4) == c, "a copy no different is the same one");
+    CHECK(DestroyIcon(c) && !DestroyIcon(c) && g_err == 1414u && !DrawIconEx(dc, 0, 0, c, 0, 0, 0, 0, 3), "gone is gone");
+    c = CopyImage(f, 1, 32, 32, 8);
+    CHECK(c && !DestroyIcon(f) && DestroyIcon(c), "a copy can take its place");
+    CHECK(!LoadIconW(5, ID_(8)) && g_err == 1814u && !LoadIconW(0, ID_(40000)), "none of that name");
+    CHECK(LookupIconIdFromDirectoryEx(g_group, 1, 16, 16, 0) == 41, "its number in the directory");
+    (void)ReleaseDC(w, dc);
+    (void)DestroyWindow(w);
+}
+
+/* Half covered, by each of the ways there are to say so. */
+static void mixed_icons(void) {
+    const uint64_t w = pad(), dc = GetDC(w);
+    static const uint8_t and_[8] = {0x3F, 0, 0xFF, 0}, xor_[8] = {0x40, 0, 0, 0};
+    uint32_t half[4] = {0x80FF0000u, 0xFF00FF00u, 0, 0x01FFFFFFu};
+    const uint8_t none[4] = {0};
+    iconinfo_t i = {1, 0, 0, CreateBitmap(2, 2, 1, 1, none), CreateBitmap(2, 2, 1, 32, half)};
+    uint64_t h = CreateIconIndirect(&i);
+
+    CHECK(h && DrawIconEx(dc, 10, 10, h, 0, 0, 0, 0, 3) && px(w, 10, 10) == 0xFF7F7Fu && px(w, 11, 10) == 0x00FF00u && px(w, 10, 11) == 0xFFFFFFu, "half of red on white: %06x", px(w, 10, 10));
+    (void)DestroyIcon(h);
+    (void)DeleteObject(i.mask);
+    (void)DeleteObject(i.colour);
+    h = CreateIcon(0, 10, 2, 1, 1, and_, xor_);
+    CHECK(h && DrawIconEx(dc, 20, 10, h, 0, 0, 0, 0, 3) && px(w, 20, 10) == 0u && px(w, 21, 10) == 0xFFFFFFu && px(w, 22, 10) == 0xFFFFFFu && px(w, 20, 11) == 0xFFFFFFu && px(w, 28, 10) == 0u, "two bits a pixel: black, white, nothing");
+    (void)DestroyIcon(h);
+    (void)ReleaseDC(w, dc);
+    (void)DestroyWindow(w);
+}
+
+static void loaded_bitmaps(void) {
+    struct { int32_t type, w, h, stride; uint16_t planes, bpp; uint64_t bits; } b = {0};
+    const uint64_t dc = CreateCompatibleDC(0), a = LoadBitmapW(5, ID_(9)), f = LoadImageA(0, "a.bmp", 0, 8, 6, 0x2010);
+    uint64_t was, c;
+
+    CHECK(a && GetObjectW(a, (int32_t)sizeof(b), &b) && b.w == 4 && b.h == 3, "a bitmap out of the program");
+    was = SelectObject(dc, a);
+    CHECK(GetPixel(dc, 0, 0) == 0x0000FFu && GetPixel(dc, 3, 2) == 0x00FF00u && GetPixel(dc, 1, 0) == 0u, "the right way up");
+    (void)SelectObject(dc, was);
+    CHECK(f && GetObjectW(f, (int32_t)sizeof(b), &b) && b.w == 8 && b.h == 6 && b.bits, "twice as big, out of a file, its bits at hand");
+    was = SelectObject(dc, f);
+    CHECK(GetPixel(dc, 1, 1) == 0x0000FFu && GetPixel(dc, 7, 5) == 0x00FF00u && GetPixel(dc, 2, 0) == 0u, "every pixel four");
+    (void)SelectObject(dc, was);
+    c = CopyImage(a, 0, 2, 0, 0);
+    CHECK(c && c != a && GetObjectW(c, (int32_t)sizeof(b), &b) && b.w == 2 && b.h == 3, "a copy, half as wide");
+    CHECK(CopyImage(a, 0, 0, 0, 4) == a && !LoadBitmapW(5, ID_(10)) && g_err == 1814u, "or the same one; none");
+    (void)DeleteObject(a);
+    (void)DeleteObject(c);
+    (void)DeleteObject(f);
+    (void)DeleteDC(dc);
+}
+
+/* Whatever the bytes say, only they are read: each try is as long as it is, for the
+ * sanitizer to see what goes past the end. */
+static void broken_icons(void) {
+    uint32_t seed = 20270102u, made = 0;
+
+    for (uint32_t n = 0; n < 296u; n++) {
+        uint8_t *b = malloc(n + 1u);
+
+        memcpy(b + 1, g_ico + 22, n);
+        made += CreateIconFromResourceEx(b + 1, n, 1, 0x30000u, 0, 0, 0) != 0u;
+        free(b);
+    }
+    CHECK(made == 64u, "cut short it is none, but for its mask: %u", made);
+    for (uint32_t k = 0; k < 4000u; k++) {
+        uint8_t *b = malloc(296u);
+        uint64_t h;
+
+        memcpy(b, g_ico + 22, 296u);
+        for (uint32_t i = 0; i < 3u; i++) {
+            seed = seed * 1103515245u + 12345u;
+            b[(seed >> 16) % (i ? 40u : 296u)] = (uint8_t)(seed >> 8);
+        }
+        h = CreateIconFromResourceEx(b, 296u, k & 1u, 0x30000u, 16, 16, 0);
+        if (h) {
+            (void)DestroyIcon(h);
+        }
+        free(b);
+    }
+}
+
+/* A picture of one line whose table is not what it says, as long as its bytes. */
+static uint64_t with_table(uint32_t bits, uint32_t colours, uint32_t table, uint32_t pixels) {
+    const uint32_t n = 40u + 4u * table + 4u;
+    uint32_t *b = calloc(1, n);
+    uint64_t h;
+
+    b[0] = 40;
+    b[1] = 4;
+    b[2] = 2;
+    b[3] = 1u | bits << 16;
+    b[8] = colours;
+    b[10u + table] = pixels;
+    h = CreateIconFromResourceEx((const uint8_t *)b, n, 1, 0x30000u, 0, 0, 0);
+    free(b);
+    return h;
+}
+
+static void tables(void) {
+    const uint64_t w = pad(), dc = GetDC(w), h = with_table(4, 1, 1, 0x44444444u);   /* just past the end */
+
+    CHECK(!with_table(8, 0x40000000u, 0, 0xFFFFFFFFu), "a table too long for its bits, and for a number");
+    CHECK(h && DrawIconEx(dc, 0, 0, h, 0, 0, 0, 0, 3) && px(w, 0, 0) == 0u, "a colour the table has not is black");
+    (void)DestroyIcon(h);
+    (void)ReleaseDC(w, dc);
+    (void)DestroyWindow(w);
+}
+
+static void shown_cursors(void) {
+    static const uint8_t and_[4] = {0}, xor_[4] = {0x80, 0, 0, 0};
+    uint64_t was = SetCursor(OWN_CURSOR + 32514u), mine = CreateCursor(0, 1, 1, 2, 2, and_, xor_);
+    int t;
+
+    CHECK(was && g_cursor_as.shape == 6u && GetCursor() == OWN_CURSOR + 32514u, "the clock");
+    CHECK(LoadCursorW(0, ID_(32514)) == OWN_CURSOR + 32514u && LoadIconW(0, ID_(32514)) == OWN_ICON + 32514u, "what is a cursor and what is an icon have the same numbers");
+    t = g_cursor_as.times;
+    (void)SetCursor(OWN_CURSOR + 32514u);
+    CHECK(g_cursor_as.times == t, "said once");
+    CHECK(mine && SetCursor(mine) == OWN_CURSOR + 32514u && !g_cursor_as.shape && g_cursor_as.w == 2 && g_cursor_as.hx == 1 && g_cursor_as.first == 0xFFFFFFFFu, "one of ours, and where it points: %08x", g_cursor_as.first);
+    CHECK(ShowCursor(0) == -1 && g_cursor_as.none && ShowCursor(0) == -2 && ShowCursor(1) == -1 && g_cursor_as.none && ShowCursor(1) == 0 && g_cursor_as.w == 2, "hidden as often as shown");
+    CHECK(DestroyCursor(mine) && !SetCursor(mine) && g_err == 1402u, "one that is gone");
+    CHECK(SetCursor(0) == mine && g_cursor_as.none, "and none at all");
+    g_cursor_as.no_shapes = 1;
+    (void)SetCursor(OWN_CURSOR + 32512u);
+    CHECK(!g_cursor_as.none && g_cursor_as.w == 32 && g_cursor_as.first == 0xFF000000u, "a compositor without shapes is given the arrow");
+    g_cursor_as.no_shapes = 0;
+}
+
+static void asked_cursors(void) {
+    const uint64_t w = pad(), e = CreateWindowExW(0, u"Edit", u"", WS_CHILD | WS_VISIBLE, 10, 10, 60, 20, w, 3, 0, 0);
+    umsg_t m;
+
+    g_set_answer = 0;
+    point(w, 60);
+    g_set_asked = 0;
+    pump(0);
+    CHECK(GetCursor() == OWN_CURSOR + 32515u && g_set_asked == 1u && g_set_last == (WM_MOUSEMOVE << 16 | 1u), "its class' over a window: %llx", (unsigned long long)GetCursor());
+    point(e, 0);
+    pump(0);
+    CHECK(GetCursor() == OWN_CURSOR + 32513u && g_cursor_as.shape == 9u && g_set_asked == 2u, "a field's over the field, when its parent was asked");
+    g_set_answer = 1;
+    (void)SetCursor(OWN_CURSOR + 32514u);
+    point(e, 2);
+    pump(0);
+    CHECK(GetCursor() == OWN_CURSOR + 32514u && g_set_asked == 3u, "the parent can keep it");
+    g_set_answer = 0;
+    (void)SetCapture(w);
+    point(e, 0);
+    pump(0);
+    CHECK(GetCursor() == OWN_CURSOR + 32514u && g_set_asked == 3u, "nobody is asked while one has the mouse");
+    (void)ReleaseCapture();
+    (void)PostMessageW(w, WM_MOUSEMOVE, 0, 0);
+    while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) {
+    }
+    CHECK(g_set_asked == 3u, "nor for a message of the program's own");
+    (void)DefWindowProcW(w, WM_SETCURSOR, w, 17);
+    CHECK(GetCursor() == OWN_CURSOR + 32642u && DefWindowProcW(w, WM_SETCURSOR, w, 5) && GetCursor() == OWN_CURSOR + 32512u, "a corner's, and the menu's");
+    (void)DestroyWindow(w);
+}
+
+static void icon_controls(void) {
+    const uint64_t w = pad(), i = LoadIconW(5, ID_(7)), small = CopyImage(i, 1, 16, 16, 0);
+    const uint64_t a = CreateWindowExW(0, u"Static", ID_(7), WS_CHILD | WS_VISIBLE | 3u, 10, 10, 5, 5, w, 1, 5, 0);
+    const uint64_t b = CreateWindowExW(0, u"Static", ID_(9), WS_CHILD | WS_VISIBLE | 14u, 50, 10, 5, 5, w, 2, 5, 0);
+    const uint64_t c = CreateWindowExW(0, u"Button", u"x", WS_CHILD | WS_VISIBLE | 0x40u, 80, 10, 40, 30, w, 3, 5, 0);
+    urect_t r;
+
+    (void)SendMessageW(c, BM_SETIMAGE, 1, (int64_t)small);
+    pump(0);
+    CHECK(GetClientRect(a, &r) && r.right == 32 && r.bottom == 32 && px(a, 0, 0) == 0x0000FFu && px(a, 0, 31) == 0xFF0000u && px(a, 20, 0) == 0xF0F0F0u, "a label with an icon is as big as it: %d %06x", r.right, px(a, 20, 0));
+    CHECK(GetClientRect(b, &r) && r.right == 4 && r.bottom == 3 && px(b, 0, 0) == 0xFF0000u, "and with a bitmap");
+    CHECK(px(c, 12, 7) == 0x0000FFu && px(c, 12, 22) == 0xFF0000u && px(c, 25, 15) == 0xE1E1E1u, "a button with one in the middle: %06x", px(c, 12, 7));
+    CHECK(SendMessageW(a, 0x170, small, 0) == (int64_t)i && GetClientRect(a, &r) && r.right == 16, "another, smaller");
+    CHECK(!SendMessageW(w, WM_SETICON, 1, (int64_t)i) && SendMessageW(w, WM_SETICON, 1, 0) == (int64_t)i && !SendMessageW(w, WM_GETICON, 1, 0), "a window's own");
+    (void)DestroyIcon(small);
+    (void)DestroyWindow(w);
+}
+
+static void icons(void) {
+    uint64_t w, dc, h;
+
+    CHECK(hex(k_ico, g_raw) == 446u && hex(k_bmp, g_bmp) == 90u, "the files");
+    memcpy(g_ico, g_raw, 254);
+    memcpy(g_ico + 254, g_raw + 382, 64);
+    g_ico[14] = 296 & 0xFF;
+    w = pad();
+    dc = GetDC(w);
+    h = CreateIconFromResourceEx(g_raw + 22, 424, 1, 0x30000u, 0, 0, 0);
+    CHECK(h && DrawIconEx(dc, 0, 0, h, 0, 0, 0, 0, 3) && px(w, 0, 0) == 0x0000FFu && px(w, 12, 0) == 0u && px(w, 12, 12) == 0u, "as Windows draws it: %06x", px(w, 12, 0));
+    (void)DestroyIcon(h);
+    (void)ReleaseDC(w, dc);
+    (void)DestroyWindow(w);
+    memcpy(g_group, g_ico, 18);      /* a resource's directory has a number where a file's has a place */
+    g_group[18] = 41;
+    loaded_icons();
+    mixed_icons();
+    loaded_bitmaps();
+    broken_icons();
+    tables();
+    shown_cursors();
+    asked_cursors();
+    icon_controls();
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     gdi_start();
@@ -2436,6 +2768,7 @@ int main(void) {
     lists();
     menus();
     clipboard();
+    icons();
     refused();
     printf("dialog: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail != 0;

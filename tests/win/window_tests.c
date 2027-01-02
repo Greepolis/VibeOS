@@ -14,6 +14,8 @@ uint64_t uh_dc(uint64_t wnd, const urect_t *only) { (void)only; return wnd + 1u;
 void uh_dc_done(uint64_t wnd, uint64_t dc) { (void)wnd, (void)dc; }
 int uh_erase(uint64_t wnd, uint64_t dc, uint64_t brush) { (void)wnd, (void)dc, (void)brush; return 1; }
 void uh_idle(void) {}
+uint64_t SetCursor(uint64_t h) { return h; }   /* icon.c's */
+void user_cursor_again(void) {}
 uint64_t uh_ctlcolor(uint32_t msg, uint64_t dc) { (void)dc; return msg; }
 void uh_frame(uint64_t wnd) { (void)wnd; }
 uint64_t uh_menu_load(uint64_t inst, uint64_t name, int wide) { (void)inst, (void)name, (void)wide; return 0; }

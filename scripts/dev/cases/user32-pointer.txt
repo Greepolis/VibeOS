@@ -1,0 +1,47 @@
+# What the pointer looks like, and the controls with a picture (docs/abi/windows.md W9 step 5),
+# broken; caught by the host tests. This file is for window.c, by vibeos-dialog-host.
+#
+# Target source: user/win/user32/window.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/window.c scripts/dev/cases/user32-pointer.txt
+
+### nobody is asked what the pointer looks like
+--- old
+    got = got == 2 && !q->capture ? 2 : got != 0;
++++ new
+    got = got != 0;
+
+### asked while a window has the mouse
+--- old
+    got = got == 2 && !q->capture ? 2 : got != 0;
++++ new
+
+### a message of the program's own asks too
+--- old
+            got = p->top && m->wnd ? 2 : 1;
++++ new
+            got = m->wnd ? 2 : 1;
+
+### the parent has no say
+--- old
+    if (parent && parent != USER_DESKTOP && SendMessageW(parent, WM_SETCURSOR, over, lp)) {
++++ new
+    if (parent == USER_DESKTOP && SendMessageW(parent, WM_SETCURSOR, over, lp)) {
+
+### the cursor is the parent's and not of the window it is over
+--- old
+    w = look(over);
+    cursor = w ? w->cls->c.cursor : 0u;
++++ new
+    cursor = w ? w->cls->c.cursor : 0u;
+
+### a corner is an edge
+--- old
+    static const uint16_t edge[8] = {32644, 32644, 32645, 32642, 32643, 32645, 32643, 32642};
++++ new
+    static const uint16_t edge[8] = {32644, 32644, 32645, 32642, 32643, 32645, 32643, 32645};
+
+### a window forgets its icon
+--- old
+            w->icon[which & 1u] = (uint64_t)icon;
++++ new
+            w->icon[which & 1u] = 0u * (uint64_t)icon;

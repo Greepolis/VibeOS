@@ -588,25 +588,8 @@ uint32_t MapVirtualKeyW(uint32_t code, uint32_t type) {
     }
 }
 
-/* Windows' own pictures, by number: a handle a program keeps in its class and compares with
- * zero. None can be drawn, and a program's own are not read from its image (WO-101). */
-static uint64_t own_picture(uint64_t inst, const void *name) {
-    uintptr_t id = (uintptr_t)name;
-
-    if (inst == 0u && id >= 32512u && id < 32768u) {
-        return 0x10000u + id;
-    }
-    set_error(1814u);   /* ERROR_RESOURCE_NAME_NOT_FOUND */
-    return 0;
-}
-
-uint64_t LoadCursorA(uint64_t inst, const char *name) { return own_picture(inst, name); }
-uint64_t LoadCursorW(uint64_t inst, const uint16_t *name) { return own_picture(inst, name); }
-uint64_t LoadIconA(uint64_t inst, const char *name) { return own_picture(inst, name); }
-uint64_t LoadIconW(uint64_t inst, const uint16_t *name) { return own_picture(inst, name); }
-
 /* A resource's bytes, by number or name, in the program's own image unless another is said. */
-const void *uh_resource(uint64_t inst, uint32_t type, const void *name, int wide) {
+const void *uh_resource_of(uint64_t inst, uint32_t type, const void *name, int wide, uint32_t *length) {
     const uint64_t image = inst ? inst : vibeos_nt_rd64(vibeos_nt_rd64(vibeos_nt_teb() + VIBEOS_TEB_PEB) + VIBEOS_PEB_IMAGE_BASE);
     uint16_t up[128];
     uint64_t info[3] = {type, (uint64_t)(uintptr_t)name, 0};
@@ -614,6 +597,7 @@ const void *uh_resource(uint64_t inst, uint32_t type, const void *name, int wide
     void *data = 0;
     uint32_t size = 0, n = 0;
 
+    *length = 0;
     if ((uintptr_t)name >= 0x10000u) {
         for (; n < 127u; n++) {
             up[n] = up_w(wide ? ((const uint16_t *)name)[n] : (uint8_t)((const char *)name)[n]);
@@ -634,7 +618,14 @@ const void *uh_resource(uint64_t inst, uint32_t type, const void *name, int wide
         LdrAccessResource((void *)(uintptr_t)image, entry, &data, &size) != 0) {
         return 0;
     }
+    *length = size;
     return data;
+}
+
+const void *uh_resource(uint64_t inst, uint32_t type, const void *name, int wide) {
+    uint32_t size;
+
+    return uh_resource_of(inst, type, name, wide, &size);
 }
 
 static void say_text(const uint16_t *s) {
@@ -759,6 +750,48 @@ uint32_t uh_write(uint64_t h, const void *b, uint32_t n) {
 }
 
 void uh_close(uint64_t h) { (void)NtClose(h); }
+
+void *uh_file(const void *name, int wide, uint32_t *size) {
+    struct { uint64_t allocated, size; uint32_t links; uint8_t deleting, directory, rest[2]; } about = {0};
+    vibeos_nt_iosb_t io = {0};
+    vibeos_ustring_t path = {0};
+    struct { uint32_t len; uint64_t root; vibeos_ustring_t *name; uint32_t attributes; void *sd, *qos; } oa = {0};
+    uint16_t given[260];
+    uint8_t *b = 0;
+    uint64_t h = 0;
+    uint32_t n = 0, st;
+
+    for (*size = 0; n < 259u && (wide ? ((const uint16_t *)name)[n] : (uint8_t)((const char *)name)[n]); n++) {
+        given[n] = wide ? ((const uint16_t *)name)[n] : widen_char(((const char *)name)[n]);
+    }
+    given[n] = 0;
+    if (!RtlDosPathNameToNtPathName_U(given, &path, 0, 0)) {
+        set_error(3u);               /* ERROR_PATH_NOT_FOUND */
+        return 0;
+    }
+    oa.len = sizeof(oa);
+    oa.name = &path;
+    oa.attributes = 0x40u;           /* OBJ_CASE_INSENSITIVE */
+    st = (uint32_t)NtOpenFile(&h, 0x00100001u /* SYNCHRONIZE | FILE_READ_DATA */, &oa, &io, 1u,
+                              0x60u /* FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE */);
+    RtlFreeUnicodeString(&path);
+    if (st != VIBEOS_STATUS_SUCCESS) {
+        set_error(RtlNtStatusToDosError(st));
+        return 0;
+    }
+    if (NtQueryInformationFile(h, &io, &about, sizeof(about), 5u /* FileStandardInformation */) == VIBEOS_STATUS_SUCCESS &&
+        about.size > 0u && about.size <= 64u << 20) {
+        b = uh_alloc((size_t)about.size);
+        while (b && *size < about.size && (n = uh_read(h, b + *size, (uint32_t)about.size - *size)) != 0u) {
+            *size += n;
+        }
+    }
+    (void)NtClose(h);
+    if (!b) {
+        set_error(13u);              /* ERROR_INVALID_DATA */
+    }
+    return b;
+}
 
 uint64_t uh_global(size_t n) { return (uint64_t)(uintptr_t)uh_alloc(n); }
 size_t uh_global_size(uint64_t h) {

@@ -124,6 +124,9 @@ _Static_assert(sizeof(uclass_t) == 72 && sizeof(uclassex_t) == 80 && sizeof(umsg
 #define WM_NCPAINT           0x0085u
 #define WM_NCMOUSEMOVE       0x00A0u
 #define WM_NCLBUTTONDOWN     0x00A1u
+#define WM_SETCURSOR         0x0020u
+#define WM_GETICON           0x007Fu
+#define WM_SETICON           0x0080u
 #define WM_NCACTIVATE        0x0086u
 #define EM_REPLACESEL        0x00C2u
 #define EM_GETLINE           0x00C4u
@@ -275,5 +278,9 @@ int uh_menu_on(void);
 uint32_t user_bars(uint64_t wnd, urect_t *client, urect_t bar[2]);   /* in the window's coordinates; which there are */
 int user_restyle(uint64_t wnd, uint32_t bits, uint32_t on);          /* unannounced; whether that changed anything */
 void user_drawn(uint64_t wnd, void *canvas, int keep);   /* show it, and give the picture back */
+
+/* icon.c: Windows' own cursors are this and their number. */
+#define OWN_CURSOR 0x10000u
+uint64_t SetCursor(uint64_t h);
 
 #endif

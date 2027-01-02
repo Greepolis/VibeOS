@@ -55,6 +55,8 @@ struct us {
 static struct { uint8_t kind; us_t *s; } g_obj[OBJECTS];
 static uint32_t g_first_free = 2;
 static us_t *g_all, *g_pointer_on, *g_keys_on;
+static uint32_t g_cursor, g_entered;  /* the surface of a cursor of ours; the serial the pointer came in with */
+static buf_t g_cursor_is;
 static uint32_t g_compositor, g_shm, g_wm, g_decorations, g_shapes, g_pointer, g_keyboard, g_shape;
 static int g_state;                  /* 0 not asked, 1 asking, 2 there, 3 there is none */
 static int g_syncs;
@@ -247,7 +249,7 @@ static int make_buffer(us_t *s, buf_t *b, int32_t w, int32_t h) {
     u32((uint32_t)w);
     u32((uint32_t)h);
     u32((uint32_t)w * 4u);
-    u32(1);                          /* XRGB8888 */
+    u32(s ? 1u : 0u);                /* XRGB8888, or for a cursor ARGB8888 */
     out();
     request(pool, 1);                /* the buffer keeps the memory */
     dead(&pool);
@@ -317,6 +319,77 @@ void us_touch(us_t *s, int32_t l, int32_t t, int32_t r, int32_t b) {
     add(&s->buf[1].need, x);
     s->touched = 1;
     show(s);
+}
+
+/* ---- the cursor --------------------------------------------------------------------------- */
+
+static void point_with(uint32_t surface, int32_t hx, int32_t hy) {
+    begin(g_pointer, 0);
+    u32(g_entered);
+    u32(surface);
+    u32((uint32_t)hx);
+    u32((uint32_t)hy);
+    out();
+}
+
+static void picture_gone(void) {
+    if (g_cursor) {
+        request(g_cursor, 0);
+        dead(&g_cursor);
+        drop_buffer(&g_cursor_is);
+    }
+}
+
+int us_cursor(uint32_t shape, const uint32_t *px, int32_t w, int32_t h, int32_t hx, int32_t hy) {
+    buf_t b = {0};
+
+    if (!g_pointer_on || g_state != 2) {
+        return 1;                    /* it is said when it comes in */
+    }
+    if (shape) {
+        if (g_shape) {
+            begin(g_shape, 1);
+            u32(g_entered);
+            u32(shape);
+            out();
+            picture_gone();
+        }
+        return g_shape != 0u;
+    }
+    if (px && !g_cursor) {
+        g_cursor = object(K_SURFACE, NULL);
+        if (g_cursor) {
+            begin(g_compositor, 0);
+            u32(g_cursor);
+            out();
+        }
+    }
+    if (!px || !g_cursor || !make_buffer(NULL, &b, w, h)) {
+        point_with(0, 0, 0);
+        picture_gone();
+        return 1;
+    }
+    for (int32_t i = 0; i < w * h; i++) {   /* what does not cover is counted for less, as the format wants */
+        const uint32_t c = px[i], a = c >> 24;
+
+        b.px[i] = a << 24 | (c >> 16 & 0xFFu) * a / 255u << 16 | (c >> 8 & 0xFFu) * a / 255u << 8 | (c & 0xFFu) * a / 255u;
+    }
+    point_with(g_cursor, hx, hy);
+    begin(g_cursor, 1);
+    u32(b.id);
+    u32(0);
+    u32(0);
+    out();
+    begin(g_cursor, 9);
+    u32(0);
+    u32(0);
+    u32((uint32_t)w);
+    u32((uint32_t)h);
+    out();
+    request(g_cursor, 6);
+    drop_buffer(&g_cursor_is);       /* the one before is not shown any more */
+    g_cursor_is = b;
+    return 1;
 }
 
 /* ---- a window ----------------------------------------------------------------------------- */
@@ -840,13 +913,9 @@ static void pointer(uint32_t op, const uint8_t *b, uint32_t n) {
     if (op == 0u && n >= 4u) {
         g_pointer_on = of(word(b, 1), K_SURFACE);
         used(word(b, 0));
-        if (g_shape) {
-            begin(g_shape, 1);       /* an arrow: without a word it is whatever it was */
-            u32(word(b, 0));
-            u32(1);
-            out();
-        }
+        g_entered = word(b, 0);
         if (g_pointer_on) {
+            user_cursor_again();     /* without a word it is whatever it was */
             user_pointer(g_pointer_on->wnd, whole(word(b, 2)), whole(word(b, 3)));
         }
     } else if (op == 1u) {
@@ -1023,7 +1092,7 @@ static void event(uint32_t id, uint32_t op, const uint8_t *b, uint32_t n) {
         show(s);
         break;
     case K_BUFFER:
-        for (int i = 0; op == 0u && i < 2; i++) {
+        for (int i = 0; s && op == 0u && i < 2; i++) {
             if (s->buf[i].id == id) {
                 s->buf[i].busy = 0;
                 show(s);

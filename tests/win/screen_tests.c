@@ -49,7 +49,8 @@ static pthread_mutex_t g_wire = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t g_out[1 << 20];
 static size_t g_out_n;
 static int g_busy, g_stop, g_manual, g_refuse, g_shared, g_surfaces, g_pongs, g_max_asked;
-static uint32_t g_serial = 100, g_pointer_id, g_keyboard_id, g_wm_id, g_arrow;
+static uint32_t g_serial = 100, g_pointer_id, g_keyboard_id, g_wm_id, g_arrow, g_arrow_for, g_picture;
+static int32_t g_hot;
 
 /* The clipboard: the program's device, what it set last and with which number, the names it
  * offers, and what of somebody else's it can have. */
@@ -115,6 +116,15 @@ static void release(uint32_t b) {
 static void commit(uint32_t id) {
     thing_t *s = &g_id[id], *x = &g_id[s->up], *b = &g_id[s->attached];
 
+    if (!s->up) {                    /* a pointer's: it has no role to be told a size by */
+        CHECK(b->kind == T_BUFFER && g_picture == id, "shown as the pointer");
+        free(s->px);
+        s->px = calloc((size_t)b->w * (size_t)b->h, 4);
+        memcpy(s->px, b->px, (size_t)b->w * (size_t)b->h * 4u);
+        s->w = b->w;
+        s->h = b->h;
+        return;
+    }
     if (!x->started) {
         CHECK(!s->attached, "a first commit has no picture");
         x->started = 1;
@@ -259,7 +269,7 @@ static void asked_for(uint32_t id, uint32_t op, const uint32_t *v, uint64_t shar
         if (op == 0u) {
             thing_t *b = &g_id[born(v[0], T_BUFFER)];
 
-            CHECK(v[1] == 0u && v[4] == v[2] * 4u && (size_t)v[4] * v[3] <= t->size && v[5] == 1u, "a buffer inside its pool");
+            CHECK(v[1] == 0u && v[4] == v[2] * 4u && (size_t)v[4] * v[3] <= t->size && v[5] <= 1u, "a buffer inside its pool");
             b->px = t->px;
             b->w = (int32_t)v[2];
             b->h = (int32_t)v[3];
@@ -402,7 +412,13 @@ static void asked_for(uint32_t id, uint32_t op, const uint32_t *v, uint64_t shar
         g_sets++;
         break;
     case T_SHAPES: born(v[0], T_SHAPE); break;
-    case T_SHAPE: g_arrow = v[1]; break;
+    case T_SHAPE: g_arrow = v[1]; g_arrow_for = v[0]; break;
+    case T_POINTER:
+        CHECK(op == 0u && v[0] == g_arrow_for && (!v[1] || g_id[v[1]].kind == T_SURFACE), "a picture for the pointer, since it came in");
+        g_picture = v[1];
+        g_hot = (int32_t)(v[2] << 8 | v[3]);
+        break;
+
     default: CHECK(0, "a request %u to %u, which is a %d", op, id, t->kind); break;
     }
 }
@@ -834,6 +850,28 @@ static void frames(void) {
 static void move_to(int32_t x, int32_t y) { TELL(g_pointer_id, 2, 0, (uint32_t)(x * 256), (uint32_t)(y * 256 + 128)); }
 static void button(uint32_t code, int down) { TELL(g_pointer_id, 3, 1, 0, code, (uint32_t)down); }
 
+/* icon.c's half: what the pointer is, said again whenever it comes in. */
+uint64_t SetCursor(uint64_t h) { return h; }
+void user_cursor_again(void) { (void)us_cursor(1, NULL, 0, 0, 0, 0); }
+
+static void cursor_pictures(void) {
+    static const uint32_t px[6] = {0xFFFF0000u, 0x80FFFFFFu, 0, 0xFF00FF00u, 0x00FFFFFFu, 0xFF0000FFu};
+    const int had = (int)g_surfaces;
+    uint32_t first;
+    const thing_t *s;
+
+    uh_lock();
+    CHECK(us_cursor(4, NULL, 0, 0, 0, 0) && g_arrow == 4u, "a hand");
+    CHECK(us_cursor(0, px, 3, 2, 1, 2) && g_picture && g_hot == (1 << 8 | 2), "a picture, and where it points");
+    first = g_picture;
+    s = &g_id[first];
+    CHECK(s->w == 3 && s->h == 2 && s->px && s->px[0] == 0xFFFF0000u && s->px[1] == 0x80808080u && s->px[4] == 0u, "what covers by half is counted by half: %08x", s->px ? s->px[1] : 0u);
+    CHECK(us_cursor(0, px, 2, 2, 0, 0) && g_picture == first && s->w == 2, "another, on the same surface");
+    CHECK(us_cursor(0, NULL, 0, 0, 0, 0) && !g_picture && (int)g_surfaces == had, "and none, with nothing kept for it");
+    CHECK(us_cursor(1, NULL, 0, 0, 0, 0) && g_arrow == 1u, "the arrow");
+    uh_unlock();
+}
+
 static void mouse(void) {
     const heard_t *h;
     upoint_t o = {0, 0}, p;
@@ -843,7 +881,8 @@ static void mouse(void) {
     g_n = 0;
     run();
     h = heard(g_main, WM_MOUSEMOVE);
-    CHECK(h && h->lp == (6 << 16 | 5) && g_arrow == 1u, "the pointer comes in, and is an arrow");
+    CHECK(h && h->lp == (6 << 16 | 5) && g_arrow == 1u && g_arrow_for == 9u, "the pointer comes in, and is an arrow");
+    cursor_pictures();
     p = user_cursor();
     CHECK(p.x == o.x + 5 && p.y == o.y + 6, "it is somewhere on the screen");
     g_n = 0;

@@ -27,19 +27,27 @@ EXPORTS
     CheckMenuRadioItem
     CheckRadioButton
     ClientToScreen
+    ClipCursor
     CloseClipboard
     CloseWindow
     CopyAcceleratorTableA
     CopyAcceleratorTableW
+    CopyIcon
+    CopyImage
     CopyRect
     CountClipboardFormats
     CreateAcceleratorTableA
     CreateAcceleratorTableW
     CreateCaret
+    CreateCursor
     CreateDialogIndirectParamA
     CreateDialogIndirectParamW
     CreateDialogParamA
     CreateDialogParamW
+    CreateIcon
+    CreateIconFromResource
+    CreateIconFromResourceEx
+    CreateIconIndirect
     CreateMenu
     CreatePopupMenu
     CreateWindowExA
@@ -51,6 +59,8 @@ EXPORTS
     DeleteMenu
     DestroyAcceleratorTable
     DestroyCaret
+    DestroyCursor
+    DestroyIcon
     DestroyMenu
     DestroyWindow
     DialogBoxIndirectParamA
@@ -60,6 +70,8 @@ EXPORTS
     DispatchMessageA
     DispatchMessageW
     DrawFocusRect
+    DrawIcon
+    DrawIconEx
     DrawMenuBar
     DrawTextA
     DrawTextW
@@ -104,7 +116,10 @@ EXPORTS
     GetClipboardOwner
     GetClipboardSequenceNumber
     GetClipboardViewer
+    GetClipCursor
     GetComboBoxInfo
+    GetCursor
+    GetCursorInfo
     GetCursorPos
     GetDC
     GetDesktopWindow
@@ -116,6 +131,7 @@ EXPORTS
     GetDlgItemTextW
     GetFocus
     GetForegroundWindow
+    GetIconInfo
     GetKeyboardLayout
     GetKeyboardState
     GetKeyState
@@ -197,16 +213,24 @@ EXPORTS
     KillTimer
     LoadAcceleratorsA
     LoadAcceleratorsW
+    LoadBitmapA
+    LoadBitmapW
     LoadCursorA
+    LoadCursorFromFileA
+    LoadCursorFromFileW
     LoadCursorW
     LoadIconA
     LoadIconW
+    LoadImageA
+    LoadImageW
     LoadMenuA
     LoadMenuIndirectA
     LoadMenuIndirectW
     LoadMenuW
     LoadStringA
     LoadStringW
+    LookupIconIdFromDirectory
+    LookupIconIdFromDirectoryEx
     MapDialogRect
     MapVirtualKeyW
     MapWindowPoints
@@ -262,6 +286,8 @@ EXPORTS
     SetClassLongPtrW
     SetClipboardData
     SetClipboardViewer
+    SetCursor
+    SetCursorPos
     SetDlgItemInt
     SetDlgItemTextA
     SetDlgItemTextW
@@ -289,6 +315,7 @@ EXPORTS
     SetWindowTextA
     SetWindowTextW
     ShowCaret
+    ShowCursor
     ShowScrollBar
     ShowWindow
     ToUnicode

@@ -41,6 +41,9 @@ void us_resize(us_t *s, int32_t w, int32_t h);
 void us_state(us_t *s, int how);
 void us_agree(us_t *s);              /* user_asked was dealt with, whatever came of it */
 void us_touch(us_t *s, int32_t l, int32_t t, int32_t r, int32_t b);   /* drawn there: show it */
+/* The pointer over our windows: one of the compositor's shapes, or a picture with how much it
+ * covers in the top byte, or nothing. 0 when the compositor has no shapes. */
+int us_cursor(uint32_t shape, const uint32_t *px, int32_t w, int32_t h, int32_t hx, int32_t hy);
 canvas_t *us_canvas(us_t *s);        /* a reference */
 void canvas_put(canvas_t *c);
 
@@ -81,6 +84,7 @@ void user_focus(uint64_t wnd, int on);
 void user_locks(int caps, int num);
 void user_repeat(int32_t rate, int32_t delay);                        /* a second; milliseconds */
 void user_key(uint32_t code, int down);                               /* Linux's number */
+void user_cursor_again(void);                                         /* icon.c: it came in, and has to be said again */
 void user_pointer(uint64_t wnd, int32_t x, int32_t y);                /* 0: it left */
 void user_button(uint32_t code, int down);
 void user_wheel(int32_t delta, int sideways);                         /* 120 a notch, away from one */

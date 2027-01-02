@@ -1,0 +1,113 @@
+# Icons, cursors and loaded pictures (user/win/user32/icon.c, docs/abi/windows.md W9 step 5),
+# broken; caught by the host test vibeos-dialog-host.
+#
+# Target source: user/win/user32/icon.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/icon.c scripts/dev/cases/user32-icon.txt
+
+### the colours are read past the end of what there is
+--- old
+    if (row * (uint32_t)d.h > n - start) {
++++ new
+    if (row * (uint32_t)d.h > n + 64u) {
+
+### the mask is believed to be there
+--- old
+    if (row * (uint32_t)d.h + mask * (uint32_t)d.h > n - start) {
++++ new
+    if (row * (uint32_t)d.h + mask * (uint32_t)d.h > n + 4096u) {
+
+### a table as long as it says
+--- old
+    } else if (d->colours == 0u || d->colours > 1u << d->bpp) {
++++ new
+    } else if (d->colours == 0u) {
+
+### a colour that is not in the table
+--- old
+        if (c >= d->colours) {
++++ new
+        if (c >= 256u) {
+
+### an icon is as high as its two halves
+--- old
+    d.h /= 2;
++++ new
+
+### the picture is upside down
+--- old
+        const uint8_t *from = b + start + row * (uint32_t)(d.h - 1 - y);
++++ new
+        const uint8_t *from = b + start + row * (uint32_t)y;
+
+### the mask lets through what it covers
+--- old
+            *at(p, x, y) = !through ? 0xFF000000u | c : c ? 0xFF000000u : 0u;
++++ new
+            *at(p, x, y) = through ? 0xFF000000u | c : 0u;
+
+### what covers by half covers all
+--- old
+    const uint32_t a = over >> 24;
++++ new
+    const uint32_t a = over >> 24 ? 255u : 0u;
+
+### the brush is not painted below
+--- old
+        (void)(brush ? (ubool_t)FillRect(mem, &all, brush) : BitBlt(mem, 0, 0, p->w, p->h, dc, x, y, 0x00CC0020u));
++++ new
+        (void)all, (void)brush;
+        (void)BitBlt(mem, 0, 0, p->w, p->h, dc, x, y, 0x00CC0020u);
+
+### a shared one is destroyed by the first who is done with it
+--- old
+    if (p && !p->from) {             /* a shared one stays for whoever else has it */
++++ new
+    if (p) {
+
+### a handle that is gone names the next one
+--- old
+    return i < PICTURES && g_pic[i] && g_gen[i] == h >> 16 ? g_pic[i] : NULL;
++++ new
+    return i < PICTURES && g_pic[i] ? g_pic[i] : g_pic[0];
+
+### an icon and a cursor of Windows' are the same handle
+--- old
+        got = (cursor ? OWN_CURSOR : OWN_ICON) + id;
++++ new
+        got = OWN_CURSOR + id;
+
+### the alpha of 32 bits is thrown away
+--- old
+            any |= colour[k] >> 24;
++++ new
+            any |= 0u * colour[k];
+
+### a hidden cursor is shown again by the next one
+--- old
+    if (g_shows < 0 || (!shape && !p)) {
++++ new
+    if (!shape && !p) {
+
+### the same cursor is said again every time
+--- old
+    if (h != was) {
++++ new
+    if (h != was || h) {
+
+### a cursor that is gone is set
+--- old
+    if (h && !is_own(h) && !look(h)) {
++++ new
+    if (h == 1u) {
+
+### no shapes, no cursor
+--- old
+        pic_t *own = own_pic(g_now);
++++ new
+        pic_t *own = NULL;
+
+### a bitmap keeps the size it came in
+--- old
+        (void)StretchDIBits(mem, 0, 0, w, h, 0, 0, d.w, (int32_t)high, b + start, b, 0, 0x00CC0020u);
++++ new
+        (void)StretchDIBits(mem, 0, 0, d.w, (int32_t)high, 0, 0, d.w, (int32_t)high, b + start, b, 0, 0x00CC0020u);

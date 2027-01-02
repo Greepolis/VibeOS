@@ -242,6 +242,13 @@ wch *CharUpperW(wch *s);             /* user32.c; of a character alone, too */
 int controls_start(void);            /* registers the classes there are always; once, after user_start */
 wch *user_text(uint64_t wnd);        /* a window's text, the caller's to uh_free; null when there is no memory */
 const void *uh_resource(uint64_t inst, uint32_t type, const void *name, int wide);   /* in a program's image, or null */
+const void *uh_resource_of(uint64_t inst, uint32_t type, const void *name, int wide, uint32_t *size);   /* and how long it is */
+void *uh_file(const void *name, int wide, uint32_t *size);   /* all of a file, the caller's to uh_free, or null and why */
+/* icon.c: Windows' own icons are this and their number. */
+#define OWN_ICON   0x20000u
+uint64_t LoadImageW(uint64_t inst, const wch *name, uint32_t type, int32_t w, int32_t h, uint32_t flags);
+ubool_t DrawIconEx(uint64_t dc, int32_t x, int32_t y, uint64_t icon, int32_t w, int32_t h, uint32_t step, uint64_t brush, uint32_t flags);
+int user_icon_size(uint64_t h, upoint_t *size);
 void uh_say(const wch *title, const wch *text);   /* where there is no screen to say it on */
 
 #endif

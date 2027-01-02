@@ -55,6 +55,15 @@ static uint64_t use_font(uint64_t wnd, uint64_t dc) {
 }
 
 /* A picture a program gave as a bitmap, in the middle or from the corner. */
+static void icon(uint64_t dc, uint64_t h, const urect_t *r, int middle) {
+    upoint_t size;
+
+    if (user_icon_size(h, &size)) {
+        (void)DrawIconEx(dc, middle ? r->left + (r->right - r->left - size.x) / 2 : r->left,
+                         middle ? r->top + (r->bottom - r->top - size.y) / 2 : r->top, h, size.x, size.y, 0, 0, 3);
+    }
+}
+
 static void image(uint64_t dc, uint64_t bitmap, const urect_t *r, int middle) {
     struct { int32_t type, w, h, stride; uint16_t planes, bpp; uint64_t bits; } b = {0};
     uint64_t from = CreateCompatibleDC(dc), was;
@@ -93,6 +102,7 @@ static void fill_colour(uint64_t dc, const urect_t *r, uint32_t colour, int fram
 #define BS_OWNERDRAW   0xBu
 #define BS_TYPE        0xFu
 #define BS_LEFTTEXT    0x20u
+#define BS_ICON        0x40u
 #define BS_BITMAP      0x80u
 #define BS_LEFT        0x100u
 #define BS_RIGHT       0x200u
@@ -260,7 +270,9 @@ static void paint_button(uint64_t wnd, uint64_t dc) {
 
         fill_colour(dc, &r, !on ? 0xCCCCCCu : down ? 0xF7E4CCu : 0xE1E1E1u, 0);
         fill_colour(dc, &r, !on ? 0xBFBFBFu : main || down ? GetSysColor(COLOR_HIGHLIGHT) : 0xADADADu, 1);
-        if (style & BS_BITMAP) {
+        if (style & BS_ICON) {
+            icon(dc, (uint64_t)GetWindowLongPtrW(wnd, AT_IMAGE), &r, 1);
+        } else if (style & BS_BITMAP) {
             image(dc, (uint64_t)GetWindowLongPtrW(wnd, AT_IMAGE), &r, 1);
         } else if (s) {
             t = (urect_t){r.left + 3, r.top + 2, r.right - 3, r.bottom - 2};
@@ -466,6 +478,7 @@ static int64_t button_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) 
 #define SS_ETCHEDVERT   0x11u
 #define SS_ETCHEDFRAME  0x12u
 #define SS_TYPE         0x1Fu
+#define SS_REALSIZECONTROL 0x40u
 #define SS_NOPREFIX     0x80u
 #define SS_NOTIFY       0x100u
 #define SS_CENTERIMAGE  0x200u
@@ -508,7 +521,9 @@ static void paint_static(uint64_t wnd, uint64_t dc) {
         if (b) {
             image(dc, b, &r, (style & SS_CENTERIMAGE) != 0u);
         }
-    } else if (type != SS_ICON && (s = user_text(wnd)) != 0) {
+    } else if (type == SS_ICON) {
+        icon(dc, (uint64_t)GetWindowLongPtrW(wnd, AT_IMAGE), &r, (style & SS_CENTERIMAGE) != 0u);
+    } else if ((s = user_text(wnd)) != 0) {
         if (!IsWindowEnabled(wnd)) {
             (void)SetTextColor(dc, GetSysColor(COLOR_GRAYTEXT));
         }
@@ -523,12 +538,54 @@ static void paint_static(uint64_t wnd, uint64_t dc) {
     }
 }
 
+/* A picture's own size is the window's, unless it was told to keep the one it has. */
+static int64_t put_image(uint64_t wnd, uint64_t h) {
+    struct { int32_t type, w, h, stride; uint16_t planes, bpp; uint64_t bits; } b = {0};
+    const int64_t was = SetWindowLongPtrW(wnd, AT_IMAGE, (int64_t)h);
+    const uint32_t style = style_of(wnd), type = style & SS_TYPE;
+    upoint_t size = {0, 0};
+
+    if (h && !(style & (SS_CENTERIMAGE | SS_REALSIZECONTROL))) {
+        if (type == SS_ICON) {
+            (void)user_icon_size(h, &size);
+        } else if (type == SS_BITMAP && GetObjectW(h, (int32_t)sizeof(b), &b)) {
+            size = (upoint_t){b.w, b.h};
+        }
+        if (size.x > 0 && size.y > 0) {
+            (void)SetWindowPos(wnd, 0, 0, 0, size.x, size.y, 2u | 4u | SWP_NOACTIVATE);   /* where it is, in its order */
+        }
+    }
+    (void)InvalidateRect(wnd, 0, 0);
+    return was;
+}
+
+/* Its text names the picture: a number, or a name that is one of the program's. */
+static void named_image(uint64_t wnd, const ucreate_t *c) {
+    const uint32_t type = (uint32_t)c->style & SS_TYPE;
+    const wch *name = c->name;
+    wch *text = (uintptr_t)name > 0xFFFFu ? user_text(wnd) : 0;
+    uint64_t h = 0;
+
+    name = text ? text : name;
+    if (name && (!text || *text) && type == SS_ICON) {
+        h = LoadImageW(c->instance, name, 1, 0, 0, 0x8040u);   /* LR_SHARED | LR_DEFAULTSIZE */
+        h = h ? h : LoadImageW(c->instance, name, 2, 0, 0, 0x8040u);
+    } else if (name && (!text || *text) && type == SS_BITMAP) {
+        h = LoadImageW(c->instance, name, 0, 0, 0, 0);
+    }
+    uh_free(text);
+    if (h) {
+        (void)put_image(wnd, h);
+    }
+}
+
 static int64_t static_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
     int64_t was;
 
     switch (msg) {
     case WM_CREATE:
         user_through(wnd, !(style_of(wnd) & SS_NOTIFY));
+        named_image(wnd, (const ucreate_t *)(intptr_t)lp);
         return 0;
     case WM_GETDLGCODE:
         return DLGC_STATIC;
@@ -563,9 +620,7 @@ static int64_t static_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) 
         return GetWindowLongPtrW(wnd, AT_IMAGE);
     case STM_SETICON:
     case STM_SETIMAGE:
-        was = SetWindowLongPtrW(wnd, AT_IMAGE, msg == STM_SETICON ? (int64_t)wp : lp);
-        (void)InvalidateRect(wnd, 0, 0);
-        return was;
+        return put_image(wnd, msg == STM_SETICON ? wp : (uint64_t)lp);
     default:
         return DefWindowProcW(wnd, msg, wp, lp);
     }

@@ -423,6 +423,7 @@ def use_it(m, asked, opened, menu):
         time.sleep(0.05)
         m.pump()
     m.expect("WIN_OVER 5", 5)
+    m.expect("WIN_CURSOR 1", 5)   # a picture of its own, which the compositor took
     for c in ("mouse_button 1", "mouse_button 0"):
         m.monitor.sendall(b"%s\n" % c.encode())
         time.sleep(0.3)

@@ -867,26 +867,6 @@ static const struct { uint8_t id; const wch *name; } g_answers[] = {
     {10, u"&Try Again"}, {11, u"&Continue"}, {9, u"Help"}};
 static const uint8_t g_sets[7][3] = {{1}, {1, 2}, {3, 4, 5}, {6, 7, 2}, {6, 7}, {4, 2}, {2, 10, 11}};
 
-/* Four signs, each a colour and a letter: pictures come out of an image in step 5. */
-static void draw_sign(const udrawitem_t *d, uint32_t type) {
-    static const uint32_t colour[5] = {0, 0x2311E8u, 0xD77800u, 0x00B9FFu, 0xD77800u};
-    static const wch letter[5] = {0, 'x', '?', '!', 'i'};
-    const uint32_t k = type >> 4 & 0xFu;
-    const uint64_t brush = CreateSolidBrush(colour[k]), pen = CreatePen(0, 1, colour[k]);
-    const uint64_t was_brush = SelectObject(d->dc, brush), was_pen = SelectObject(d->dc, pen);
-    urect_t r = d->r;
-
-    (void)FillRect(d->dc, &r, 5u + 1u);
-    (void)Ellipse(d->dc, r.left, r.top, r.right, r.bottom);
-    (void)SetBkMode(d->dc, 1);
-    (void)SetTextColor(d->dc, k == 3u ? 0u : 0xFFFFFFu);
-    (void)DrawTextW(d->dc, &letter[k], 1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    (void)SelectObject(d->dc, was_brush);
-    (void)SelectObject(d->dc, was_pen);
-    (void)DeleteObject(brush);
-    (void)DeleteObject(pen);
-}
-
 static uint32_t sign_of(uint32_t type) {
     const uint32_t k = type >> 4 & 0xFu;
 
@@ -912,7 +892,10 @@ static void lay_out(uint64_t wnd, const says_t *s) {
     h = t.bottom > 32 || !left ? t.bottom : 32;
     r = (urect_t){0, 0, w, h + 4 * ROOM + BUTTON_H};
     if (left) {
-        (void)CreateWindowExW(0, u"Static", 0, WS_CHILD | WS_VISIBLE | 0xDu, ROOM, ROOM, 32, 32, wnd, ICON_ID, 0, 0);
+        const uint64_t icon = OWN_ICON + 32512u + sign_of(s->type);   /* the four follow one another, as the types do */
+
+        (void)SendMessageW(CreateWindowExW(0, u"Static", 0, WS_CHILD | WS_VISIBLE | 3u, ROOM, ROOM, 32, 32, wnd, ICON_ID, 0, 0),
+                           0x170u /* STM_SETICON */, icon, 0);
     }
     (void)CreateWindowExW(0, u"Static", s->text, WS_CHILD | WS_VISIBLE | 0x80u, ROOM + left, ROOM + (h - t.bottom) / 2,
                           t.right, t.bottom, wnd, TEXT_ID, 0, 0);
@@ -951,9 +934,6 @@ static int64_t message_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp)
     case WM_CTLCOLORSTATIC:
         (void)SetBkColor(wp, GetSysColor(5));
         return (int64_t)GetSysColorBrush(5);
-    case WM_DRAWITEM:
-        draw_sign((const udrawitem_t *)(intptr_t)lp, type);
-        return 1;
     case WM_COMMAND:
         if (GetDlgItem(wnd, (int32_t)id)) {
             (void)EndDialog(wnd, id);

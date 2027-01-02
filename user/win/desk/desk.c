@@ -33,6 +33,7 @@ static LRESULT CALLBACK button(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEMOVE:
         if (!over++) {
             say("WIN_OVER %d\n", GetDlgCtrlID(w), 0);
+            say("WIN_CURSOR %d\n", GetCursor() == (HCURSOR)GetClassLongPtrA(w, GCLP_HCURSOR), 0);
         }
         return 0;
     case WM_LBUTTONDOWN:
@@ -63,6 +64,8 @@ static void paint(HWND w) {
     }
     TextOutA(ps.hdc, 20, 20, "Windows on Giano OS", 19);
     TextOutA(ps.hdc, 20, 40, g_typed, lstrlenA(g_typed));
+    DrawIcon(ps.hdc, 20, 70, LoadIconA(NULL, (LPCSTR)IDI_EXCLAMATION));
+    DrawIcon(ps.hdc, 60, 70, LoadIconA(NULL, (LPCSTR)IDI_ASTERISK));
     EndPaint(w, &ps);
 }
 
@@ -262,6 +265,21 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     }
 }
 
+/* A cross of our own for the button: the compositor is given a picture, where the other
+ * windows' pointers are shapes it has. */
+static HCURSOR cross(HINSTANCE inst) {
+    BYTE and_[32], xor_[32];
+
+    for (int i = 0; i < 32; i++) {
+        const int row = i / 2;
+        const BYTE line = (BYTE)(row == 7 || row == 8 ? 0xFF : i & 1 ? 0x80 : 0x01);
+
+        and_[i] = (BYTE)~line;
+        xor_[i] = 0;
+    }
+    return CreateCursor(inst, 7, 7, 16, 16, and_, xor_);
+}
+
 void desk_start(void) {
     WNDCLASSA c;
     RECT r = {0, 0, 640, 480};
@@ -276,15 +294,17 @@ void desk_start(void) {
     }
     SecureZeroMemory(&c, sizeof(c));
     c.hInstance = GetModuleHandleA(NULL);
-    c.hCursor = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
+    c.hCursor = cross(c.hInstance);
+    c.hIcon = LoadIconA(NULL, (LPCSTR)IDI_APPLICATION);
     c.lpfnWndProc = button;
     c.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     c.lpszClassName = "GianoButton";
     RegisterClassA(&c);
+    c.hCursor = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
     c.lpfnWndProc = proc;
     c.hbrBackground = NULL;
     c.lpszClassName = "GianoDesk";
-    if (!RegisterClassA(&c)) {
+    if (!c.hCursor || !c.hIcon || !RegisterClassA(&c)) {
         ExitProcess(1);
     }
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, TRUE);

@@ -54,6 +54,7 @@ typedef struct win {
     wch *text;
     uint64_t menu[2];            /* its bar, and the one for its title, which the compositor has */
     int32_t bar_high;
+    uint64_t icon[2];            /* WM_SETICON's: the small one and the big one */
     us_t *on;                    /* as the compositor has it, when it is top-level and shown */
     uint32_t text_len;
     uint8_t wide, erase, need_size, destroying, painted_erase, through, frame, pops;
@@ -1293,7 +1294,8 @@ static void key_taken(queue_t *q, const post_t *p) {
 
 /* The next message of this thread, in Windows' order: what was sent is answered first and
  * never seen; then what was posted, the end, a window to paint, a timer. `next` is how long
- * until the first timer, when there is nothing. Called and left with the lock held. */
+ * until the first timer, when there is nothing. 2 is one of the mouse's own. Called and left
+ * with the lock held. */
 static win_t *under(win_t *w, upoint_t *p);
 
 /* Whom the mouse is for is settled when the message is taken: who has the capture then was
@@ -1328,6 +1330,7 @@ static int take(queue_t *q, umsg_t *m, uint64_t filter, uint32_t lo, uint32_t hi
     post_t **at, *p;
     utimer_t *t, *first = NULL;
     win_t *w;
+    int got;
 
     answer_sent(q);
     now = uh_now();
@@ -1345,10 +1348,13 @@ static int take(queue_t *q, umsg_t *m, uint64_t filter, uint32_t lo, uint32_t hi
                     q->post_end = at;
                 }
                 q->posts--;
-                uh_free(p);
             }
             q->last_time = m->time;
-            return 1;
+            got = p->top && m->wnd ? 2 : 1;
+            if (remove) {
+                uh_free(p);
+            }
+            return got;
         }
     }
     m->wnd = 0;
@@ -1424,7 +1430,16 @@ static int32_t get_message(umsg_t *m, uint64_t wnd, uint32_t lo, uint32_t hi, in
         uh_wait(q->ev, next);
         uh_lock();
     }
+    got = got == 2 && !q->capture ? 2 : got != 0;
     uh_unlock();
+    if (got == 2) {                  /* whoever it is over says what the pointer looks like there */
+        const int outside = m->msg < WM_MOUSEMOVE;
+        const uint32_t what = outside ? (uint32_t)m->wp & 0xFFFFu : HIT_CLIENT;
+        const uint32_t as = outside ? m->msg - WM_NCMOUSEMOVE + WM_MOUSEMOVE : m->msg;
+
+        (void)SendMessageW(m->wnd, WM_SETCURSOR, m->wnd, (int64_t)(what | (uint64_t)as << 16));
+        got = 1;
+    }
     if (got && !wide && (m->msg == WM_CHAR || m->msg == WM_SYSCHAR)) {
         m->wp = to_ansi((wch)m->wp);
     }
@@ -3896,6 +3911,8 @@ uint32_t GetClassLongW(uint64_t w, int32_t i) { return (uint32_t)class_long(w, i
 /* ---- what a window does when its program does not say -------------------------------------- */
 
 static int64_t set_text(uint64_t wnd, const void *s, int wide) {
+    s = (uintptr_t)s > 0xFFFFu ? s : NULL;   /* a number names a picture, which is its class' to load */
+
     wch *t = copy_text(s, wide), *old = t;
     win_t *w;
 
@@ -3915,6 +3932,54 @@ static int64_t set_text(uint64_t wnd, const void *s, int wide) {
     uh_unlock();
     uh_free(old);
     return w != NULL;
+}
+
+/* The parents are asked first, but at the edges a window is made larger by; who nobody had a
+ * word for gets its class', which is of the window the pointer is in. */
+static int64_t def_cursor(uint64_t wnd, uint64_t over, int64_t lp) {
+    static const uint16_t edge[8] = {32644, 32644, 32645, 32642, 32643, 32645, 32643, 32642};
+    const uint32_t what = (uint32_t)lp & 0xFFFFu;
+    uint64_t parent = 0, cursor;
+    const win_t *w;
+
+    if (what >= 10u && what <= 17u) {
+        (void)SetCursor(OWN_CURSOR + edge[what - 10u]);
+        return 1;
+    }
+    uh_lock();
+    w = look(wnd);
+    if (w && (w->style & WS_CHILD) && w->parent) {
+        parent = w->parent->self;
+    }
+    w = look(over);
+    cursor = w ? w->cls->c.cursor : 0u;
+    uh_unlock();
+    if (parent && parent != USER_DESKTOP && SendMessageW(parent, WM_SETCURSOR, over, lp)) {
+        return 1;
+    }
+    if (what != HIT_CLIENT) {
+        cursor = OWN_CURSOR + 32512u;
+    }
+    if (cursor) {
+        (void)SetCursor(cursor);
+    }
+    return cursor != 0u;
+}
+
+static int64_t def_icon(uint64_t wnd, uint64_t which, int64_t icon, int set) {
+    int64_t was = 0;
+    win_t *w;
+
+    uh_lock();
+    w = look(wnd);
+    if (w && which <= 2u) {          /* 2: the small one or what stands for it */
+        was = (int64_t)w->icon[which & 1u];
+        if (set) {
+            w->icon[which & 1u] = (uint64_t)icon;
+        }
+    }
+    uh_unlock();
+    return was;
 }
 
 static int64_t def_command(uint64_t wnd, uint64_t what) {
@@ -3973,6 +4038,11 @@ static int64_t def_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int
         return 1;
     case WM_SETTEXT:
         return set_text(wnd, (const void *)(intptr_t)lp, wide);
+    case WM_SETCURSOR:
+        return def_cursor(wnd, wp, lp);
+    case WM_GETICON:
+    case WM_SETICON:
+        return def_icon(wnd, wp, lp, msg == WM_SETICON);
     case WM_GETTEXT:
     case WM_GETTEXTLENGTH:
         uh_lock();

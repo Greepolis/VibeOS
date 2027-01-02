@@ -1,0 +1,35 @@
+# The pointer's picture as the compositor is given it (docs/abi/windows.md W9 step 5), broken;
+# caught by the host test vibeos-screen-host.
+#
+# Target source: user/win/user32/screen.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh screen" python3 scripts/dev/sabotage.py user/win/user32/screen.c scripts/dev/cases/user32-cursor.txt
+
+### the colours are not counted by how much they cover
+--- old
+        b.px[i] = a << 24 | (c >> 16 & 0xFFu) * a / 255u << 16 | (c >> 8 & 0xFFu) * a / 255u << 8 | (c & 0xFFu) * a / 255u;
++++ new
+        b.px[i] = a << 24 | (c & 0xFFFFFFu);
+
+### said with the serial of something else
+--- old
+        g_entered = word(b, 0);
++++ new
+        g_entered = word(b, 0) + 1u;
+
+### nothing is said when it comes in
+--- old
+            user_cursor_again();     /* without a word it is whatever it was */
++++ new
+
+### the surface of the last picture stays
+--- old
+        point_with(0, 0, 0);
+        picture_gone();
++++ new
+        point_with(0, 0, 0);
+
+### it points from its corner
+--- old
+    point_with(g_cursor, hx, hy);
++++ new
+    point_with(g_cursor, 0 * hx, 0 * hy);
