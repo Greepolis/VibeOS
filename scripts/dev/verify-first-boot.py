@@ -14,7 +14,8 @@ a busy disk does: at a limit of five the password was not kept (M-363). Keys go 
 keyboard's. An image whose session is a desktop is told "text" for all that.
 
 --desktop is such an image as it is: the first boot asks for the password, root logs in,
-and Xfce's panel and wallpaper come on the screen; the power button ends it. Prints first_boot=ok, or first_boot=FAILED and where.
+Xfce's panel and wallpaper come on the screen, and Shut Down, asked of Xfce by root, who is
+all there is on such an image, turns the machine off. Prints first_boot=ok, or first_boot=FAILED and where.
 """
 
 import importlib.util
@@ -146,6 +147,11 @@ class Machine:
             self.monitor.sendall(b"system_powerdown\n")     # what a hypervisor's "ACPI shutdown" is
             self.expect("[POWER] button\n", 30)
             how = "off"
+        elif how == "desktop":                              # typed already
+            self.type("\n")
+            how = "off"
+            self.expect("[FS] SHUTDOWN", 90)
+            self.at -= len("[FS] SHUTDOWN")
         else:
             self.type({"off": "poweroff", "restart": "reboot"}[how] + "\n")
         self.expect("[FS] SHUTDOWN volumes=0x")
@@ -218,6 +224,8 @@ def desktop(image, tmp):
     spec.loader.exec_module(x)
     disk, shot = os.path.join(tmp, "disk.raw"), os.path.abspath("first-boot-desktop.ppm")
     subprocess.run(["qemu-img", "convert", "-O", "raw", image, disk], check=True)
+    if os.path.exists(shot):
+        os.unlink(shot)             # the last run's shows a desktop already
     if "xfce" not in session_is(disk, None):
         raise RuntimeError("the image's session is not Xfce")
     m = Machine(disk, tmp, memory="2048M")
@@ -235,7 +243,14 @@ def desktop(image, tmp):
                 raise RuntimeError("Xfce is not on the screen: " + shot)
             m.monitor.sendall(b"screendump %s\n" % shot.encode())
             x.nap(m, 3)
-        m.ends("button")
+        x.nap(m, 10)                                    # the panel is drawn before the keys are anybody's
+        m.monitor.sendall(b"sendkey meta_l-ret\n")      # a terminal, as in xfce-test.py
+        m.expect("[EXEC] /usr/bin/xfce4-terminal", 60)
+        x.nap(m, 15)                                    # its window takes the keyboard
+        m.type("xfce4-session-logout --halt")
+        m.monitor.sendall(b"screendump %s\n" % shot.encode())
+        x.nap(m, 1)
+        m.ends("desktop")
     finally:
         m.cut_power()
 

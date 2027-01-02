@@ -40,7 +40,11 @@ t, group, me = sys.argv[1:]
 s = importlib.util.spec_from_file_location("root", "scripts/make-root-tree.py")
 m = importlib.util.module_from_spec(s)
 s.loader.exec_module(m)
-policy = m.POWER_POLICY.replace('user="root"', 'user="%s"' % me).replace('group="seat"', 'group="%s"' % group)
+# root may ask by a rule of its own; whoever is asking here stands for root only as the service.
+may = '    <allow send_destination="org.freedesktop.ConsoleKit"/>\n  </policy>'
+if m.POWER_POLICY.count(may) != 1:
+    sys.exit("powerd=FAILED root's rule is not where it was")
+policy = m.POWER_POLICY.replace(may, "  </policy>").replace('user="root"', 'user="%s"' % me).replace('group="seat"', 'group="%s"' % group)
 rules = """<type>system</type><listen>unix:path=%s/bus</listen><auth>EXTERNAL</auth><policy context="default">
 <allow user="*"/><deny own="*"/><deny send_type="method_call"/><allow send_type="signal"/>
 <allow send_requested_reply="true" send_type="method_return"/><allow send_requested_reply="true" send_type="error"/>

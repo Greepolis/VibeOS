@@ -337,7 +337,10 @@ Under VirtualBox it took 75 seconds from login to the panel; 40 since M-423 to M
 the system's message bus. init starts that bus, as a user of its own (`messagebus`), and
 `giano-powerd` (`user/session/giano_powerd.c`), which is the part of ConsoleKit they are
 asked of and no more: whether the machine can be turned off or started again, and doing it
-by asking init, as `poweroff` does. The bus lets nobody ask but the users in group `seat`.
+by asking init, as `poweroff` does. The bus lets nobody ask but the users in group `seat`
+and root. Root was left out until 2027-01-02, and is the only user of an image just
+downloaded: there Restart only logged out, which a trial in VirtualBox showed.
+`verify-first-boot.py --desktop` asks for Shut Down as root.
 Both are started only where the packages bring a `dbus-daemon`. `verify-powerd.sh` tries it
 on the build machine over a real bus, someone outside the group included; `xfce-test.py`
 asks Xfce for Shut Down and wants the machine off. Sabotage `session-powerd.txt`. KDE
