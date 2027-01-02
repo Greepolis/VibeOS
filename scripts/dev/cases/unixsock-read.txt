@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# What is sent beside the bytes, to somebody who only reads.
+# Host test: t_display in tests/kernel/nt_abi_tests.c.
+# Target source: kernel/abi/files/unixsock.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-host-quick.sh build-gcc-Release" python3 scripts/dev/sabotage.py kernel/abi/files/unixsock.c scripts/dev/cases/unixsock-read.txt
+
+### a plain read forgets the files that came along
+--- old
+    for (i = 0; i < m.nrights; i++) {
+        vibeos_file_put(m.rights[i]);
+    }
+    return r;
++++ new
+    (void)i;
+    return r;

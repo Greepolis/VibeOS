@@ -636,7 +636,6 @@ static void linux_msg_init(vibeos_msg_t *m, vibeos_sockaddr_t *addr, const vibeo
     m->iovcnt = n;
     m->flags = flags;
     m->nrights = 0;
-    m->max_rights = VIBEOS_MSG_RIGHTS_MAX;
     m->full_len = 0;
 }
 

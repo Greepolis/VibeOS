@@ -1040,6 +1040,8 @@ static const vibeos_sock_ops_t g_unix_sockops = {
 static long ux_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
     vibeos_uiov_t iov;
     vibeos_msg_t m;
+    uint32_t i;
+    long r;
 
     iov.base = buf;
     iov.len = len;
@@ -1048,9 +1050,14 @@ static long ux_read(vibeos_file_t *f, uint64_t buf, uint64_t len) {
     m.iovcnt = 1;
     m.flags = 0;
     m.nrights = 0;
-    m.max_rights = 0;
     m.full_len = 0;
-    return ux_recvmsg(f, &m);
+    r = ux_recvmsg(f, &m);
+    /* A plain read has nowhere to put what came along: closed, as Linux does. They were
+     * forgotten here, and every one stayed open for as long as the machine ran. */
+    for (i = 0; i < m.nrights; i++) {
+        vibeos_file_put(m.rights[i]);
+    }
+    return r;
 }
 
 static long ux_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
@@ -1064,7 +1071,6 @@ static long ux_write(vibeos_file_t *f, uint64_t buf, uint64_t len) {
     m.iovcnt = 1;
     m.flags = 0;
     m.nrights = 0;
-    m.max_rights = 0;
     m.full_len = 0;
     return ux_sendmsg(f, &m);
 }

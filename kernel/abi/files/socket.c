@@ -670,7 +670,6 @@ static long socket_recv(vibeos_file_t *f, uint64_t buf, uint64_t len) {
     m.iovcnt = 1;
     m.flags = 0;
     m.nrights = 0;
-    m.max_rights = 0;
     m.full_len = 0;
     return in_recvmsg(f, &m);
 }
@@ -686,7 +685,6 @@ static long socket_send(vibeos_file_t *f, uint64_t buf, uint64_t len) {
     m.iovcnt = 1;
     m.flags = 0;
     m.nrights = 0;
-    m.max_rights = 0;
     m.full_len = 0;
     return in_sendmsg(f, &m);
 }

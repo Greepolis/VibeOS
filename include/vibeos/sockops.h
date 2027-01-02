@@ -61,7 +61,7 @@ typedef struct {
 
 /* Open file descriptions carried with a message (SCM_RIGHTS): on a send the
  * caller's references, which the type takes over; on a receive references the
- * type hands to the caller, at most `max_rights` of them. */
+ * type hands to the caller, all of them: it gives back what it has no use for. */
 #define VIBEOS_MSG_RIGHTS_MAX 16u
 
 typedef struct {
@@ -71,7 +71,6 @@ typedef struct {
     uint32_t flags;               /* VIBEOS_MSG_*: asked on the way in, told on the way out */
     vibeos_file_t *rights[VIBEOS_MSG_RIGHTS_MAX];
     uint32_t nrights;
-    uint32_t max_rights;          /* receive: room the caller has */
     uint64_t full_len;            /* receive: a datagram's whole length */
 } vibeos_msg_t;
 
