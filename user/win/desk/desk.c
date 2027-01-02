@@ -73,6 +73,29 @@ static void font_says(HDC dc) {
     DeleteObject(f);
 }
 
+/* A hook, as MFC makes its windows through, and a wait for a handle or a message. */
+static int g_born;
+static LRESULT CALLBACK born(int code, WPARAM wp, LPARAM lp) {
+    g_born += code == HCBT_CREATEWND;
+    return CallNextHookEx(NULL, code, wp, lp);
+}
+
+static int waits_say(HWND w) {
+    HHOOK h = SetWindowsHookExA(WH_CBT, born, NULL, GetCurrentThreadId());
+    HWND c = CreateWindowA("STATIC", "", WS_CHILD, 0, 0, 1, 1, w, NULL, NULL, NULL);
+    HANDLE ev = CreateEventA(NULL, FALSE, TRUE, NULL);
+    int good = h && c && g_born == 1 && UnhookWindowsHookEx(h);
+
+    DestroyWindow(c);
+    good |= (MsgWaitForMultipleObjects(1, &ev, FALSE, 5000, QS_TIMER) == WAIT_OBJECT_0) << 1;
+    good |= (MsgWaitForMultipleObjects(1, &ev, FALSE, 20, QS_HOTKEY) == WAIT_TIMEOUT) << 2;
+    SetTimer(w, 9, 30, NULL);
+    good |= (MsgWaitForMultipleObjects(1, &ev, FALSE, 5000, QS_TIMER) == WAIT_OBJECT_0 + 1) << 3;
+    KillTimer(w, 9);
+    CloseHandle(ev);
+    return good;
+}
+
 static void paint(HWND w) {
     static const COLORREF colours[4] = {RGB(255, 0, 0), RGB(0, 255, 0), RGB(0, 0, 255), RGB(255, 255, 0)};
     PAINTSTRUCT ps;
@@ -250,6 +273,7 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         say("WIN_SHOWN %d by %d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
         say("WIN_SYSTEM %d\n", system_says(w), 0);
         say("WIN_FONT %d\n", g_font, 0);
+        say("WIN_WAITS %d\n", waits_say(w), 0);
         return 0;
     case WM_SIZE:
         say("WIN_SIZE %d by %d\n", LOWORD(lp), HIWORD(lp));

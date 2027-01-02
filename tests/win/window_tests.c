@@ -25,6 +25,7 @@ int32_t uh_menu_high(uint64_t h, uint64_t wnd, int32_t w) { (void)h, (void)wnd, 
 void uh_menu_loop(uint64_t wnd, int mouse, int64_t lp) { (void)wnd, (void)mouse, (void)lp; }
 void uh_menu_end(uint64_t wnd) { (void)wnd; }
 void uh_caret(uint64_t wnd, int on) { (void)wnd, (void)on; }
+void uh_caret_gone(uint64_t wnd) { (void)wnd; }
 void uh_track(uint64_t wnd, uint32_t hit, int64_t lp) { (void)wnd, (void)hit, (void)lp; }
 void uh_screen_size(int32_t w, int32_t h) { (void)w, (void)h; }
 int uh_screen_open(void) { return 0; }   /* no compositor: screen_tests.c has one */

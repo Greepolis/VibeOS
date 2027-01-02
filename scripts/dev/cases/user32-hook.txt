@@ -1,0 +1,79 @@
+# Hooks (user/win/user32/hook.c,
+# docs/abi/windows.md W9 step 5), broken; caught by the host test vibeos-dialog-host.
+#
+# Target source: user/win/user32/hook.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/hook.c scripts/dev/cases/user32-hook.txt
+
+### the oldest is asked first
+--- old
+    h->next = g_hooks;
+    g_hooks = h;
+    sweep();
++++ new
+    {
+        hook_t **at = &g_hooks;
+
+        while (*at) {
+            at = &(*at)->next;
+        }
+        *at = h;
+    }
+    sweep();
+
+### another thread is asked too
+--- old
+(h->tid && h->tid != tid))) {
++++ new
+(h->tid && !tid))) {
+
+### one taken off is asked still
+--- old
+while (h && (h->gone || h->kind
++++ new
+while (h && (h->kind
+
+### the next is never asked
+--- old
+    h = c ? next_for(c->at->next, c->at->kind, tid) : NULL;
++++ new
+    h = NULL;
+
+### one is freed while it is being asked
+--- old
+        if (h->gone && !h->refs) {
++++ new
+        if (h->gone) {
+
+### one taken off is never freed
+--- old
+    if (h->gone) {
+        sweep();
+    }
++++ new
+    (void)0;
+
+### kinds nobody asks are taken
+--- old
+    if (!proc || !known) {
++++ new
+    if (!proc) {
+
+### what it answers is lost
+--- old
+    uh_unlock();
+    return r;
+}
+
+int64_t uh_hook
++++ new
+    uh_unlock();
+    return r & 0;
+}
+
+int64_t uh_hook
+
+### taken off twice
+--- old
+(h->gone || (self ? h->self != self
++++ new
+((self ? h->self != self

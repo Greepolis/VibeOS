@@ -656,6 +656,9 @@ static void loop(void) {
         if (!still()) {
             break;
         }
+        if (CallMsgFilterW(&m, 2 /* MSGF_MENU */)) {
+            continue;
+        }
         if (m.msg >= WM_MOUSEMOVE && m.msg <= 0x20Eu) {
             with_mouse(m.msg, m.pt);
         } else if (m.msg == WM_KEYDOWN || m.msg == WM_SYSKEYDOWN) {

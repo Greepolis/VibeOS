@@ -3,14 +3,21 @@
 ; ntdll's named stubs and says which when it calls it.
 LIBRARY user32.dll
 EXPORTS
+    ActivateKeyboardLayout
     AddClipboardFormatListener
     AdjustWindowRect
     AdjustWindowRectEx
     AdjustWindowRectExForDpi
+    AllowSetForegroundWindow
+    AnimateWindow
     AppendMenuA
     AppendMenuW
+    BeginDeferWindowPos
     BeginPaint
     BringWindowToTop
+    CallMsgFilterA
+    CallMsgFilterW
+    CallNextHookEx
     CallWindowProcA
     CallWindowProcW
     ChangeClipboardChain
@@ -23,6 +30,10 @@ EXPORTS
     CharLowerBuffW
     CharLowerW
     CharNextExA
+    CharToOemA
+    CharToOemBuffA
+    CharToOemBuffW
+    CharToOemW
     CharUpperA
     CharUpperBuffA
     CharUpperBuffW
@@ -31,6 +42,8 @@ EXPORTS
     CheckMenuItem
     CheckMenuRadioItem
     CheckRadioButton
+    ChildWindowFromPoint
+    ChildWindowFromPointEx
     ClientToScreen
     ClipCursor
     CloseClipboard
@@ -59,6 +72,7 @@ EXPORTS
     CreateWindowExW
     DefDlgProcA
     DefDlgProcW
+    DeferWindowPos
     DefWindowProcA
     DefWindowProcW
     DeleteMenu
@@ -72,9 +86,13 @@ EXPORTS
     DialogBoxIndirectParamW
     DialogBoxParamA
     DialogBoxParamW
+    DisableProcessWindowsGhosting
     DispatchMessageA
     DispatchMessageW
+    DragDetect
+    DrawEdge
     DrawFocusRect
+    DrawFrameControl
     DrawIcon
     DrawIconEx
     DrawMenuBar
@@ -84,6 +102,7 @@ EXPORTS
     EnableMenuItem
     EnableScrollBar
     EnableWindow
+    EndDeferWindowPos
     EndDialog
     EndMenu
     EndPaint
@@ -103,11 +122,14 @@ EXPORTS
     EnumThreadWindows
     EnumWindows
     EqualRect
+    ExitWindowsEx
     FillRect
     FindWindowA
     FindWindowExA
     FindWindowExW
     FindWindowW
+    FlashWindow
+    FlashWindowEx
     FrameRect
     GetActiveWindow
     GetAncestor
@@ -138,6 +160,7 @@ EXPORTS
     GetCursorInfo
     GetCursorPos
     GetDC
+    GetDCEx
     GetDesktopWindow
     GetDialogBaseUnits
     GetDlgCtrlID
@@ -145,14 +168,26 @@ EXPORTS
     GetDlgItemInt
     GetDlgItemTextA
     GetDlgItemTextW
+    GetDoubleClickTime
     GetDpiForSystem
     GetDpiForWindow
     GetFocus
     GetForegroundWindow
+    GetGuiResources
+    GetGUIThreadInfo
     GetIconInfo
+    GetInputState
     GetKeyboardLayout
+    GetKeyboardLayoutList
+    GetKeyboardLayoutNameA
+    GetKeyboardLayoutNameW
     GetKeyboardState
+    GetKeyboardType
+    GetKeyNameTextA
+    GetKeyNameTextW
     GetKeyState
+    GetLastActivePopup
+    GetLastInputInfo
     GetMenu
     GetMenuCheckMarkDimensions
     GetMenuDefaultItem
@@ -166,6 +201,8 @@ EXPORTS
     GetMenuStringA
     GetMenuStringW
     GetMessageA
+    GetMessageExtraInfo
+    GetMessagePos
     GetMessageTime
     GetMessageW
     GetMonitorInfoA
@@ -175,9 +212,11 @@ EXPORTS
     GetOpenClipboardWindow
     GetParent
     GetPriorityClipboardFormat
+    GetProcessDefaultLayout
     GetProcessWindowStation
     GetPropA
     GetPropW
+    GetQueueStatus
     GetScrollInfo
     GetScrollPos
     GetScrollRange
@@ -187,17 +226,26 @@ EXPORTS
     GetSystemMenu
     GetSystemMetrics
     GetSystemMetricsForDpi
+    GetTabbedTextExtentA
+    GetTabbedTextExtentW
     GetThreadDesktop
     GetThreadDpiAwarenessContext
+    GetTopWindow
     GetUpdatedClipboardFormats
     GetUpdateRect
+    GetUpdateRgn
+    GetUserObjectInformationA
+    GetUserObjectInformationW
     GetWindow
     GetWindowDC
+    GetWindowInfo
     GetWindowLongA
     GetWindowLongPtrA
     GetWindowLongPtrW
     GetWindowLongW
+    GetWindowPlacement
     GetWindowRect
+    GetWindowRgn
     GetWindowTextA
     GetWindowTextLengthA
     GetWindowTextLengthW
@@ -213,6 +261,7 @@ EXPORTS
     InsertMenuW
     IntersectRect
     InvalidateRect
+    InvalidateRgn
     InvertRect
     IsCharAlphaA
     IsCharAlphaNumericW
@@ -226,6 +275,7 @@ EXPORTS
     IsDialogMessageA
     IsDialogMessageW
     IsDlgButtonChecked
+    IsHungAppWindow
     IsIconic
     IsMenu
     IsProcessDPIAware
@@ -235,6 +285,7 @@ EXPORTS
     IsWindowUnicode
     IsWindowVisible
     IsZoomed
+    keybd_event
     KillTimer
     LoadAcceleratorsA
     LoadAcceleratorsW
@@ -248,15 +299,21 @@ EXPORTS
     LoadIconW
     LoadImageA
     LoadImageW
+    LoadKeyboardLayoutA
+    LoadKeyboardLayoutW
     LoadMenuA
     LoadMenuIndirectA
     LoadMenuIndirectW
     LoadMenuW
     LoadStringA
     LoadStringW
+    LockSetForegroundWindow
     LookupIconIdFromDirectory
     LookupIconIdFromDirectoryEx
     MapDialogRect
+    MapVirtualKeyA
+    MapVirtualKeyExA
+    MapVirtualKeyExW
     MapVirtualKeyW
     MapWindowPoints
     MenuItemFromPoint
@@ -264,15 +321,26 @@ EXPORTS
     MessageBoxA
     MessageBoxExA
     MessageBoxExW
+    MessageBoxIndirectA
+    MessageBoxIndirectW
     MessageBoxW
     ModifyMenuA
     ModifyMenuW
     MonitorFromPoint
     MonitorFromRect
     MonitorFromWindow
+    mouse_event
     MoveWindow
+    MsgWaitForMultipleObjects
+    MsgWaitForMultipleObjectsEx
+    NotifyWinEvent
+    OemToCharA
+    OemToCharBuffA
+    OemToCharBuffW
+    OemToCharW
     OffsetRect
     OpenClipboard
+    OpenIcon
     PeekMessageA
     PeekMessageW
     PostMessageA
@@ -281,6 +349,9 @@ EXPORTS
     PostThreadMessageA
     PostThreadMessageW
     PtInRect
+    RealChildWindowFromPoint
+    RealGetWindowClassA
+    RealGetWindowClassW
     RedrawWindow
     RegisterClassA
     RegisterClassExA
@@ -288,6 +359,7 @@ EXPORTS
     RegisterClassW
     RegisterClipboardFormatA
     RegisterClipboardFormatW
+    RegisterHotKey
     RegisterWindowMessageA
     RegisterWindowMessageW
     ReleaseCapture
@@ -298,10 +370,12 @@ EXPORTS
     RemovePropW
     ReplyMessage
     ScreenToClient
+    ScrollDC
     ScrollWindow
     ScrollWindowEx
     SendDlgItemMessageA
     SendDlgItemMessageW
+    SendInput
     SendMessageA
     SendMessageTimeoutA
     SendMessageTimeoutW
@@ -321,16 +395,20 @@ EXPORTS
     SetDlgItemInt
     SetDlgItemTextA
     SetDlgItemTextW
+    SetDoubleClickTime
     SetFocus
     SetForegroundWindow
     SetKeyboardState
+    SetLayeredWindowAttributes
     SetMenu
     SetMenuDefaultItem
     SetMenuInfo
     SetMenuItemBitmaps
     SetMenuItemInfoA
     SetMenuItemInfoW
+    SetMessageExtraInfo
     SetParent
+    SetProcessDefaultLayout
     SetProcessDPIAware
     SetProcessDpiAwarenessContext
     SetPropA
@@ -340,37 +418,64 @@ EXPORTS
     SetScrollInfo
     SetScrollPos
     SetScrollRange
+    SetSysColors
     SetThreadDpiAwarenessContext
     SetTimer
     SetWindowLongA
     SetWindowLongPtrA
     SetWindowLongPtrW
     SetWindowLongW
+    SetWindowPlacement
     SetWindowPos
+    SetWindowRgn
+    SetWindowsHookA
+    SetWindowsHookExA
+    SetWindowsHookExW
+    SetWindowsHookW
     SetWindowTextA
     SetWindowTextW
+    SetWinEventHook
     ShowCaret
     ShowCursor
     ShowScrollBar
     ShowWindow
+    ShutdownBlockReasonCreate
+    ShutdownBlockReasonDestroy
+    SubtractRect
     SystemParametersInfoA
     SystemParametersInfoForDpi
     SystemParametersInfoW
+    TabbedTextOutA
+    TabbedTextOutW
+    ToAscii
+    ToAsciiEx
     ToUnicode
     ToUnicodeEx
+    TrackMouseEvent
     TrackPopupMenu
     TrackPopupMenuEx
     TranslateAccelerator
     TranslateAcceleratorA
     TranslateAcceleratorW
     TranslateMessage
+    UnhookWindowsHook
+    UnhookWindowsHookEx
+    UnhookWinEvent
     UnionRect
+    UnloadKeyboardLayout
     UnregisterClassA
     UnregisterClassW
+    UnregisterHotKey
     UpdateWindow
     ValidateRect
+    ValidateRgn
+    VkKeyScanA
+    VkKeyScanExA
+    VkKeyScanExW
     VkKeyScanW
+    WaitForInputIdle
     WaitMessage
+    WindowFromPoint
     wsprintfA
     wsprintfW
     wvsprintfA

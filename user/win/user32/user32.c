@@ -708,6 +708,27 @@ void uh_wait(uint64_t ev, uint32_t ms) {
     (void)NtWaitForSingleObject(ev, 0, ms == 0xFFFFFFFFu ? 0 : &t);
 }
 
+uint32_t uh_wait_any(const uint64_t *h, uint32_t n, uint64_t ev, uint32_t ms) {
+    int64_t t = -(int64_t)ms * 10000;
+    uint64_t all[64];
+    uint32_t r;
+
+    if (n > 63u) {
+        set_error(ERROR_INVALID_PARAMETER);
+        return WAIT_FAILED_;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        all[i] = h[i];
+    }
+    all[n] = ev;
+    r = (uint32_t)NtWaitForMultipleObjects(n + 1u, all, 1u /* WaitAny */, 0, ms == 0xFFFFFFFFu ? 0 : &t);
+    if (r > WAIT_TIMEOUT_) {
+        set_error(6u);               /* ERROR_INVALID_HANDLE */
+        return WAIT_FAILED_;
+    }
+    return r;
+}
+
 void uh_error(uint32_t e) { set_error(e); }
 
 typedef struct { void (*run)(void *); void *arg; } thread_t;

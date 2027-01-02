@@ -84,8 +84,10 @@
 ### a key that is held comes once
 --- old
         if ((int32_t)(now - q->again) >= 0) {
+            *m = q->held;
 +++ new
         if (0) {
+            *m = q->held;
 
 ### a key let go goes on
 --- old

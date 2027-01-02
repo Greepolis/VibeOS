@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #include "user_machine.h"
 
+#include "../../user/win/include/vibeos_con_input.h"
 #include "../../user/win/include/vibeos_user32.h"
 
 #define CHECK(c, ...) do { g_checks++; if (!(c)) { g_fail++; printf("FAIL %s:%d: ", __func__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -2876,6 +2877,511 @@ static void system_of(void) {
     properties();
 }
 
+/* ---- hooks, and the small calls (hook.c, misc.c and the end of window.c) ------------------------- */
+
+typedef struct { uint32_t size, flags; uint64_t wnd; uint32_t rest; } track_t;
+typedef struct { uint32_t size, flags, show; upoint_t min, max; urect_t normal; } placement_t;
+typedef struct { uint32_t size; urect_t window, client; uint32_t style, ex, active, bx, by; uint16_t atom, version; } wininfo_t;
+typedef struct { uint32_t size, flags; uint64_t active, focus, capture, menu, moved, caret; urect_t at; } guithread_t;
+typedef struct { uint32_t type, pad; union { struct { int32_t dx, dy, data; uint32_t flags, time; uint64_t extra; } m; struct { uint16_t vk, scan; uint32_t flags, time; uint64_t extra; } k; } u; } input_t;
+uint64_t SetWindowsHookExW(int32_t kind, hookproc_t proc, uint64_t module, uint32_t tid);
+int64_t CallNextHookEx(uint64_t hook, int32_t code, uint64_t wp, int64_t lp);
+ubool_t UnhookWindowsHookEx(uint64_t hook), TrackMouseEvent(track_t *t), GetInputState(void), SetDoubleClickTime(uint32_t ms), GetLastInputInfo(uint32_t *to);
+uint32_t GetQueueStatus(uint32_t mask), GetMessagePos(void), GetDoubleClickTime(void), SendInput(uint32_t n, const input_t *in, int32_t size);
+uint32_t MsgWaitForMultipleObjects(uint32_t n, const uint64_t *handles, ubool_t all, uint32_t ms, uint32_t mask);
+int64_t GetMessageExtraInfo(void), SetMessageExtraInfo(int64_t to);
+uint64_t WindowFromPoint(upoint_t at), ChildWindowFromPointEx(uint64_t parent, upoint_t p, uint32_t skip), ChildWindowFromPoint(uint64_t parent, upoint_t p);
+uint64_t GetTopWindow(uint64_t wnd), GetLastActivePopup(uint64_t wnd);
+ubool_t GetWindowPlacement(uint64_t wnd, placement_t *p), SetWindowPlacement(uint64_t wnd, const placement_t *p), GetWindowInfo(uint64_t wnd, wininfo_t *to);
+ubool_t GetGUIThreadInfo(uint32_t tid, guithread_t *to), DragDetect(uint64_t wnd, upoint_t from), IsIconic(uint64_t wnd), IsZoomed(uint64_t wnd);
+uint64_t BeginDeferWindowPos(int32_t n), DeferWindowPos(uint64_t h, uint64_t wnd, uint64_t after, int32_t x, int32_t y, int32_t w, int32_t high, uint32_t flags);
+ubool_t EndDeferWindowPos(uint64_t h), DrawEdge(uint64_t dc, urect_t *r, uint32_t edge, uint32_t how), DrawFrameControl(uint64_t dc, urect_t *r, uint32_t type, uint32_t state);
+ubool_t SubtractRect(urect_t *to, const urect_t *a, const urect_t *b), SetSysColors(int32_t n, const int32_t *which, const uint32_t *colour);
+ubool_t InvalidateRgn(uint64_t wnd, uint64_t rgn, ubool_t erase), ValidateRgn(uint64_t wnd, uint64_t rgn), ValidateRect(uint64_t wnd, const urect_t *r);
+int32_t GetUpdateRgn(uint64_t wnd, uint64_t rgn, ubool_t erase), GetKeyNameTextW(int32_t lp, wch *to, int32_t cap), GetKeyNameTextA(int32_t lp, char *to, int32_t cap);
+ubool_t ScrollDC(uint64_t dc, int32_t dx, int32_t dy, const urect_t *area, const urect_t *clip, uint64_t rgn, urect_t *update);
+uint32_t TabbedTextOutW(uint64_t dc, int32_t x, int32_t y, const wch *s, int32_t n, int32_t count, const int32_t *tabs, int32_t from);
+uint32_t GetTabbedTextExtentW(uint64_t dc, const wch *s, int32_t n, int32_t count, const int32_t *tabs), GetTabbedTextExtentA(uint64_t dc, const char *s, int32_t n, int32_t count, const int32_t *tabs);
+ubool_t CharToOemA(const char *s, char *to), OemToCharA(const char *s, char *to), CharToOemW(const wch *s, char *to), OemToCharW(const char *s, wch *to);
+ubool_t GetUserObjectInformationW(uint64_t h, int32_t what, void *to, uint32_t cap, uint32_t *need);
+int32_t MessageBoxIndirectW(const void *p), ToAscii(uint32_t vk, uint32_t scan, const uint8_t *state, uint16_t *out, uint32_t flags);
+uint64_t CreateRectRgn(int32_t l, int32_t t, int32_t r, int32_t b);
+int32_t GetRgnBox(uint64_t rgn, urect_t *r), CombineRgn(uint64_t to, uint64_t a, uint64_t b, int32_t how);
+ubool_t TextOutW(uint64_t dc, int32_t x, int32_t y, const wch *s, int32_t n);
+
+/* user32.c's, as above. */
+uint64_t GetProcessWindowStation(void) { return 0x50u; }
+uint32_t MapVirtualKeyW(uint32_t code, uint32_t type) {
+    for (uint32_t vk = 1; type == 1u && vk < 256u; vk++) {
+        if (code && con_scan_of_key((uint16_t)vk) == code) {
+            return vk;
+        }
+    }
+    return type == 1u ? 0u : type == 2u ? (code >= 'A' && code <= 'Z' ? code : con_char_of_key((uint16_t)code, 0, 0)) : con_scan_of_key((uint16_t)code);
+}
+int16_t VkKeyScanW(uint16_t c) { uint32_t held = 0; return (int16_t)con_key_of_char(c, &held); }
+int32_t ToUnicodeEx(uint32_t vk, uint32_t scan, const uint8_t *state, uint16_t *out, int32_t cap, uint32_t flags, uint64_t layout) {
+    (void)scan, (void)state, (void)cap, (void)flags, (void)layout;
+    return (*out = con_char_of_key((uint16_t)vk, 0, 0)) != 0u;
+}
+int32_t LoadStringW(uint64_t inst, uint32_t id, wch *to, int32_t cap) {
+    (void)inst, (void)cap;
+    to[0] = (wch)('0' + id);
+    to[1] = 0;
+    return 1;
+}
+int32_t LoadStringA(uint64_t inst, uint32_t id, char *to, int32_t cap) { (void)inst, (void)id, (void)to, (void)cap; return 0; }
+
+typedef struct { int32_t what; uint64_t wp; int64_t lp; } noted_t;
+static noted_t g_noted[64];
+static uint32_t g_notes;
+static int32_t g_stop_at = -1;       /* the code a hook says no to */
+static uint64_t g_off;               /* and the hook that takes itself off when it is asked */
+static void note(int32_t what, uint64_t wp, int64_t lp) {
+    if (g_notes < 64u) {
+        g_noted[g_notes++] = (noted_t){what, wp, lp};
+    }
+}
+static const noted_t *noted(int32_t what) {
+    for (uint32_t i = 0; i < g_notes; i++) {
+        if (g_noted[i].what == what) {
+            return &g_noted[i];
+        }
+    }
+    return NULL;
+}
+static int64_t ear(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp) {
+    note((int32_t)msg, wp, lp);
+    return DefWindowProcW(wnd, msg, wp, lp);
+}
+static uint64_t ears(uint32_t style, int32_t x, int32_t y, int32_t w, int32_t h, uint64_t parent) {
+    static int made;
+    const uclassex_t c = {.size = sizeof(c), .proc = ear, .brush = 6, .cls_name = u"Ear"};
+
+    if (!made++) {
+        CHECK(RegisterClassExW(&c), "a class");
+    }
+    return CreateWindowExW(0, u"Ear", u"", style | WS_VISIBLE, x, y, w, h, parent, 0, 0, 0);
+}
+static void emptied(void) {
+    umsg_t m;
+
+    while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) {
+        (void)TranslateMessage(&m);
+        (void)DispatchMessageW(&m);
+    }
+}
+
+#define HOOKED 10000
+static int64_t first_hook(int32_t code, uint64_t wp, int64_t lp) {
+    note(HOOKED + code, wp, lp);
+    return code == g_stop_at;
+}
+static int64_t second_hook(int32_t code, uint64_t wp, int64_t lp) {
+    note(2 * HOOKED + code, wp, lp);
+    if (g_off) {
+        (void)UnhookWindowsHookEx(g_off);
+        g_off = 0;
+    }
+    return CallNextHookEx(0, code, wp, lp);
+}
+static int64_t wide_hook(int32_t code, uint64_t wp, int64_t lp) {
+    ((ucreate_t *)*(void **)(intptr_t)lp)->cx = 77;
+    return CallNextHookEx(0, code, wp, lp);
+}
+
+static uint64_t g_end, g_end_at;
+static uint32_t g_ended, g_twice;
+static int64_t ending_hook(int32_t code, uint64_t wp, int64_t lp) {
+    g_ended++;
+    if (g_end) {
+        const uint64_t self = g_end;
+
+        g_end = 0;
+        g_twice = (uint32_t)UnhookWindowsHookEx(self) | (uint32_t)UnhookWindowsHookEx(self) << 1;
+        (void)SendMessageW(g_end_at, WM_USER + 1u, 0, 0);
+    }
+    return CallNextHookEx(0, code, wp, lp);
+}
+
+static void hooks(void) {
+    const uint64_t a = ears(WS_POPUP, 10, 10, 200, 100, 0), b = ears(WS_POPUP, 300, 10, 200, 100, 0);
+    uint64_t h, h2, w;
+    const int64_t before = g_blocks;
+    urect_t r;
+    umsg_t m;
+
+    CHECK(!SetWindowsHookExW(5, 0, 0, 0) && g_err == 1427u && !SetWindowsHookExW(13, first_hook, 0, 0) && g_err == 1426u && !SetWindowsHookExW(-2, first_hook, 0, 0), "no procedure; a kind there is not");
+    h = SetWindowsHookExW(WH_CBT, first_hook, 0, uh_tid());
+    h2 = SetWindowsHookExW(WH_CBT, second_hook, 0, 0);
+    g_notes = 0;
+    w = ears(WS_POPUP, 0, 0, 50, 50, 0);
+    CHECK(w && g_noted[0].what == 2 * HOOKED + 3 && g_noted[1].what == HOOKED + 3 && g_noted[0].wp == w && noted(WM_NCCREATE) > &g_noted[1], "the newest is asked first, then the one before, before the window is told");
+    CHECK(noted(HOOKED + 5) && noted(HOOKED + 5)->wp == w, "it is to be in front");
+    (void)SetFocus(a);
+    g_notes = 0;
+    (void)SetFocus(w);
+    CHECK(noted(HOOKED + 9) && noted(HOOKED + 9)->wp == w && GetFocus() == w, "it is to have the keyboard");
+    (void)SetFocus(a);
+    g_stop_at = 9;
+    (void)SetFocus(w);
+    CHECK(GetFocus() == a, "no is no: of the focus");
+    g_stop_at = 5;
+    (void)SetActiveWindow(b);
+    CHECK(GetActiveWindow() == a, "of who is in front");
+    g_stop_at = 4;
+    CHECK(!DestroyWindow(w) && IsWindow(w), "of its end");
+    g_stop_at = 1;
+    (void)ShowWindow(w, 3);
+    CHECK(!IsZoomed(w), "of its size");
+    g_stop_at = 8;
+    (void)SendMessageW(w, WM_SYSCOMMAND, 0xF060u, 0);
+    CHECK(IsWindow(w), "of a command");
+    g_stop_at = 3;
+    g_notes = 0;
+    CHECK(!ears(WS_POPUP, 0, 0, 50, 50, 0) && !noted(WM_NCCREATE) && !noted(WM_NCDESTROY), "and of its beginning");
+    g_stop_at = -1;
+    (void)DestroyWindow(w);
+    g_off = h2;
+    g_notes = 0;
+    (void)SetFocus(b);
+    CHECK(noted(2 * HOOKED + 9) && noted(HOOKED + 9), "one that takes itself off still asks the next");
+    g_notes = 0;
+    (void)SetFocus(a);
+    CHECK(!noted(2 * HOOKED + 9) && noted(HOOKED + 9), "and is asked no more");
+    CHECK(!UnhookWindowsHookEx(h2) && g_err == 1404u && !UnhookWindowsHookEx(0), "nor taken off twice");
+    CHECK(UnhookWindowsHookEx(h), "the other too");
+    h = SetWindowsHookExW(WH_CBT, wide_hook, 0, uh_tid());
+    w = CreateWindowExW(0, u"Ear", u"", WS_POPUP, 0, 0, 50, 50, 0, 0, 0, 0);
+    CHECK(GetWindowRect(w, &r) && r.right == 77, "it may say how large: %d", r.right);
+    (void)UnhookWindowsHookEx(h);
+    (void)DestroyWindow(w);
+    h = SetWindowsHookExW(WH_CBT, first_hook, 0, uh_tid() + 1000u);
+    g_notes = 0;
+    (void)SetFocus(b);
+    CHECK(!noted(HOOKED + 9), "another thread's is not this one's");
+    (void)UnhookWindowsHookEx(h);
+    (void)SetFocus(a);
+    emptied();
+
+    h = SetWindowsHookExW(WH_CALLWNDPROC, first_hook, 0, uh_tid());
+    h2 = SetWindowsHookExW(WH_CALLWNDPROCRET, second_hook, 0, uh_tid());
+    g_notes = 0;
+    (void)SendMessageW(a, WM_USER + 1u, 2, 3);
+    CHECK(g_notes == 3u && g_noted[0].what == HOOKED && g_noted[0].wp == 1u && g_noted[1].what == WM_USER + 1 && g_noted[2].what == 2 * HOOKED, "what is sent, before and after");
+    (void)PostMessageW(a, WM_USER + 1u, 2, 3);
+    g_notes = 0;
+    emptied();
+    CHECK(g_notes == 1u, "what is posted is not theirs");
+    (void)UnhookWindowsHookEx(h);
+    (void)UnhookWindowsHookEx(h2);
+
+    {
+        int64_t held;
+
+        h = SetWindowsHookExW(WH_CALLWNDPROC, first_hook, 0, uh_tid());
+        held = g_blocks;
+        g_end_at = a;
+        g_end = SetWindowsHookExW(WH_CALLWNDPROC, ending_hook, 0, uh_tid());
+        (void)SendMessageW(a, WM_USER + 1u, 0, 0);
+        CHECK(g_ended == 1u && g_twice == 1u, "one that is off is not asked while it still runs, nor taken off again: %u %u", g_ended, g_twice);
+        CHECK(g_blocks == held, "and is given back when it ends: %d", (int)(g_blocks - held));
+        (void)UnhookWindowsHookEx(h);
+    }
+
+    h = SetWindowsHookExW(WH_KEYBOARD, first_hook, 0, uh_tid());
+    h2 = SetWindowsHookExW(WH_GETMESSAGE, second_hook, 0, uh_tid());
+    in_front(a);
+    (void)SetFocus(a);
+    emptied();
+    g_notes = 0;
+    key(30);
+    emptied();
+    CHECK(noted(HOOKED) && noted(HOOKED)->wp == 'A' && noted(WM_KEYDOWN) && noted(WM_CHAR) && noted(2 * HOOKED), "a key is seen on its way");
+    g_stop_at = 0;
+    g_notes = 0;
+    key(30);
+    emptied();
+    CHECK(noted(HOOKED) && !noted(WM_KEYDOWN) && !noted(WM_CHAR) && !noted(WM_KEYUP), "or stopped");
+    key(30);
+    g_stop_at = 3;
+    CHECK(!PeekMessageW(&m, 0, 0, 0, 0) && !(GetQueueStatus(1) & 1u), "looked at and stopped, it is gone as well");
+    g_stop_at = -1;
+    (void)UnhookWindowsHookEx(h);
+    h = SetWindowsHookExW(WH_MOUSE, first_hook, 0, uh_tid());
+    g_notes = 0;
+    point(a, 0);
+    emptied();
+    CHECK(noted(HOOKED) && noted(HOOKED)->wp == WM_MOUSEMOVE && noted(WM_MOUSEMOVE), "the mouse too");
+    (void)UnhookWindowsHookEx(h);
+    (void)UnhookWindowsHookEx(h2);
+    CHECK(g_blocks == before, "nothing is left of them: %d", (int)(g_blocks - before));
+    (void)DestroyWindow(a);
+    (void)DestroyWindow(b);
+}
+
+/* The pointer, followed; what waits; and input a program makes. */
+static void followed(void) {
+    const uint64_t a = ears(WS_POPUP, 10, 10, 200, 100, 0), kid = ears(WS_CHILD, 20, 20, 40, 40, a);
+    track_t t = {24, 3, a, 30}, q = {24, 0x40000000u, 0, 0};
+    uint64_t ev = uh_event();
+    uint32_t when[2] = {8, 0};
+    input_t in[4];
+    umsg_t m;
+
+    point(a, 0);
+    emptied();
+    g_notes = 0;
+    CHECK(TrackMouseEvent(&t) && TrackMouseEvent(&q) && q.wnd == a && q.flags == 3u && q.rest == 30u, "asked for, and asked about");
+    emptied();
+    CHECK(!noted(WM_MOUSEHOVER) && !noted(WM_MOUSELEAVE), "not yet");
+    usleep(45000);
+    emptied();
+    CHECK(noted(WM_MOUSEHOVER) && noted(WM_MOUSEHOVER)->lp == (50 << 16 | 100), "it rests there");
+    g_notes = 0;
+    usleep(40000);
+    emptied();
+    point(a, 5);
+    emptied();
+    CHECK(!noted(WM_MOUSEHOVER) && !noted(WM_MOUSELEAVE), "told once");
+    CHECK(TrackMouseEvent(&(track_t){24, 3, a, 300}), "again");
+    usleep(200000);
+    point(a, 15);
+    usleep(200000);
+    emptied();
+    CHECK(!noted(WM_MOUSEHOVER), "it moved meanwhile");
+    point(kid, 0);
+    point(a, 0);
+    emptied();
+    CHECK(noted(WM_MOUSELEAVE), "into a child is out of it");
+    g_notes = 0;
+    point(kid, 0);
+    emptied();
+    CHECK(!noted(WM_MOUSELEAVE), "once too");
+    CHECK(TrackMouseEvent(&(track_t){24, 2, a, 0}), "asked when it is not in there");
+    emptied();
+    CHECK(noted(WM_MOUSELEAVE), "told at once");
+    g_notes = 0;
+    point(a, 0);
+    CHECK(TrackMouseEvent(&t) && TrackMouseEvent(&(track_t){24, 0x80000002u, a, 0}), "taken back");
+    uh_lock();
+    user_pointer(0, 0, 0);
+    uh_unlock();
+    emptied();
+    CHECK(!noted(WM_MOUSELEAVE) && !TrackMouseEvent(&(track_t){20, 2, a, 0}) && g_err == 87u && !TrackMouseEvent(&(track_t){24, 2, 0x777u, 0}), "nothing said; another size, no window");
+
+    (void)ValidateRect(a, 0);
+    (void)ValidateRect(kid, 0);
+    emptied();
+    CHECK(CreateCaret(kid, 0, 2, 9), "a caret");
+    (void)DestroyWindow(kid);
+    usleep(560000);
+    CHECK(!(GetQueueStatus(0xFFu) & 0x10u), "a caret ends with its window");
+    emptied();
+    CHECK(GetQueueStatus(0xFFu) == 0u && !GetInputState(), "nothing waits: %x", GetQueueStatus(0xFFu));
+    {
+        const uint32_t r = MsgWaitForMultipleObjects(1, &ev, 0, 10, 0xFFu);
+
+        CHECK(r == WAIT_TIMEOUT_, "nothing comes: %x, %x", r, GetQueueStatus(0xFFu));
+    }
+    (void)PostMessageW(a, WM_USER, 0, 0);
+    CHECK(GetQueueStatus(0xFFu) == 0x00080008u && MsgWaitForMultipleObjects(1, &ev, 0, 0xFFFFFFFFu, 0xFFu) == 1u && MsgWaitForMultipleObjects(0, 0, 0, 0, 0xFFu) == 0u, "something posted is after the handles");
+    CHECK(MsgWaitForMultipleObjects(1, &ev, 0, 10, 0x20u) == WAIT_TIMEOUT_, "not what was asked for");
+    uh_wake(ev);
+    CHECK(MsgWaitForMultipleObjects(1, &ev, 0, 0xFFFFFFFFu, 0xFFu) == 0u, "a handle goes before");
+    CHECK(MsgWaitForMultipleObjects(1, &ev, 1, 0, 0xFFu) == WAIT_FAILED_, "for all is not said to be done");
+    emptied();
+    (void)SetTimer(a, 9, 20, 0);
+    CHECK(MsgWaitForMultipleObjects(1, &ev, 0, 0xFFFFFFFFu, 0x10u) == 1u, "a timer ends it");
+    (void)KillTimer(a, 9);
+    uh_event_close(ev);
+
+    memset(in, 0, sizeof(in));
+    in_front(a);
+    (void)SetFocus(a);
+    emptied();
+    g_notes = 0;
+    for (int i = 0; i < 3; i++) {
+        in[i].type = 1;
+    }
+    in[0].u.k.vk = 'B';
+    in[1].u.k.vk = 'B';
+    in[1].u.k.flags = 2;
+    in[2].u.k.scan = 0x20AC;
+    in[2].u.k.flags = 4;
+    CHECK(SendInput(3, in, 40) == 3u && !SendInput(1, in, 32) && GetInputState(), "typed by a program");
+    usleep(700000 / 10);
+    emptied();
+    CHECK(noted(WM_KEYDOWN) && noted(WM_KEYDOWN)->wp == 'B' && noted(WM_KEYUP) && noted(WM_CHAR) && g_noted[g_notes - 1u].wp == 0x20ACu, "a key, and a character of none: %x", (unsigned)g_noted[g_notes - 1u].wp);
+    memset(in, 0, sizeof(in));
+    in[0].type = 1;
+    in[0].u.k.vk = 0x25;             /* the one beside the numbers has a flag of its own */
+    in[1].type = 1;
+    in[1].u.k.vk = 0xA1;
+    in[2] = in[1];
+    in[2].u.k.flags = 2;
+    g_notes = 0;
+    (void)SendInput(3, in, 40);
+    emptied();
+    CHECK(noted(WM_KEYDOWN) && noted(WM_KEYDOWN)->wp == 0x25u && noted(WM_KEYDOWN)->lp == (0x4B << 16 | 1) && GetKeyState(0x10) >= 0, "an arrow, and a side of Shift");
+    memset(in, 0, sizeof(in));
+    in[0].u.m.flags = 0x8001u;       /* from one corner of the screen to the other is 65536 */
+    in[0].u.m.dx = (int32_t)((15 * 65536 + user_screen().x - 1) / user_screen().x);
+    in[0].u.m.dy = (int32_t)((95 * 65536 + user_screen().y - 1) / user_screen().y);
+    in[1].u.m.flags = 2;
+    in[2].u.m.flags = 4;
+    in[3].u.m.flags = 1;
+    in[3].u.m.dx = 3;
+    g_notes = 0;
+    (void)SendInput(4, in, 40);
+    emptied();
+    CHECK(noted(WM_LBUTTONDOWN) && noted(WM_LBUTTONDOWN)->lp == (85 << 16 | 5) && noted(WM_LBUTTONUP) && user_cursor().x == 18, "pressed and let go at a place: %x", noted(WM_LBUTTONDOWN) ? (unsigned)noted(WM_LBUTTONDOWN)->lp : 0u);
+    CHECK(GetMessagePos() == (95u << 16 | 18u), "where it was for the last message: %x", GetMessagePos());
+    CHECK(GetLastInputInfo(when) && uh_now() - when[1] < 1000u && !GetLastInputInfo((uint32_t[2]){4, 0}), "when the last came");
+    CHECK(SetMessageExtraInfo(5) == 0 && GetMessageExtraInfo() == 5 && SetMessageExtraInfo(0) == 5, "a number of its own");
+    CHECK(GetDoubleClickTime() == 500u && SetDoubleClickTime(200) && GetDoubleClickTime() == 200u && SetDoubleClickTime(0) && GetDoubleClickTime() == 500u, "how soon is double");
+    point(a, 0);
+    button(1);
+    (void)PeekMessageW(&m, 0, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_REMOVE);
+    point(a, 2);
+    button(0);
+    CHECK(!DragDetect(a, m.pt) && !GetCapture(), "let go nearly where it was pressed");
+    point(a, 0);
+    button(1);
+    emptied();
+    point(a, 9);
+    CHECK(DragDetect(a, m.pt) && !GetCapture(), "pulled away");
+    button(0);
+    emptied();
+    (void)DestroyWindow(a);
+}
+
+static void asked_of_windows(void) {
+    const uint64_t a = ears(WS_POPUP, 10, 10, 200, 100, 0), kid = ears(WS_CHILD, 20, 20, 40, 40, a), low = ears(WS_CHILD, 100, 20, 40, 40, a);
+    const uint64_t own = ears(WS_POPUP, 120, 60, 60, 60, a);
+    placement_t p = {44, 0, 0, {0, 0}, {0, 0}, {0, 0, 0, 0}};
+    guithread_t g = {.size = 72};
+    wininfo_t i;
+    urect_t r;
+    uint64_t h;
+
+    CHECK(WindowFromPoint((upoint_t){35, 35}) == kid && WindowFromPoint((upoint_t){15, 15}) == a && WindowFromPoint((upoint_t){125, 65}) == own && !WindowFromPoint((upoint_t){900, 600}), "who is there, the one in front");
+    (void)EnableWindow(kid, 0);
+    CHECK(WindowFromPoint((upoint_t){35, 35}) == a && ChildWindowFromPoint(a, (upoint_t){25, 25}) == kid && ChildWindowFromPointEx(a, (upoint_t){25, 25}, 2) == a, "one that is off");
+    (void)ShowWindow(low, 0);
+    CHECK(ChildWindowFromPoint(a, (upoint_t){110, 30}) == low && ChildWindowFromPointEx(a, (upoint_t){110, 30}, 1) == a && !ChildWindowFromPoint(a, (upoint_t){210, 30}), "one that is not shown; outside");
+    CHECK(GetTopWindow(a) == kid, "its first child");
+    (void)SetActiveWindow(own);
+    CHECK(GetLastActivePopup(a) == own && GetLastActivePopup(own) == own, "what it owns was last");
+    (void)SetActiveWindow(a);
+    CHECK(GetLastActivePopup(a) == a, "or itself");
+    (void)SetFocus(a);
+    CHECK(GetGUIThreadInfo(0, &g) && g.active == a && g.focus == a && GetGUIThreadInfo(uh_tid(), &g) && !GetGUIThreadInfo(99999, &g), "a thread's");
+    CHECK(GetWindowInfo(own, &i) && i.size == 60u && i.window.left == 120 && i.client.right == 180 && !i.active && GetWindowInfo(a, &i) && i.active && !GetWindowInfo(0x777u, &i), "all of it at once");
+
+    CHECK(GetWindowPlacement(a, &p) && p.show == 1u && p.normal.left == 10 && p.normal.right == 210, "where it stands");
+    (void)ShowWindow(a, 3);
+    CHECK(GetWindowPlacement(a, &p) && p.show == 3u && p.normal.right == 210, "and will again");
+    p.normal = (urect_t){40, 30, 140, 80};
+    CHECK(SetWindowPlacement(a, &p) && IsZoomed(a), "told for later");
+    (void)ShowWindow(a, 9);
+    CHECK(GetWindowRect(a, &r) && r.left == 40 && r.bottom == 80, "when it goes back: %d %d", r.left, r.bottom);
+    p.show = 1;
+    p.normal.left = 20;
+    CHECK(SetWindowPlacement(a, &p) && GetWindowRect(a, &r) && r.left == 20 && r.right == 140, "or now");
+    p.size = 40;
+    CHECK(!GetWindowPlacement(a, &p) && g_err == 87u && !SetWindowPlacement(a, &p), "another size");
+
+    h = BeginDeferWindowPos(1);
+    CHECK(h && DeferWindowPos(h, kid, 0, 1, 2, 3, 4, SWP_NOZORDER) == h, "written down");
+    for (int k = 0; k < 20; k++) {
+        CHECK(DeferWindowPos(h, low, 0, k, k, 10, 10, SWP_NOZORDER) == h, "more than it was told");
+    }
+    CHECK(GetWindowRect(kid, &r) && r.right - r.left == 40, "not done yet");
+    CHECK(EndDeferWindowPos(h) && GetWindowRect(kid, &r) && r.right - r.left == 3 && GetWindowRect(low, &r) && r.left == 20 + 19, "then all: %d", r.left);
+    CHECK(!EndDeferWindowPos(h) && g_err == 1405u && !DeferWindowPos(h, kid, 0, 0, 0, 0, 0, 0), "once");
+    (void)DestroyWindow(a);
+}
+
+static void small_pictures(void) {
+    const uint64_t w = pad(), dc = GetDC(w), rgn = CreateRectRgn(0, 0, 0, 0), two = CreateRectRgn(50, 50, 60, 60);
+    const uint32_t face = 0xF0F0F0u, shadow = 0xA0A0A0u, dark = 0x696969u, light = 0xE3E3E3u;
+    const int32_t tabs[2] = {40, 90}, fifteen = 15;
+    const uint32_t red = 0x0000FFu;
+    urect_t r = {10, 10, 30, 30}, u;
+
+    CHECK(DrawEdge(dc, &r, 5, 0xFu | 0x2800u) && r.left == 12 && r.bottom == 28, "a raised one, and what is inside");
+    CHECK(px(w, 10, 10) == light && px(w, 11, 11) == 0xFFFFFFu && px(w, 29, 20) == dark && px(w, 28, 20) == shadow && px(w, 20, 20) == face, "lit from above: %x %x %x %x", px(w, 10, 10), px(w, 11, 11), px(w, 29, 20), px(w, 28, 20));
+    r = (urect_t){40, 10, 60, 30};
+    CHECK(DrawEdge(dc, &r, 10, 0xFu) && r.left == 40 && px(w, 40, 20) == shadow && px(w, 41, 20) == dark && px(w, 59, 20) == 0xFFFFFFu && px(w, 58, 20) == light, "a sunken one");
+    r = (urect_t){70, 10, 90, 30};
+    CHECK(DrawEdge(dc, &r, 1, 2u | 0x4000u) && px(w, 80, 10) == shadow && px(w, 70, 20) == 0xFFFFFFu, "one side, flat");
+    r = (urect_t){100, 10, 120, 30};
+    CHECK(DrawFrameControl(dc, &r, 4, 0x400u) && count(w, 0, 100, 10, 120, 30) > 10u && px(w, 100, 10) == shadow, "a box with a tick");
+    (void)FillRect(dc, &r, GetSysColorBrush(5));
+    CHECK(DrawFrameControl(dc, &r, 4, 0) && !count(w, 0, 100, 10, 120, 30), "and without");
+    for (uint32_t k = 0; k < 4u; k++) {   /* the point is where the arrow points */
+        static const int8_t to[4][2] = {{0, -2}, {0, 2}, {-2, 0}, {2, 0}};
+
+        r = (urect_t){100, 40, 121, 61};
+        (void)DrawFrameControl(dc, &r, 3, k);
+        CHECK(px(w, 110 + to[k][0], 50 + to[k][1]) == 0u && count(w, 0, 102, 42, 119, 59) == 16u &&
+              (k < 2u ? count(w, 0, 102, 50 + to[k][1], 119, 51 + to[k][1]) : count(w, 0, 110 + to[k][0], 42, 111 + to[k][0], 59)) == 1u, "arrow %u", k);
+    }
+    CHECK(!DrawFrameControl(dc, &r, 9, 0), "no such control");
+
+    CHECK((GetTabbedTextExtentW(dc, u"a\tb", 3, 1, tabs) & 0xFFFFu) == 48u && (GetTabbedTextExtentA(dc, "a\t\tb", 4, 2, tabs) & 0xFFFFu) == 98u, "tabs at places");
+    CHECK((GetTabbedTextExtentW(dc, u"a\tb", 3, 0, 0) & 0xFFFFu) == 72u && GetTabbedTextExtentW(dc, u"a\tb", 3, 0, 0) >> 16 == 16u, "or every eight characters: %u", GetTabbedTextExtentW(dc, u"a\tb", 3, 0, 0) & 0xFFFFu);
+    (void)FillRect(dc, &(urect_t){0, 80, 200, 110}, GetSysColorBrush(5));
+    (void)TabbedTextOutW(dc, 10, 80, u"\tH", 2, 1, tabs, 0);
+    CHECK(!count(w, 0, 0, 80, 40, 96) && count(w, 0, 40, 80, 48, 96), "counted from where the line begins");
+
+    CHECK(SubtractRect(&u, &(urect_t){0, 0, 10, 10}, &(urect_t){0, 0, 4, 20}) && u.left == 4 && SubtractRect(&u, &(urect_t){0, 0, 10, 10}, &(urect_t){0, 6, 10, 20}) && u.bottom == 6, "a strip taken off");
+    CHECK(SubtractRect(&u, &(urect_t){0, 0, 10, 10}, &(urect_t){5, 5, 20, 20}) && u.left == 0 && u.right == 10 && !SubtractRect(&u, &(urect_t){0, 0, 5, 5}, &(urect_t){0, 0, 9, 9}) && !u.right, "a corner leaves all; all leaves nothing");
+
+    (void)FillRect(dc, &(urect_t){0, 0, 200, 120}, GetSysColorBrush(5));
+    (void)FillRect(dc, &(urect_t){20, 20, 24, 24}, GetSysColorBrush(6));
+    CHECK(ScrollDC(dc, 10, 0, &(urect_t){10, 10, 50, 50}, 0, rgn, &u) && px(w, 31, 21) == 0x646464u && u.left == 10 && u.right == 20 && u.bottom == 50, "moved, and what is to be drawn again: %d %d", u.left, u.right);
+    (void)ReleaseDC(w, dc);
+
+    (void)ValidateRect(w, 0);
+    CHECK(InvalidateRgn(w, two, 0) && GetUpdateRgn(w, rgn, 0) == 2 && GetRgnBox(rgn, &u) && u.left == 50 && u.bottom == 60, "a region to draw again");
+    (void)CombineRgn(rgn, rgn, 0, 5);
+    {
+        const uint64_t part = CreateRectRgn(0, 0, 10, 10);
+
+        (void)CombineRgn(part, part, two, 2);
+        CHECK(ValidateRgn(w, part) && GetUpdateRect(w, &u, 0), "one of two pieces makes nothing good again");
+        (void)DeleteObject(part);
+    }
+    CHECK(ValidateRgn(w, two) && !GetUpdateRect(w, &u, 0) && GetUpdateRgn(w, rgn, 0) == 1, "a whole one does");
+    CHECK(SetSysColors(1, &fifteen, &red) && GetSysColor(15) == 0xFFu && !SetSysColors(1, 0, &red), "a colour of its own");
+    (void)SetSysColors(1, &fifteen, &(const uint32_t){0xF0F0F0u});
+    (void)DeleteObject(rgn);
+    (void)DeleteObject(two);
+    (void)DestroyWindow(w);
+}
+
+static void words(void) {
+    struct { uint32_t size; uint64_t owner, inst; const void *text, *title; uint32_t style; uint64_t icon, help; void *proc; uint32_t lang; } box = {80, 0, 0, (const void *)7, u"Title", 0x80u, 0, 0, 0, 0};
+    wch s[20];
+    char c[20];
+    uint16_t a = 0;
+    uint32_t v[3] = {9, 9, 9}, need = 0;
+
+    CHECK(GetKeyNameTextW(0x1C0000, s, 20) == 5 && same(s, u"Enter") && GetKeyNameTextW(0x1E0000, s, 20) == 1 && same(s, u"A"), "a key by name");
+    CHECK(GetKeyNameTextA(0x1480000, c, 20) == 2 && !strcmp(c, "Up") && GetKeyNameTextA(0x11D0000, c, 20) == 10 && !strcmp(c, "Right Ctrl") && GetKeyNameTextA(0x31D0000, c, 20) == 4 && !strcmp(c, "Ctrl"), "one far off, and its side: %s", c);
+    CHECK(GetKeyNameTextA(0x1C0000, c, 3) == 2 && !strcmp(c, "En") && !GetKeyNameTextA(0x7F0000, c, 20), "as much as there is room for; none");
+    CHECK(ToAscii('A', 0x1E, 0, &a, 0) == 1 && a == 'a', "what it types");
+    CHECK(CharToOemA("\xE8 x", c) && !strcmp(c, "\x8A x") && OemToCharA("\x8A x", c) && !strcmp(c, "\xE8 x") && CharToOemW(u"\x2588\x4E00", c) && !strcmp(c, "\xDB?") && OemToCharW("\xC9", s) && same(s, u"\x2554"), "as DOS had them");
+    CHECK(GetUserObjectInformationW(0x50u, 1, v, 12, &need) && v[2] == 1u && need == 12u, "a desktop that is seen");
+    CHECK(GetUserObjectInformationW(0x50u, 2, s, 40, &need) && same(s, u"WinSta0") && need == 16u && !GetUserObjectInformationW(0x50u, 2, s, 15, &need) && g_err == 122u, "by name");
+    g_screen = 0;
+    g_said[0] = 0;
+    CHECK(MessageBoxIndirectW(&box) == 0 && same(g_said, u"Title7"), "a box whose text is a number");
+    g_screen = 1;
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     gdi_start();
@@ -2896,6 +3402,11 @@ int main(void) {
     clipboard();
     icons();
     system_of();
+    hooks();
+    followed();
+    asked_of_windows();
+    small_pictures();
+    words();
     refused();
     printf("dialog: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail != 0;

@@ -378,7 +378,7 @@ if(VIBEOS_BUILD_TESTS)
         find_package(Threads REQUIRED)
         foreach(t window screen)
             add_executable(vibeos_${t}_tests tests/win/${t}_tests.c user/win/user32/window.c
-                user/win/user32/screen.c user/win/user32/clip.c user/win/kernel32/con_input.c)
+                user/win/user32/screen.c user/win/user32/clip.c user/win/user32/hook.c user/win/kernel32/con_input.c)
             target_include_directories(vibeos_${t}_tests PRIVATE
                 ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/user/win/include)
             target_compile_options(vibeos_${t}_tests PRIVATE -Wall -Werror)
@@ -387,7 +387,7 @@ if(VIBEOS_BUILD_TESTS)
         endforeach()
         # And its controls and dialogs, which are drawn with the DLL's own gdi32.
         add_executable(vibeos_dialog_tests tests/win/dialog_tests.c user/win/user32/window.c user/win/user32/paint.c
-            user/win/user32/controls.c user/win/user32/scroll.c user/win/user32/caret.c user/win/user32/edit.c user/win/user32/list.c user/win/user32/combo.c user/win/user32/menu.c user/win/user32/menuloop.c user/win/user32/clip.c user/win/user32/icon.c user/win/user32/system.c user/win/user32/dialog.c user/win/kernel32/con_input.c user/win/gdi32/gdi32.c
+            user/win/user32/controls.c user/win/user32/scroll.c user/win/user32/caret.c user/win/user32/edit.c user/win/user32/list.c user/win/user32/combo.c user/win/user32/menu.c user/win/user32/menuloop.c user/win/user32/clip.c user/win/user32/hook.c user/win/user32/misc.c user/win/user32/icon.c user/win/user32/system.c user/win/user32/dialog.c user/win/kernel32/con_input.c user/win/gdi32/gdi32.c
             user/win/gdi32/dc.c user/win/gdi32/draw.c user/win/gdi32/ttf.c user/win/gdi32/fonts.c user/win/gdi32/fontinfo.c user/win/gdi32/raster.c kernel/io/font.c)
         target_include_directories(vibeos_dialog_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/user/win/include)
@@ -1602,11 +1602,11 @@ if(VIBEOS_BUILD_KERNEL_IMAGE)
             OUTPUT "${VIBEOS_WIN_DIR}/user32.dll" "${VIBEOS_WIN_DIR}/libvibeos_user32.a"
             COMMAND "${VIBEOS_MINGW_GCC}" ${VIBEOS_WIN_FLAGS} -shared
                     -o "${VIBEOS_WIN_DIR}/user32.dll"
-                    "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/window.c" "${VIBEOS_WIN_SRC}/user32/screen.c" "${VIBEOS_WIN_SRC}/user32/clip.c" "${VIBEOS_WIN_SRC}/user32/icon.c" "${VIBEOS_WIN_SRC}/user32/system.c" "${VIBEOS_WIN_SRC}/user32/paint.c" "${VIBEOS_WIN_SRC}/user32/controls.c" "${VIBEOS_WIN_SRC}/user32/scroll.c" "${VIBEOS_WIN_SRC}/user32/caret.c" "${VIBEOS_WIN_SRC}/user32/edit.c" "${VIBEOS_WIN_SRC}/user32/list.c" "${VIBEOS_WIN_SRC}/user32/combo.c" "${VIBEOS_WIN_SRC}/user32/menu.c" "${VIBEOS_WIN_SRC}/user32/menuloop.c" "${VIBEOS_WIN_SRC}/user32/dialog.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
+                    "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/window.c" "${VIBEOS_WIN_SRC}/user32/screen.c" "${VIBEOS_WIN_SRC}/user32/clip.c" "${VIBEOS_WIN_SRC}/user32/icon.c" "${VIBEOS_WIN_SRC}/user32/system.c" "${VIBEOS_WIN_SRC}/user32/hook.c" "${VIBEOS_WIN_SRC}/user32/misc.c" "${VIBEOS_WIN_SRC}/user32/paint.c" "${VIBEOS_WIN_SRC}/user32/controls.c" "${VIBEOS_WIN_SRC}/user32/scroll.c" "${VIBEOS_WIN_SRC}/user32/caret.c" "${VIBEOS_WIN_SRC}/user32/edit.c" "${VIBEOS_WIN_SRC}/user32/list.c" "${VIBEOS_WIN_SRC}/user32/combo.c" "${VIBEOS_WIN_SRC}/user32/menu.c" "${VIBEOS_WIN_SRC}/user32/menuloop.c" "${VIBEOS_WIN_SRC}/user32/dialog.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
                     -e vibeos_user32_main -Wl,--image-base=0x8009000000
                     -L${VIBEOS_WIN_DIR} -lntdll -l:libvibeos_gdi32.a
                     -Wl,--out-implib=${VIBEOS_WIN_DIR}/libvibeos_user32.a
-            DEPENDS "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/window.c" "${VIBEOS_WIN_SRC}/user32/screen.c" "${VIBEOS_WIN_SRC}/user32/clip.c" "${VIBEOS_WIN_SRC}/user32/icon.c" "${VIBEOS_WIN_SRC}/user32/system.c" "${VIBEOS_WIN_SRC}/user32/paint.c" "${VIBEOS_WIN_SRC}/user32/controls.c" "${VIBEOS_WIN_SRC}/user32/scroll.c" "${VIBEOS_WIN_SRC}/user32/caret.c" "${VIBEOS_WIN_SRC}/user32/edit.c" "${VIBEOS_WIN_SRC}/user32/list.c" "${VIBEOS_WIN_SRC}/user32/combo.c" "${VIBEOS_WIN_SRC}/user32/menu.c" "${VIBEOS_WIN_SRC}/user32/menuloop.c" "${VIBEOS_WIN_SRC}/user32/dialog.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
+            DEPENDS "${VIBEOS_WIN_SRC}/user32/user32.c" "${VIBEOS_WIN_SRC}/user32/window.c" "${VIBEOS_WIN_SRC}/user32/screen.c" "${VIBEOS_WIN_SRC}/user32/clip.c" "${VIBEOS_WIN_SRC}/user32/icon.c" "${VIBEOS_WIN_SRC}/user32/system.c" "${VIBEOS_WIN_SRC}/user32/hook.c" "${VIBEOS_WIN_SRC}/user32/misc.c" "${VIBEOS_WIN_SRC}/user32/paint.c" "${VIBEOS_WIN_SRC}/user32/controls.c" "${VIBEOS_WIN_SRC}/user32/scroll.c" "${VIBEOS_WIN_SRC}/user32/caret.c" "${VIBEOS_WIN_SRC}/user32/edit.c" "${VIBEOS_WIN_SRC}/user32/list.c" "${VIBEOS_WIN_SRC}/user32/combo.c" "${VIBEOS_WIN_SRC}/user32/menu.c" "${VIBEOS_WIN_SRC}/user32/menuloop.c" "${VIBEOS_WIN_SRC}/user32/dialog.c" "${VIBEOS_WIN_SRC}/kernel32/con_input.c" "${VIBEOS_WIN_SRC}/user32/user32.def"
                     "${VIBEOS_WIN_SRC}/include/vibeos_user32.h" "${VIBEOS_WIN_SRC}/include/vibeos_screen.h" "${VIBEOS_WIN_SRC}/include/vibeos_window.h" "${VIBEOS_WIN_SRC}/include/vibeos_con_input.h"
                     "${VIBEOS_WIN_SRC}/include/vibeos_cp1252.h"
                     "${VIBEOS_WIN_SRC}/include/vibeos_ntdll.h" "${VIBEOS_WIN_DIR}/libntdll.a"

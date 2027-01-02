@@ -134,6 +134,14 @@ void uh_caret(uint64_t wnd, int on) {
     }
 }
 
+/* Nobody tells a window that is destroyed that it lost the keyboard: its caret blinked on, and
+ * woke a program that waited for something to do twice a second. */
+void uh_caret_gone(uint64_t wnd) {
+    if (wnd && wnd == g_caret.wnd) {
+        (void)DestroyCaret();
+    }
+}
+
 uint32_t GetCaretBlinkTime(void) { return g_blink; }
 
 ubool_t SetCaretBlinkTime(uint32_t ms) {

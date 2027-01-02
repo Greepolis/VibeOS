@@ -716,7 +716,7 @@ static int64_t run_dialog(uint64_t inst, const void *t, uint64_t owner, dlgproc_
             PostQuitMessage((int32_t)m.wp);   /* the program's own loop is to hear it too */
             break;
         }
-        if (!dialog_message(wnd, &m, 1)) {
+        if (!CallMsgFilterW(&m, 0 /* MSGF_DIALOGBOX */) && !dialog_message(wnd, &m, 1)) {
             (void)TranslateMessage(&m);
             (void)DispatchMessageW(&m);
         }

@@ -415,6 +415,7 @@ def use_it(m, asked, opened, menu):
     starts at 100, 100 and is moved towards the middle until the child there says it came."""
     m.expect("WIN_SYSTEM 15", 20)
     m.expect("WIN_FONT 7", 20)
+    m.expect("WIN_WAITS 15", 20)
     for k in ("shift-g", "i"):
         m.monitor.sendall(b"sendkey %s\n" % k.encode())
     m.expect("WIN_CHAR G", 20)

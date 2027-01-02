@@ -102,7 +102,11 @@ typedef struct queue {
     uint64_t quit_code;
     uint64_t focus, active, capture;
     uint32_t last_time;
-    upoint_t last_pt;
+    upoint_t last_pt, last_at;   /* where the pointer is, and where it was for the message taken last */
+    int64_t extra;
+    uint64_t track;              /* who asked to hear when the pointer leaves it or rests in it */
+    uint32_t track_how, rest, since;
+    upoint_t rests;
     uint8_t keys[256];
     umsg_t held;                 /* the key that is down, said again at `again`; no window: none */
     uint32_t again;
@@ -121,6 +125,8 @@ static int32_t g_rate = 25, g_delay = 600;
 static uint64_t g_under;         /* the top-level window the pointer is in */
 static uint64_t g_keyed;         /* and the one the keyboard is */
 static uint32_t g_buttons;       /* MK_ as messages have them */
+static uint32_t g_double = 500;  /* how soon a second click makes a double one */
+static uint32_t g_input_at;      /* when the keyboard or the mouse was last heard of */
 
 int64_t DefWindowProcW(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp);
 int64_t SendMessageW(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp);
@@ -846,6 +852,20 @@ int64_t CallWindowProcW(wndproc_t p, uint64_t w, uint32_t m, uint64_t wp, int64_
 
 /* ---- sending ----------------------------------------------------------------------------- */
 
+typedef struct { int64_t lp; uint64_t wp; uint32_t msg; uint64_t wnd; } ucwp_t;                     /* CWPSTRUCT */
+typedef struct { int64_t result, lp; uint64_t wp; uint32_t msg; uint64_t wnd; } ucwpret_t;         /* CWPRETSTRUCT */
+
+/* What is sent, unlike what is dispatched, a hook sees before and after. */
+static int64_t call_sent(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int wide, int own) {
+    const ucwp_t before = {lp, wp, msg, wnd};
+    ucwpret_t after = {0, lp, wp, msg, wnd};
+
+    (void)uh_hook(WH_CALLWNDPROC, 0, (uint64_t)own, (int64_t)(intptr_t)&before);
+    after.result = call_proc(wnd, msg, wp, lp, wide);
+    (void)uh_hook(WH_CALLWNDPROCRET, 0, (uint64_t)own, (int64_t)(intptr_t)&after);
+    return after.result;
+}
+
 static void sent_put(sent_t *s) {
     if (--s->refs == 0u) {
         uh_free(s);
@@ -870,7 +890,7 @@ static void answer_sent(queue_t *q) {
         if (s->screen) {
             screen_told(s);
         } else {
-            r = call_proc(s->wnd, s->msg, s->wp, s->lp, s->wide);
+            r = call_sent(s->wnd, s->msg, s->wp, s->lp, s->wide, 0);
         }
         uh_lock();
         q->answering = before;
@@ -928,7 +948,7 @@ static int send(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int wide, i
     to = w->q;
     if (to == me || !to) {
         uh_unlock();
-        *result = call_proc(wnd, msg, wp, lp, wide);
+        *result = call_sent(wnd, msg, wp, lp, wide, 1);
         return 1;
     }
     s = me ? uh_alloc(sizeof(*s)) : NULL;
@@ -1297,6 +1317,7 @@ static void key_taken(queue_t *q, const post_t *p) {
  * until the first timer, when there is nothing. 2 is one of the mouse's own. Called and left
  * with the lock held. */
 static win_t *under(win_t *w, upoint_t *p);
+static uint32_t mouse_keys(void);
 
 /* Whom the mouse is for is settled when the message is taken: who has the capture then was
  * decided by the messages before it, which may not have been taken when it was posted. */
@@ -1323,6 +1344,40 @@ static void mouse_taken(const queue_t *q, post_t *p) {
             p->m.lp = point_lparam(p->m.pt);
         }
     }
+}
+
+#define TME_HOVER     0x00000001u
+#define TME_LEAVE     0x00000002u
+#define TME_NONCLIENT 0x00000010u
+#define TME_QUERY     0x40000000u
+#define TME_CANCEL    0x80000000u
+#define TME_DEFAULT   0xFFFFFFFFu
+#define REST_MS       400u
+#define REST_PX       2
+
+/* The pointer has rested where somebody asked to hear of it. */
+static int rested(queue_t *q, umsg_t *m, uint64_t filter, uint32_t lo, uint32_t hi, int remove, uint32_t *next) {
+    const win_t *w = (q->track_how & TME_HOVER) ? look(q->track) : NULL;
+    const uint32_t gone = m->time - q->since;
+    upoint_t o;
+
+    if (!w || !wanted(WM_MOUSEHOVER, lo, hi) || !for_window(filter, w->self)) {
+        return 0;
+    }
+    if (gone < q->rest) {
+        *next = q->rest - gone < *next ? q->rest - gone : *next;
+        return 0;
+    }
+    o = origin(w, 1);
+    m->wnd = w->self;
+    m->msg = WM_MOUSEHOVER;
+    m->wp = mouse_keys();
+    m->lp = point_lparam((upoint_t){q->last_pt.x - o.x, q->last_pt.y - o.y});
+    if (remove) {
+        q->track_how &= ~TME_HOVER;
+        q->track = q->track_how & TME_LEAVE ? q->track : 0u;
+    }
+    return 1;
 }
 
 static int take(queue_t *q, umsg_t *m, uint64_t filter, uint32_t lo, uint32_t hi, int remove, uint32_t *next) {
@@ -1381,6 +1436,9 @@ static int take(queue_t *q, umsg_t *m, uint64_t filter, uint32_t lo, uint32_t hi
         }
         *next = q->again - now;
     }
+    if (rested(q, m, filter, lo, hi, remove, next)) {
+        return 1;
+    }
     if (wanted(WM_PAINT, lo, hi) && (w = to_paint(look(USER_DESKTOP)->child, q, filter)) != NULL) {
         m->wnd = w->self;
         m->msg = WM_PAINT;
@@ -1408,7 +1466,7 @@ static int take(queue_t *q, umsg_t *m, uint64_t filter, uint32_t lo, uint32_t hi
 }
 
 /* 0 or 1, and -1 for a window that is not one. */
-static int32_t get_message(umsg_t *m, uint64_t wnd, uint32_t lo, uint32_t hi, int remove, int wait, int wide) {
+static int32_t next_message(umsg_t *m, uint64_t wnd, uint32_t lo, uint32_t hi, int remove, int wait) {
     uint32_t next;
     queue_t *q;
     int got;
@@ -1430,6 +1488,10 @@ static int32_t get_message(umsg_t *m, uint64_t wnd, uint32_t lo, uint32_t hi, in
         uh_wait(q->ev, next);
         uh_lock();
     }
+    if (got) {
+        q->last_at = m->pt;
+        q->last_time = m->time;
+    }
     got = got == 2 && !q->capture ? 2 : got != 0;
     uh_unlock();
     if (got == 2) {                  /* whoever it is over says what the pointer looks like there */
@@ -1440,7 +1502,55 @@ static int32_t get_message(umsg_t *m, uint64_t wnd, uint32_t lo, uint32_t hi, in
         (void)SendMessageW(m->wnd, WM_SETCURSOR, m->wnd, (int64_t)(what | (uint64_t)as << 16));
         got = 1;
     }
-    if (got && !wide && (m->msg == WM_CHAR || m->msg == WM_SYSCHAR)) {
+    return got;
+}
+
+typedef struct { upoint_t pt; uint64_t wnd; uint32_t hit; uint64_t extra; uint32_t data; } umousehook_t;   /* MOUSEHOOKSTRUCTEX */
+
+static int of_mouse(uint32_t msg) { return (msg >= WM_MOUSEMOVE && msg <= WM_MOUSEHWHEEL) || (msg >= WM_NCMOUSEMOVE && msg <= 0xADu); }
+static int of_keys(uint32_t msg) { return msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP; }
+
+/* A key or the mouse that a hook does not let through is taken away and never seen. */
+static int stopped(const umsg_t *m, int remove) {
+    const int32_t code = remove ? 0 : 3;   /* HC_ACTION, HC_NOREMOVE */
+    uint32_t next;
+    umsg_t gone;
+    queue_t *q;
+
+    if (of_keys(m->msg)) {
+        if (!uh_hook(WH_KEYBOARD, code, m->wp, m->lp)) {
+            return 0;
+        }
+    } else if (of_mouse(m->msg)) {
+        const umousehook_t h = {m->pt, m->wnd, m->msg < WM_MOUSEMOVE ? (uint32_t)m->wp & 0xFFFFu : HIT_CLIENT, 0, (uint32_t)m->wp & 0xFFFF0000u};
+
+        if (!uh_hook(WH_MOUSE, code, m->msg, (int64_t)(intptr_t)&h)) {
+            return 0;
+        }
+    } else {
+        return 0;
+    }
+    if (!remove) {
+        uh_lock();
+        q = my_queue();
+        if (q) {
+            (void)take(q, &gone, m->wnd, m->msg, m->msg, 1, &next);
+        }
+        uh_unlock();
+    }
+    return 1;
+}
+
+static int32_t get_message(umsg_t *m, uint64_t wnd, uint32_t lo, uint32_t hi, int remove, int wait, int wide) {
+    int32_t got;
+
+    do {
+        got = next_message(m, wnd, lo, hi, remove, wait);
+    } while (got > 0 && stopped(m, remove));
+    if (got > 0) {
+        (void)uh_hook(WH_GETMESSAGE, 0, (uint64_t)remove, (int64_t)(intptr_t)m);
+    }
+    if (got > 0 && !wide && (m->msg == WM_CHAR || m->msg == WM_SYSCHAR)) {
         m->wp = to_ansi((wch)m->wp);
     }
     return got;
@@ -1460,7 +1570,7 @@ ubool_t PeekMessageW(umsg_t *m, uint64_t w, uint32_t lo, uint32_t hi, uint32_t f
 ubool_t WaitMessage(void) {
     umsg_t m;
 
-    return get_message(&m, 0, 0, 0, 0, 1, 1) > 0;
+    return next_message(&m, 0, 0, 0, 0, 1) > 0;
 }
 
 static int64_t dispatch(const umsg_t *m, int wide) {
@@ -2287,17 +2397,45 @@ static void post_mouse(const win_t *w, uint32_t msg, uint64_t wp, upoint_t p) {
     }
 }
 
+/* Whoever follows the pointer hears that it is no longer in there, once; `w` is who it is for now. */
+static void followed(const win_t *w, upoint_t p) {
+    const int inside = w && hit(w, p) == HIT_CLIENT;
+
+    for (queue_t *q = g_queues; q; q = q->next) {
+        const int32_t dx = g_cursor.x - q->rests.x, dy = g_cursor.y - q->rests.y;
+
+        if (!q->track) {
+            continue;
+        }
+        if (!w || w->self != q->track || inside == ((q->track_how & TME_NONCLIENT) != 0u)) {
+            const uint64_t who = q->track;
+            const uint32_t how = q->track_how;
+
+            q->track = 0;
+            if (how & TME_LEAVE) {
+                (void)post_to(q, who, (how & TME_NONCLIENT) ? WM_MOUSELEAVE - 1u : WM_MOUSELEAVE, 0, 0);
+            }
+        } else if (dx > REST_PX || dx < -REST_PX || dy > REST_PX || dy < -REST_PX) {
+            q->rests = g_cursor;
+            q->since = uh_now();
+        }
+    }
+}
+
 void user_pointer(uint64_t wnd, int32_t x, int32_t y) {
     post_t *last, **at;
     upoint_t p;
     win_t *w = wnd ? look(wnd) : NULL;
 
     g_under = wnd;
+    g_input_at = uh_now();
     if (!w || !w->q) {
+        followed(NULL, g_cursor);
         return;
     }
     g_cursor = w->q->last_pt = (upoint_t){skin(w).left + x, skin(w).top + y};
     w = mouse_for(&p);
+    followed(w, p);
     if (!w) {
         return;
     }
@@ -2329,6 +2467,7 @@ void user_button(uint32_t code, int down) {
     if (i >= 5u) {
         return;
     }
+    g_input_at = now;
     g_buttons = down ? g_buttons | b[i].mk : g_buttons & ~b[i].mk;
     g_keys[b[i].vk] = (uint8_t)((g_keys[b[i].vk] & 1u) | (down ? 0x80u : 0u));
     w = mouse_for(&p);
@@ -2340,7 +2479,7 @@ void user_button(uint32_t code, int down) {
     if (down) {
         int32_t dx = g_cursor.x - was.at.x, dy = g_cursor.y - was.at.y;
 
-        if (was.wnd == w->self && was.i == i && now - was.time <= 500u && dx > -3 && dx < 3 && dy > -3 && dy < 3) {
+        if (was.wnd == w->self && was.i == i && now - was.time <= g_double && dx > -3 && dx < 3 && dy > -3 && dy < 3) {
             msg += w->cls && (w->cls->c.style & CS_DBLCLKS) ? 2u : 0u;
             was.wnd = 0;         /* a third is a first again */
         } else {
@@ -2357,6 +2496,7 @@ void user_wheel(int32_t delta, int sideways) {
     upoint_t p;
     win_t *w = mouse_for(&p);
 
+    g_input_at = uh_now();
     if (w && delta) {
         (void)post_to(w->q, w->self, sideways ? WM_MOUSEHWHEEL : WM_MOUSEWHEEL,
                       mouse_keys() | (((uint32_t)(sideways ? -delta : delta) & 0xFFFFu) << 16), point_lparam(g_cursor));
@@ -2402,6 +2542,7 @@ void user_key(uint32_t code, int down) {
     if (!vk) {
         return;
     }
+    g_input_at = uh_now();
     before = (g_keys[vk] & 0x80u) != 0u;
     g_keys[vk] = (uint8_t)((g_keys[vk] & 1u) | (down ? 0x80u : 0u));
     to = q ? (q->focus ? q->focus : q->active) : 0u;
@@ -2587,9 +2728,25 @@ static void place_new(ucreate_t *c, int free_place) {
     c->cy = c->cy < 0 ? 0 : c->cy;
 }
 
+/* One that was refused before it was told that it is there. */
+static uint64_t never_was(uint64_t wnd) {
+    win_t *w;
+
+    drop_menus(wnd);
+    uh_lock();
+    if ((w = look(wnd)) != NULL) {
+        free_win(w);
+    }
+    uh_unlock();
+    return 0;
+}
+
+typedef struct { ucreate_t *c; uint64_t after; } ucbtcreate_t;   /* CBT_CREATEWND */
+
 static uint64_t create_window(ucreate_t *c, int wide) {
     win_t *w, *parent = NULL, *owner = NULL;
     uint64_t bar = 0, bar_of = 0;
+    ucbtcreate_t cbt = {c, 0};
     int wide_cls = 0;
     uint32_t err = 0, style = c->style;
     uminmax_t mm;
@@ -2662,6 +2819,9 @@ static uint64_t create_window(ucreate_t *c, int wide) {
         (void)user_menu(wnd, 0, 1, c->menu);
     }
 
+    if (uh_hook(WH_CBT, HCBT_CREATEWND, wnd, (int64_t)(intptr_t)&cbt)) {
+        return never_was(wnd);
+    }
     /* From here its procedure is asked, in Windows' order, and may destroy it at any of these. */
     if ((style & WS_THICKFRAME) || !(style & (WS_POPUP | WS_CHILD))) {
         (void)SendMessageW(wnd, WM_GETMINMAXINFO, 0, (int64_t)(intptr_t)&mm);
@@ -2674,14 +2834,8 @@ static uint64_t create_window(ucreate_t *c, int wide) {
         w->r = w->client = w->normal = r;
     }
     uh_unlock();
-    if (!w || !call_proc(wnd, WM_NCCREATE, 0, (int64_t)(intptr_t)c, wide)) {
-        drop_menus(wnd);
-        uh_lock();
-        if ((w = look(wnd)) != NULL) {
-            free_win(w);
-        }
-        uh_unlock();
-        return 0;
+    if (!w || !call_sent(wnd, WM_NCCREATE, 0, (int64_t)(intptr_t)c, wide, 1)) {
+        return never_was(wnd);
     }
     r = ask_client(wnd, r);
     uh_lock();
@@ -2692,7 +2846,7 @@ static uint64_t create_window(ucreate_t *c, int wide) {
     if (!w) {
         return 0;
     }
-    if (call_proc(wnd, WM_CREATE, 0, (int64_t)(intptr_t)c, wide) == -1) {
+    if (call_sent(wnd, WM_CREATE, 0, (int64_t)(intptr_t)c, wide, 1) == -1) {
         (void)DestroyWindow(wnd);
         return 0;
     }
@@ -2770,6 +2924,7 @@ static void take_away(uint64_t wnd) {
         take_away(child);
     }
     uh_clip_leaves(wnd, 1);
+    uh_caret_gone(wnd);
     (void)SendMessageW(wnd, WM_NCDESTROY, 0, 0);
     drop_menus(wnd);
     uh_lock();
@@ -2797,6 +2952,7 @@ static void take_away(uint64_t wnd) {
         q->focus = q->focus == w->self ? 0u : q->focus;
         q->active = q->active == w->self ? 0u : q->active;
         q->capture = q->capture == w->self ? 0u : q->capture;
+        q->track = q->track == w->self ? 0u : q->track;
         free_win(w);
     }
     uh_unlock();
@@ -2816,6 +2972,10 @@ ubool_t DestroyWindow(uint64_t wnd) {
         return 0;
     }
     wnd = w->self;
+    uh_unlock();
+    if (uh_hook(WH_CBT, HCBT_DESTROYWND, wnd, 0) || !(w = lock_win(wnd))) {
+        return 0;
+    }
     w->destroying = 1;
     visible = (w->style & WS_VISIBLE) != 0u;
     if ((w->style & WS_CHILD) && w->parent && !(w->ex & WS_EX_NOPARENTNOTIFY)) {
@@ -2865,6 +3025,7 @@ void user_thread_gone(void) {
 
     uh_clip_thread_gone();
     uh_lock();
+    uh_hooks_gone(uh_tid());
     q = queue_of(uh_tid());
     if (!q) {
         uh_unlock();
@@ -2911,6 +3072,8 @@ void user_thread_gone(void) {
 
 /* ---- who is in front --------------------------------------------------------------------- */
 
+typedef struct { ubool_t mouse; uint64_t active; } ucbtactive_t;   /* CBTACTIVATESTRUCT */
+
 static uint64_t set_active(uint64_t wnd) {
     uint64_t was = 0;
     queue_t *q;
@@ -2925,7 +3088,12 @@ static uint64_t set_active(uint64_t wnd) {
         return was;
     }
     was = q->active;
-    q->active = wnd;
+    uh_unlock();
+    if (wnd && uh_hook(WH_CBT, HCBT_ACTIVATE, wnd, (int64_t)(intptr_t)&(const ucbtactive_t){0, was})) {
+        return 0;
+    }
+    uh_lock();
+    q->active = !wnd || look(wnd) ? wnd : q->active;
     uh_unlock();
     if (was && user_is_window(was)) {
         (void)SendMessageW(was, WM_NCACTIVATE, 0, (int64_t)wnd);
@@ -2976,6 +3144,9 @@ uint64_t SetFocus(uint64_t wnd) {
     uh_unlock();
     if (was == wnd) {
         return was;
+    }
+    if (wnd && uh_hook(WH_CBT, HCBT_SETFOCUS, wnd, (int64_t)was)) {
+        return 0;
     }
     if (top) {
         (void)set_active(top);
@@ -3234,7 +3405,7 @@ ubool_t MoveWindow(uint64_t wnd, int32_t x, int32_t y, int32_t w, int32_t h, ubo
 ubool_t ShowWindow(uint64_t wnd, int32_t cmd) {
     uint32_t flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER, want;
     win_t *w = lock_win(wnd);
-    int first, was, child;
+    int first, was, child, hooked;
     uminmax_t mm;
     urect_t to;
 
@@ -3255,7 +3426,11 @@ ubool_t ShowWindow(uint64_t wnd, int32_t cmd) {
     }
     to = w->normal;
     min_max(w, &mm);
+    hooked = want != (w->style & (WS_MINIMIZE | WS_MAXIMIZE));
     uh_unlock();
+    if (hooked && uh_hook(WH_CBT, HCBT_MINMAX, wnd, cmd)) {
+        return was;
+    }
     if (cmd == SW_HIDE) {
         if (!was) {
             return 0;
@@ -4141,6 +4316,9 @@ static int64_t def_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int
         }
         return 0;
     case WM_SYSCOMMAND:
+        if (uh_hook(WH_CBT, HCBT_SYSCOMMAND, wp, lp)) {
+            return 0;
+        }
         if ((wp & 0xFFF0u) == 0xF070u || (wp & 0xFFF0u) == 0xF080u) {
             uh_track(wnd, (uint32_t)wp & 0xFu, lp);
             return 0;
@@ -4203,3 +4381,478 @@ static int64_t def_proc(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp, int
 
 int64_t DefWindowProcA(uint64_t w, uint32_t m, uint64_t wp, int64_t lp) { return def_proc(w, m, wp, lp, 0); }
 int64_t DefWindowProcW(uint64_t w, uint32_t m, uint64_t wp, int64_t lp) { return def_proc(w, m, wp, lp, 1); }
+
+/* ---- what a program asks now and then ------------------------------------------------------ */
+
+#define QS_KEY         0x01u
+#define QS_MOUSEMOVE   0x02u
+#define QS_MOUSEBUTTON 0x04u
+#define QS_POSTMESSAGE 0x08u
+#define QS_TIMER       0x10u
+#define QS_PAINT       0x20u
+#define QS_SENDMESSAGE 0x40u
+
+/* What there is for the thread, and how long until the next that only time brings. */
+static uint32_t waiting(const queue_t *q, uint32_t *next) {
+    uint32_t got = (q->sent ? QS_SENDMESSAGE : 0u) | (q->quit ? QS_POSTMESSAGE : 0u), now = uh_now();
+
+    *next = NO_WAIT_END;
+    for (const post_t *p = q->post; p; p = p->next) {
+        const uint32_t m = p->m.msg;
+
+        got |= of_keys(m) ? QS_KEY : !p->top ? QS_POSTMESSAGE : p->mouse == WM_MOUSEMOVE ? QS_MOUSEMOVE : QS_MOUSEBUTTON;
+    }
+    got |= to_paint(look(USER_DESKTOP)->child, q, 0) ? QS_PAINT : 0u;
+    for (const utimer_t *t = q->timers; t; t = t->next) {
+        if ((int32_t)(now - t->due) >= 0) {
+            got |= QS_TIMER;
+        } else if (t->due - now < *next) {
+            *next = t->due - now;
+        }
+    }
+    if (q->held.wnd && g_rate > 0) {
+        if ((int32_t)(now - q->again) >= 0) {
+            got |= QS_KEY;
+        } else if (q->again - now < *next) {
+            *next = q->again - now;
+        }
+    }
+    if (q->track && (q->track_how & TME_HOVER)) {
+        if (now - q->since >= q->rest) {
+            got |= QS_POSTMESSAGE;
+        } else if (q->rest - (now - q->since) < *next) {
+            *next = q->rest - (now - q->since);
+        }
+    }
+    return got;
+}
+
+static uint32_t status(uint32_t mask) {
+    uint32_t got = 0, next;
+    queue_t *q;
+
+    uh_lock();
+    q = my_queue();
+    if (q) {
+        got = waiting(q, &next) & mask;
+    }
+    uh_unlock();
+    return got;
+}
+
+/* What is there and what has come since the last time are the same here. */
+uint32_t GetQueueStatus(uint32_t mask) {
+    const uint32_t got = status(mask & 0x7Fu);
+
+    return got | got << 16;
+}
+ubool_t GetInputState(void) { return status(QS_KEY | QS_MOUSEBUTTON) != 0u; }
+
+#define MWMO_WAITALL 1u
+
+/* One of the handles, or something to read: that one is numbered after the last handle. A
+ * message that was looked at and left counts, as with MWMO_INPUTAVAILABLE. */
+uint32_t MsgWaitForMultipleObjectsEx(uint32_t n, const uint64_t *handles, uint32_t ms, uint32_t mask, uint32_t flags) {
+    const uint32_t start = uh_now();
+    queue_t *q;
+
+    uh_lock();
+    q = my_queue();
+    uh_unlock();
+    if (!q || n > 63u || (n && !handles) || (flags & MWMO_WAITALL)) {   /* for all of them and a message: nobody asks */
+        uh_error(q ? UERR_INVALID_PARAMETER : UERR_NOT_ENOUGH_MEMORY);
+        return WAIT_FAILED_;
+    }
+    uh_idle();
+    for (;;) {
+        uint32_t next, got, r = n ? uh_wait_any(handles, n - 1u, handles[n - 1u], 0) : WAIT_TIMEOUT_, gone = uh_now() - start;
+
+        if (r != WAIT_TIMEOUT_) {
+            return r;
+        }
+        uh_lock();
+        got = waiting(q, &next);
+        uh_unlock();
+        if (got & mask) {
+            return n;
+        }
+        if (ms != NO_WAIT_END) {
+            if (gone >= ms) {
+                return WAIT_TIMEOUT_;
+            }
+            next = ms - gone < next ? ms - gone : next;
+        }
+        r = uh_wait_any(handles, n, q->ev, next);
+        if (r < n || r == WAIT_FAILED_ || (r >= 0x80u && r != WAIT_TIMEOUT_)) {
+            return r;
+        }
+    }
+}
+
+uint32_t MsgWaitForMultipleObjects(uint32_t n, const uint64_t *handles, ubool_t all, uint32_t ms, uint32_t mask) {
+    return MsgWaitForMultipleObjectsEx(n, handles, ms, mask, all ? MWMO_WAITALL : 0u);
+}
+
+uint32_t GetMessagePos(void) {
+    uint32_t at = 0;
+    queue_t *q;
+
+    uh_lock();
+    q = queue_of(uh_tid());
+    if (q) {
+        at = (uint32_t)point_lparam(q->last_at);
+    }
+    uh_unlock();
+    return at;
+}
+
+static int64_t extra_info(int set, int64_t to) {
+    int64_t was = 0;
+    queue_t *q;
+
+    uh_lock();
+    q = my_queue();
+    if (q) {
+        was = q->extra;
+        q->extra = set ? to : was;
+    }
+    uh_unlock();
+    return was;
+}
+int64_t GetMessageExtraInfo(void) { return extra_info(0, 0); }
+int64_t SetMessageExtraInfo(int64_t to) { return extra_info(1, to); }
+
+typedef struct { uint32_t size, flags; uint64_t wnd; uint32_t rest; } utrack_t;   /* TRACKMOUSEEVENT */
+
+/* Of a window the pointer is not in, the leaving is told at once. */
+ubool_t TrackMouseEvent(utrack_t *t) {
+    upoint_t p;
+    win_t *w;
+
+    if (!t || t->size != sizeof(*t)) {
+        uh_error(UERR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (t->flags & TME_QUERY) {
+        queue_t *q;
+
+        uh_lock();
+        q = my_queue();
+        *t = q ? (utrack_t){sizeof(*t), q->track ? q->track_how : 0u, q->track, q->track ? q->rest : 0u} : *t;
+        uh_unlock();
+        return q != NULL;
+    }
+    w = lock_win(t->wnd);
+    if (!w || !w->q) {
+        if (w) {
+            uh_unlock();
+        }
+        return 0;
+    }
+    if (t->flags & TME_CANCEL) {
+        if (w->q->track == w->self) {
+            w->q->track_how &= ~(t->flags & (TME_HOVER | TME_LEAVE));
+            w->q->track = (w->q->track_how & (TME_HOVER | TME_LEAVE)) ? w->self : 0u;
+        }
+        uh_unlock();
+        return 1;
+    }
+    w->q->track = w->self;
+    w->q->track_how = t->flags & (TME_HOVER | TME_LEAVE | TME_NONCLIENT);
+    w->q->rest = t->rest == TME_DEFAULT || !t->rest ? REST_MS : t->rest;
+    w->q->rests = g_cursor;
+    w->q->since = uh_now();
+    w = mouse_for(&p);
+    followed(w, p);
+    uh_unlock();
+    return 1;
+}
+
+uint32_t GetDoubleClickTime(void) { return g_double; }
+ubool_t SetDoubleClickTime(uint32_t ms) {
+    uh_lock();
+    g_double = !ms ? 500u : ms > 5000u ? 5000u : ms;
+    uh_unlock();
+    return 1;
+}
+
+ubool_t GetLastInputInfo(uint32_t *to) {
+    if (!to || to[0] != 8u) {
+        uh_error(UERR_INVALID_PARAMETER);
+        return 0;
+    }
+    uh_lock();
+    to[1] = g_input_at;
+    uh_unlock();
+    return 1;
+}
+
+/* The window on top at a place on the screen, whose client area it is then in. Under the lock. */
+static win_t *top_at(upoint_t at, upoint_t *in) {
+    for (win_t *w = look(USER_DESKTOP)->child; w; w = w->next) {
+        if ((w->style & (WS_VISIBLE | WS_DISABLED | WS_MINIMIZE)) == WS_VISIBLE && at.x >= w->r.left && at.x < w->r.right &&
+            at.y >= w->r.top && at.y < w->r.bottom) {
+            *in = (upoint_t){at.x - w->client.left, at.y - w->client.top};
+            return w;
+        }
+    }
+    return NULL;
+}
+
+uint64_t WindowFromPoint(upoint_t at) {
+    uint64_t wnd;
+    upoint_t in;
+    win_t *w;
+
+    uh_lock();
+    w = top_at(at, &in);
+    wnd = w ? under(w, &in)->self : 0u;
+    uh_unlock();
+    return wnd;
+}
+
+/* One of its own children there, of those that are not to be skipped, or itself. */
+uint64_t ChildWindowFromPointEx(uint64_t parent, upoint_t p, uint32_t skip) {
+    win_t *w = lock_win(parent), *c;
+
+    if (!w) {
+        return 0;
+    }
+    parent = p.x >= 0 && p.y >= 0 && p.x < w->client.right - w->client.left && p.y < w->client.bottom - w->client.top ? w->self : 0u;
+    for (c = w->child; c && parent; c = c->next) {
+        if (p.x >= c->r.left && p.x < c->r.right && p.y >= c->r.top && p.y < c->r.bottom && !((skip & 1u) && !(c->style & WS_VISIBLE)) &&
+            !((skip & 2u) && (c->style & WS_DISABLED)) && !((skip & 4u) && (c->ex & 0x20u /* WS_EX_TRANSPARENT */))) {
+            parent = c->self;
+            break;
+        }
+    }
+    uh_unlock();
+    return parent;
+}
+uint64_t ChildWindowFromPoint(uint64_t parent, upoint_t p) { return ChildWindowFromPointEx(parent, p, 0); }
+uint64_t RealChildWindowFromPoint(uint64_t parent, upoint_t p) { return ChildWindowFromPointEx(parent, p, 5); }
+
+uint64_t GetTopWindow(uint64_t wnd) { return GetWindow(wnd ? wnd : USER_DESKTOP, 5); }
+
+/* Of a window and what it owns, the one that was worked with last. */
+uint64_t GetLastActivePopup(uint64_t wnd) {
+    win_t *w = lock_win(wnd), *up;
+
+    if (!w) {
+        return 0;
+    }
+    wnd = w->self;
+    for (up = w->q ? look(w->q->active) : NULL; up; up = up->owner) {
+        if (up == w) {
+            wnd = w->q->active;
+            break;
+        }
+    }
+    uh_unlock();
+    return wnd;
+}
+
+typedef struct { uint32_t size, flags, show; upoint_t min, max; urect_t normal; } uplacement_t;   /* WINDOWPLACEMENT */
+
+ubool_t GetWindowPlacement(uint64_t wnd, uplacement_t *p) {
+    win_t *w;
+
+    if (!p || p->size != sizeof(*p)) {
+        uh_error(UERR_INVALID_PARAMETER);
+        return 0;
+    }
+    w = lock_win(wnd);
+    if (!w) {
+        return 0;
+    }
+    *p = (uplacement_t){sizeof(*p), 0, (w->style & WS_MINIMIZE) ? 2u : (w->style & WS_MAXIMIZE) ? 3u : 1u, {-1, -1}, {-1, -1}, w->normal};
+    uh_unlock();
+    return 1;
+}
+
+ubool_t SetWindowPlacement(uint64_t wnd, const uplacement_t *p) {
+    win_t *w;
+    int as_is;
+
+    if (!p || p->size != sizeof(*p)) {
+        uh_error(UERR_INVALID_PARAMETER);
+        return 0;
+    }
+    w = lock_win(wnd);
+    if (!w) {
+        return 0;
+    }
+    w->normal = p->normal;           /* where it goes back to, now or later */
+    as_is = !(w->style & (WS_MINIMIZE | WS_MAXIMIZE));
+    uh_unlock();
+    if (as_is) {
+        (void)SetWindowPos(wnd, 0, p->normal.left, p->normal.top, p->normal.right - p->normal.left, p->normal.bottom - p->normal.top,
+                           SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    (void)ShowWindow(wnd, (int32_t)p->show);
+    return 1;
+}
+
+typedef struct { uint32_t size; urect_t window, client; uint32_t style, ex, active, border_x, border_y; uint16_t atom, version; } uwininfo_t;
+
+ubool_t GetWindowInfo(uint64_t wnd, uwininfo_t *to) {
+    win_t *w = to ? lock_win(wnd) : NULL;
+    upoint_t o, c;
+
+    if (!w) {
+        return 0;
+    }
+    o = origin(w, 0);
+    c = origin(w, 1);
+    *to = (uwininfo_t){sizeof(*to), {o.x, o.y, o.x + w->r.right - w->r.left, o.y + w->r.bottom - w->r.top},
+                       {c.x, c.y, c.x + w->client.right - w->client.left, c.y + w->client.bottom - w->client.top}, w->style, w->ex,
+                       w->q && w->q->active == w->self, (uint32_t)(c.x - o.x), (uint32_t)(c.x - o.x), w->cls ? w->cls->atom : 0u, 0x0A00u};
+    uh_unlock();
+    return 1;
+}
+
+typedef struct { uint32_t size, flags; uint64_t active, focus, capture, menu, moved, caret; urect_t at; } uguithread_t;   /* GUITHREADINFO */
+_Static_assert(sizeof(utrack_t) == 24 && sizeof(uplacement_t) == 44 && sizeof(uwininfo_t) == 60 && sizeof(uguithread_t) == 72 &&
+                   sizeof(umousehook_t) == 40 && sizeof(ucwp_t) == 32 && sizeof(ucwpret_t) == 40, "Windows' layouts");
+
+ubool_t GetGUIThreadInfo(uint32_t tid, uguithread_t *to) {
+    queue_t *q;
+
+    if (!to || to->size != sizeof(*to)) {
+        uh_error(UERR_INVALID_PARAMETER);
+        return 0;
+    }
+    uh_lock();
+    for (q = g_queues; q && (tid ? q->tid != tid : !q->active); q = q->next) {   /* 0: whoever is in front */
+    }
+    if (q) {
+        *to = (uguithread_t){sizeof(*to), 0, q->active, q->focus, q->capture, 0, 0, 0, {0, 0, 0, 0}};
+    }
+    uh_unlock();
+    if (!q) {
+        uh_error(UERR_INVALID_PARAMETER);
+    }
+    return q != NULL;
+}
+
+/* ---- input a program makes ------------------------------------------------------------------- */
+
+typedef struct {                     /* INPUT: a mouse's, and a key's in the same place */
+    uint32_t type, pad;
+    union {
+        struct { int32_t dx, dy, data; uint32_t flags, time; uint64_t extra; } mouse;
+        struct { uint16_t vk, scan; uint32_t flags, time; uint64_t extra; } key;
+    } u;
+} uinput_t;
+_Static_assert(sizeof(uinput_t) == 40, "INPUT");
+
+/* Linux's number of a key, from Windows': a side where both have one name is the left. */
+static uint32_t code_of(const uinput_t *in) {
+    static const uint8_t sides[6] = {42, 54, 29, 97, 56, 100};
+    const uint32_t vk = in->u.key.vk, far = (in->u.key.flags & 1u) << 8;
+    uint32_t scan;
+
+    if (!(in->u.key.flags & 8u) && vk >= 0xA0u && vk <= 0xA5u) {
+        return sides[vk - 0xA0u];
+    }
+    for (uint32_t num = 0; num < 2u; num++) {   /* the digits beside are keys only with Num Lock */
+        for (uint32_t code = 1; code < 128u; code++) {
+            const uint32_t is = key_of(code, &scan, (int)num);
+
+            if (is && ((in->u.key.flags & 8u) ? scan == (in->u.key.scan | far) : is == vk && (!far || scan > 0xFFu || vk < 0x21u))) {
+                return code;
+            }
+        }
+    }
+    return 0;
+}
+
+static void key_sent(const uinput_t *in) {
+    const win_t *w = look(g_keyed);
+    queue_t *q = w ? w->q : NULL;
+    uint32_t code;
+
+    if (in->u.key.flags & 4u) {      /* a character of no key */
+        if (q && !(in->u.key.flags & 2u)) {
+            (void)post_to(q, q->focus ? q->focus : q->active, WM_CHAR, in->u.key.scan, 1);
+        }
+        return;
+    }
+    code = code_of(in);
+    if (code) {
+        user_key(code, !(in->u.key.flags & 2u));
+        if (q) {
+            q->held.wnd = 0;         /* nobody holds it down */
+        }
+    }
+}
+
+static void mouse_sent(const uinput_t *in) {
+    static const struct { uint32_t flag, button; int down; } b[6] = {{2, 0x110, 1}, {4, 0x110, 0}, {8, 0x111, 1}, {0x10, 0x111, 0}, {0x20, 0x112, 1}, {0x40, 0x112, 0}};
+    const uint32_t f = in->u.mouse.flags;
+
+    if (f & 1u) {                    /* the picture of the pointer is the compositor's, and stays where it is */
+        upoint_t at = {g_cursor.x + in->u.mouse.dx, g_cursor.y + in->u.mouse.dy}, inside;
+        const win_t *w;
+
+        if (f & 0x8000u) {
+            at = (upoint_t){(int32_t)((int64_t)in->u.mouse.dx * g_size.x / 65536), (int32_t)((int64_t)in->u.mouse.dy * g_size.y / 65536)};
+        }
+        w = top_at(at, &inside);
+        if (w) {
+            user_pointer(w->self, at.x - skin(w).left, at.y - skin(w).top);
+        }
+    }
+    for (uint32_t i = 0; i < 6u; i++) {
+        if (f & b[i].flag) {
+            user_button(b[i].button, b[i].down);
+        }
+    }
+    if (f & 0x180u) {
+        user_button(in->u.mouse.data == 2 ? 0x114u : 0x113u, (f & 0x80u) != 0u);
+    }
+    if (f & 0x1800u) {
+        user_wheel((f & 0x1000u) ? -in->u.mouse.data : in->u.mouse.data, (f & 0x1000u) != 0u);
+    }
+}
+
+/* To this program's own windows: another's are not a program's to type into here. */
+uint32_t SendInput(uint32_t n, const uinput_t *in, int32_t size) {
+    uint32_t i;
+
+    if (!n || !in || size != (int32_t)sizeof(*in)) {
+        uh_error(UERR_INVALID_PARAMETER);
+        return 0;
+    }
+    uh_lock();
+    for (i = 0; i < n && in[i].type <= 1u; i++) {
+        if (in[i].type) {
+            key_sent(&in[i]);
+        } else {
+            mouse_sent(&in[i]);
+        }
+    }
+    uh_unlock();
+    return i;
+}
+
+void keybd_event(uint8_t vk, uint8_t scan, uint32_t flags, uint64_t extra) {
+    uinput_t in = {.type = 1};
+
+    in.u.key.vk = vk;
+    in.u.key.scan = scan;
+    in.u.key.flags = flags & 3u;
+    in.u.key.extra = extra;
+    (void)SendInput(1, &in, sizeof(in));
+}
+
+void mouse_event(uint32_t flags, int32_t dx, int32_t dy, int32_t data, uint64_t extra) {
+    uinput_t in = {.type = 0};
+
+    in.u.mouse.dx = dx;
+    in.u.mouse.dy = dy;
+    in.u.mouse.data = data;
+    in.u.mouse.flags = flags;
+    in.u.mouse.extra = extra;
+    (void)SendInput(1, &in, sizeof(in));
+}

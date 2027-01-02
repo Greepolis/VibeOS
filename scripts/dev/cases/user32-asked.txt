@@ -1,0 +1,136 @@
+# What a program asks now and then (the end of user/win/user32/window.c,
+# docs/abi/windows.md W9 step 5), broken; caught by the host test vibeos-dialog-host.
+#
+# Target source: user/win/user32/window.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/window.c scripts/dev/cases/user32-asked.txt
+
+### a window is made though the hook said no
+--- old
+    if (uh_hook(WH_CBT, HCBT_CREATEWND, wnd, (int64_t)(intptr_t)&cbt)) {
++++ new
+    if (uh_hook(WH_CBT, HCBT_CREATEWND, wnd, (int64_t)(intptr_t)&cbt) && !wnd) {
+
+### and ended
+--- old
+    if (uh_hook(WH_CBT, HCBT_DESTROYWND, wnd, 0) ||
++++ new
+    if ((uh_hook(WH_CBT, HCBT_DESTROYWND, wnd, 0) && !wnd) ||
+
+### in front though the hook said no
+--- old
+(int64_t)(intptr_t)&(const ucbtactive_t){0, was})) {
++++ new
+(int64_t)(intptr_t)&(const ucbtactive_t){0, was}) && !q) {
+
+### the focus though the hook said no
+--- old
+    if (wnd && uh_hook(WH_CBT, HCBT_SETFOCUS, wnd, (int64_t)was)) {
++++ new
+    if (wnd && uh_hook(WH_CBT, HCBT_SETFOCUS, wnd, (int64_t)was) && !q) {
+
+### a key that was stopped is seen
+--- old
+    } while (got > 0 && stopped(m, remove));
++++ new
+    } while (got > 0 && stopped(m, remove) && !m);
+
+### one only looked at stays
+--- old
+    if (!remove) {
+        uh_lock();
++++ new
+    if (remove) {
+        uh_lock();
+
+### what is posted is seen too
+--- old
+    r = call_proc(m->wnd, m->msg, m->wp, m->lp, wide);
++++ new
+    r = call_sent(m->wnd, m->msg, m->wp, m->lp, wide, 1);
+
+### nobody hears that the pointer left
+--- old
+            if (how & TME_LEAVE) {
++++ new
+            if (how & TME_QUERY) {
+
+### it has left at every move
+--- old
+        if (!w || w->self != q->track ||
++++ new
+        if (w ||
+
+### it rests though it moves
+--- old
+            q->rests = g_cursor;
+            q->since = uh_now();
++++ new
+            q->rests = g_cursor;
+
+### it is told over and over that it rests
+--- old
+        q->track_how &= ~TME_HOVER;
++++ new
+        q->since = m->time;
+
+### a wait does not end for a message
+--- old
+        if (got & mask) {
++++ new
+        if (got & mask & 0x10u) {
+
+### a wait ends for any message
+--- old
+        if (got & mask) {
++++ new
+        if (got | (mask & 0u)) {
+
+### a wait does not know of the timer
+--- old
+        r = uh_wait_any(handles, n, q->ev, next);
++++ new
+        r = uh_wait_any(handles, n, q->ev, ms);
+
+### an arrow is always the one far off
+--- old
+    for (uint32_t num = 0; num < 2u; num++) {
++++ new
+    for (uint32_t num = 1; num < 2u; num++) {
+
+### a place on the screen is in pixels
+--- old
+        if (f & 0x8000u) {
++++ new
+        if (f & 0x80000u) {
+
+### one that is off is found
+--- old
+!(c->style & WS_DISABLED) && !c->through && p->x
++++ new
+!c->through && p->x
+
+### a child that is skipped is found
+--- old
+!((skip & 1u) && !(c->style & WS_VISIBLE))
++++ new
+1
+
+### what it owns is not counted
+--- old
+    for (up = w->q ? look(w->q->active) : NULL; up; up = up->owner) {
++++ new
+    for (up = w->q ? look(w->q->active) : NULL; up == w; up = up->owner) {
+
+### where it goes back to is forgotten
+--- old
+    w->normal = p->normal;           /* where it goes back to, now or later */
++++ new
+    (void)0;
+
+### it stays where it is
+--- old
+    if (as_is) {
+        (void)SetWindowPos(
++++ new
+    if (!as_is) {
+        (void)SetWindowPos(

@@ -1,0 +1,100 @@
+# user32's small calls (user/win/user32/misc.c,
+# docs/abi/windows.md W9 step 5), broken; caught by the host test vibeos-dialog-host.
+#
+# Target source: user/win/user32/misc.c
+# Run: SABOTAGE_VERIFY="bash scripts/dev/verify-window.sh dialog" python3 scripts/dev/sabotage.py user/win/user32/misc.c scripts/dev/cases/user32-misc.txt
+
+### a raised edge is lit from below
+--- old
+one : up ? 21 : 20);
++++ new
+one : up ? 22 : 20);
+
+### an edge changes what it was given, unasked
+--- old
+    if (how & BF_ADJUST) {
++++ new
+    if (how) {
+
+### every arrow points up
+--- old
+        const int32_t at = what == G_UP || what == G_LEFT ? i - n / 2 : n / 2 - i;
++++ new
+        const int32_t at = i - n / 2;
+
+### a tick nobody asked for
+--- old
+    if (on) {
+        glyph(dc, &in, G_TICK
++++ new
+    if (1) {
+        glyph(dc, &in, G_TICK
+
+### a tab is counted from the edge
+--- old
+            at = from + next_tab(at - from, count, tabs, eight);
++++ new
+            at = x + next_tab(at - x, count, tabs, eight + 0 * from);
+
+### a strip with a corner is taken off
+--- old
+        if (both.top == r.top && both.bottom == r.bottom) {
++++ new
+        if (both.top == r.top || both.bottom == r.bottom) {
+
+### one piece of two makes the whole good
+--- old
+GetRgnBox(rgn, &r) == SIMPLEREGION ?
++++ new
+GetRgnBox(rgn, &r) >= SIMPLEREGION ?
+
+### what was moved is to be drawn again
+--- old
+    (void)SubtractRect(&from, &from, &to);
++++ new
+    (void)0;
+
+### windows move as they are written down
+--- old
+    l->p[l->n++] = (place_t){
++++ new
+    (void)SetWindowPos(wnd, after, x, y, w, high, flags);
+    l->p[l->n++] = (place_t){
+
+### more windows than there was room for are lost
+--- old
+        for (uint32_t i = 0; i < l->n; i++) {
+            p[i] = l->p[i];
+        }
++++ new
+        l->n = 0;
+
+### the side of a key is told though not asked
+--- old
+    if (either && 
++++ new
+    if (!either && 
+
+### a name longer than there is room for
+--- old
+ && n < cap - 1; n++) {
++++ new
+ && n < cap; n++) {
+
+### the DOS set is a place out
+--- old
+            return (char)(0x80u + i);
++++ new
+            return (char)(0x81u + i);
+
+### half a name is enough
+--- old
+    if (!size || cap < size || !to) {
++++ new
+    if (!size || (cap < size && !need) || !to) {
+
+### every pull is one, however short
+--- old
+            if (dx > 4 || dx < -4 || dy > 4 || dy < -4) {
++++ new
+            if (dx || dy) {

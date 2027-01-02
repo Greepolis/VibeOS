@@ -12,6 +12,7 @@ typedef int32_t ubool_t;
 typedef int64_t (*wndproc_t)(uint64_t wnd, uint32_t msg, uint64_t wp, int64_t lp);
 typedef void (*timerproc_t)(uint64_t wnd, uint32_t msg, uint64_t id, uint32_t time);
 typedef ubool_t (*enumproc_t)(uint64_t wnd, int64_t lp);
+typedef int64_t (*hookproc_t)(int32_t code, uint64_t wp, int64_t lp);
 
 typedef struct { int32_t left, top, right, bottom; } urect_t;
 typedef struct { int32_t x, y; } upoint_t;
@@ -148,6 +149,8 @@ _Static_assert(sizeof(uclass_t) == 72 && sizeof(uclassex_t) == 80 && sizeof(umsg
 #define WM_LBUTTONDOWN       0x0201u
 #define WM_MOUSEWHEEL        0x020Au
 #define WM_MOUSEHWHEEL       0x020Eu
+#define WM_MOUSEHOVER        0x02A1u
+#define WM_MOUSELEAVE        0x02A3u
 #define CS_DBLCLKS           0x0008u
 #define WS_CLIPCHILDREN      0x02000000u
 #define WM_USER              0x0400u
@@ -208,6 +211,11 @@ uint64_t uh_event(void);             /* an auto-reset event, 0 when there is non
 void uh_event_close(uint64_t ev);
 void uh_wake(uint64_t ev);
 void uh_wait(uint64_t ev, uint32_t ms);   /* until woken or ms have passed; ~0 is for ever */
+/* Until one of the `n` handles is there, whose number it answers, or the event, which is `n`;
+ * WAIT_TIMEOUT_ when ms have passed, WAIT_FAILED_ when one of them cannot be waited for. */
+#define WAIT_TIMEOUT_ 0x102u
+#define WAIT_FAILED_  0xFFFFFFFFu
+uint32_t uh_wait_any(const uint64_t *h, uint32_t n, uint64_t ev, uint32_t ms);
 void uh_error(uint32_t e);
 int uh_thread(void (*run)(void *), void *arg);       /* 1 when it was begun */
 uint32_t uh_read(uint64_t h, void *b, uint32_t n);   /* of a pipe: 0 is the end, or that it is broken */
@@ -222,6 +230,7 @@ int uh_erase(uint64_t wnd, uint64_t dc, uint64_t brush);   /* the client area, w
 uint64_t uh_ctlcolor(uint32_t msg, uint64_t dc);   /* what DefWindowProc says of a control's colours */
 void user_popup(uint64_t wnd, const urect_t *around, int right);   /* before it is shown: what it stands below, or on the right of */
 void uh_caret(uint64_t wnd, int on); /* out of the way while that is painted, and back */
+void uh_caret_gone(uint64_t wnd);    /* the window is going, and the caret in it */
 void uh_frame(uint64_t wnd);         /* its border and its scroll bars, drawn */
 void uh_track(uint64_t wnd, uint32_t hit, int64_t lp);   /* pressed on a scroll bar: until it is let go */
 void uh_screen_size(int32_t w, int32_t h);
@@ -279,6 +288,26 @@ int uh_menu_on(void);
 uint32_t user_bars(uint64_t wnd, urect_t *client, urect_t bar[2]);   /* in the window's coordinates; which there are */
 int user_restyle(uint64_t wnd, uint32_t bits, uint32_t on);          /* unannounced; whether that changed anything */
 void user_drawn(uint64_t wnd, void *canvas, int keep);   /* show it, and give the picture back */
+
+/* hook.c: the first of that kind asked, which asks the others; 0 when there is none. Not with
+ * the lock held, but for the last. */
+#define WH_MSGFILTER      (-1)
+#define WH_KEYBOARD       2
+#define WH_GETMESSAGE     3
+#define WH_CALLWNDPROC    4
+#define WH_CBT            5
+#define WH_SYSMSGFILTER   6
+#define WH_MOUSE          7
+#define WH_CALLWNDPROCRET 12
+#define HCBT_MINMAX       1
+#define HCBT_CREATEWND    3
+#define HCBT_DESTROYWND   4
+#define HCBT_ACTIVATE     5
+#define HCBT_SYSCOMMAND   8
+#define HCBT_SETFOCUS     9
+int64_t uh_hook(int32_t kind, int32_t code, uint64_t wp, int64_t lp);
+ubool_t CallMsgFilterW(umsg_t *m, int32_t code);
+void uh_hooks_gone(uint32_t tid);
 
 /* icon.c: Windows' own cursors are this and their number. */
 #define OWN_CURSOR 0x10000u

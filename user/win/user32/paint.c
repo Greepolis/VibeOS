@@ -130,7 +130,7 @@ void uh_screen_size(int32_t w, int32_t h) { vibeos_gdi_screen(w, h); }
 #define DSTINVERT 0x00550009u
 
 /* Windows 10's, as it comes: COLOR_SCROLLBAR to COLOR_MENUBAR. */
-static const uint32_t g_colours[31] = {
+static uint32_t g_colours[31] = {
     0xC8C8C8, 0x000000, 0xD1B499, 0xDBCDBF, 0xF0F0F0, 0xFFFFFF, 0x646464, 0x000000, 0x000000, 0x000000, 0xB4B4B4,
     0xFCF7F4, 0xABABAB, 0xD77800, 0xFFFFFF, 0xF0F0F0, 0xA0A0A0, 0x6D6D6D, 0x000000, 0x000000, 0xFFFFFF, 0x696969,
     0xE3E3E3, 0x000000, 0xE1FFFF, 0x000000, 0xCC6600, 0xEAD1B9, 0xF2E4D7, 0xFF9933, 0xF0F0F0};
@@ -151,6 +151,23 @@ uint64_t GetSysColorBrush(int32_t i) {
     b = g_brushes[i];
     uh_unlock();
     return b;
+}
+
+/* For this program only, as the system parameters are (WO-101). */
+ubool_t SetSysColors(int32_t n, const int32_t *which, const uint32_t *colour) {
+    if (n < 0 || (n && (!which || !colour))) {
+        uh_error(UERR_INVALID_PARAMETER);
+        return 0;
+    }
+    uh_lock();
+    for (int32_t i = 0; i < n; i++) {
+        if (which[i] >= 0 && which[i] < 31) {   /* the brush may be in use: a program that kept it has the old colour */
+            g_colours[which[i]] = colour[i] & 0xFFFFFFu;
+            g_brushes[which[i]] = 0;
+        }
+    }
+    uh_unlock();
+    return 1;
 }
 
 /* A brush may be a colour's number and one. */

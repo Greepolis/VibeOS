@@ -32,3 +32,11 @@
         (void)hide(wnd, on ? -1 : 1);
 +++ new
         (void)on;
+
+### it blinks on when its window is gone
+--- old
+    if (wnd && wnd == g_caret.wnd) {
+        (void)DestroyCaret();
++++ new
+    if (!wnd) {
+        (void)DestroyCaret();

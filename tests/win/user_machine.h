@@ -88,6 +88,30 @@ void uh_wait(uint64_t ev, uint32_t ms) {
     }
 }
 void uh_error(uint32_t e) { g_err = e; }
+uint32_t uh_wait_any(const uint64_t *h, uint32_t n, uint64_t ev, uint32_t ms) {
+    const uint32_t start = uh_now();
+
+    do {
+        for (uint32_t i = 0; i <= n; i++) {
+            event_t *e = (event_t *)(uintptr_t)(i < n ? h[i] : ev);
+            int set;
+
+            pthread_mutex_lock(&e->m);
+            set = e->set;
+            e->set = 0;
+            pthread_mutex_unlock(&e->m);
+            if (set) {
+                return i;
+            }
+        }
+        usleep(500);
+        if (uh_now() - start > 5000u) {
+            printf("FAIL: a wait for any that nobody ended\n");
+            exit(1);
+        }
+    } while (uh_now() - start < ms);
+    return WAIT_TIMEOUT_;
+}
 
 /* Threads, pipes, and the memory a program gives away, which knows its size. */
 typedef struct { void (*run)(void *); void *arg; } begun_t;
