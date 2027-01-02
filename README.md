@@ -175,8 +175,8 @@ open is gathered in [docs/open-items.md](docs/open-items.md).
 - **The desktop**: Xfce runs from login to logout. What is left is a released
   image that carries it. KDE Plasma and GNOME come later
 - **Windows' window system**: `user32` and `gdi32` as clients of the same
-  compositor. Icons, cursors and TrueType fonts are there too; the smaller calls
-  programs still miss are next
+  compositor. The planned parts are there; what is left is what real programs
+  still miss
   ([windows.md](docs/abi/windows.md), W9)
 
 ## Build and Test

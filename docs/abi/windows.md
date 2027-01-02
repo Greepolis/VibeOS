@@ -1600,3 +1600,28 @@ and curves; the stock fonts stay the system's own.
 
 The cases are `gdi32-ttf.txt`, `gdi32-fonts.txt` and `gdi32-fontinfo.txt`. In the guest, desk.exe
 writes in "Arial" and checks that it is a TrueType font whose letters have widths of their own.
+
+### Hooks and the small calls (step 5, its last part, 2027-01-02)
+
+- **`hook.c`**: SetWindowsHookEx and CallNextHookEx, for the program's own threads. A hook is asked
+  before a window is made, ended, sized, put in front or given the keyboard, and may say no; it sees
+  messages sent, messages taken, keys and the mouse, and may stop the last two. The newest is asked
+  first, without the lock, and one may take itself off while it runs.
+- **Waiting** (the end of `window.c`): MsgWaitForMultipleObjects waits for a handle or a message,
+  whichever is first. GetQueueStatus says what is there, TrackMouseEvent when the pointer rests or
+  leaves, SendInput types and clicks within the program.
+- **`misc.c`**: the edges and boxes controls are drawn with, text with tabs, regions to draw again,
+  windows moved together, the names of keys, the DOS character set.
+- Calls whose subject does not exist here answer as Windows does when there is nothing to do:
+  a hot key cannot be registered, a window has no region.
+
+A caret blinked on after its window was destroyed, and woke the program twice a second; the test of
+the wait found it.
+
+What is not as Windows: hooks and made input reach no other program, and the kinds that exist for
+that (WH_KEYBOARD_LL and the rest) are refused; a wait for *all* handles and a message is refused;
+DrawState, GrayString, DrawCaption, LockWindowUpdate, SendMessageCallback, AttachThreadInput,
+UpdateLayeredWindow, PrintWindow, and the cascading and tiling of windows are missing.
+
+The cases are `user32-hook.txt`, `user32-misc.txt` and `user32-asked.txt`. In the guest, desk.exe
+makes a window through a hook and waits for an event, for nothing and for a timer.

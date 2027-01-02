@@ -26,11 +26,10 @@ failure, observability) kept as the bar.
 
 1. **Windows' window system** - user32 as a client of that compositor, as
    Wine's Wayland driver is, and gdi32 drawing into shared buffers. Plan: W9
-   of [windows.md](abi/windows.md), five steps; the first three are done
-   (2027-01-01): a Windows program has its window on the desktop. So is
-   the fourth (2027-01-02): controls, dialogs, menus and the clipboard. Of the fifth,
-   cursors, icons, monitors and TrueType fonts are done (2027-01-02); the smaller calls
-   programs still miss are next. Then release alpha 2 (user, 2027-01-02). Open items
+   of [windows.md](abi/windows.md), five steps, all done
+   (2027-01-02): a Windows program has its window on the desktop, with controls, dialogs,
+   menus, the clipboard, icons, TrueType fonts and hooks of its own. What is left is to try
+   real programs and add what they miss. Release alpha 2 comes here (user, 2027-01-02). Open items
    WO-101, WO-103 to WO-105, WO-130 to WO-132.
 2. **KDE Plasma and GNOME** (DE4, DE5), each on what the one before left.
 - **The old name inside the code** (user, 2026-12-31). Nothing a user sees says VibeOS any
