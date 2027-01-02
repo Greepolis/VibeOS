@@ -65,7 +65,8 @@ OVF_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
         <vssd:ElementName>Virtual Hardware Family</vssd:ElementName>
         <vssd:InstanceID>0</vssd:InstanceID>
         <vssd:VirtualSystemIdentifier>{name}</vssd:VirtualSystemIdentifier>
-        <vssd:VirtualSystemType>virtualbox-2.2</vssd:VirtualSystemType>
+        <!-- Both, or VMware refuses the file: "Unsupported hardware family". -->
+        <vssd:VirtualSystemType>virtualbox-2.2 vmx-14</vssd:VirtualSystemType>
       </System>
       <Item>
         <rasd:Caption>{cpus} virtual CPU</rasd:Caption>
@@ -109,7 +110,9 @@ OVF_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
         <rasd:Connection>NAT</rasd:Connection>
         <rasd:ElementName>Ethernet adapter on 'NAT'</rasd:ElementName>
         <rasd:InstanceID>5</rasd:InstanceID>
-        <rasd:ResourceSubType>virtio</rasd:ResourceSubType>
+        <!-- VMware's: it refuses the file for any it does not know. VirtualBox takes
+             its own from the section below. -->
+        <rasd:ResourceSubType>VmxNet3</rasd:ResourceSubType>
         <rasd:ResourceType>10</rasd:ResourceType>
       </Item>
       <!-- VMware reads the firmware setting from here. Without it the guest
@@ -130,7 +133,7 @@ OVF_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
           <Order position="1" device="HardDisk"/>
         </Boot>
         <!-- VirtualBox takes the adapter from here too. With none here it
-             ignored the virtio Item above and gave the machine an Am79C973,
+             ignored the Item above, virtio then, and gave the machine an Am79C973,
              which Giano OS has no driver for. This is what the .vbox holds after
              "modifyvm nictype1 virtio". -->
         <Network>
@@ -225,6 +228,23 @@ def vmx(text):
     return "".join("|%02X" % ord(c) if c in '|"' or c < " " else c for c in text)
 
 
+def end_stream(path):
+    """One empty sector ends a streamOptimized disk, and qemu-img goes on with empty ones
+    to the next 64 KB. VMware reads to the first and takes the digest of that much, so
+    it said the disk "does not match manifest" and refused the whole .ova (M-433)."""
+    with open(path, "r+b") as fp:
+        end = fp.seek(0, os.SEEK_END)
+        if end % 512:
+            raise RuntimeError(f"{path} is not whole sectors")
+        back = min(end, 1 << 20)
+        fp.seek(end - back)
+        tail = fp.read(back)
+        data = (len(tail.rstrip(b"\0")) + 511) // 512 * 512
+        if data == 0 or back - data < 512:
+            raise RuntimeError(f"{path} has no end-of-stream marker")
+        fp.truncate(end - back + data + 512)
+
+
 def build(esp, out_dir, name, cpus, memory):
     os.makedirs(out_dir, exist_ok=True)
     disk_name = f"{slug(name)}-disk1.vmdk"
@@ -234,6 +254,7 @@ def build(esp, out_dir, name, cpus, memory):
     # VirtualBox but VMware's own tooling rejects the appliance.
     run(["qemu-img", "convert", "-f", "raw", "-O", "vmdk",
          "-o", "subformat=streamOptimized", esp, disk_path])
+    end_stream(disk_path)
 
     capacity = os.path.getsize(esp)
     # VirtualBox refuses an appliance whose vbox:Machine has no uuid - the

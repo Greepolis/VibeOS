@@ -81,6 +81,23 @@ def check_ova(path, problems):
                 if actual != declared:
                     fail(problems, f"ovf declares {href} as {declared} bytes, "
                                    f"archive holds {actual}")
+                elif actual < 1024:
+                    fail(problems, f"{href} is no disk")
+                else:
+                    # VMware reads a disk to the empty sector that ends it, and takes the
+                    # digest of that much (M-433).
+                    disk = tar.extractfile(href)
+                    disk.seek(actual - 1024)
+                    last = disk.read(1024)
+                    if actual % 512 or any(last[512:]) or not any(last[:512]):
+                        fail(problems, f"{href} does not end with one empty sector; VMware "
+                                       "says it does not match the manifest")
+        family = root.findtext(".//{*}VirtualSystemType") or ""
+        if "virtualbox-2.2" not in family or "vmx-" not in family:
+            fail(problems, f"the hardware is {family!r}: VirtualBox or VMware is not "
+                           "named, and VMware refuses what does not name it")
+        if "virtio" in [e.text for e in root.iter() if e.tag.endswith("}ResourceSubType")]:
+            fail(problems, "a virtio device: VMware refuses a device it does not know")
 
         # VirtualBox refuses to import a machine with no uuid, and says so in
         # a message that reads as if it were about the name. Checked here
