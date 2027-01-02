@@ -1387,7 +1387,9 @@ by its frame like any other, is drawn into with GDI and hears the keyboard and t
   (`kernel/abi/nt/display.c`), since Windows has no call for a local socket that carries memory.
   Opening it connects, as the caller, with the permissions a Linux program would need; NtReadFile
   reads; NtFsControlFile with `VIBEOS_FSCTL_DISPLAY_SEND` sends, with a section of memory beside
-  the bytes, which the compositor gets as a descriptor. It knows nothing of Wayland.
+  the bytes, which the compositor gets as a descriptor. With `.._DISPLAY_ASK` the descriptor is the
+  writing end of a new pipe and the program keeps the other; `.._DISPLAY_HEAR` reads the bytes and
+  the handles that came with them. It knows nothing of Wayland.
 - **`screen.c`** speaks the protocol, and nothing else does: a surface for each top-level window
   that is shown, as large as its client area; the frame asked of the compositor. A program draws
   into a picture of its own memory, which is copied to one of two shared buffers when one is free
@@ -1509,9 +1511,38 @@ buttons the compositor gives every window.
 What is not as Windows: the title bar's menu is the compositor's, so what a program puts in
 GetSystemMenu is kept and not shown (WO-132); a menu higher than the screen does not scroll;
 AppendMenu's old bitmaps for a check mark are kept and not drawn; the rectangle TrackPopupMenuEx
-is asked not to cover is ignored. The edit control's own menu comes with the clipboard.
+is asked not to cover is ignored.
 
 The tests use one with the mouse alone and with the keys alone, and read the order of what the
 window is told. The cases are `user32-menu.txt`, `user32-menuloop.txt` and
 `user32-menuwindow.txt`. In the guest, `compositor-test.py windows` goes down the bar into a menu
 in a menu and reads it off the screen, presses Ctrl+O, and chooses from a menu at the pointer.
+
+### The clipboard (step 4, the end, 2027-01-02)
+
+- **`clip.c`** is the whole of it as Windows has it: open for one window at a time, its owner,
+  text in the four forms that are made from one another, what is put off until somebody asks
+  (WM_RENDERFORMAT), the chain of viewers and the listeners. Edit's cut, copy and paste go through
+  it, and Edit has its menu on the other button.
+- **Between programs it is the compositor's**, `wl_data_device`, so it is also shared with the
+  Linux programs of the desktop. Only text goes there, as UTF-8 with the lines ending as each side
+  has them. What another program offers is fetched when it is offered a paste, in a thread of its
+  own, and a silent one is given up after three seconds.
+- **A pipe is the device's work**: the protocol sends the end of one, and reads from one it is
+  sent, and a Windows program has handles, not descriptors. Hence the two controls above.
+- **A Windows program hears no SIGPIPE.** Writing to who has gone is an error there and nothing
+  else; the kernel asks the caller's personality before it raises it.
+
+It found three defects older than itself. A plain read of a local socket dropped the files that had
+come along without closing them, so every Windows program kept its keyboard's keymap open (M-429);
+a typed letter was queued behind the keys pressed after it (M-430); and the focus was taken from a
+window before WM_ACTIVATE said that the user goes elsewhere, so a program that keeps there what had
+it, to give it back, kept nothing (M-431). Three names every old program imports were missing from
+kernel32, lstrcpyA, lstrcatA and lstrcpynA, and a program ends where one is missing.
+
+What is not as Windows: pictures and a program's own formats stay in the program; what was copied
+goes with the program that copied it, as on any Wayland desktop with nobody to keep it.
+
+The cases are `user32-clip.txt`, `user32-clipdesk.txt`, `nt-sigpipe.txt`, `unixsock-read.txt` and
+more of `user32-screen.txt`, `user32-edit.txt`, `user32-input.txt` and `nt-display.txt`. In the
+guest, `compositor-test.py windows` copies in one program, pastes in another, and brings it back.

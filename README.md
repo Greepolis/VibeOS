@@ -147,8 +147,8 @@ no GPU driver.
   "Desktop" or "Text only" where its medium has Xfce.
 - **Windows programs in a window**: our own `user32` and `gdi32` are clients of
   the same compositor. Windows, dialogs, message boxes, buttons, edit controls,
-  lists, combo boxes, scroll bars and menus work; the clipboard, cursors, icons
-  and TrueType fonts are still to come.
+  lists, combo boxes, scroll bars and menus work, and text is copied between them
+  and the other programs; cursors, icons and TrueType fonts are still to come.
 
 The [nightly job](.github/workflows/nightly.yml) starts labwc, an X11 program, a
 Windows program and Xfce, types, clicks, and reads the result back from the
@@ -174,7 +174,7 @@ open is gathered in [docs/open-items.md](docs/open-items.md).
 - **The desktop**: Xfce runs from login to logout. What is left is a released
   image that carries it. KDE Plasma and GNOME come later
 - **Windows' window system**: `user32` and `gdi32` as clients of the same
-  compositor. The clipboard is next
+  compositor. Cursors, icons and TrueType fonts are next
   ([windows.md](docs/abi/windows.md), W9)
 
 ## Build and Test

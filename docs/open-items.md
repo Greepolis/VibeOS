@@ -39,7 +39,7 @@ is [next-steps.md](next-steps.md).
 | WO-092 | Registry keys have no ACLs: any process may open any key (with SEC) | open |
 | WO-097 | No access tokens: OpenProcessToken fails, AdjustTokenPrivileges has nothing to adjust, SetEntriesInAcl and the ACL API are missing (advapi32:registry stops ... | open (with SEC) |
 | WO-098 | kernel32:console stops at FreeConsole; kernel32:debugger at GetSystemWow64DirectoryW | open: GetSystemWow64DirectoryW answers ERROR_CALL_NOT_IMPLEMENTED since ... |
-| WO-101 | No window system: cursors, icons, hooks, desktops (classes, windows and messages are there, and on the screen, since 2027-01-01, W9 steps 1 to 3; buttons, ... | open: W9 step 5, and the clipboard (WO-131) |
+| WO-101 | No window system: cursors, icons, hooks, desktops (classes, windows and messages are there, and on the screen, since 2027-01-01, W9 steps 1 to 3; buttons, ... | open: W9 step 5 |
 | WO-103 | SystemParametersInfo and EnumDisplayDevices are missing (user32:sysparams, monitor) | open (with the UI) |
 | WO-104 | GDI has no world transformations, no paths, and no arcs or Bezier curves (regions, clipping and mapping modes are there since 2027-01-01, W9 step 2) | open, in part: the rest when a program asks |
 | WO-105 | GDI has one font in whole multiples of one size, and no ExtCreatePen, palettes of a program's own, compressed DIBs, DIB sections in a file mapping, or ICM ... | open, in part: TrueType in W9 step 5 |
@@ -47,6 +47,6 @@ is [next-steps.md](next-steps.md).
 | WO-127 | hello.exe went round for ever once (2026-12-30, CI run 52841260344, a boot of the pipe-fault negative control, whose defect is in Linux pipes): after its ... | open: since 2026-12-31 the wedge report prints the address of a program's own ... |
 | WO-128 | A window is known only inside its own process: FindWindow, EnumWindows, SendMessage and a broadcast reach no other program's (W9 step 1, 2027-01-01) | open: by design until a program needs it; each program is a client of the ... |
 | WO-129 | A window procedure read with GetWindowLongPtr or called with CallWindowProc is not told apart by width: Windows gives a handle that converts, here it is the ... | open |
-| WO-130 | A Windows program's keyboard is en-US whatever layout the compositor has, because the keymap comes as a descriptor the display device does not pass on; no ... | open: the keymap first, the cursor in W9 step 5 |
-| WO-131 | No clipboard: what an edit control cuts or copies reaches that program only, and OpenClipboard and its family are missing; it is the compositor's ... | open: next |
+| WO-130 | A Windows program's keyboard is en-US whatever layout the compositor has, because the keymap, which the display device passes on since 2027-01-02, is closed ... | open: the keymap first, the cursor in W9 step 5 |
+| WO-131 | The clipboard is there since W9 step 4 (2027-01-02), within a program and through the compositor. Left: only text goes between programs, and what was copied ... | open: low |
 | WO-132 | The title bar's menu is the compositor's: what a program adds to GetSystemMenu is kept, answered for and found by its accelerators, but nobody sees it (W9 step ... | open: low, few programs add to it |
