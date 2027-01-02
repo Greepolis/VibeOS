@@ -41,15 +41,15 @@
 
 ### half a character is a character
 --- old
-        if (more == 9u || got < more || (more == 2u
+        if (more == 9u || got < more || !in_its_length(v, more)) {
 +++ new
-        if (more == 9u || (more == 2u
+        if (more == 9u || !in_its_length(v, more)) {
 
 ### half of a pair hidden in UTF-8 is let through
 --- old
-(v >= 0xD800u && v < 0xE000u)
+        return v >= 0x800u && (v < 0xD800u || v >= 0xE000u);
 +++ new
-0
+        return v >= 0x800u;
 
 ### a pipe is left open when all was written
 --- old
