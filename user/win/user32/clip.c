@@ -212,6 +212,14 @@ static uint64_t convert(uint64_t from, uint32_t was, uint32_t to) {
     return h;
 }
 
+/* A character has one length it is written in, and half of a pair of UTF-16's is none. */
+static int in_its_length(uint32_t v, uint32_t more) {
+    if (more == 2u) {
+        return v >= 0x800u && (v < 0xD800u || v >= 0xE000u);
+    }
+    return more != 3u || (v >= 0x10000u && v <= 0x10FFFFu);
+}
+
 /* The desktop's text into Windows': UTF-16, and a line ends in two characters. */
 static uint64_t from_utf8(const uint8_t *s, uint32_t n) {
     const uint64_t h = uh_global(((size_t)n * 2u + 1u) * 2u);
@@ -227,8 +235,7 @@ static uint64_t from_utf8(const uint8_t *s, uint32_t n) {
             v = v << 6 | (s[at++] & 0x3Fu);
             got++;
         }
-        if (more == 9u || got < more || (more == 2u && (v < 0x800u || (v >= 0xD800u && v < 0xE000u))) ||
-            (more == 3u && (v < 0x10000u || v > 0x10FFFFu))) {
+        if (more == 9u || got < more || !in_its_length(v, more)) {
             v = 0xFFFDu;
         }
         if (v == '\n' && !(k && to[k - 1u] == '\r')) {
