@@ -907,7 +907,7 @@ static void keys(void) {
     g_n = 0;
     TELL(g_keyboard_id, 2, 2, g_s);
     run();
-    CHECK(heard(g_kid, WM_KILLFOCUS) && heard(g_main, WM_ACTIVATE) && heard(g_main, WM_ACTIVATE)->wp == 0u && GetFocus() == 0u, "the user goes elsewhere");
+    CHECK(heard(g_kid, WM_KILLFOCUS) && heard(g_main, WM_ACTIVATE) && heard(g_main, WM_ACTIVATE)->wp == 0u && heard(g_main, WM_ACTIVATE) < heard(g_kid, WM_KILLFOCUS) && GetFocus() == 0u, "the user goes elsewhere");
     CHECK(GetKeyState(0x10) >= 0 && !(user_key_held(0x10) & 0x80), "and no key is down here");
     key(30, 1);
     run();

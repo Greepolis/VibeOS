@@ -129,3 +129,17 @@
 --- old
             dirty_all(w);            /* a new picture, with nothing in it */
 +++ new
+
+### a letter comes after the keys that followed it
+--- old
+            before_input(q);
++++ new
+            (void)before_input;
+
+### the focus is gone before the program hears that the user goes elsewhere
+--- old
+            (void)set_active(0);     /* first: a program keeps then what had the focus, to give it back */
+            (void)SetFocus(0);
++++ new
+            (void)SetFocus(0);
+            (void)set_active(0);

@@ -26,9 +26,9 @@
 ### without the focus a menu stays
 --- old
             uh_menu_end(0);
-            if (focus) {
+            (void)set_active(0);
 +++ new
-            if (focus) {
+            (void)set_active(0);
 
 ### Alt is for the menu whatever came in between
 --- old

@@ -2113,7 +2113,6 @@ void user_repeat(int32_t rate, int32_t delay) {
 static void screen_told(const sent_t *s) {
     win_t *w = lock_win(s->wnd);
     uint32_t flags = SWP_NOZORDER | SWP_NOACTIVATE;
-    uint64_t focus;
     urect_t r;
     int iconic;
 
@@ -2122,14 +2121,11 @@ static void screen_told(const sent_t *s) {
     }
     iconic = (w->style & WS_MINIMIZE) != 0u;
     if (s->msg == SCREEN_FOCUS) {
-        focus = w->q->focus;
         uh_unlock();
         if (!s->wp) {
             uh_menu_end(0);
-            if (focus) {
-                (void)SetFocus(0);
-            }
-            (void)set_active(0);
+            (void)set_active(0);     /* first: a program keeps then what had the focus, to give it back */
+            (void)SetFocus(0);
             uh_lock();           /* and down is nothing any more */
             w = look(s->wnd);
             for (int i = 0; w && i < 256; i++) {
