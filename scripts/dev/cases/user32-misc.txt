@@ -77,9 +77,9 @@ GetRgnBox(rgn, &r) >= SIMPLEREGION ?
 
 ### a name longer than there is room for
 --- old
- && n < cap - 1; n++) {
+name && n < cap - 1 && name[n]; n++) {
 +++ new
- && n < cap; n++) {
+name && n < cap && name[n]; n++) {
 
 ### the DOS set is a place out
 --- old

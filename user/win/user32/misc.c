@@ -550,7 +550,7 @@ static int32_t key_text(int32_t lp, void *to, int32_t cap, int wide) {
         one[0] = (char)MapVirtualKeyW(MapVirtualKeyW(scan, 1), 2);
         name = one[0] ? one : NULL;
     }
-    for (; name && name[n] && n < cap - 1; n++) {
+    for (; name && n < cap - 1 && name[n]; n++) {
         if (wide) {
             ((wch *)to)[n] = (uint8_t)name[n];
         } else {

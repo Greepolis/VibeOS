@@ -21,7 +21,7 @@ typedef struct hook {
     uint8_t gone;
 } hook_t;
 
-typedef struct call {                /* on the stack of who is being called */
+typedef struct call {                /* somebody being called */
     struct call *up;
     uint32_t tid;
     hook_t *at;
@@ -60,17 +60,24 @@ static void sweep(void) {
 
 /* Called with the lock held, and left without it. */
 static int64_t run(hook_t *h, int32_t code, uint64_t wp, int64_t lp) {
-    call_t c = {g_calls, uh_tid(), h};
+    call_t *const c = uh_alloc(sizeof(*c));
     int64_t r;
 
+    if (!c) {                        /* as if it were not there */
+        uh_unlock();
+        return 0;
+    }
+    *c = (call_t){g_calls, uh_tid(), h};
+
     h->refs++;
-    g_calls = &c;
+    g_calls = c;
     uh_unlock();
     r = h->proc(code, wp, lp);
     uh_lock();
     for (call_t **at = &g_calls; *at; at = &(*at)->up) {   /* another thread's may have come on top */
-        if (*at == &c) {
-            *at = c.up;
+        if (*at == c) {
+            *at = c->up;
+            uh_free(c);
             break;
         }
     }
@@ -175,9 +182,12 @@ ubool_t CallMsgFilterA(umsg_t *m, int32_t code) { return CallMsgFilterW(m, code)
 /* The thread ends, maybe in the middle of one. With the lock held. */
 void uh_hooks_gone(uint32_t tid) {
     for (call_t **at = &g_calls; *at;) {
-        if ((*at)->tid == tid) {
-            (*at)->at->refs--;
-            *at = (*at)->up;
+        call_t *const c = *at;
+
+        if (c->tid == tid) {
+            c->at->refs--;
+            *at = c->up;
+            uh_free(c);
         } else {
             at = &(*at)->up;
         }

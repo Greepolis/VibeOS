@@ -3051,6 +3051,7 @@ static void hooks(void) {
     CHECK(!noted(2 * HOOKED + 9) && noted(HOOKED + 9), "and is asked no more");
     CHECK(!UnhookWindowsHookEx(h2) && g_err == 1404u && !UnhookWindowsHookEx(0), "nor taken off twice");
     CHECK(UnhookWindowsHookEx(h), "the other too");
+    /* What it is given of a window not made yet is the program's to change. */
     h = SetWindowsHookExW(WH_CBT, wide_hook, 0, uh_tid());
     w = CreateWindowExW(0, u"Ear", u"", WS_POPUP, 0, 0, 50, 50, 0, 0, 0, 0);
     CHECK(GetWindowRect(w, &r) && r.right == 77, "it may say how large: %d", r.right);
@@ -3064,6 +3065,7 @@ static void hooks(void) {
     (void)SetFocus(a);
     emptied();
 
+    /* What is sent, as against what is posted. */
     h = SetWindowsHookExW(WH_CALLWNDPROC, first_hook, 0, uh_tid());
     h2 = SetWindowsHookExW(WH_CALLWNDPROCRET, second_hook, 0, uh_tid());
     g_notes = 0;
@@ -3089,6 +3091,7 @@ static void hooks(void) {
         (void)UnhookWindowsHookEx(h);
     }
 
+    /* Keys and the mouse, seen as they are taken, which is when they can be stopped. */
     h = SetWindowsHookExW(WH_KEYBOARD, first_hook, 0, uh_tid());
     h2 = SetWindowsHookExW(WH_GETMESSAGE, second_hook, 0, uh_tid());
     in_front(a);
@@ -3170,6 +3173,7 @@ static void followed(void) {
     emptied();
     CHECK(!noted(WM_MOUSELEAVE) && !TrackMouseEvent(&(track_t){20, 2, a, 0}) && g_err == 87u && !TrackMouseEvent(&(track_t){24, 2, 0x777u, 0}), "nothing said; another size, no window");
 
+    /* Waiting for a handle or a message, with nothing there to begin with. */
     (void)ValidateRect(a, 0);
     (void)ValidateRect(kid, 0);
     emptied();
@@ -3196,6 +3200,7 @@ static void followed(void) {
     (void)KillTimer(a, 9);
     uh_event_close(ev);
 
+    /* Input the program makes, which comes back to it as if somebody had typed. */
     memset(in, 0, sizeof(in));
     in_front(a);
     (void)SetFocus(a);
@@ -3237,6 +3242,7 @@ static void followed(void) {
     emptied();
     CHECK(noted(WM_LBUTTONDOWN) && noted(WM_LBUTTONDOWN)->lp == (85 << 16 | 5) && noted(WM_LBUTTONUP) && user_cursor().x == 18, "pressed and let go at a place: %x", noted(WM_LBUTTONDOWN) ? (unsigned)noted(WM_LBUTTONDOWN)->lp : 0u);
     CHECK(GetMessagePos() == (95u << 16 | 18u), "where it was for the last message: %x", GetMessagePos());
+    /* What can be asked of all that afterwards. */
     CHECK(GetLastInputInfo(when) && uh_now() - when[1] < 1000u && !GetLastInputInfo((uint32_t[2]){4, 0}), "when the last came");
     CHECK(SetMessageExtraInfo(5) == 0 && GetMessageExtraInfo() == 5 && SetMessageExtraInfo(0) == 5, "a number of its own");
     CHECK(GetDoubleClickTime() == 500u && SetDoubleClickTime(200) && GetDoubleClickTime() == 200u && SetDoubleClickTime(0) && GetDoubleClickTime() == 500u, "how soon is double");
