@@ -25,7 +25,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     outputs:
       hashes: ${{ steps.hash.outputs.hashes }}
     steps:
@@ -53,6 +53,16 @@ jobs:
           # 2026-10-07). Keep this line equal to filesystem-runtime.yml's.
           bash scripts/dev/ci-apt.sh --no-install-recommends ipxe-qemu qemu-system-x86 qemu-utils e2fsprogs ninja-build build-essential clang ovmf xorriso musl-tools busybox-static ntfs-3g exfatprogs mtools gcc-mingw-w64-x86-64-win32
           bash scripts/dev/ci-apt.sh --no-install-recommends pkgconf gperf bison flex
+
+      # First, because it is what may be refused: an image must not go out without the
+      # source of what is in it, and a source that is gone is a reason to stop.
+      - name: Xfce, from Alpine's packages, and their source
+        timeout-minutes: 40
+        run: |
+          set -euo pipefail
+          python3 scripts/dev/xfce-test.py fetch "$RUNNER_TEMP/xfce"
+          python3 scripts/dev/fetch-alpine-source.py "$RUNNER_TEMP/alpine-source" "$RUNNER_TEMP/xfce/packages.txt"
+          cp "$RUNNER_TEMP/xfce/packages.txt" "$RUNNER_TEMP/alpine-source/"
 
       - name: Build the kernel image
         run: |
@@ -85,7 +95,7 @@ jobs:
       - name: Build the importable images
         run: |
           set -euo pipefail
-          export GIANO_DESKTOP="$RUNNER_TEMP/desktop/desktop"
+          export GIANO_DESKTOP="$RUNNER_TEMP/desktop/desktop" GIANO_PACKAGES="$RUNNER_TEMP/xfce/root"
           chmod +x scripts/make-vm-images-linux.sh
           ./scripts/make-vm-images-linux.sh build
 
@@ -95,6 +105,9 @@ jobs:
       - name: The disk must reach a shell
         # What a person does first: choose root's password, log in, run a command.
         run: python3 scripts/dev/verify-first-boot.py build/artifacts/giano.vdi
+
+      - name: And Xfce, for whoever starts it as it is
+        run: python3 scripts/dev/verify-first-boot.py build/artifacts/giano.vdi --desktop
 
       - name: The source of the GPL programs in the image
         # BusyBox is Ubuntu's own static binary, with glibc linked into it. The
@@ -118,6 +131,8 @@ jobs:
           # archives as they were downloaded, and the script that builds them.
           mkdir -p "$out/desktop"
           cp ~/.cache/giano-desktop/* scripts/dev/desktop-build.sh scripts/dev/desktop-sources.txt "$out/desktop/"
+          mv "$RUNNER_TEMP/alpine-source" "$out/alpine"
+          cp scripts/dev/xfce-test.py scripts/dev/compositor-test.py "$out/alpine/"
           tar -C build/artifacts -cf build/artifacts/third-party-sources.tar third-party-sources
           cat "$out/VERSIONS"
 

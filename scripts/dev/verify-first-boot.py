@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A production image's first two boots, typed at its keyboard (docs/shell/s2.md).
 
-    scripts/dev/verify-first-boot.py <image.vdi>
+    scripts/dev/verify-first-boot.py <image.vdi> [--desktop]
 
 A shipped image has one account, root, and no password. The first boot must
 ask for one before anybody can log in, and for no other; the password must then work; and after the
@@ -11,9 +11,13 @@ ask again and must take the same password. That boot ends with `poweroff` and a
 third with `reboot`: the machine must do it, with every volume let go of clean. Works on a copy: the image is left
 as it was. The host's first sync of that boot takes seven seconds, as one behind
 a busy disk does: at a limit of five the password was not kept (M-363). Keys go in through QEMU's monitor, because a console's input is the
-keyboard's. Prints first_boot=ok, or first_boot=FAILED and where.
+keyboard's. An image whose session is a desktop is told "text" for all that.
+
+--desktop is such an image as it is: the first boot asks for the password, root logs in,
+and Xfce's panel and wallpaper come on the screen; the power button ends it. Prints first_boot=ok, or first_boot=FAILED and where.
 """
 
+import importlib.util
 import os
 import re
 import shutil
@@ -23,6 +27,7 @@ import sys
 import tempfile
 import time
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 PASSWORD = "firstboot1"
 # QEMU's sendkey names keys by where they are on a US keyboard, and the
 # machine's keyboard is Italian since 2026-11-25: '-' is the key a US
@@ -183,10 +188,63 @@ def check_names(disk, tmp):
     os.unlink(root)
 
 
+def session_is(disk, name):
+    """Writes the session everybody gets on the root partition. -> the one that was there"""
+    with open(disk, "rb") as f:
+        f.seek(446)
+        table = f.read(64)
+    part = next(table[i:i + 16] for i in range(0, 64, 16) if table[i + 4] == 0x83)
+    at = "%s?offset=%d" % (disk, int.from_bytes(part[8:12], "little") * 512)
+
+    def ask(how, *commands):
+        text = "".join(c + "\n" for c in commands)
+        return subprocess.run(["debugfs", *how, "-f", "-", at], input=text, check=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+    was = ask([], "cat /etc/giano/session").replace("debugfs: cat /etc/giano/session", "").strip()
+    if was and name:
+        with tempfile.NamedTemporaryFile("w", suffix=".session") as f:
+            f.write(name + "\n")
+            f.flush()
+            ask(["-w"], "rm /etc/giano/session", "write %s /etc/giano/session" % f.name)
+        if name not in ask([], "cat /etc/giano/session"):
+            raise RuntimeError("the session was not written")
+    return was
+
+
+def desktop(image, tmp):
+    """The image as somebody starts it who has just downloaded it."""
+    spec = importlib.util.spec_from_file_location("xfce", os.path.join(HERE, "xfce-test.py"))
+    x = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(x)
+    disk, shot = os.path.join(tmp, "disk.raw"), os.path.abspath("first-boot-desktop.ppm")
+    subprocess.run(["qemu-img", "convert", "-O", "raw", image, disk], check=True)
+    if "xfce" not in session_is(disk, None):
+        raise RuntimeError("the image's session is not Xfce")
+    m = Machine(disk, tmp, memory="2048M")
+    try:
+        for asked in ("New password for root: ", "Again: "):
+            m.expect(asked)
+            m.type(PASSWORD + "\n")
+        m.expect("giano login: ")
+        m.type("root\n")
+        m.expect("Password: ")
+        m.type(PASSWORD + "\n")
+        end = time.monotonic() + 420
+        while not (x.panel_shown(shot) and x.wallpaper_shown(shot)):
+            if time.monotonic() > end:
+                raise RuntimeError("Xfce is not on the screen: " + shot)
+            m.monitor.sendall(b"screendump %s\n" % shot.encode())
+            x.nap(m, 3)
+        m.ends("button")
+    finally:
+        m.cut_power()
+
+
 def run(image, tmp):
     disk = os.path.join(tmp, "disk.raw")
     subprocess.run(["qemu-img", "convert", "-O", "raw", image, disk], check=True)
     check_names(disk, tmp)
+    session_is(disk, "text")
 
     # Written a moment ago and not on the disk yet: the guest's first flush would
     # carry all of it, however long that takes here.
@@ -252,12 +310,12 @@ def run(image, tmp):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3) or sys.argv[2:] not in ([], ["--desktop"]):
         print(__doc__.strip().splitlines()[2].strip())
         return 2
     with tempfile.TemporaryDirectory(prefix="vibeos-first-boot-") as tmp:
         try:
-            run(sys.argv[1], tmp)
+            (desktop if sys.argv[2:] else run)(sys.argv[1], tmp)
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
             print("first_boot=FAILED %s" % e)
             return 1

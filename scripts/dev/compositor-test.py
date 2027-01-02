@@ -239,6 +239,9 @@ def fetch(where, newer=(), release=None):
         if "datahash = " + hashlib.sha256(data).hexdigest() not in control[1].decode(errors="replace"):
             raise SystemExit(name + ": not the package's data")
         untar(b"".join(p[1] for p in parts[2:])).extractall(root, filter="tar")
+    # What fetch-alpine-source.py finds their source by: the recipe and the commit it was built at.
+    with open(os.path.join(where, "packages.txt"), "w", newline="\n") as f:
+        f.write("".join("%s %s %s %s %s\n" % (r["P"], r["V"], r["o"], r["c"], r["repo"]) for r in need))
     stand_ins(root)
     print("compositor-fetch=ok")
     return 0

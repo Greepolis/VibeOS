@@ -687,6 +687,9 @@ def lay(src, dst, over):
 
 
 def add_packages(out, packages):
+    # The directory above it was given once, and the image came out well formed and without them.
+    if not os.path.isdir(os.path.join(packages, "usr")):
+        raise SystemExit("make-root-tree: no packages in " + packages)
     lay(os.path.join(packages, "lib"), os.path.join(out, "usr", "lib"), True)
     for d in ("usr", "etc"):
         lay(os.path.join(packages, d), os.path.join(out, d), False)

@@ -1106,7 +1106,7 @@ jobs:
     # docs/ui-design/desktop-environments.md, DE1. A program on the kernel, so
     # it declares no kernel module either.
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -1158,11 +1158,13 @@ jobs:
           python3 scripts/dev/xfce-test.py run build "$RUNNER_TEMP/desktop" "$RUNNER_TEMP/xfce"
 
       # The disk a release carries, which nothing else builds before one.
-      - name: The released disk, with the desktop on it, must reach a shell
+      - name: The released disk, with Xfce on it, must reach a shell and the desktop
         run: |
           set -euo pipefail
-          GIANO_DESKTOP="$RUNNER_TEMP/desktop/desktop" bash scripts/make-vm-images-linux.sh build
+          export GIANO_DESKTOP="$RUNNER_TEMP/desktop/desktop" GIANO_PACKAGES="$RUNNER_TEMP/xfce/root"
+          bash scripts/make-vm-images-linux.sh build
           python3 scripts/dev/verify-first-boot.py build/artifacts/giano.vdi
+          python3 scripts/dev/verify-first-boot.py build/artifacts/giano.vdi --desktop
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()

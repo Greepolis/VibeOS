@@ -16,7 +16,7 @@
 #
 # With GIANO_DESKTOP=<dir>, the disk also has the desktop that
 # scripts/dev/desktop-build.sh left in <dir>. The released images do. With
-# GIANO_PACKAGES=<dir> too, Xfce, as scripts/dev/xfce-test.py fetch left it in <dir>/root.
+# GIANO_PACKAGES=<dir>/root too, Xfce, as scripts/dev/xfce-test.py fetch <dir> left it.
 set -uo pipefail
 
 BUILD_DIR="${1:-build}"
@@ -121,7 +121,8 @@ fi
 # EFI. The appliance carries that configuration with it.
 if command -v qemu-img >/dev/null 2>&1; then
   echo "[VM-IMG] building importable appliance (.ova) and VMware .vmx..."
-  python3 "$SCRIPT_DIR/make_ova.py" "$DISK" "$ART" || exit 1
+  # Xfce takes more than the gigabyte a shell is well with.
+  python3 "$SCRIPT_DIR/make_ova.py" "$DISK" "$ART" ${GIANO_PACKAGES:+--memory 2048} || exit 1
   python3 "$SCRIPT_DIR/dev/check-vm-images.py" "$ART" || exit 1
 fi
 

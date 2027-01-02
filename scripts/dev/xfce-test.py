@@ -6,8 +6,9 @@
     xfce-test.py run <build dir> <desktop> <dir>      <desktop>: what desktop-build.sh made
 
 Xfce is Alpine Linux's, its packages checked as compositor-test.py checks them; the
-compositor, its seat and Xwayland are our own. Nothing is installed on this machine and
-nothing reaches an image that is shipped.
+compositor, its seat and Xwayland are our own. Nothing is installed on this machine. A
+release's images carry what fetch leaves, and packages.txt beside it is what
+fetch-alpine-source.py finds the source by.
 
 run makes a production root with both, logs in as an ordinary user at the keyboard and
 asks for what the phase is done by: the panel and the wallpaper are on the screen, a terminal opens and the
