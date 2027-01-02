@@ -246,6 +246,7 @@ The ESP image is built by a self-contained FAT16 writer (`scripts/make_esp_image
 **Importing (UEFI is required — Giano OS has no legacy BIOS boot):**
 - **VirtualBox**: New VM → Type *Other/Unknown (64-bit)* → in *Settings → System → Motherboard* tick **Enable EFI**. Then either attach `giano.vdi` as the hard disk, or attach `giano.iso` to the optical drive.
 - **VMware**: create a VM with firmware type **UEFI**, then attach `giano.vmdk` as the disk (or `giano.iso` as a CD/DVD).
+  There is no network there yet: VMware offers cards this kernel has no driver for.
 - The console is on the VM's screen and on the **first serial port** (COM1). The kernel's own messages (`[BOOT]`/`[CLI]`) are on the serial port: enable one in the VM to read them.
 
 ## Project Structure
