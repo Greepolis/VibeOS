@@ -1453,7 +1453,7 @@ void ks_log(vibeos_log_level_t level, uint32_t code, uint64_t a0, uint64_t a1,
     hw_log(level, code, a0, a1, msg);
 }
 void ks_panic(const char *why) { hw_panic(why); }
-uint32_t ks_cpu_id(void) { return vibeos_x86_64_cpu_id(); }
+uint32_t ks_cpu_id(void) { return hw_cpu_slot(); }   /* what an affinity mask counts in */
 uint64_t ks_cr3_now(void) { return hw_read_cr3(); }
 
 void ks_con_cow_faults(uint64_t page) {

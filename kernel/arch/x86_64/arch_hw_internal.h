@@ -595,7 +595,8 @@ typedef struct {
 
 hw_cpu_t *hw_this_cpu(void);
 int hw_in_irq(void);   /* a hardware interrupt's handler is running on this core */
-uint32_t vibeos_x86_64_cpu_id(void);
+uint32_t vibeos_x86_64_cpu_id(void);   /* the hardware's number: to tell cores apart, never an index */
+uint32_t hw_cpu_slot(void);            /* this core's place in g_cpus: the index */
 extern hw_lock_t g_sched_lock;
 void hw_spin_lock_preemptible(hw_lock_t *lock);
 void hw_spin_unlock_preemptible(hw_lock_t *lock);

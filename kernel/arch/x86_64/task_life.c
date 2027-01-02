@@ -2548,7 +2548,7 @@ int hw_signal_send(int task_index, uint32_t sig, const vibeos_siginfo_t *info) {
      * the first sixteen times, with its return address for symbolize.py, and
      * a WARN line is a problem the gate reports. */
     if (task_index != hw_current_task() &&
-        !(g_sched_lock.locked && g_sched_lock.owner_cpu == (int)vibeos_x86_64_cpu_id())) {
+        !(g_sched_lock.locked && g_sched_lock.owner_cpu == (int)hw_cpu_slot())) {
         static uint32_t unlocked_told;
 
         if (__atomic_fetch_add(&unlocked_told, 1u, __ATOMIC_RELAXED) < 16u) {

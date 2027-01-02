@@ -334,7 +334,7 @@ uint64_t hw_read_cr3(void) {
 }
 
 void hw_write_cr3(uint64_t pml4_phys) {
-    uint32_t me = vibeos_x86_64_cpu_id();
+    uint32_t me = hw_cpu_slot();
 
     /* Announce the table before loading it, with a full fence between: the
      * quarantine clears an entry and then reads this, and this core publishes
@@ -528,7 +528,7 @@ static uint32_t hw_tlbq_count(uint64_t phys) {
  * compare-exchange, a full barrier - so a core that has not announced the space
  * by now will walk tables that no longer have the entry. */
 static int hw_tlbq_other_holders(uint64_t root, uint64_t gen[VIBEOS_HW_MAX_CPUS]) {
-    uint32_t c, me = vibeos_x86_64_cpu_id();
+    uint32_t c, me = hw_cpu_slot();
     int holders = 0;
 
     root &= ~0xFFFull;
@@ -578,7 +578,7 @@ static int hw_tlbq_place(uint64_t root, uint64_t phys) {
             g_tlbq[i].gen[c] = gen[c];
         }
         g_tlbq[i].phys = phys;
-        g_tlbq[i].owner = vibeos_x86_64_cpu_id();
+        g_tlbq[i].owner = hw_cpu_slot();
         g_tlbq[i].used = 1;
         placed = 1;
         break;
@@ -642,7 +642,7 @@ static void hw_tlbq_put(uint64_t root, uint64_t phys) {
  * Run after userland, when every other core has loaded a table through
  * hw_write_cr3 and is idling with its timer on. */
 void hw_tlbq_selftest(void) {
-    uint32_t c, me = vibeos_x86_64_cpu_id();
+    uint32_t c, me = hw_cpu_slot();
     uint64_t held_root = 0, f, spins = 0;
     int held = -2, unheld = -2, drained = 0, attempt;
 

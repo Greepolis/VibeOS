@@ -57,6 +57,16 @@ PROG_NC_PORT = 18081 + 10 * SMOKE_ID
 EXPECTED_CPUS = int(os.environ.get("VIBEOS_SMOKE_CPUS", "4"))
 
 
+def processors():
+    """The machine's processors, numbered 0, 2, 4, 6 by the hardware as VMware's are:
+    where the numbers run without gaps, one taken for a place in a table shows nothing
+    (M-432). The first is QEMU's own and the others are plugged in before the start."""
+    args = ["-smp", "1,sockets=%d,cores=2,threads=1,maxcpus=%d" % (EXPECTED_CPUS, 2 * EXPECTED_CPUS)]
+    for socket in range(1, EXPECTED_CPUS):
+        args += ["-device", "%s-x86_64-cpu,socket-id=%d,core-id=0,thread-id=0" % (GATE_CPU.split(",")[0], socket)]
+    return args
+
+
 # The disk controller under test. "virtio" is QEMU's own and is what the
 # default run uses; "ahci" is the standard SATA controller every desktop
 # hypervisor provides, and is how the AHCI driver gets exercised at all.
@@ -1811,7 +1821,7 @@ def main():
                 "-machine", "q35",
                 "-m", "512M",
                 # Four cores: the kernel is SMP, so the smoke must exercise it.
-                "-smp", str(EXPECTED_CPUS),
+                *processors(),
                 "-display", "none",
                 # A monitor rather than none: a wedged guest cannot
                 # report on itself, and this is the only way to ask
@@ -4755,7 +4765,7 @@ def main():
                     if "PERSIST_WRITTEN_2" not in text:
                         problems.append("persist_not_written")
                     elif not problems:
-                        text2 = second_boot([GATE_CPU if a.startswith("qemu64") else a for a in cmd], sock_path,
+                        text2 = second_boot([GATE_CPU if a.startswith("qemu64,") else a for a in cmd], sock_path,
                                             serial_log_path.replace("qemu-cli-serial", "qemu-cli-serial-second"))
                         problems += second_boot_problems(text2)
                         if not problems and "vector_state=0x0000000000000200" not in text2:

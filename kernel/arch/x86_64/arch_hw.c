@@ -196,7 +196,34 @@ uint32_t vibeos_x86_64_cpu_id(void) {
     return ebx >> 24;
 }
 
-/* Strong versions of the console lock's interrupt hooks (weak no-ops in
+/* This core's place in g_cpus and in every table with one entry a processor.
+ *
+ * Not the number above, which the hardware gives: firmware numbers as it likes, and
+ * VMware's four are 0, 2, 4 and 6. Ten places took the one for the other, and nothing
+ * here or on VirtualBox could show it, where the two are equal. On VMware the second
+ * core wrote its CR3 and its flushes in the third one's entry, so a shootdown asked a
+ * core that had nothing to flush and waited for an entry nobody moved: the machine
+ * stopped at the first boot. Where a number is past the table nothing was written at
+ * all, and a core that had to flush would not have been asked (M-432).
+ *
+ * The task register says it: each core has loaded the TSS of its place. Before that
+ * only the first runs code that asks. */
+uint32_t hw_cpu_slot(void) {
+    uint16_t tr;
+
+    __asm__ __volatile__("str %0" : "=r"(tr));
+    if (tr >= VIBEOS_HW_TSS_SEL_FOR(0u) && tr <= VIBEOS_HW_TSS_SEL_FOR(VIBEOS_HW_MAX_CPUS - 1u)) {
+        const uint32_t slot = (tr / 8u - 5u) / 2u;
+
+        if (g_tr_cpu[slot] != 0u) {
+            return slot;
+        }
+    }
+    return 0u;
+}
+
+/* Strong versions
+ of the console lock's interrupt hooks (weak no-ops in
  * serial.c so host tests still link). */
 uint64_t vibeos_x86_64_irq_save(void) {
     uint64_t flags;
@@ -342,9 +369,7 @@ void hw_tlb_service_flush(void) {
 static uint32_t g_spin_depth[VIBEOS_HW_MAX_CPUS];   /* quota: none - one a processor */
 
 int hw_spin_depth(void) {
-    const uint32_t cpu = vibeos_x86_64_cpu_id();
-
-    return cpu < VIBEOS_HW_MAX_CPUS ? (int)g_spin_depth[cpu] : 1;
+    return (int)g_spin_depth[hw_cpu_slot()];
 }
 
 /* The locks that are held across a disk's answer: a mount's, the FAT driver's,
@@ -517,7 +542,7 @@ void hw_spin_lock_named(hw_lock_t *lock, const char *fn) {
         }
     }
     lock->flags = flags;
-    lock->owner_cpu = (int)vibeos_x86_64_cpu_id();
+    lock->owner_cpu = (int)hw_cpu_slot();
     lock->owner_fn = fn;
     if ((uint32_t)lock->owner_cpu < VIBEOS_HW_MAX_CPUS) {
         g_spin_depth[lock->owner_cpu]++;
@@ -1989,7 +2014,7 @@ static int hw_dev_lock(vibeos_dev_lock_t *l) {
      * lock nobody has taken yet, which is zeroed storage and so says "cpu 0".
      * owner_fn is written after owner_cpu and cleared before it, and starts
      * null, so a non-null one means the owner_cpu beside it is a holder's. */
-    if (h->locked && h->owner_fn && h->owner_cpu == (int)vibeos_x86_64_cpu_id()) {
+    if (h->locked && h->owner_fn && h->owner_cpu == (int)hw_cpu_slot()) {
         return -1;
     }
     hw_spin_lock_named(h, l->name ? l->name : "driver");

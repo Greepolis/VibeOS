@@ -134,7 +134,7 @@ _Static_assert(VIBEOS_HW_MAX_TASKS + VIBEOS_HW_MAX_CPUS <= VIBEOS_KLOG_MAX_CONTE
 
 static uint32_t hw_klog_context(void) {
     uint32_t lo, hi;
-    uint32_t cpu = vibeos_x86_64_cpu_id() % VIBEOS_HW_MAX_CPUS;
+    uint32_t cpu = hw_cpu_slot();
 
     __asm__ __volatile__("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000101u));
     if (lo != 0u || hi != 0u) {
